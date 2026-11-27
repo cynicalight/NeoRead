@@ -66,6 +66,9 @@ type Server struct {
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
 	processingMu           sync.Mutex
+	// processingWakes counts wakeProcessing runs, so work that hit a provider
+	// rejection can tell whether the user changed a connection meanwhile.
+	processingWakes        atomic.Uint64
 	bookLayout             bookLayoutState
 	ocrDownload            ocrDownload
 	ocrProbes              ocrProbes

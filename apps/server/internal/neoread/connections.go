@@ -575,7 +575,11 @@ func (s *Server) probeCapability(ctx context.Context, p, mode string, textTimeou
 	if err != nil {
 		return cap, err
 	}
-	s.wakeProcessing()
+	// A failed check cannot unblock anything. Waking here would make work
+	// waiting on a rejected login retry once per automatic recheck.
+	if cap.Text {
+		s.wakeProcessing()
+	}
 	return cap, nil
 }
 

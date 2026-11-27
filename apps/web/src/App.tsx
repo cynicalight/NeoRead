@@ -38,6 +38,7 @@ import {
   DialogDescription,
 } from "@neoread/ui/components/dialog";
 import { toast } from "sonner";
+import { useAgentWaitNotice } from "./agent-wait-notice";
 import { Toaster } from "@neoread/ui/components/sonner";
 import { CiteHost } from "./cite/CiteHost";
 import { NoteImagePreviewHost } from "./NoteImage";
@@ -126,6 +127,7 @@ export function App() {
   );
   const [settings, setSettings] = useState(false);
   const [settingsSection, setSettingsSection] = useState<"ocr">();
+  useAgentWaitNotice(jobs, () => setSettings(true));
   const ocrSettingsRequest = useOCRStore((s) => s.settingsRequest);
   useEffect(() => {
     if (!ocrSettingsRequest) return;

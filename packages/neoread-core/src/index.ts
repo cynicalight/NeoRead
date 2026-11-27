@@ -799,6 +799,8 @@ export interface Processing {
   translationsDone: number;
   translationsTotal: number;
   detail: string;
+  /** Provider rejection behind a waiting status; absent for an unusable agent. */
+  waitReason?: "authentication" | "permission" | "billing";
   warning?: string;
   updatedAt: string;
   /** Background layout parsing of a book PDF; stays `complete` when done. */

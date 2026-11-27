@@ -219,6 +219,66 @@ func TestFormulaWaitsForAgentAndResumesAfterConnection(t *testing.T) {
 		t.Fatalf("translation did not resume after connection: %+v %+v", p, items)
 	}
 }
+func TestProviderRejectionWaitsAndResumesAfterConnection(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		reason string
+	}{{401, "authentication"}, {402, "billing"}} {
+		t.Run(tc.reason, func(t *testing.T) {
+			s, p, m := formulaFixture(t)
+			var accepted atomic.Bool
+			reply := func(w http.ResponseWriter, r *http.Request, ok func()) {
+				if !accepted.Load() {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(`{"error":{"message":"rejected"}}`))
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				ok()
+				finishTranslationStream(w)
+			}
+			images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reply(w, r, func() { sendTranslationDelta(w, "$$\nx=1\n$$") })
+			}))
+			defer images.Close()
+			text := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				reply(w, r, func() {
+					for _, para := range readTranslationInput(t, r).Batch.Paragraphs {
+						sendTranslationDelta(w, translationParagraphLine(para))
+					}
+				})
+			}))
+			defer text.Close()
+			configureFormulaTest(t, s, text.URL, images.URL)
+			if err := s.learnPDF(context.Background(), &p); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.processTranslation(context.Background(), &p); err != nil {
+				t.Fatal(err)
+			}
+			items, err := s.translations("doc", m)
+			if err != nil || p.Status != "waiting" || p.WaitReason != tc.reason || items[0].Status != "pending" || items[1].Status != "pending" {
+				t.Fatalf("rejection did not wait: %+v %+v %v", p, items, err)
+			}
+			accepted.Store(true)
+			s.wakeProcessing()
+			if p, err = s.Store.processing("doc"); err != nil {
+				t.Fatal(err)
+			}
+			if p.WaitReason != "" {
+				t.Fatalf("wake kept the wait reason: %+v", p)
+			}
+			if err := s.processTranslation(context.Background(), &p); err != nil {
+				t.Fatal(err)
+			}
+			items, _ = s.translations("doc", m)
+			if p.Status != "complete" || items[0].Status != "complete" || items[1].Status != "complete" {
+				t.Fatalf("translation did not resume: %+v %+v", p, items)
+			}
+		})
+	}
+}
 func TestFormulaFailurePreservesCaptionAndCanRetry(t *testing.T) {
 	s, p, m := formulaFixture(t)
 	var valid atomic.Bool
