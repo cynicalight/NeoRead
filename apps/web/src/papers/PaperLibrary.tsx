@@ -90,7 +90,6 @@ import { TrashView } from "../TrashView";
 import { BookCoverImage } from "../book-cover";
 import { CoverProcessing } from "../ProcessingStatus";
 import { useCardZoom } from "../useCardZoom";
-import { exportAnnotatedPDFWithToast } from "../annotated-pdf-export";
 import { trashWithUndo } from "../library-actions";
 import { displayTitleTranslation } from "../library";
 import { toast } from "sonner";
@@ -244,7 +243,9 @@ export function PaperLibrary({
       reverse,
     ],
   );
-  const [exportDocument, setExportDocument] = useState<Document | null>(null);
+  const [exportDocuments, setExportDocuments] = useState<Document[] | null>(
+    null,
+  );
   const [merging, setMerging] = useState<Document[] | null>(null);
   const [tagging, setTagging] = useState<string[] | null>(null);
   const [journalRankConfig, setJournalRankConfig] =
@@ -302,23 +303,6 @@ export function PaperLibrary({
   const selected = documents.find((d) => d.id === selectedId);
   const pickedDocs = documents.filter((d) => picked.has(d.id));
   const pickedById = new Map(pickedDocs.map((doc) => [doc.id, doc]));
-  const pickedPDFs = [...picked]
-    .map((id) => pickedById.get(id))
-    .filter((doc): doc is Document => doc?.type === "pdf");
-  const [exportingPDFs, setExportingPDFs] = useState(false);
-  const pdfExportRunning = useRef(false);
-  const exportPickedPDFs = async () => {
-    if (pdfExportRunning.current || !pickedPDFs.length) return;
-    pdfExportRunning.current = true;
-    setExportingPDFs(true);
-    try {
-      // Each export reports its own result and handles failure before continuing.
-      for (const doc of pickedPDFs) await exportAnnotatedPDFWithToast(doc);
-    } finally {
-      pdfExportRunning.current = false;
-      setExportingPDFs(false);
-    }
-  };
   const categories = paperCategories(prefs, documents);
   const category = view.startsWith("folder:") ? view.slice(7) : "";
   const smart = prefs.smartCategories || [];
@@ -539,7 +523,7 @@ export function PaperLibrary({
     return result;
   };
   const actions: PaperMenuActions = {
-    export: setExportDocument,
+    export: (doc) => setExportDocuments([doc]),
     open: openDocument,
     addAttachment: (doc, kind) => {
       useAttachments.setState({ selected: null });
@@ -940,16 +924,18 @@ export function PaperLibrary({
                   <Button
                     size="sm"
                     variant="ghost"
-                    title="导出带批注的 PDF"
-                    disabled={!pickedPDFs.length || exportingPDFs}
-                    onClick={() => void exportPickedPDFs()}
+                    disabled={!pickedDocs.length}
+                    onClick={() =>
+                      setExportDocuments(
+                        [...picked].flatMap((id) => {
+                          const doc = pickedById.get(id);
+                          return doc ? [doc] : [];
+                        }),
+                      )
+                    }
                   >
-                    {exportingPDFs ? (
-                      <Loader2 className="animate-spin" />
-                    ) : (
-                      <FileDown />
-                    )}
-                    {exportingPDFs ? "正在导出…" : "导出"}
+                    <FileDown />
+                    导出
                   </Button>
                   <DropdownMenu>
                     <DropdownMenuTrigger
@@ -1300,11 +1286,11 @@ export function PaperLibrary({
           </DetailSheet>
         </div>
       )}
-      {exportDocument && (
+      {exportDocuments && (
         <ExportDocumentDialog
-          key={exportDocument.id}
-          document={exportDocument}
-          onClose={() => setExportDocument(null)}
+          key={exportDocuments.map((doc) => doc.id).join()}
+          documents={exportDocuments}
+          onClose={() => setExportDocuments(null)}
         />
       )}
       {exporting && (

@@ -1984,7 +1984,7 @@ export function Workspace({
       {active && exportingNotes && (
         <ExportDocumentDialog
           key={`export-${doc.id}`}
-          document={doc}
+          documents={[doc]}
           annotations={annotations}
           link={(a) => neoreadLink({ id: doc.id, annotation: a.id })}
           onClose={() => setExportingNotes(false)}

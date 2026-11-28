@@ -444,7 +444,7 @@ export function LibraryDocuments({
       {exportDocument && (
         <ExportDocumentDialog
           key={exportDocument.id}
-          document={exportDocument}
+          documents={[exportDocument]}
           onClose={() => setExportDocument(null)}
         />
       )}

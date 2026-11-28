@@ -16,11 +16,7 @@ import { showColumn } from "./columns";
 import { useAttachments } from "./attachments";
 import * as attachments from "./attachments";
 import { paper } from "./fixtures";
-import { exportAnnotatedPDFWithToast } from "../annotated-pdf-export";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
-vi.mock("../annotated-pdf-export", () => ({
-  exportAnnotatedPDFWithToast: vi.fn(async () => 1),
-}));
 vi.mock("@neoread/api", () => ({
   api: {
     annotations: vi.fn(async () => []),
@@ -1039,37 +1035,30 @@ it.each(["card", "table"] as const)(
   },
 );
 
-it("exports selected PDFs sequentially and prevents duplicate batch exports", async () => {
-  let finishFirst!: (value: number) => void;
-  vi.mocked(exportAnnotatedPDFWithToast).mockImplementationOnce(
-    () =>
-      new Promise<number>((resolve) => {
-        finishFirst = resolve;
-      }),
-  );
-  await act(async () =>
-    useReaderStore.setState({
-      documents: [...docs, paper({ id: "epub", title: "EPUB", type: "epub" })],
-    }),
-  );
+it("exports the batch selection through the shared export dialog in pick order", async () => {
   await act(async () => button("批量").click());
   expect(button("导出").disabled).toBe(true);
-  await act(async () => usePaperUI.getState().setPicked(["epub"]));
-  expect(button("导出").disabled).toBe(true);
-  await act(async () => usePaperUI.getState().setPicked(["b", "a", "epub"]));
-  const trigger = button("导出");
-  await act(async () => {
-    trigger.click();
-    trigger.click();
-  });
-  expect(exportAnnotatedPDFWithToast).toHaveBeenCalledExactlyOnceWith(docs[1]);
-  expect(trigger.disabled).toBe(true);
-  // Changing the selection during export does not change the captured batch.
-  await act(async () => usePaperUI.getState().setPicked(["epub"]));
-  await act(async () => finishFirst(1));
-  expect(exportAnnotatedPDFWithToast).toHaveBeenCalledTimes(2);
-  expect(exportAnnotatedPDFWithToast).toHaveBeenNthCalledWith(2, docs[0]);
-  expect(button("导出").disabled).toBe(true);
+  await act(async () => usePaperUI.getState().setPicked(["b", "a"]));
+  await act(async () => button("导出").click());
+  const dialog = document.querySelector('[role="dialog"]')!;
+  expect(dialog.textContent).toContain("导出 2 篇文档");
+  expect(dialog.textContent).not.toContain("复制 Markdown");
+  const toggles = [...dialog.querySelectorAll<HTMLButtonElement>("button")];
+  await act(async () =>
+    toggles.find((el) => el.textContent === "批注")!.click(),
+  );
+  await act(async () =>
+    toggles.find((el) => el.textContent === "原文")!.click(),
+  );
+  await act(async () =>
+    toggles.find((el) => el.textContent === "导出")!.click(),
+  );
+  // Papers without annotations are skipped instead of stopping the batch.
+  expect(vi.mocked(api.annotations).mock.calls.map(([id]) => id)).toEqual([
+    docs[1].id,
+    docs[0].id,
+  ]);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
 it("shows optional metadata columns and sorts publication dates without inventing missing precision", async () => {
