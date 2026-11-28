@@ -590,7 +590,7 @@ export function App() {
               <div className="window-drag-handle" aria-hidden="true" />
               <LibraryModeSwitcher mode={mode} onChange={switchMode} />
               <Button
-                className="w-full justify-between"
+                className="w-full justify-between rounded-full"
                 variant="outline"
                 onClick={() => setCommand(true)}
               >
