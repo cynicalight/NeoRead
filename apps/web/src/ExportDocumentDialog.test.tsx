@@ -98,7 +98,7 @@ const mount = async (load = false) =>
   act(async () =>
     root.render(
       <ExportDocumentDialog
-        document={doc}
+        documents={[doc]}
         annotations={load ? undefined : annotations}
         onClose={close}
       />,

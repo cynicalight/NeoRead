@@ -1,3 +1,5 @@
+import { TriangleAlert } from "lucide-react";
+import { modifiedOriginalLabel } from "../original-integrity";
 import { usePaperColumns } from "./PaperColumns";
 import { setPaperDragImage } from "./paper-drag-image";
 import type { TableColumn } from "./columns";
@@ -88,7 +90,6 @@ import { TrashView } from "../TrashView";
 import { BookCoverImage } from "../book-cover";
 import { CoverProcessing } from "../ProcessingStatus";
 import { useCardZoom } from "../useCardZoom";
-import { exportAnnotatedPDFWithToast } from "../annotated-pdf-export";
 import { trashWithUndo } from "../library-actions";
 import { displayTitleTranslation } from "../library";
 import { toast } from "sonner";
@@ -242,7 +243,9 @@ export function PaperLibrary({
       reverse,
     ],
   );
-  const [exportDocument, setExportDocument] = useState<Document | null>(null);
+  const [exportDocuments, setExportDocuments] = useState<Document[] | null>(
+    null,
+  );
   const [merging, setMerging] = useState<Document[] | null>(null);
   const [tagging, setTagging] = useState<string[] | null>(null);
   const [journalRankConfig, setJournalRankConfig] =
@@ -300,23 +303,6 @@ export function PaperLibrary({
   const selected = documents.find((d) => d.id === selectedId);
   const pickedDocs = documents.filter((d) => picked.has(d.id));
   const pickedById = new Map(pickedDocs.map((doc) => [doc.id, doc]));
-  const pickedPDFs = [...picked]
-    .map((id) => pickedById.get(id))
-    .filter((doc): doc is Document => doc?.type === "pdf");
-  const [exportingPDFs, setExportingPDFs] = useState(false);
-  const pdfExportRunning = useRef(false);
-  const exportPickedPDFs = async () => {
-    if (pdfExportRunning.current || !pickedPDFs.length) return;
-    pdfExportRunning.current = true;
-    setExportingPDFs(true);
-    try {
-      // Each export reports its own result and handles failure before continuing.
-      for (const doc of pickedPDFs) await exportAnnotatedPDFWithToast(doc);
-    } finally {
-      pdfExportRunning.current = false;
-      setExportingPDFs(false);
-    }
-  };
   const categories = paperCategories(prefs, documents);
   const category = view.startsWith("folder:") ? view.slice(7) : "";
   const smart = prefs.smartCategories || [];
@@ -537,7 +523,7 @@ export function PaperLibrary({
     return result;
   };
   const actions: PaperMenuActions = {
-    export: setExportDocument,
+    export: (doc) => setExportDocuments([doc]),
     open: openDocument,
     addAttachment: (doc, kind) => {
       useAttachments.setState({ selected: null });
@@ -896,187 +882,6 @@ export function PaperLibrary({
             aria-label={graph ? "论文图谱" : "论文列表"}
             onKeyDown={onListKey}
           >
-            {picking && (
-              <div
-                className="paper-batch-bar"
-                role="toolbar"
-                aria-label="批量操作"
-              >
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={allPicked}
-                    indeterminate={picked.size > 0 && !allPicked}
-                    onCheckedChange={() =>
-                      allPicked
-                        ? ui.setPicked(
-                            [...picked].filter(
-                              (id) => !visibleIds.includes(id),
-                            ),
-                          )
-                        : ui.setPicked([...picked, ...visibleIds])
-                    }
-                  />
-                  全选
-                </label>
-                <span className="text-sm text-muted-foreground" role="status">
-                  已选 {picked.size} 篇
-                </span>
-                <div className="ml-auto flex flex-wrap items-center gap-1">
-                  {openDocuments && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!pickedDocs.length}
-                      onClick={() => {
-                        openDocuments(pickedDocs);
-                        ui.stopPicking();
-                      }}
-                    >
-                      在标签页中打开
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    title="导出带批注的 PDF"
-                    disabled={!pickedPDFs.length || exportingPDFs}
-                    onClick={() => void exportPickedPDFs()}
-                  >
-                    {exportingPDFs ? (
-                      <Loader2 className="animate-spin" />
-                    ) : (
-                      <FileDown />
-                    )}
-                    {exportingPDFs ? "正在导出…" : "导出"}
-                  </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={!pickedDocs.length}
-                        />
-                      }
-                    >
-                      <FolderPlus />
-                      分类
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent className="max-h-80 w-48">
-                      {flattenCategories(categoryTree(categories)).map(
-                        (node) => (
-                          <DropdownMenuItem
-                            key={node.name}
-                            onClick={() =>
-                              void addToCategory(pickedDocs, node.name)
-                            }
-                          >
-                            <span
-                              className="truncate"
-                              style={{ paddingLeft: node.depth * 12 }}
-                            >
-                              {node.label}
-                            </span>
-                          </DropdownMenuItem>
-                        ),
-                      )}
-                      {categories.length > 0 && <DropdownMenuSeparator />}
-                      <DropdownMenuItem
-                        onClick={() => actions.newCategory(pickedDocs)}
-                      >
-                        <FolderPlus />
-                        新建分类并放入…
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  {category && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={!pickedDocs.length}
-                      onClick={() =>
-                        void removeFromCategory(pickedDocs, category)
-                      }
-                    >
-                      <FolderMinus />
-                      移出当前分类
-                    </Button>
-                  )}
-                  <Button
-                    size="icon-sm"
-                    aria-label="星标"
-                    title="星标"
-                    variant="ghost"
-                    disabled={!pickedDocs.length}
-                    onClick={() =>
-                      void setStarred(
-                        pickedDocs,
-                        !pickedDocs.every((d) => d.favorite),
-                      )
-                    }
-                  >
-                    <Star />
-                  </Button>
-                  <Button
-                    size="icon-sm"
-                    aria-label="导出引用"
-                    title="导出引用"
-                    variant="ghost"
-                    disabled={!pickedDocs.length}
-                    onClick={() =>
-                      exportCitations(pickedDocs, `${pickedDocs.length} 篇论文`)
-                    }
-                  >
-                    <Quote />
-                  </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          size="icon-sm"
-                          aria-label="标签"
-                          title="标签"
-                          variant="ghost"
-                          disabled={!pickedDocs.length}
-                        />
-                      }
-                    >
-                      <Tag />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent className="max-h-80 w-48">
-                      {tags.map((tag) => (
-                        <DropdownMenuCheckboxItem
-                          key={tag}
-                          checked={pickedDocs.every((d) => hasTag(d, tag))}
-                          onCheckedChange={() =>
-                            void toggleTagFor(pickedDocs, tag)
-                          }
-                        >
-                          <span className="truncate">#{tag}</span>
-                        </DropdownMenuCheckboxItem>
-                      ))}
-                      {tags.length > 0 && <DropdownMenuSeparator />}
-                      <DropdownMenuItem
-                        onClick={() => actions.newTag(pickedDocs)}
-                      >
-                        <Tag />
-                        新标签…
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  <Button
-                    size="icon-sm"
-                    aria-label="移到回收站"
-                    title="移到回收站"
-                    variant="destructive-ghost"
-                    disabled={!pickedDocs.length}
-                    onClick={() => void trashPapers(pickedDocs, true)}
-                  >
-                    <Trash2 />
-                  </Button>
-                </div>
-              </div>
-            )}
             {loading ? (
               <div className="empty-state">
                 <Loader2 className="animate-spin text-muted-foreground" />
@@ -1273,6 +1078,185 @@ export function PaperLibrary({
               onToggle={() => (picking ? ui.stopPicking() : ui.startPicking())}
             />
           )}
+          {picking && (
+            <div
+              className="paper-batch-bar"
+              role="toolbar"
+              aria-label="批量操作"
+            >
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={allPicked}
+                  indeterminate={picked.size > 0 && !allPicked}
+                  onCheckedChange={() =>
+                    allPicked
+                      ? ui.setPicked(
+                          [...picked].filter((id) => !visibleIds.includes(id)),
+                        )
+                      : ui.setPicked([...picked, ...visibleIds])
+                  }
+                />
+                全选
+              </label>
+              <span className="text-sm text-muted-foreground" role="status">
+                已选 {picked.size} 篇
+              </span>
+              <div className="ml-auto flex items-center gap-1">
+                {openDocuments && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!pickedDocs.length}
+                    onClick={() => {
+                      openDocuments(pickedDocs);
+                      ui.stopPicking();
+                    }}
+                  >
+                    在标签页中打开
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!pickedDocs.length}
+                  onClick={() =>
+                    setExportDocuments(
+                      [...picked].flatMap((id) => {
+                        const doc = pickedById.get(id);
+                        return doc ? [doc] : [];
+                      }),
+                    )
+                  }
+                >
+                  <FileDown />
+                  导出
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!pickedDocs.length}
+                      />
+                    }
+                  >
+                    <FolderPlus />
+                    分类
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="max-h-80 w-48">
+                    {flattenCategories(categoryTree(categories)).map((node) => (
+                      <DropdownMenuItem
+                        key={node.name}
+                        onClick={() =>
+                          void addToCategory(pickedDocs, node.name)
+                        }
+                      >
+                        <span
+                          className="truncate"
+                          style={{ paddingLeft: node.depth * 12 }}
+                        >
+                          {node.label}
+                        </span>
+                      </DropdownMenuItem>
+                    ))}
+                    {categories.length > 0 && <DropdownMenuSeparator />}
+                    <DropdownMenuItem
+                      onClick={() => actions.newCategory(pickedDocs)}
+                    >
+                      <FolderPlus />
+                      新建分类并放入…
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {category && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!pickedDocs.length}
+                    onClick={() =>
+                      void removeFromCategory(pickedDocs, category)
+                    }
+                  >
+                    <FolderMinus />
+                    移出当前分类
+                  </Button>
+                )}
+                <Button
+                  size="icon-sm"
+                  aria-label="星标"
+                  title="星标"
+                  variant="ghost"
+                  disabled={!pickedDocs.length}
+                  onClick={() =>
+                    void setStarred(
+                      pickedDocs,
+                      !pickedDocs.every((d) => d.favorite),
+                    )
+                  }
+                >
+                  <Star />
+                </Button>
+                <Button
+                  size="icon-sm"
+                  aria-label="导出引用"
+                  title="导出引用"
+                  variant="ghost"
+                  disabled={!pickedDocs.length}
+                  onClick={() =>
+                    exportCitations(pickedDocs, `${pickedDocs.length} 篇论文`)
+                  }
+                >
+                  <Quote />
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        aria-label="标签"
+                        title="标签"
+                        variant="ghost"
+                        disabled={!pickedDocs.length}
+                      />
+                    }
+                  >
+                    <Tag />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="max-h-80 w-48">
+                    {tags.map((tag) => (
+                      <DropdownMenuCheckboxItem
+                        key={tag}
+                        checked={pickedDocs.every((d) => hasTag(d, tag))}
+                        onCheckedChange={() =>
+                          void toggleTagFor(pickedDocs, tag)
+                        }
+                      >
+                        <span className="truncate">#{tag}</span>
+                      </DropdownMenuCheckboxItem>
+                    ))}
+                    {tags.length > 0 && <DropdownMenuSeparator />}
+                    <DropdownMenuItem
+                      onClick={() => actions.newTag(pickedDocs)}
+                    >
+                      <Tag />
+                      新标签…
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Button
+                  size="icon-sm"
+                  aria-label="移到回收站"
+                  title="移到回收站"
+                  variant="destructive-ghost"
+                  disabled={!pickedDocs.length}
+                  onClick={() => void trashPapers(pickedDocs, true)}
+                >
+                  <Trash2 />
+                </Button>
+              </div>
+            </div>
+          )}
           <DetailSheet
             open={!!selected && !picking}
             onClose={() => ui.select(null)}
@@ -1298,11 +1282,11 @@ export function PaperLibrary({
           </DetailSheet>
         </div>
       )}
-      {exportDocument && (
+      {exportDocuments && (
         <ExportDocumentDialog
-          key={exportDocument.id}
-          document={exportDocument}
-          onClose={() => setExportDocument(null)}
+          key={exportDocuments.map((doc) => doc.id).join()}
+          documents={exportDocuments}
+          onClose={() => setExportDocuments(null)}
         />
       )}
       {exporting && (
@@ -1612,6 +1596,14 @@ function PaperRow({
         )}
         {doc.favorite && (
           <Star className="mr-1 inline size-3 fill-current text-amber-500" />
+        )}
+        {doc.originalModified && (
+          <span
+            aria-label={modifiedOriginalLabel}
+            title={modifiedOriginalLabel}
+          >
+            <TriangleAlert className="mr-1 inline size-3.5 text-destructive" />
+          </span>
         )}
         {doc.title}
       </span>

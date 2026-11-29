@@ -49,7 +49,7 @@ export function SearchInput({
         }}
         value={value}
         disabled={disabled}
-        className={cn(value && "pr-7", className)}
+        className={cn("rounded-full px-3", value && "pr-7", className)}
         onMouseDown={(event) => {
           focusingClick.current =
             document.activeElement !== event.currentTarget;

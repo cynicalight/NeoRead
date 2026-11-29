@@ -75,7 +75,7 @@ export function BookDetail({
       {exporting && (
         <ExportDocumentDialog
           key={doc.id}
-          document={doc}
+          documents={[doc]}
           onClose={() => setExporting(false)}
         />
       )}
