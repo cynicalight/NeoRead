@@ -11,6 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { splitFormulaTag } from "./formulaNumbers";
 import { reflowSourceParts } from "./reflow";
 import {
   citationHref,
@@ -281,17 +282,17 @@ function TranslationContent({
     (translation.status === "complete" || preservedFailure) &&
     translation.formulaMarkdown
   ) {
+    const tagged = splitFormulaTag(translation.formulaMarkdown);
+    const number = tagged.number ?? formulaNumber;
     return (
       <>
         <Suspense
-          fallback={
-            <FormulaRow number={formulaNumber}>{formulaFallback}</FormulaRow>
-          }
+          fallback={<FormulaRow number={number}>{formulaFallback}</FormulaRow>}
         >
           <FormulaFragment
-            content={translation.formulaMarkdown}
+            content={tagged.markdown}
             fallback={formulaFallback}
-            number={formulaNumber}
+            number={number}
           />
         </Suspense>
         {showTranslation && preservedFailure}
