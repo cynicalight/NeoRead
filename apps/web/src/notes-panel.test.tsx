@@ -9,6 +9,7 @@ import { paper } from "./papers/fixtures";
 import { tabCloseWarning } from "./document-tab-guards";
 vi.mock("@neoread/api", () => ({
   api: {
+    epubBlocks: vi.fn(),
     documentNote: vi.fn(async () => ({ body: "" })),
     saveDocumentNote: vi.fn(async (_id: string, body: string) => ({ body })),
   },
@@ -134,6 +135,102 @@ it("lists records in reading order", () => {
   ]);
 });
 
+it.each([
+  {
+    action: "resolved",
+    next: annotations.map((a) =>
+      a.id === "q-open" ? { ...a, resolved: true } : a,
+    ),
+    expected: ["第 1 页", "Why?"],
+  },
+  {
+    action: "answered",
+    next: annotations.map((a) =>
+      a.id === "q-open" ? { ...a, answerId: "m1" } : a,
+    ),
+    expected: ["第 1 页", "Why?"],
+  },
+  {
+    action: "deleted",
+    next: annotations.filter((a) => a.id !== "q-open"),
+    expected: ["第 1 页"],
+  },
+])(
+  "can clear the pending filter after the last question is $action",
+  async ({ next, expected }) => {
+    await act(async () => button("问题").click());
+    await act(async () => button("只看待回答").click());
+    expect(cards()).toEqual(["Why?"]);
+
+    await act(async () =>
+      root.render(
+        <NotesPanel
+          document={paper({ id: "p" })}
+          annotations={next}
+          messages={messages}
+          deleting={new Set()}
+          answering={new Set()}
+          {...handlers}
+        />,
+      ),
+    );
+    expect(cards()).toEqual([]);
+    expect(button("只看待回答（0）")?.getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(host.querySelector(".notes-empty")?.textContent).toBe(
+      "暂无待回答的问题",
+    );
+
+    await act(async () => button("全部").click());
+    expect(cards()).toHaveLength(next.length);
+    await act(async () => button("问题").click());
+    await act(async () => button("只看待回答（0）").click());
+    expect(cards()).toEqual(expected);
+    expect(button("只看待回答")).toBeUndefined();
+  },
+);
+
+it("toggles the pending filter while an open question exists", async () => {
+  await act(async () => button("问题").click());
+  await act(async () => button("只看待回答").click());
+  expect(cards()).toEqual(["Why?"]);
+  expect(button("只看待回答（1）").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => button("只看待回答").click());
+  expect(cards()).toEqual(["第 1 页", "Why?"]);
+});
+
+it("shows each highlight's saved color on its quote", async () => {
+  const colored = [
+    mark({ id: "yellow", quote: "yellow", color: "#e6b94c" }),
+    mark({ id: "green", quote: "green", color: "#6cc58c" }),
+    mark({ id: "blue", quote: "blue", color: "#5b9fe8", kind: "underline" }),
+    mark({ id: "red", quote: "red", color: "#e8746b" }),
+  ];
+  await act(async () =>
+    root.render(
+      <NotesPanel
+        document={paper({ id: "p" })}
+        annotations={colored}
+        messages={[]}
+        deleting={new Set()}
+        answering={new Set()}
+        {...handlers}
+      />,
+    ),
+  );
+  const borders = Array.from(
+    host.querySelectorAll<HTMLElement>(".note-quote"),
+    (node) => node.style.borderLeftColor,
+  );
+  expect(borders).toEqual([
+    "rgb(230, 185, 76)",
+    "rgb(108, 197, 140)",
+    "rgb(91, 159, 232)",
+    "rgb(232, 116, 107)",
+  ]);
+});
+
 it("searches quoted text and note content within the active filter", async () => {
   const search = host.querySelector<HTMLInputElement>(
     'input[aria-label="搜索批注内容"]',
@@ -166,7 +263,8 @@ it("searches quoted text and note content within the active filter", async () =>
 
 it("edits a note in place", async () => {
   await act(async () => button("编辑批注").click());
-  const field = host.querySelector<HTMLTextAreaElement>('[aria-label="批注"]')!;
+  await act(async () => button("源码").click());
+  const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
   await act(async () => type(field, "Checked twice"));
   expect(host.querySelector('[aria-label="标签"]')).toBeNull();
   expect(host.querySelector('[aria-label="按标签筛选"]')).toBeNull();
@@ -182,13 +280,126 @@ it("edits a note in place", async () => {
 it("warns before closing the tab with an unsaved inline note", async () => {
   await act(async () => button("编辑批注").click());
   expect(tabCloseWarning("p")).toBeNull();
-  const field = host.querySelector<HTMLTextAreaElement>('[aria-label="批注"]')!;
+  await act(async () => button("源码").click());
+  const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
   await act(async () => type(field, "Unsaved thought"));
   expect(tabCloseWarning("p")?.message).toContain("批注尚未保存");
-  await act(async () => button("取消").click());
+  await act(async () =>
+    field.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
+  );
   expect(tabCloseWarning("p")).toBeNull();
 });
 
 it("keeps paper notes out of the annotation panel", () => {
   expect(host.querySelector(".paper-note")).toBeNull();
+});
+
+it("renders EPUB annotations in saved source order without requesting full-book blocks", async () => {
+  const blocks = [
+    {
+      id: "z-first",
+      label: "text",
+      text: "Where TypeScript is special",
+      location: { type: "epub" as const, href: "ch.xhtml" },
+    },
+    {
+      id: "a-next",
+      label: "text",
+      text: "At this point you may be thinking",
+      location: { type: "epub" as const, href: "ch.xhtml" },
+    },
+  ];
+  vi.mocked(api.epubBlocks).mockRejectedValue(
+    new Error("book source unavailable"),
+  );
+  const earlier = mark({
+    id: "earlier",
+    quote: blocks[0].text,
+    location: {
+      type: "epub",
+      href: "ch.xhtml",
+      blockId: blocks[0].id,
+      order: { chapter: 0, block: 0 },
+      start: 0,
+      progression: 0.08,
+    },
+  });
+  const later = mark({
+    id: "later",
+    quote: blocks[1].text,
+    location: {
+      type: "epub",
+      href: "ch.xhtml",
+      blockId: blocks[1].id,
+      order: { chapter: 0, block: 1 },
+      start: 0,
+    },
+  });
+  await act(async () =>
+    root.render(
+      <NotesPanel
+        document={paper({ id: "epub", type: "epub" })}
+        annotations={[later, earlier]}
+        messages={[]}
+        deleting={new Set()}
+        answering={new Set()}
+        {...handlers}
+      />,
+    ),
+  );
+  expect(cards()).toEqual([earlier.quote, later.quote]);
+  expect(api.epubBlocks).not.toHaveBeenCalled();
+});
+
+it("renders Markdown in saved sidebar annotations", async () => {
+  await act(async () =>
+    root.render(
+      <NotesPanel
+        document={paper({ id: "p" })}
+        annotations={[mark({ kind: "note", note: "## 要点\n\n**重点**" })]}
+        messages={[]}
+        deleting={new Set()}
+        answering={new Set()}
+        {...handlers}
+      />,
+    ),
+  );
+  expect(host.querySelector(".note-card h2")?.textContent).toBe("要点");
+  expect(host.querySelector(".note-card strong")?.textContent).toBe("重点");
+});
+
+it("retains the Markdown draft and close warning when saving fails", async () => {
+  handlers.onSave.mockResolvedValueOnce(false);
+  await act(async () => button("编辑批注").click());
+  await act(async () => button("源码").click());
+  const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  await act(async () => type(field, "# 尚未保存\n\n**草稿**"));
+  await act(async () => button("保存").click());
+  expect(handlers.onSave).toHaveBeenCalledWith(annotations[3], {
+    note: "# 尚未保存\n\n**草稿**",
+    tags: ["existing-tag"],
+  });
+  expect(host.querySelector("textarea")?.value).toBe("# 尚未保存\n\n**草稿**");
+  expect(tabCloseWarning("p")?.message).toContain("批注尚未保存");
+});
+
+it("keeps unsupported HTML visible as inert text in saved sidebar annotations", async () => {
+  const note = "<section>保留原内容</section>";
+  await act(async () =>
+    root.render(
+      <NotesPanel
+        document={paper({ id: "p" })}
+        annotations={[mark({ kind: "note", note })]}
+        messages={[]}
+        deleting={new Set()}
+        answering={new Set()}
+        {...handlers}
+      />,
+    ),
+  );
+  const preview = host.querySelector(".note-card .message-markdown")!;
+  expect(preview.textContent).toBe(note);
+  expect(preview.querySelector("section")).toBeNull();
 });

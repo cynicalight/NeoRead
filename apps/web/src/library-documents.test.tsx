@@ -115,9 +115,58 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   withDetail = false;
 });
+it("applies the existing author preference to books immediately", async () => {
+  await act(async () => {
+    useReaderStore.setState({
+      documents: [{ ...docs[0], author: "Book Author" }],
+      libraryPreferences: { mode: "books", papers: {} },
+    });
+  });
+  expect(host.querySelector(".cover-author")?.textContent).toBe("Book Author");
+  await act(async () => {
+    useReaderStore.setState({
+      libraryPreferences: { mode: "books", papers: { showAuthors: false } },
+    });
+  });
+  expect(host.querySelector(".cover-author")).toBeNull();
+  await act(async () => {
+    useReaderStore.setState({
+      libraryPreferences: { mode: "books", papers: { showAuthors: true } },
+    });
+  });
+  expect(host.querySelector(".cover-author")?.textContent).toBe("Book Author");
+});
+
+it("shows a book translation only when enabled and distinct from the title", async () => {
+  await act(async () =>
+    useReaderStore.setState({
+      documents: [
+        { ...docs[0], metadata: { translatedTitle: "  阿尔法  " } },
+        { ...docs[1], metadata: { translatedTitle: " beta " } },
+      ],
+      libraryPreferences: { mode: "books" },
+    }),
+  );
+  expect(host.textContent).not.toContain("阿尔法");
+  await act(async () =>
+    useReaderStore.setState({
+      libraryPreferences: { mode: "books", showBilingualTitles: true },
+    }),
+  );
+  expect(
+    [...host.querySelectorAll(".book-title")].map((title) => title.textContent),
+  ).toEqual(["Alpha阿尔法", "Beta"]);
+  await act(async () =>
+    useReaderStore.setState({
+      libraryPreferences: { mode: "books", showBilingualTitles: false },
+    }),
+  );
+  expect(host.textContent).not.toContain("阿尔法");
+});
 const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-    (b) => b.textContent?.trim() === label,
+    (b) =>
+      b.textContent?.trim() === label || b.getAttribute("aria-label") === label,
   )!;
 it("moves selected documents to the trash, keeps failures and offers an undo", async () => {
   await act(async () => button("批量").click());

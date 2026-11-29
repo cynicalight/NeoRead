@@ -1,8 +1,14 @@
+import { searchExcerpt } from "./search-excerpt";
 import { selectionContext } from "./selection-context";
 import {
-  annotationsInRects,
-  sentenceRectsAtPoint,
+  annotationsAtPoint,
+  type AnnotationRange,
 } from "../translation/annotation-hover";
+import {
+  addNoteAnchorSource,
+  noteAnchorsChanged,
+  visibleIn,
+} from "./note-anchors";
 import { api } from "@neoread/api";
 import type {
   Annotation,
@@ -22,19 +28,21 @@ import type {
 } from "@neoread/core";
 import { toast } from "sonner";
 import { openExternalLink } from "../reading-links";
+import { sourceFont } from "../appearance";
 import { defaultTheme } from "@neoread/core";
 import { isSelectionToolbar, selectionAnchor } from "./selection-anchor";
 import { sentenceBounds } from "./sentence-selection";
 import {
   blockOffset,
+  sourceEPUBSelection,
   blockRange,
   resolveEPUBLocation,
 } from "./epub-web-location";
-import { animatePDFScroll } from "./pdf-scroll";
 import { EPUBBlockOverlay, epubBlockRect } from "./epub-block-focus";
 import "./epub-web.css";
 
 let sequence = 0;
+const focusRule = "background-color: #3b82f666; color: inherit";
 type Chapter = {
   info: EPUBChapter;
   weight: number;
@@ -52,15 +60,27 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private theme = defaultTheme;
   private selection: ReaderSelection | null = null;
   private annotations: Annotation[] = [];
-  private marks: { id: string; range: Range }[] = [];
+  private marks: AnnotationRange[] = [];
+  /** Last range of each annotation that has note text. */
+  private noted: { id: string; range: Range; color: string }[] = [];
+  private noteLayer = document.createElement("div");
   private focus: EPUBLocation[] = [];
-  private names: string[] = [];
+  /**
+   * One CSS highlight per mark style, named once. Per-annotation names made
+   * every repaint rewrite the stylesheet and restyle the whole document, at a
+   * cost that grew with both the DOM and the number of annotations.
+   */
+  private names = new Map<string, string>();
   private prefix = `epub-web-${++sequence}`;
   private style = document.createElement("style");
   private abort = new AbortController();
   private observer?: IntersectionObserver;
   private resize?: ResizeObserver;
   private frame = 0;
+  // Width changes reflow every loaded chapter each frame of a divider drag.
+  // Keep the anchor fixed then and report once the width settles.
+  private width = 0;
+  private widthSettle?: ReturnType<typeof setTimeout>;
   private navigation = 0;
   private followOperation = 0;
   private restoring = false;
@@ -91,6 +111,17 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       (block, action) => this.events.epubBlockAction?.(block, action),
     );
     const signal = this.abort.signal;
+    signal.addEventListener(
+      "abort",
+      addNoteAnchorSource((id) => {
+        const range = this.noted.find((note) => note.id === id)?.range;
+        const rect = Array.from(range?.getClientRects?.() ?? [])
+          .filter((r) => r.width > 0 && r.height > 0)
+          .at(-1);
+        const visible = visibleIn(container, rect);
+        return visible && { rect: visible, scale: 1 };
+      }),
+    );
     container.addEventListener("scroll", this.onScroll, {
       passive: true,
       signal,
@@ -140,6 +171,8 @@ export class EPUBReaderAdapter implements ReaderAdapter {
           current.startContainer instanceof Element
             ? current.startContainer
             : current.startContainer.parentElement;
+        // Reflowed translations inside a source paragraph select themselves.
+        if (element?.closest("[data-translation-block]")) return;
         const id =
           element?.closest<HTMLElement>("[data-epub-run]")?.dataset.epubRun ??
           element?.closest<HTMLElement>("[data-epub-block]")?.dataset.epubBlock;
@@ -261,10 +294,22 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       for (const chapter of this.chapters) this.observer.observe(chapter.node);
     }
     if (typeof ResizeObserver !== "undefined") {
+      this.width = this.container.clientWidth;
       this.resize = new ResizeObserver(() => {
         if (this.container.closest("[inert]")) return;
+        // Restore the scroll position before writing note markers so the
+        // anchor read does not force a second layout.
         this.preserveAnchor();
-        this.onScroll();
+        this.placeNotes();
+        const width = this.container.clientWidth;
+        if (width !== this.width) {
+          this.width = width;
+          clearTimeout(this.widthSettle);
+          this.widthSettle = setTimeout(() => {
+            this.widthSettle = undefined;
+            this.onScroll();
+          }, 150);
+        } else if (this.widthSettle === undefined) this.onScroll();
       });
       for (const chapter of this.chapters) this.resize.observe(chapter.node);
       this.resize.observe(this.container);
@@ -275,7 +320,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private estimate(info: EPUBChapter) {
     const width = Math.max(
       240,
-      Math.min(864, this.container.clientWidth) - this.theme.margin * 2,
+      this.container.clientWidth - this.theme.readingMargin * 2,
     );
     const font = this.theme.fontSize * 16;
     return Math.max(
@@ -415,6 +460,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       if (
         this.disposed ||
         this.restoring ||
+        this.widthSettle !== undefined ||
         !this.container.clientHeight ||
         !this.container.clientWidth
       )
@@ -456,15 +502,17 @@ export class EPUBReaderAdapter implements ReaderAdapter {
           (c) => c.node.getBoundingClientRect().bottom > top,
         ) ?? this.chapters.at(-1));
     if (!chapter?.loaded) return;
+    // Reflowed translations stand in for source the reader hides.
     const elements = Array.from(
-      chapter.node.querySelectorAll<HTMLElement>("[data-epub-block]"),
+      chapter.node.querySelectorAll<HTMLElement>(
+        "[data-epub-block], [data-reflow-block]",
+      ),
     );
     const element = atEnd
       ? elements.at(-1)
       : elements.find((n) => n.getBoundingClientRect().bottom > top);
-    const block = chapter.info.blocks.find(
-      (b) => b.id === element?.dataset.epubBlock,
-    );
+    const id = element?.dataset.epubBlock ?? element?.dataset.reflowBlock;
+    const block = chapter.info.blocks.find((b) => b.id === id);
     const before = chapter.info.blocks
       .slice(0, block ? chapter.info.blocks.indexOf(block) : 0)
       .reduce((n, b) => n + b.text.length, 0);
@@ -483,7 +531,14 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       type: "epub",
       href: chapter.info.href,
       progression,
-      ...(block ? { blockId: block.id, start: offset, end: offset } : {}),
+      ...(block
+        ? {
+            blockId: block.id,
+            order: block.location.order,
+            start: offset,
+            end: offset,
+          }
+        : {}),
     };
     this.emitLocation();
     if (block) this.reportReadingAnchor(block.id);
@@ -500,6 +555,18 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     );
   }
   private visibleOffset(block: EPUBReadingBlock, top: number) {
+    // Hidden source text has no geometry; measure its visible translation.
+    const whole = blockRange(this.container, {
+      block,
+      start: 0,
+      end: block.text.length,
+    });
+    if (whole?.getClientRects && !whole.getClientRects().length) {
+      const r = this.blockElement(block.id)?.getBoundingClientRect();
+      if (!r?.height) return 0;
+      const fraction = Math.max(0, Math.min(1, (top - r.top) / r.height));
+      return Math.round(fraction * block.text.length);
+    }
     let start = 0,
       end = block.text.length;
     while (start < end) {
@@ -600,26 +667,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       }
       if (this.disposed || revision !== this.navigation) return;
       const range = slices[0] && blockRange(this.container, slices[0]);
-      let legacy: {
-        locations?: {
-          fragments?: string[];
-          progression?: number;
-          domRange?: unknown;
-          textRange?: unknown;
-        };
-        text?: { highlight?: string };
-      } = {};
-      try {
-        const parsed = JSON.parse(location.locator || "{}");
-        if (parsed && typeof parsed === "object") legacy = parsed;
-      } catch {
-        /* Fall back to a saved quote. */
-      }
-      const progression = location.progression ?? legacy.locations?.progression;
+      const progression = location.progression;
       let target: HTMLElement | undefined;
-      const fragment =
-        location.href.split("#").slice(1).join("#") ||
-        legacy.locations?.fragments?.[0];
+      const fragment = location.href.split("#").slice(1).join("#");
       if (fragment) {
         let decoded = fragment;
         try {
@@ -633,11 +683,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       }
       if (
         !slices.length &&
-        (location.blockId ||
-          location.quote ||
-          legacy.text?.highlight ||
-          legacy.locations?.domRange ||
-          legacy.locations?.textRange)
+        (location.unresolved || location.blockId || location.quote)
       )
         throw new Error("未能唯一定位这段原文，笔记已保留。请使用书内搜索。");
       if (fragment && !target) throw new Error("未能定位此目录条目");
@@ -671,8 +717,15 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       if (!slices.length && !target && progression)
         this.container.scrollTop +=
           chapter.node.getBoundingClientRect().height * progression;
+      const anchor =
+        fragmentBlock ??
+        slices[0]?.block ??
+        (!progression && !location.href.includes("#")
+          ? chapter.info.blocks[0]
+          : undefined);
       this.location = {
         ...canonical,
+        ...(anchor?.location.order ? { order: anchor.location.order } : {}),
         ...(fragmentBlock
           ? {
               blockId: fragmentBlock.id,
@@ -691,13 +744,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       };
       // Search results and source notes use native selection; sync locations only
       // focus/scroll and must not open a toolbar over translated selections.
-      if (
-        range &&
-        location.quote &&
-        !location.translation &&
-        !location.locator &&
-        !this.opening
-      ) {
+      if (range && location.quote && !location.translation && !this.opening) {
         const last = slices.at(-1)!;
         const end = blockRange(this.container, last);
         if (end) range.setEnd(end.endContainer, end.endOffset);
@@ -735,9 +782,13 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     }
   }
   private blockElement(id: string) {
-    return Array.from(
-      this.container.querySelectorAll<HTMLElement>("[data-epub-block]"),
-    ).find((n) => n.dataset.epubBlock === id);
+    const nodes = Array.from(
+      this.container.querySelectorAll<HTMLElement>(
+        "[data-epub-block], [data-reflow-block]",
+      ),
+    ).filter((n) => (n.dataset.epubBlock ?? n.dataset.reflowBlock) === id);
+    // Reflowed translation-only text hides the source; use what is visible.
+    return nodes.find((n) => n.getClientRects().length) ?? nodes[0];
   }
   async next() {
     this.container.scrollTop += this.container.clientHeight * 0.85;
@@ -789,11 +840,12 @@ export class EPUBReaderAdapter implements ReaderAdapter {
         if (!first || !last) continue;
         results.push({
           id: `${first.block.id}:${start - first.start}`,
-          excerpt: text.slice(Math.max(0, start - 35), end + 60),
+          excerpt: searchExcerpt(text, start, end),
           location: {
             type: "epub",
             href: chapter.info.href,
             blockId: first.block.id,
+            order: first.block.location.order,
             start: start - first.start,
             end: end - last.start,
             quote: match[0],
@@ -827,58 +879,20 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     const candidates = this.chapters
       .filter((c) => c.loaded && range.intersectsNode(c.node))
       .flatMap((c) => c.info.blocks);
-    const matches = candidates.filter((block) => {
-      const r = blockRange(this.container, {
-        block,
-        start: 0,
-        end: block.text.length,
-      });
-      return (
-        r &&
-        range.compareBoundaryPoints(Range.END_TO_START, r) < 0 &&
-        range.compareBoundaryPoints(Range.START_TO_END, r) > 0
-      );
-    });
-    const first = matches[0],
-      last = matches.at(-1);
-    if (!first || !last) return;
-    const location: EPUBLocation = {
-      type: "epub",
-      href: chapter.info.href,
-      blockId: first.id,
-      start: blockOffset(
-        this.container,
-        first,
-        range.startContainer,
-        range.startOffset,
-      ),
-      end: blockOffset(
-        this.container,
-        last,
-        range.endContainer,
-        range.endOffset,
-      ),
-      quote: selected.toString(),
-      progression:
-        (chapter.info.blocks
-          .slice(0, chapter.info.blocks.indexOf(first))
-          .reduce((n, b) => n + b.text.length, 0) +
-          blockOffset(
-            this.container,
-            first,
-            range.startContainer,
-            range.startOffset,
-          )) /
-        Math.max(1, chapter.info.characters),
-      ...(last.id !== first.id ? { endBlockId: last.id } : {}),
-      ...(last.location.href !== first.location.href
-        ? { endHref: last.location.href }
-        : {}),
-    };
+    const source = sourceEPUBSelection(this.container, range, candidates);
+    if (!source) return;
+    const firstIndex = chapter.info.blocks.findIndex(
+      (b) => b.id === source.location.blockId,
+    );
+    source.location.progression =
+      (chapter.info.blocks
+        .slice(0, firstIndex)
+        .reduce((n, b) => n + b.text.length, 0) +
+        (source.location.start ?? 0)) /
+      Math.max(1, chapter.info.characters);
     this.selection = {
       context: selectionContext(range, this.container),
-      text: selected.toString(),
-      location,
+      ...source,
       anchor: selectionAnchor(selected, pointer),
     };
     this.events.selection(this.selection);
@@ -906,17 +920,13 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       this.events.annotationHover?.(null);
       return;
     }
-    const rects = sentenceRectsAtPoint(target, event.clientX, event.clientY);
-    const byId = new Map(this.annotations.map((a) => [a.id, a]));
-    const ranges = this.marks.flatMap((mark) => {
-      const annotation = byId.get(mark.id);
-      return annotation ? [{ annotation, range: mark.range }] : [];
-    });
-    const matches = annotationsInRects(
+    // Only the marked text itself opens the note, not the rest of its sentence.
+    const { annotations: matches, rects } = annotationsAtPoint(
       this.container,
       this.annotations,
-      ranges,
-      rects,
+      this.marks,
+      event.clientX,
+      event.clientY,
     );
     this.events.annotationHover?.(
       matches.length
@@ -966,7 +976,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     this.events.annotation?.(
       hits.length
         ? {
-            ids: [...new Set(hits.map((h) => h.id))],
+            ids: [...new Set(hits.map((h) => h.annotation.id))],
             anchor: {
               x: event.clientX,
               top: event.clientY - 8,
@@ -982,68 +992,61 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     this.annotations = annotations;
     this.paint();
   }
+  annotationRanges() {
+    return this.marks;
+  }
   private paint() {
     this.marks = [];
-    for (const name of this.names) globalThis.CSS?.highlights?.delete(name);
-    this.names = [];
-    this.style.textContent = "";
-    const rules: string[] = [],
+    this.noted = [];
+    const groups = new Map<string, Range[]>(),
       unresolved: string[] = [];
-    const add = (ranges: Range[], color: string, underline = false) => {
-      if (
-        typeof Highlight === "undefined" ||
-        !globalThis.CSS?.highlights ||
-        !ranges.length
-      )
-        return;
-      const name = `${this.prefix}-${this.names.length}`;
-      CSS.highlights.set(name, new Highlight(...ranges));
-      this.names.push(name);
-      const tint = /^#[a-f\d]{6}$/i.test(color) ? color : "#facc15";
-      rules.push(
-        `::highlight(${name}) { ${underline ? `text-decoration: underline ${tint} 2px` : `background-color: ${tint}66; color: inherit`} }`,
-      );
-    };
     for (const annotation of this.annotations) {
       if (annotation.location.type !== "epub" || annotation.kind === "bookmark")
         continue;
       if (annotation.location.translation) continue;
-      const locations = [
-        {
-          ...annotation.location,
-          quote: annotation.location.quote || annotation.quote,
-        },
-      ];
+      const location = {
+        ...annotation.location,
+        quote: annotation.location.quote || annotation.quote,
+      };
+      if (!this.chapter(location.href)?.loaded) continue;
+      const slices = resolveEPUBLocation(location, this.blocks);
+      if (
+        !slices.length &&
+        (!location.endBlockId ||
+          this.blocks.some((b) => b.id === location.endBlockId))
+      )
+        unresolved.push(annotation.id);
       const ranges: Range[] = [];
-      for (const location of locations) {
-        if (!this.chapter(location.href)?.loaded) continue;
-        const slices = resolveEPUBLocation(location, this.blocks);
-        if (
-          !slices.length &&
-          (!location.endBlockId ||
-            this.blocks.some((b) => b.id === location.endBlockId))
-        )
-          unresolved.push(annotation.id);
-        for (const slice of slices) {
-          const range = blockRange(this.container, slice);
-          if (range) {
-            ranges.push(range);
-            this.marks.push({ id: annotation.id, range });
-          }
+      for (const slice of slices) {
+        const range = blockRange(this.container, slice);
+        if (range) {
+          ranges.push(range);
+          this.marks.push({ annotation, range });
         }
       }
-      add(ranges, annotation.color, annotation.kind === "underline");
+      if (!ranges.length) continue;
+      const tint = /^#[a-f\d]{6}$/i.test(annotation.color)
+        ? annotation.color
+        : "#facc15";
+      const rule =
+        annotation.kind === "underline"
+          ? `text-decoration: underline ${tint} 2px`
+          : `background-color: ${tint}66; color: inherit`;
+      const group = groups.get(rule);
+      if (group) group.push(...ranges);
+      else groups.set(rule, ranges);
+      if (annotation.note?.trim())
+        this.noted.push({
+          id: annotation.id,
+          range: ranges[ranges.length - 1]!,
+          color: annotation.color,
+        });
     }
-    add(
-      this.focus.flatMap((location) =>
-        resolveEPUBLocation(location, this.blocks).flatMap((slice) => {
-          const range = blockRange(this.container, slice);
-          return range ? [range] : [];
-        }),
-      ),
-      "#3b82f6",
-    );
-    this.style.textContent = rules.join("\n");
+    for (const [rule, name] of this.names)
+      if (!groups.has(rule)) globalThis.CSS?.highlights?.delete(name);
+    for (const [rule, ranges] of groups) this.setHighlight(rule, ranges);
+    this.paintFocus();
+    this.placeNotes();
     const key = [...new Set(unresolved)].sort().join(",");
     if (key && key !== this.unresolved)
       toast.error(
@@ -1051,13 +1054,90 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       );
     this.unresolved = key;
   }
+  /** Focused passages draw over annotations without repainting them. */
+  private paintFocus() {
+    if (typeof Highlight === "undefined" || !globalThis.CSS?.highlights) return;
+    // Its own name: a saved mark may use the same style string.
+    const name = `${this.prefix}-focus`;
+    if (!this.style.textContent) this.writeHighlightStyles();
+    const ranges = this.focus.flatMap((location) =>
+      resolveEPUBLocation(location, this.blocks).flatMap((slice) => {
+        const range = blockRange(this.container, slice);
+        return range ? [range] : [];
+      }),
+    );
+    if (!ranges.length) {
+      CSS.highlights.delete(name);
+      return;
+    }
+    const highlight = new Highlight(...ranges);
+    highlight.priority = 1;
+    CSS.highlights.set(name, highlight);
+  }
+  private setHighlight(rule: string, ranges: Range[]) {
+    if (typeof Highlight === "undefined" || !globalThis.CSS?.highlights) return;
+    let name = this.names.get(rule);
+    if (!name) {
+      name = `${this.prefix}-${this.names.size}`;
+      this.names.set(rule, name);
+      // The stylesheet changes only when a new mark style first appears.
+      this.writeHighlightStyles();
+    }
+    CSS.highlights.set(name, new Highlight(...ranges));
+  }
+  private writeHighlightStyles() {
+    this.style.textContent = [
+      `::highlight(${this.prefix}-focus) { ${focusRule} }`,
+      ...Array.from(
+        this.names,
+        ([body, id]) => `::highlight(${id}) { ${body} }`,
+      ),
+    ].join("\n");
+  }
+  /** Marks the end of each annotation that has a note. */
+  private placeNotes() {
+    const layer = this.noteLayer;
+    noteAnchorsChanged();
+    // Measuring would force a layout on every repaint; skip it without notes.
+    if (!this.noted.length) {
+      if (layer.parentElement) {
+        layer.replaceChildren();
+        layer.remove();
+      }
+      return;
+    }
+    const view = this.container.getBoundingClientRect();
+    const markers = this.noted.flatMap(({ range, color }) => {
+      const rect = Array.from(range.getClientRects?.() ?? [])
+        .filter((r) => r.width > 0 && r.height > 0)
+        .at(-1);
+      if (!rect) return [];
+      const marker = document.createElement("span");
+      marker.className = "neoread-note-marker";
+      marker.style.setProperty("--annotation-color", color);
+      marker.style.left = `${rect.right - view.left + this.container.scrollLeft}px`;
+      marker.style.top = `${rect.top - view.top + this.container.scrollTop}px`;
+      return [marker];
+    });
+    if (!markers.length) {
+      layer.replaceChildren();
+      layer.remove();
+      return;
+    }
+    layer.className = "epub-web-note-layer";
+    layer.setAttribute("aria-hidden", "true");
+    layer.replaceChildren(...markers);
+    if (layer.parentElement !== this.container) this.container.append(layer);
+  }
   async focusEPUBLocations(locations: EPUBLocation[]) {
+    // Every pointer, wheel and key input clears focus; most have none to clear.
+    if (!locations.length && !this.focus.length) return;
     this.focus = locations;
     for (const location of locations) {
       const chapter = this.chapter(location.href);
       if (chapter) await this.load(chapter);
     }
-    if (!this.disposed) this.paint();
+    if (!this.disposed) this.paintFocus();
   }
   hoverBlock(blockId: string | null) {
     this.blockOverlay.setLinkedBlock(blockId);
@@ -1074,18 +1154,17 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     const rect = epubBlockRect(this.container, anchor.blockId);
     if (!rect) return;
     const view = this.container.getBoundingClientRect();
-    await animatePDFScroll(
-      this.container,
-      this.container.scrollLeft,
+    // Scroll following runs every frame; an animation restarted each frame
+    // would not move until scrolling stopped.
+    this.container.scrollTop = Math.max(
+      0,
       this.container.scrollTop +
         rect.top -
         view.top +
         rect.height * anchor.fraction -
         this.container.clientHeight / 2,
-      cancelled,
-      () => {},
     );
-    if (!cancelled()) this.rememberAnchor();
+    this.rememberAnchor();
   }
   async focusBlock(blockId: string) {
     this.cancelBlockFocus();
@@ -1116,12 +1195,16 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     }[this.theme.mode];
     Object.assign(this.container.style, {
       fontSize: `${this.theme.fontSize}rem`,
-      fontFamily: this.theme.fontFamily,
+      fontFamily: sourceFont(this.theme.fontFamily),
+      fontWeight: this.theme.fontWeight === "bold" ? "600" : "",
       lineHeight: String(this.theme.lineHeight),
       backgroundColor: palette[0],
       color: palette[1],
     });
-    this.container.style.setProperty("--epub-margin", `${this.theme.margin}px`);
+    this.container.style.setProperty(
+      "--reading-margin",
+      `${this.theme.readingMargin}px`,
+    );
   }
   async setTheme(theme: ReaderTheme) {
     this.rememberAnchor();
@@ -1151,7 +1234,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     this.observer?.disconnect();
     this.resize?.disconnect();
     cancelAnimationFrame(this.frame);
-    for (const name of this.names) globalThis.CSS?.highlights?.delete(name);
+    clearTimeout(this.widthSettle);
+    for (const name of [...this.names.values(), `${this.prefix}-focus`])
+      globalThis.CSS?.highlights?.delete(name);
     this.style.remove();
     this.clearSelection();
     this.container.replaceChildren();

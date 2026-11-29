@@ -1,12 +1,23 @@
+import { sourceEPUBSelection } from "../readers/epub-web-location";
+import { reflowBlockText } from "./reflow";
+import { copyText } from "../chat/clipboard";
+import { texText } from "../chat/tex-text";
 import { useSentenceMarks } from "./useSentenceMarks";
 import { useTranslations } from "./useTranslations";
 import { readerLayout, updateReaderLayout } from "../neoread-layout";
 import {
+  memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -18,13 +29,15 @@ import type {
   ReadingAnchor,
   ReaderSelection,
   Processing,
+  TranslationBlock,
 } from "@neoread/core";
 import { api, publicationURL } from "@neoread/api";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import { Button } from "@neoread/ui/components/button";
 import { toast } from "sonner";
 import { ReaderView } from "../ReaderView";
-import { AssistanceControls } from "./AssistanceControls";
+import { BookChapterControls } from "./BookChapterControls";
+import { useChapterTranslation } from "./chapterTranslation";
 import { TranslationPanes } from "./TranslationPanes";
 import { TranslationText } from "./TranslationText";
 import { translatedSelection } from "./selection";
@@ -34,11 +47,31 @@ import { epubBlocksAt } from "./epub-links";
 import { ReadingSync } from "../readers/pdf-reading";
 import { animatePDFScroll } from "../readers/pdf-scroll";
 import { isSelectionToolbar } from "../readers/selection-anchor";
+import { DeferredBlockFocus } from "../readers/deferred-block-focus";
 import { defaultTheme } from "@neoread/core";
 import { translationFont } from "../appearance";
 import "./translation.css";
+import {
+  TranslationHover,
+  translationBlockAction,
+} from "./translation-block-actions";
+import { useStableHandlers } from "./useStableHandlers";
+import { useSettledSourceFollow } from "./useSettledSourceFollow";
 
-type Mode = "source" | "parallel" | "translation";
+import type { ReadingMode } from "./reading-mode";
+/** Scroll settling after a pinned jump or click does not move the anchor. */
+const pinHold = 800;
+/** Only what locates the chapter; offsets would refetch on every scroll. */
+const blockAnchor = (block: EPUBReadingBlock): EPUBLocation => ({
+  type: "epub",
+  href: block.location.href,
+  blockId: block.id,
+});
+function chapterAnchor(location: EPUBLocation): EPUBLocation {
+  return location.blockId
+    ? { type: "epub", href: location.href, blockId: location.blockId }
+    : { type: "epub", href: location.href, progression: location.progression };
+}
 export function EPUBReadingView({
   document: doc,
   active = true,
@@ -48,21 +81,34 @@ export function EPUBReadingView({
   onReady,
   toolbarHost,
   processing,
+  readingMode,
+  onReadingModeChange,
 }: ComponentProps<typeof ReaderView> & {
+  readingMode: ReadingMode;
+  onReadingModeChange: (mode: ReadingMode) => void;
   toolbarHost?: HTMLElement | null;
   autoCenterHost?: HTMLElement | null;
   processing?: Processing;
   pageNavigation?: ReactNode;
 }) {
-  const [mode, setMode] = useState<Mode>("source");
+  const mode = readingMode === "reflow" ? "parallel" : readingMode;
+  const reflow = theme.textReflow === true;
+  const [companions, setCompanions] = useState<Map<string, HTMLElement>>(
+    () => new Map(),
+  );
+  const companionNodes = useRef(new Map<string, HTMLElement>());
   const { swapped, sourceWidth } = readerLayout(theme.readerLayout);
   const [blocks, setBlocks] = useState<EPUBReadingBlock[]>([]);
   const [chapter, setChapter] = useState(
     doc.progress?.type === "epub" ? doc.progress.href.split("#")[0] : "",
   );
-  const { translations, error: streamError } = useTranslations(doc.id, [
-    ...new Set(blocks.map((b) => b.location.href)),
-  ]);
+  const layoutRevision = processing?.layoutRevision;
+  const { translations, error: streamError } = useTranslations(
+    doc.id,
+    [...new Set(blocks.map((b) => b.location.href))],
+    active,
+    layoutRevision,
+  );
   const root = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
   const [sentenceEngine, setSentenceEngine] = useState<ReaderAdapter>();
@@ -71,24 +117,126 @@ export function EPUBReadingView({
   );
   const engine = useRef<ReaderAdapter | undefined>(undefined);
   const selection = useRef<ReaderSelection | null>(null);
+  const deferredFocus = useMemo(() => new DeferredBlockFocus(), []);
+  useEffect(() => {
+    const cancel = () => deferredFocus.cancel();
+    document.addEventListener("pointerdown", cancel, true);
+    return () => {
+      document.removeEventListener("pointerdown", cancel, true);
+      deferredFocus.cancel();
+    };
+  }, [deferredFocus]);
   const position = useRef<EPUBLocation>(
     doc.progress?.type === "epub" ? doc.progress : { type: "epub", href: "" },
   );
+  const [source, setSource] = useState({ layoutRevision, document: doc });
+  if (source.document.id !== doc.id)
+    setSource({ layoutRevision, document: doc });
+  else if (source.layoutRevision !== layoutRevision) {
+    setSource({
+      layoutRevision,
+      document: position.current.href
+        ? { ...doc, progress: position.current }
+        : doc,
+    });
+    setBlocks([]);
+  }
   const side = useRef<"source" | "translation">("source");
+  // The paragraph whose chapter the toolbar describes. A click, selection,
+  // jump or paragraph request pins it; afterwards scrolling moves it to the
+  // paragraph at the middle of the view.
+  const [anchor, setAnchor] = useState<EPUBLocation | undefined>(() =>
+    doc.progress?.type === "epub" ? chapterAnchor(doc.progress) : undefined,
+  );
+  const pinnedAt = useRef(0);
+  const driftTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const placeAnchor = (location: EPUBLocation) => {
+    const next = chapterAnchor(location);
+    setAnchor((current) =>
+      current?.href === next.href &&
+      current.blockId === next.blockId &&
+      current.progression === next.progression
+        ? current
+        : next,
+    );
+  };
+  const pinAnchor = (location: EPUBLocation) => {
+    if (!location.href) return;
+    pinnedAt.current = performance.now();
+    clearTimeout(driftTimer.current);
+    placeAnchor(location);
+  };
+  const driftAnchor = (location: EPUBLocation) => {
+    if (
+      !location.href ||
+      focusMotion.current.moving ||
+      performance.now() - pinnedAt.current < pinHold
+    )
+      return;
+    clearTimeout(driftTimer.current);
+    driftTimer.current = setTimeout(() => placeAnchor(location), 200);
+  };
+  useEffect(() => () => clearTimeout(driftTimer.current), []);
   const navigating = useRef(false);
   const syncTarget = useRef<EPUBLocation | undefined>(undefined);
   const pendingFollow = useRef<ReadingAnchor | undefined>(undefined);
   const sync = useRef(new ReadingSync());
+  const settled = useSettledSourceFollow(
+    active && mode === "parallel" && !reflow ? doc.id : undefined,
+  );
   const translationMotion = useRef(0);
   const scrollFrame = useRef(0);
   const modeFrame = useRef(0);
+  const previousMode = useRef(readingMode);
+  const modeTarget = useRef<EPUBLocation | undefined>(undefined);
+  const modeDocument = useRef(doc.id);
   const dragging = useRef(false);
-  const [hoveredBlock, setHoveredBlock] = useState<string>();
   const [focusedBlock, setFocusedBlock] = useState<string>();
   const hoverOwner = useRef<"source" | "translation" | undefined>(undefined);
+  const paragraphHover = useRef<
+    TranslationHover<EPUBReadingBlock> | undefined
+  >(undefined);
+  useEffect(() => {
+    if (reflow) return;
+    const value = new TranslationHover<EPUBReadingBlock>(
+      (block, action) =>
+        translationBlockAction(
+          block,
+          action,
+          live.current.translations.find((t) => t.blockId === block.id),
+          (b, a, translation) =>
+            live.current.events.epubBlockAction?.(b, a, translation),
+        ),
+    );
+    paragraphHover.current = value;
+    return () => {
+      paragraphHover.current = undefined;
+      value.destroy();
+    };
+  }, [reflow, doc.id]);
   const pressedBlock = useRef<{ id: string; x: number; y: number }>(undefined);
   // An explicit block focus owns both panes until its motion settles.
   const focusMotion = useRef({ operation: 0, moving: false });
+  const translationById = useMemo(
+    () => new Map(translations.map((t) => [t.blockId, t])),
+    [translations],
+  );
+  const translationRevision = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const t of translations)
+      counts[t.status] = (counts[t.status] ?? 0) + 1;
+    return Object.entries(counts).sort().join();
+  }, [translations]);
+  const {
+    status: chapterStatus,
+    stale: chapterStale,
+    refresh: refreshChapter,
+  } = useChapterTranslation(
+    doc.id,
+    anchor && { location: anchor },
+    `${processing?.updatedAt ?? ""}|${translationRevision}`,
+    active,
+  );
   const live = useRef({
     mode,
     blocks,
@@ -96,8 +244,17 @@ export function EPUBReadingView({
     events,
     annotations,
     chapter,
+    reflow,
   });
-  live.current = { mode, blocks, translations, events, annotations, chapter };
+  live.current = {
+    mode,
+    blocks,
+    translations,
+    events,
+    annotations,
+    chapter,
+    reflow,
+  };
   useSentenceMarks(
     root,
     sentenceEngine,
@@ -108,16 +265,66 @@ export function EPUBReadingView({
     mode,
     events,
   );
-  const visible = blocks;
+  // Each translated paragraph gets a node inside (or, for runs of a mixed
+  // container, right after) its source block. Chapter reloads replace the
+  // source DOM, so disconnected nodes are recreated on the next block change.
+  useLayoutEffect(() => {
+    const container = reflowHost();
+    const nodes = companionNodes.current;
+    const wanted =
+      reflow && mode !== "source" && container
+        ? blocks.filter((b) => !b.image && b.text.trim())
+        : [];
+    const keep = new Set<string>();
+    for (const block of wanted) {
+      let node = nodes.get(block.id);
+      if (!node?.isConnected) {
+        const id = JSON.stringify(block.id);
+        const anchor = container!.querySelector<HTMLElement>(
+          `[data-epub-block=${id}]`,
+        );
+        if (!anchor) continue;
+        node = document.createElement("div");
+        node.className = "epub-reflow-translation";
+        node.dataset.translationBlock = block.id;
+        node.dataset.reflowBlock = block.id;
+        if (anchor.matches("[data-epub-run]"))
+          Array.from(container!.querySelectorAll(`[data-epub-run=${id}]`))
+            .at(-1)!
+            .after(node);
+        else anchor.append(node);
+        nodes.set(block.id, node);
+      }
+      keep.add(block.id);
+    }
+    for (const [id, node] of nodes)
+      if (!keep.has(id)) {
+        node.remove();
+        nodes.delete(id);
+      }
+    setCompanions((current) =>
+      current.size === nodes.size &&
+      [...nodes].every(([id, node]) => current.get(id) === node)
+        ? current
+        : new Map(nodes),
+    );
+  }, [blocks, mode, reflow]);
+  useLayoutEffect(() => {
+    side.current = mode === "translation" ? "translation" : "source";
+  }, [readingMode]);
   const targetNode = (id: string) =>
     Array.from(
       pane.current?.querySelectorAll<HTMLElement>("[data-translation-block]") ??
         [],
     ).find((n) => n.dataset.translationBlock === id);
-  const follow = (id: string, fraction = 0.5) => {
+  const follow = (id: string, fraction = 0.5, instant = false) => {
+    if (live.current.reflow) return;
     const block = live.current.blocks.find((b) => b.id === id);
     if (!block) return;
     pendingFollow.current = { blockId: id, fraction };
+    // Source mode renders no translated paragraphs; the pending target places
+    // the pane once it is shown.
+    if (live.current.mode === "source") return;
     if (block.location.href !== live.current.chapter)
       setChapter(block.location.href);
     else {
@@ -127,15 +334,21 @@ export function EPUBReadingView({
         pendingFollow.current = undefined;
         const operation = ++translationMotion.current;
         const rect = node.getBoundingClientRect();
+        const top =
+          host.scrollTop +
+          rect.top -
+          host.getBoundingClientRect().top +
+          rect.height * fraction -
+          host.clientHeight / 2;
         sync.current.following("translation");
+        if (instant) {
+          host.scrollTop = top;
+          return;
+        }
         void animatePDFScroll(
           host,
           host.scrollLeft,
-          host.scrollTop +
-            rect.top -
-            host.getBoundingClientRect().top +
-            rect.height * fraction -
-            host.clientHeight / 2,
+          top,
           () =>
             operation !== translationMotion.current || pane.current !== host,
           () => {},
@@ -149,11 +362,18 @@ export function EPUBReadingView({
   const hover = (origin: "source" | "translation", blockId?: string) => {
     if (!blockId && hoverOwner.current !== origin) return;
     hoverOwner.current = blockId ? origin : undefined;
-    setHoveredBlock(blockId);
     engine.current?.hoverBlock?.(
       live.current.mode === "parallel" && origin === "translation"
         ? (blockId ?? null)
         : null,
+    );
+    // Source hovers mark the counterpart; only the translation side gets this
+    // pane's toolbar, the source shows its own.
+    paragraphHover.current?.set(
+      pane.current,
+      blockId,
+      live.current.blocks,
+      origin === "translation",
     );
   };
   const centerTranslation = (id: string, cancelled: () => boolean) => {
@@ -175,12 +395,14 @@ export function EPUBReadingView({
   const focusBlock = (id: string, origin: "source" | "translation") => {
     const block = live.current.blocks.find((b) => b.id === id);
     if (!block) return;
+    settled.cancel();
     input(origin);
     const motion = focusMotion.current;
     const operation = ++motion.operation;
     motion.moving = true;
     setFocusedBlock(id);
-    updateLocation(block.location);
+    updateLocation({ ...block.location, blockId: block.id });
+    pinAnchor(blockAnchor(block));
     const current = live.current.mode;
     const cancelled = () => operation !== motion.operation;
     void Promise.all([
@@ -214,6 +436,10 @@ export function EPUBReadingView({
     engine.current?.cancelBlockFocus?.();
   };
   const input = (origin: "source" | "translation") => {
+    if (origin === "translation") settled.cancel();
+    cancelAnimationFrame(modeFrame.current);
+    modeTarget.current = undefined;
+    deferredFocus.cancel();
     translationMotion.current++;
     pendingFollow.current = undefined;
     syncTarget.current = undefined;
@@ -254,8 +480,13 @@ export function EPUBReadingView({
   };
   const go = async (location: DocumentLocation) => {
     if (location.type !== "epub") return;
+    settled.cancel();
     clear();
-    input(live.current.mode === "translation" ? "translation" : "source");
+    input(
+      live.current.mode === "translation" && !live.current.reflow
+        ? "translation"
+        : "source",
+    );
     await engine.current?.goTo(location);
     const resolved = engine.current?.getLocation();
     if (
@@ -265,12 +496,13 @@ export function EPUBReadingView({
     )
       location = resolved;
     updateLocation(location);
+    pinAnchor(location);
     setChapter(location.href.split("#")[0]);
     const block = epubBlocksAt(location, live.current.blocks)[0];
     if (block) follow(block.id);
   };
   const step = async (direction: number) => {
-    if (live.current.mode !== "translation") {
+    if (live.current.mode !== "translation" || live.current.reflow) {
       input("source");
       clear();
       return direction > 0
@@ -366,34 +598,60 @@ export function EPUBReadingView({
       document.removeEventListener("keydown", escape);
     };
   }, [events]);
+  const reflowHost = () =>
+    root.current?.querySelector<HTMLElement>(".epub-web-reader") ?? null;
   const capture = () => {
     dragging.current = false;
     const selected = window.getSelection();
-    if (!selected?.rangeCount || selected.isCollapsed || !pane.current) return;
+    const host = live.current.reflow ? reflowHost() : pane.current;
+    if (!selected?.rangeCount || selected.isCollapsed || !host) return;
     const range = selected.getRangeAt(0);
     if (
-      !pane.current.contains(range.startContainer) ||
-      !pane.current.contains(range.endContainer)
+      !host.contains(range.startContainer) ||
+      !host.contains(range.endContainer)
     )
       return;
-    const value = translatedSelection(
-      pane.current,
-      range,
-      visible,
-      translations,
-    );
-    if (!value || value.selection.location.type !== "epub") return;
-    side.current = "translation";
-    selection.current = value.selection;
-    live.current.events.selection(value.selection);
-    updateLocation(value.selection.location);
-    void syncSource(value.selection.location);
+    const source =
+      live.current.reflow && live.current.mode !== "translation"
+        ? sourceEPUBSelection(host, range, live.current.blocks)
+        : undefined;
+    const translated =
+      live.current.reflow && live.current.mode === "source"
+        ? undefined
+        : translatedSelection(host, range, blocks, translations)?.selection;
+    // The native EPUB adapter already captured source-only selections, including
+    // their pointer anchor and context. Only override translated/mixed ranges.
+    if (!translated) return;
+    const value: ReaderSelection = source
+      ? {
+          ...source,
+          text: texText(range).trim(),
+          anchor: translated.anchor,
+          context: translated.context,
+          parts: [
+            source,
+            { text: translated.text, location: translated.location },
+          ],
+        }
+      : translated;
+    if (!value || value.location.type !== "epub") return;
+    side.current = source ? "source" : "translation";
+    selection.current = value;
+    live.current.events.selection(value);
+    updateLocation(value.location);
+    pinAnchor(value.location);
+    if (!live.current.reflow) void syncSource(value.location);
   };
   const scroll = () => {
     live.current.events.annotationHover?.(null);
+    // Like the source toolbar, scrolling removes it until the pointer moves.
+    paragraphHover.current?.hideActions();
     cancelAnimationFrame(scrollFrame.current);
     scrollFrame.current = requestAnimationFrame(() => {
       if (
+        live.current.reflow ||
+        live.current.mode === "source" ||
+        modeTarget.current ||
         focusMotion.current.moving ||
         !sync.current.canFollow("translation") ||
         dragging.current ||
@@ -418,7 +676,8 @@ export function EPUBReadingView({
           void engine.current
             ?.goTo(block.location)
             .catch((e) => toast.error(e.message));
-        updateLocation(block.location);
+        updateLocation({ ...block.location, blockId: block.id });
+        driftAnchor(blockAnchor(block));
         if (live.current.mode === "parallel" && node) {
           const rect = node.getBoundingClientRect();
           const anchor = {
@@ -436,49 +695,336 @@ export function EPUBReadingView({
       }
     });
   };
-  const changeMode = (value: Mode) => {
-    clear();
-    input(value === "translation" ? "translation" : "source");
-    hover("source");
-    hover("translation");
-    setMode(value);
-    side.current = value === "translation" ? "translation" : "source";
-    const target = position.current;
+  const changeMode = (value: ReadingMode) => {
+    if (value === readingMode) return;
+    modeTarget.current ??= { ...position.current };
     cancelAnimationFrame(modeFrame.current);
-    modeFrame.current = requestAnimationFrame(() => {
-      if (value !== "source") {
-        const block = epubBlocksAt(target, live.current.blocks)[0];
-        if (block) follow(block.id);
-      }
-      if (target.href)
-        void engine.current?.goTo(target).catch((e) => toast.error(e.message));
-    });
+    translationMotion.current++;
+    focusMotion.current.operation++;
+    syncTarget.current = undefined;
+    pendingFollow.current = undefined;
+    onReadingModeChange(value);
   };
-  const retry = (id = "") => {
-    void api.translate(doc.id, id).catch((e) => toast.error(e.message));
+  useLayoutEffect(() => {
+    if (modeDocument.current !== doc.id) {
+      modeDocument.current = doc.id;
+      modeTarget.current = undefined;
+      previousMode.current = readingMode;
+    }
+    const changed = previousMode.current !== readingMode;
+    previousMode.current = readingMode;
+    if (changed) {
+      const target = modeTarget.current ?? { ...position.current };
+      clear();
+      hover("source");
+      hover("translation");
+      input(mode === "translation" ? "translation" : "source");
+      modeTarget.current = target;
+    }
+    const target = modeTarget.current;
+    if (!active || !target) return;
+    const adapter = engine.current;
+    let cancelled = false;
+    const restore = async () => {
+      const obsolete = () =>
+        cancelled ||
+        engine.current !== adapter ||
+        modeTarget.current !== target;
+      if (obsolete()) return;
+      const current = adapter?.getLocation();
+      if (
+        target.href &&
+        (current?.type !== "epub" ||
+          current.href.split("#")[0] !== target.href.split("#")[0])
+      ) {
+        await adapter?.goTo(target);
+        if (obsolete()) return;
+      }
+      const block = epubBlocksAt(target, live.current.blocks)[0];
+      if (!block) return;
+      if (reflow || mode !== "translation") {
+        await adapter?.followBlock?.({ blockId: block.id, fraction: 0.5 });
+        if (obsolete()) return;
+      }
+      if (!reflow && mode !== "source") follow(block.id, 0.5, true);
+      modeTarget.current = undefined;
+    };
+    modeFrame.current = requestAnimationFrame(() => {
+      const run = () => {
+        void restore().catch((e) => toast.error((e as Error).message));
+      };
+      if (reflow) modeFrame.current = requestAnimationFrame(run);
+      else run();
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(modeFrame.current);
+    };
+  }, [readingMode, active, doc.id, blocks]);
+  const retry = (id: string) => {
+    const block = live.current.blocks.find((b) => b.id === id);
+    if (block) pinAnchor(blockAnchor(block));
+    void api
+      .translate(doc.id, id, true)
+      .then(refreshChapter)
+      .catch((e) => toast.error(e.message));
   };
   const toolbar = (
     <div className="translation-toolbar">
-      <AssistanceControls
+      <BookChapterControls
         documentId={doc.id}
         processing={processing}
-        library="books"
-        epubChapter={() => position.current}
+        status={chapterStatus}
+        stale={chapterStale}
+        onRequest={async (retranslate = false) => {
+          const location = anchor ?? position.current;
+          if (!location.href) throw new Error("正文仍在加载，请稍后再试");
+          await api.translateEPUBChapter(doc.id, location, retranslate);
+        }}
+        onChange={refreshChapter}
       />
-      <Tabs value={mode} onValueChange={(value) => changeMode(value as Mode)}>
+      <Tabs
+        value={readingMode}
+        onValueChange={(value) => changeMode(value as ReadingMode)}
+      >
         <TabsList>
-          <TabsTrigger value="source">仅原文</TabsTrigger>
-          <TabsTrigger value="parallel">原文译文</TabsTrigger>
-          <TabsTrigger value="translation">仅译文</TabsTrigger>
+          <TabsTrigger value="source">原文</TabsTrigger>
+          <TabsTrigger value="parallel" data-tour="parallel-mode">
+            对照
+          </TabsTrigger>
+          <TabsTrigger value="reflow">重排</TabsTrigger>
+          <TabsTrigger value="translation">译文</TabsTrigger>
         </TabsList>
       </Tabs>
     </div>
   );
+  const sourceView = (
+    <ReaderView
+      key={source.layoutRevision}
+      active={active}
+      document={source.document}
+      theme={theme}
+      annotations={annotations}
+      onReady={(adapter, toc) => {
+        engine.current = adapter;
+        setSentenceEngine(adapter);
+        const initial = adapter.getLocation();
+        if (initial?.type === "epub") {
+          position.current = initial;
+          if (initial.href) placeAnchor(initial);
+          setChapter(initial.href.split("#")[0]);
+        }
+        const overrides: Partial<ReaderAdapter> = {
+          goTo: go,
+          next: () => step(1),
+          previous: () => step(-1),
+          clearSelection: clear,
+          getSelection: () => selection.current,
+          getLocation: () => position.current,
+          getContext: async () => {
+            const href = position.current.href.split("#")[0];
+            const chapter = live.current.blocks.filter(
+              (b) => b.location.href === href && !b.image,
+            );
+            return live.current.blocks.length
+              ? chapter
+                  .map((b) => b.text)
+                  .join("\n\n")
+                  .slice(0, 24000)
+              : adapter.getContext();
+          },
+        };
+        onReady(
+          new Proxy(adapter, {
+            get(target, key: keyof ReaderAdapter) {
+              const value = overrides[key] ?? target[key];
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          }),
+          toc,
+        );
+      }}
+      events={{
+        ...events,
+        epubBlockAction: (block, action) => {
+          const { reflow, translations, events } = live.current;
+          if (reflow && action === "copy" && !block.image) {
+            const translation = translations.find(
+              (t) => t.blockId === block.id,
+            );
+            void copyText(reflowBlockText(block.text, translation));
+            return;
+          }
+          events.epubBlockAction?.(block, action);
+        },
+        epubBlocksChanged: (items) => {
+          // Called while the reader inserts a chapter: measuring an empty
+          // pane would only force the new chapter's layout early.
+          const rows = pane.current?.querySelectorAll<HTMLElement>(
+            "[data-translation-block]",
+          );
+          if (pane.current && rows?.length) {
+            const top = pane.current.getBoundingClientRect().top;
+            const node = Array.from(rows).find(
+              (n) => n.getBoundingClientRect().bottom > top,
+            );
+            if (node)
+              viewportAnchor.current = {
+                id: node.dataset.translationBlock!,
+                top: node.getBoundingClientRect().top,
+              };
+          }
+          live.current.blocks = items;
+          setBlocks(items);
+        },
+        epubInteraction: () => {
+          if (live.current.mode === "translation" && !live.current.reflow)
+            return;
+          input("source");
+          void engine.current?.focusEPUBLocations?.([]);
+          if (selection.current?.location.translation) {
+            selection.current = null;
+            window.getSelection()?.removeAllRanges();
+            live.current.events.selection(null);
+          }
+        },
+        location: (location, percent) => {
+          if (
+            location.type !== "epub" ||
+            side.current === "translation" ||
+            modeTarget.current ||
+            (live.current.mode === "translation" && !live.current.reflow)
+          )
+            return;
+          if (
+            position.current.blockId &&
+            position.current.href.split("#")[0] === location.href.split("#")[0]
+          )
+            return;
+          position.current = location;
+          setChapter(location.href.split("#")[0]);
+          driftAnchor(location);
+          live.current.events.location(location, percent);
+        },
+        epubBlockHover: (id) => {
+          if (live.current.mode === "parallel" && !live.current.reflow)
+            hover("source", id ?? undefined);
+        },
+        epubBlockFocus: (id) => {
+          if (live.current.mode === "translation" && !live.current.reflow)
+            return;
+          // Clicking a paragraph focuses it unless the setting is off.
+          if (theme.blockFocus === false) return;
+          if (!live.current.reflow) focusBlock(id, "source");
+          else {
+            const block = live.current.blocks.find((b) => b.id === id);
+            if (block) {
+              updateLocation({ ...block.location, blockId: block.id });
+              pinAnchor(blockAnchor(block));
+            }
+            void engine.current
+              ?.focusBlock?.(id, "source")
+              .catch((e) => toast.error((e as Error).message));
+          }
+        },
+        epubReadingAnchor: (id, fraction = 0.5) => {
+          if (
+            side.current !== "source" ||
+            modeTarget.current ||
+            focusMotion.current.moving ||
+            !sync.current.canFollow("source") ||
+            selection.current ||
+            (live.current.mode === "translation" && !live.current.reflow)
+          )
+            return;
+          const block = live.current.blocks.find((b) => b.id === id);
+          if (!block) return;
+          updateLocation({ ...block.location, blockId: block.id });
+          driftAnchor(blockAnchor(block));
+          if (live.current.mode === "parallel" && !live.current.reflow)
+            settled.follow(() => follow(id, fraction));
+        },
+        selection: (value) => {
+          if (live.current.mode === "translation" && !live.current.reflow)
+            return;
+          if (!value && (side.current === "translation" || navigating.current))
+            return;
+          side.current = "source";
+          selection.current = value;
+          live.current.events.selection(value);
+          if (value?.location.type === "epub") {
+            settled.cancel();
+            const [block] = epubBlocksAt(value.location, live.current.blocks);
+            if (block) {
+              const location = { ...block.location, blockId: block.id };
+              updateLocation(location);
+              pinAnchor(location);
+              if (live.current.mode === "parallel") follow(block.id);
+            }
+          }
+        },
+      }}
+    />
+  );
+  // Rows are memoized; their handlers must keep one identity across renders.
+  const rowEvents = useStableHandlers({
+    retry: (blockId: string) => retry(blockId),
+    pointerDown: (event: ReactPointerEvent<HTMLElement>, blockId: string) => {
+      cancelFocus();
+      pressedBlock.current =
+        event.button === 0
+          ? { id: blockId, x: event.clientX, y: event.clientY }
+          : undefined;
+    },
+    click: (event: ReactMouseEvent<HTMLElement>, blockId: string) => {
+      const pressed = pressedBlock.current;
+      pressedBlock.current = undefined;
+      if (
+        (event.target as Element).closest(
+          "a, button, input, textarea, select, [role=button], [contenteditable=true]",
+        ) ||
+        window.getSelection()?.toString().trim() ||
+        (event.detail > 0 &&
+          (!pressed ||
+            pressed.id !== blockId ||
+            Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) >
+              5))
+      )
+        return;
+      if (theme.blockFocus !== false)
+        deferredFocus.schedule(event.detail, () => {
+          if (!window.getSelection()?.toString().trim())
+            focusBlock(blockId, "translation");
+        });
+    },
+    keyDown: (event: ReactKeyboardEvent<HTMLElement>, blockId: string) => {
+      if (
+        event.target === event.currentTarget &&
+        (event.key === "Enter" || event.key === " ")
+      ) {
+        event.preventDefault();
+        focusBlock(blockId, "translation");
+      }
+    },
+    pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => {
+      if (!event.buttons && !dragging.current) hover("translation", blockId);
+    },
+    leave: () => hover("translation"),
+  });
+  const paused =
+    processing?.enabled === false || processing?.status === "paused";
   return (
-    <div ref={root} className="epub-reading" data-theme={theme.mode}>
+    <div
+      ref={root}
+      className="epub-reading"
+      data-theme={theme.mode}
+      style={
+        { "--reading-margin": `${theme.readingMargin}px` } as CSSProperties
+      }
+    >
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
       <TranslationPanes
-        mode={mode}
+        mode={reflow ? "source" : mode}
         swapped={swapped}
         onSwap={() => updateReaderLayout({ swapped: !swapped })}
         sourceWidth={sourceWidth}
@@ -486,122 +1032,50 @@ export function EPUBReadingView({
           updateReaderLayout({ sourceWidth })
         }
         source={
-          <div className="translation-source">
-            <ReaderView
-              active={active}
-              document={doc}
-              theme={theme}
-              annotations={annotations}
-              onReady={(adapter, toc) => {
-                engine.current = adapter;
-                setSentenceEngine(adapter);
-                const initial = adapter.getLocation();
-                if (initial?.type === "epub") {
-                  position.current = initial;
-                  setChapter(initial.href.split("#")[0]);
-                }
-                const overrides: Partial<ReaderAdapter> = {
-                  goTo: go,
-                  next: () => step(1),
-                  previous: () => step(-1),
-                  clearSelection: clear,
-                  getSelection: () => selection.current,
-                  getLocation: () => position.current,
-                  getContext: async () => {
-                    const href = position.current.href.split("#")[0];
-                    const chapter = live.current.blocks.filter(
-                      (b) => b.location.href === href && !b.image,
-                    );
-                    return live.current.blocks.length
-                      ? chapter
-                          .map((b) => b.text)
-                          .join("\n\n")
-                          .slice(0, 24000)
-                      : adapter.getContext();
-                  },
-                };
-                onReady(
-                  new Proxy(adapter, {
-                    get(target, key: keyof ReaderAdapter) {
-                      const value = overrides[key] ?? target[key];
-                      return typeof value === "function"
-                        ? value.bind(target)
-                        : value;
-                    },
-                  }),
-                  toc,
-                );
-              }}
-              events={{
-                ...events,
-                epubBlocksChanged: (items) => {
-                  const top = pane.current?.getBoundingClientRect().top ?? 0;
-                  const node = Array.from(
-                    pane.current?.querySelectorAll<HTMLElement>(
-                      "[data-translation-block]",
-                    ) ?? [],
-                  ).find((n) => n.getBoundingClientRect().bottom > top);
-                  if (node)
-                    viewportAnchor.current = {
-                      id: node.dataset.translationBlock!,
-                      top: node.getBoundingClientRect().top,
-                    };
-                  live.current.blocks = items;
-                  setBlocks(items);
-                },
-                epubInteraction: () => {
-                  input("source");
-                  void engine.current?.focusEPUBLocations?.([]);
-                  if (selection.current?.location.translation) {
-                    selection.current = null;
-                    window.getSelection()?.removeAllRanges();
-                    live.current.events.selection(null);
-                  }
-                },
-                location: (location, percent) => {
-                  if (
-                    location.type !== "epub" ||
-                    side.current === "translation"
-                  )
-                    return;
-                  position.current = location;
-                  setChapter(location.href.split("#")[0]);
-                  live.current.events.location(location, percent);
-                },
-                epubBlockHover: (id) => {
-                  if (live.current.mode === "parallel")
-                    hover("source", id ?? undefined);
-                },
-                epubBlockFocus: (id) => focusBlock(id, "source"),
-                epubReadingAnchor: (id, fraction = 0.5) => {
-                  if (
-                    !focusMotion.current.moving &&
-                    sync.current.canFollow("source") &&
-                    !selection.current &&
-                    live.current.mode === "parallel"
-                  )
-                    follow(id, fraction);
-                },
-                selection: (value) => {
-                  if (
-                    !value &&
-                    (side.current === "translation" || navigating.current)
-                  )
-                    return;
-                  side.current = "source";
-                  selection.current = value;
-                  live.current.events.selection(value);
-                  if (value?.location.type === "epub") {
-                    const matches = epubBlocksAt(
-                      value.location,
-                      live.current.blocks,
-                    );
-                    if (matches[0] && live.current.mode === "parallel")
-                      follow(matches[0].id);
-                  }
-                },
-              }}
-            />
+          <div
+            ref={settled.source}
+            className={`translation-source${reflow ? " epub-reflow" : ""}`}
+            data-reflow-mode={reflow ? "parallel" : undefined}
+            style={
+              reflow
+                ? ({
+                    "--reflow-translation-font": translationFont(
+                      theme.translationFontFamily,
+                    ),
+                    "--reflow-translation-scale":
+                      (theme.translationFontSize ?? 1) / (theme.fontSize || 1),
+                    "--reflow-translation-weight":
+                      (theme.translationFontWeight ??
+                        defaultTheme.translationFontWeight) === "bold"
+                        ? 600
+                        : "inherit",
+                  } as CSSProperties)
+                : undefined
+            }
+            onPointerUp={reflow ? capture : undefined}
+            onKeyUp={reflow ? capture : undefined}
+          >
+            {sourceView}
+            {[...companions].map(([id, node]) => {
+              const block = blocks.find((b) => b.id === id);
+              return (
+                block &&
+                createPortal(
+                  <TranslationText
+                    block={block}
+                    documentId={doc.id}
+                    translation={translations.find((t) => t.blockId === id)}
+                    paused={
+                      processing?.enabled === false ||
+                      processing?.status === "paused"
+                    }
+                    retry={() => retry(id)}
+                  />,
+                  node,
+                  id,
+                )
+              );
+            })}
           </div>
         }
         translation={
@@ -618,7 +1092,9 @@ export function EPUBReadingView({
                   : undefined,
               lineHeight: theme.lineHeight,
             }}
-            onPointerDown={() => {
+            onPointerDown={(event) => {
+              if (!(event.target as Element).closest(".block-actions"))
+                paragraphHover.current?.hideActions();
               live.current.events.annotationHover?.(null);
               input("translation");
               dragging.current = true;
@@ -686,79 +1162,84 @@ export function EPUBReadingView({
                   : "正在读取正文段落…"}
               </p>
             )}
-            {visible.map((block) => (
-              <section
-                key={block.id}
-                data-translation-block={block.id}
-                data-block-kind={block.image ? "image" : "text"}
-                data-label={block.label}
-                data-chapter={block.location.href}
-                data-hovered={hoveredBlock === block.id || undefined}
-                data-focused={focusedBlock === block.id || undefined}
-                aria-current={focusedBlock === block.id || undefined}
-                tabIndex={0}
-                onPointerDown={(event) => {
-                  cancelFocus();
-                  pressedBlock.current =
-                    event.button === 0
-                      ? { id: block.id, x: event.clientX, y: event.clientY }
-                      : undefined;
-                }}
-                onClick={(event) => {
-                  const pressed = pressedBlock.current;
-                  pressedBlock.current = undefined;
-                  if (
-                    (event.target as Element).closest(
-                      "a, button, input, textarea, select, [role=button], [contenteditable=true]",
-                    ) ||
-                    window.getSelection()?.toString().trim() ||
-                    (event.detail > 0 &&
-                      (!pressed ||
-                        pressed.id !== block.id ||
-                        Math.hypot(
-                          event.clientX - pressed.x,
-                          event.clientY - pressed.y,
-                        ) > 5))
-                  )
-                    return;
-                  focusBlock(block.id, "translation");
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    event.target === event.currentTarget &&
-                    (event.key === "Enter" || event.key === " ")
-                  ) {
-                    event.preventDefault();
-                    focusBlock(block.id, "translation");
-                  }
-                }}
-                onPointerEnter={(event) => {
-                  if (!event.buttons && !dragging.current)
-                    hover("translation", block.id);
-                }}
-                onPointerMove={(event) => {
-                  if (!event.buttons && !dragging.current)
-                    hover("translation", block.id);
-                }}
-                onPointerLeave={() => hover("translation")}
-              >
-                <TranslationText
+            {/* The pane is collapsed in source mode; skip its paragraphs. */}
+            {!reflow &&
+              mode !== "source" &&
+              blocks.map((block) => (
+                <EPUBTranslationRow
+                  key={block.id}
                   block={block}
-                  imageURL={
-                    block.image
-                      ? publicationURL(doc.id, block.image)
-                      : undefined
-                  }
+                  translation={translationById.get(block.id)}
+                  focused={focusedBlock === block.id}
                   documentId={doc.id}
-                  translation={translations.find((t) => t.blockId === block.id)}
-                  paused={processing?.enabled === false}
-                  retry={() => retry(block.id)}
+                  paused={paused}
+                  events={rowEvents}
                 />
-              </section>
-            ))}
+              ))}
           </div>
         }
       />
     </div>
   );
 }
+
+type EPUBRowEvents = {
+  retry: (blockId: string) => void;
+  pointerDown: (event: ReactPointerEvent<HTMLElement>, blockId: string) => void;
+  click: (event: ReactMouseEvent<HTMLElement>, blockId: string) => void;
+  keyDown: (event: ReactKeyboardEvent<HTMLElement>, blockId: string) => void;
+  pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => void;
+  leave: () => void;
+};
+
+/**
+ * One translated paragraph. Memoized so hover, focus and streamed translations
+ * re-render only the paragraphs they change, not every loaded chapter.
+ */
+const EPUBTranslationRow = memo(function EPUBTranslationRow({
+  block,
+  translation,
+  focused,
+  documentId,
+  paused,
+  events,
+}: {
+  block: EPUBReadingBlock;
+  translation?: TranslationBlock;
+  focused: boolean;
+  documentId: string;
+  paused: boolean;
+  events: EPUBRowEvents;
+}) {
+  const retry = useCallback(() => events.retry(block.id), [events, block.id]);
+  return (
+    <section
+      data-translation-block={block.id}
+      data-block-kind={block.image ? "image" : "text"}
+      data-label={block.label}
+      data-chapter={block.location.href}
+      data-focused={focused || undefined}
+      aria-current={focused || undefined}
+      tabIndex={0}
+      onPointerDown={(event) => events.pointerDown(event, block.id)}
+      onClick={(event) => events.click(event, block.id)}
+      onKeyDown={(event) => events.keyDown(event, block.id)}
+      onPointerEnter={(event) => events.pointer(event, block.id)}
+      onPointerMove={(event) => events.pointer(event, block.id)}
+      onPointerLeave={events.leave}
+    >
+      <div className="translation-body">
+        <TranslationText
+          block={block}
+          imageURL={
+            block.image ? publicationURL(documentId, block.image) : undefined
+          }
+          documentId={documentId}
+          translation={translation}
+          paused={paused}
+          retry={retry}
+        />
+      </div>
+    </section>
+  );
+});

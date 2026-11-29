@@ -6,26 +6,22 @@ import {
   ChevronDown,
   CircleHelp,
   Download,
-  Link,
   Loader2,
   Pencil,
-  Search,
   Sparkles,
   StickyNote,
   Trash2,
 } from "lucide-react";
 import {
-  neoreadLink,
   locationLabel,
   type Annotation,
   type Document,
   type Message,
 } from "@neoread/core";
-import { api } from "@neoread/api";
-import { Badge } from "@neoread/ui/components/badge";
 import { Button } from "@neoread/ui/components/button";
-import { Input } from "@neoread/ui/components/input";
-import { Textarea } from "@neoread/ui/components/textarea";
+import { CopyButton } from "./CopyButton";
+import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
+import { MessageMarkdown } from "./chat/MessageMarkdown";
 import { ScrollArea } from "@neoread/ui/components/scroll-area";
 import {
   Collapsible,
@@ -38,10 +34,15 @@ import {
 } from "@neoread/ui/components/toggle-group";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import { toast } from "sonner";
-import { annotationLabels } from "./AnnotationToolbar";
 import { copyText } from "./chat/clipboard";
-import { colorLabel, documentOrder, highlightPalette } from "./annotations";
+import {
+  colorLabel,
+  documentOrder,
+  highlightPalette,
+  validHighlightColor,
+} from "./annotations";
 import { useReaderStore } from "./store";
+import { SearchInput } from "./SearchInput";
 
 export { documentOrder };
 
@@ -110,8 +111,13 @@ function NoteCard({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(a.note);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const closeState = useRef({ editing, saving, changed: false });
-  closeState.current = { editing, saving, changed: draft !== a.note };
+  closeState.current = {
+    editing,
+    saving,
+    changed: draft !== a.note || uploading,
+  };
   useEffect(
     () =>
       registerTabCloseGuard(a.documentId, () =>
@@ -126,89 +132,106 @@ function NoteCard({
   const question = a.kind === "question";
   return (
     <article className="note-card" data-kind={a.kind}>
-      <div>
-        <Badge variant="outline">
-          {annotationLabels[a.kind]}
-          {question &&
-            (a.answerId ? " · 已回答" : a.resolved ? " · 已解决" : "")}
-        </Badge>
-        <span className="flex items-center">
-          {a.kind !== "bookmark" && !editing && (
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={question ? "编辑问题" : "编辑批注"}
-              onClick={() => {
-                setDraft(a.note);
-                setEditing(true);
-              }}
-            >
-              <Pencil />
-            </Button>
-          )}
+      <div className="note-card-actions">
+        {a.kind !== "bookmark" && !editing && (
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label="复制链接"
-            title="复制链接，可在笔记软件中点开回到这里"
-            onClick={() =>
-              void copyText(
-                neoreadLink({ id: a.documentId, annotation: a.id }),
-                "已复制链接",
-              )
-            }
+            aria-label={question ? "编辑问题" : "编辑批注"}
+            onClick={() => {
+              setDraft(a.note);
+              setEditing(true);
+            }}
           >
-            <Link />
+            <Pencil />
           </Button>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="删除记录"
-            disabled={deleting}
-            onClick={onDelete}
-          >
-            <Trash2 />
-          </Button>
-        </span>
+        )}
+        <CopyButton
+          onCopy={() =>
+            copyText(
+              [a.quote || locationLabel(a.location), a.note]
+                .map((part) => part.trim())
+                .filter(Boolean)
+                .join("\n\n"),
+            )
+          }
+        />
+        <Button
+          size="icon-xs"
+          variant="destructive-ghost"
+          aria-label="删除记录"
+          disabled={deleting}
+          onClick={onDelete}
+        >
+          <Trash2 />
+        </Button>
       </div>
-      <Button variant="ghost" className="note-quote" onClick={onGo}>
+      <Button
+        variant="ghost"
+        className="note-quote"
+        style={
+          (a.kind === "highlight" || a.kind === "underline") &&
+          validHighlightColor(a.color)
+            ? { borderLeftColor: a.color }
+            : undefined
+        }
+        onClick={onGo}
+      >
         <AnnotationQuote
           quote={a.quote || locationLabel(a.location)}
           location={a.location}
         />
       </Button>
+      {a.location.type === "epub" && a.location.unresolved && (
+        <p className="note-card-status">定位异常</p>
+      )}
       {editing ? (
-        <div className="note-editor">
-          <Textarea
+        <div
+          className="note-editor"
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !saving) setEditing(false);
+          }}
+        >
+          <PaperNoteRichEditor
+            documentId={a.documentId}
+            body={draft}
+            disabled={saving}
+            ariaLabel={question ? "问题" : "批注"}
+            placeholder={question ? "想弄清楚什么？" : "批注内容…"}
             autoFocus
-            aria-label={question ? "问题" : "批注"}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setEditing(false);
-            }}
+            className="annotation-markdown-editor"
+            diagnosticScope="annotation_note"
+            onChange={setDraft}
+            onUploadingChange={setUploading}
+            toolbarPlacement="bottom"
+            actions={
+              <Button
+                size="icon-sm"
+                className="rounded-full"
+                aria-label="保存"
+                title="保存"
+                disabled={saving || uploading || (question && !draft.trim())}
+                onClick={() => {
+                  setSaving(true);
+                  void onSave(draft)
+                    .then((ok) => ok && setEditing(false))
+                    .finally(() => setSaving(false));
+                }}
+              >
+                <Check className="size-3.5" />
+              </Button>
+            }
           />
-          <div className="grid grid-cols-2 gap-1">
-            <Button size="xs" variant="ghost" onClick={() => setEditing(false)}>
-              取消
-            </Button>
-            <Button
-              size="xs"
-              disabled={saving || (question && !draft.trim())}
-              onClick={() => {
-                setSaving(true);
-                void onSave(draft)
-                  .then((ok) => ok && setEditing(false))
-                  .finally(() => setSaving(false));
-              }}
-            >
-              <Check />
-              保存
-            </Button>
-          </div>
         </div>
       ) : (
-        a.note && <p>{a.note}</p>
+        a.note && (
+          <MessageMarkdown
+            content={a.note}
+            animated={false}
+            literalHtml
+            noteImages
+          />
+        )
       )}
       {question && !editing && (
         <div className="note-question">
@@ -318,35 +341,33 @@ export function NotesPanel({
   const byId = new Map(messages.map((m) => [m.id, m]));
   return (
     <div className="notes-panel">
-      <div className="notes-search">
-        <Search aria-hidden="true" />
-        <Input
-          type="search"
+      <div className="notes-header">
+        <Tabs
+          value={filter}
+          onValueChange={(value) => setFilter(value as NotesFilter)}
+        >
+          <TabsList aria-label="筛选记录" className="notes-filter">
+            {(Object.keys(filterLabels) as NotesFilter[]).map((key) => (
+              <TabsTrigger key={key} value={key} className="px-2 text-xs">
+                {filterLabels[key]}
+                {key !== "all" && counts[key] > 0 && (
+                  <small className="text-muted-foreground">{counts[key]}</small>
+                )}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <SearchInput
+          icon
           aria-label="搜索批注内容"
           placeholder="搜索批注内容"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
+          onClear={() => setSearch("")}
         />
       </div>
       <ScrollArea className="min-h-0 flex-1">
         <div className="notes-list">
-          <Tabs
-            value={filter}
-            onValueChange={(value) => setFilter(value as NotesFilter)}
-          >
-            <TabsList aria-label="筛选记录" className="notes-filter">
-              {(Object.keys(filterLabels) as NotesFilter[]).map((key) => (
-                <TabsTrigger key={key} value={key} className="px-2 text-xs">
-                  {filterLabels[key]}
-                  {key !== "all" && counts[key] > 0 && (
-                    <small className="text-muted-foreground">
-                      {counts[key]}
-                    </small>
-                  )}
-                </TabsTrigger>
-              ))}
-            </TabsList>
-          </Tabs>
           {facets.colors.length > 0 && (
             <div className="notes-facets">
               <ToggleGroup
@@ -370,7 +391,7 @@ export function NotesPanel({
               </ToggleGroup>
             </div>
           )}
-          {filter === "question" && open > 0 && (
+          {filter === "question" && (open > 0 || openOnly) && (
             <Button
               size="xs"
               variant={openOnly ? "secondary" : "ghost"}
@@ -388,9 +409,11 @@ export function NotesPanel({
               <p>
                 {query
                   ? "没有匹配的记录"
-                  : annotations.length
-                    ? "没有这类记录"
-                    : "暂无批注"}
+                  : filter === "question" && openOnly && open === 0
+                    ? "暂无待回答的问题"
+                    : annotations.length
+                      ? "没有这类记录"
+                      : "暂无批注"}
               </p>
               {!annotations.length && (
                 <small>选中文字添加高亮、批注或问题。</small>

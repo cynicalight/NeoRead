@@ -45,6 +45,7 @@ import {
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
 import { useReaderStore } from "../store";
+import { displayTitleTranslation } from "../library";
 import {
   lookupPaper,
   openLink,
@@ -78,10 +79,12 @@ import { PaperMenuItems, type PaperMenuActions } from "./PaperMenu";
 import { CitationMenuItems } from "./CitationMenu";
 import { RelatedPapers } from "./RelatedPapers";
 import { PaperAttachments } from "./PaperAttachments";
+import { conferenceVenue } from "./conferences";
 
 const fieldLabels: Partial<Record<PaperMetadataField, string>> = {
   date: "日期",
   venue: "出处",
+  venueShort: "出处简称",
   volume: "卷",
   issue: "期",
   pages: "页码",
@@ -91,11 +94,11 @@ const fieldLabels: Partial<Record<PaperMetadataField, string>> = {
   url: "链接",
   affiliation: "单位",
   shortTitle: "短标题",
+  translatedTitle: "译名",
   remark: "备注",
   abstract: "摘要",
 };
 const optionalFields: PaperMetadataField[] = [
-  "venue",
   "volume",
   "issue",
   "pages",
@@ -110,6 +113,7 @@ const placeholders: Partial<Record<PaperMetadataField, string>> = {
   arxiv: "2401.01234",
   url: "https://",
   remark: "备注",
+  translatedTitle: "添加译名",
 };
 
 function saveField(doc: Document, key: PaperMetadataField, value: unknown) {
@@ -130,13 +134,19 @@ export function Field({
   label?: string;
   placeholder?: string;
 }) {
-  const value = String(doc.metadata[name] ?? "");
+  const storedValue = String(doc.metadata[name] ?? "");
+  const venue = name === "venueShort" ? conferenceVenue(doc.metadata) : null;
+  const value = venue
+    ? venue.fullName
+      ? venue.label
+      : ""
+    : storedValue;
   const commit = (next: string) => {
     if (next.trim() !== value) void saveField(doc, name, next.trim());
   };
   const props = {
-    // Remount when the saved value changes so the field shows it.
-    key: `${doc.id}:${value}`,
+    // Restore rejected edits even when the inferred display value stays unchanged.
+    key: `${doc.id}:${storedValue}:${value}`,
     defaultValue: value,
     "aria-label": label,
     placeholder: placeholder || "—",
@@ -168,6 +178,12 @@ export function PaperDetail({
 }) {
   const all = useReaderStore((s) => s.documents);
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
+  const showBilingualTitles = useReaderStore(
+    (s) => s.libraryPreferences.showBilingualTitles === true,
+  );
+  const translated = showBilingualTitles
+    ? displayTitleTranslation(doc)
+    : undefined;
   const papers = all.filter((d) => d.library === "papers");
   const categories = paperCategories(prefs, papers);
   const [abstractOpen, setAbstractOpen] = useState(false);
@@ -230,6 +246,7 @@ export function PaperDetail({
             }
           }}
         />
+        {translated && <p className="detail-title-translation">{translated}</p>}
         {m.suggestedTitle && m.suggestedTitle !== doc.title && (
           <Badge
             variant="secondary"
@@ -250,14 +267,14 @@ export function PaperDetail({
                   const saved = await patchPapers([
                     [doc, { title, metadata: { suggestedTitle: "" } }],
                   ]);
-                  if (saved) await lookupPaper(doc, true);
+                  if (saved) await lookupPaper(doc);
                 })().finally(() => setLookingUp(false));
               }}
             >
               <span>AI 建议：{m.suggestedTitle}</span>
             </Button>
             <Button
-              variant="ghost"
+              variant="destructive-ghost"
               size="icon"
               className="paper-title-suggestion-dismiss"
               aria-label="删除 AI 建议标题"
@@ -373,6 +390,7 @@ export function PaperDetail({
           </Button>
         </div>
         <dl className="paper-fields">
+          <FieldRow doc={doc} name="translatedTitle" />
           <dt>类型</dt>
           <dd>
             <Select
@@ -400,6 +418,8 @@ export function PaperDetail({
             <AuthorChips doc={doc} />
           </dd>
           <FieldRow doc={doc} name="date" />
+          <FieldRow doc={doc} name="venue" />
+          <FieldRow doc={doc} name="venueShort" />
           <FieldRow doc={doc} name="doi" />
           <FieldRow doc={doc} name="arxiv" />
           <dt>链接</dt>
@@ -445,11 +465,13 @@ export function PaperDetail({
           <div className="flex items-center justify-between">
             <h3>摘要</h3>
             <Button
-              size="xs"
+              size={!editingAbstract && !m.abstract ? "icon-xs" : "xs"}
               variant="ghost"
+              aria-label={!editingAbstract && !m.abstract ? "添加摘要" : undefined}
+              title={!editingAbstract && !m.abstract ? "添加摘要" : undefined}
               onClick={() => setEditingAbstract(!editingAbstract)}
             >
-              {editingAbstract ? "完成" : m.abstract ? "编辑" : "添加"}
+              {editingAbstract ? "完成" : m.abstract ? "编辑" : <Plus />}
             </Button>
           </div>
           {editingAbstract ? (

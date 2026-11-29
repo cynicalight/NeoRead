@@ -57,6 +57,7 @@
 .translation-pane-controls {
   position: absolute;
   top: 12px;
+  left: var(--divider-at, 50%);
   z-index: 6;
   display: flex;
   flex-direction: column;
@@ -64,6 +65,7 @@
   transform: translateX(-50%);
 }
 .translation-panes[data-stacked] .translation-pane-controls {
+  top: var(--divider-at, 50%);
   left: 12px;
   flex-direction: row;
   transform: translateY(-50%);
@@ -76,7 +78,7 @@
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding: max(32px, var(--translation-inset, 32px)) clamp(16px, 3vw, 44px);
+  padding: max(32px, var(--translation-inset, 32px)) var(--reading-margin, 32px);
   scrollbar-gutter: stable;
   background: var(--background);
   color: var(--foreground);
@@ -86,17 +88,9 @@
   background: var(--pdf-dark-paper);
   color: var(--pdf-dark-ink);
 }
-.pdf-reading .translation-document {
-  padding-left: 16px;
-  padding-right: 16px;
-}
-.pdf-reading .translation-document section {
-  max-width: none;
-}
 .translation-document section {
   position: relative;
-  margin: 0 auto 1.25em;
-  max-width: 44rem;
+  margin: 0 0 1.25em;
   overflow-wrap: anywhere;
   outline: 0.5px solid transparent;
   border-radius: 4px;
@@ -104,6 +98,44 @@
     background-color 180ms ease-out,
     outline-color 180ms ease-out,
     box-shadow 180ms ease-out;
+  /* Every rendered section remembers its height, so a divider drag can skip
+     offscreen sections without moving the scroll position; they reflow once
+     on release. */
+  contain-intrinsic-size: auto 120px;
+}
+.translation-panes[data-divider-drag] .translation-document section {
+  content-visibility: auto;
+}
+/*
+ * Paragraphs far off screen skip layout and paint. The rule sits on the body,
+ * not the section, because it clips like paint containment: the toolbar above
+ * the section and the note marker beside it must stay outside it.
+ */
+.translation-body {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 120px;
+}
+/*
+ * Containment stops edge margins from collapsing into the section margin.
+ * They were never larger than it, so dropping them keeps the old spacing.
+ */
+.translation-body > :first-child,
+.translation-body > .message-markdown:first-child > :first-child {
+  margin-top: 0;
+}
+.translation-body > :last-child {
+  margin-bottom: 0;
+}
+/* The shared paragraph toolbar; positioned by .block-actions on the section. */
+.translation-block-actions {
+  display: contents;
+}
+.translation-block-actions .block-actions {
+  user-select: none;
+}
+/* Stacked source text keeps the same line width as the translation below. */
+.epub-reading .translation-panes[data-stacked] .epub-web-reader {
+  scrollbar-gutter: stable;
 }
 .translation-document [data-label="doc_title"] {
   font-size: 1.45em;
@@ -116,7 +148,9 @@
 }
 .translation-sentence,
 .translation-sentence > .message-markdown,
-.translation-sentence > .message-markdown > p {
+.translation-sentence > .message-markdown > p,
+.reflow-sentence > .message-markdown,
+.reflow-sentence > .message-markdown > p {
   display: inline;
   margin: 0;
 }
@@ -130,6 +164,31 @@
 .translation-document ::highlight(neoread-translation-selection) {
   background-color: rgba(59, 130, 246, 0.3);
   background-color: color-mix(in srgb, AccentColor 30%, transparent);
+}
+/* Same transient color as the PDF pane's .neoread-location-highlight. */
+.translation-document ::highlight(neoread-reference-flash) {
+  background-color: rgb(0 90 255 / 24%);
+}
+.pdf-reading[data-theme="dark"]
+  .translation-document
+  ::highlight(neoread-reference-flash) {
+  background-color: rgb(100 170 255 / 36%);
+}
+/* KaTeX defaults to 1.21em, which reads larger than the surrounding prose. */
+.translation-document .katex,
+.epub-reflow-translation .katex {
+  font-size: 1em;
+}
+/* A selection touching a formula paints the formula's whole box (see
+   formula-highlight.ts); the more specific selector keeps it above marks. */
+.translation-document
+  .katex[data-formula-highlight~="neoread-translation-selection"] {
+  background-color: rgba(59, 130, 246, 0.3);
+  background-color: color-mix(in srgb, AccentColor 30%, transparent);
+  border-radius: 2px;
+}
+.translation-document .katex ::highlight(neoread-translation-selection) {
+  background-color: transparent;
 }
 .translation-document[data-compact-selection]::selection,
 .translation-document[data-compact-selection] ::selection {
@@ -151,6 +210,26 @@
   gap: 12px;
   color: var(--muted-foreground);
   font-size: 0.85em;
+}
+/* The action trails the last translated line, outside the selectable text. */
+.translation-complete > .translation-sentences {
+  display: inline;
+}
+.translation-retranslate {
+  margin-inline-start: 2px;
+  vertical-align: middle;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+.translation-complete:hover .translation-retranslate,
+.translation-retranslate:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .translation-retranslate {
+    opacity: 1;
+  }
 }
 .translation-warning {
   font-size: 0.8em;
@@ -180,12 +259,14 @@
 .pdf-reading-controls > * {
   pointer-events: auto;
 }
+/* Same translucent capsule as the selection toolbar. */
 .pdf-page-navigation {
   height: 32px;
   border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
-  border-radius: 10px;
-  padding: 3px;
-  background: var(--background);
+  border-radius: 999px;
+  padding: 3px 6px;
+  background: color-mix(in srgb, var(--background) 70%, transparent);
+  backdrop-filter: blur(6px);
   color: var(--foreground);
   box-shadow: 0 2px 10px #0000000d;
 }
@@ -195,6 +276,7 @@
 .pdf-page-navigation button {
   width: 24px;
   height: 24px;
+  border-radius: 999px;
 }
 .pdf-page-navigation button svg {
   width: 14px;
@@ -203,11 +285,12 @@
 .pdf-page-navigation input {
   width: 44px;
   height: 24px;
+  border-radius: 999px;
   background: transparent;
 }
 .pdf-reading[data-theme="sepia"] .pdf-page-navigation,
 .epub-reading[data-theme="sepia"] .pdf-page-navigation {
-  background: #f7f6f2;
+  background: color-mix(in srgb, #f7f6f2 70%, transparent);
   color: #1f1e1d;
 }
 
@@ -229,7 +312,7 @@
   background: #e6b94c;
 }
 :root[data-theme="sepia"] .translation-note-indicator {
-  background: var(--brand-30);
+  background: color-mix(in srgb, #c2643e 30%, transparent);
 }
 :root[data-reduced-motion="true"] {
   .translation-document {
@@ -257,52 +340,32 @@
   box-shadow: 0 0 0 3px rgb(97 137 113 / 3%);
 }
 .translation-document [data-translation-block][data-search-hit] {
-  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  background: var(--primary-10);
 }
 
 .translation-document [data-translation-block][data-focused],
 .neoread-block-hover.neoread-block-focus,
 .neoread-block-hover[data-block-kind="text"],
 .translation-document [data-block-kind="text"][data-hovered] {
-  background: rgb(128 128 128 / 5%);
+  background: var(--primary-5);
   box-shadow: none;
 }
 .neoread-block-hover.neoread-block-focus,
 .neoread-block-hover[data-block-kind="text"] {
-  border: 0.5px solid rgb(128 128 128 / 22%);
+  border: 0.5px solid var(--primary-10);
 }
 .translation-document [data-translation-block][data-focused],
 .translation-document [data-block-kind="text"][data-hovered] {
-  outline: 0.5px solid rgb(128 128 128 / 22%);
+  outline: 0.5px solid var(--primary-10);
 }
-:root[data-theme="sepia"] .neoread-block-hover[data-block-kind="text"],
-:root[data-theme="sepia"] .neoread-block-hover.neoread-block-focus,
-:root[data-theme="sepia"]
-  .translation-document
-  :is(
-    [data-translation-block][data-focused],
-    [data-block-kind="text"][data-hovered]
-  ) {
-  background: var(--brand-10);
-}
-:root[data-theme="sepia"] .neoread-block-hover[data-block-kind="text"],
-:root[data-theme="sepia"] .neoread-block-hover.neoread-block-focus {
-  border-color: var(--brand-10);
-}
-:root[data-theme="sepia"]
-  .translation-document
-  :is(
-    [data-translation-block][data-focused],
-    [data-block-kind="text"][data-hovered]
-  ) {
-  outline-color: var(--brand-10);
+
+.epub-reading,
+.pdf-reading {
+  --sentence-hover-background: var(--primary-10);
 }
 
 .neoread-sentence-hover-mark {
-  background: rgb(128 128 128 / 22%);
-}
-:root[data-theme="sepia"] .neoread-sentence-hover-mark {
-  background: var(--brand-10);
+  background: var(--primary-10);
 }
 
 .neoread-block-focus[data-fading] {
@@ -375,4 +438,36 @@
   .neoread-block-hover:not(.neoread-block-focus) {
     animation: none;
   }
+}
+/* Reflowed text: each translation sits under its source paragraph. */
+.epub-reflow-translation {
+  display: block;
+  margin-top: 0.35em;
+  font-family: var(--reflow-translation-font, inherit);
+  font-size: calc(1em * var(--reflow-translation-scale, 1));
+  font-weight: var(--reflow-translation-weight, inherit);
+}
+.epub-reflow[data-reflow-mode="translation"] .epub-web-chapter [data-epub-run] {
+  display: none;
+}
+.epub-reflow[data-reflow-mode="translation"] .epub-reflow-translation {
+  margin-top: 0;
+}
+.epub-reflow-translation .translation-pending,
+.pdf-reading[data-reflow] .translation-pending {
+  min-height: 0;
+  justify-content: flex-start;
+}
+/* The block overlay positions its boxes inside the scrolling column. */
+.pdf-reading[data-reflow] .translation-document {
+  position: relative;
+  padding-top: 32px;
+}
+.reflow-source {
+  font-family: var(--reflow-source-font, inherit);
+  font-size: var(--reflow-source-size, 1em);
+  font-weight: var(--reflow-source-weight, inherit);
+}
+.pdf-reading[data-reflow][data-reading-mode="parallel"] .reflow-source {
+  margin-bottom: 0.35em;
 }

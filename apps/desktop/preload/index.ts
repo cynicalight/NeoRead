@@ -19,6 +19,12 @@ async function proxyRequest(channel: string, ...args: unknown[]) {
 }
 contextBridge.exposeInMainWorld("neoreadDesktop", {
   platform: process.platform,
+  saveExportFile: (name: string, bytes: Uint8Array) =>
+    ipcRenderer.invoke("neoread:save-export-file", name, bytes),
+  markdownPDF: (id: string, html: string) =>
+    ipcRenderer.invoke("neoread:markdown-pdf", id, html),
+  cancelMarkdownPDF: (id: string) =>
+    ipcRenderer.invoke("neoread:cancel-markdown-pdf", id),
   startupAppearance: startupAppearanceFromArguments(process.argv),
   exportDiagnostics: () => ipcRenderer.invoke("neoread:export-diagnostics"),
   recordDiagnostic: (event: unknown) =>
@@ -42,6 +48,7 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
   libraryLocation: () => proxyRequest("neoread:library-location"),
   libraryWarning: () => proxyRequest("neoread:library-warning"),
   importLibrary: () => proxyRequest("neoread:import-library"),
+  resetLibrary: () => proxyRequest("neoread:reset-library"),
   moveLibrary: () => proxyRequest("neoread:move-library"),
   commandLine: () => proxyRequest("neoread:command-line"),
   setCommandLine: (installed: boolean) =>
@@ -118,8 +125,6 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     proxyRequest("neoread:cite-plugin-uninstall", kind),
   openExternal: (url: string) =>
     ipcRenderer.invoke("neoread:open-external", url),
-  openCodexThread: (threadId: string) =>
-    ipcRenderer.invoke("neoread:open-codex-thread", threadId),
   onOpenLink: (callback: (target: unknown) => void) => {
     const listener = (_event: unknown, target: unknown) => callback(target);
     ipcRenderer.on("neoread:open-link", listener);

@@ -16,7 +16,7 @@ func TestPaperTranslationThreshold(t *testing.T) {
 		pages    int
 		manual   bool
 	}{
-		{"", 50, false}, {"", 51, true},
+		{"", 1, true},
 		{`{"autoTranslateMaxPages":0}`, 1, true},
 		{`{"autoTranslateMaxPages":10}`, 10, false},
 		{`{"autoTranslateMaxPages":10}`, 11, true},
@@ -152,13 +152,13 @@ func TestZoteroLargePaperConfirmation(t *testing.T) {
 			}
 			entry := mustScanZotero(t, dir).Entries[0]
 			s := testServer(t)
-			if _, err := s.importZoteroEntryTo(context.Background(), entry, "papers", false); err == nil {
+			if _, err := s.importZoteroEntryTo(context.Background(), entry, "papers", false, false); err == nil {
 				t.Fatal("large Zotero PDF imported without confirmation")
 			}
 			if docs, _ := s.Store.Documents(); len(docs) != 0 {
 				t.Fatal("unconfirmed migration persisted")
 			}
-			result, err := s.importZoteroEntryTo(context.Background(), entry, library, true)
+			result, err := s.importZoteroEntryTo(context.Background(), entry, library, true, false)
 			if err != nil {
 				t.Fatal(err)
 			}

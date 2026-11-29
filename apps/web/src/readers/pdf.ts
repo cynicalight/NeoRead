@@ -1,3 +1,4 @@
+import { searchExcerpt } from "./search-excerpt";
 import { reportDiagnostic } from "../diagnostics";
 import { PDFResizeObserver } from "./pdf-resize";
 import { readPDFOutline } from "./pdf-outline";
@@ -11,6 +12,7 @@ import { PDFViewport } from "./pdf-viewport";
 import { PDFLocationHighlight } from "./pdf-location-highlight";
 import { PDFAnnotationLayer } from "./pdf-annotations";
 import { PDFLinkPreview } from "./pdf-link-preview";
+import { PDFOCRText } from "./pdf-ocr-text";
 import * as pdfjs from "pdfjs-dist";
 import {
   EventBus,
@@ -41,6 +43,44 @@ import { pdfObjectColors } from "./pdf-dark-mode";
 import { defaultTheme } from "@neoread/core";
 pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
 
+/**
+ * Selection rects clipped to their text-layer span. PDF.js sizes each span to
+ * the PDF font's em box, while text rects use the taller content area of the
+ * fallback font (1.15-1.4 em), which made highlights overflow the glyphs.
+ */
+function textLayerRects(range: Range, page: Element) {
+  const spans = Array.from(
+    page.querySelectorAll(".textLayer span:not(.markedContent)"),
+  )
+    .filter((span) => range.intersectsNode(span))
+    .map((span) => span.getBoundingClientRect());
+  return Array.from(range.getClientRects()).map((r) => {
+    let box: DOMRect | undefined,
+      best = 0;
+    for (const span of spans) {
+      const overlap =
+        Math.max(
+          0,
+          Math.min(r.right, span.right) - Math.max(r.left, span.left),
+        ) *
+        Math.max(
+          0,
+          Math.min(r.bottom, span.bottom) - Math.max(r.top, span.top),
+        );
+      if (overlap > best) [box, best] = [span, overlap];
+    }
+    if (!box) return r;
+    const left = Math.max(r.left, box.left),
+      top = Math.max(r.top, box.top);
+    return new DOMRect(
+      left,
+      top,
+      Math.min(r.right, box.right) - left,
+      Math.min(r.bottom, box.bottom) - top,
+    );
+  });
+}
+
 export class PDFReaderAdapter implements ReaderAdapter {
   private pdf?: pdfjs.PDFDocumentProxy;
   private task?: pdfjs.PDFDocumentLoadingTask;
@@ -59,6 +99,12 @@ export class PDFReaderAdapter implements ReaderAdapter {
   private viewport: PDFViewport;
   private resizingViewport = false;
   private fitWidth = true;
+  private sourceZoom?: {
+    width: number;
+    scale: number;
+    fitWidth: boolean;
+    position: ReturnType<PDFViewport["position"]>;
+  };
   private appliedZoom?: ReaderTheme["zoom"];
   private wheelScale?: number;
   private wheelAppliedScale?: number;
@@ -72,6 +118,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   private pointer?: { x: number; y: number };
   private theme: ReaderTheme = defaultTheme;
   private figureLinks: PDFFigureLinks;
+  private ocrText: PDFOCRText;
   constructor(
     private container: HTMLElement,
     private events: ReaderEvents,
@@ -135,6 +182,12 @@ export class PDFReaderAdapter implements ReaderAdapter {
     });
     this.links.setViewer(this.viewer);
     this.viewport = new PDFViewport(container, this.viewer);
+    this.ocrText = new PDFOCRText(container, (page) => {
+      const dims = this.viewer.getPageView(page - 1)?.viewport?.rawDims as
+        | { pageWidth: number; pageHeight: number }
+        | undefined;
+      return dims && { width: dims.pageWidth, height: dims.pageHeight };
+    });
     this.bus.on("scalechanging", () => {
       if (!this.disposed && !this.resizingViewport)
         this.viewport.scaleChanged();
@@ -177,7 +230,9 @@ export class PDFReaderAdapter implements ReaderAdapter {
         this.blocks.repaint();
       },
     );
-    this.bus.on("textlayerrendered", () => {
+    this.bus.on("textlayerrendered", (event?: { pageNumber?: number }) => {
+      // Scan lines join the text layer before anything searches its text.
+      if (event?.pageNumber) this.ocrText.paint(event.pageNumber);
       this.navigation.repaint();
       this.figureLinks.repaint();
       this.locationHighlight.paint();
@@ -333,17 +388,45 @@ export class PDFReaderAdapter implements ReaderAdapter {
   async search(query: string): Promise<SearchResult[]> {
     const results: SearchResult[] = [];
     if (!query.trim() || !this.pdf) return results;
+    const needle = query.trim().toLocaleLowerCase();
+    // OCR is not part of PDF.js's text layer. Its stored page coordinates
+    // remain valid even while that page is outside the rendered viewport.
+    const scanHits = new Map<number, SearchResult>();
+    for (const block of this.blockData) {
+      if (!block.ocr || scanHits.has(block.page)) continue;
+      const at = block.text.toLocaleLowerCase().indexOf(needle);
+      if (at < 0) continue;
+      scanHits.set(block.page, {
+        id: `${block.page}`,
+        blockId: block.id,
+        excerpt: searchExcerpt(block.text, at, at + query.trim().length),
+        location: {
+          type: "pdf",
+          page: block.page,
+          quote: query.trim(),
+          rects: [block.bounds],
+        },
+      });
+    }
     for (let page = 1; page <= this.pdf.numPages && !this.disposed; page++) {
+      const scan = scanHits.get(page);
+      if (scan) {
+        results.push(scan);
+        if (results.length >= 100) break;
+        continue;
+      }
       const text = await this.pageText(page);
-      const index = text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase());
+      const index = text.toLocaleLowerCase().indexOf(needle);
       if (index >= 0)
         results.push({
           id: `${page}`,
-          excerpt: text.slice(
-            Math.max(0, index - 65),
-            index + query.length + 110,
-          ),
-          location: { type: "pdf", page, quote: query },
+          excerpt: searchExcerpt(text, index, index + query.trim().length),
+          location: {
+            type: "pdf",
+            page,
+            quote: query.trim(),
+            quoteContext: { text, start: index },
+          },
         });
       if (results.length >= 100) break;
     }
@@ -387,6 +470,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       return;
     event.preventDefault();
     this.viewport.cancelAnimation();
+    this.navigation.cancelMotion();
     this.wheelScale = undefined;
     if (command === "width") {
       this.navigation.stop();
@@ -510,7 +594,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     )
       return this.clearState();
     const bounds = page.getBoundingClientRect();
-    const rects = Array.from(range.getClientRects())
+    const rects = textLayerRects(range, page)
       .filter((r) => r.width > 0 && r.height > 0)
       .map((r) => ({
         x: (r.x - bounds.x) / bounds.width,
@@ -582,6 +666,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   setBlocks(blocks: PDFBlock[]) {
     this.blockData = blocks;
     this.blocks.setBlocks(blocks);
+    this.ocrText.setBlocks(blocks);
     this.figureLinks.repaint();
   }
   async focusReference(location: DocumentLocation, text: string) {
@@ -641,6 +726,48 @@ export class PDFReaderAdapter implements ReaderAdapter {
       this.viewport.reset();
     }
   }
+  captureSourceZoom() {
+    // Keep the first snapshot through rapid reversals, including hidden panes.
+    if (this.sourceZoom || !this.container.clientWidth) return;
+    this.sourceZoom = {
+      width: this.container.clientWidth,
+      scale: this.viewer.currentScale,
+      fitWidth: this.fitWidth,
+      position: this.viewport.position(true),
+    };
+  }
+  discardSourceZoom() {
+    this.sourceZoom = undefined;
+  }
+  restoreSourceZoom(center: "saved" | "current" | "paragraph" = "saved") {
+    const saved = this.sourceZoom;
+    if (!saved || !this.container.clientWidth || this.disposed) return;
+    const position =
+      center === "current"
+        ? this.viewport.position()
+        : center === "saved"
+          ? saved.position
+          : undefined;
+    this.sourceZoom = undefined;
+    this.navigation.cancelMotion();
+    this.viewport.cancelAnimation();
+    this.navigation.resizeViewport();
+    this.fitWidth = saved.fitWidth;
+    this.wheelScale = undefined;
+    const zoom = saved.fitWidth
+      ? "width"
+      : Math.max(
+          0.1,
+          Math.min(5, (saved.scale * this.container.clientWidth) / saved.width),
+        );
+    this.appliedZoom = zoom;
+    this.viewer.currentScaleValue =
+      zoom === "width" ? "page-width" : String(zoom);
+    const restored = position ? this.viewport.restorePosition(position) : false;
+    if (!restored) this.viewport.reset();
+    this.events.zoom?.(zoom, "focus");
+    return restored;
+  }
   cancelBlockFocus() {
     this.navigation.cancelMotion();
     this.viewport.cancelAnimation();
@@ -690,6 +817,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     blockId: string,
     signal: AbortSignal,
     width?: number,
+    theme: ReaderTheme = this.theme,
   ): Promise<Blob> {
     const block = this.blockData.find((item) => item.id === blockId);
     if (!block || !this.pdf || this.disposed) throw new Error("图片位置不可用");
@@ -708,6 +836,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.ceil(viewport.width * bounds.width));
     canvas.height = Math.max(1, Math.ceil(viewport.height * bounds.height));
+    const pageColors = pdfObjectColors(theme);
     const task = page.render({
       canvas,
       canvasContext: canvas.getContext("2d")!,
@@ -721,7 +850,8 @@ export class PDFReaderAdapter implements ReaderAdapter {
         -viewport.height * bounds.y,
       ],
       annotationMode: pdfjs.AnnotationMode.DISABLE,
-      background: "white",
+      background: pageColors?.background ?? "white",
+      pageColors: pageColors ?? undefined,
     });
     const cancel = () => task.cancel();
     signal.addEventListener("abort", cancel, { once: true });

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -62,8 +61,8 @@ func TestDocumentToolsSearchReadAndNavigate(t *testing.T) {
 	if e != nil || !strings.Contains(string(refs), a.corpus.Revision) {
 		t.Fatal("citation not versioned")
 	}
-	if _, e = a.references("fabricated [S999]"); e == nil {
-		t.Fatal("forged source accepted")
+	if refs, e = a.references("fabricated [S999]"); e != nil || string(refs) != "[]" {
+		t.Fatalf("unread source should have no navigation metadata: %s %v", refs, e)
 	}
 	// Index survives a reopened Store and search works without reprocessing.
 	root := s.Store.Root
@@ -222,8 +221,8 @@ func TestDocumentCorpusExtractsOnlyMissingPages(t *testing.T) {
 	if e := os.WriteFile(path, data, 0600); e != nil {
 		t.Fatal(e)
 	}
-	fakeAgent(t, "node", "corpus-worker")
-	node, e := exec.LookPath("node")
+	t.Setenv("NEOREAD_CORPUS_TEST_CHILD", "1")
+	node, e := os.Executable()
 	if e != nil {
 		t.Fatal(e)
 	}

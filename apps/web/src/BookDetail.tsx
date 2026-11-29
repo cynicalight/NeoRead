@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BookOpen, MoreHorizontal, Star } from "lucide-react";
+import { BookOpen, MoreHorizontal, Pin, Plus, Star } from "lucide-react";
 import type { Document, PaperMetadataField } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Input } from "@neoread/ui/components/input";
@@ -9,17 +9,20 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
-import { addTag, patchPapers } from "./papers/actions";
+import { addTag, patchPapers, savePaperPreferences } from "./papers/actions";
+import { togglePinned } from "./papers/model";
 import { Field, TagChips } from "./papers/PaperDetail";
 import { relativeTime, wasOpened } from "./papers/format";
 import { CategoryDialog } from "./papers/CategoryDialog";
-import { libraryTags } from "./library";
+import { displayTitleTranslation, libraryTags } from "./library";
 import { toast } from "sonner";
 import { BookCoverImage } from "./book-cover";
 import { BookMenuItems, type BookMenuActions } from "./BookMenu";
+import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { updateLibraryPreferences, useReaderStore } from "./store";
 
 const bookFields: [PaperMetadataField, string, string?][] = [
+  ["translatedTitle", "译名", "添加译名"],
   ["publisher", "出版社"],
   ["date", "出版日期", "2024 或 2024-05-17"],
   ["isbn", "ISBN"],
@@ -44,7 +47,7 @@ export function BookDetail({
   onSelectTag,
 }: {
   doc: Document;
-  actions: BookMenuActions;
+  actions: Omit<BookMenuActions, "export">;
   open: (doc: Document) => void;
   favorite: (doc: Document) => void;
   pages?: number;
@@ -53,11 +56,29 @@ export function BookDetail({
   const [descriptionOpen, setDescriptionOpen] = useState(false);
   const [editingDescription, setEditingDescription] = useState(false);
   const [tagging, setTagging] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const documents = useReaderStore((s) => s.documents);
+  const pinKey = `doc:${doc.id}`;
+  const pinned = useReaderStore(
+    (s) => !!s.libraryPreferences.papers?.pinned?.includes(pinKey),
+  );
+  const showBilingualTitles = useReaderStore(
+    (s) => s.libraryPreferences.showBilingualTitles === true,
+  );
+  const translated = showBilingualTitles
+    ? displayTitleTranslation(doc)
+    : undefined;
   const m = doc.metadata;
   const percent = Math.round(doc.percentage * 100);
   return (
     <aside className="paper-detail book-detail" aria-label="图书详情">
+      {exporting && (
+        <ExportDocumentDialog
+          key={doc.id}
+          documents={[doc]}
+          onClose={() => setExporting(false)}
+        />
+      )}
       {tagging && (
         <CategoryDialog
           kind="tag"
@@ -103,6 +124,7 @@ export function BookDetail({
             }
           }}
         />
+        {translated && <p className="detail-title-translation">{translated}</p>}
         <Button className="paper-detail-open" onClick={() => open(doc)}>
           <BookOpen />
           {percent > 1 ? `继续阅读 · ${percent}%` : "开始阅读"}
@@ -120,6 +142,18 @@ export function BookDetail({
               className={doc.favorite ? "fill-current text-amber-500" : ""}
             />
           </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={pinned ? "取消置顶" : "置顶到侧栏"}
+            title={pinned ? "取消置顶" : "置顶到侧栏"}
+            aria-pressed={pinned}
+            onClick={() =>
+              void savePaperPreferences((p) => togglePinned(p, pinKey))
+            }
+          >
+            <Pin className={pinned ? "fill-current" : ""} />
+          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
@@ -129,7 +163,11 @@ export function BookDetail({
               <MoreHorizontal />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-52">
-              <BookMenuItems kind="dropdown" doc={doc} actions={actions} />
+              <BookMenuItems
+                kind="dropdown"
+                doc={doc}
+                actions={{ ...actions, export: () => setExporting(true) }}
+              />
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -229,11 +267,15 @@ export function BookDetail({
           <div className="flex items-center justify-between">
             <h3>简介</h3>
             <Button
-              size="xs"
+              size={!editingDescription && !m.abstract ? "icon-xs" : "xs"}
               variant="ghost"
+              aria-label={
+                !editingDescription && !m.abstract ? "添加简介" : undefined
+              }
+              title={!editingDescription && !m.abstract ? "添加简介" : undefined}
               onClick={() => setEditingDescription(!editingDescription)}
             >
-              {editingDescription ? "完成" : m.abstract ? "编辑" : "添加"}
+              {editingDescription ? "完成" : m.abstract ? "编辑" : <Plus />}
             </Button>
           </div>
           {editingDescription ? (

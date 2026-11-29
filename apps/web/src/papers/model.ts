@@ -51,10 +51,10 @@ export const viewLabels: Record<BuiltinView, string> = {
 };
 /** Views the user can hide or pin; "all" is always shown. */
 export const managedViews: BuiltinView[] = [
+  "starred",
   "reading",
   "unread",
   "done",
-  "starred",
 ];
 export const statusLabels: Record<ReadingStatus, string> = {
   unread: "未读",
@@ -88,6 +88,7 @@ export const columnLabels: Record<PaperColumn, string> = {
   opened: "上次打开",
   notes: "批注",
   status: "状态",
+  remark: "备注",
 };
 export const defaultColumnWidths: Record<PaperColumn, number> = {
   authors: 160,
@@ -103,6 +104,7 @@ export const defaultColumnWidths: Record<PaperColumn, number> = {
   opened: 112,
   notes: 96,
   status: 72,
+  remark: 240,
 };
 
 export const defaultColumns: PaperColumn[] = [
@@ -110,6 +112,7 @@ export const defaultColumns: PaperColumn[] = [
   "year",
   "venue",
   "status",
+  "remark",
 ];
 /** The sort a column header applies. */
 export const columnSort: Partial<Record<PaperColumn | "title", PaperSort>> = {
@@ -135,14 +138,6 @@ export const descendingSorts: ReadonlySet<PaperSort> = new Set([
   "size",
   "notes",
 ]);
-/** Show or hide a column, keeping the canonical column order. */
-export function toggleColumn(columns: PaperColumn[], column: PaperColumn) {
-  const on = new Set(columns);
-  if (on.has(column)) on.delete(column);
-  else on.add(column);
-  return (Object.keys(columnLabels) as PaperColumn[]).filter((c) => on.has(c));
-}
-
 const busy = (job?: Processing) =>
   !!job &&
   job.enabled !== false &&
@@ -573,6 +568,42 @@ export function removeCategoryPreferences(
       (item) => !withinCategory(item.name, name),
     ),
   };
+}
+
+export type CategoryPlacement = "before" | "inside" | "after";
+
+/** Move a whole subtree using the visible row as the drop anchor. */
+export function categoryDrop(
+  categories: string[],
+  from: string,
+  target: string,
+  placement: CategoryPlacement,
+) {
+  if (!categories.includes(from) || !categories.includes(target))
+    throw new Error("分类已变更，请重新拖动");
+  if (withinCategory(target, from))
+    throw new Error("不能将分类移到自身或其子分类中");
+  const parent = placement === "inside" ? target : categoryParent(target);
+  const path = sameName(parent, categoryParent(from))
+    ? from
+    : [parent, categoryLeaf(from)].filter(Boolean).join("/");
+  const ordered = flattenCategories(categoryTree(categories)).map(
+    (node) => node.name,
+  );
+  const remaining = ordered.filter((name) => !withinCategory(name, from));
+  if (remaining.some((name) => name.toLowerCase() === path.toLowerCase()))
+    throw new Error("目标位置已有同名分类");
+  const moved = ordered
+    .filter((name) => withinCategory(name, from))
+    .map((name) => (path === from ? name : path + name.slice(from.length)));
+  if (!moved.every(validCategory))
+    throw new Error("移动后的分类路径超过 40 字符或名称无效");
+  let at = remaining.indexOf(target);
+  if (placement !== "before") {
+    while (at < remaining.length && withinCategory(remaining[at], target)) at++;
+  }
+  remaining.splice(at, 0, ...moved);
+  return { path, categories: remaining };
 }
 
 /** Swap a category, with its subcategories, and its previous or next sibling. */

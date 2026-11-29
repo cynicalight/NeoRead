@@ -50,27 +50,38 @@ export function NavigationTree({
   outline,
   blocks,
   annotations,
+  deleting,
+  onDeleteBookmark,
   go,
   location,
+  visible: panelVisible = true,
 }: {
   documentId: string;
   type: "pdf" | "epub";
   outline: TOCItem[];
   blocks: PDFBlock[];
   annotations: Annotation[];
+  deleting: ReadonlySet<string>;
+  onDeleteBookmark: (id: string) => void;
   go: (location: DocumentLocation) => void;
   location?: DocumentLocation;
+  visible?: boolean;
 }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const followRow = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<DocumentNavigation>(emptyNavigation);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const [saving, setSaving] = useState(false);
   const [allCollapsed, setAllCollapsed] = useState(false);
-  const lock = useRef(false);
+  const revision = useRef(0);
+  const queued = useRef<DocumentNavigation | undefined>(undefined);
+  const saving = useRef<Promise<boolean> | undefined>(undefined);
+  const [savePending, setSavePending] = useState(false);
   const alive = useRef(true);
   const [orders, setOrders] = useState<Record<string, number[]>>({});
   const [resolving, setResolving] = useState(false);
+  const [ordering, setOrdering] = useState(type === "epub");
   const orderAbort = useRef<AbortController | undefined>(undefined);
   const ordersExact = useRef(false);
   const [renaming, setRenaming] = useState<string>();
@@ -95,6 +106,7 @@ export function NavigationTree({
     void api.navigation(documentId).then(
       (value) => {
         if (alive.current) {
+          revision.current = value.revision;
           setState(value);
           setLoaded(true);
         }
@@ -110,6 +122,7 @@ export function NavigationTree({
     const controller = new AbortController();
     orderAbort.current = controller;
     ordersExact.current = false;
+    setOrdering(true);
     void epubNavigationOrders(
       documentId,
       outline,
@@ -125,7 +138,9 @@ export function NavigationTree({
       (e) => {
         if (!controller.signal.aborted) setError(e.message);
       },
-    );
+    ).finally(() => {
+      if (!controller.signal.aborted) setOrdering(false);
+    });
     return () => controller.abort();
   }, [documentId, type, outline, annotations, retry]);
   const tree = useMemo(
@@ -153,7 +168,45 @@ export function NavigationTree({
             .filter((item) => compareOrder(item.order, currentOrder!) <= 0)
             .at(-1)?.id
         : flat.find(sameSection)?.id;
-  const disabled = !loaded || saving || resolving;
+  const disabled = !loaded || resolving;
+  let followTarget = active;
+  let parent = active ? byId.get(active)?.parentId : undefined;
+  while (parent) {
+    const item = byId.get(parent);
+    if (item?.collapsed) followTarget = parent;
+    parent = item?.parentId;
+  }
+  const followPaused =
+    !panelVisible || disabled || selecting || !!renaming || !!dragging || savePending || ordering;
+  useEffect(() => {
+    const scroll = viewport.current;
+    if (followPaused || !followTarget || !scroll) return;
+    const reveal = () => {
+      const row = followRow.current;
+      const rows = row?.closest(".navigation-rows");
+      if (!row || !rows) return;
+      // The list padding reserves space for the overlaid tabs and toolbars.
+      const padding = getComputedStyle(rows);
+      const start = scroll.getBoundingClientRect().top + scroll.clientTop;
+      const top = start + (parseFloat(padding.paddingTop) || 0);
+      const bottom =
+        start + scroll.clientHeight - (parseFloat(padding.paddingBottom) || 0);
+      const item = row.getBoundingClientRect();
+      if (item.top < top) scroll.scrollTop += item.top - top;
+      else if (item.bottom > bottom) scroll.scrollTop += item.bottom - bottom;
+    };
+    reveal();
+    function afterExpand(event: TransitionEvent) {
+      if (
+        event.propertyName === "height" &&
+        event.target instanceof Element &&
+        event.target.matches(".navigation-children") &&
+        event.target.contains(followRow.current)
+      ) reveal();
+    }
+    scroll.addEventListener("transitionend", afterExpand);
+    return () => scroll.removeEventListener("transitionend", afterExpand);
+  }, [active, followTarget, followPaused]);
   const branches = flat.filter((item) => item.children.length > 0);
   function toggleAllCollapsed() {
     const collapsed = !allCollapsed;
@@ -166,22 +219,43 @@ export function NavigationTree({
   async function change(id: string, patch: NavigationEdit) {
     return save(editNavigation(state, id, patch));
   }
-  async function save(next: DocumentNavigation) {
-    if (lock.current || !loaded) return;
-    lock.current = true;
-    setSaving(true);
+  /**
+   * Edits show at once; saves run one at a time with the latest revision, so
+   * a quick second click is neither dropped nor kept waiting on the first
+   * round trip.
+   */
+  function save(next: DocumentNavigation) {
+    if (!loaded) return Promise.resolve(false);
+    setState(next);
+    queued.current = next;
+    setSavePending(true);
+    saving.current ??= flush().finally(() => {
+      saving.current = undefined;
+      if (alive.current) setSavePending(false);
+    });
+    return saving.current;
+  }
+  async function flush() {
     try {
-      const saved = await api.saveNavigation(documentId, next);
-      if (alive.current) setState(saved);
+      while (queued.current) {
+        const next = queued.current;
+        queued.current = undefined;
+        const saved = await api.saveNavigation(documentId, {
+          ...next,
+          revision: revision.current,
+        });
+        revision.current = saved.revision;
+        // Newer edits already show; adopt the server copy once settled.
+        if (!queued.current && alive.current) setState(saved);
+      }
       return true;
     } catch (e) {
+      queued.current = undefined;
       if (alive.current) {
         toast.error((e as Error).message);
         load();
       }
-    } finally {
-      lock.current = false;
-      if (alive.current) setSaving(false);
+      return false;
     }
   }
   const visible: NavigationItem[] = [];
@@ -265,6 +339,7 @@ export function NavigationTree({
   }
   function rows(items: NavigationItem[], depth = 0): React.ReactNode {
     return items.map((item) => {
+      const { bookmarkId } = item;
       const hasChildren = !!item.children.length;
       const readOnly = disabled || item.id.startsWith("page-");
       const parent = item.parentId ? byId.get(item.parentId) : undefined;
@@ -282,6 +357,7 @@ export function NavigationTree({
           <ContextMenu>
             <ContextMenuTrigger
               render={<div />}
+              ref={item.id === followTarget ? followRow : undefined}
               className={`navigation-row ${selecting ? (checked.has(item.id) ? "multi-selected" : "") : active === item.id ? "selected" : ""} ${dropTarget === item.id ? (moveError ? "drop-invalid" : "drop-valid") : ""}`}
               style={{ paddingLeft: 8 + Math.min(depth, 12) * 14 }}
               tabIndex={0}
@@ -442,6 +518,15 @@ export function NavigationTree({
               >
                 移入前一个可用目录
               </ContextMenuItem>
+              {bookmarkId && (
+                <ContextMenuItem
+                  variant="destructive"
+                  disabled={readOnly || deleting.has(bookmarkId)}
+                  onClick={() => onDeleteBookmark(bookmarkId)}
+                >
+                  删除书签
+                </ContextMenuItem>
+              )}
             </ContextMenuContent>
           </ContextMenu>
           {hasChildren && (
@@ -457,7 +542,7 @@ export function NavigationTree({
     <nav
       className="navigation-tree"
       aria-label="目录与书签"
-      aria-busy={saving || resolving}
+      aria-busy={resolving}
       onKeyDown={(event) => {
         if (event.key === "Escape" && selecting) {
           event.preventDefault();
@@ -465,7 +550,7 @@ export function NavigationTree({
         }
       }}
     >
-      <ScrollArea className="h-full">
+      <ScrollArea className="h-full" viewportRef={viewport}>
         <div className="navigation-rows">
           {error && (
             <div role="alert" className="p-2 text-xs">
@@ -551,7 +636,7 @@ export function NavigationTree({
               {allSelected ? "取消全选" : "全选"}
             </Button>
             <Button
-              variant="ghost"
+              variant="destructive-ghost"
               size="icon-sm"
               aria-label="删除所选目录"
               title="删除所选目录"
@@ -564,7 +649,6 @@ export function NavigationTree({
               variant="ghost"
               size="icon-sm"
               aria-label="取消多选"
-              disabled={saving}
               onClick={exitSelection}
             >
               <X className="size-4" />

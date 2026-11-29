@@ -7,7 +7,9 @@ import {
   CheckSquare,
   Trash2,
   Check,
+  TriangleAlert,
 } from "lucide-react";
+import { modifiedOriginalLabel } from "./original-integrity";
 import type { Document, LibraryMode, Processing } from "@neoread/core";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
@@ -24,7 +26,19 @@ import { CoverProcessing } from "./ProcessingStatus";
 import { toggleDocumentSelection, trashWithUndo } from "./library-actions";
 import { BookCoverImage } from "./book-cover";
 import { BookMenuItems } from "./BookMenu";
+import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { useClickIntent } from "./DetailSheet";
+import { useReaderStore } from "./store";
+import { displayTitleTranslation } from "./library";
+
+function BookTitleTranslation({ doc }: { doc: Document }) {
+  const translated = displayTitleTranslation(doc);
+  return translated ? (
+    <span className="library-title-translation" title={translated}>
+      {translated}
+    </span>
+  ) : null;
+}
 
 export function LibraryDocuments({
   documents,
@@ -61,9 +75,16 @@ export function LibraryDocuments({
   /** Single click shows details and double click opens; without it, click opens. */
   onActivate?: (id: string | null) => void;
 }) {
+  const showAuthors = useReaderStore(
+    (state) => state.libraryPreferences.papers?.showAuthors !== false,
+  );
+  const showBilingualTitles = useReaderStore(
+    (state) => state.libraryPreferences.showBilingualTitles === true,
+  );
   const overviewJobs = useOverviewJobs();
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState(false);
+  const [exportDocument, setExportDocument] = useState<Document | null>(null);
   const clickIntent = useClickIntent(activeId);
   const pending = useRef(false);
   const anchor = useRef<string | null>(null);
@@ -138,12 +159,13 @@ export function LibraryDocuments({
           {!onEditingChange && (
             <Button
               variant={selecting ? "secondary" : "ghost"}
-              size="sm"
+              size="icon-sm"
+              aria-label={selecting ? "完成" : "批量"}
+              title={selecting ? "完成" : "批量"}
               aria-pressed={selecting}
               onClick={() => changeEditing(!selecting)}
             >
               {selecting ? <Check /> : <CheckSquare />}
-              {selecting ? "完成" : "批量"}
             </Button>
           )}
           {selecting && (
@@ -192,7 +214,10 @@ export function LibraryDocuments({
           )}
         </div>
       )}
-      <div className={`book-grid ${libraryView === "list" ? "book-list" : ""}`}>
+      <div
+        className={`book-grid ${libraryView === "list" ? "book-list" : ""}`}
+        data-bilingual-titles={showBilingualTitles || undefined}
+      >
         {documents.map((doc, i) => (
           <ContextMenu key={doc.id}>
             <ContextMenuTrigger
@@ -289,7 +314,7 @@ export function LibraryDocuments({
                   </div>
                   <div className="cover-text">
                     <div className="cover-title">{doc.title}</div>
-                    {doc.author && (
+                    {showAuthors && doc.author && (
                       <div className="cover-author" title={doc.author}>
                         {doc.author}
                       </div>
@@ -355,7 +380,16 @@ export function LibraryDocuments({
                   variant="ghost"
                   onClick={onActivate ? undefined : () => openDocument(doc)}
                 >
+                  {doc.originalModified && (
+                    <span
+                      aria-label={modifiedOriginalLabel}
+                      title={modifiedOriginalLabel}
+                    >
+                      <TriangleAlert className="size-3.5 text-destructive" />
+                    </span>
+                  )}
                   <span>{doc.title}</span>
+                  {showBilingualTitles && <BookTitleTranslation doc={doc} />}
                 </Button>
                 <Button
                   size="icon-xs"
@@ -393,6 +427,7 @@ export function LibraryDocuments({
                   overview: onOverview,
                   usage: onUsage,
                   move: onMove,
+                  export: setExportDocument,
                   trash: (d) => void trash([d.id]),
                 }}
               />
@@ -406,6 +441,13 @@ export function LibraryDocuments({
           </ContextMenu>
         ))}
       </div>
+      {exportDocument && (
+        <ExportDocumentDialog
+          key={exportDocument.id}
+          documents={[exportDocument]}
+          onClose={() => setExportDocument(null)}
+        />
+      )}
     </section>
   );
 }

@@ -126,7 +126,9 @@ func paperLimit(kind string, size int64, path string) string {
 }
 
 // "guide" records the finished onboarding and the last release notes shown.
-var preferenceKeys = map[string]bool{"library": true, "guide": true, "shortcuts": true}
+// "fonts" caches installed font family names read by the renderer, so the
+// font pickers need not query the system again after a restart.
+var preferenceKeys = map[string]bool{"library": true, "guide": true, "shortcuts": true, "fonts": true, "chat-prompts": true}
 
 func (s *Server) preferences(w http.ResponseWriter, r *http.Request) {
 	key := r.PathValue("key")
@@ -174,8 +176,23 @@ func (s *Server) savePreferences(w http.ResponseWriter, r *http.Request) {
 			v["crossrefEmail"] = email
 		}
 	}
+	limit := 64 << 10
+	if key == "chat-prompts" {
+		if msg := validChatPromptPreferences(v); msg != "" {
+			fail(w, 400, msg)
+			return
+		}
+		limit = 1 << 20
+	}
+	if key == "fonts" {
+		if msg := validFontPreferences(v); msg != "" {
+			fail(w, 400, msg)
+			return
+		}
+		limit = 512 << 10
+	}
 	b, _ := json.Marshal(v)
-	if len(b) > 64<<10 {
+	if len(b) > limit {
 		fail(w, 400, "偏好内容过大")
 		return
 	}
@@ -186,6 +203,24 @@ func (s *Server) savePreferences(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, json.RawMessage(b))
 }
 
+func validFontPreferences(v map[string]any) string {
+	raw, exists := v["families"]
+	if !exists {
+		return ""
+	}
+	families, ok := raw.([]any)
+	if !ok || len(families) > 10000 {
+		return "字体列表格式无效"
+	}
+	for _, family := range families {
+		name, ok := family.(string)
+		if !ok || name == "" || len(name) > 256 {
+			return "字体列表格式无效"
+		}
+	}
+	return ""
+}
+
 // changeLabels renames (to != "") or removes a tag or folder on every document
 // in a library, including the trash, in one transaction. Folders nest by "/",
 // so subfolders follow; tags are flat.
@@ -193,6 +228,8 @@ func (s *Server) savePreferences(w http.ResponseWriter, r *http.Request) {
 type errInvalidTag struct{ error }
 
 var errLabelCountChanged = errors.New("使用此标签的文档数量已变化，请重新确认")
+var errFolderCollision = errors.New("目标位置已有同名分类")
+var errFolderPreferencesTooLarge = errors.New("偏好内容过大")
 
 // tagSuffix reports whether tag is name or nested under it, and the remainder.
 func tagSuffix(tag, name string) (string, bool) {
@@ -205,7 +242,7 @@ func tagSuffix(tag, name string) (string, bool) {
 	return "", false
 }
 
-func (s *Store) changeLabels(library, column, from, to string, expectedCount *int) (int, error) {
+func (s *Store) changeLabels(library, column, from, to string, paperPreferences json.RawMessage, expectedCount *int) (int, error) {
 	nested := column == "folders"
 	removePaperTag := library == "papers" && !nested && to == ""
 	// Match the paper filter's Unicode toLowerCase, including contextual Greek sigma.
@@ -231,6 +268,13 @@ func (s *Store) changeLabels(library, column, from, to string, expectedCount *in
 		}
 		next, hit := []string{}, false
 		for _, tag := range tags {
+			// Tags inside from are moving; any other tag at to is a collision.
+			if _, moving := tagSuffix(tag, from); paperPreferences != nil && to != "" && !moving {
+				if _, occupied := tagSuffix(tag, to); occupied {
+					rows.Close()
+					return 0, errFolderCollision
+				}
+			}
 			if removePaperTag {
 				if lower.String(tag) == tagKey {
 					hit = true
@@ -272,6 +316,20 @@ func (s *Store) changeLabels(library, column, from, to string, expectedCount *in
 			return 0, err
 		}
 	}
+	if paperPreferences != nil {
+		// Store the moved tree (including empty folders) together with paper memberships.
+		var value string
+		err = tx.QueryRow(`SELECT json_set(COALESCE((SELECT value FROM settings WHERE key='preferences:library'),'{}'),'$.papers',json(?))`, string(paperPreferences)).Scan(&value)
+		if err != nil {
+			return 0, err
+		}
+		if len(value) > 64<<10 {
+			return 0, errFolderPreferencesTooLarge
+		}
+		if _, err = tx.Exec("INSERT INTO settings VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", "preferences:library", value); err != nil {
+			return 0, err
+		}
+	}
 	return len(changes), tx.Commit()
 }
 
@@ -287,9 +345,10 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		return
 	}
 	var v struct {
-		From          string  `json:"from"`
-		To            *string `json:"to"`
-		ExpectedCount *int    `json:"expectedCount"`
+		From             string          `json:"from"`
+		To               *string         `json:"to"`
+		PaperPreferences json.RawMessage `json:"paperPreferences"`
+		ExpectedCount    *int            `json:"expectedCount"`
 	}
 	if !decode(w, r, &v) {
 		return
@@ -313,7 +372,22 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "无效的影响数量")
 		return
 	}
-	count, err := s.Store.changeLabels(library, column, from, to, v.ExpectedCount)
+	// A move may only change case, but never nest a folder inside itself; an empty to deletes.
+	_, recursive := tagSuffix(to, from)
+	recursive = recursive && !strings.EqualFold(to, from)
+	if v.PaperPreferences != nil && (recursive || !validImportFolder(from) || library != "papers" || column != "folders" || (to != "" && !validImportFolder(to)) || v.PaperPreferences[0] != '{') {
+		fail(w, 400, "无效的论文分类移动")
+		return
+	}
+	count, err := s.Store.changeLabels(library, column, from, to, v.PaperPreferences, v.ExpectedCount)
+	if errors.Is(err, errFolderCollision) {
+		fail(w, 409, err.Error())
+		return
+	}
+	if errors.Is(err, errFolderPreferencesTooLarge) {
+		fail(w, 400, err.Error())
+		return
+	}
 	if errors.Is(err, errLabelCountChanged) {
 		fail(w, 409, err.Error())
 		return

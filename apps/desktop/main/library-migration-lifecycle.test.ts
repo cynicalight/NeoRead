@@ -33,7 +33,6 @@ let migrate: ReturnType<typeof vi.fn>;
 let stop: ReturnType<typeof vi.fn>;
 let serverSpawn: ReturnType<typeof vi.fn>;
 let libraryDirectory: ReturnType<typeof vi.fn>;
-let discoverPath: ReturnType<typeof vi.fn>;
 let openProxy: ReturnType<typeof vi.fn>;
 let detectMigration: ReturnType<typeof vi.fn>;
 let confirmMigration: ReturnType<typeof vi.fn>;
@@ -265,13 +264,11 @@ beforeEach(async ({ task }) => {
     ReaderMigrationError: class extends Error {},
     promptLegacyCleanup: async () => {},
   }));
-  discoverPath = vi.fn().mockResolvedValue("/bin");
   openProxy = vi.fn().mockResolvedValue({
     activeEnvironment: {},
     activeSettings: {},
     stop() {},
   });
-  vi.doMock("./agent-path", () => ({ agentPath: discoverPath }));
   vi.doMock("./proxy-settings", () => ({
     ProxySettingsService: {
       open: openProxy,
@@ -314,6 +311,9 @@ beforeEach(async ({ task }) => {
         },
       }),
       {
+        execPath: task.name.startsWith("macOS:")
+          ? "/applications/NeoRead.app/Contents/MacOS/NeoRead"
+          : "/applications/NeoRead/NeoRead.exe",
         resourcesPath: "/resources",
         on: vi.fn(),
       },
@@ -552,6 +552,33 @@ it("waits for Reader migration before choosing or opening the library", async ()
 });
 
 const importLibrary = () => handlers.get("neoread:import-library")!(event());
+
+it.each([
+  ["import", "/applications/NeoRead", importLibrary],
+  ["import", "/applications", importLibrary],
+  ["import", "/applications/NeoRead/old-library", importLibrary],
+  ["move", "/applications/NeoRead", move],
+  ["macOS: move", "/applications/NeoRead.app", move],
+])(
+  "%s rejects an unsafe destination selected at %s",
+  async (_, selected, choose) => {
+    showOpenDialog.mockResolvedValueOnce({
+      canceled: false,
+      filePaths: [selected],
+    });
+    // Fail without waiting for a close/flush if the guard is ever removed.
+    showMessageBox.mockResolvedValueOnce({ response: 1 });
+    await expect(choose()).rejects.toThrow("安装目录");
+    expect(validate).not.toHaveBeenCalled();
+    expect(showMessageBox).not.toHaveBeenCalled();
+    expect(window.webContents.send).not.toHaveBeenCalledWith("neoread:flush");
+    expect(stop).not.toHaveBeenCalled();
+    expect(migrate).not.toHaveBeenCalled();
+    expect(saveLocation).not.toHaveBeenCalled();
+    expect(app.relaunch).not.toHaveBeenCalled();
+  },
+);
+
 it("validates an imported library before shutdown and saves only after flush", async () => {
   const result = importLibrary();
   await vi.waitFor(() =>
@@ -613,9 +640,10 @@ it("recovery: restart retries without replacing the saved library", () => {
 
 it("can select a replacement when the active library directory has disappeared", async () => {
   const { realpath } = await import("node:fs/promises");
-  vi.mocked(realpath)
-    .mockResolvedValueOnce("/destination")
-    .mockRejectedValueOnce(new Error("ENOENT"));
+  vi.mocked(realpath).mockImplementation(async (directory) => {
+    if (directory === "/old/library") throw new Error("ENOENT");
+    return String(directory);
+  });
   showMessageBox.mockResolvedValueOnce({ response: 1 });
   expect(await importLibrary()).toBe(false);
   expect(validate).toHaveBeenCalledWith("/destination", expect.any(String));
@@ -863,17 +891,10 @@ it("shows the themed window while proxy and PATH discovery are still pending", a
   serverSpawn.mockClear();
   loadURL.mockClear();
   let finishProxy!: (value: unknown) => void;
-  let finishPath!: (value: string) => void;
   openProxy.mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finishProxy = resolve;
-      }),
-  );
-  discoverPath.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finishPath = resolve;
       }),
   );
   const request = vi.mocked(fetch);
@@ -914,21 +935,7 @@ it("shows the themed window while proxy and PATH discovery are still pending", a
       ),
     ).toBe(true),
   );
-  expect(
-    request.mock.calls.some(([url]) =>
-      String(url).endsWith("/desktop-runtime/path"),
-    ),
-  ).toBe(false);
-  finishPath("/resolved/bin");
-  await vi.waitFor(() =>
-    expect(
-      request.mock.calls.some(
-        ([url, init]) =>
-          String(url).endsWith("/desktop-runtime/path") &&
-          init?.body === JSON.stringify({ PATH: "/resolved/bin" }),
-      ),
-    ).toBe(true),
-  );
+
 });
 it("does not show the main window until its theme request completes", async () => {
   vi.resetModules();

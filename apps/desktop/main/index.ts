@@ -1,3 +1,5 @@
+import { renderMarkdownPDF, cancelMarkdownPDF } from "./markdown-pdf";
+import { saveExportFile } from "./export-file";
 import { confirmReaderMigration } from "./migration-confirmation";
 import { startupAppearanceArgument } from "../startup-appearance";
 import { saveStartupAppearance } from "./startup-appearance-cache";
@@ -16,19 +18,20 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { readFile, realpath, lstat } from "node:fs/promises";
 import {
+  hasLibraryDatabase,
   libraryDirectory,
   migrateLibrary,
+  resetLibraryDirectory,
   stopLibraryServer,
   saveLibraryDirectory,
   validateLibraryDirectory,
 } from "./library-location";
+import { assertSafeLibraryPath } from "./library-path-safety";
 import { startLibraryRecoveryServer } from "./library-recovery-server";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { createStartupWindow } from "./startup-window";
 import { prepareStartupExit } from "./startup-exit";
-import { agentPath } from "./agent-path";
-import { codexThreadURL } from "../../../packages/neoread-core/src/codex-link";
 import { annotationUndoShortcut } from "../../../packages/neoread-core/src/undo-shortcut";
 import { zoomCommand } from "../../../packages/neoread-core/src/zoom-shortcut";
 import { documentTabCommand } from "../../../packages/neoread-core/src/document-tab-shortcut";
@@ -172,6 +175,14 @@ function bundledBinary(name: "neoread-server" | "neoread") {
 function serverBinary() {
   return bundledBinary("neoread-server");
 }
+/** Packaged resources and executables belong to the installation, never the library. */
+function installationDirectory(): string | undefined {
+  if (!app.isPackaged) return undefined;
+  return resolve(
+    process.execPath,
+    process.platform === "darwin" ? "../../.." : "..",
+  );
+}
 const commandLineHost = () => ({
   platform: process.platform,
   packaged: app.isPackaged,
@@ -214,7 +225,7 @@ async function startServer() {
         NEOREAD_TOKEN: serverToken,
         NEOREAD_NODE: process.execPath,
         NEOREAD_AGENT: app.isPackaged
-          ? join(process.resourcesPath, "agent", "dist", "main.mjs")
+          ? join(process.resourcesPath, "agent.asar", "dist", "main.mjs")
           : join(root, "agent", "dist", "main.mjs"),
         NEOREAD_PROCESSOR: app.isPackaged
           ? join(process.resourcesPath, "processor", "main.mjs")
@@ -563,20 +574,8 @@ app
       startupStage("startup.proxy_ready", proxyStarted);
       return service;
     });
-    // Start both discoveries together; neither is a prerequisite for Go.
-    const pathStarted = performance.now();
-    const pathReady = agentPath(process.env, homedir(), process.platform).then(
-      (value) => {
-        startupStage("startup.agent_path_ready", pathStarted);
-        return value;
-      },
-    );
-    // Observe errors immediately while library initialization proceeds.
     void proxyReady.catch((error) =>
       diagnostics?.record("startup.proxy_failed", error),
-    );
-    void pathReady.catch((error) =>
-      diagnostics?.record("startup.agent_path_failed", error),
     );
     try {
       activeLibrary = await libraryDirectory(app.getPath("userData"));
@@ -640,12 +639,6 @@ app
         .catch((error) => {
           if (!quitting)
             diagnostics?.record("startup.network_delivery_failed", error);
-        });
-      void pathReady
-        .then((value) => sendRuntime("path", { PATH: value }))
-        .catch((error) => {
-          if (!quitting)
-            diagnostics?.record("startup.path_delivery_failed", error);
         });
     }
 
@@ -919,7 +912,8 @@ app
       );
       const feedback = startupWindow;
       await feedback?.waitForMinimumDisplay();
-      let exitStartup: Awaited<ReturnType<typeof prepareStartupExit>> | undefined;
+      let exitStartup:
+        Awaited<ReturnType<typeof prepareStartupExit>> | undefined;
       const canShow = () =>
         !quitRequested && !quitting && !createdWindow.isDestroyed();
       if (canShow() && feedback && !feedback.nativeWindow.isDestroyed()) {
@@ -932,7 +926,8 @@ app
             createdWindow,
           );
         } catch (error) {
-          if (canShow()) diagnostics?.record("startup.exit_prepare_failed", error);
+          if (canShow())
+            diagnostics?.record("startup.exit_prepare_failed", error);
         }
       }
       const reveal = canShow();
@@ -993,6 +988,34 @@ app
       )
         throw new Error("Invalid sender");
     };
+    ipcMain.handle(
+      "neoread:save-export-file",
+      async (event, name: unknown, bytes: unknown) => {
+        settingsSender(event);
+        diagnostics?.record("document.export.save_start");
+        try {
+          const saved = await saveExportFile(window!, name, bytes);
+          diagnostics?.record(
+            saved ? "document.export.saved" : "document.export.save_cancelled",
+          );
+          return saved;
+        } catch (error) {
+          diagnostics?.record("document.export.save_failed", error);
+          throw new Error("文件保存失败，请重试");
+        }
+      },
+    );
+    ipcMain.handle(
+      "neoread:markdown-pdf",
+      (event, id: unknown, html: unknown) => {
+        settingsSender(event);
+        return renderMarkdownPDF(id, html);
+      },
+    );
+    ipcMain.handle("neoread:cancel-markdown-pdf", (event, id: unknown) => {
+      settingsSender(event);
+      if (typeof id === "string") cancelMarkdownPDF(id);
+    });
     ipcMain.handle("neoread:library-location", (event) => {
       settingsSender(event);
       return activeLibrary || "";
@@ -1018,6 +1041,7 @@ app
         });
         if (selected.canceled || !selected.filePaths[0]) return false;
         const destination = await realpath(selected.filePaths[0]);
+        await assertSafeLibraryPath(destination, installationDirectory());
         const current = activeLibrary
           ? await realpath(activeLibrary).catch(() => undefined)
           : undefined;
@@ -1041,6 +1065,41 @@ app
         choosingLibrary = false;
       }
     });
+    // Recovery only: a saved location that is gone for good must not block startup.
+    ipcMain.handle("neoread:reset-library", async (event) => {
+      settingsSender(event);
+      if (!libraryWarning || choosingLibrary || closing || restartRequested)
+        return false;
+      choosingLibrary = true;
+      try {
+        const userData = app.getPath("userData");
+        const destination = join(userData, "library");
+        await assertSafeLibraryPath(destination, installationDirectory());
+        const existing = await hasLibraryDatabase(destination);
+        const confirmed = await dialog.showMessageBox(window!, {
+          type: "question",
+          message: existing
+            ? "改用默认位置的书库并重启？"
+            : "新建空书库并重启？",
+          detail: `${existing ? "将打开默认位置已有的书库" : "将在默认位置新建空书库"}：${destination}\n原书库位置不再自动连接。原书库恢复后（例如重新连接存储设备），可通过“导入书库”重新打开。`,
+          buttons: [existing ? "打开并重启" : "新建并重启", "取消"],
+          defaultId: 1,
+          cancelId: 1,
+        });
+        if (confirmed.response !== 0 || closing || quitting) return false;
+        await resetLibraryDirectory(userData);
+        diagnostics?.logs.record("desktop", {
+          level: "info",
+          event: "library.reset_to_default",
+          detail: existing ? "existing" : "new",
+        });
+        restartRequested = true;
+        app.quit();
+        return true;
+      } finally {
+        choosingLibrary = false;
+      }
+    });
     ipcMain.handle("neoread:move-library", async (event) => {
       settingsSender(event);
       if (libraryWarning || choosingLibrary || closing || restartRequested)
@@ -1056,6 +1115,7 @@ app
           await realpath(selected.filePaths[0]),
           "NeoRead Library",
         );
+        await assertSafeLibraryPath(destination, installationDirectory());
         // The server's SQLite DSN treats ? as the start of query parameters.
         if (destination.includes("?"))
           throw new Error("书库路径不能包含 ?，请选择其他位置。");
@@ -1089,10 +1149,13 @@ app
       settingsSender(event);
       return (await proxyReady).state();
     });
-    ipcMain.handle("neoread:save-proxy-settings", async (event, value: unknown) => {
-      settingsSender(event);
-      return (await proxyReady).save(value);
-    });
+    ipcMain.handle(
+      "neoread:save-proxy-settings",
+      async (event, value: unknown) => {
+        settingsSender(event);
+        return (await proxyReady).save(value);
+      },
+    );
     ipcMain.handle("neoread:check-proxy", async (event, value: unknown) => {
       settingsSender(event);
       return (await proxyReady).check(value, serverBinary());
@@ -1182,17 +1245,6 @@ app
       openedClaimed = true;
       return pendingOpened.splice(0);
     });
-    ipcMain.handle(
-      "neoread:open-codex-thread",
-      async (event, threadId: unknown) => {
-        if (
-          event.sender !== window?.webContents ||
-          event.senderFrame !== window.webContents.mainFrame
-        )
-          throw new Error("Invalid sender");
-        await shell.openExternal(codexThreadURL(threadId));
-      },
-    );
     const citeOptions = () => ({
       platform: process.platform,
       home: homedir(),

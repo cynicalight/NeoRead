@@ -4,11 +4,31 @@ NeoRead 持续保存本地运行日志。用户在「设置 → 诊断 → 导�
 
 桌面版的代理设置和 ChatGPT 连接检测也在「设置 → 诊断」中，可先排查连接，再按需导出日志。检测固定访问 `https://chatgpt.com/robots.txt`；跟随系统模式检测当前已生效配置，切换系统代理后需重启 NeoRead。
 
+Agent 未连接时，点击卡片直接在浏览器发起授权；应用自动接收 SDK 回调，不再要求粘贴授权码或回调地址。浏览器显示成功仅代表回调已收到，应用收到换码、凭据保存与激活的完成确认后才更新连接。登录期间可取消，失败后可重新登录；重新登录失败不会替换已有连接。
+
+`ai.connection.phase` 记录 `authorizing` / `exchanging`，`ai.connection.finish` 记录最终阶段与 `upstreamStatus`（未收到有效 HTTP 状态时为 `0`）。可按 `runId` 区分“仍在等待浏览器”和“回调后换码被上游拒绝”。终态还包含 `reasonCode`、`systemCode`、`errorType` 与最后一个 `callbackStage`。
+
+登录补充以下诊断事件，均关联同一次 `runId` 和 `requestId`：
+
+- `ai.connection.callback`：开始监听、监听成功或失败、收到请求、校验拒绝、接受回调、回调处理完成、取消、超时和关闭请求。记录端口与地址族；受控原因区分端口占用、地址不可用、state 不匹配、缺少授权码、重复回调、授权拒绝及路由或方法不匹配。`completed` 仅表示 SDK 回调处理完成，不表示换码、凭据保存和激活成功；`close_requested` 表示已请求关闭监听，worker 退出由外层确认。
+- `ai.connection.request`：授权网络请求开始、收到响应、网络失败或响应正文读取失败。保留 HTTP 状态、耗时、异常类型和嵌套系统错误码，区分 DNS、连接拒绝、连接重置、网络不可达、TLS 和超时。
+- `ai.connection.sdk`：SDK 最终失败的受控分类；即使 SDK 包装异常时丢弃 `cause`，仍能保留前面捕获的网络错误类型。
+
+**授权失败响应正文的明确例外：** `ai.connection.request` 对 HTTP 4xx/5xx 响应，将完整正文写入 `upstreamErrorBody`。按用户要求，该字段不脱敏、不设长度上限；保留原始文本的空白和换行，落盘及桌面／服务端诊断包导出均保持字段值原样。成功响应正文不采集。若上游没有返回响应（例如连接被拒绝），不会伪造错误正文；正文读取失败则另记 `body_failed`。其他字段继续使用既有规则，回调参数不直接采集。历史日志无法补回此前丢弃的正文。 登录失败时，本次上游 HTTP 状态码与完整错误正文也会通过终态事件返回界面，显示在登录错误提示下方；正文按纯文本展示，可滚动、选择和复制，重试时清空上一轮详情。网络失败或未收到上游响应时保留原有错误提示，不展示历史请求的正文。
+
+`GET /api/ai/quota?provider=codex|claude` 使用现有 loopback API 认证，仅读取 NeoRead 当前活跃的 Pi 连接，不读取 CLI 凭据、自定义 API 余额或任何 NeoRead 账户账务。Claude 显示 `seven_day` 周窗口的剩余百分比与重置时间；Codex 的 Sign in with ChatGPT 授权目前无公开的本应用 `client_id` 额度读取接口，明确显示不可用，不以账户周额度替代，也不切换登录通道。
+
+额度响应中的 `remaining` 为 0—100 的百分比，`0` 是有效额度；缺连接、查询期间换号或上游未提供有效窗口时返回 `error`，不伪造零额度。重置时间如有则为 RFC3339。请求最多等待 15 秒并随调用方取消；worker 终态及退出确认后再次核对活跃凭据路径，拒绝旧账号结果。
+
+`agent.quota.read` 记录 `requestId`、`provider`、`outcome`（`success` / `unavailable` / `failed` / `cancelled`）、`durationMs` 和安全 `errorCode`。仅实际失败时分类错误，成功及明确不可用的错误码为空；不保存凭据、请求头、账号 ID、额度响应原文或上游错误正文，界面错误也使用固定安全文案。
+
+Zotero / EndNote 批量导入成功后，`import.translation_policy` 记录本次请求的 `autoTranslate`、目标 `library`、导入来源 `importSource` 和结果 `outcome`，通过 `requestId`、`documentId` 关联后续处理。该选项只用于新增论文，不改写已存在文档的任务状态；日志不记录论文内容或源文件路径。
+
 ## 导出范围
 
 导出当前保留的全部 NeoRead 运行日志，包括正常、警告和错误事件、轮转文件以及之前的应用会话。不是仅提取错误或故障前后的时间窗口。功能上线前没有记录的历史和已经被保留策略删除的文件不能恢复。
 
-桌面运行日志在应用 `userData/logs` 下；正式版与 `NeoRead Dev` 的路径分开。Go 服务通过 `--logs` 和 `--session` 使用同一目录与会话 ID，每个进程写独立文件。独立服务默认使用 `<library>/logs`。日志单文件约 5 MiB，运行日志按最后修改时间最多保留 7 天、目录总量约 100 MiB；启动和轮转时以及运行中定期清理最旧文件。
+桌面运行日志在应用 `userData/logs` 下；正式版与 `NeoRead Dev` 的路径分开。Go 服务通过 `--logs` 和 `--session` 使用同一目录与会话 ID，每个进程写独立文件。独立服务默认使用 `<library>/logs`。日志单文件约 5 MiB；单条完整授权错误正文可以使文件超过轮转大小。运行日志按最后修改时间最多保留 7 天、目录总量约 100 MiB；启动和轮转时以及运行中定期清理最旧文件。
 
 原有 `<library>/cache/<documentId>/translation-failures/*.txt` 也纳入导出。它们继续遵循原有每份文档最多 10 个文件的保留策略，不在运行日志目录的 100 MiB 限额内。导出不修改或删除这些源文件。
 
@@ -25,11 +45,11 @@ ZIP 包含：
 
 ## 脱敏与边界
 
-新日志不附带请求/响应正文、文档正文、聊天、批注、附件、剪贴板或环境变量全集。HTTP 失败只记录状态、稳定错误码和请求关联 ID，用户可见错误文案仍返回界面，但不落入日志，因为文案可能包含论文标题或裸主机名。导出同时移除旧日志中的 `userMessage` 字段；被截断的旧记录也不会保留该字段后的动态文案。前端异常记录异常类型和调用栈，丢弃可能含任意内容的异常消息首行。
+除上述授权失败响应的 `upstreamErrorBody` 例外，新日志不附带请求/响应正文、文档正文、聊天、批注、附件、剪贴板或环境变量全集。其他 HTTP 失败只记录状态、稳定错误码和请求关联 ID，用户可见错误文案仍返回界面，但不落入日志，因为文案可能包含论文标题或裸主机名。导出同时移除旧日志中的 `userMessage` 字段；被截断的旧记录也不会保留该字段后的动态文案。前端异常记录异常类型和调用栈，丢弃可能含任意内容的异常消息首行。
 
-采集和导出均处理结构化凭据字段、已知会话凭据、Bearer/Basic 认证、常见密钥和 JWT、URL、用户目录与 Windows 路径。URL 整体替换，避免查询参数、用户名或路径内携带凭据。旧翻译诊断的原始模型正文整体移除。原文件不变，ZIP 仅收集固定日志目录和固定翻译诊断路径，不递归打包书库、不读取 CLI 凭据文件，不包含 SQLite、PDF/EPUB、聊天或批注数据。
+除原样保留的授权失败响应正文字段，采集和导出均处理结构化凭据字段、已知会话凭据、Bearer/Basic 认证、常见密钥和 JWT、URL、用户目录与 Windows 路径。URL 整体替换，避免查询参数、用户名或路径内携带凭据。旧翻译诊断的原始模型正文整体移除。原文件不变，ZIP 仅收集固定日志目录和固定翻译诊断路径，不递归打包书库、不读取 CLI 凭据文件，不包含 SQLite、PDF/EPUB、聊天或批注数据。
 
-只接受固定字段、有限长度的渲染进程事件；IPC 校验主窗口和主 frame，浏览器模式 API 使用现有本地认证。符号链接、非普通文件和超过 32 MiB 的异常日志文件被跳过并记入清单，避免把其他文件或无界内容带入包。文件在导出时按快照长度读取，ZIP 逐文件压缩，不将所有日志同时装入内存。
+只接受固定字段、有限长度的渲染进程事件；IPC 校验主窗口和主 frame，浏览器模式 API 使用现有本地认证。符号链接、非普通文件和超过 32 MiB 的旧翻译诊断文件被跳过并记入清单；运行日志允许导出完整授权错误正文。导出仅读取固定日志目录与旧翻译诊断目录。文件在导出时按快照长度读取，ZIP 逐文件压缩，不将所有日志同时装入内存。
 
 脱敏针对 NeoRead 的日志字段及上述规则，不是对任意未知文本的保密证明。添加日志时必须遵守不采集正文和凭据的约定，不能依赖导出正则补救任意原始数据转储。
 
@@ -90,7 +110,7 @@ ZIP 包含：
 
 ### 隐私、完整性与验证
 
-沿用上文的采集与导出边界。原始异常消息、CLI 配置、工具参数/结果、模型输出和文档内容不能作为通用诊断附件；用白名单原因、类型和计数替代。需要指纹时采用现有受限实现，并说明它只用于比对，不能作为内容或根因证明。可能产生大量重复事件的高频路径应聚合或限频，同时保留首次原因、累计次数及最终结果；低频有限重试可逐次记录。日志写入失败不得影响阅读、保存、流式完成和取消语义，也不得递归上报日志失败。
+沿用上文的采集与导出边界。上述明确例外仅适用于授权失败响应正文。原始异常消息、CLI 配置、工具参数/结果、模型输出和文档内容不能作为通用诊断附件；用白名单原因、类型和计数替代。需要指纹时采用现有受限实现，并说明它只用于比对，不能作为内容或根因证明。可能产生大量重复事件的高频路径应聚合或限频，同时保留首次原因、累计次数及最终结果；低频有限重试可逐次记录。日志写入失败不得影响阅读、保存、流式完成和取消语义，也不得递归上报日志失败。
 
 提交前只检查本次适用项，复用已有验证覆盖；无需为每个功能新增一套日志专项测试：
 
@@ -100,6 +120,8 @@ ZIP 包含：
 - [ ] 涉及诊断变更时，在变更说明中交代埋点、验证结果及仍需样本或复现的限制；纯文档修改只需内容、链接与差异检查。
 
 排查未找到事件的情况时，先核对实例、版本、会话、时间范围和 `manifest.json` 的缺失报告，不据此断言操作未执行。
+
+原件检查记录 `original.integrity_changed`（`documentId`、`modified`），检查失败记录 `original.integrity_check_failed` / `original.integrity_scan_failed`；日志不写书名。
 
 ## 故障时导出
 
@@ -123,7 +145,21 @@ ZIP 包含：
 
 自动测试覆盖脱敏、跨会话/级别导出、旧翻译诊断、ZIP CRC、轮转和过期清理、符号链接边界、IPC frame 校验、离线桌面导出、React 错误界面以及 HTTP ResponseController Flush 兼容。全项目检查仍要求 `pnpm typecheck`、`pnpm test`、`pnpm build`。视觉验收采用人工检查。
 
+## Pi 模型失败诊断
+
+`pi.worker.failed` 记录一次 Pi 生成 worker 的失败或取消，覆盖聊天和非聊天生成；登录、模型目录和额度继续使用各自已有事件。它通过 `attemptId` 关联 `generation.start / finish`，通过 `runId` 关联 worker，并保留可用的 HTTP `requestId`。后台聊天及继续请求只传递起源请求 ID，仍独立于 HTTP 连接取消。
+
+事件包含失败阶段 `phase`、细分原因 `reasonCode`、Pi 停止原因 `stopReason`、提供方停止原因 `providerStopReason`、最后收到的协议事件 `providerEvent`、提供方状态 `providerStatus`、白名单提供方错误码 `providerErrorCode`、上游 HTTP 状态、受限网络错误码、模型请求次数、是否已有可见文字或思考，以及 worker 报告的可续接状态。不逐片段写日志；HTTP 200、部分输出和可续接均不表示回答已完成或保存成功。
+
+例如，HTTP 错误为 `http_error`；发起请求失败为 `fetch_failed`；流内失败为 `provider_error`；输出达到限制为 `output_limit`；提供方拒绝为 `content_policy`；Responses 完成状态不合法为 `invalid_completion_status`；空回答为 `empty_answer`；进度保存失败为 `checkpoint_failed`。进程异常退出、无效 worker 事件及缺失完成结果也有各自原因。请求次数包括 Pi 的重试和工具后续请求，阶段和上游状态对应最后一次模型请求，`partialOutput` 覆盖整个运行。
+
+Worker 只提取固定枚举和计数，Go 接收端再次白名单校验；未知值归为 `unrecognized`，缺失值为 `none` 或 0。原始错误文案、错误栈、任意模型名、地址、工具参数和正文均不进入该事件。旧 worker 没有诊断字段时仍记录通用原因及 Go 侧观察到的部分输出。这些字段用于缩小故障范围：SDK 未暴露的底层原因仍可能需要上游日志，不能仅凭 `provider_error` 判定断网或某种具体服务故障；旧诊断包中已经丢失的信息无法补回。
+
+`paper.title.ai` 记录 AI 标题识别结果，也记录同一次识别生成的译名保存失败。`paper.title_backfill.finish` 记录诊断页手动补译的结果与计数，按 `requestId` 关联模型调用；均不记录原标题或译名。
+
 ## API 适配诊断
+
+常用 prompt 存在书库数据库的 `preferences:chat-prompts`，不随桌面服务端口变化。前端 `chat.prompts.load_failed` 区分服务端读取失败、服务端数据格式无效、旧浏览器存储读取失败、旧 JSON 解析失败及旧数据格式无效；失败时保留原始数据，不开放空列表写回。`chat.prompts.save_failed` 区分内容校验失败与服务端写入失败。旧配置仅在数据库写入成功后清理，清理失败记录 `chat.prompts.migration_cleanup_failed`，数据库中的已保存列表（包括空列表）始终优先。事件仅含受控原因，不记录描述、提示词、原始异常或存储正文。
 
 API 厂商规则、实际强度映射、上游错误分类和请求关联字段见 [API 厂商适配与错误诊断](api-provider-compatibility.md)。新增 API 错误事件只记录安全的结构化证据，不保存厂商可能回显正文的原始错误 message。
 
@@ -132,6 +168,8 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 `pdf.parse.start / spawned / stage / finish` 使用 `runId` 和 `documentId` 关联一次解析。记录原生 Canvas、ONNX Runtime 加载、PDF.js 加载、输出目录准备、模型校验、CPU 推理会话创建、PDF 读取与打开、逐页渲染/推理/文本提取、附件与清单写入等阶段。`stage` 是正在执行的阶段；后续阶段出现表示前一阶段已返回。失败时记录白名单异常类型和系统错误码、异常指纹，最终事件记录退出码、耗时、取消状态，以及标准错误的字节数、有限尾部指纹和截断标记。
 
 不保存原始异常消息、调用栈或子进程标准错误正文，它们可能含 PDF 正文、文件名和用户路径。即使原生进程直接崩溃，Go 仍记录最后收到的阶段和退出码；尚未进入 JavaScript 时，最后阶段为 `bootstrap`。`exitCode=-1` 表示没有正常退出码（例如未启动或被信号终止），应结合阶段判断。`timeout` 表示解析子进程达到时间上限。
+
+`ocr.scan.detected` 表示发现扫描正文，不表示文字识别已经完成。旧缓存的只读抽查记录 `ocr.scan_probe.start / finish`；实际识别进入 `pdf.parse.stage` 的 `page_ocr`。长 PDF 正常推进不会因为总时长超过 30 分钟而中断；超时针对后台 worker 无进展。`ocr.download.start / finish` 通过 `taskId` 对照用户主动下载模型的结果，记录模型版本、字节数、受控失败原因，不含 PDF 内容或 OCR 文本。
 
 用户安装包含此改动的版本后，对同一 PDF 点击重试，等待成功或失败再导出诊断包即可。无需开启调试模式或提供书库数据库。新增日志用于定位故障，不代表已修复原有解析问题。
 
@@ -145,12 +183,22 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 最终事件增加 `exitCodeHex`。Windows 的 `0xFFFF7003` 对应 Crashpad 未连接到崩溃处理程序，不能据此判断最初的异常原因。本次补充不会恢复旧诊断包中已丢弃的 stderr，也不保证所有原生崩溃均可仅凭日志确诊。
 
+## Pi worker 管道通信
+
+`pi.worker.start` 记录 worker 的 `runId`、操作类别及进程号。`pi.worker.send` 对发送给 worker 的 `start`、`toolResult`、`checkpointAck` 等消息记录 `phase=start/finish`、耗时和安全 `errorCode`，不记录提示词、令牌、工具参数或结果正文。某次发送只有开始而没有结束时，可定位到宿主向 worker 写入管道的等待；仍需结合 worker 进程、工具活动和模型终态区分后续等待位置。
+
+宿主独立持续读取 worker 的 stdout，再按原顺序处理事件。这样在回传 PDF 图片等大工具结果时，worker 同时发送的检查点仍能被接收，避免 Windows 双向管道背压互相等待。正常完成须读到 stdout EOF 并确认进程正常退出；取消或协议失败时主动关闭管道、等待读取协程退出并回收 worker。provider 完成及本地保存后才确认回答完成的约定不变。
+
 ## 联网搜索配置与权限
 
-`web.search.config_saved / config_rejected` 记录保存结果、CLI 是否启用、搜索服务类型和是否配置密钥；`web.search.permissions` 记录一次提问请求的提供方、请求的联网状态及设置核验后的授权结果，均带 `requestId`。不采集搜索服务地址、任何 Key、搜索词、网页内容或问题正文。
+`web.search.config_saved / config_rejected` 记录保存结果、搜索服务类型和是否配置密钥；`web.search.permissions` 记录一次提问请求的提供方、请求的联网状态及设置核验后的授权结果，均带 `requestId`。不采集搜索服务地址、任何 Key、搜索词、网页内容或问题正文。
 
 ## PDF 显示渲染
 
-译文 PDF 导出记录 `pdf.translation_export.start / stage / failed / cancelled / download_requested`，用 `requestId` 关联一次导出。阶段为读取快照、排版、保存、请求下载；结果只记录页数、已替换段落数和保留区域数，不记录文件名、正文或异常原文。`download_requested` 表示浏览器已接收下载请求，不代表已经完成磁盘写入。导出取消或失败不修改原文和译文。 失败终态通过 `detail` 中的 `errorCode` 和 `reasonCode` 记录受控分类，区分快照读取、字体下载、模块加载、PDF 解码、加密 PDF、字体嵌入、页面尺寸、排版、无可导出段落、保存、资源清理和下载失败；未知异常使用当前操作的分类或 `unrecognized`，不将异常名称、正文或堆栈写入日志。取消使用 `reasonCode=user_cancelled`，保持 info 级别。
+译文 PDF 导出记录 `pdf.translation_export.start / stage / failed / cancelled / download_requested / print_dialog_closed`，用 `requestId` 关联一次导出。阶段为读取 Markdown、排版、生成 PDF、请求下载，不记录文件名、正文或异常原文。桌面端 `download_requested` 表示已请求下载，不代表已经完成磁盘写入；网页端 `print_dialog_closed` 只表示打印窗口关闭，不代表用户保存了 PDF。取消会销毁桌面端的临时打印窗口；临时窗口禁用脚本、应用 preload 和外部资源请求，并在失败或超时后清理。失败终态使用固定 `errorCode` 和 `reasonCode` 分类：快照读取、模块加载、排版、保存、下载及未知异常。取消使用 `reasonCode=user_cancelled`，保持 info 级别。
 
 `pdf.render.failed` 记录阅读实例首次页面或局部高清渲染失败，`detail` 只包含固定的 `pipeline=object-colors/original` 和 `layer=page/detail`。不记录原始异常、文档文本或路径。每个实例最多一次，避免持续失败造成日志洪泛。对象级配色、画布替换与人工验收范围见 [PDF 对象级配色](pdf-object-colors.md)。
+
+### 通用文档导出
+
+`document.export.start / download_requested / print_dialog_closed / failed / cancelled` 覆盖导出弹窗的原文、译文和批注流程，以 `requestId` 关联，仅记录目标类别、格式和耗时。`markdown.pdf_export.*` 覆盖独立 Markdown 文档生成 PDF 的步骤。不记录文件名、正文或异常原文。打印窗口关闭只表示用户结束打印操作，不表示已保存文件。

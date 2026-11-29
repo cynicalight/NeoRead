@@ -30,7 +30,7 @@ func configureDocumentAPI(t *testing.T, s *Server, url string) {
 	}
 }
 func TestDocumentAgentFailureNeverCommitsAnAnswer(t *testing.T) {
-	for _, mode := range []string{"forged-source", "save-failure"} {
+	for _, mode := range []string{"save-failure"} {
 		t.Run(mode, func(t *testing.T) {
 			s, _ := originalDocumentFixture(t)
 			calls := 0
@@ -40,14 +40,7 @@ func TestDocumentAgentFailureNeverCommitsAnAnswer(t *testing.T) {
 					return
 				}
 				calls++
-				switch mode {
-				default:
-					if mode == "forged-source" {
-						writeAPIReply(w, "unread source [S999]")
-					} else {
-						writeAPIReply(w, "No evidence available")
-					}
-				}
+				writeAPIReply(w, "No evidence available")
 			}))
 			defer upstream.Close()
 			configureDocumentAPI(t, s, upstream.URL)
@@ -134,60 +127,6 @@ func TestDocumentAgentCancelAndDeleteStopAPI(t *testing.T) {
 		})
 	}
 }
-func TestDocumentMCPAuthenticationRevocationAndAttemptScope(t *testing.T) {
-	_, a := originalDocumentFixture(t)
-	url, token, stop, err := serveDocumentMCP(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer stop()
-	call := func(auth, origin string) (int, string) {
-		r, _ := http.NewRequest("POST", url, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_outline","arguments":{}}}`))
-		r.Header.Set("Authorization", "Bearer "+auth)
-		r.Header.Set("Content-Type", "application/json")
-		r.Header.Set("Accept", "application/json, text/event-stream")
-		r.Header.Set("MCP-Protocol-Version", "2025-11-25")
-		if origin != "" {
-			r.Header.Set("Origin", origin)
-		}
-		response, e := http.DefaultClient.Do(r)
-		if e != nil {
-			t.Fatal(e)
-		}
-		defer response.Body.Close()
-		data, _ := io.ReadAll(response.Body)
-		return response.StatusCode, string(data)
-	}
-	if status, _ := call("test-secret", ""); status != 401 {
-		t.Fatal("main API token accepted")
-	}
-	if status, _ := call(token, "https://example.com"); status != 403 {
-		t.Fatal("foreign origin accepted")
-	}
-	if status, body := call(token, ""); status != 200 || !strings.Contains(body, "firstBlockId") {
-		t.Fatalf("MCP call %d %s", status, body)
-	}
-	foreign, _ := http.NewRequest("POST", url, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-	foreign.Host = "example.com"
-	foreign.Header.Set("Authorization", "Bearer "+token)
-	response, e := http.DefaultClient.Do(foreign)
-	if e != nil {
-		t.Fatal(e)
-	}
-	response.Body.Close()
-	if response.StatusCode != 403 {
-		t.Fatal("MCP SDK did not reject non-loopback Host")
-	}
-	a.resetAttempt("api")
-	if _, body := call(token, ""); !strings.Contains(body, "尝试已结束") {
-		t.Fatal("previous attempt capability reused")
-	}
-	stop()
-	if _, e := http.Get(url); e == nil {
-		t.Fatal("revoked endpoint reachable")
-	}
-}
-
 func TestDocumentToolCapabilityVersionDoesNotInvalidateText(t *testing.T) {
 	s := testServer(t)
 	config := AIConfig{API: APIConnection{URL: "http://127.0.0.1:1"}, Models: map[string]string{"api": "test"}, Capabilities: map[string]Capability{}}
@@ -204,7 +143,7 @@ func TestDocumentToolCapabilityVersionDoesNotInvalidateText(t *testing.T) {
 		t.Fatal("stale tool check either survived or invalidated independent text capability")
 	}
 }
-func TestDocumentReadReturnsTargetWithinResultBudget(t *testing.T) {
+func TestDocumentReadReturnsAllRequestedNeighbors(t *testing.T) {
 	s, _ := epubRangeFixture(t, nil)
 	text := strings.Repeat("原始中文段落", 1200)
 	os.WriteFile(s.Store.Root+"/cache/doc/a.xhtml", []byte("<html><body><p>"+text+"</p></body></html>"), 0600)
@@ -215,20 +154,20 @@ func TestDocumentReadReturnsTargetWithinResultBudget(t *testing.T) {
 	a := &documentAgent{server: s, corpus: corpus, ctx: t.Context(), ID: id()}
 	target := corpus.Passages[4].ID
 	raw, err := a.call(t.Context(), "read_passage", json.RawMessage(fmt.Sprintf(`{"blockId":%q,"before":3,"after":3}`, target)))
-	if err != nil || len(raw) > 12<<10 || !strings.Contains(string(raw), target) {
-		t.Fatalf("target lost in bounded neighbor read: %s %v", raw, err)
+	if err != nil || len(raw) <= 12<<10 || !strings.Contains(string(raw), target) {
+		t.Fatalf("target or full neighbors lost: %s %v", raw, err)
 	}
 	var returned struct {
 		Items []documentEvidence `json:"items"`
 	}
 	json.Unmarshal(raw, &returned)
-	if len(returned.Items) != len(a.Evidence) {
+	if len(returned.Items) != len(a.Evidence) || len(returned.Items) != 7 {
 		t.Fatal("unreturned passage entered evidence ledger")
 	}
 }
 
 func TestDocumentAgentInvalidToolArgumentsCanFinish(t *testing.T) {
-	s, _ := originalDocumentFixture(t)
+	s, _ := prepareConversationFixture(t)
 	calls := 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
@@ -238,10 +177,10 @@ func TestDocumentAgentInvalidToolArgumentsCanFinish(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		calls++
 		if calls == 1 {
-			writeToolReply(w, "read_passage", "{")
+			writeToolReply(w, "read_passage", `{"blockId":42}`)
 			return
 		}
-		if !strings.Contains(string(body), "invalid_arguments") {
+		if !strings.Contains(string(body), "error") {
 			t.Error("model did not receive tool error")
 		}
 		writeAPIReply(w, "The passage could not be read.")
@@ -251,5 +190,59 @@ func TestDocumentAgentInvalidToolArgumentsCanFinish(t *testing.T) {
 	response := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"api","prompt":"Read the passage","context":""}`))
 	if calls != 2 || !strings.Contains(response.Body.String(), "event: done") || !strings.Contains(response.Body.String(), "passage could not be read") {
 		t.Fatal("tool argument error interrupted chat", calls, response.Body.String())
+	}
+}
+
+func TestPiUnreadSourceKeepsAnswerAndAcceptedContinuation(t *testing.T) {
+	piTestRuntime(t)
+	s, _ := prepareConversationFixture(t)
+	calls := 0
+	answer := "保留原文回答 [S1]，另一项引用 [S999]，再次引用 [S1]。"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			respond(w, 200, map[string]any{"data": []any{map[string]string{"id": "test"}}})
+			return
+		}
+		calls++
+		if calls == 1 {
+			writeToolReply(w, "read_passage", `{"full":true}`)
+			return
+		}
+		writeAPIReply(w, answer)
+	}))
+	defer upstream.Close()
+	configureDocumentAPI(t, s, upstream.URL)
+	session := createSessionTest(t, s)
+	run := awaitRunTest(t, s, startSessionTest(t, s, session, "解释原文"))
+	if run.Status != "completed" || calls != 2 {
+		t.Fatalf("status=%s err=%s calls=%d", run.Status, run.Error, calls)
+	}
+	messages, err := s.Store.chatHistory("doc", session.ID)
+	if err != nil || len(messages) != 2 || messages[1].Content != answer {
+		t.Fatalf("answer not preserved: messages=%+v err=%v", messages, err)
+	}
+	var refs []struct {
+		SourceID string `json:"sourceId"`
+	}
+	if json.Unmarshal(messages[1].References, &refs) != nil || len(refs) != 1 || refs[0].SourceID != "S1" {
+		t.Fatalf("references=%s", messages[1].References)
+	}
+	var raw string
+	if err := s.Store.DB.QueryRow("SELECT body FROM document_conversations WHERE document_id=? AND provider=?", "doc", conversationProvider(session.ID, "api")).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var state documentConversation
+	if json.Unmarshal([]byte(raw), &state) != nil || len(state.PiEntries) == 0 || state.LastMessageID != messages[1].ID || !strings.Contains(string(state.PiEntries), "S999") {
+		t.Fatal("answer continuation was not committed unchanged")
+	}
+	replay := request(t, s, "GET", "/api/documents/doc/chat-sessions/"+session.ID+"/runs/"+run.ID+"/events", nil)
+	if strings.Contains(replay.Body.String(), "event: error") || !strings.Contains(replay.Body.String(), "event: done") {
+		t.Fatalf("wrong terminal: %s", replay.Body.String())
+	}
+	if out := request(t, s, "GET", "/api/documents/doc/messages/"+messages[1].ID+"/sources/S1", nil); out.Code != 200 {
+		t.Fatalf("known source not navigable: %d", out.Code)
+	}
+	if out := request(t, s, "GET", "/api/documents/doc/messages/"+messages[1].ID+"/sources/S999", nil); out.Code == 200 {
+		t.Fatal("unread citation gained fabricated navigation")
 	}
 }

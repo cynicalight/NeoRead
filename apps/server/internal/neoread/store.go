@@ -11,6 +11,8 @@ import (
 )
 
 type Document struct {
+	// OriginalModified marks a stored original edited after import.
+	OriginalModified     bool     `json:"originalModified,omitempty"`
 	Category             string   `json:"category"`
 	CategorySource       string   `json:"categorySource"`
 	ClassificationStatus string   `json:"classificationStatus"`
@@ -56,6 +58,7 @@ type Annotation struct {
 }
 type Message struct {
 	WebSearch       bool              `json:"webSearch,omitempty"`
+	Skill           string            `json:"skill,omitempty"`
 	Tools           []ToolActivity    `json:"tools,omitempty"`
 	WebSources      []WebSource       `json:"webSources,omitempty"`
 	SessionID       string            `json:"sessionId,omitempty"`
@@ -72,6 +75,8 @@ type Message struct {
 }
 type Store struct {
 	processingWriteMu sync.Mutex
+	epubBlocksMu      sync.Mutex
+	epubBlocksCache   map[string]epubChapterBlocksCache
 	DB                *sql.DB
 	Root              string
 }
@@ -95,6 +100,7 @@ func OpenStore(root string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS endnote_imports(source_id TEXT NOT NULL,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,source_hash TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(source_id,document_id));
  CREATE TABLE IF NOT EXISTS zotero_imports(source_id TEXT NOT NULL,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(source_id,document_id));
  CREATE TABLE IF NOT EXISTS zotero_note_imports(source_id TEXT NOT NULL,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,PRIMARY KEY(source_id,document_id));
+ CREATE TABLE IF NOT EXISTS document_integrity(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,size INTEGER NOT NULL,mtime INTEGER NOT NULL,modified INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS document_navigation(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,revision INTEGER NOT NULL,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS annotations(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL,created_at TEXT NOT NULL);
@@ -109,6 +115,7 @@ func OpenStore(root string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS processing_intervals(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,stage TEXT NOT NULL,started_at TEXT NOT NULL,finished_at TEXT);
  CREATE TABLE IF NOT EXISTS tag_boards(id TEXT PRIMARY KEY,name TEXT NOT NULL,tags TEXT NOT NULL,match TEXT NOT NULL CHECK(match IN ('all','any')));
  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS ocr_scan_notices(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,state INTEGER NOT NULL CHECK(state IN (0,1,2)));
  CREATE TABLE IF NOT EXISTS journal_rank_cache(name TEXT NOT NULL,key_hash TEXT NOT NULL,body TEXT NOT NULL,checked_at TEXT NOT NULL,PRIMARY KEY(name,key_hash));
  CREATE TABLE IF NOT EXISTS document_notes(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL,updated_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS document_relations(a TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,b TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,created_at TEXT NOT NULL,PRIMARY KEY(a,b),CHECK(a<b));
@@ -141,11 +148,15 @@ func OpenStore(root string) (*Store, error) {
 		return nil, err
 	}
 	store := &Store{DB: db, Root: root}
+	if err = store.installNoteImageSchema(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = store.migrateOrganization(); err != nil {
 		db.Close()
 		return nil, err
 	}
-	if err = store.compactMarks(); err != nil {
+	if err = store.migrateEPUBLocations(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -164,14 +175,15 @@ const documentColumns = `id,type,title,author,size,created_at,last_opened_at,fav
 	`(SELECT count(*) FROM annotations a WHERE a.document_id=documents.id AND json_extract(a.body,'$.kind') IN ('highlight','underline')),` +
 	`(SELECT count(*) FROM annotations a WHERE a.document_id=documents.id AND json_extract(a.body,'$.kind')='question' AND COALESCE(json_extract(a.body,'$.answerId'),'')='' AND NOT COALESCE(json_extract(a.body,'$.resolved'),0)),` +
 	`(SELECT json_group_array(CASE WHEN r.a=documents.id THEN r.b ELSE r.a END) FROM document_relations r WHERE r.a=documents.id OR r.b=documents.id),` +
-	`(SELECT count(*) FROM paper_attachments a WHERE a.document_id=documents.id)`
+	`(SELECT count(*) FROM paper_attachments a WHERE a.document_id=documents.id),` +
+	`EXISTS(SELECT 1 FROM document_integrity i WHERE i.document_id=documents.id AND i.modified=1)`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanDocument(row rowScanner) (Document, error) {
 	var d Document
 	var progress, tags, folders, metadata, related string
-	err := row.Scan(&d.ID, &d.Type, &d.Title, &d.Author, &d.Size, &d.CreatedAt, &d.LastOpenedAt, &d.Favorite, &progress, &d.Percentage, &d.Category, &d.CategorySource, &d.ClassificationStatus, &d.ClassificationError, &tags, &folders, &d.Library, &d.DeletedAt, &metadata, &d.ReadingStatus, &d.NoteCount, &d.HighlightCount, &d.OpenQuestionCount, &related, &d.AttachmentCount)
+	err := row.Scan(&d.ID, &d.Type, &d.Title, &d.Author, &d.Size, &d.CreatedAt, &d.LastOpenedAt, &d.Favorite, &progress, &d.Percentage, &d.Category, &d.CategorySource, &d.ClassificationStatus, &d.ClassificationError, &tags, &folders, &d.Library, &d.DeletedAt, &metadata, &d.ReadingStatus, &d.NoteCount, &d.HighlightCount, &d.OpenQuestionCount, &related, &d.AttachmentCount, &d.OriginalModified)
 	if err == nil {
 		err = json.Unmarshal([]byte(tags), &d.Tags)
 	}

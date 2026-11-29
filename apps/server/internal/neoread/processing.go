@@ -27,6 +27,9 @@ type Processing struct {
 	EPUBManual            bool   `json:"epubManual,omitempty"`
 	Retranslating         bool   `json:"retranslating,omitempty"`
 	LayoutRevision        string `json:"layoutRevision,omitempty"`
+	// TranslationBlocks isolates explicit units from inactive full-document work.
+	TranslationBlocks    []string `json:"translationBlocks,omitempty"`
+	TranslationScopeKind string   `json:"translationScopeKind,omitempty"`
 	// Chapter is a book chapter waiting for its pages to be parsed.
 	Chapter           *PageRange       `json:"chapter,omitempty"`
 	Translating       *ProcessingStage `json:"translating,omitempty"`
@@ -51,24 +54,34 @@ type Processing struct {
 	Warning           string `json:"warning,omitempty"`
 	UpdatedAt         string `json:"updatedAt"`
 }
+type pdfPageBounds struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+type pdfOCRLine struct {
+	Text   string        `json:"text"`
+	Bounds pdfPageBounds `json:"bounds"`
+}
+
 type PDFBlock struct {
-	ID     string `json:"id"`
-	Page   int    `json:"page"`
-	Label  string `json:"label"`
-	Bounds struct {
-		X      float64 `json:"x"`
-		Y      float64 `json:"y"`
-		Width  float64 `json:"width"`
-		Height float64 `json:"height"`
-	} `json:"bounds"`
-	Text    string `json:"text"`
-	Image   string `json:"image,omitempty"`
-	Caption string `json:"caption,omitempty"`
+	ID       string        `json:"id"`
+	Page     int           `json:"page"`
+	Label    string        `json:"label"`
+	Bounds   pdfPageBounds `json:"bounds"`
+	Text     string        `json:"text"`
+	Image    string        `json:"image,omitempty"`
+	Caption  string        `json:"caption,omitempty"`
+	OCR      bool          `json:"ocr,omitempty"`
+	OCRLines []pdfOCRLine  `json:"ocrLines,omitempty"`
 }
 type layoutManifest struct {
 	// PDF document information (Title, Author, …) as read by PDF.js.
-	Metadata        map[string]any `json:"metadata"`
-	IncompletePages []int          `json:"incompletePages"`
+	Metadata             map[string]any `json:"metadata"`
+	ScanDetectionVersion int            `json:"scanDetectionVersion,omitempty"`
+	IncompletePages      []int          `json:"incompletePages"`
 	// ParsedPages lists the pages of a book parsed so far; empty means all.
 	ParsedPages []int      `json:"parsedPages,omitempty"`
 	Pages       int        `json:"pages"`
@@ -149,13 +162,12 @@ func (s *Store) recoverPausedPaperParsing() error {
 	return err
 }
 
-// Only document creation reads this preference; updating settings never wakes a job.
+// Imports and explicit reparses capture this preference; settings never wake a job.
 // PDF books wait for an explicit chapter request before layout or translation.
 func importedProcessing(id, library, value string) Processing {
 	p := initialProcessing(id)
 	var settings struct {
-		AutoTranslatePDF      *bool `json:"autoTranslatePDF"`
-		AutoTranslateMaxPages *int  `json:"autoTranslateMaxPages"`
+		AutoTranslateMaxPages *int `json:"autoTranslateMaxPages"`
 	}
 	if library == "books" {
 		// Book chapters are parsed and translated when the reader asks.
@@ -164,16 +176,23 @@ func importedProcessing(id, library, value string) Processing {
 		aggregateProcessing(&p)
 		return p
 	}
-	limit := 50
-	if value != "" && json.Unmarshal([]byte(value), &settings) != nil {
-		limit = 0
-	} else if settings.AutoTranslateMaxPages != nil {
+	// Automatic translation spends model quota, so it stays off until the user sets a page limit.
+	limit := 0
+	if value != "" && json.Unmarshal([]byte(value), &settings) == nil && settings.AutoTranslateMaxPages != nil {
 		limit = *settings.AutoTranslateMaxPages
-	} else if settings.AutoTranslatePDF != nil && !*settings.AutoTranslatePDF {
-		limit = 0
 	}
 	p.AutoTranslateMaxPages = &limit
 	p.Enabled, p.Status, p.Detail = true, "queued", "等待解析 PDF"
+	return p
+}
+
+// A migration batch explicitly chooses translation independently of global settings.
+// Keep original parsing queued even when translation is disabled; books stay on demand.
+func batchImportProcessing(d Document, autoTranslate bool) Processing {
+	p := initialDocumentProcessing(d, `{"autoTranslateMaxPages":0}`)
+	if d.Type == "pdf" && d.Library == "papers" && autoTranslate {
+		p.AutoTranslateMaxPages = nil
+	}
 	return p
 }
 
@@ -295,6 +314,9 @@ func (s *Server) documentBlocks(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, []PDFBlock{})
 		return
 	}
+	if from := cachedScanCandidate(manifest); from > 0 {
+		s.probeCachedScan(d, from)
+	}
 	blocks := []PDFBlock{}
 	for _, b := range manifest.Blocks {
 		if b.Image != "" || strings.TrimSpace(b.Text) != "" {
@@ -379,6 +401,8 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	}
 	var workers sync.WaitGroup
 	workers.Add(1)
+	go func() { defer workers.Done(); s.originalIntegrityWorker(ctx) }()
+	workers.Add(1)
 	go func() {
 		defer workers.Done()
 		if ctx.Err() != nil {
@@ -411,7 +435,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 		}
 		rows.Close()
 		for _, p := range pending {
-			if !p.Enabled {
+			if !p.Enabled && len(p.TranslationBlocks) == 0 {
 				continue
 			}
 			p.Status = "queued"
@@ -435,7 +459,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 				s.processingMu.Lock()
 				var body string
 				// Documents in the trash keep their queue position until restored.
-				e := s.Store.DB.QueryRow("SELECT p.body FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE p.phase=? AND p.status='queued' AND json_extract(p.body,'$.enabled')=1 AND d.deleted_at='' ORDER BY p.rowid LIMIT 1", phase).Scan(&body)
+				e := s.Store.DB.QueryRow("SELECT p.body FROM document_processing p JOIN documents d ON d.id=p.document_id WHERE p.phase=? AND p.status='queued' AND (json_extract(p.body,'$.enabled')=1 OR json_array_length(json_extract(p.body,'$.translationBlocks'))>0) AND d.deleted_at='' ORDER BY p.rowid LIMIT 1", phase).Scan(&body)
 				var p Processing
 				if e == nil {
 					e = json.Unmarshal([]byte(body), &p)
@@ -466,8 +490,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 				}
 				work, finish, startErr := s.beginDocumentTask(workContext, p.DocumentID)
 				if startErr != nil {
-					// An exclusive reparse may begin between selecting this job and
-					// registering its task. Leave it runnable for the next poll.
+					// Leave a task that could not register runnable for the next poll.
 					p.Status = "queued"
 					p.Detail = "等待继续处理"
 					_ = s.Store.saveProcessing(p)
@@ -547,7 +570,7 @@ func (s *Server) wakeProcessing() {
 	}
 	rows.Close()
 	for _, p := range pending {
-		if !p.Enabled {
+		if !p.Enabled && len(p.TranslationBlocks) == 0 {
 			continue
 		}
 		p.Status = "queued"

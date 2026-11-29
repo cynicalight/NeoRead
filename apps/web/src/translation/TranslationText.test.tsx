@@ -3,7 +3,9 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
-import { TranslationText } from "./TranslationText";
+import { ReflowSource, TranslationText } from "./TranslationText";
+import example from "../../../server/internal/neoread/example-paper/paper.json";
+import "../chat/MathFormula";
 let host: HTMLDivElement, root: Root;
 const base: PDFBlock = {
   id: "p1-b1",
@@ -13,6 +15,72 @@ const base: PDFBlock = {
   image: "assets/p1-b1.png",
   bounds: { x: 0, y: 0, width: 1, height: 1 },
 };
+
+it("renders the bundled dot product as math while retaining its original PDF anchor", async () => {
+  const translation = example.translations.find(
+    (item) => item.blockId === "p4-b12",
+  ) as TranslationBlock;
+  await act(async () =>
+    root.render(
+      <ReflowSource
+        block={{
+          ...base,
+          id: translation.blockId,
+          label: "text",
+          image: undefined,
+        }}
+        translation={translation}
+      />,
+    ),
+  );
+  const sentence = host.querySelector('[data-source-sentence="1"]')!;
+  expect(sentence.querySelector(".katex")?.textContent).toContain("∑");
+  expect(host.textContent).toContain("variance 1. Then their dot product");
+  expect(sentence.getAttribute("data-anchor")).toBe(
+    "Then their dot product, q · k = P d k q k , has mean 0 and variance d . i =1 i i k",
+  );
+  expect(sentence.querySelector(".katex-error")).toBeNull();
+});
+
+it("renders every bundled mathematical source sentence without broken LaTeX", async () => {
+  const translations = example.translations.filter((item) =>
+    item.sentences?.some((sentence) => sentence.target.includes("$")),
+  ) as TranslationBlock[];
+  await act(async () =>
+    root.render(
+      <>
+        {translations.map((translation) => (
+          <ReflowSource
+            key={translation.blockId}
+            block={{
+              ...base,
+              id: translation.blockId,
+              label: "text",
+              image: undefined,
+            }}
+            translation={translation}
+          />
+        ))}
+      </>,
+    ),
+  );
+  for (const translation of translations) {
+    for (const [index, sentence] of translation.sentences.entries()) {
+      if (!sentence.target.includes("$")) continue;
+      const source = host.querySelector(
+        `[data-reflow-source="${translation.blockId}"] [data-source-sentence="${index}"]`,
+      )!;
+      expect(
+        source.querySelector(".katex"),
+        `${translation.blockId}:${index}`,
+      ).not.toBeNull();
+      expect(
+        source.querySelector(".katex-error"),
+        `${translation.blockId}:${index}`,
+      ).toBeNull();
+    }
+  }
+});
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({
@@ -208,6 +276,55 @@ it("retains the placeholder and exposes an independent retry after failure", asy
   await act(async () => host.querySelector("button")?.click());
   expect(retry).toHaveBeenCalledOnce();
 });
+it.each(["text", "display_formula"])(
+  "retains the previous %s result with a visible error and retry after replacement fails",
+  async (label) => {
+    const retry = vi.fn();
+    const previous: TranslationBlock = {
+      blockId: base.id,
+      sourceHash: "previous",
+      status: "failed",
+      sentences:
+        label === "text" ? [{ source: "Original", target: "旧译文" }] : [],
+      formulaMarkdown: label === "display_formula" ? "$$x=1$$" : undefined,
+      error: "重译失败",
+    };
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={{
+            ...base,
+            label,
+            image: label === "text" ? undefined : base.image,
+          }}
+          translation={previous}
+          documentId="doc"
+          retry={retry}
+        />,
+      ),
+    );
+    if (label === "text") {
+      expect(
+        host.querySelector(".translation-sentences")?.textContent,
+      ).toContain("旧译文");
+    } else {
+      expect(host.querySelector(".translation-formula .katex")).not.toBeNull();
+    }
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
+      "重译失败",
+    );
+    const button =
+      label === "text"
+        ? host.querySelector<HTMLButtonElement>('[aria-label="重新翻译此段"]')
+        : [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+            (item) => item.textContent === "重试公式",
+          );
+    expect(button).toBeTruthy();
+    await act(async () => button!.click());
+    expect(retry).toHaveBeenCalledOnce();
+  },
+);
+
 it("replaces a loaded layout crop with a display-sized render", async () => {
   vi.stubGlobal("devicePixelRatio", 2);
   const renderImage = vi.fn(async () => "blob:sharp");
@@ -263,3 +380,146 @@ it("replaces an old sharp image after a full layout reparse", async () => {
     "?v=assets%2F0123456789abcdef0123456789abcdef_p1-b1.png",
   );
 });
+
+it("renders the image again after the reading theme changes", async () => {
+  const renderImage = vi.fn(async () => "blob:sharp");
+  const draw = async (imageTheme: string) =>
+    act(async () =>
+      root.render(
+        <TranslationText
+          block={base}
+          documentId="doc"
+          retry={() => {}}
+          renderImage={renderImage}
+          imageTheme={imageTheme}
+        />,
+      ),
+    );
+  await draw("light");
+  const original = host.querySelector("img")!;
+  Object.defineProperty(original, "naturalWidth", { value: 480 });
+  await act(async () => original.dispatchEvent(new Event("load")));
+  await draw("dark:soft");
+  const dark = host.querySelector("img")!;
+  expect(dark).not.toBe(original);
+  Object.defineProperty(dark, "naturalWidth", { value: 480 });
+  await act(async () => dark.dispatchEvent(new Event("load")));
+  expect(renderImage).toHaveBeenCalledTimes(2);
+});
+
+const paragraph: PDFBlock = { ...base, label: "text", image: undefined };
+const mismatch = "重新解析后匹配错误，需要重新翻译";
+it.each([
+  ["a PDF paragraph", paragraph, "重新翻译此段"],
+  ["an image formula", { ...base, label: "display_formula" }, "重试公式"],
+  [
+    "an EPUB paragraph",
+    {
+      id: "e-0123",
+      label: "text",
+      text: "An EPUB paragraph.",
+      location: { type: "epub", href: "c1.xhtml" },
+    },
+    "重新翻译此段",
+  ],
+] as const)(
+  "shows the reparse mismatch error for %s instead of a running placeholder",
+  async (_, block, label) => {
+    const retry = vi.fn();
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={block}
+          translation={{
+            blockId: block.id,
+            sourceHash: "new",
+            status: "failed",
+            sentences: [],
+            error: mismatch,
+          }}
+          documentId="doc"
+          retry={retry}
+        />,
+      ),
+    );
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(
+      mismatch,
+    );
+    expect(host.textContent).not.toMatch(/正在翻译中|公式转换中/);
+    const button = host.querySelector("button")!;
+    expect(button.textContent).toBe(label);
+    await act(async () => button.click());
+    expect(retry).toHaveBeenCalledOnce();
+  },
+);
+
+const complete: TranslationBlock = {
+  blockId: paragraph.id,
+  sourceHash: "h",
+  status: "complete",
+  sentences: [{ source: "A sentence.", target: "一句话。" }],
+};
+it("offers a completed paragraph's retranslation outside its selectable text", async () => {
+  const retry = vi.fn();
+  await act(async () =>
+    root.render(
+      <TranslationText
+        block={paragraph}
+        translation={complete}
+        documentId="doc"
+        retry={retry}
+        markTranslation
+      />,
+    ),
+  );
+  const button = host.querySelector<HTMLElement>(
+    'button[aria-label="重新翻译此段"]',
+  )!;
+  expect(button.closest(".translation-sentences")).toBeNull();
+  expect(host.querySelector("[data-translation-block]")?.textContent).toBe(
+    "一句话。",
+  );
+  await act(async () => button.click());
+  expect(retry).toHaveBeenCalledOnce();
+});
+
+it("hides translation actions in source-only reflow", async () => {
+  await act(async () =>
+    root.render(
+      <TranslationText
+        block={paragraph}
+        translation={complete}
+        documentId="doc"
+        retry={() => {}}
+        source={<p>A sentence.</p>}
+        showTranslation={false}
+      />,
+    ),
+  );
+  expect(host.textContent).toBe("A sentence.");
+  expect(host.querySelector("button")).toBeNull();
+});
+
+it.each([
+  [true, "翻译此段"],
+  [false, undefined],
+])(
+  "lets a pending paragraph be requested only while paused (%s)",
+  async (paused, label) => {
+    const retry = vi.fn();
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={paragraph}
+          translation={{ ...complete, status: "pending", sentences: [] }}
+          documentId="doc"
+          retry={retry}
+          paused={paused}
+        />,
+      ),
+    );
+    expect(host.querySelector("button")?.textContent).toBe(label);
+    await act(async () => host.querySelector("button")?.click());
+    expect(retry).toHaveBeenCalledTimes(paused ? 1 : 0);
+  },
+);

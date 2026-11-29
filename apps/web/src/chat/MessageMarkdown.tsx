@@ -6,7 +6,8 @@ import {
   TooltipContent,
 } from "@neoread/ui/components/tooltip";
 import { copyText } from "./clipboard";
-import { ArrowUpLeft, Copy } from "lucide-react";
+import { ArrowUpLeft } from "lucide-react";
+import { CopyButton } from "../CopyButton";
 import { CachedMarkdown, Streamdown } from "@lobehub/streamdown";
 import {
   memo,
@@ -16,10 +17,14 @@ import {
   useMemo,
   useState,
   useContext,
+  createContext,
   type ReactNode,
   type ComponentProps,
 } from "react";
 import type { Components } from "react-markdown";
+import type { Root } from "mdast";
+import { visit } from "unist-util-visit";
+import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { ErrorBoundary } from "../ErrorBoundary";
@@ -33,14 +38,37 @@ import {
 import "./markdown.css";
 import { remarkLatex } from "./remark-latex";
 import { ChatCitationNavigation, remarkChatCitations } from "./citations";
+import { isNoteImagePath } from "@neoread/api";
+import { NoteImage } from "../NoteImage";
 
 const Code = lazy(() => import("./CodeBlock"));
 const MathFormula = lazy(() => import("./MathFormula"));
-const plugins = [remarkGfm, remarkMath, remarkLatex];
+const plugins = [remarkCjkFriendly, remarkGfm, remarkMath, remarkLatex];
+// Source-mode annotations can contain unsupported HTML. Keep it visible as
+// escaped text without enabling raw HTML rendering or changing stored Markdown.
+function remarkLiteralHtml() {
+  return (tree: Root) => {
+    visit(tree, "html", (node, index, parent) => {
+      if (parent && index !== undefined)
+        parent.children[index] = /^<br\s*\/?\s*>$/i.test(node.value.trim())
+          ? { type: "break" }
+          : { type: "text", value: node.value };
+    });
+  };
+}
 export const safeMarkdownURL = (url: string) =>
   /^(https?:\/\/|mailto:|#)/i.test(url)
     ? url.replace(/(?:[。，；！？]|%E3%80%82|%EF%BC%8C)+$/gi, "")
     : "";
+// Notes may reference library-managed images; every other image stays inert.
+const NoteImages = createContext(false);
+function MarkdownImage({ src, alt, title }: ComponentProps<"img">) {
+  return useContext(NoteImages) && typeof src === "string" ? (
+    <NoteImage src={src} alt={alt} title={title} />
+  ) : (
+    <span className="markdown-image">[图片：{alt || "未加载"}]</span>
+  );
+}
 function MarkdownLink({
   href,
   children,
@@ -171,15 +199,11 @@ function MarkdownLink({
         {children}
       </a>
       {!navigate && (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          title="复制链接"
-          aria-label={`复制链接 ${href}`}
-          onClick={() => void copyText(href)}
-        >
-          <Copy className="size-3" />
-        </Button>
+        <CopyButton
+          label={`复制链接 ${href}`}
+          iconClassName="size-3"
+          onCopy={() => copyText(href)}
+        />
       )}
     </span>
   );
@@ -192,9 +216,7 @@ function textContent(node: ReactNode): string {
   return "";
 }
 const components: Components = {
-  img: ({ alt }) => (
-    <span className="markdown-image">[图片：{alt || "未加载"}]</span>
-  ),
+  img: MarkdownImage,
   a: MarkdownLink,
   pre: ({ children }) => <div className="markdown-pre">{children}</div>,
   code: ({ className, children, node }) => {
@@ -244,16 +266,19 @@ const markdownOptions = {
   remarkPlugins: plugins,
   components,
   skipHtml: true,
-  urlTransform: safeMarkdownURL,
+  urlTransform: (url: string, key: string) =>
+    key === "src" && isNoteImagePath(url) ? url : safeMarkdownURL(url),
 };
 const StaticBlock = memo(function StaticBlock({
   text,
   citationBlockId,
   generating,
+  literalHtml,
 }: {
   text: string;
   citationBlockId?: string;
   generating: boolean;
+  literalHtml: boolean;
 }) {
   const evidence = useContext(ChatCitationNavigation);
   const options = useMemo<
@@ -262,11 +287,12 @@ const StaticBlock = memo(function StaticBlock({
     () => ({
       remarkPlugins: [
         ...plugins,
+        ...(literalHtml ? [remarkLiteralHtml] : []),
         [remarkChatCitations, { sourceIds: evidence?.sourceIds, generating }],
         [remarkReadingCitations, { blockId: citationBlockId }],
       ],
     }),
-    [citationBlockId, evidence?.sourceIds, generating],
+    [citationBlockId, evidence?.sourceIds, generating, literalHtml],
   );
   return (
     <CachedMarkdown {...markdownOptions} {...options}>
@@ -279,11 +305,13 @@ function StaticMarkdown({
   generating,
   global,
   citationBlockId,
+  literalHtml,
 }: {
   content: string;
   generating: boolean;
   global: boolean;
   citationBlockId?: string;
+  literalHtml: boolean;
 }) {
   const blocks = useMemo(() => {
     const text = generating ? remend(content) : content;
@@ -316,6 +344,7 @@ function StaticMarkdown({
           text={text}
           citationBlockId={citationBlockId}
           generating={generating}
+          literalHtml={literalHtml}
         />
       ))}
     </>
@@ -327,12 +356,17 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   reducedMotion = false,
   animated = true,
   citationBlockId,
+  literalHtml = false,
+  noteImages = false,
 }: {
   content: string;
   generating?: boolean;
   reducedMotion?: boolean;
   animated?: boolean;
   citationBlockId?: string;
+  literalHtml?: boolean;
+  /** Render managed `assets/…` images from paper notes and annotations. */
+  noteImages?: boolean;
 }) {
   const reduced = useMotionPreference();
   const evidence = useContext(ChatCitationNavigation);
@@ -341,9 +375,10 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   >(
     () => [
       ...plugins,
+      ...(literalHtml ? [remarkLiteralHtml] : []),
       [remarkChatCitations, { sourceIds: evidence?.sourceIds, generating }],
     ],
-    [evidence?.sourceIds, generating],
+    [evidence?.sourceIds, generating, literalHtml],
   );
   const [backgrounded, setBackgrounded] = useState(false);
   useEffect(() => {
@@ -369,28 +404,31 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     !globalDefinitions;
   return (
     <div className="message-markdown" data-animated={animate}>
-      {/* A Markdown failure falls back to the raw text of this message only. */}
-      <ErrorBoundary
-        resetKey={content}
-        fallback={<div style={{ whiteSpace: "pre-wrap" }}>{content}</div>}
-      >
-        {animate ? (
-          <Streamdown
-            {...markdownOptions}
-            remarkPlugins={streamingPlugins}
-            content={content}
-            smoothing="realtime"
-            granularity="word"
-          />
-        ) : (
-          <StaticMarkdown
-            content={content}
-            generating={generating}
-            global={globalDefinitions}
-            citationBlockId={citationBlockId}
-          />
-        )}
-      </ErrorBoundary>
+      <NoteImages.Provider value={noteImages}>
+        {/* A Markdown failure falls back to the raw text of this message only. */}
+        <ErrorBoundary
+          resetKey={content}
+          fallback={<div style={{ whiteSpace: "pre-wrap" }}>{content}</div>}
+        >
+          {animate ? (
+            <Streamdown
+              {...markdownOptions}
+              remarkPlugins={streamingPlugins}
+              content={content}
+              smoothing="realtime"
+              granularity="word"
+            />
+          ) : (
+            <StaticMarkdown
+              content={content}
+              generating={generating}
+              global={globalDefinitions}
+              citationBlockId={citationBlockId}
+              literalHtml={literalHtml}
+            />
+          )}
+        </ErrorBoundary>
+      </NoteImages.Provider>
     </div>
   );
 });

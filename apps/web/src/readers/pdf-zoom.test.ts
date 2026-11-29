@@ -17,6 +17,7 @@ vi.mock("pdfjs-dist", () => ({
       numPages: 10,
       getPage: async () => ({
         getViewport: () => ({ width: 750, height: 900 }),
+        getTextContent: async () => ({ items: [] }),
       }),
     }),
     destroy: vi.fn(),
@@ -39,10 +40,16 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
   PDFViewer: class {
     refresh = vi.fn();
     constructor(
-      private options: { eventBus: { listeners: Map<string, () => void> } },
+      private options: {
+        viewer: HTMLDivElement;
+        eventBus: { listeners: Map<string, () => void> };
+      },
     ) {}
     setDocument(doc: unknown) {
       if (doc) this.options.eventBus.listeners.get("pagesinit")?.();
+    }
+    get viewer() {
+      return this.options.viewer;
     }
     currentPageNumber = 1;
     getPageView() {
@@ -122,6 +129,26 @@ afterEach(async () => {
   await adapter.destroy();
   document.body.replaceChildren();
   vi.unstubAllGlobals();
+});
+it("finds text on a scanned page and returns the paragraph bounds instead of a nonexistent native text range", async () => {
+  const bounds = { x: 0.4, y: 0.5, width: 0.3, height: 0.1 };
+  const block = {
+    id: "p3-b1",
+    page: 3,
+    label: "text",
+    text: "经济利润与会计利润",
+    bounds,
+    ocr: true,
+  };
+  adapter.setBlocks([block]);
+  expect(await adapter.search("会计")).toMatchObject([
+    {
+      blockId: block.id,
+      location: { type: "pdf", page: 3, rects: [bounds] },
+    },
+  ]);
+  adapter.setBlocks([]);
+  expect(await adapter.search("会计")).toEqual([]);
 });
 it.each(["+", "="])(
   "zooms the PDF with Cmd %s and consumes the browser shortcut",
@@ -217,6 +244,7 @@ it.each([false, true])(
       expect(state.scale).toBeCloseTo(0.83, 2);
       const pending = adapter.focusBlock("focus-target", "source");
       await vi.advanceTimersByTimeAsync(interrupt ? 96 : 500);
+      if (interrupt) host.dispatchEvent(new WheelEvent("wheel", { deltaY: 0 }));
       const focused = state.scale;
       expect(focused).toBeGreaterThan(1);
       wheel({ deltaY: 100 });
@@ -341,3 +369,159 @@ it("keeps the original zoom basis when a sidebar toggle reverses mid-animation",
     vi.useRealTimers();
   }
 });
+
+it("keyboard zoom settles the visible focus scale before applying its zoom step", async () => {
+  vi.useFakeTimers();
+  try {
+    Object.defineProperties(host, {
+      clientWidth: { value: 600 },
+      clientHeight: { value: 600 },
+    });
+    state.pageNode = document.createElement("div");
+    state.pageNode.getBoundingClientRect = () =>
+      new DOMRect(0, 0, 1000 * state.scale, 1200 * state.scale);
+    adapter.setBlocks([
+      {
+        id: "target",
+        page: 1,
+        label: "text",
+        text: "Target",
+        bounds: { x: 0.1, y: 0.2, width: 0.4, height: 0.2 },
+      },
+    ]);
+    const pending = adapter.focusBlock("target", "source");
+    await vi.advanceTimersByTimeAsync(96);
+    expect(state.scale).toBe(1);
+    state.update.mockClear();
+    key("+");
+    expect(state.update).toHaveBeenCalledTimes(2);
+    const settled =
+      Math.round(state.update.mock.calls[0][0].scaleFactor * 100) / 100;
+    expect(settled).toBeGreaterThan(1);
+    expect(settled).toBeLessThan(1.42);
+    expect(state.scale).toBeCloseTo(Math.round(settled * 1.1 * 100) / 100);
+    const zoomed = state.scale;
+    await vi.advanceTimersByTimeAsync(500);
+    await pending;
+    expect(state.scale).toBe(zoomed);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(["width", 1.37] as const)(
+  "restores source zoom %s after repeated parallel focus and panel resizes",
+  async (initial) => {
+    let width = 800;
+    Object.defineProperties(host, {
+      clientWidth: { get: () => width },
+      clientHeight: { value: 600 },
+    });
+    await adapter.setTheme({ ...defaultTheme, zoom: initial });
+    for (let i = 0; i < 20; i++) {
+      adapter.captureSourceZoom();
+      width = 400;
+      state.scale = 2; // automatic block focus replaces the resize basis
+      adapter.captureSourceZoom(); // a reversed transition must retain the snapshot
+      width = 800;
+      adapter.restoreSourceZoom();
+      expect(state.scaleValue).toBe(
+        initial === "width" ? "page-width" : "1.37",
+      );
+      expect(zoom).toHaveBeenLastCalledWith(initial, "focus");
+    }
+    zoom.mockClear();
+    adapter.restoreSourceZoom();
+    expect(zoom).not.toHaveBeenCalled();
+  },
+);
+
+it("adapts the saved numeric zoom to a changed source panel width", async () => {
+  let width = 800;
+  Object.defineProperties(host, {
+    clientWidth: { get: () => width },
+    clientHeight: { value: 600 },
+  });
+  await adapter.setTheme({ ...defaultTheme, zoom: 1.6 });
+  adapter.captureSourceZoom();
+  width = 400;
+  state.scale = 2;
+  width = 1000;
+  adapter.restoreSourceZoom();
+  expect(state.scale).toBe(2);
+  expect(zoom).toHaveBeenLastCalledWith(2, "focus");
+});
+
+it.each([false, true])(
+  "restores the exact source center after parallel focus (manual navigation: %s)",
+  async (manualNavigation) => {
+    vi.useFakeTimers();
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    let width = 800;
+    Object.defineProperties(host, {
+      clientWidth: { get: () => width },
+      clientHeight: { value: 600 },
+    });
+    host.getBoundingClientRect = () => new DOMRect(30, 50, width, 600);
+    const page = document.createElement("div");
+    page.className = "page";
+    host.querySelector(".pdfViewer")!.append(page);
+    state.pageNode = page;
+    page.getBoundingClientRect = () =>
+      new DOMRect(
+        30 +
+          (host.classList.contains("pdf-block-reading") ? width / 2 : 0) -
+          host.scrollLeft,
+        50 +
+          (host.classList.contains("pdf-block-reading") ? 300 : 0) -
+          host.scrollTop,
+        1000 * state.scale,
+        1200 * state.scale,
+      );
+    const center = () => {
+      const r = page.getBoundingClientRect();
+      return {
+        x: (30 + width / 2 - r.left) / r.width,
+        y: (350 - r.top) / r.height,
+      };
+    };
+    adapter.setBlocks([
+      {
+        id: "center-block",
+        page: 1,
+        label: "text",
+        text: "A paragraph away from page center.",
+        bounds: { x: 0.6, y: 0.2, width: 0.3, height: 0.15 },
+      },
+    ]);
+    await adapter.setTheme({ ...defaultTheme, zoom: 1.6 });
+    host.scrollLeft = 170;
+    host.scrollTop = 300;
+    const before = center();
+    try {
+      for (let i = 0; i < 20; i++) {
+        adapter.captureSourceZoom();
+        width = 400;
+        const focus = adapter.focusBlock("center-block", "parallel");
+        await vi.advanceTimersByTimeAsync(500);
+        await focus;
+        if (manualNavigation) {
+          host.scrollLeft += 37;
+          host.scrollTop += 83;
+          host.dispatchEvent(new Event("scroll"));
+          await vi.advanceTimersByTimeAsync(32);
+        }
+        const expected = manualNavigation ? center() : before;
+        width = 800;
+        adapter.restoreSourceZoom(manualNavigation ? "current" : "saved");
+        state.resize!(); // A late ResizeObserver callback must keep the restored center.
+        await vi.advanceTimersByTimeAsync(200);
+        expect(state.scale).toBe(1.6);
+        expect(center().x).toBeCloseTo(expected.x, 8);
+        expect(center().y).toBeCloseTo(expected.y, 8);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

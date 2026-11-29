@@ -76,7 +76,7 @@ it("keeps inline symbols in prose and groups panels under their shared numbered 
     100,
     100,
   );
-  const blocks = readingRegions(r, [
+  const { blocks } = readingRegions(r, [
     {
       text: "Figure 1: comparison",
       bounds: { x: 0.1, y: 0.34, width: 0.7, height: 0.05 },
@@ -100,7 +100,7 @@ it("does not merge neighboring figures with different captions", () => {
     100,
     100,
   );
-  const blocks = readingRegions(r, [
+  const { blocks } = readingRegions(r, [
     {
       text: "Figure 1: left",
       bounds: { x: 0.06, y: 0.24, width: 0.3, height: 0.05 },
@@ -125,7 +125,7 @@ it("does not absorb an adjacent uncaptioned chart into a narrow caption", () => 
     100,
     100,
   );
-  const blocks = readingRegions(r, [
+  const { blocks } = readingRegions(r, [
     {
       text: "Figure 11: first chart",
       bounds: { x: 0.52, y: 0.23, width: 0.18, height: 0.01 },
@@ -144,7 +144,7 @@ it("expands a grouped crop to include full subfigure captions", () => {
     100,
     100,
   );
-  const blocks = readingRegions(r, [
+  const { blocks } = readingRegions(r, [
     {
       text: "(a) wide subcaption",
       bounds: { x: 0.11, y: 0.22, width: 0.29, height: 0.02 },
@@ -157,6 +157,93 @@ it("expands a grouped crop to include full subfigure captions", () => {
   expect(blocks).toHaveLength(2);
   expect(blocks[0].bounds.x).toBe(0.1);
   expect(blocks[0].bounds.width).toBeCloseTo(0.31);
+});
+
+it("chains weak stacked panels above a two-column caption into one figure", () => {
+  const r = decodeRegions(
+    [
+      // A, B (weak), C stacked; a weak whole-figure box; a stray weak image.
+      3, 0.55, 15, 6, 85, 14, 0, 3, 0.45, 15, 15, 85, 39, 1, 14, 0.55, 15, 40,
+      85, 81, 2, 14, 0.48, 14, 6, 87, 82, 3, 7, 0.9, 6, 82, 49, 88, 4, 7, 0.9,
+      50, 82, 93, 88, 5, 14, 0.4, 60, 90, 90, 98, 6,
+    ],
+    100,
+    100,
+  );
+  expect(r).toHaveLength(6);
+  const { blocks } = readingRegions(r, [
+    {
+      text: "Fig. 2 | Variation in Spike. A Entropy.",
+      bounds: { x: 0.07, y: 0.83, width: 0.4, height: 0.04 },
+    },
+    {
+      text: "B Scatter. C Structures.",
+      bounds: { x: 0.51, y: 0.83, width: 0.4, height: 0.04 },
+    },
+  ]);
+  const figures = blocks.filter((b) => ["chart", "image"].includes(b.label));
+  expect(figures).toHaveLength(1);
+  expect(figures[0].members).toEqual([0, 1, 2]);
+  expect(figures[0].bounds.y).toBeCloseTo(0.06);
+  expect(figures[0].bounds.height).toBeCloseTo(0.75);
+});
+
+it("keeps OCR geometry with final asset, caption, contents row and unmatched line assignment", () => {
+  const regions = decodeRegions(
+    [
+      3, 0.9, 15, 5, 40, 20, 0, 7, 0.9, 10, 21, 41, 25, 1, 7, 0.9, 15, 28, 40,
+      32, 2, 4, 0.9, 10, 35, 90, 60, 3,
+    ],
+    100,
+    100,
+  );
+  const span = (text: string, x: number, y: number, width: number) => ({
+    text,
+    bounds: { x, y, width, height: 0.02 },
+  });
+  const subcaption = span("(a) wide subcaption", 0.11, 0.22, 0.29);
+  const caption = span("Figure 1: main", 0.16, 0.29, 0.23);
+  const firstRow = span("Introduction", 0.1, 0.36, 0.2);
+  const firstNumber = span("1", 0.85, 0.36, 0.02);
+  const secondRow = span("System calls", 0.15, 0.5, 0.2);
+  const upperUnassigned = span("Outside every region", 0.6, 0.1, 0.25);
+  const lowerUnassigned = span("Still selectable", 0.15, 0.7, 0.25);
+  const nativeUnassigned = span("Native header", 0.16, 0.01, 0.23);
+  const ocr = [
+    lowerUnassigned,
+    secondRow,
+    firstNumber,
+    subcaption,
+    caption,
+    upperUnassigned,
+    firstRow,
+  ];
+  const spans = [nativeUnassigned, ...ocr];
+  const { blocks, unmatched } = readingRegions(regions, spans, new Set(ocr));
+  const withoutOcr = readingRegions(regions, spans);
+
+  expect(blocks.slice(0, 4).map((block) => block.text)).toEqual(
+    withoutOcr.blocks.map((block) => block.text),
+  );
+  expect(blocks.map((block) => block.ocrLines)).toEqual([
+    [subcaption],
+    [caption],
+    [firstRow, firstNumber],
+    [secondRow],
+    [upperUnassigned],
+    [lowerUnassigned],
+  ]);
+  expect(
+    blocks.slice(4).map(({ label, text, bounds }) => ({ label, text, bounds })),
+  ).toEqual(
+    [upperUnassigned, lowerUnassigned].map((line) => ({
+      label: "text",
+      text: line.text,
+      bounds: line.bounds,
+    })),
+  );
+  expect(unmatched).toBe(nativeUnassigned.text);
+  expect(withoutOcr.blocks.every((block) => !("ocrLines" in block))).toBe(true);
 });
 
 it("keeps the lines and indentation of algorithm blocks", () => {
@@ -191,7 +278,7 @@ it("keeps the lines and indentation of algorithm blocks", () => {
 
 it("keeps algorithm regions as standalone image assets with searchable text", () => {
   const regions = decodeRegions([1, 0.886, 10, 10, 90, 70, 0], 100, 100);
-  const blocks = readingRegions(regions, [
+  const { blocks } = readingRegions(regions, [
     {
       text: "Algorithm 1: Read phase",
       bounds: { x: 0.12, y: 0.12, width: 0.5, height: 0.03 },
@@ -213,7 +300,7 @@ it("keeps a table caption above the table as a separate paragraph at its origina
     100,
     100,
   );
-  const blocks = readingRegions(raw, [
+  const { blocks } = readingRegions(raw, [
     {
       text: "Table 5: Results",
       bounds: { x: 0.1, y: 0.11, width: 0.6, height: 0.08 },
@@ -235,4 +322,51 @@ it("keeps a table caption above the table as a separate paragraph at its origina
     bounds: raw[1].bounds,
   });
   expect(blocks[1].caption).toBeUndefined();
+});
+
+it("keeps subscripts after their character instead of the line end", () => {
+  const regions = decodeRegions([22, 0.9, 0, 0, 100, 100, 0], 100, 100);
+  const span = (text: string, x: number, y: number, height = 0.02) => ({
+    text,
+    bounds: { x, y, width: 0.04, height },
+  });
+  const result = assignText(regions, [
+    span("keys of dimension d", 0.1, 0.1),
+    span("k", 0.3, 0.11, 0.014),
+    span(", and values of dimension d", 0.32, 0.1),
+    span("v", 0.6, 0.11, 0.014),
+    span(".", 0.62, 0.1),
+    span("We compute the dot products", 0.1, 0.13),
+  ]);
+  expect(result.texts[0]).toBe(
+    "keys of dimension d k , and values of dimension d v . We compute the dot products",
+  );
+});
+
+it("keeps each detected contents row and its page number in a separate reading block", () => {
+  const regions = decodeRegions(
+    [4, 0.9, 10, 10, 90, 50, 0, 22, 0.9, 10, 52, 90, 90, 1],
+    100,
+    100,
+  );
+  const span = (text: string, x: number, y: number, width: number) => ({
+    text,
+    bounds: { x, y, width, height: 0.02 },
+  });
+  const { blocks } = readingRegions(regions, [
+    span("12", 0.85, 0.22, 0.02),
+    span("System calls", 0.14, 0.22, 0.2),
+    span("Introduction", 0.1, 0.14, 0.2),
+    span("iv", 0.85, 0.14, 0.02),
+    span("Ordinary prose", 0.1, 0.56, 0.3),
+    span("still wraps.", 0.1, 0.59, 0.2),
+  ]);
+  expect(blocks.map((b) => b.text)).toEqual([
+    "Introduction iv",
+    "System calls 12",
+    "Ordinary prose still wraps.",
+  ]);
+  expect(blocks[0].bounds.y + blocks[0].bounds.height).toBeLessThan(
+    blocks[1].bounds.y,
+  );
 });

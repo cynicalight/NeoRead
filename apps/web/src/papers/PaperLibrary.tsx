@@ -1,4 +1,6 @@
-import { PaperColumns, usePaperColumns } from "./PaperColumns";
+import { TriangleAlert } from "lucide-react";
+import { modifiedOriginalLabel } from "../original-integrity";
+import { usePaperColumns } from "./PaperColumns";
 import { setPaperDragImage } from "./paper-drag-image";
 import type { TableColumn } from "./columns";
 import { PaperTagFilterButton } from "./PaperTagFilter";
@@ -22,10 +24,9 @@ import {
   Paperclip,
   ArrowDown,
   ArrowUp,
-  Check,
-  CheckSquare,
   LayoutGrid,
   Table2,
+  Network,
   FileDown,
   FolderMinus,
   FolderPlus,
@@ -54,7 +55,6 @@ import type {
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Checkbox } from "@neoread/ui/components/checkbox";
-import { Input } from "@neoread/ui/components/input";
 import { Progress } from "@neoread/ui/components/progress";
 import {
   Table,
@@ -88,9 +88,10 @@ import {
 import { useReaderStore } from "../store";
 import { TrashView } from "../TrashView";
 import { BookCoverImage } from "../book-cover";
+import { CoverProcessing } from "../ProcessingStatus";
 import { useCardZoom } from "../useCardZoom";
-import { exportAnnotatedPDFWithToast } from "../annotated-pdf-export";
 import { trashWithUndo } from "../library-actions";
+import { displayTitleTranslation } from "../library";
 import { toast } from "sonner";
 import {
   addToCategory,
@@ -106,15 +107,14 @@ import {
 } from "./actions";
 import {
   authorsShort,
-  paperByline,
   paperYear,
   publicationDate,
   paperProgress,
   fileSize,
   relativeTime,
-  venueLabel,
   wasOpened,
 } from "./format";
+import { PaperByline, PaperVenue } from "./PaperVenue";
 import {
   categoryTree,
   columnLabels,
@@ -138,6 +138,7 @@ import {
 import { usePaperUI } from "./state";
 import { PaperDetail } from "./PaperDetail";
 import { DetailSheet, useClickIntent } from "../DetailSheet";
+import { ExportDocumentDialog } from "../ExportDocumentDialog";
 import { PaperMenuItems, type PaperMenuActions } from "./PaperMenu";
 import { CategoryDialog } from "./CategoryDialog";
 import { CitationDialog } from "./CitationDialog";
@@ -160,7 +161,10 @@ import {
   useAttachments,
   uploadAttachments,
 } from "./attachments";
+import { LibraryBatchButton } from "../LibraryBatchButton";
+import { SearchInput } from "../SearchInput";
 const AttachmentPreview = lazy(() => import("./AttachmentPreview"));
+const PaperGraph = lazy(() => import("./PaperGraph"));
 
 export interface PaperLibraryProps {
   documents: Document[];
@@ -172,6 +176,7 @@ export interface PaperLibraryProps {
   moveToBooks: (doc: Document) => void;
   navOpen: boolean;
   onToggleNav: () => void;
+  onSettings?: () => void;
 }
 
 const busy = (job?: Processing) =>
@@ -187,6 +192,7 @@ export function PaperLibrary({
   moveToBooks,
   navOpen,
   onToggleNav,
+  onSettings,
 }: PaperLibraryProps) {
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
   const sort: PaperSort = prefs.sort || "opened";
@@ -237,6 +243,9 @@ export function PaperLibrary({
       reverse,
     ],
   );
+  const [exportDocuments, setExportDocuments] = useState<Document[] | null>(
+    null,
+  );
   const [merging, setMerging] = useState<Document[] | null>(null);
   const [tagging, setTagging] = useState<string[] | null>(null);
   const [journalRankConfig, setJournalRankConfig] =
@@ -264,12 +273,16 @@ export function PaperLibrary({
   const tags = paperTags(documents);
   const layout = prefs.layout ?? "table";
   const table = layout === "table" && view !== "duplicates";
+  const graph = layout === "graph" && view !== "duplicates";
   const showAuthors = prefs.showAuthors !== false;
+  const showBilingualTitles = useReaderStore(
+    (state) => state.libraryPreferences.showBilingualTitles === true,
+  );
   const cardScale = prefs.cardScale || 1;
   const [listPane, setListPane] = useState<HTMLElement | null>(null);
   useCardZoom(
     listPane,
-    !table && view !== "duplicates" && view !== "trash",
+    !table && !graph && view !== "duplicates" && view !== "trash",
     cardScale,
     (next) => void savePaperPreferences((p) => ({ ...p, cardScale: next })),
   );
@@ -290,23 +303,6 @@ export function PaperLibrary({
   const selected = documents.find((d) => d.id === selectedId);
   const pickedDocs = documents.filter((d) => picked.has(d.id));
   const pickedById = new Map(pickedDocs.map((doc) => [doc.id, doc]));
-  const pickedPDFs = [...picked]
-    .map((id) => pickedById.get(id))
-    .filter((doc): doc is Document => doc?.type === "pdf");
-  const [exportingPDFs, setExportingPDFs] = useState(false);
-  const pdfExportRunning = useRef(false);
-  const exportPickedPDFs = async () => {
-    if (pdfExportRunning.current || !pickedPDFs.length) return;
-    pdfExportRunning.current = true;
-    setExportingPDFs(true);
-    try {
-      // Each export reports its own result and handles failure before continuing.
-      for (const doc of pickedPDFs) await exportAnnotatedPDFWithToast(doc);
-    } finally {
-      pdfExportRunning.current = false;
-      setExportingPDFs(false);
-    }
-  };
   const categories = paperCategories(prefs, documents);
   const category = view.startsWith("folder:") ? view.slice(7) : "";
   const smart = prefs.smartCategories || [];
@@ -382,14 +378,15 @@ export function PaperLibrary({
   const [libraryBody, setLibraryBody] = useState<HTMLDivElement | null>(null);
   const clickIntent = useClickIntent(selectedId);
   useEffect(() => {
-    // Pressing on empty library space closes the detail panel.
+    // Nested menus/dialogs portal into the library too; only empty library
+    // space should close the detail panel.
     const main = mainRef.current;
     if (!main || !selectedId) return;
     const away = (e: PointerEvent) => {
       if (
         e.button === 0 &&
         !(e.target as Element).closest(
-          '[data-paper-id], [data-attachment-row], .detail-sheet, button, a, input, textarea, select, label, [role="button"], [role="separator"], [role="tab"], [contenteditable="true"]',
+          '[data-base-ui-portal], [data-paper-id], [data-attachment-row], .detail-sheet, button, a, input, textarea, select, label, [role="button"], [role="separator"], [role="tab"], [contenteditable="true"]',
         )
       )
         ui.select(null);
@@ -526,6 +523,7 @@ export function PaperLibrary({
     return result;
   };
   const actions: PaperMenuActions = {
+    export: (doc) => setExportDocuments([doc]),
     open: openDocument,
     addAttachment: (doc, kind) => {
       useAttachments.setState({ selected: null });
@@ -559,6 +557,8 @@ export function PaperLibrary({
         ?.focus(),
     );
   const onListKey = (e: React.KeyboardEvent) => {
+    // The graph owns its node navigation and viewport keyboard shortcuts.
+    if (graph) return;
     if (
       (e.target as Element).closest(
         "input, textarea, [role=menu], [role=dialog]",
@@ -672,11 +672,13 @@ export function PaperLibrary({
         columns={tableColumns}
         card={card}
         showAuthors={showAuthors}
+        showBilingualTitles={showBilingualTitles}
         fillTableSpace={fillTableSpace}
         expanded={expandedAttachments.has(doc.id)}
         onToggleAttachments={() => toggleAttachments(doc.id)}
         doc={doc}
         job={jobs.get(doc.id)}
+        onSettings={onSettings}
         selected={
           !picking && (selectedId === doc.id || clickIntent.pending === doc.id)
         }
@@ -788,7 +790,7 @@ export function PaperLibrary({
               ))}
               <span className="tabular-nums">{visible.length} 篇</span>
               <Button
-                variant="ghost"
+                variant="destructive-ghost"
                 size="icon-xs"
                 aria-label="清除当前标签条件"
                 title="清除当前标签条件"
@@ -808,45 +810,49 @@ export function PaperLibrary({
           <div className="flex items-center gap-2">
             <div className="search-field paper-search">
               <Search className="size-4" />
-              <Input
+              <SearchInput
                 aria-label="搜索论文"
                 placeholder="标题、作者、出处、DOI、摘要、标签…"
                 title="空格分隔的词需全部命中，不支持 AND/OR 表达式；标签组合可点击表格标签列筛选"
                 value={query}
                 onChange={(e) => ui.setQuery(e.target.value)}
+                onClear={() => ui.setQuery("")}
               />
             </div>
-            <Select
-              value={sort}
-              onValueChange={(value) => {
-                if (value)
-                  void savePaperPreferences((p) => ({
-                    ...p,
-                    sort: value as PaperSort,
-                    sortReverse: false,
-                  }));
-              }}
-            >
-              <SelectTrigger size="sm" aria-label="排序">
-                <SelectValue>{sortLabels[sort]}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {(Object.keys(sortLabels) as PaperSort[]).map((key) => (
-                  <SelectItem key={key} value={key}>
-                    {sortLabels[key]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {table && <PaperColumns controls={columnControls} />}
+            {/* Table column headers sort the table themselves. */}
+            {!table && !graph && (
+              <Select
+                value={sort}
+                onValueChange={(value) => {
+                  if (value)
+                    void savePaperPreferences((p) => ({
+                      ...p,
+                      sort: value as PaperSort,
+                      sortReverse: false,
+                    }));
+                }}
+              >
+                <SelectTrigger size="sm" aria-label="排序">
+                  <SelectValue>{sortLabels[sort]}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {(Object.keys(sortLabels) as PaperSort[]).map((key) => (
+                    <SelectItem key={key} value={key}>
+                      {sortLabels[key]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             <Tabs
               value={layout}
-              onValueChange={(value) =>
+              onValueChange={(value) => {
+                if (value === "graph") ui.stopPicking();
                 void savePaperPreferences((p) => ({
                   ...p,
-                  layout: value as "card" | "table",
-                }))
-              }
+                  layout: value as "card" | "table" | "graph",
+                }));
+              }}
             >
               <TabsList aria-label="显示方式">
                 <TabsTrigger value="table" aria-label="表格" title="表格">
@@ -855,18 +861,11 @@ export function PaperLibrary({
                 <TabsTrigger value="card" aria-label="卡片" title="卡片">
                   <LayoutGrid />
                 </TabsTrigger>
+                <TabsTrigger value="graph" aria-label="图谱" title="图谱">
+                  <Network />
+                </TabsTrigger>
               </TabsList>
             </Tabs>
-            <Button
-              size="sm"
-              variant={picking ? "secondary" : "outline"}
-              aria-pressed={picking}
-              disabled={!visible.length && !picking}
-              onClick={() => (picking ? ui.stopPicking() : ui.startPicking())}
-            >
-              {picking ? <Check /> : <CheckSquare />}
-              {picking ? "完成" : "批量"}
-            </Button>
           </div>
         )}
       </header>
@@ -880,195 +879,28 @@ export function PaperLibrary({
             className="paper-list-pane"
             ref={setListPane}
             style={{ "--card-scale": cardScale } as React.CSSProperties}
-            aria-label="论文列表"
+            aria-label={graph ? "论文图谱" : "论文列表"}
             onKeyDown={onListKey}
           >
-            {picking && (
-              <div
-                className="paper-batch-bar"
-                role="toolbar"
-                aria-label="批量操作"
-              >
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={allPicked}
-                    indeterminate={picked.size > 0 && !allPicked}
-                    onCheckedChange={() =>
-                      allPicked
-                        ? ui.setPicked(
-                            [...picked].filter(
-                              (id) => !visibleIds.includes(id),
-                            ),
-                          )
-                        : ui.setPicked([...picked, ...visibleIds])
-                    }
-                  />
-                  全选
-                </label>
-                <span className="text-sm text-muted-foreground" role="status">
-                  已选 {picked.size} 篇
-                </span>
-                <div className="ml-auto flex flex-wrap items-center gap-1">
-                  {openDocuments && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!pickedDocs.length}
-                      onClick={() => {
-                        openDocuments(pickedDocs);
-                        ui.stopPicking();
-                      }}
-                    >
-                      在标签页中打开
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    title="导出带批注的 PDF"
-                    disabled={!pickedPDFs.length || exportingPDFs}
-                    onClick={() => void exportPickedPDFs()}
-                  >
-                    {exportingPDFs ? (
-                      <Loader2 className="animate-spin" />
-                    ) : (
-                      <FileDown />
-                    )}
-                    {exportingPDFs ? "正在导出…" : "导出"}
-                  </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={!pickedDocs.length}
-                        />
-                      }
-                    >
-                      <FolderPlus />
-                      分类
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent className="max-h-80 w-48">
-                      {flattenCategories(categoryTree(categories)).map(
-                        (node) => (
-                          <DropdownMenuItem
-                            key={node.name}
-                            onClick={() =>
-                              void addToCategory(pickedDocs, node.name)
-                            }
-                          >
-                            <span
-                              className="truncate"
-                              style={{ paddingLeft: node.depth * 12 }}
-                            >
-                              {node.label}
-                            </span>
-                          </DropdownMenuItem>
-                        ),
-                      )}
-                      {categories.length > 0 && <DropdownMenuSeparator />}
-                      <DropdownMenuItem
-                        onClick={() => actions.newCategory(pickedDocs)}
-                      >
-                        <FolderPlus />
-                        新建分类并放入…
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  {category && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={!pickedDocs.length}
-                      onClick={() =>
-                        void removeFromCategory(pickedDocs, category)
-                      }
-                    >
-                      <FolderMinus />
-                      移出当前分类
-                    </Button>
-                  )}
-                  <Button
-                    size="icon-sm"
-                    aria-label="星标"
-                    title="星标"
-                    variant="ghost"
-                    disabled={!pickedDocs.length}
-                    onClick={() =>
-                      void setStarred(
-                        pickedDocs,
-                        !pickedDocs.every((d) => d.favorite),
-                      )
-                    }
-                  >
-                    <Star />
-                  </Button>
-                  <Button
-                    size="icon-sm"
-                    aria-label="导出引用"
-                    title="导出引用"
-                    variant="ghost"
-                    disabled={!pickedDocs.length}
-                    onClick={() =>
-                      exportCitations(pickedDocs, `${pickedDocs.length} 篇论文`)
-                    }
-                  >
-                    <Quote />
-                  </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          size="icon-sm"
-                          aria-label="标签"
-                          title="标签"
-                          variant="ghost"
-                          disabled={!pickedDocs.length}
-                        />
-                      }
-                    >
-                      <Tag />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent className="max-h-80 w-48">
-                      {tags.map((tag) => (
-                        <DropdownMenuCheckboxItem
-                          key={tag}
-                          checked={pickedDocs.every((d) => hasTag(d, tag))}
-                          onCheckedChange={() =>
-                            void toggleTagFor(pickedDocs, tag)
-                          }
-                        >
-                          <span className="truncate">#{tag}</span>
-                        </DropdownMenuCheckboxItem>
-                      ))}
-                      {tags.length > 0 && <DropdownMenuSeparator />}
-                      <DropdownMenuItem
-                        onClick={() => actions.newTag(pickedDocs)}
-                      >
-                        <Tag />
-                        新标签…
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                  <Button
-                    size="icon-sm"
-                    aria-label="移到回收站"
-                    title="移到回收站"
-                    variant="ghost"
-                    className="text-destructive"
-                    disabled={!pickedDocs.length}
-                    onClick={() => void trashPapers(pickedDocs, true)}
-                  >
-                    <Trash2 />
-                  </Button>
-                </div>
-              </div>
-            )}
             {loading ? (
               <div className="empty-state">
                 <Loader2 className="animate-spin text-muted-foreground" />
               </div>
+            ) : graph ? (
+              <Suspense
+                fallback={<div className="empty-state">正在加载图谱…</div>}
+              >
+                <PaperGraph
+                  documents={visible}
+                  selectedId={selectedId}
+                  showBilingualTitles={showBilingualTitles}
+                  onSelect={(doc) => {
+                    useAttachments.setState({ selected: null });
+                    ui.select(doc.id);
+                  }}
+                  onOpen={openDocument}
+                />
+              </Suspense>
             ) : visible.length || table ? (
               view === "duplicates" ? (
                 <div className="paper-list" ref={listRef}>
@@ -1162,7 +994,6 @@ export function PaperLibrary({
                                 ) : (
                                   columnControls.handle(
                                     c,
-                                    false,
                                     <>
                                       <span className="shrink-0 whitespace-nowrap">
                                         {c === "title"
@@ -1227,7 +1058,12 @@ export function PaperLibrary({
                   </Table>
                 </div>
               ) : (
-                <div className="paper-grid" ref={listRef} role="list">
+                <div
+                  className="paper-grid"
+                  data-bilingual-titles={showBilingualTitles || undefined}
+                  ref={listRef}
+                  role="list"
+                >
                   {visible.map((doc) => renderRow(doc, undefined, true))}
                 </div>
               )
@@ -1235,6 +1071,192 @@ export function PaperLibrary({
               emptyState
             )}
           </section>
+          {!graph && (
+            <LibraryBatchButton
+              active={picking}
+              disabled={!visible.length && !picking}
+              onToggle={() => (picking ? ui.stopPicking() : ui.startPicking())}
+            />
+          )}
+          {picking && (
+            <div
+              className="paper-batch-bar"
+              role="toolbar"
+              aria-label="批量操作"
+            >
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  checked={allPicked}
+                  indeterminate={picked.size > 0 && !allPicked}
+                  onCheckedChange={() =>
+                    allPicked
+                      ? ui.setPicked(
+                          [...picked].filter((id) => !visibleIds.includes(id)),
+                        )
+                      : ui.setPicked([...picked, ...visibleIds])
+                  }
+                />
+                全选
+              </label>
+              <span className="text-sm text-muted-foreground" role="status">
+                已选 {picked.size} 篇
+              </span>
+              <div className="ml-auto flex items-center gap-1">
+                {openDocuments && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!pickedDocs.length}
+                    onClick={() => {
+                      openDocuments(pickedDocs);
+                      ui.stopPicking();
+                    }}
+                  >
+                    在标签页中打开
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!pickedDocs.length}
+                  onClick={() =>
+                    setExportDocuments(
+                      [...picked].flatMap((id) => {
+                        const doc = pickedById.get(id);
+                        return doc ? [doc] : [];
+                      }),
+                    )
+                  }
+                >
+                  <FileDown />
+                  导出
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={!pickedDocs.length}
+                      />
+                    }
+                  >
+                    <FolderPlus />
+                    分类
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="max-h-80 w-48">
+                    {flattenCategories(categoryTree(categories)).map((node) => (
+                      <DropdownMenuItem
+                        key={node.name}
+                        onClick={() =>
+                          void addToCategory(pickedDocs, node.name)
+                        }
+                      >
+                        <span
+                          className="truncate"
+                          style={{ paddingLeft: node.depth * 12 }}
+                        >
+                          {node.label}
+                        </span>
+                      </DropdownMenuItem>
+                    ))}
+                    {categories.length > 0 && <DropdownMenuSeparator />}
+                    <DropdownMenuItem
+                      onClick={() => actions.newCategory(pickedDocs)}
+                    >
+                      <FolderPlus />
+                      新建分类并放入…
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {category && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!pickedDocs.length}
+                    onClick={() =>
+                      void removeFromCategory(pickedDocs, category)
+                    }
+                  >
+                    <FolderMinus />
+                    移出当前分类
+                  </Button>
+                )}
+                <Button
+                  size="icon-sm"
+                  aria-label="星标"
+                  title="星标"
+                  variant="ghost"
+                  disabled={!pickedDocs.length}
+                  onClick={() =>
+                    void setStarred(
+                      pickedDocs,
+                      !pickedDocs.every((d) => d.favorite),
+                    )
+                  }
+                >
+                  <Star />
+                </Button>
+                <Button
+                  size="icon-sm"
+                  aria-label="导出引用"
+                  title="导出引用"
+                  variant="ghost"
+                  disabled={!pickedDocs.length}
+                  onClick={() =>
+                    exportCitations(pickedDocs, `${pickedDocs.length} 篇论文`)
+                  }
+                >
+                  <Quote />
+                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        aria-label="标签"
+                        title="标签"
+                        variant="ghost"
+                        disabled={!pickedDocs.length}
+                      />
+                    }
+                  >
+                    <Tag />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="max-h-80 w-48">
+                    {tags.map((tag) => (
+                      <DropdownMenuCheckboxItem
+                        key={tag}
+                        checked={pickedDocs.every((d) => hasTag(d, tag))}
+                        onCheckedChange={() =>
+                          void toggleTagFor(pickedDocs, tag)
+                        }
+                      >
+                        <span className="truncate">#{tag}</span>
+                      </DropdownMenuCheckboxItem>
+                    ))}
+                    {tags.length > 0 && <DropdownMenuSeparator />}
+                    <DropdownMenuItem
+                      onClick={() => actions.newTag(pickedDocs)}
+                    >
+                      <Tag />
+                      新标签…
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                <Button
+                  size="icon-sm"
+                  aria-label="移到回收站"
+                  title="移到回收站"
+                  variant="destructive-ghost"
+                  disabled={!pickedDocs.length}
+                  onClick={() => void trashPapers(pickedDocs, true)}
+                >
+                  <Trash2 />
+                </Button>
+              </div>
+            </div>
+          )}
           <DetailSheet
             open={!!selected && !picking}
             onClose={() => ui.select(null)}
@@ -1259,6 +1281,13 @@ export function PaperLibrary({
               ))}
           </DetailSheet>
         </div>
+      )}
+      {exportDocuments && (
+        <ExportDocumentDialog
+          key={exportDocuments.map((doc) => doc.id).join()}
+          documents={exportDocuments}
+          onClose={() => setExportDocuments(null)}
+        />
       )}
       {exporting && (
         <CitationDialog
@@ -1406,7 +1435,9 @@ function PaperProcessing({ job }: { job?: Processing }) {
       : status === "waiting"
         ? "等待 AI 配置"
         : status === "failed"
-          ? `${name}失败`
+          ? parsing
+            ? "解析失败"
+            : "翻译中断"
           : `${name}中`;
   const done = parsing ? job.pagesDone : job.translationsDone;
   const total = parsing ? job.pagesTotal : job.translationsTotal;
@@ -1435,7 +1466,7 @@ function PaperProcessing({ job }: { job?: Processing }) {
       />
       {status === "failed" && (
         <Button
-          size="xs"
+          size="icon-xs"
           variant="ghost"
           aria-label={`重试${name}`}
           data-row-action
@@ -1446,7 +1477,6 @@ function PaperProcessing({ job }: { job?: Processing }) {
           }}
         >
           <RefreshCw className="size-3" />
-          {retrying ? "重试中" : "重试"}
         </Button>
       )}
     </span>
@@ -1469,6 +1499,7 @@ function PaperRow({
   columns,
   card,
   showAuthors,
+  showBilingualTitles,
   fillTableSpace,
   dragIds,
   onActivate,
@@ -1478,6 +1509,7 @@ function PaperRow({
   moreMenu,
   expanded,
   onToggleAttachments,
+  onSettings,
 }: {
   doc: Document;
   job?: Processing;
@@ -1492,6 +1524,7 @@ function PaperRow({
   /** Render as a cover card in the paper grid. */
   card: boolean;
   showAuthors: boolean;
+  showBilingualTitles: boolean;
   fillTableSpace: boolean;
   dragIds: () => string[];
   onActivate: (e: React.MouseEvent | React.KeyboardEvent) => void;
@@ -1501,6 +1534,7 @@ function PaperRow({
   moreMenu: React.ReactNode;
   expanded: boolean;
   onToggleAttachments: () => void;
+  onSettings?: () => void;
 }) {
   const upload = useAttachments((s) => s.uploads[doc.id]);
   const cached = useAttachments((s) => s.items[doc.id]);
@@ -1523,7 +1557,6 @@ function PaperRow({
       <ChevronRight className={expanded ? "rotate-90" : undefined} />
     </Button>
   );
-  const byline = paperByline(doc);
   const authors = showAuthors ? authorsShort(doc) : "";
   const authorLine = authors && (
     <p className="paper-row-byline" title={authors}>
@@ -1544,27 +1577,46 @@ function PaperRow({
   );
   const title = (
     <p className="paper-row-title" title={doc.title}>
+      <span className="paper-row-title-text">
+        {colors.length > 0 && (
+          <span
+            className="paper-row-colors"
+            role="img"
+            aria-label={colors.map((c) => c.name).join("、")}
+            title={colors.map((c) => c.name).join("、")}
+          >
+            {colors.map((c) => (
+              <span
+                key={c.name}
+                className="color-dot"
+                style={{ background: c.color }}
+              />
+            ))}
+          </span>
+        )}
+        {doc.favorite && (
+          <Star className="mr-1 inline size-3 fill-current text-amber-500" />
+        )}
+        {doc.originalModified && (
+          <span
+            aria-label={modifiedOriginalLabel}
+            title={modifiedOriginalLabel}
+          >
+            <TriangleAlert className="mr-1 inline size-3.5 text-destructive" />
+          </span>
+        )}
+        {doc.title}
+      </span>
       {disclosure}
-      {colors.length > 0 && (
-        <span
-          className="paper-row-colors"
-          role="img"
-          aria-label={colors.map((c) => c.name).join("、")}
-          title={colors.map((c) => c.name).join("、")}
-        >
-          {colors.map((c) => (
-            <span
-              key={c.name}
-              className="color-dot"
-              style={{ background: c.color }}
-            />
-          ))}
-        </span>
-      )}
-      {doc.favorite && (
-        <Star className="mr-1 inline size-3 fill-current text-amber-500" />
-      )}
-      {doc.title}
+    </p>
+  );
+  const translated =
+    showBilingualTitles && (!columns || columns.includes("title"))
+      ? displayTitleTranslation(doc)
+      : undefined;
+  const translationLine = translated && (
+    <p className="library-title-translation truncate" title={translated}>
+      {translated}
     </p>
   );
   const dropHint = drop.armed && (
@@ -1668,13 +1720,17 @@ function PaperRow({
           "—"
         );
       case "venue":
-        return venueLabel(doc.metadata);
+        return <PaperVenue metadata={doc.metadata} />;
       case "added":
         return new Date(doc.createdAt).toLocaleDateString("zh-CN");
       case "opened":
         return wasOpened(doc) ? relativeTime(doc.lastOpenedAt) : "未打开";
       case "notes":
         return <span className="paper-row-meta">{counts}</span>;
+      case "remark":
+        return (
+          <span title={doc.metadata.remark}>{doc.metadata.remark || "—"}</span>
+        );
       case "status":
         return status;
     }
@@ -1697,7 +1753,7 @@ function PaperRow({
         data-picked={picked || undefined}
         tabIndex={0}
         draggable
-        aria-label={doc.title}
+        aria-label={translated ? `${doc.title}，译名：${translated}` : doc.title}
         onDragStart={(e) => {
           const ids = dragIds();
           e.dataTransfer.setData(PAPER_DRAG_TYPE, JSON.stringify(ids));
@@ -1727,7 +1783,11 @@ function PaperRow({
           if (!picking) onOpen();
         }}
         onKeyDown={(e) => {
-          if (e.target !== e.currentTarget) return;
+          if (
+            e.target !== e.currentTarget &&
+            !(e.target as Element).closest("[data-paper-venue]")
+          )
+            return;
           if (
             !picking &&
             !card &&
@@ -1764,10 +1824,12 @@ function PaperRow({
                       {title}
                       <PaperProcessing job={job} />
                     </div>
+                    {translationLine}
                     {authorLine}
                     <JournalRankBadges
                       id={doc.id}
                       venue={doc.metadata.venue || ""}
+                      venueShort={doc.metadata.venueShort}
                       config={journalRankConfig}
                       refreshRevision={journalRankRefresh}
                     />
@@ -1808,19 +1870,50 @@ function PaperRow({
           <>
             {dropHint}
             {check}
-            <div
-              className={`book-cover paper-card-cover cover-${coverTone(doc.id)}`}
-            >
-              <BookCoverImage doc={doc} />
-              <div className="cover-title">{doc.title}</div>
+            <div className="book-cover-frame paper-cover-frame">
+              <div
+                className={`book-cover paper-card-cover cover-${coverTone(doc.id)}`}
+              >
+                <BookCoverImage doc={doc} />
+                <div className="cover-title">{doc.title}</div>
+              </div>
+              {job && (
+                <div data-row-action>
+                  {job.manualTranslation &&
+                  !job.enabled &&
+                  job.phase !== "learning" ? (
+                    <span className="cover-analyze">
+                      <PaperProcessing job={job} />
+                    </span>
+                  ) : (
+                    <CoverProcessing
+                      job={job}
+                      learningName="解析"
+                      onSettings={onSettings ?? (() => {})}
+                    />
+                  )}
+                </div>
+              )}
             </div>
-            {title}
+            <div className="paper-card-titles">
+              {title}
+              {translationLine}
+            </div>
             {authorLine}
-            <PaperProcessing job={job} />
-            <div className="paper-card-meta">
-              {status}
-              {more}
+            <div
+              className="book-progress"
+              role="progressbar"
+              aria-label="阅读进度"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={percent}
+            >
+              <div style={{ width: `${percent}%` }} />
             </div>
+            <p className="book-status">
+              {doc.percentage > 0 ? `已读 ${percent}%` : "还未开始阅读"}
+              <span>{(doc.size / 1024 / 1024).toFixed(1)} MB</span>
+            </p>
           </>
         ) : (
           <>
@@ -1828,14 +1921,12 @@ function PaperRow({
             {check}
             <div className="paper-row-main">
               {title}
-              {byline && (
-                <p className="paper-row-byline" title={byline}>
-                  {byline}
-                </p>
-              )}
+              {translationLine}
+              <PaperByline doc={doc} showAuthors={showAuthors} />
               <JournalRankBadges
                 id={doc.id}
                 venue={doc.metadata.venue || ""}
+                venueShort={doc.metadata.venueShort}
                 config={journalRankConfig}
                 refreshRevision={journalRankRefresh}
               />

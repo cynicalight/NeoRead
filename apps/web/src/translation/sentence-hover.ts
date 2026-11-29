@@ -1,134 +1,183 @@
 import { reducedMotion } from "../motion";
-/** Hover uses small composited layers; never animate inherited reader styles. */
+import { formulaHighlightRules, markFormulas } from "./formula-highlight";
+
+// ::highlight() cannot transition, so a fade steps each layer through
+// pre-declared opacity levels by re-registering it under another name. That
+// only repaints the highlighted text; no reader styles are recalculated.
+const levels = 10;
+const duration = 160;
+const easeOut = (t: number) => 1 - (1 - t) ** 2;
+
+type Layer = {
+  key: string;
+  slot: 0 | 1;
+  highlight: Highlight;
+  ranges: Range[];
+  /** Registered highlight name; empty while fully transparent. */
+  name: string;
+  opacity: number;
+  from: number;
+  to: number;
+  start: number;
+};
+
+/** Paint live text ranges so hover follows scrolling and text reflow natively. */
 export class SentenceHover {
-  private key = "";
-  private current?: HTMLDivElement;
-  private outgoing?: HTMLDivElement;
-  private animations = new Map<HTMLElement, Animation>();
+  private current?: Layer;
+  private outgoing?: Layer;
   private dirty = false;
-  constructor(private host: HTMLElement) {}
+  private frame = 0;
+  private style = document.createElement("style");
+
+  constructor(
+    private host: HTMLElement,
+    private name: string,
+  ) {
+    const background = "var(--sentence-hover-background, var(--primary-10))";
+    const rules: string[] = [];
+    for (const slot of [0, 1])
+      for (let level = 1; level <= levels; level++) {
+        const highlight = this.levelName(slot, level);
+        const paint = `color-mix(in srgb, ${background} ${(level * 100) / levels}%, transparent)`;
+        rules.push(
+          `::highlight(${highlight}) { background-color: ${paint}; }`,
+          `.textLayer ::highlight(${highlight}) { color: transparent; }`,
+          ...formulaHighlightRules(highlight, { background: paint }),
+        );
+      }
+    this.style.textContent = rules.join("\n");
+    host.ownerDocument.head.append(this.style);
+  }
+
   invalidate() {
     this.dirty = true;
   }
-  private remove(layer?: HTMLDivElement) {
-    if (!layer) return;
-    this.animations.get(layer)?.cancel();
-    this.animations.delete(layer);
-    layer.remove();
-  }
-  private fade(layer: HTMLDivElement, entering: boolean) {
-    if (!layer.animate || reducedMotion()) {
-      if (!entering) this.remove(layer);
-      return;
-    }
-    const from = entering ? "0" : getComputedStyle(layer).opacity;
-    this.animations.get(layer)?.cancel();
-    const animation = layer.animate(
-      [{ opacity: from }, { opacity: entering ? 1 : 0 }],
-      { duration: 160, easing: "ease-out", fill: "forwards" },
-    );
-    this.animations.set(layer, animation);
-    void animation.finished
-      .then(() => {
-        if (this.animations.get(layer) !== animation) return;
-        this.animations.delete(layer);
-        if (!entering) layer.remove();
-        animation.cancel();
-      })
-      .catch(() => {});
-  }
+
   show(key: string, ranges: Range[]) {
-    if (key === this.key && this.current && !this.dirty) return;
+    if (key === this.current?.key && !this.dirty) return;
     this.dirty = false;
-    // Read all geometry before adding any DOM or starting animations.
-    const hostBounds = this.host.getBoundingClientRect();
-    const clips = new Map<Element, DOMRect>();
-    const boxes = ranges.flatMap((range) => {
+    const visible = ranges.filter((range) => {
       const element =
         range.startContainer.nodeType === Node.TEXT_NODE
           ? range.startContainer.parentElement
           : (range.startContainer as Element);
-      if (element?.closest("[inert]")) return [];
-      const pane =
-        element?.closest(
-          ".pdf-container, .epub-web-reader, .translation-document",
-        ) ?? this.host;
-      if (!clips.has(pane)) clips.set(pane, pane.getBoundingClientRect());
-      const clip = clips.get(pane)!;
-      return Array.from(range.getClientRects()).flatMap((rect) => {
-        const left = Math.max(rect.left, clip.left, hostBounds.left),
-          top = Math.max(rect.top, clip.top, hostBounds.top);
-        const right = Math.min(rect.right, clip.right, hostBounds.right),
-          bottom = Math.min(rect.bottom, clip.bottom, hostBounds.bottom);
-        return right > left && bottom > top
-          ? [{ left, top, width: right - left, height: bottom - top }]
-          : [];
-      });
+      return this.host.contains(element) && !element?.closest("[inert]");
     });
-    if (!boxes.length) {
+    if (!visible.length) {
       this.clear();
       return;
     }
-    const layer = document.createElement("div");
-    layer.className = "neoread-sentence-hover-layer";
-    layer.setAttribute("aria-hidden", "true");
-    const left = Math.min(...boxes.map((b) => b.left)),
-      top = Math.min(...boxes.map((b) => b.top));
-    const right = Math.max(...boxes.map((b) => b.left + b.width)),
-      bottom = Math.max(...boxes.map((b) => b.top + b.height));
-    Object.assign(layer.style, {
-      position: "fixed",
-      left: `${left}px`,
-      top: `${top}px`,
-      width: `${right - left}px`,
-      height: `${bottom - top}px`,
-      pointerEvents: "none",
-      zIndex: "7",
-      contain: "strict",
-      willChange: "opacity",
-      mixBlendMode: this.host.dataset.theme === "dark" ? "screen" : "multiply",
-    });
-    for (const box of boxes) {
-      const mark = document.createElement("div");
-      mark.className = "neoread-sentence-hover-mark";
-      Object.assign(mark.style, {
-        position: "absolute",
-        left: `${box.left - left}px`,
-        top: `${box.top - top}px`,
-        width: `${box.width}px`,
-        height: `${box.height}px`,
-      });
-      layer.append(mark);
-    }
-    const same = key === this.key;
-    this.remove(this.outgoing);
-    if (same) this.remove(this.current);
-    else if (this.current) {
-      this.outgoing = this.current;
-      this.fade(this.outgoing, false);
-    }
-    this.key = key;
-    this.current = layer;
-    document.body.append(layer);
-    if (!same) this.fade(layer, true);
-  }
-  clear(immediate = false) {
-    this.key = "";
-    if (immediate) {
-      this.remove(this.current);
-      this.remove(this.outgoing);
-      this.current = undefined;
-      this.outgoing = undefined;
+    if (this.current && key === this.current.key) {
+      // Re-rendered text: swap ranges in place without restarting the fade.
+      this.setRanges(this.current, visible);
+      this.render(this.current, true);
       return;
     }
-    if (this.current) {
-      this.remove(this.outgoing);
-      this.outgoing = this.current;
-      this.current = undefined;
-      this.fade(this.outgoing, false);
+    if (this.current) this.retire(this.current);
+    const layer: Layer = {
+      key,
+      slot: this.outgoing?.slot === 0 ? 1 : 0,
+      highlight: new Highlight(),
+      ranges: [],
+      name: "",
+      opacity: 0,
+      from: 0,
+      to: 0,
+      start: 0,
+    };
+    this.setRanges(layer, visible);
+    this.current = layer;
+    this.fade(layer, 1);
+  }
+
+  clear() {
+    if (this.current) this.retire(this.current);
+    this.current = undefined;
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.drop(this.current);
+    this.drop(this.outgoing);
+    this.current = this.outgoing = undefined;
+    this.style.remove();
+  }
+
+  private levelName(slot: number, level: number) {
+    return `${this.name}-${slot}-${level}`;
+  }
+
+  private setRanges(layer: Layer, ranges: Range[]) {
+    layer.ranges = ranges;
+    layer.highlight.clear();
+    for (const range of ranges) layer.highlight.add(range);
+  }
+
+  /** Fade the current layer out; at most one layer fades out at a time. */
+  private retire(layer: Layer) {
+    this.drop(this.outgoing);
+    this.outgoing = layer;
+    this.fade(layer, 0);
+  }
+
+  private fade(layer: Layer, to: number) {
+    layer.from = layer.opacity;
+    layer.to = to;
+    layer.start = performance.now();
+    if (reducedMotion()) {
+      this.settle(layer, to);
+      return;
+    }
+    if (!this.frame) this.frame = requestAnimationFrame(this.tick);
+  }
+
+  private tick = (now: number) => {
+    this.frame = 0;
+    for (const layer of [this.current, this.outgoing]) {
+      if (!layer || layer.opacity === layer.to) continue;
+      const t = Math.min(1, Math.max(0, (now - layer.start) / duration));
+      if (t === 1) this.settle(layer, layer.to);
+      else {
+        layer.opacity = layer.from + (layer.to - layer.from) * easeOut(t);
+        this.render(layer);
+      }
+    }
+    if (
+      [this.current, this.outgoing].some((l) => l && l.opacity !== l.to)
+    )
+      this.frame = requestAnimationFrame(this.tick);
+  };
+
+  private settle(layer: Layer, opacity: number) {
+    layer.opacity = opacity;
+    if (opacity) this.render(layer);
+    else {
+      this.drop(layer);
+      if (this.outgoing === layer) this.outgoing = undefined;
     }
   }
-  destroy() {
-    this.clear(true);
+
+  private render(layer: Layer, ranges = false) {
+    const level = Math.round(layer.opacity * levels);
+    const name = level ? this.levelName(layer.slot, level) : "";
+    if (name === layer.name && !ranges) return;
+    if (layer.name && name !== layer.name) {
+      CSS.highlights.delete(layer.name);
+      markFormulas(this.host, layer.name, []);
+    }
+    if (name) {
+      CSS.highlights.set(name, layer.highlight);
+      markFormulas(this.host, name, layer.ranges);
+    }
+    layer.name = name;
+  }
+
+  private drop(layer?: Layer) {
+    if (!layer?.name) return;
+    CSS.highlights.delete(layer.name);
+    markFormulas(this.host, layer.name, []);
+    layer.name = "";
+    layer.opacity = layer.to = 0;
   }
 }

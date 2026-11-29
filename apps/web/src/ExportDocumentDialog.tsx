@@ -1,455 +1,577 @@
-import { useEffect, useRef, useState } from "react";
-import { Copy, Download, FileDown, LoaderCircle } from "lucide-react";
-import type { Annotation, Document, Message } from "@neoread/core";
+import { reportDiagnostic } from "./diagnostics";
+import { useEffect, useId, useRef, useState } from "react";
+import {
+  neoreadLink,
+  type Annotation,
+  type Document,
+  type DocumentChatSession,
+  type Message,
+} from "@neoread/core";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
+import { Toggle } from "@neoread/ui/components/toggle";
+import { Separator } from "@neoread/ui/components/separator";
 import { Checkbox } from "@neoread/ui/components/checkbox";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@neoread/ui/components/dialog";
+import { Check, Download, LoaderCircle } from "lucide-react";
+import { toast } from "sonner";
+import { saveExportBlob, exportCancelled, fileTitle } from "./download";
 import { copyText } from "./chat/clipboard";
-import { flushPaperNote, readPaperNote } from "./paper-note-state";
-import {
-  defaultExportParts,
-  exportCounts,
-  exportParts,
-  notesMarkdown,
-  type ExportPart,
-} from "./notes-export";
-import { downloadBlob, downloadText, fileTitle } from "./download";
-import { exportAnnotatedPDFWithToast } from "./annotated-pdf-export";
+import { readPaperNote } from "./paper-note-state";
+import type { ChatExportSession } from "./notes-export";
 import { exportTranslatedPDF } from "./translated-pdf-export";
 import {
-  exportReasons,
-  type PDFExportProgress,
-  type TranslatedPDF,
-} from "./translation/pdf-export-model";
+  annotationExportKinds,
+  selectedNotesMarkdown,
+  exportMarkdownFile,
+  exportOriginal,
+  type AnnotationExportKind,
+  type ExportFormat,
+  type ExportTarget,
+} from "./document-export";
 
-type DocumentExportPart = "translation" | ExportPart;
-const labels = { translation: "译文", ...exportParts };
-const storageKey = "neoread.notes-export";
-function savedParts(): DocumentExportPart[] {
+const targetLabels = {
+  original: "原文",
+  translation: "译文",
+  annotations: "批注",
+  paperNote: "笔记",
+  chat: "Agent 对话",
+} satisfies Record<ExportTarget, string>;
+const sourceRow: ExportTarget[] = ["original", "translation"];
+const noteRow: ExportTarget[] = ["annotations", "paperNote", "chat"];
+const formatLabels = {
+  pdf: "PDF",
+  markdown: "Markdown",
+  zip: "含图ZIP",
+} satisfies Record<ExportFormat | "zip", string>;
+const pressedStyle =
+  "flex-1 aria-pressed:border-emerald-300 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-900 dark:aria-pressed:border-emerald-500/40 dark:aria-pressed:bg-emerald-500/20 dark:aria-pressed:text-emerald-200";
+type DialogFormat = keyof typeof formatLabels;
+const isSource = (target: ExportTarget): target is "original" | "translation" =>
+  target === "original" || target === "translation";
+
+const storageKey = "neoread.annotation-export-kinds";
+const allKinds = Object.keys(annotationExportKinds) as AnnotationExportKind[];
+function savedKinds(): AnnotationExportKind[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(storageKey) || "");
     if (Array.isArray(value))
-      return value.filter(
-        (part): part is DocumentExportPart =>
-          typeof part === "string" && Object.hasOwn(labels, part),
+      return value.filter((item): item is AnnotationExportKind =>
+        allKinds.includes(item),
       );
   } catch {
-    /* fall back to defaults */
+    /* Use all kinds initially. */
   }
-  return ["translation", ...defaultExportParts];
+  return allKinds;
 }
 
+/** A selected item that has nothing to export; batch exports skip it. */
+class NothingToExport extends Error {}
+
 export function ExportDocumentDialog({
-  document: doc,
+  documents,
   annotations,
-  messages,
   link,
   onClose,
 }: {
-  document: Document;
-  annotations: Annotation[];
-  messages: Message[];
+  documents: Document[];
+  annotations?: Annotation[];
   link?: (annotation: Annotation) => string;
   onClose: () => void;
 }) {
-  const [parts, setParts] = useState<DocumentExportPart[]>(savedParts);
-  const [paperNote, setPaperNote] = useState<string | null>(null);
-  const [translationCount, setTranslationCount] = useState<number | null>(null);
-  const [readErrors, setReadErrors] = useState({
-    paperNote: "",
-    translation: "",
-  });
-  const [refresh, setRefresh] = useState(0);
-  const [images, setImages] = useState(false);
-  const [busy, setBusy] = useState<
-    "copy" | "download" | "pdf" | "translation-pdf" | null
-  >(null);
-  const [pdfProgress, setPDFProgress] = useState<PDFExportProgress | null>(
-    null,
-  );
-  const [pdfResult, setPDFResult] = useState<Omit<
-    TranslatedPDF,
-    "bytes"
-  > | null>(null);
+  const [doc] = documents;
+  const batch = documents.length > 1;
+  const [kinds, setKinds] = useState(savedKinds);
+  const [targets, setTargets] = useState<ExportTarget[]>(["original"]);
+  const [formats, setFormats] = useState<DialogFormat[]>(["markdown"]);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [noteSaveFailed, setNoteSaveFailed] = useState(false);
-  const [savedNoteOnly, setSavedNoteOnly] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), [doc.id]);
+  const [sessions, setSessions] = useState<DocumentChatSession[]>();
+  const [excludedSessions, setExcludedSessions] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [sessionsError, setSessionsError] = useState("");
+  const sessionControlPrefix = useId();
+  const chatSelected = targets.includes("chat");
   useEffect(() => {
-    let alive = true;
-    setPaperNote(null);
-    setNoteSaveFailed(false);
-    setSavedNoteOnly(false);
-    setTranslationCount(null);
-    setReadErrors({ paperNote: "", translation: "" });
-    void readPaperNote(doc.id).then(
-      (body) => alive && setPaperNote(body),
-      () =>
-        alive &&
-        setReadErrors((errors) => ({
-          ...errors,
-          paperNote: "笔记读取失败",
-        })),
+    if (batch || !chatSelected || sessions || sessionsError) return;
+    const controller = new AbortController();
+    void api.chatSessions(doc.id, controller.signal).then(
+      (list) => {
+        if (!controller.signal.aborted) setSessions(list);
+      },
+      () => {
+        if (!controller.signal.aborted) setSessionsError("无法读取会话");
+      },
     );
-    void api.translations(doc.id).then(
-      (items) =>
-        alive &&
-        setTranslationCount(
-          items.filter(
-            (item) =>
-              item.status === "complete" &&
-              (item.formulaMarkdown || item.sentences.length),
-          ).length,
-        ),
-      () =>
-        alive &&
-        setReadErrors((errors) => ({ ...errors, translation: "译文读取失败" })),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [doc.id, refresh]);
-  const data = { annotations, messages, paperNote: paperNote ?? "" };
-  const counts = exportCounts(data);
-  const visible = (Object.keys(labels) as DocumentExportPart[]).filter(
-    (part) => doc.library === "papers" || part !== "info",
+    return () => controller.abort();
+  }, [batch, chatSelected, doc.id, sessions, sessionsError]);
+  const request = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      request.current?.abort();
+      request.current = null;
+    },
+    [doc.id],
   );
-  const count = (part: DocumentExportPart): number | null =>
-    part === "translation"
-      ? translationCount
-      : part === "paperNote" && paperNote === null
-        ? null
-        : counts[part];
-  const selected = visible.filter(
-    (part) => parts.includes(part) && count(part) !== 0,
-  );
-  const ready =
-    selected.length > 0 && selected.every((part) => count(part) !== null);
-  const translation = selected.includes("translation");
-  const noteParts = selected.filter(
-    (part): part is ExportPart => part !== "translation",
-  );
-  const kinds: Annotation["kind"][] = [];
-  if (selected.includes("highlights")) kinds.push("highlight", "underline");
-  if (selected.includes("notes")) kinds.push("note");
-  if (selected.includes("questions")) kinds.push("question");
-  const toggle = (part: DocumentExportPart, on: boolean) => {
-    const next = on ? [...parts, part] : parts.filter((item) => item !== part);
-    setParts(next);
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-    } catch {
-      /* session only */
-    }
-  };
   const close = () => {
-    if (busy === "pdf") return;
     request.current?.abort();
     onClose();
   };
-  const save = async (action: "copy" | "download") => {
-    if (!ready || busy || request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(action);
-    setError("");
+  const toggle = (kind: AnnotationExportKind, checked: boolean) => {
+    const next = checked
+      ? [...kinds, kind]
+      : kinds.filter((item) => item !== kind);
+    setKinds(next);
     try {
-      // The draft can change while this dialog is open. Export the snapshot
-      // acknowledged by the same serialized writer used by both editors.
-      let currentNote = data.paperNote;
-      if (parts.includes("paperNote")) {
-        try {
-          currentNote = savedNoteOnly
-            ? (await api.documentNote(doc.id)).body
-            : await flushPaperNote(doc.id);
-          setNoteSaveFailed(false);
-        } catch (error) {
-          setNoteSaveFailed(!savedNoteOnly);
-          throw error;
-        }
-      }
-      if (controller.signal.aborted) return;
-      const currentParts =
-        parts.includes("paperNote") && !noteParts.includes("paperNote")
-          ? [...noteParts, "paperNote" as const]
-          : noteParts;
-      const notes = notesMarkdown(
-        doc,
-        { ...data, paperNote: currentNote },
-        currentParts,
-        link,
-        {
-          includeTitle: !translation,
-        },
-      );
-      const bundle = translation && images && action === "download";
-      if (translation) {
-        const blob = await api.exportTranslation(
-          doc.id,
-          bundle ? "zip" : "markdown",
-          controller.signal,
-          notes.trim(),
-        );
-        if (controller.signal.aborted) return;
-        if (action === "copy") {
-          const text = await blob.text();
-          if (!controller.signal.aborted)
-            await copyText(text, "已复制 Markdown");
-        } else {
-          downloadBlob(
-            blob,
-            `${fileTitle(doc.title)}-导出.${bundle ? "zip" : "md"}`,
-          );
-          onClose();
-        }
-      } else if (action === "copy") {
-        await copyText(notes, "已复制 Markdown");
-      } else {
-        downloadText(notes, `${fileTitle(doc.title)}-导出.md`, "text/markdown");
-        onClose();
-      }
-    } catch (e) {
-      if (!controller.signal.aborted)
-        setError(e instanceof Error ? e.message : "导出失败，请重试");
-    } finally {
-      if (!controller.signal.aborted) {
-        request.current = null;
-        setBusy(null);
-      }
+      localStorage.setItem(storageKey, JSON.stringify(next));
+    } catch {
+      /* Session only. */
     }
   };
-  const saveTranslatedPDF = async () => {
-    if (busy || request.current || !translationCount) return;
+  const hasAnnotations =
+    kinds.length > 0 &&
+    (!annotations ||
+      annotations.some((a) => kinds.includes(a.kind as AnnotationExportKind)));
+  const annotationsUnavailable =
+    targets.includes("annotations") && !hasAnnotations;
+  const selectedSessions = sessions?.filter(
+    ({ id }) => !excludedSessions.has(id),
+  );
+  const chatUnavailable = chatSelected && !batch && !selectedSessions?.length;
+  const noteTargets = targets.filter((target) => !isSource(target));
+  /** Lazily loads and caches one document's note content for this export. */
+  const notesLoader = (doc: Document, signal: AbortSignal) => {
+    let annotationData: Promise<[Annotation[], Message[]]> | undefined;
+    let paperNoteData: Promise<string> | undefined;
+    let chatData: Promise<ChatExportSession[]> | undefined;
+    let sessionList: Promise<DocumentChatSession[]> | undefined;
+    const sessionMessages = new Map<string, Promise<Message[]>>();
+    // Batch exports have no session picker and use every session.
+    const sessionsOf = () =>
+      (sessionList ??= sessions
+        ? Promise.resolve(sessions)
+        : api.chatSessions(doc.id, signal));
+    const messagesFor = (id: string) => {
+      let messages = sessionMessages.get(id);
+      if (!messages) {
+        messages = api.sessionMessages(doc.id, id, signal);
+        sessionMessages.set(id, messages);
+      }
+      return messages;
+    };
+    const loadAnnotations = async (): Promise<[Annotation[], Message[]]> => {
+      const marks = annotations ?? (await api.annotations(doc.id, signal));
+      const answerIds = new Set(
+        kinds.includes("question")
+          ? marks.flatMap((mark) =>
+              mark.kind === "question" && mark.answerId ? [mark.answerId] : [],
+            )
+          : [],
+      );
+      if (!answerIds.size) return [marks, []];
+      signal.throwIfAborted();
+      const allSessions = await sessionsOf();
+      signal.throwIfAborted();
+      const histories = await Promise.all(
+        allSessions.map(({ id }) => messagesFor(id)),
+      );
+      return [
+        marks,
+        histories.flatMap((history) =>
+          history.filter((message) => answerIds.has(message.id)),
+        ),
+      ];
+    };
+    const loadChat = async () => {
+      const chosen = selectedSessions ?? (await sessionsOf());
+      const conversations = await Promise.all(
+        chosen.map(async ({ id, title, createdAt }) => ({
+          title,
+          createdAt,
+          messages: await messagesFor(id),
+        })),
+      );
+      if (!conversations.some(({ messages }) => messages.length))
+        throw new NothingToExport("没有可导出的 Agent 对话");
+      return conversations;
+    };
+    return async (selected: ExportTarget[], includeTitle: boolean) => {
+      const [marks, paperNote, chat] = await Promise.all([
+        selected.includes("annotations")
+          ? (annotationData ??= loadAnnotations())
+          : undefined,
+        selected.includes("paperNote")
+          ? (paperNoteData ??= readPaperNote(doc.id))
+          : "",
+        selected.includes("chat") ? (chatData ??= loadChat()) : undefined,
+      ]);
+      signal.throwIfAborted();
+      if (
+        marks &&
+        !marks[0].some((a) => kinds.includes(a.kind as AnnotationExportKind))
+      )
+        throw new NothingToExport("没有可导出的批注");
+      if (!marks && !chat && !paperNote.trim())
+        throw new NothingToExport("没有可导出的论文笔记");
+      return selectedNotesMarkdown(
+        doc,
+        marks?.[0] ?? [],
+        marks?.[1] ?? [],
+        kinds,
+        link ?? ((a) => neoreadLink({ id: doc.id, annotation: a.id })),
+        { paperNote, chat, includeTitle },
+      );
+    };
+  };
+  const save = async (action: "download" | "copy") => {
+    if (
+      (action === "download"
+        ? !formats.length
+        : batch || !noteTargets.length) ||
+      !targets.length ||
+      request.current ||
+      annotationsUnavailable ||
+      chatUnavailable
+    )
+      return;
     const controller = new AbortController();
     request.current = controller;
-    setBusy("translation-pdf");
+    setBusy(true);
     setError("");
-    setPDFResult(null);
+    let savedCount = 0;
+    let skippedCount = 0;
+    const failures: string[] = [];
     try {
-      const result = await exportTranslatedPDF(
-        doc,
-        controller.signal,
-        (progress) => {
-          if (!controller.signal.aborted) setPDFProgress(progress);
-        },
-      );
-      if (!controller.signal.aborted) setPDFResult(result);
-    } catch (error) {
-      if (!controller.signal.aborted)
-        setError(
-          error instanceof Error ? error.message : "译文 PDF 导出失败，请重试",
-        );
+      if (action === "copy") {
+        try {
+          const markdown = notesLoader(doc, controller.signal)(
+            noteTargets,
+            true,
+          );
+          if (
+            !window.neoreadDesktop?.writeClipboardText &&
+            typeof ClipboardItem === "function" &&
+            navigator.clipboard?.write
+          ) {
+            // Pass the text promise immediately to retain the click's activation.
+            const text = markdown.then(
+              (value) => new Blob([value], { type: "text/plain" }),
+            );
+            await Promise.all([
+              navigator.clipboard.write([
+                new ClipboardItem({ "text/plain": text }),
+              ]),
+              text,
+            ]);
+            toast.success("已复制 Markdown", { id: "neoread-clipboard" });
+          } else {
+            await copyText(await markdown, "已复制 Markdown");
+          }
+        } catch (error) {
+          if (!controller.signal.aborted)
+            setError(
+              error instanceof Error ? error.message : "复制失败，请重试",
+            );
+        }
+        return;
+      }
+      for (const doc of documents) {
+        const notesFor = notesLoader(doc, controller.signal);
+        for (const selection of targets) {
+          for (const format of formats) {
+            if (controller.signal.aborted) return;
+            if (format === "zip" && selection !== targets[0]) continue;
+            const requestId = crypto.randomUUID();
+            const started = performance.now();
+            const report = (stage: string) =>
+              reportDiagnostic({
+                level: stage === "failed" ? "error" : "info",
+                event: `document.export.${stage}`,
+                requestId,
+                durationMs: Math.round(performance.now() - started),
+                detail: `target=${format === "zip" ? "combined" : selection} format=${format}${batch ? ` batch=${documents.length}` : ""}`,
+              });
+            report("start");
+            try {
+              let delivery: "download" | "print" = "download";
+              if (format === "zip") {
+                const sources = targets.filter(isSource);
+                const notes = noteTargets.length
+                  ? await notesFor(noteTargets, sources.length === 0)
+                  : "";
+                const blob = await api.exportMarkdownArchive(
+                  doc.id,
+                  sources,
+                  notes,
+                  controller.signal,
+                );
+                await saveExportBlob(
+                  blob,
+                  `${fileTitle(doc.title)}.zip`,
+                  controller.signal,
+                );
+              } else if (selection === "original")
+                delivery = await exportOriginal(doc, format, controller.signal);
+              else if (selection === "translation") {
+                if (format === "pdf")
+                  delivery = (
+                    await exportTranslatedPDF(doc, controller.signal, () => {})
+                  ).delivery;
+                else {
+                  const blob = await api.exportTranslation(
+                    doc.id,
+                    "markdown",
+                    controller.signal,
+                  );
+                  controller.signal.throwIfAborted();
+                  await saveExportBlob(
+                    blob,
+                    `${fileTitle(doc.title)}-译文.md`,
+                    controller.signal,
+                  );
+                }
+              } else {
+                const markdown = await notesFor([selection], true);
+                delivery = await exportMarkdownFile(
+                  markdown,
+                  `${fileTitle(doc.title)}-${selection === "paperNote" ? "论文笔记" : targetLabels[selection]}`,
+                  format,
+                  controller.signal,
+                );
+              }
+              if (!controller.signal.aborted) {
+                report(
+                  delivery === "download"
+                    ? window.neoreadDesktop?.saveExportFile
+                      ? "saved"
+                      : "download_requested"
+                    : "print_dialog_closed",
+                );
+                if (delivery === "download") savedCount++;
+              }
+            } catch (error) {
+              if (exportCancelled(error, controller.signal)) {
+                controller.abort();
+                toast.info(
+                  savedCount
+                    ? `已取消导出，已保存 ${savedCount} 个文件`
+                    : "已取消导出",
+                );
+                return;
+              }
+              if (controller.signal.aborted) return;
+              const message =
+                error instanceof Error ? error.message : "导出失败，请重试";
+              if (batch && error instanceof NothingToExport) {
+                skippedCount++;
+                continue;
+              }
+              report("failed");
+              if (!batch) {
+                setError(message);
+                return;
+              }
+              failures.push(`《${doc.title}》${targetLabels[selection]}：${message}`);
+            } finally {
+              if (controller.signal.aborted) report("cancelled");
+            }
+          }
+        }
+      }
+      if (!controller.signal.aborted) {
+        const skipped = skippedCount ? `，${skippedCount} 项无内容已跳过` : "";
+        if (savedCount)
+          toast.success(
+            (window.neoreadDesktop?.saveExportFile
+              ? `已保存 ${savedCount} 个文件`
+              : `已发起 ${savedCount} 个文件的下载`) + skipped,
+          );
+        else if (skippedCount && !failures.length)
+          toast.info(`没有可导出的内容${skipped}`);
+        if (failures.length)
+          setError(
+            `${failures.length} 项导出失败：${failures.slice(0, 3).join("；")}${failures.length > 3 ? "…" : ""}`,
+          );
+        else onClose();
+      }
     } finally {
       if (request.current === controller) {
         request.current = null;
-        setBusy(null);
-        setPDFProgress(null);
+        setBusy(false);
       }
     }
   };
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-sm">
+      <DialogContent aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>导出</DialogTitle>
-          <DialogDescription>
-            勾选要导出的内容，保存为 Markdown。
-          </DialogDescription>
+          <DialogTitle>
+            {batch ? `导出 ${documents.length} 篇文档` : "导出"}
+          </DialogTitle>
         </DialogHeader>
-        <div className="space-y-2.5">
-          {visible.map((part) => (
-            <label key={part} className="flex items-center gap-2 text-sm">
-              <Checkbox
-                aria-label={labels[part]}
-                checked={parts.includes(part) && count(part) !== 0}
-                disabled={!!busy || count(part) === 0}
-                onCheckedChange={(checked) => toggle(part, !!checked)}
-              />
-              <span className="flex-1">{labels[part]}</span>
-              {part !== "info" && (
-                <span className="text-xs text-muted-foreground">
-                  {count(part) ?? "…"}
-                </span>
-              )}
-            </label>
+        <div className="flex flex-col gap-2" role="group" aria-label="导出内容">
+          {[sourceRow, noteRow].map((row) => (
+            <div
+              key={row[0]}
+              className={row.length === 2 ? "grid grid-cols-2 gap-2" : "grid grid-cols-3 gap-2"}
+            >
+              {row.map((selection) => (
+                <Toggle
+                  key={selection}
+                  variant="outline"
+                  pressed={targets.includes(selection)}
+                  disabled={!!busy}
+                  onPressedChange={(pressed) =>
+                    setTargets((current) =>
+                      pressed
+                        ? [...current, selection]
+                        : current.filter((item) => item !== selection),
+                    )
+                  }
+                  className={pressedStyle}
+                >
+                  {targets.includes(selection) && <Check aria-hidden="true" />}
+                  {targetLabels[selection]}
+                </Toggle>
+              ))}
+            </div>
           ))}
         </div>
-        {translation && (
-          <div className="space-y-2 border-t pt-3">
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox
-                checked={images}
-                disabled={!!busy}
-                onCheckedChange={(checked) => setImages(!!checked)}
-              />
-              包含译文中的原文图片
-            </label>
-            <p className="text-xs leading-5 text-muted-foreground">
-              {images
-                ? "下载 ZIP，包含所选内容的 Markdown 和图片文件夹；复制仅包含 Markdown。"
-                : "未完成的译文会标记状态，图片位置显示占位说明。"}
-            </p>
+        {targets.includes("annotations") && (
+          <div className="flex flex-wrap gap-x-5 gap-y-3">
+            {allKinds.map((kind) => (
+              <label key={kind} className="flex items-center gap-2 text-sm">
+                <Checkbox
+                  aria-label={annotationExportKinds[kind]}
+                  checked={kinds.includes(kind)}
+                  disabled={!!busy}
+                  onCheckedChange={(checked) => toggle(kind, !!checked)}
+                />
+                {annotationExportKinds[kind]}
+              </label>
+            ))}
           </div>
         )}
-        {(readErrors.paperNote || readErrors.translation) && (
-          <div role="alert" className="text-sm text-destructive">
-            {Object.values(readErrors).filter(Boolean).join("，")}
-            ，可重试或取消勾选对应内容。
-            <Button
-              variant="link"
-              size="sm"
+        {chatSelected && !batch && (
+          <div
+            className="max-h-[min(12rem,25dvh)] overflow-y-auto px-1 scrollbar-none"
+            role="group"
+            aria-label="选择对话"
+          >
+            {sessionsError ? (
+              <div className="flex items-center gap-2">
+                <p role="alert" className="text-sm text-destructive">
+                  {sessionsError}
+                </p>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSessionsError("")}
+                >
+                  重试
+                </Button>
+              </div>
+            ) : !sessions ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                正在读取会话…
+              </p>
+            ) : sessions.length ? (
+              sessions.map(({ id, title }) => (
+                <label
+                  key={id}
+                  htmlFor={`${sessionControlPrefix}-${id}`}
+                  className="flex min-h-11 items-center gap-2 text-sm"
+                >
+                  <Checkbox
+                    id={`${sessionControlPrefix}-${id}`}
+                    checked={!excludedSessions.has(id)}
+                    disabled={busy}
+                    onCheckedChange={(checked) =>
+                      setExcludedSessions((current) => {
+                        const next = new Set(current);
+                        if (checked) next.delete(id);
+                        else next.add(id);
+                        return next;
+                      })
+                    }
+                  />
+                  <span className="min-w-0 truncate" title={title}>
+                    {title}
+                  </span>
+                </label>
+              ))
+            ) : (
+              <p role="status" className="text-sm text-muted-foreground">
+                暂无对话
+              </p>
+            )}
+          </div>
+        )}
+        <Separator />
+        <div
+          className="grid grid-cols-3 gap-2"
+          role="group"
+          aria-label="导出格式"
+        >
+          {(Object.keys(formatLabels) as DialogFormat[]).map((format) => (
+            <Toggle
+              key={format}
+              variant="outline"
+              pressed={formats.includes(format)}
               disabled={!!busy}
-              onClick={() => setRefresh((value) => value + 1)}
+              onPressedChange={(pressed) =>
+                setFormats((current) =>
+                  pressed
+                    ? [...current, format]
+                    : current.filter((item) => item !== format),
+                )
+              }
+              className={pressedStyle}
             >
-              重试读取
-            </Button>
-          </div>
-        )}
+              {formats.includes(format) && <Check aria-hidden="true" />}
+              {formatLabels[format]}
+            </Toggle>
+          ))}
+        </div>
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
           </p>
         )}
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" disabled={busy === "pdf"} onClick={close}>
-            取消
-          </Button>
+        {noteTargets.length > 0 && !batch && (
           <Button
             variant="outline"
-            disabled={!ready || !!busy}
+            className="w-full"
+            disabled={busy || annotationsUnavailable || chatUnavailable}
             onClick={() => void save("copy")}
           >
-            {busy === "copy" ? (
-              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-            ) : (
-              <Copy />
-            )}
-            复制
+            复制 Markdown
           </Button>
-          <Button
-            disabled={!ready || !!busy}
-            onClick={() => void save("download")}
-          >
-            {busy === "download" ? (
-              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-            ) : (
-              <Download />
-            )}
-            {busy === "download" ? "正在导出…" : "导出"}
-          </Button>
-        </div>
-        {noteSaveFailed && parts.includes("paperNote") && (
-          <div className="text-xs text-muted-foreground">
-            笔记保存失败，可重试导出，或取消勾选论文笔记后导出其他内容。
-            <Button
-              variant="link"
-              size="xs"
-              onClick={() => {
-                setSavedNoteOnly(true);
-                setNoteSaveFailed(false);
-                setError("");
-              }}
-            >
-              使用已保存笔记
-            </Button>
-          </div>
         )}
-        {savedNoteOnly && parts.includes("paperNote") && (
-          <p className="text-xs text-muted-foreground" role="status">
-            将导出服务器已保存的笔记，不包含当前未保存修改。
-          </p>
-        )}
-        {doc.type === "pdf" && (
-          <div className="space-y-3 border-t pt-4">
-            <div className="flex items-center gap-3">
-              <p className="flex-1 text-xs leading-5 text-muted-foreground">
-                按原版面导出已保存的译文。图表、公式和无法排入的段落保留原文。
-              </p>
-              <Button
-                variant="outline"
-                disabled={!!busy || !translationCount}
-                onClick={() => void saveTranslatedPDF()}
-              >
-                {busy === "translation-pdf" ? (
-                  <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-                ) : (
-                  <FileDown />
-                )}
-                导出译文 PDF
-              </Button>
-            </div>
-            {pdfProgress && (
-              <div className="space-y-1">
-                <p role="status" className="text-xs text-muted-foreground">
-                  {pdfProgress.phase === "preparing"
-                    ? "正在准备译文与字体…"
-                    : pdfProgress.phase === "saving"
-                      ? "正在生成 PDF…"
-                      : `正在排版 ${pdfProgress.done + 1} / ${pdfProgress.total} 页`}
-                </p>
-                <progress
-                  aria-label="译文 PDF 导出进度"
-                  className="w-full"
-                  max={pdfProgress.total || 1}
-                  value={pdfProgress.total ? pdfProgress.done : undefined}
-                />
-              </div>
-            )}
-            {pdfResult && (
-              <div className="space-y-1 text-xs leading-5 text-muted-foreground">
-                <p role="status">
-                  已生成 {pdfResult.pages} 页 PDF，写入 {pdfResult.translated}{" "}
-                  个译文段落。
-                </p>
-                {pdfResult.issues.length > 0 && (
-                  <details>
-                    <summary className="cursor-pointer">
-                      查看保留原文的区域（{pdfResult.issues.length}）
-                    </summary>
-                    <ul className="mt-1 max-h-32 list-inside list-disc overflow-y-auto">
-                      {pdfResult.issues.map((issue, i) => (
-                        <li key={i}>
-                          第 {issue.page} 页：{exportReasons[issue.reason]}
-                        </li>
-                      ))}
-                    </ul>
-                  </details>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-        {doc.type === "pdf" && (
-          <div className="flex items-center gap-3 border-t pt-4">
-            <p className="flex-1 text-xs leading-5 text-muted-foreground">
-              导出目录、书签及勾选的批注、划线和问答。不包含译文和论文笔记。
-            </p>
-            <Button
-              variant="outline"
-              disabled={!!busy}
-              onClick={async () => {
-                setBusy("pdf");
-                await exportAnnotatedPDFWithToast(doc, kinds);
-                setBusy(null);
-              }}
-            >
-              {busy === "pdf" ? (
-                <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-              ) : (
-                <FileDown />
-              )}
-              导出 PDF
-            </Button>
-          </div>
-        )}
+        <Button
+          className="h-10 w-full gap-2 rounded-full"
+          disabled={
+            busy ||
+            !formats.length ||
+            !targets.length ||
+            annotationsUnavailable ||
+            chatUnavailable
+          }
+          onClick={() => void save("download")}
+        >
+          {busy ? (
+            <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+          ) : (
+            <Download className="size-4" />
+          )}
+          导出
+        </Button>
       </DialogContent>
     </Dialog>
   );

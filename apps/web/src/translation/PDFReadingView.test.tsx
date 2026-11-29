@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
+import { copyText } from "../chat/clipboard";
 import { useReaderStore } from "../store";
 import { ReadingLinkNavigation } from "../reading-links";
-import { act, useContext, useEffect } from "react";
+import {
+  act,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentProps,
+} from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -14,8 +22,11 @@ import {
   type SearchResult,
   type TranslationBlock,
 } from "@neoread/core";
+import type { ReadingMode } from "./reading-mode";
 const fixture = vi.hoisted(() => ({
   events: undefined as ReaderEvents | undefined,
+  mounts: 0,
+  setReadingMode: undefined as ((mode: ReadingMode) => void) | undefined,
   ready: undefined as ReaderAdapter | undefined,
   translations: [] as TranslationBlock[],
   push: undefined as
@@ -47,6 +58,10 @@ vi.mock("@neoread/api", () => ({
     translate: vi.fn(async () => ({ queued: true })),
   },
   blockImageURL: () => "",
+}));
+vi.mock("../chat/clipboard", () => ({
+  copyText: vi.fn(async () => true),
+  copyImage: vi.fn(async () => true),
 }));
 vi.mock("../chat/MessageMarkdown", () => ({
   MessageMarkdown: ({
@@ -91,6 +106,9 @@ const adapter = {
   getContext: vi.fn(async () => ""),
   destroy: vi.fn(async () => {}),
   focusBlock: vi.fn(async () => {}),
+  captureSourceZoom: vi.fn(),
+  restoreSourceZoom: vi.fn(),
+  discardSourceZoom: vi.fn(),
   flashReference: vi.fn(),
   cancelBlockFocus: vi.fn(),
   followBlock: vi.fn(async () => {}),
@@ -106,15 +124,24 @@ vi.mock("../ReaderView", () => ({
     onReady: (a: ReaderAdapter, t: []) => void;
   }) => {
     fixture.events = events;
-    useEffect(() => onReady(adapter, []), []);
+    useEffect(() => {
+      fixture.mounts++;
+      onReady(adapter, []);
+      return () => {
+        fixture.mounts--;
+      };
+    }, []);
     return <div>PDF 原文</div>;
   },
 }));
 import { PDFReadingView } from "./PDFReadingView";
+import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 let root: Root, host: HTMLDivElement;
 const events = { location: vi.fn(), selection: vi.fn() };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  fixture.setReadingMode = undefined;
+  fixture.mounts = 0;
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -143,17 +170,49 @@ beforeEach(async () => {
   root = createRoot(host);
   await renderView();
 });
+function ControlledPDFReadingView({
+  initialMode = "source",
+  ...props
+}: Omit<
+  ComponentProps<typeof PDFReadingView>,
+  "readingMode" | "onReadingModeChange"
+> & {
+  initialMode?: ReadingMode;
+}) {
+  const [readingMode, setReadingMode] = useState<ReadingMode>(initialMode);
+  fixture.setReadingMode = setReadingMode;
+  const theme = useMemo(
+    () => ({
+      ...props.theme,
+      textReflow:
+        readingMode === "reflow" ||
+        (readingMode === "source" && props.theme.sourceReflow === true),
+    }),
+    [props.theme, readingMode],
+  );
+  return (
+    <PDFReadingView
+      {...props}
+      theme={theme}
+      readingMode={readingMode}
+      onReadingModeChange={setReadingMode}
+    />
+  );
+}
 async function renderView(
   theme: ReaderTheme = defaultTheme,
   extraBlocks: PDFBlock[] = [],
   searchResults: SearchResult[] = [],
   sidebarsOpen = { left: true, right: true },
+  progress?: Document["progress"],
+  requestedMode?: ReadingMode,
 ) {
   await act(async () =>
     root.render(
-      <PDFReadingView
+      <ControlledPDFReadingView
+        initialMode={requestedMode}
         sidebarsOpen={sidebarsOpen}
-        document={{ id: "doc", type: "pdf" } as Document}
+        document={{ id: "doc", type: "pdf", progress } as Document}
         theme={theme}
         annotations={[]}
         searchResults={searchResults}
@@ -174,6 +233,8 @@ async function renderView(
       />,
     ),
   );
+  if (requestedMode)
+    await act(async () => fixture.setReadingMode!(requestedMode));
 }
 
 it("uses repaired text for search and focuses the matching block", async () => {
@@ -181,7 +242,7 @@ it("uses repaired text for search and focuses the matching block", async () => {
   expect(results).toHaveLength(1);
   expect(results[0]).toMatchObject({ blockId: "p1-b1", side: "translation" });
   await renderView(defaultTheme, [], results);
-  await click("原文译文");
+  await click("对照");
   expect(
     host
       .querySelector('[data-translation-block="p1-b1"]')
@@ -189,6 +250,7 @@ it("uses repaired text for search and focuses the matching block", async () => {
   ).toBe(true);
   await act(async () => fixture.ready!.focusLocation!(results[0].location));
   expect(adapter.focusBlock).toHaveBeenCalledWith("p1-b1", "parallel");
+  expect(adapter.flashReference).not.toHaveBeenCalled();
 });
 
 it("retains PDF.js search on pages without parsed blocks", async () => {
@@ -219,7 +281,7 @@ async function click(label: string) {
   )!;
   expect(button).toBeTruthy();
   await act(async () => button.click());
-  if (["原文译文", "仅原文", "仅译文"].includes(label) && !vi.isFakeTimers()) {
+  if (["对照", "原文", "重排", "译文"].includes(label) && !vi.isFakeTimers()) {
     await act(async () => {
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
@@ -228,7 +290,7 @@ async function click(label: string) {
   }
 }
 it("switches modes without recreating the PDF or marking the opposite selection", async () => {
-  await click("原文译文");
+  await click("对照");
   expect(adapter.focusBlock).not.toHaveBeenCalled();
   await act(async () =>
     fixture.events!.selection({
@@ -245,11 +307,11 @@ it("switches modes without recreating the PDF or marking the opposite selection"
   expect(
     host.querySelector('[data-sentence="0"]')?.hasAttribute("data-linked"),
   ).toBe(false);
-  await click("仅译文");
+  await click("译文");
   expect(host.querySelector(".translation-source")?.hasAttribute("inert")).toBe(
     true,
   );
-  await click("仅原文");
+  await click("原文");
   expect(host.querySelector(".translation-document")).toBeNull();
   expect(adapter.destroy).not.toHaveBeenCalled();
 });
@@ -264,7 +326,7 @@ it("keeps the translated selection and navigation metadata without marking the o
       }
     },
   );
-  await click("原文译文");
+  await click("对照");
   const sentence = host.querySelector('[data-sentence="1"] p')!;
   await act(async () =>
     sentence.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })),
@@ -323,7 +385,7 @@ it("keeps the translated selection and navigation metadata without marking the o
   expect(highlights.has("neoread-translation-selection")).toBe(false);
 });
 it("fits the source width on mode changes without focusing a paragraph", async () => {
-  for (const label of ["原文译文", "仅译文", "原文译文", "仅原文"]) {
+  for (const label of ["对照", "译文", "对照", "原文"]) {
     vi.mocked(adapter.setTheme).mockClear();
     await click(label);
     expect(adapter.setTheme).toHaveBeenCalledWith(
@@ -353,7 +415,7 @@ it("navigates to the matching bibliography block and restores the translated vie
       bounds: { x: 0.1, y: 0.6, width: 0.3, height: 0.2 },
     },
   ]);
-  await click("仅译文");
+  await click("译文");
   const { pane } = translationGeometry();
   const reference = host.querySelector<HTMLElement>(
     '[data-translation-block="p9-ref"]',
@@ -367,7 +429,13 @@ it("navigates to the matching bibliography block and restores the translated vie
     await new Promise(requestAnimationFrame);
   });
   const origin = fixture.ready!.getLocation();
-  expect(origin).toEqual({ type: "pdf", page: 1, x: 0.1, y: 0.35 });
+  expect(origin).toEqual({
+    type: "pdf",
+    page: 1,
+    x: 0.1,
+    y: 0.35,
+    reflowPosition: { page: 1, blockId: "p1-b1" },
+  });
   await act(async () =>
     fixture.ready!.goTo({ type: "pdf", page: 9, x: 0.1, y: 0.7 }),
   );
@@ -379,7 +447,7 @@ it("navigates to the matching bibliography block and restores the translated vie
 });
 
 it("renders an incoming paragraph while the subscription remains open", async () => {
-  await click("原文译文");
+  await click("对照");
   const block = fixture.translations[0];
   await act(async () =>
     fixture.push!({
@@ -395,7 +463,7 @@ it("renders an incoming paragraph while the subscription remains open", async ()
 });
 
 it("links block hover in both directions and clears it without changing sentence selections", async () => {
-  await click("原文译文");
+  await click("对照");
   vi.mocked(adapter.focusSentences!).mockClear();
   await act(async () =>
     fixture.events!.blockHover?.({
@@ -425,7 +493,7 @@ it("links block hover in both directions and clears it without changing sentence
   await act(async () =>
     block.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })),
   );
-  await click("仅原文");
+  await click("原文");
   expect(adapter.hoverBlock).toHaveBeenLastCalledWith(null);
 });
 
@@ -439,7 +507,7 @@ it("supports explicit block focus in source and parallel modes", async () => {
     } as PDFBlock),
   );
   expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-b1", "source");
-  await click("原文译文");
+  await click("对照");
   await act(async () =>
     fixture.events!.blockFocus?.({
       id: "p1-b1",
@@ -448,6 +516,19 @@ it("supports explicit block focus in source and parallel modes", async () => {
     } as PDFBlock),
   );
   expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-b1", "parallel");
+});
+
+it("ignores paragraph clicks when click focus is off", async () => {
+  await renderView({ ...defaultTheme, blockFocus: false });
+  vi.mocked(adapter.focusBlock!).mockClear();
+  await act(async () =>
+    fixture.events!.blockFocus?.({
+      id: "p1-b1",
+      page: 1,
+      bounds: { x: 0, y: 0 },
+    } as PDFBlock),
+  );
+  expect(adapter.focusBlock).not.toHaveBeenCalled();
 });
 
 it("focuses the paragraph containing a saved annotation like clicking it", async () => {
@@ -470,7 +551,7 @@ it("focuses the paragraph containing a saved annotation like clicking it", async
     }),
   );
   expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-b2", "source");
-  await click("原文译文");
+  await click("对照");
   await act(async () =>
     fixture.ready!.focusLocation?.({
       type: "pdf",
@@ -489,7 +570,7 @@ it("focuses the paragraph containing a saved annotation like clicking it", async
 });
 
 it("can disable automatic original centering while reading the translation", async () => {
-  await click("原文译文");
+  await click("对照");
   vi.mocked(adapter.focusBlock!).mockClear();
   const centerButton = host.querySelector<HTMLButtonElement>(
     '[aria-label="取消同步效果"]',
@@ -562,7 +643,7 @@ function translationGeometry(height = 200) {
 it.each([false, true])(
   "lets either scrollbar lead without wheel input or follower feedback (swapped: %s)",
   async (swapped) => {
-    await click("原文译文");
+    await click("对照");
     if (swapped) await click("交换原文和译文");
     const { pane } = translationGeometry();
     const source = host.querySelector<HTMLElement>(".translation-source")!;
@@ -585,9 +666,18 @@ it.each([false, true])(
       source.dispatchEvent(
         new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
       );
+      source.dispatchEvent(new Event("scroll"));
+      fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.75 });
+      await new Promise(requestAnimationFrame);
+      expect(pane.scrollTop).toBe(400);
+      source.dispatchEvent(new Event("scroll"));
       fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.25 });
+      expect(pane.scrollTop).toBe(400);
+      // At the scroll limit another wheel tick need not move the viewport.
+      source.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
+      source.dispatchEvent(new Event("scrollend"));
     });
-    expect(pane.scrollTop).toBeCloseTo(350);
+    await vi.waitFor(() => expect(pane.scrollTop).toBeCloseTo(350));
     await act(async () => {
       pane.dispatchEvent(new Event("scroll", { bubbles: true }));
       await new Promise(requestAnimationFrame);
@@ -606,7 +696,7 @@ it.each([false, true])(
   },
 );
 it("smoothly centers clicked translation blocks and follows their original without scroll feedback", async () => {
-  await click("原文译文");
+  await click("对照");
   const { pane, block } = translationGeometry();
   vi.useFakeTimers();
   try {
@@ -633,7 +723,7 @@ it("smoothly centers clicked translation blocks and follows their original witho
   }
 });
 it("top-aligns tall translation blocks and cancels their motion when the user scrolls", async () => {
-  await click("仅译文");
+  await click("译文");
   const { pane, block } = translationGeometry(800);
   vi.useFakeTimers();
   try {
@@ -663,7 +753,7 @@ it("top-aligns tall translation blocks and cancels their motion when the user sc
   }
 });
 it("does not treat drags, native selections or interactive controls as block navigation", async () => {
-  await click("原文译文");
+  await click("对照");
   const { pane, block } = translationGeometry();
   await act(async () => {
     block.dispatchEvent(
@@ -707,7 +797,7 @@ it("replaces an unfinished click with an image focus and does not re-highlight o
       bounds: { x: 0.55, y: 0.4, width: 0.3, height: 0.2 },
     },
   ]);
-  await click("原文译文");
+  await click("对照");
   const { pane, block } = translationGeometry();
   const image = pane.querySelector<HTMLElement>(
     '[data-translation-block="p1-image"]',
@@ -743,7 +833,7 @@ it("replaces an unfinished click with an image focus and does not re-highlight o
   }
 });
 it("does not focus during manual scrolling and cancels keyboard focus when the pane closes", async () => {
-  await click("仅译文");
+  await click("译文");
   const { pane, block } = translationGeometry();
   vi.useFakeTimers();
   try {
@@ -765,7 +855,7 @@ it("does not focus during manual scrolling and cancels keyboard focus when the p
     });
     expect(pane.scrollTop).toBeGreaterThan(0);
     const top = pane.scrollTop;
-    await click("仅原文");
+    await click("原文");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(500);
     });
@@ -777,7 +867,7 @@ it("does not focus during manual scrolling and cancels keyboard focus when the p
 });
 
 it("centers both panels from a source click and recalculates a focused translation after resizing", async () => {
-  await click("原文译文");
+  await click("对照");
   const { pane, block } = translationGeometry(800);
   let width = 600,
     height = 600,
@@ -882,7 +972,7 @@ it.each([false, true])(
       });
     vi.useFakeTimers();
     try {
-      await click("原文译文");
+      await click("对照");
       expanded = true;
       await act(async () =>
         fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0 }),
@@ -912,9 +1002,9 @@ it.each(["mode", "wheel"])(
     );
     vi.useFakeTimers();
     try {
-      await click("原文译文");
+      await click("对照");
       expect(adapter.focusBlock).not.toHaveBeenCalled();
-      if (action === "mode") await click("仅原文");
+      if (action === "mode") await click("原文");
       else
         await act(async () =>
           host
@@ -935,7 +1025,7 @@ it.each(["mode", "wheel"])(
 );
 
 it("disables source following and smoothly resynchronizes from the source when enabled", async () => {
-  await click("原文译文");
+  await click("对照");
   const { pane } = translationGeometry();
   await click("取消同步效果");
   await act(async () =>
@@ -961,7 +1051,7 @@ it("disables source following and smoothly resynchronizes from the source when e
 });
 
 it("disables translation following and resynchronizes from the last manually scrolled translation", async () => {
-  await click("原文译文");
+  await click("对照");
   const { pane } = translationGeometry();
   await click("取消同步效果");
   vi.mocked(adapter.followBlock!).mockClear();
@@ -987,10 +1077,10 @@ it("disables translation following and resynchronizes from the last manually scr
   }
 });
 
-it.each(["仅原文", "原文译文"])(
+it.each(["原文", "对照"])(
   "keeps annotation and search focus available with sync disabled in %s",
   async (mode) => {
-    if (mode === "原文译文") await click(mode);
+    if (mode === "对照") await click(mode);
     await click("取消同步效果");
     vi.mocked(adapter.focusBlock!).mockClear();
     await act(async () => {
@@ -1003,7 +1093,7 @@ it.each(["仅原文", "原文译文"])(
     });
     expect(adapter.focusBlock).toHaveBeenLastCalledWith(
       "p1-b1",
-      mode === "仅原文" ? "source" : "parallel",
+      mode === "原文" ? "source" : "parallel",
     );
     expect(
       host
@@ -1026,7 +1116,7 @@ it("focuses the image from a translated figure reference even with sync disabled
       bounds: { x: 0.1, y: 0.1, width: 0.5, height: 0.3 },
     },
   ]);
-  await click("原文译文");
+  await click("对照");
   await click("取消同步效果");
   vi.mocked(adapter.focusBlock!).mockClear();
   await act(async () =>
@@ -1070,7 +1160,7 @@ it("paints a jump target on an unparsed page after page navigation", async () =>
 it.each(["left", "right"] as const)(
   "lets the PDF viewport adapt to %s sidebar changes without imposing a new block zoom",
   async (closed) => {
-    await click("原文译文");
+    await click("对照");
     vi.mocked(adapter.focusBlock!).mockClear();
     vi.mocked(adapter.goTo).mockClear();
     await renderView(defaultTheme, [], [], {
@@ -1137,7 +1227,7 @@ it("strips legacy cross-side links when preparing a mark without losing its posi
     page: 1,
     rects: location.rects,
   });
-  await click("原文译文");
+  await click("对照");
   await click("取消同步效果");
   vi.mocked(adapter.focusBlock!).mockClear();
   await act(async () => fixture.ready!.focusLocation!(prepared.location));
@@ -1145,4 +1235,1319 @@ it("strips legacy cross-side links when preparing a mark without losing its posi
     "p1-b1",
     "parallel",
   );
+});
+
+async function renderReflowView(
+  theme: ReaderTheme = defaultTheme,
+  extraBlocks: PDFBlock[] = [],
+  searchResults: SearchResult[] = [],
+  sidebarsOpen = { left: true, right: true },
+  progress?: Document["progress"],
+) {
+  await renderView(
+    theme,
+    extraBlocks,
+    searchResults,
+    sidebarsOpen,
+    progress,
+    "reflow",
+  );
+}
+it("offers exactly four controlled modes with bilingual content only in reflow", async () => {
+  const tabs = Array.from(host.querySelectorAll('[role="tab"]'));
+  expect(tabs.map((tab) => tab.textContent)).toEqual([
+    "原文",
+    "对照",
+    "重排",
+    "译文",
+  ]);
+  expect(host.querySelector('[data-tour="parallel-mode"]')?.textContent).toBe(
+    "对照",
+  );
+  await click("重排");
+  expect(
+    host.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+  ).toBe("重排");
+  expect(host.querySelector('[data-reflow-source="p1-b1"]')?.textContent).toBe(
+    "First sentence. Second sentence.",
+  );
+  expect(host.querySelector("[data-translation-block]")?.textContent).toBe(
+    "第一句。第二句。",
+  );
+  expect(host.querySelector('[aria-label="交换原文和译文"]')).toBeNull();
+  expect(
+    host.querySelector<HTMLButtonElement>('[aria-label="取消同步效果"]')!
+      .disabled,
+  ).toBe(true);
+  expect(host.querySelector(".translation-source")?.hasAttribute("inert")).toBe(
+    true,
+  );
+  await click("对照");
+  expect(host.querySelector("[data-reflow-block]")).toBeNull();
+  expect(host.querySelector(".translation-source")?.hasAttribute("inert")).toBe(
+    false,
+  );
+  await click("译文");
+  expect(host.querySelector("[data-reflow-source]")).toBeNull();
+  expect(host.querySelectorAll("[data-sentence]")).toHaveLength(2);
+  await click("原文");
+  expect(host.querySelector(".translation-document")).toBeNull();
+});
+
+it("shows only the parsed source in PDF original mode and retains its anchor across reflow modes", async () => {
+  const theme = { ...defaultTheme, sourceReflow: true };
+  const later = {
+    id: "p2-b1",
+    page: 2,
+    label: "text",
+    text: "Another paragraph.",
+    bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.3 },
+  };
+  await renderView(theme, [later]);
+  const pane = host.querySelector(".translation-document");
+  expect(pane?.getAttribute("aria-label")).toBe("PDF 原文");
+  expect(pane?.querySelector("[data-reflow-source]")?.textContent).toBe(
+    "First sentence. Second sentence.",
+  );
+  expect(pane?.querySelector("[data-translation-block]")).toBeNull();
+  expect(pane?.textContent).not.toMatch(/第一句|翻译此段/);
+  expect(host.querySelector(".translation-source")?.hasAttribute("inert")).toBe(
+    true,
+  );
+
+  await act(async () =>
+    fixture.ready!.goTo({ type: "pdf", page: 2, reflowBlockId: later.id }),
+  );
+  for (const label of ["重排", "原文"]) {
+    await click(label);
+    expect(host.querySelector(".translation-document")).toBe(pane);
+    expect(pane?.querySelector("[data-translation-block]")?.textContent).toBe(
+      label === "重排" ? "第一句。第二句。" : undefined,
+    );
+    expect(events.location).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 2, reflowBlockId: later.id }),
+      expect.any(Number),
+    );
+  }
+  expect(adapter.setTheme).not.toHaveBeenCalled();
+  await renderView(defaultTheme, [later]);
+  expect(host.querySelector(".translation-document")).toBeNull();
+});
+
+const modeLabels = ["原文", "对照", "重排", "译文"];
+it.each(
+  modeLabels.flatMap((from) =>
+    modeLabels.filter((to) => to !== from).map((to) => [from, to]),
+  ),
+)(
+  "keeps the mounted PDF engine when switching from %s to %s",
+  async (from, to) => {
+    const source = host.querySelector(".translation-source")!.firstElementChild;
+    const facade = fixture.ready;
+    await click(from);
+    await click(to);
+    expect(fixture.mounts).toBe(1);
+    expect(host.querySelector(".translation-source")!.firstElementChild).toBe(
+      source,
+    );
+    expect(fixture.ready).toBe(facade);
+    expect(adapter.destroy).not.toHaveBeenCalled();
+  },
+);
+it.each(["reflow", "source"] as const)(
+  "selects reflowed source text as a PDF source mark in %s",
+  async (mode) => {
+    if (mode === "reflow") await renderReflowView(defaultTheme);
+    else await renderView({ ...defaultTheme, sourceReflow: true });
+    const sentence = host.querySelector('[data-source-sentence="1"]')!;
+    const range = document.createRange();
+    range.selectNodeContents(sentence);
+    Object.assign(range, {
+      getBoundingClientRect: () => new DOMRect(0, 0, 100, 20),
+    });
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    await act(async () =>
+      sentence.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+    );
+    expect(events.selection).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        text: "Second sentence.",
+        location: {
+          type: "pdf",
+          page: 1,
+          quote: "Second sentence.",
+          sourceAnchors: [
+            expect.objectContaining({
+              blockId: "p1-b1",
+              source: "Second sentence.",
+            }),
+          ],
+        },
+      }),
+    );
+    expect(fixture.ready!.getSelection()?.location).not.toHaveProperty(
+      "translation",
+    );
+  },
+);
+it("keeps both sides of a selection spanning reflowed paragraphs", async () => {
+  const second: PDFBlock = {
+    id: "p1-b2",
+    page: 1,
+    label: "text",
+    text: "Third sentence.",
+    bounds: { x: 0.1, y: 0.6, width: 0.3, height: 0.2 },
+  };
+  fixture.translations.push({
+    blockId: second.id,
+    sourceHash: "hash2",
+    status: "complete",
+    sentences: [{ source: second.text, target: "第三句。" }],
+  });
+  await renderReflowView(defaultTheme, [second]);
+  const first = host.querySelector(
+    '[data-reflow-source="p1-b1"] [data-source-sentence="0"]',
+  )!;
+  const last = host.querySelector(
+    '[data-reflow-source="p1-b2"] [data-source-sentence="0"]',
+  )!;
+  const range = document.createRange();
+  range.setStart(first.firstChild!, 0);
+  range.setEnd(last.firstChild!, 5);
+  Object.assign(range, {
+    getBoundingClientRect: () => new DOMRect(0, 0, 100, 100),
+  });
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  await act(async () =>
+    last.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+  );
+  expect(fixture.ready!.getSelection()?.parts).toMatchObject([
+    {
+      text: "First sentence. Second sentence.\n\nThird",
+      location: { sourceAnchors: [{ blockId: "p1-b1" }, { blockId: "p1-b2" }] },
+    },
+    {
+      text: "第一句。第二句。",
+      location: {
+        translation: {
+          ranges: [{ blockId: "p1-b1", quote: "第一句。第二句。" }],
+        },
+      },
+    },
+  ]);
+  expect(fixture.ready!.getSelection()?.parts?.[0].location).not.toHaveProperty(
+    "translation",
+  );
+  expect(fixture.ready!.getSelection()?.parts?.[1].location).not.toHaveProperty(
+    "sourceAnchors",
+  );
+  const translated = host.querySelector(
+    '[data-translation-block="p1-b1"] [data-sentence="0"]',
+  )!;
+  range.setStart(translated.firstChild!, 0);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  await act(async () =>
+    last.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+  );
+  expect(fixture.ready!.getSelection()?.parts).toMatchObject([
+    { text: "Third", location: { sourceAnchors: [{ blockId: "p1-b2" }] } },
+    {
+      text: "第一句。第二句。",
+      location: { translation: { ranges: [{ blockId: "p1-b1" }] } },
+    },
+  ]);
+});
+it("offers paragraph actions and focuses reflowed paragraphs unless disabled", async () => {
+  const blockAction = vi.fn();
+  Object.assign(events, { blockAction });
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(0, 0, 300, 40),
+  );
+  const focus = vi
+    .spyOn(EPUBBlockOverlay.prototype, "focus")
+    .mockResolvedValue(true);
+  try {
+    await renderReflowView({ ...defaultTheme, blockFocus: false });
+    const sentence = host.querySelector('[data-source-sentence="0"]')!;
+    const press = async () => {
+      await act(async () => {
+        sentence.dispatchEvent(
+          new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+        );
+        sentence.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      });
+    };
+    await act(async () =>
+      sentence.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })),
+    );
+    const copy = host.querySelector<HTMLButtonElement>(
+      '[data-block-action="copy"]',
+    );
+    expect(copy?.getAttribute("aria-label")).toBe("复制此段");
+    await act(async () => copy!.click());
+    // Reflowed paragraphs copy their source and translation together.
+    expect(vi.mocked(copyText)).toHaveBeenCalledWith(expect.any(String));
+    // The button itself confirms the copy with a green check.
+    await vi.waitFor(() =>
+      expect(
+        host
+          .querySelector('[data-block-action="copy"]')
+          ?.getAttribute("aria-label"),
+      ).toBe("已复制"),
+    );
+    expect(blockAction).not.toHaveBeenCalled();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-block-action="explain"]')!
+        .click(),
+    );
+    expect(blockAction).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "p1-b1" }),
+      "explain",
+    );
+    await press();
+    expect(focus).not.toHaveBeenCalled();
+    await renderReflowView(defaultTheme);
+    await press();
+    expect(focus).toHaveBeenCalledWith("p1-b1");
+  } finally {
+    delete (events as { blockAction?: unknown }).blockAction;
+  }
+});
+it("copies the translation and asks with both sides from the translation pane", async () => {
+  const blockAction = vi.fn();
+  Object.assign(events, { blockAction });
+  try {
+    await click("对照");
+    const paragraph = host.querySelector<HTMLElement>(
+      'section[data-translation-block="p1-b1"]',
+    )!;
+    await act(async () =>
+      paragraph.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })),
+    );
+    const copy = paragraph.querySelector<HTMLButtonElement>(
+      '[data-block-action="copy"]',
+    );
+    expect(copy).toBeTruthy();
+    await act(async () => copy!.click());
+    expect(vi.mocked(copyText)).toHaveBeenLastCalledWith("第一句。第二句。");
+    expect(blockAction).not.toHaveBeenCalled();
+    const explain = paragraph.querySelector<HTMLButtonElement>(
+      '[data-block-action="explain"]',
+    )!;
+    // A press on the toolbar must not dismiss it before its click lands.
+    await act(async () =>
+      explain.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+      ),
+    );
+    expect(explain.isConnected).toBe(true);
+    await act(async () => explain.click());
+    expect(blockAction).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "p1-b1" }),
+      "explain",
+      {
+        text: "第一句。第二句。",
+        location: expect.objectContaining({
+          type: "pdf",
+          page: 1,
+          translation: expect.objectContaining({
+            blockId: "p1-b1",
+            sourceHash: "hash",
+            sentenceIndexes: [0, 1],
+          }),
+        }),
+      },
+    );
+  } finally {
+    delete (events as { blockAction?: unknown }).blockAction;
+  }
+});
+it("copies a PDF paragraph with the formulas its translation restored", async () => {
+  const blockAction = vi.fn();
+  Object.assign(events, { blockAction });
+  try {
+    await act(async () =>
+      fixture.push!({
+        event: "snapshot",
+        data: [
+          {
+            blockId: "p1-b1",
+            sourceHash: "hash",
+            status: "complete",
+            sentences: [
+              {
+                source: "First $x_1$.",
+                anchor: "First sentence.",
+                target: "第一 $x_1$。",
+              },
+              { source: "Second sentence.", target: "第二句。" },
+            ],
+          },
+        ],
+      } as never),
+    );
+    vi.mocked(copyText).mockClear();
+    await act(async () =>
+      fixture.events!.blockAction?.(
+        {
+          id: "p1-b1",
+          page: 1,
+          label: "text",
+          text: "First sentence. Second sentence.",
+          bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.3 },
+        },
+        "copy",
+      ),
+    );
+    expect(vi.mocked(copyText)).toHaveBeenCalledWith(
+      "First $x_1$. Second sentence.",
+    );
+    expect(blockAction).not.toHaveBeenCalled();
+  } finally {
+    delete (events as { blockAction?: unknown }).blockAction;
+  }
+});
+it("does not move reflow text when the hidden PDF reports a position", async () => {
+  await renderReflowView(defaultTheme);
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  const block = pane.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  block.getBoundingClientRect = () =>
+    new DOMRect(0, 1500 - pane.scrollTop, 600, 200);
+  await act(async () =>
+    fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0 }),
+  );
+  expect(pane.scrollTop).toBe(0);
+});
+
+it("marks a followed chat reference in reflowed text instead of the hidden PDF", async () => {
+  await renderReflowView(defaultTheme);
+  const highlights = new Map<string, { ranges: Range[] }>();
+  vi.stubGlobal("CSS", { escape: (value: string) => value, highlights });
+  vi.stubGlobal(
+    "Highlight",
+    class {
+      ranges: Range[];
+      constructor(...ranges: Range[]) {
+        this.ranges = ranges;
+      }
+    },
+  );
+  vi.mocked(adapter.flashReference!).mockClear();
+  vi.useFakeTimers();
+  try {
+    fixture.ready!.flashReference!(
+      { type: "pdf", page: 1, x: 0.2, y: 0.35, quote: "Second  sentence." },
+      "",
+    );
+    expect(adapter.flashReference).not.toHaveBeenCalled();
+    const [range] = highlights.get("neoread-reference-flash")!.ranges;
+    expect(range.toString()).toBe("Second sentence.");
+    expect(
+      range.startContainer.parentElement?.closest(
+        '[data-reflow-source="p1-b1"]',
+      ),
+    ).not.toBeNull();
+    vi.advanceTimersByTime(3000);
+    expect(highlights.has("neoread-reference-flash")).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("restores the saved reflow paragraph after that paragraph arrives", async () => {
+  const progress = {
+    type: "pdf" as const,
+    page: 2,
+    reflowPosition: { page: 2, blockId: "p2-b1" },
+  };
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await renderReflowView(defaultTheme, [], [], undefined, progress);
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      return this.dataset.reflowBlock === "p2-b1"
+        ? new DOMRect(0, 1500 - pane.scrollTop, 600, 200)
+        : new DOMRect(0, 0, 600, 600);
+    });
+  try {
+    await act(async () =>
+      fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0 }),
+    );
+    expect(pane.scrollTop).toBe(0);
+    await renderReflowView(
+      defaultTheme,
+      [
+        {
+          id: "p2-b1",
+          page: 2,
+          label: "text",
+          text: "Later paragraph",
+          bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.1 },
+        },
+      ],
+      [],
+      undefined,
+      progress,
+    );
+    expect(pane.scrollTop).toBeCloseTo(1300);
+  } finally {
+    rect.mockRestore();
+  }
+});
+
+it("saves the visible reflow paragraph when the reader scrolls", async () => {
+  await renderReflowView(defaultTheme);
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  const block = pane.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  block.getBoundingClientRect = () => new DOMRect(0, 80, 600, 400);
+  events.location.mockClear();
+  await act(async () => {
+    pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 100 }));
+    pane.dispatchEvent(new Event("scroll", { bubbles: true }));
+    await new Promise(requestAnimationFrame);
+  });
+  expect(events.location).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "pdf", page: 1, reflowBlockId: "p1-b1" }),
+    expect.any(Number),
+  );
+});
+
+it("returns to the latest reflow paragraph after switching modes or tabs", async () => {
+  const later = {
+    id: "p1-b2",
+    page: 1,
+    label: "text",
+    text: "Later",
+    bounds: { x: 0.1, y: 0.7, width: 0.3, height: 0.1 },
+  };
+  const progress = {
+    type: "pdf" as const,
+    page: 1,
+    reflowPosition: { page: 1, blockId: "p1-b1" },
+  };
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await renderReflowView(defaultTheme, [later], [], undefined, progress);
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  const node = pane.querySelector<HTMLElement>('[data-reflow-block="p1-b2"]')!;
+  node.getBoundingClientRect = () =>
+    new DOMRect(0, 1200 - pane.scrollTop, 600, 200);
+  vi.mocked(adapter.goTo).mockClear();
+  await act(async () =>
+    fixture.ready!.goTo({ type: "pdf", page: 1, reflowBlockId: "p1-b2" }),
+  );
+  expect(pane.scrollTop).toBe(900);
+  expect(adapter.goTo).not.toHaveBeenCalled();
+  await renderView(defaultTheme, [later], [], undefined, progress);
+  await click("原文");
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("translation-document"))
+        return new DOMRect(0, 0, 600, 600);
+      if (this.dataset.reflowBlock === "p1-b2")
+        return new DOMRect(
+          0,
+          1200 -
+            (this.closest<HTMLElement>(".translation-document")?.scrollTop ??
+              0),
+          600,
+          200,
+        );
+      return new DOMRect(0, 0, 600, 200);
+    });
+  try {
+    await renderReflowView(defaultTheme, [later], [], undefined, progress);
+    const restored = host.querySelector<HTMLElement>(".translation-document")!;
+    await act(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    });
+    expect(restored.scrollTop).toBe(1000);
+  } finally {
+    rect.mockRestore();
+  }
+  expect(events.location).toHaveBeenCalledWith(
+    expect.objectContaining({ reflowBlockId: "p1-b2" }),
+    expect.any(Number),
+  );
+});
+
+it.each(["原文", "对照", "译文"])(
+  "centers the latest reflow paragraph in %s even with continuous sync disabled",
+  async (destination) => {
+    const later = {
+      id: "p1-b2",
+      page: 1,
+      label: "text",
+      text: "Later",
+      bounds: { x: 0.1, y: 0.7, width: 0.3, height: 0.1 },
+    };
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains("translation-document"))
+          return new DOMRect(0, 0, 600, 600);
+        const id = this.dataset.reflowBlock ?? this.dataset.translationBlock;
+        if (id)
+          return new DOMRect(
+            0,
+            (id === "p1-b1" ? 700 : 1500) -
+              (this.closest<HTMLElement>(".translation-document")?.scrollTop ??
+                0),
+            600,
+            200,
+          );
+        return new DOMRect(0, 0, 600, 200);
+      });
+    try {
+      await renderView(defaultTheme, [later]);
+      await click("取消同步效果");
+      await act(async () =>
+        fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.2 }),
+      );
+      await click("重排");
+      await act(async () =>
+        fixture.ready!.goTo({ type: "pdf", page: 1, reflowBlockId: "p1-b2" }),
+      );
+      await click(destination);
+      if (destination !== "译文")
+        expect(adapter.followBlock).toHaveBeenLastCalledWith({
+          blockId: "p1-b2",
+          fraction: 0.5,
+        });
+      if (destination !== "原文")
+        expect(
+          host.querySelector<HTMLElement>(".translation-document")!.scrollTop,
+        ).toBe(1300);
+      const button = host.querySelector<HTMLButtonElement>(
+        '[aria-label="开启同步效果"]',
+      )!;
+      expect(button.disabled).toBe(false);
+      expect(button.getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      rect.mockRestore();
+    }
+  },
+);
+
+it("seeds first reflow entry from the current original paragraph and centers it", async () => {
+  const later = {
+    id: "p4-b1",
+    page: 4,
+    label: "text",
+    text: "Later",
+    bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.1 },
+  };
+  await renderView(defaultTheme, [later]);
+  await act(async () =>
+    fixture.events!.readingAnchor?.({ blockId: later.id, fraction: 0.5 }),
+  );
+  await click("重排");
+  expect(fixture.ready!.getLocation()).toMatchObject({
+    type: "pdf",
+    page: 4,
+    reflowBlockId: "p4-b1",
+  });
+  await click("对照");
+  expect(adapter.followBlock).toHaveBeenLastCalledWith({
+    blockId: "p4-b1",
+    fraction: 0.5,
+  });
+});
+
+it("waits for the current original paragraph on first reflow entry instead of resetting to the first page", async () => {
+  await act(async () =>
+    fixture.events!.readingAnchor?.({ blockId: "p4-b1", fraction: 0.25 }),
+  );
+  await click("重排");
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.reflowBlock === "p4-b1")
+        return new DOMRect(0, 1500 - pane.scrollTop, 600, 200);
+      return new DOMRect(0, 0, 600, 600);
+    });
+  try {
+    await renderView(defaultTheme, [
+      {
+        id: "p4-b1",
+        page: 4,
+        label: "text",
+        text: "Later paragraph.",
+        bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.1 },
+      },
+    ]);
+    expect(pane.scrollTop).toBe(1300);
+    expect(fixture.ready!.getLocation()).toMatchObject({
+      type: "pdf",
+      page: 4,
+      reflowBlockId: "p4-b1",
+    });
+  } finally {
+    rect.mockRestore();
+  }
+});
+
+it("cancels stale fitting and scroll reporting during rapid four-mode switches", async () => {
+  await act(async () =>
+    fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.5 }),
+  );
+  vi.useFakeTimers();
+  try {
+    await click("对照");
+    const pane = host.querySelector<HTMLElement>(".translation-document")!;
+    await act(async () =>
+      pane.dispatchEvent(new Event("scroll", { bubbles: true })),
+    );
+    events.location.mockClear();
+    await click("重排");
+    await click("对照");
+    await click("译文");
+    await click("原文");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(adapter.setTheme).toHaveBeenCalledTimes(1);
+    expect(adapter.followBlock).toHaveBeenCalledExactlyOnceWith({
+      blockId: "p1-b1",
+      fraction: 0.5,
+    });
+    expect(events.location).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        page: 1,
+        x: 0.1,
+        y: 0.35,
+        reflowPosition: { page: 1, blockId: "p1-b1" },
+      }),
+      expect.any(Number),
+    );
+    expect(
+      host.querySelector('[role="tab"][aria-selected="true"]')?.textContent,
+    ).toBe("原文");
+    expect(fixture.mounts).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("captures an outgoing reflow scroll before its animation frame and centers that paragraph in source", async () => {
+  const later: PDFBlock = {
+    id: "p3-b1",
+    page: 3,
+    label: "text",
+    text: "Latest paragraph.",
+    bounds: { x: 0.15, y: 0.4, width: 0.5, height: 0.2 },
+  };
+  await renderView(defaultTheme, [later]);
+  await act(async () =>
+    fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.1 }),
+  );
+  await click("重排");
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  pane.querySelector<HTMLElement>(
+    '[data-reflow-block="p1-b1"]',
+  )!.getBoundingClientRect = () => new DOMRect(0, -400, 600, 200);
+  pane.querySelector<HTMLElement>(
+    '[data-reflow-block="p3-b1"]',
+  )!.getBoundingClientRect = () => new DOMRect(0, 250, 600, 200);
+  vi.mocked(adapter.restoreSourceZoom!).mockReturnValueOnce(false);
+  await act(async () => {
+    pane.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 100 }));
+    pane.dispatchEvent(new Event("scroll", { bubbles: true }));
+    Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]'))
+      .find((button) => button.textContent === "原文")!
+      .click();
+  });
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  expect(adapter.restoreSourceZoom).toHaveBeenCalledWith("paragraph");
+  expect(adapter.followBlock).toHaveBeenLastCalledWith({
+    blockId: later.id,
+    fraction: 0.5,
+  });
+  expect(events.location).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      page: 3,
+      x: 0.15,
+      y: 0.5,
+      reflowPosition: { page: 3, blockId: later.id },
+    }),
+    expect.any(Number),
+  );
+});
+
+it("ignores a legacy reflow history on a different page from canonical progress", async () => {
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await renderView(
+    defaultTheme,
+    [
+      {
+        id: "p2-b1",
+        page: 2,
+        label: "text",
+        text: "Old reflow history.",
+        bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.1 },
+      },
+    ],
+    [],
+    undefined,
+    {
+      type: "pdf",
+      page: 1,
+      x: 0.1,
+      y: 0.3,
+      reflowPosition: { page: 2, blockId: "p2-b1" },
+    },
+  );
+  await click("重排");
+  expect(fixture.ready!.getLocation()).toMatchObject({
+    page: 1,
+    reflowBlockId: "p1-b1",
+    reflowPosition: { page: 1, blockId: "p1-b1" },
+  });
+});
+
+it("keeps the sync button mounted in its portal and remembers the disabled preference", async () => {
+  const portal = document.createElement("div");
+  host.append(portal);
+  await act(async () =>
+    root.render(
+      <ControlledPDFReadingView
+        document={{ id: "doc", type: "pdf" } as Document}
+        theme={defaultTheme}
+        annotations={[]}
+        blocks={[]}
+        autoCenterHost={portal}
+        events={events}
+        onReady={() => {}}
+      />,
+    ),
+  );
+  const button = portal.querySelector<HTMLButtonElement>("button")!;
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+  await click("重排");
+  expect(portal.querySelector("button")).toBe(button);
+  expect(button.disabled).toBe(true);
+  await act(async () => button.click());
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+  await click("对照");
+  expect(portal.querySelector("button")).toBe(button);
+  expect(button.disabled).toBe(false);
+  expect(button.getAttribute("aria-pressed")).toBe("false");
+});
+
+it("publishes parsed source anchors rather than replacing them with raw viewport emissions", async () => {
+  await act(async () =>
+    fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.5 }),
+  );
+  expect(events.location).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      page: 1,
+      x: 0.1,
+      y: 0.35,
+      reflowPosition: { page: 1, blockId: "p1-b1" },
+    }),
+    expect.any(Number),
+  );
+  events.location.mockClear();
+  await act(async () =>
+    fixture.events!.location({ type: "pdf", page: 1, x: 0.7, y: 0.9 }, 0.1),
+  );
+  expect(events.location).not.toHaveBeenCalled();
+  await click("重排");
+  events.location.mockClear();
+  await act(async () => {
+    fixture.events!.location({ type: "pdf", page: 9 }, 0.9);
+    fixture.events!.readingAnchor?.({ blockId: "p9-b1", fraction: 0 });
+  });
+  expect(events.location).not.toHaveBeenCalled();
+  expect(fixture.ready!.getLocation()).toMatchObject({
+    page: 1,
+    reflowPosition: { page: 1, blockId: "p1-b1" },
+  });
+});
+
+it("restores a late parsed paragraph in native mode without reviving an older paragraph", async () => {
+  await act(async () =>
+    fixture.events!.readingAnchor?.({ blockId: "p4-b1", fraction: 0.1 }),
+  );
+  await click("取消同步效果");
+  await click("重排");
+  await click("原文");
+  vi.mocked(adapter.followBlock!).mockClear();
+  await renderView(defaultTheme, [
+    {
+      id: "p4-b1",
+      page: 4,
+      label: "text",
+      text: "Late paragraph.",
+      bounds: { x: 0.1, y: 0.3, width: 0.5, height: 0.2 },
+    },
+  ]);
+  expect(adapter.followBlock).toHaveBeenLastCalledWith({
+    blockId: "p4-b1",
+    fraction: 0.5,
+  });
+  expect(events.location).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      page: 4,
+      reflowPosition: { page: 4, blockId: "p4-b1" },
+    }),
+    expect.any(Number),
+  );
+});
+
+it("keeps a newer explicit navigation when an older native navigation finishes after a mode switch", async () => {
+  const later: PDFBlock = {
+    id: "p2-b1",
+    page: 2,
+    label: "text",
+    text: "New navigation target.",
+    bounds: { x: 0.1, y: 0.3, width: 0.5, height: 0.2 },
+  };
+  await renderView(defaultTheme, [later]);
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  vi.mocked(adapter.goTo).mockReturnValueOnce(promise);
+  let first: Promise<void>;
+  await act(async () => {
+    first = fixture.ready!.goTo({ type: "pdf", page: 1 });
+  });
+  await click("重排");
+  await act(async () =>
+    fixture.ready!.goTo({ type: "pdf", page: 2, reflowBlockId: later.id }),
+  );
+  await act(async () => {
+    resolve();
+    await first!;
+  });
+  await click("对照");
+  expect(adapter.followBlock).toHaveBeenLastCalledWith({
+    blockId: later.id,
+    fraction: 0.5,
+  });
+  expect(events.location).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      page: 2,
+      reflowPosition: { page: 2, blockId: later.id },
+    }),
+    expect.any(Number),
+  );
+});
+
+it("centers the reflow paragraph after the reading pane expands to full width", async () => {
+  await act(async () =>
+    fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.5 }),
+  );
+  const raf = globalThis.requestAnimationFrame;
+  const caf = globalThis.cancelAnimationFrame;
+  let next = 0;
+  const frames = new Map<number, FrameRequestCallback>();
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    frames.set(++next, callback);
+    return next;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
+  let expanded = false;
+  let pane: HTMLElement | undefined;
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset.reflowBlock === "p1-b1")
+        return new DOMRect(
+          0,
+          (expanded ? 1000 : 600) - (pane?.scrollTop ?? 0),
+          expanded ? 800 : 400,
+          200,
+        );
+      return new DOMRect(0, 0, expanded ? 800 : 400, 400);
+    });
+  const frame = async () =>
+    act(async () => {
+      const callbacks = [...frames.values()];
+      frames.clear();
+      callbacks.forEach((callback) => callback(performance.now()));
+    });
+  try {
+    await act(async () => {
+      [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+        .find((button) => button.textContent === "重排")!
+        .click();
+    });
+    pane = host.querySelector<HTMLElement>(".translation-document")!;
+    await frame();
+    expanded = true;
+    await frame();
+    const paragraph = pane
+      .querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!
+      .getBoundingClientRect();
+    const viewport = pane.getBoundingClientRect();
+    expect(paragraph.top + paragraph.height / 2).toBeCloseTo(
+      viewport.top + viewport.height / 2,
+    );
+  } finally {
+    rect.mockRestore();
+    vi.stubGlobal("requestAnimationFrame", raf);
+    vi.stubGlobal("cancelAnimationFrame", caf);
+  }
+});
+
+it("keeps the current paragraph centered before the first frame when alternating text modes", async () => {
+  const rect = vi
+    .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+    .mockImplementation(function (this: HTMLElement) {
+      const top =
+        host.querySelector<HTMLElement>(".translation-document")?.scrollTop ??
+        0;
+      if (this.dataset.reflowBlock === "p1-b1")
+        return new DOMRect(0, 1000 - top, 600, 200);
+      if (this.dataset.translationBlock === "p1-b1")
+        return new DOMRect(0, 400 - top, 600, 100);
+      return new DOMRect(0, 0, 600, 400);
+    });
+  const raf = globalThis.requestAnimationFrame;
+  const caf = globalThis.cancelAnimationFrame;
+  try {
+    await act(async () =>
+      fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.5 }),
+    );
+    await click("重排");
+    await act(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    });
+    let next = 0;
+    vi.stubGlobal("requestAnimationFrame", () => ++next);
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    for (const mode of ["译文", "重排", "译文", "重排"]) {
+      await act(async () => {
+        [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+          .find((button) => button.textContent === mode)!
+          .click();
+      });
+      const pane = host.querySelector<HTMLElement>(".translation-document")!;
+      const paragraph = pane
+        .querySelector<HTMLElement>(
+          mode === "重排"
+            ? '[data-reflow-block="p1-b1"]'
+            : '[data-translation-block="p1-b1"]',
+        )!
+        .getBoundingClientRect();
+      const viewport = pane.getBoundingClientRect();
+      expect(paragraph.top + paragraph.height / 2).toBeCloseTo(
+        viewport.top + viewport.height / 2,
+      );
+    }
+  } finally {
+    rect.mockRestore();
+    vi.stubGlobal("requestAnimationFrame", raf);
+    vi.stubGlobal("cancelAnimationFrame", caf);
+  }
+});
+
+it.each([
+  ["header", "2"],
+  ["footer", "2"],
+  ["number", "2"],
+  ["header_image", "2"],
+  ["footer_image", "2"],
+  ["text", "2"],
+  ["text", ""],
+  ["text", " \t\n "],
+])(
+  "saves native PDF progress with an unreadable page block (%s, %j)",
+  async (label, text) => {
+    await renderView(defaultTheme, [
+      {
+        id: "p2-decoration",
+        page: 2,
+        label,
+        text,
+        bounds: { x: 0.45, y: 0.96, width: 0.1, height: 0.02 },
+      },
+    ]);
+    const location = { type: "pdf" as const, page: 2, x: 0.1, y: 0.4 };
+    const native = vi.spyOn(adapter, "getLocation").mockReturnValue(location);
+    try {
+      await act(async () =>
+        fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.5 }),
+      );
+      await act(async () => fixture.events!.location(location, 0.5));
+      expect(events.location).toHaveBeenLastCalledWith(location, 0.5);
+      expect(fixture.ready!.getLocation()).toEqual(location);
+    } finally {
+      native.mockRestore();
+    }
+  },
+);
+
+it("captures zoom before leaving source and restores it after source geometry commits", async () => {
+  vi.useFakeTimers();
+  try {
+    for (let i = 0; i < 3; i++) {
+      await click("对照");
+      expect(adapter.captureSourceZoom).toHaveBeenCalledTimes(i + 1);
+      await act(async () => vi.advanceTimersByTimeAsync(600));
+      await click("原文");
+      expect(adapter.restoreSourceZoom).toHaveBeenCalledTimes(i);
+      await act(async () => vi.advanceTimersByTimeAsync(600));
+      expect(adapter.restoreSourceZoom).toHaveBeenCalledTimes(i + 1);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("does not save source zoom when switching with synchronization disabled", async () => {
+  await click("取消同步效果");
+  await click("对照");
+  expect(adapter.captureSourceZoom).not.toHaveBeenCalled();
+});
+
+it("cancels a queued source restore when the mode reverses, including a translation detour", async () => {
+  vi.useFakeTimers();
+  try {
+    await click("对照");
+    await click("原文");
+    await click("对照");
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(adapter.restoreSourceZoom).not.toHaveBeenCalled();
+    await click("译文");
+    await click("原文");
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(adapter.restoreSourceZoom).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(["wheel", "pointerdown", "keydown"] as const)(
+  "drops a queued source restore after %s input before source geometry commits",
+  async (type) => {
+    vi.useFakeTimers();
+    try {
+      await click("对照");
+      await act(async () => vi.advanceTimersByTimeAsync(600));
+      await click("原文");
+      // The restore waits two frames for the source pane to expand. Input in
+      // that window owns the new center and zoom.
+      const source = host.querySelector(".translation-source")!;
+      await act(async () =>
+        source.dispatchEvent(
+          type === "wheel"
+            ? new WheelEvent(type, { bubbles: true, deltaY: 80 })
+            : type === "keydown"
+              ? new KeyboardEvent(type, { bubbles: true, key: "ArrowDown" })
+              : new MouseEvent(type, { bubbles: true }),
+        ),
+      );
+      vi.mocked(adapter.setTheme).mockClear();
+      vi.mocked(adapter.followBlock!).mockClear();
+      await act(async () => vi.advanceTimersByTimeAsync(600));
+      expect(adapter.restoreSourceZoom).not.toHaveBeenCalled();
+      expect(adapter.discardSourceZoom).toHaveBeenCalledOnce();
+      expect(adapter.setTheme).not.toHaveBeenCalled();
+      expect(adapter.followBlock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it.each(["reflow", "translation"] as const)(
+  "restores %s from page coordinates when reparsing replaced the saved paragraph ID",
+  async (mode) => {
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await renderView(
+      defaultTheme,
+      [
+        {
+          id: "p2-current",
+          page: 2,
+          label: "text",
+          text: "Reparsed paragraph.",
+          bounds: { x: 0.1, y: 0.3, width: 0.5, height: 0.2 },
+        },
+      ],
+      [],
+      { left: true, right: true },
+      {
+        type: "pdf",
+        page: 2,
+        x: 0.2,
+        y: 0.4,
+        reflowPosition: { page: 2, blockId: "p2-before-reparse" },
+      },
+      mode,
+    );
+    expect(fixture.ready!.getLocation()).toMatchObject({
+      type: "pdf",
+      page: 2,
+      reflowPosition: { page: 2, blockId: "p2-current" },
+    });
+    expect(events.location).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        page: 2,
+        reflowPosition: { page: 2, blockId: "p2-current" },
+      }),
+      expect.any(Number),
+    );
+  },
+);
+
+it.each(["unparsed", "decoration", "empty"] as const)(
+  "saves native progress while restoring a PDF page with %s content",
+  async (kind) => {
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await renderView(
+      defaultTheme,
+      kind === "unparsed"
+        ? []
+        : [
+            {
+              id: "p2-unreadable",
+              page: 2,
+              label: kind === "decoration" ? "footer" : "text",
+              text: kind === "decoration" ? "2" : "",
+              bounds: { x: 0.45, y: 0.96, width: 0.1, height: 0.02 },
+            },
+          ],
+      [],
+      { left: true, right: true },
+      { type: "pdf", page: 2, x: 0.1, y: 0.3 },
+      "source",
+    );
+    const location = { type: "pdf" as const, page: 2, x: 0.1, y: 0.6 };
+    const native = vi.spyOn(adapter, "getLocation").mockReturnValue(location);
+    try {
+      await act(async () => fixture.events!.location(location, 0.5));
+      expect(events.location).toHaveBeenLastCalledWith(location, 0.5);
+      expect(fixture.ready!.getLocation()).toEqual(location);
+    } finally {
+      native.mockRestore();
+    }
+  },
+);
+
+it("does not overwrite an exact source viewport restore with fitting or paragraph following", async () => {
+  await act(async () =>
+    fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.2 }),
+  );
+  await click("对照");
+  vi.useFakeTimers();
+  try {
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    vi.mocked(adapter.restoreSourceZoom!).mockReturnValueOnce(true);
+    vi.mocked(adapter.followBlock!).mockClear();
+    vi.mocked(adapter.setTheme).mockClear();
+    await click("原文");
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(adapter.followBlock).not.toHaveBeenCalled();
+    expect(adapter.setTheme).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("follows the paragraph without refitting when only the source zoom was restored", async () => {
+  await act(async () =>
+    fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.2 }),
+  );
+  await click("对照");
+  vi.useFakeTimers();
+  try {
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    vi.mocked(adapter.restoreSourceZoom!).mockReturnValueOnce(false);
+    vi.mocked(adapter.followBlock!).mockClear();
+    vi.mocked(adapter.setTheme).mockClear();
+    await click("原文");
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(adapter.setTheme).not.toHaveBeenCalled();
+    expect(adapter.followBlock).toHaveBeenCalledWith(
+      expect.objectContaining({ blockId: "p1-b1" }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("preserves the new reading center after manual input in parallel mode", async () => {
+  await click("对照");
+  await act(async () =>
+    host
+      .querySelector(".translation-source")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 80 })),
+  );
+  vi.useFakeTimers();
+  try {
+    await click("原文");
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(adapter.restoreSourceZoom).toHaveBeenCalledWith("current");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps the queued source restore when OCR blocks arrive before it runs", async () => {
+  await click("对照");
+  vi.useFakeTimers();
+  try {
+    vi.mocked(adapter.restoreSourceZoom!).mockReturnValueOnce(true);
+    await click("原文");
+    await renderView(defaultTheme, [
+      {
+        id: "p2-scan",
+        page: 2,
+        label: "text",
+        text: "Recognized paragraph.",
+        bounds: { x: 0.1, y: 0.3, width: 0.5, height: 0.2 },
+      },
+    ]);
+    expect(adapter.restoreSourceZoom).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(adapter.restoreSourceZoom).toHaveBeenCalledExactlyOnceWith("saved");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("lets an explicit jump supersede the queued source viewport restore", async () => {
+  await click("对照");
+  vi.useFakeTimers();
+  try {
+    await click("原文");
+    const target = { type: "pdf" as const, page: 3, y: 0.6 };
+    await act(async () => fixture.ready!.goTo(target));
+    await act(async () => vi.advanceTimersByTimeAsync(600));
+    expect(adapter.goTo).toHaveBeenCalledExactlyOnceWith(target);
+    expect(adapter.discardSourceZoom).toHaveBeenCalledOnce();
+    expect(adapter.restoreSourceZoom).not.toHaveBeenCalled();
+    expect(events.location).toHaveBeenLastCalledWith(target, expect.any(Number));
+  } finally {
+    vi.useRealTimers();
+  }
 });

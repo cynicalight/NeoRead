@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Button } from "@neoread/ui/components/button";
-import { Input } from "@neoread/ui/components/input";
 import {
   bindingError,
   bindingFromEvent,
@@ -13,6 +12,7 @@ import {
   type ShortcutId,
   type Bindings,
 } from "./shortcuts";
+import { SearchInput } from "../SearchInput";
 
 export function ShortcutPanel() {
   const bindings = useBindings();
@@ -40,19 +40,24 @@ export function ShortcutPanel() {
       <h2 className="text-base font-medium">快捷键</h2>
       <p className="text-sm text-muted-foreground">
         点击组合键后按下新快捷键，按 Esc 取消。使用 {isMac() ? "Cmd" : "Ctrl"}{" "}
-        加字母或数字，或使用 F1、F2，可搭配 Shift。
+        加字母、数字、逗号或方括号，或使用 F1、F2，可搭配 Shift。
       </p>
       <p className="text-sm text-muted-foreground">
         F1 默认打开设置中的首选书库，F2 打开另一个书库。
       </p>
       <div className="flex items-center gap-2">
-        <Input
-          className="min-w-0 flex-1"
+        <SearchInput
+          wrapperClassName="flex-1"
           aria-label="搜索快捷键"
           placeholder="搜索快捷键名称…"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
+            setEditing(null);
+            setError("");
+          }}
+          onClear={() => {
+            setQuery("");
             setEditing(null);
             setError("");
           }}
@@ -103,7 +108,7 @@ export function ShortcutPanel() {
                 const binding = bindingFromEvent(event);
                 if (!binding) {
                   setError(
-                    `请使用 ${isMac() ? "Cmd" : "Ctrl"} 加字母或数字，或使用 F1、F2，可搭配 Shift。`,
+                    `请使用 ${isMac() ? "Cmd" : "Ctrl"} 加字母、数字、逗号或方括号，或使用 F1、F2，可搭配 Shift。`,
                   );
                   return;
                 }

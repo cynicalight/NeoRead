@@ -53,8 +53,15 @@ func (s *Store) prepareManualEPUBProcessing() error {
 			if p.EPUBManual {
 				continue
 			}
+			if p.Retranslating {
+				if _, err = tx.Exec("UPDATE document_processing SET body=json_set(body,'$.epubManual',json('true')) WHERE document_id=?", id); err != nil {
+					return err
+				}
+				continue
+			}
 			p.EPUBManual = true
 			p.Enabled, p.Status, p.Detail = false, "paused", "旧任务已暂停，请按章节翻译"
+			p.TranslationBlocks, p.TranslationScopeKind = nil, ""
 			p.Phase, p.Translating = "translating", &ProcessingStage{Status: "complete", Detail: "请按章节翻译"}
 			p.TranslationsTotal = p.TranslationsDone
 		} else if !errors.Is(err, sql.ErrNoRows) {
@@ -116,12 +123,13 @@ func epubFragmentBlocks(href, source string) (map[string]string, error) {
 	return out, nil
 }
 
-// The chapter is a half-open block interval. Top-level TOC entries define
-// chapters; a single book-title parent delegates to its children, as for PDF.
-func (s *Server) epubTranslationChapter(id string, blocks epubTranslationDocument, location EPUBReadingLocation) (int, int, error) {
+// The chapter is a half-open block interval with its TOC title. Top-level TOC
+// entries define chapters; a single book-title parent delegates to its
+// children, as for PDF. Without a TOC the title is empty.
+func (s *Server) epubTranslationChapter(id string, blocks epubTranslationDocument, location EPUBReadingLocation) (int, int, string, error) {
 	manifest, err := s.readerManifest(id)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, "", err
 	}
 	byID := map[string]int{}
 	files := map[string]int{}
@@ -181,38 +189,22 @@ func (s *Server) epubTranslationChapter(id string, blocks epubTranslationDocumen
 	}
 	current, err := resolve(location.Href)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, "", err
 	}
 	if location.BlockID != "" {
 		i, ok := byID[location.BlockID]
 		if !ok || blocks[i].Location.Href != strings.Split(location.Href, "#")[0] {
-			return 0, 0, fmt.Errorf("段落不属于当前章节")
+			return 0, 0, "", fmt.Errorf("段落不属于当前章节")
 		}
 		current = i
-	} else if location.Locator != "" {
-		var loc annotationLocator
-		if json.Unmarshal([]byte(location.Locator), &loc) != nil {
-			return 0, 0, fmt.Errorf("章节位置无效")
-		}
-		if loc.Locations.TextRange != nil {
-			for i, b := range blocks {
-				if b.Location.Href != strings.Split(location.Href, "#")[0] {
-					continue
-				}
-				var target annotationLocator
-				_ = json.Unmarshal([]byte(b.Location.Locator), &target)
-				if target.Locations.TextRange != nil && target.Locations.TextRange.End > loc.Locations.TextRange.Start {
-					current = i
-					break
-				}
-			}
-		}
 	}
+
 	entries := manifest.TOC
 	if len(entries) == 1 && len(entries[0].Children) > 0 {
 		entries = entries[0].Children
 	}
 	starts := []int{0}
+	titles := map[int]string{}
 	if len(entries) == 0 {
 		for _, i := range files {
 			starts = append(starts, i)
@@ -221,9 +213,12 @@ func (s *Server) epubTranslationChapter(id string, blocks epubTranslationDocumen
 		for _, entry := range entries {
 			index, e := resolve(entry.Href)
 			if e != nil {
-				return 0, 0, fmt.Errorf("无法确定目录章节范围：%w", e)
+				return 0, 0, "", fmt.Errorf("无法确定目录章节范围：%w", e)
 			}
 			starts = append(starts, index)
+			if _, ok := titles[index]; !ok {
+				titles[index] = strings.TrimSpace(entry.Title)
+			}
 		}
 	}
 	sort.Ints(starts)
@@ -236,7 +231,7 @@ func (s *Server) epubTranslationChapter(id string, blocks epubTranslationDocumen
 			break
 		}
 	}
-	return from, to, nil
+	return from, to, titles[from], nil
 }
 
 type epubTranslationRange struct {
@@ -252,13 +247,22 @@ func (s *Server) requestEPUBTranslationChapter(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var req struct {
-		Location EPUBReadingLocation `json:"location"`
+		Location    EPUBReadingLocation `json:"location"`
+		Retranslate bool                `json:"retranslate"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	if req.Location.Type != "epub" || !validEPUBLocator(req.Location.Locator, req.Location.Href) {
+	if req.Location.Type != "epub" || req.Location.Href == "" {
 		fail(w, 400, "章节位置无效")
+		return
+	}
+	s.processingControlMu.Lock()
+	defer s.processingControlMu.Unlock()
+	s.processingMu.Lock()
+	defer s.processingMu.Unlock()
+	if p, err := s.Store.processing(d.ID); err == nil && p.Retranslating {
+		fail(w, 409, "正文正在重新解析，请稍后再试")
 		return
 	}
 	blocks, err := s.readEPUBBlocks(d.ID)
@@ -266,15 +270,21 @@ func (s *Server) requestEPUBTranslationChapter(w http.ResponseWriter, r *http.Re
 		fail(w, 500, "无法读取 EPUB 正文")
 		return
 	}
-	from, to, err := s.epubTranslationChapter(d.ID, blocks, req.Location)
+	from, to, _, err := s.epubTranslationChapter(d.ID, blocks, req.Location)
 	if err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
-	s.processingControlMu.Lock()
-	defer s.processingControlMu.Unlock()
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
+	if _, err = s.preemptParagraphTranslation(d.ID, blocks); err != nil {
+		fail(w, 500, "无法停止旧段落翻译")
+		return
+	}
+	if req.Retranslate {
+		if err = s.prepareChapterRetranslation(d.ID, blocks[from:to]); err != nil {
+			fail(w, 409, "无法开始本章重译，请等待当前翻译完成后重试")
+			return
+		}
+	}
 	result, err := s.queueTranslationInput(d, blocks[from:to])
 	if err != nil {
 		fail(w, 500, "无法安排翻译任务")

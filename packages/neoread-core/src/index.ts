@@ -26,9 +26,17 @@ export type PDFLocation = {
     source: string;
     page: number;
     bounds: { x: number; y: number; width: number; height: number };
+    /** UTF-16 offsets in the rendered source paragraph at selection time. */
+    start?: number;
+    end?: number;
+    text?: string;
   }[];
   type: "pdf";
   page: number;
+  /** Paragraph visible in the PDF reflow view. */
+  reflowBlockId?: string;
+  /** Text projection of the same latest paragraph as the PDF coordinates. */
+  reflowPosition?: { page: number; blockId: string };
   x?: number;
   y?: number;
   quote?: string;
@@ -60,10 +68,16 @@ export type TranslationLocation = TranslationRecoveryAnchor & {
     start: number;
     end: number;
     quote: string;
+    /** Rendered paragraph text used to interpret the UTF-16 offsets. */
+    renderedText?: string;
     location?: EPUBLocation;
   })[];
 };
 export type EPUBLocation = {
+  /** Zero-based publication chapter and chapter-local block positions. */
+  order?: { chapter: number; block: number };
+  /** A historical location could not be safely migrated; retain its note. */
+  unresolved?: boolean;
   blockId?: string;
   /** UTF-16 offsets in block text; endBlockId supports multi-paragraph selections. */
   start?: number;
@@ -75,7 +89,6 @@ export type EPUBLocation = {
   href: string;
   sentenceLink?: SentenceLink;
   translation?: TranslationLocation;
-  locator?: string;
   progression?: number;
   quote?: string;
 };
@@ -109,6 +122,7 @@ export interface PaperMetadata {
   /** YYYY, YYYY-MM or YYYY-MM-DD. */
   date?: string;
   venue?: string;
+  venueShort?: string;
   volume?: string;
   issue?: string;
   pages?: string;
@@ -123,7 +137,7 @@ export interface PaperMetadata {
   remark?: string;
   /** The reader's own 1–5 star rating; absent or 0 when unrated. */
   rating?: number;
-  /** Where each field came from; lookups never replace manual values. */
+  /** Where each field came from; successful lookups can replace existing values. */
   sources?: Partial<Record<string, MetadataSource>>;
   /** Automatic lookup state for papers imported from files. */
   lookup?: "pending" | "done" | "notFound" | "failed";
@@ -160,7 +174,8 @@ export type PaperColumn =
   | "added"
   | "opened"
   | "notes"
-  | "status";
+  | "status"
+  | "remark";
 export interface JournalRankBadge {
   key: string;
   name: string;
@@ -191,6 +206,8 @@ export interface PaperLibraryPreferences {
   hidden?: string[];
   /** Categories whose subcategories are folded in the sidebar. */
   collapsed?: string[];
+  /** Folded sidebar sections, by heading ("置顶", "阅读", "分类", "最近阅读"). */
+  collapsedSections?: string[];
   /** A category also lists papers filed in its subcategories (default on). */
   subcategoryItems?: boolean;
   /** Paper pairs ("<id>:<id>", ids sorted) marked as not duplicates. */
@@ -200,8 +217,8 @@ export interface PaperLibraryPreferences {
   sort?: PaperSort;
   /** Reverse the natural order of `sort`. */
   sortReverse?: boolean;
-  /** Paper display; cards by default, and a legacy "list" also shows as cards. */
-  layout?: "card" | "table";
+  /** Paper display; table by default, and a legacy "list" also shows as cards. */
+  layout?: "card" | "table" | "graph";
   /** Show author names under paper titles (default on). */
   showAuthors?: boolean;
   /** Size of paper cards relative to the default. */
@@ -233,6 +250,8 @@ export interface LibraryPreferences {
   /** Library opened at startup; defaults to papers. */
   primaryMode?: LibraryMode;
   mode?: LibraryMode;
+  /** Show saved title translations in both libraries (default off). */
+  showBilingualTitles?: boolean;
   papers?: PaperLibraryPreferences;
   books?: {
     /** Width of the book detail panel in CSS pixels. */
@@ -257,6 +276,8 @@ export interface TagBoard {
   match: "all" | "any";
 }
 export interface Document {
+  /** The stored original was edited after import and must be imported again. */
+  originalModified?: boolean;
   category: DocumentCategory;
   categorySource: "default" | "ai" | "manual";
   classificationStatus: "idle" | "pending" | "running" | "failed" | "done";
@@ -343,6 +364,8 @@ export interface SelectionAnchor {
   bottom: number;
 }
 export interface ReaderSelection {
+  /** Independent sides selected together, saved as separate highlights. */
+  parts?: ReaderSelection[];
   /** Nearby source text, captured before the DOM selection is cleared. */
   context?: { before: string; after: string };
   /** Transient renderer viewport position; never persist as a document anchor. */
@@ -378,9 +401,15 @@ export interface ReaderTheme {
   readerLayout?: Partial<ReaderLayout>;
   /** Opt in to copying text selections and selected annotations. */
   autoCopySelection?: boolean;
+  /** Remembered library navigation sidebar width, in CSS pixels. */
+  librarySidebarWidth?: number;
   autoTranslatePDF?: boolean;
   /** 0 means manual only; otherwise auto translate papers up to this many pages. */
   autoTranslateMaxPages?: number;
+  /** Minimum layout score for figure panels, 0.2–0.5; lower finds more subfigures. */
+  layoutPanelConfidence?: number;
+  /** Concurrent PDF formula conversions, 0–5; 0 leaves formulas as images. */
+  formulaConcurrency?: number;
   /** How figures and embedded images are displayed when a PDF uses dark mode. */
   pdfDarkImageMode?: "preserve" | "invert" | "adaptive";
   /** Contrast used for PDF text and paper while the dark reading appearance is active. */
@@ -393,28 +422,81 @@ export interface ReaderTheme {
   systemLightMode?: "light" | "sepia";
   /** Following the system: graphite ("soft") or pure black ("high") PDFs while dark. */
   systemDarkContrast?: "high" | "soft";
+  /** Custom #rrggbb accents, keyed by the resolved appearance. */
+  brandColors?: Partial<Record<"light" | "sepia" | "dark" | "black", string>>;
   mode: "light" | "sepia" | "dark";
   fontSize: number;
+  /** "sans-serif", "serif" or an installed font family name. */
   fontFamily: string;
+  /** Reflowable source text weight. */
+  fontWeight?: "normal" | "bold";
   lineHeight: number;
-  margin: number;
+  /** Rendered text inset in px from each side of its reading pane. */
+  readingMargin: number;
   scroll: boolean;
   zoom: number | "width";
   /** Explicit zoom preferences for individual PDFs; global zoom is the fallback. */
   documentZooms?: Record<string, number | "width">;
+  /** Last reading mode for each PDF or EPUB, restored when reopened. */
+  documentReadingModes?: Record<
+    string,
+    "source" | "parallel" | "reflow" | "translation"
+  >;
   /** Translated text size in rem; smaller than the source by default. */
   translationFontSize?: number;
   /** AI conversation text scale; 1 keeps the existing size. */
   assistantFontScale?: number;
+  /** AI conversation font: "sans-serif" keeps the interface font. */
+  assistantFontFamily?: string;
+  assistantFontWeight?: "normal" | "bold";
   /** "sans-serif", "serif" or an installed font family name. */
   translationFontFamily?: string;
   linkTranslationAnnotations?: boolean;
+  /** The active reading mode uses a reflowed text column. */
+  textReflow?: boolean;
+  /** Show only reflowed source text in PDF original mode. */
+  sourceReflow?: boolean;
+  /** Clicking a paragraph centers and outlines it, with or without reflow. */
+  blockFocus?: boolean;
   translationFontWeight?: "normal" | "bold";
   /** The highlight palette, in order; the defaults apply when unset. */
   highlightColors?: HighlightColor[];
   /** Reflowable EPUB text scrolls vertically unless pages are chosen. */
   epubFlow?: "scroll" | "paginated";
+  /** Show annotation note cards for visible notes without hovering. */
+  alwaysShowAnnotationCards?: boolean;
+  /** Annotation note card opacity, 0.2–1. */
+  annotationCardOpacity?: number;
+  /**
+   * Per annotation: card top-left from the end of its annotation and an
+   * optional resized box, in card units (CSS px at 100% PDF zoom).
+   */
+  annotationCardLayouts?: Record<
+    string,
+    { x: number; y: number; w?: number; h?: number }
+  >;
+  /** The text selection toolbar opens on right click instead of on selecting. */
+  selectionToolbarOnContextMenu?: boolean;
 }
+export function validBrandColor(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length === 7 &&
+    /^#[0-9a-f]{6}$/i.test(value)
+  );
+}
+
+/** Keep only the four bounded color values when forwarding settings to another process. */
+export function safeBrandColors(value: unknown): ReaderTheme["brandColors"] {
+  if (!value || typeof value !== "object") return undefined;
+  const colors: NonNullable<ReaderTheme["brandColors"]> = {};
+  for (const mode of ["light", "sepia", "dark", "black"] as const) {
+    const color = (value as Record<string, unknown>)[mode];
+    if (validBrandColor(color)) colors[mode] = color;
+  }
+  return Object.keys(colors).length ? colors : undefined;
+}
+
 export interface HighlightColor {
   /** #rrggbb */
   value: string;
@@ -433,16 +515,25 @@ export const defaultTheme: ReaderTheme = {
   mode: "light",
   fontSize: 1.15,
   fontFamily: "serif",
+  fontWeight: "normal",
   lineHeight: 1.8,
-  margin: 40,
+  readingMargin: 32,
   scroll: false,
   zoom: "width",
   translationFontSize: 1,
   assistantFontScale: 1,
+  assistantFontFamily: "sans-serif",
+  assistantFontWeight: "normal",
   translationFontFamily: "serif",
   translationFontWeight: "bold",
   linkTranslationAnnotations: true,
+  textReflow: false,
+  sourceReflow: false,
+  blockFocus: true,
   epubFlow: "scroll",
+  alwaysShowAnnotationCards: true,
+  annotationCardOpacity: 0.9,
+  selectionToolbarOnContextMenu: false,
 };
 export type PDFBlockAction =
   "attach" | "preview" | "copy" | "explain" | "translate";
@@ -489,8 +580,16 @@ export interface ReaderEvents {
   epubBlockHover?: (blockId: string | null) => void;
   /** A click on an EPUB paragraph; the default centers it in the source. */
   epubBlockFocus?: (blockId: string) => void;
-  /** The copy, ask-AI or preview button on a hovered EPUB paragraph. */
-  epubBlockAction?: (block: EPUBReadingBlock, action: PDFBlockAction) => void;
+  /**
+   * The copy, ask-AI or preview button on a hovered EPUB paragraph.
+   * `translation` quotes the paragraph's complete translation when the button
+   * belongs to the translation pane.
+   */
+  epubBlockAction?: (
+    block: EPUBReadingBlock,
+    action: PDFBlockAction,
+    translation?: ReaderSelection,
+  ) => void;
   blockHover?: (block: PDFBlock | null) => void;
   annotation?: (target: ReaderAnnotationTarget | null) => void;
   /** Hover preview only; never select or copy annotation text. */
@@ -502,7 +601,12 @@ export interface ReaderEvents {
   ) => void;
   readingAnchor?: (anchor: PDFReadingAnchor) => void;
   blockFocus?: (block: PDFBlock) => void;
-  blockAction?: (block: PDFBlock, action: PDFBlockAction) => void;
+  /** Like `epubBlockAction`, for parsed PDF blocks. */
+  blockAction?: (
+    block: PDFBlock,
+    action: PDFBlockAction,
+    translation?: ReaderSelection,
+  ) => void;
   location: (location: DocumentLocation, percentage: number) => void;
   selection: (selection: ReaderSelection | null) => void;
 }
@@ -535,6 +639,7 @@ export interface ReaderAdapter {
     blockId: string,
     signal: AbortSignal,
     width?: number,
+    theme?: ReaderTheme,
   ): Promise<Blob>;
   followBlock?(anchor: ReadingAnchor): Promise<void>;
   previewCitation?(
@@ -552,6 +657,8 @@ export interface ReaderAdapter {
     scroll?: boolean,
   ): Promise<void>;
   sentenceRanges?(passages: PDFPassage[]): Range[];
+  /** Source marks the adapter draws itself, with their current ranges. */
+  annotationRanges?(): { annotation: Annotation; range: Range }[];
   prepareAnnotation?(selection: ReaderSelection): Promise<ReaderSelection>;
   focusPassages?(passages: PDFPassage[], scroll?: boolean): Promise<void>;
   matchSentences?(
@@ -565,6 +672,16 @@ export interface ReaderAdapter {
   focusReference?(location: DocumentLocation, text: string): Promise<boolean>;
   /** Briefly mark the source block after following a chat reference. */
   flashReference?(location: DocumentLocation, text: string): void;
+  /** Save single-pane PDF zoom before a synchronized mode transition. */
+  captureSourceZoom?(): void;
+  /** Restore zoom and center after single-pane layout commits. Returns true when
+   * the center was restored, false when only the zoom was, and undefined when
+   * nothing was saved. "paragraph" leaves positioning to the caller. */
+  restoreSourceZoom?(
+    center?: "saved" | "current" | "paragraph",
+  ): boolean | undefined;
+  /** Drop a saved snapshot after newer input supersedes its restoration. */
+  discardSourceZoom?(): void;
   cancelBlockFocus?(): void;
   destroy(): Promise<void>;
 }
@@ -575,6 +692,7 @@ export function locationLabel(location?: DocumentLocation): string {
     : `章节进度 ${Math.round((location.progression ?? 0) * 100)}%`;
 }
 export interface Provider {
+  authMethod?: "oauth";
   id: "codex" | "claude" | "kimi" | "api";
   installed: boolean;
   authenticated: boolean;
@@ -591,8 +709,10 @@ export interface SourceReference {
     corpusRevision: string;
     contentHash: string;
   };
-  /** Server-issued evidence from a completed document reading attempt. */
+  /** Validated source label from a completed document answer. */
   sourceId?: string;
+  /** Original paragraph returned by document search or reading. */
+  blockId?: string;
   corpusRevision?: string;
   contentHash?: string;
   precision?: "page" | "block" | "paragraph";
@@ -613,7 +733,13 @@ export interface ToolActivity {
   title: string;
   target?: string;
   url?: string;
-  status: "running" | "completed" | "failed" | "cancelled";
+  status:
+    | "running"
+    | "completed"
+    | "failed"
+    | "cancelled"
+    | "unavailable"
+    | "deferred";
   detail?: string;
   startedAt: string;
   finishedAt?: string;
@@ -629,6 +755,8 @@ export interface WebSource {
   truncated?: boolean;
 }
 export interface Message {
+  /** Local skill name explicitly selected for this user question. */
+  skill?: string;
   webSearch?: boolean;
   tools?: ToolActivity[];
   webSources?: WebSource[];
@@ -654,10 +782,14 @@ export interface ProcessingStage {
 }
 export interface Processing {
   retranslating?: boolean;
+  /** Changes when a reparse publishes new source; readers reload source and translations. */
   layoutRevision?: string;
   autoTranslateMaxPages?: number;
   manualTranslation?: boolean;
   enabled?: boolean;
+  /** Persisted execution scope. A chapter request supersedes paragraph work. */
+  translationBlocks?: string[];
+  translationScopeKind?: "paragraph" | "chapter";
   translating?: ProcessingStage;
   usageTracked?: boolean;
   startedAt?: string;
@@ -686,6 +818,10 @@ export interface PDFBlock {
   label: string;
   bounds: { x: number; y: number; width: number; height: number };
   text: string;
+  /** This page has text recognized from its scanned image. */
+  ocr?: boolean;
+  /** Recognized lines in reading order; bounds are relative to the displayed page. */
+  ocrLines?: { text: string; bounds: PDFBlock["bounds"] }[];
   image?: string;
   caption?: string;
 }
@@ -730,18 +866,21 @@ export interface AICapability {
   error?: string;
 }
 export interface APIConnection {
-  /** Auto detects official endpoints; other addresses use OpenAI Chat Completions. */
-  protocol?: "auto" | "openai" | "anthropic";
+  /** openai is Chat Completions. "auto" only appears in configurations saved before the explicit choice. */
+  protocol?: "openai" | "responses" | "anthropic" | "auto";
   url: string;
   model: string;
   key?: string;
   hasKey: boolean;
 }
+export interface APIProfile extends Omit<APIConnection, "model"> {
+  id: string;
+  name: string;
+}
 export type ReasoningEffort = "low" | "medium" | "high" | "max";
 
 export interface WebSearchConfig {
-  cliEnabled: boolean;
-  provider: "" | "deepseek";
+  provider: "" | "deepseek" | "keenable";
   url: string;
   key?: string;
   hasKey: boolean;
@@ -762,7 +901,10 @@ export interface AIConfig {
   visionEfforts?: Record<string, Record<string, ReasoningEffort>>;
   /** Model IDs the user added beside the API endpoint's /models list. */
   apiModels?: string[];
-  /** Endpoint of the "api" agent; its models are chosen per task above. */
+  /** Named connections; model settings are not stored with a profile. */
+  apiProfiles?: APIProfile[];
+  activeAPIProfile?: string;
+  /** Active connection mirrored by the server. Its models are chosen per task above. */
   api: APIConnection;
   textAPI: APIConnection;
   imageAPI: APIConnection;
@@ -917,6 +1059,7 @@ export interface ChatRun {
   provider: string;
   status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
   error?: string;
+  resumable?: boolean;
   startedAt: string;
   finishedAt?: string;
 }

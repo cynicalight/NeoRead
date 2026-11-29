@@ -2,19 +2,41 @@ import { createContext } from "react";
 import type { Link, PhrasingContent, Root, Text } from "mdast";
 import { SKIP, visit } from "unist-util-visit";
 
+// Navigation keys are saved citation keys (server-issued S labels, or the raw
+// blockId of a search_document passage cited directly), or, before an answer
+// is saved, the keys of passages its current attempt has actually read.
+// Providers keep `sourceIds` referentially stable until the keys change.
 export const ChatCitationNavigation = createContext<
   | {
-      sourceIds: string[];
+      sourceIds: readonly string[];
       previews?: Record<string, { text: string; label: string }>;
       navigate: (sourceId: string) => void;
     }
   | undefined
 >(undefined);
 
+// Streaming re-parses the tail block on every reveal; build each key set once.
+const keySets = new WeakMap<readonly string[], ReadonlySet<string>>();
+export function citationKeySet(sourceIds: readonly string[]) {
+  let keys = keySets.get(sourceIds);
+  if (!keys) keySets.set(sourceIds, (keys = new Set(sourceIds)));
+  return keys;
+}
+
 // Keep paired native forms aligned with document_citations.go.
-const sourceList = String.raw`S[1-9][0-9]*(?:[ \t]*[,，、;；][ \t]*S[1-9][0-9]*)*`;
+// Block IDs (corpus revision prefix may start with a digit) come first so
+// "S1-x" is read as one key rather than "S1".
+const blockKey = String.raw`[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)+`;
+const sourceKey = String.raw`${blockKey}|S[1-9][0-9]*`;
+const sourceList = String.raw`(?:${sourceKey})(?:[ \t]*[,，、;；][ \t]*(?:${sourceKey}))*`;
 const nativeCitation = String.raw`\[${sourceList}\]|【${sourceList}】|［${sourceList}］|（${sourceList}）|\(${sourceList}\)`;
-const citation = new RegExp(`${nativeCitation}|[^]*(?:|)`, "g");
+const describedCitation = String.raw`\[([^\[\]\r\n]*?)\bblockId(?:[ \t]+|[ \t]*[:：=][ \t]*)(${blockKey})[ \t]*\]`;
+const citation = new RegExp(
+  `${describedCitation}|${nativeCitation}|[^]*(?:|)`,
+  "g",
+);
+const sourceKeys = new RegExp(sourceKey, "g");
+const sourceKeyOnly = new RegExp(`^(?:${sourceKey})$`);
 const sourceID = /^S[1-9][0-9]*$/;
 const text = (value: string): Text => ({ type: "text", value });
 
@@ -53,13 +75,15 @@ function groupCitationLinks(parts: PhrasingContent[]): PhrasingContent[] {
   return grouped;
 }
 
-// Only saved, server-validated sources become links. Pending answers retain
-// readable labels until their message and evidence have been committed.
+const noKeys: readonly string[] = [];
+// Only known sources become links: saved, server-validated evidence, or
+// passages the current attempt has read (validated again on click). Other
+// answers retain readable labels.
 export function remarkChatCitations({
-  sourceIds = [],
+  sourceIds = noKeys,
   generating = false,
-}: { sourceIds?: string[]; generating?: boolean } = {}) {
-  const known = new Set(sourceIds);
+}: { sourceIds?: readonly string[]; generating?: boolean } = {}) {
+  const known = citationKeySet(sourceIds);
   return (tree: Root) => {
     visit(tree, (node, index, parent) => {
       if (node.type === "link" || node.type === "linkReference") return SKIP;
@@ -70,6 +94,11 @@ export function remarkChatCitations({
         parts.push(text(node.value.slice(start, match.index)));
         const raw = match[0];
         start = match.index + raw.length;
+        const describedBlock = match[2];
+        if (describedBlock && match[1].includes("blockId")) {
+          parts.push(text(raw));
+          continue;
+        }
         const native = !raw.startsWith("");
         const markerParts = raw.replace(/^|$/g, "").split("");
         const kind = markerParts[0];
@@ -83,17 +112,27 @@ export function remarkChatCitations({
           continue;
         }
         const complete = native || raw.endsWith("");
-        const ids = native
-          ? (raw.match(/S[1-9][0-9]*/g) ?? [])
-          : markerParts.slice(1);
+        const ids = describedBlock
+          ? [describedBlock]
+          : native
+            ? (raw.slice(1, -1).match(sourceKeys) ?? [])
+            : markerParts.slice(1);
         if (!complete) {
           parts.push(text(generating ? "" : "[引用未完成]"));
         } else if (
           (!native && kind !== "cite" && kind !== "filecite") ||
           !ids.length ||
-          !ids.every((id) => sourceID.test(id))
+          !ids.every((id) => sourceKeyOnly.test(id))
         ) {
           parts.push(text("[引用不可用]"));
+        } else if (
+          native &&
+          !ids.some((id) => known.has(id)) &&
+          !ids.every((id) => sourceID.test(id))
+        ) {
+          // Bracketed prose such as "(well-known)" is not a citation unless a
+          // saved key confirms it.
+          parts.push(text(raw));
         } else {
           for (const id of ids) {
             const label = `[${id}]`;
@@ -101,7 +140,7 @@ export function remarkChatCitations({
               known.has(id)
                 ? ({
                     type: "link",
-                    url: `#neoread-evidence?source=${id}`,
+                    url: `#neoread-evidence?${new URLSearchParams({ source: id })}`,
                     children: [text(label)],
                   } satisfies Link)
                 : text(label),

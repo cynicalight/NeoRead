@@ -13,7 +13,6 @@ import (
 	"image/color"
 	"image/png"
 	"log/slog"
-	"neoread.local/server/internal/runtimeenv"
 	"net/http"
 	"net/url"
 	"os"
@@ -27,6 +26,7 @@ import (
 )
 
 type APIConnection struct {
+	pi       *piConnection
 	Protocol string `json:"protocol,omitempty"`
 	URL      string `json:"url"`
 	Model    string `json:"model"`
@@ -47,10 +47,11 @@ type Capability struct {
 	Fingerprint         string `json:"-"`
 }
 type AIConfig struct {
-	WebSearch *WebSearchConfig             `json:"webSearch,omitempty"`
-	Primary   string                       `json:"primary"`
-	Models    map[string]string            `json:"models"`
-	Efforts   map[string]map[string]string `json:"efforts,omitempty"`
+	piConnections map[string]APIConnection
+	WebSearch     *WebSearchConfig             `json:"webSearch,omitempty"`
+	Primary       string                       `json:"primary"`
+	Models        map[string]string            `json:"models"`
+	Efforts       map[string]map[string]string `json:"efforts,omitempty"`
 	// Translation choices are independent of chat. An empty model means
 	// NeoRead picks the fast tier from the live catalog.
 	TranslationModels  map[string]string            `json:"translationModels,omitempty"`
@@ -62,11 +63,13 @@ type AIConfig struct {
 	VisionEfforts map[string]map[string]string `json:"visionEfforts,omitempty"`
 	// API is the endpoint of the "api" agent; API.Model is unused. APIModels
 	// are model IDs the user added beside the endpoint's /models list.
-	API          APIConnection         `json:"api"`
-	APIModels    []string              `json:"apiModels"`
-	TextAPI      APIConnection         `json:"textAPI"`
-	ImageAPI     APIConnection         `json:"imageAPI"`
-	Capabilities map[string]Capability `json:"capabilities"`
+	API              APIConnection         `json:"api"`
+	APIModels        []string              `json:"apiModels"`
+	APIProfiles      []APIProfile          `json:"apiProfiles,omitempty"`
+	ActiveAPIProfile string                `json:"activeAPIProfile,omitempty"`
+	TextAPI          APIConnection         `json:"textAPI"`
+	ImageAPI         APIConnection         `json:"imageAPI"`
+	Capabilities     map[string]Capability `json:"capabilities"`
 }
 type savedConfig struct {
 	Config       AIConfig          `json:"config"`
@@ -80,8 +83,10 @@ type AIInput struct {
 	Chat          *chatInput
 	Effort        string
 	Prompt        string
-	Image         []byte
-	Images        [][]byte
+	// Set only by internal tasks; HTTP callers cannot supply system instructions.
+	SystemPrompt string
+	Image        []byte
+	Images       [][]byte
 }
 
 func (in AIInput) images() [][]byte {
@@ -101,14 +106,23 @@ type AIResult struct {
 	Fallback  bool
 }
 
-func validAgent(p string) bool { return p == "codex" || p == "claude" || p == "kimi" || p == "api" }
+func validAgent(p string) bool {
+	_, ok := piProviders[p]
+	return p == "api" || ok
+}
 func (s *Server) aiConfig() AIConfig {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	return s.readAIConfig()
 }
 func (s *Server) readAIConfig() AIConfig {
-	c := AIConfig{Models: map[string]string{}, Capabilities: map[string]Capability{}}
+	connections := map[string]APIConnection{}
+	for provider := range piProviders {
+		if c, ok := s.piAPIConnection(provider); ok {
+			connections[provider] = c
+		}
+	}
+	c := AIConfig{piConnections: connections, Models: map[string]string{}, Capabilities: map[string]Capability{}}
 	b, err := os.ReadFile(filepath.Join(s.Store.Root, "ai-connections.json"))
 	if err != nil {
 		return c
@@ -118,6 +132,7 @@ func (s *Server) readAIConfig() AIConfig {
 		return c
 	}
 	c = stored.Config
+	c.piConnections = connections
 	if c.Models == nil {
 		c.Models = map[string]string{}
 	}
@@ -129,6 +144,10 @@ func (s *Server) readAIConfig() AIConfig {
 	}
 	for k, v := range c.Capabilities {
 		v.Fingerprint = stored.Fingerprints[k]
+		if _, native := piProviders[k]; native && v.Fingerprint == legacyPiPrint(c, k) {
+			// Earlier results also covered the selected model; keep them.
+			v.Fingerprint = configPrint(c, k)
+		}
 		if v.ToolSchemaVersion != documentToolSchemaVersion {
 			v.Tools = ""
 			v.ToolError = ""
@@ -136,6 +155,8 @@ func (s *Server) readAIConfig() AIConfig {
 		}
 		c.Capabilities[k] = v
 	}
+	s.migrateRetiredAPI(&c)
+	c.migrateAPIProfile()
 	return c
 }
 func (s *Server) writeAIConfig(c AIConfig) error {
@@ -184,12 +205,28 @@ func configPrint(c AIConfig, p string) string {
 		// Checked per model, never as a whole.
 		return ""
 	} else {
-		path, _ := runtimeenv.LookPath(context.Background(), p)
-		value = []string{p, path, c.Models[p]}
+		// A built-in agent's result belongs to its login, not the selected
+		// model: switching models must not invalidate it.
+		value = []string{p, piConnectionIdentity(c.piConnections[p])}
 	}
 	b, _ := json.Marshal(value)
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
+}
+func legacyPiPrint(c AIConfig, p string) string {
+	b, _ := json.Marshal([]string{p, piConnectionIdentity(c.piConnections[p]), c.Models[p], c.VisionModels[p]})
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// Checks inform the Settings status. A connected built-in agent serves
+// requests regardless; failed answers trigger a new check instead.
+func piConnected(c AIConfig, p string) bool {
+	_, ok := c.piConnections[p]
+	return ok
+}
+func piReady(c AIConfig, p string, vision bool) bool {
+	return piConnected(c, p) || capable(c, p, vision)
 }
 func capable(c AIConfig, p string, vision bool) bool {
 	if p == "api" {
@@ -199,6 +236,17 @@ func capable(c AIConfig, p string, vision bool) bool {
 	return v.Fingerprint == configPrint(c, p) && v.Text && (!vision || v.Vision)
 }
 func publicConfig(c AIConfig) AIConfig {
+	capabilities := make(map[string]Capability, len(c.Capabilities))
+	for provider, capability := range c.Capabilities {
+		if _, retired := retiredAPIProviders[provider]; retired || provider == retiredKimiCodeKey {
+			continue
+		}
+		if _, native := piProviders[provider]; native && capability.Fingerprint != configPrint(c, provider) {
+			continue
+		}
+		capabilities[provider] = capability
+	}
+	c.Capabilities = capabilities
 	if c.WebSearch != nil {
 		search := *c.WebSearch
 		search.HasKey = search.Key != ""
@@ -207,6 +255,17 @@ func publicConfig(c AIConfig) AIConfig {
 	}
 	c.API.HasKey = c.API.Key != ""
 	c.API.Key = ""
+	// 设置页只显示三种协议；旧配置按地址推断出的实际协议展示。
+	if c.API.URL != "" {
+		c.API.Protocol = resolveAPIEndpoint(c.API).Protocol
+	}
+	c.APIProfiles = slices.Clone(c.APIProfiles)
+	for i := range c.APIProfiles {
+		profile := &c.APIProfiles[i]
+		profile.Protocol = resolveAPIEndpoint(profile.connection()).Protocol
+		profile.HasKey = profile.Key != ""
+		profile.Key = ""
+	}
 	c.TextAPI.HasKey = c.TextAPI.Key != ""
 	c.TextAPI.Key = ""
 	c.ImageAPI.HasKey = c.ImageAPI.Key != ""
@@ -239,8 +298,10 @@ func validateAgentAPI(c APIConnection) error {
 	}
 	return validateAPIURL(c.URL)
 }
+
+// 旧配置的空值和 auto 仍按地址推断；新保存的连接由用户明确选择三种协议之一。
 func validateAPIProtocol(protocol string) error {
-	if protocol != "" && protocol != "auto" && protocol != "openai" && protocol != "anthropic" {
+	if protocol != "" && protocol != "auto" && !validAPIProtocol(protocol) {
 		return errors.New("无效的 API 协议")
 	}
 	return nil
@@ -260,9 +321,21 @@ func (s *Server) getAIConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
-	var c AIConfig
-	if !decode(w, r, &c) {
+	var body struct {
+		AIConfig
+		API       *APIConnection `json:"api"`
+		WebSearch *struct {
+			WebSearchConfig
+			// Ignore the retired switch in requests from older clients.
+			CLIEnabled bool `json:"cliEnabled"`
+		} `json:"webSearch"`
+	}
+	if !decode(w, r, &body) {
 		return
+	}
+	c := body.AIConfig
+	if body.WebSearch != nil {
+		c.WebSearch = &body.WebSearch.WebSearchConfig
 	}
 	if c.Primary != "" && !validAgent(c.Primary) {
 		fail(w, 400, "请选择主 Agent")
@@ -278,6 +351,11 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, efforts := range []map[string]map[string]string{c.Efforts, c.TranslationEfforts, c.VisionEfforts} {
 		for provider, models := range efforts {
+			// Preserve settings from providers unavailable in this build when
+			// clients round-trip the shared configuration.
+			if !validAgent(provider) {
+				continue
+			}
 			for _, effort := range models {
 				if !validEffort(provider, effort) {
 					fail(w, 400, "无效的 Effort 档位")
@@ -289,6 +367,7 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	s.configMu.Lock()
 	defer s.configMu.Unlock()
 	old := s.readAIConfig()
+	c.piConnections = old.piConnections
 	if c.WebSearch == nil {
 		c.WebSearch = old.WebSearch
 	} else if err := mergeWebSearchConfig(c.WebSearch, old.WebSearch); err != nil {
@@ -336,19 +415,16 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	if c.ImageAPI.Key == "" && c.ImageAPI.HasKey {
 		c.ImageAPI.Key = old.ImageAPI.Key
 	}
-	if c.API.Key == "" && c.API.HasKey {
-		c.API.Key = old.API.Key
+	c.API = old.API
+	if body.API != nil {
+		c.API = *body.API
 	}
-	c.API.URL = strings.TrimSpace(c.API.URL)
-	c.API.Key = strings.TrimSpace(c.API.Key)
-	c.API.Model = ""
-	c.API.HasKey = false
-	c.TextAPI.HasKey = false
-	c.ImageAPI.HasKey = false
-	if e := validateAgentAPI(c.API); e != nil {
-		fail(w, 400, e.Error())
+	if err := c.mergeAPIProfiles(old); err != nil {
+		fail(w, 400, err.Error())
 		return
 	}
+	c.TextAPI.HasKey = false
+	c.ImageAPI.HasKey = false
 	for _, a := range []APIConnection{c.TextAPI, c.ImageAPI} {
 		if e := validateAPI(a); e != nil {
 			fail(w, 400, e.Error())
@@ -368,9 +444,14 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法保存连接配置")
 		return
 	}
+	if c.ActiveAPIProfile != old.ActiveAPIProfile && c.ActiveAPIProfile != "" {
+		s.modelMu.Lock()
+		delete(s.modelCache, apiCatalogKey(c.API))
+		s.modelMu.Unlock()
+	}
 	respond(w, 200, publicConfig(c))
 	if c.WebSearch != nil {
-		s.diagnosticEvent(slog.LevelInfo, "web.search.config_saved", "requestId", requestID(r.Context()), "cliEnabled", c.WebSearch.CLIEnabled, "searchProvider", c.WebSearch.Provider, "hasKey", c.WebSearch.Key != "")
+		s.diagnosticEvent(slog.LevelInfo, "web.search.config_saved", "requestId", requestID(r.Context()), "searchProvider", c.WebSearch.Provider, "hasKey", c.WebSearch.Key != "")
 	}
 	s.wakeProcessing()
 }
@@ -409,6 +490,30 @@ func (s *Server) testConnection(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "无效的检测能力")
 		return
 	}
+	cap, err := s.probeCapability(r.Context(), p, mode, textTimeout, visionTimeout)
+	if r.Context().Err() != nil {
+		return
+	}
+	switch {
+	case errors.Is(err, errProbeNeedsText):
+		fail(w, 409, "请先完成文本检测")
+	case errors.Is(err, errProbeStale):
+		fail(w, 409, "配置已改变，请重新检测")
+	case err != nil:
+		fail(w, 500, "无法保存测试结果")
+	default:
+		respond(w, 200, cap)
+	}
+}
+
+var (
+	errProbeNeedsText = errors.New("text check required")
+	errProbeStale     = errors.New("configuration changed during check")
+)
+
+// probeCapability runs the text check and then, unless mode limits it, the
+// vision check. The result is saved only if the connection is unchanged.
+func (s *Server) probeCapability(ctx context.Context, p, mode string, textTimeout, visionTimeout time.Duration) (Capability, error) {
 	c := s.aiConfig()
 	fingerprint := configPrint(c, p)
 	cap := Capability{CheckedAt: now(), Fingerprint: fingerprint}
@@ -421,14 +526,13 @@ func (s *Server) testConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	if mode == "vision" {
 		if !capable(c, p, false) {
-			fail(w, 409, "请先完成文本检测")
-			return
+			return cap, errProbeNeedsText
 		}
 		cap.Text = true
 	} else {
 		// A completed, nonempty model response establishes text availability.
 		// Formatting and CLI subscription-login metadata are not capability gates.
-		answer, firstOutput, err := s.probeConnection(r.Context(), c, p, AIInput{Prompt: "Reply with exactly NEOREAD_OK. Do not use any tools."}, textTimeout)
+		answer, firstOutput, err := s.probeConnection(ctx, c, p, AIInput{Prompt: "Reply with exactly NEOREAD_OK. Do not use any tools."}, textTimeout)
 		cap.TextFirstOutputMs = firstOutput
 		if err != nil {
 			cap.Error = err.Error()
@@ -445,7 +549,7 @@ func (s *Server) testConnection(w http.ResponseWriter, r *http.Request) {
 		if probeErr != nil {
 			cap.Error = "无法生成图片测试"
 		} else {
-			answer, firstOutput, err := s.probeConnection(r.Context(), c, p, AIInput{Prompt: visionPrompt, Image: data}, visionTimeout)
+			answer, firstOutput, err := s.probeConnection(ctx, c, p, AIInput{Prompt: visionPrompt, Image: data}, visionTimeout)
 			cap.VisionFirstOutputMs = firstOutput
 			if err != nil {
 				cap.Error = "文字可用；识图测试失败：" + err.Error()
@@ -456,40 +560,31 @@ func (s *Server) testConnection(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if r.Context().Err() != nil {
-		return
+	if err := ctx.Err(); err != nil {
+		return cap, err
 	}
 	s.configMu.Lock()
 	latest := s.readAIConfig()
 	if configPrint(latest, p) != fingerprint || latest.Capabilities[p].CheckedAt != c.Capabilities[p].CheckedAt {
 		s.configMu.Unlock()
-		fail(w, 409, "配置已改变，请重新检测")
-		return
+		return cap, errProbeStale
 	}
 	latest.Capabilities[p] = cap
 	err := s.writeAIConfig(latest)
 	s.configMu.Unlock()
 	if err != nil {
-		fail(w, 500, "无法保存测试结果")
-		return
+		return cap, err
 	}
-	respond(w, 200, cap)
 	s.wakeProcessing()
+	return cap, nil
 }
 
-// CLI probes use model defaults. API probes exercise saved reasoning settings;
+// Connection probes exercise the saved model and reasoning settings;
 // catalog failures still allow a selected model to be tested.
 func (s *Server) probeConnection(parent context.Context, c AIConfig, p string, in AIInput, timeout time.Duration) (string, *int64, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
-	model := c.Models[p]
-	if model == "" && validAgent(p) {
-		// Test the model chat will actually use. Catalog failure keeps the CLI default.
-		if models, err := s.modelCatalog(ctx, p); err == nil {
-			model = defaultTaskModel(taskChat, p, models)
-		}
-	}
-	var adapter Adapter = cliAdapter{s.Store.Root, p, model}
+	var adapter Adapter = piProviderAdapter{s, p, c, taskChat}
 	if model, ok := strings.CutPrefix(p, "api:"); ok {
 		// Exercise the same parameter builder as generation, including the
 		// saved effort. A successful probe establishes acceptance, not efficacy.

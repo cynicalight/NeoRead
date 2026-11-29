@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   CheckCircle2,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Circle,
   CircleHelp,
   Copy,
@@ -64,6 +66,7 @@ import { useReaderStore } from "../store";
 import {
   addToCategory,
   deleteCategory,
+  dropPaperCategory,
   renameCategory,
   savePaperPreferences,
   setReadingStatus,
@@ -93,6 +96,7 @@ import {
   withinCategory,
   type BuiltinView,
   type CategoryNode,
+  type CategoryPlacement,
   type PaperView,
 } from "./model";
 import { usePaperUI } from "./state";
@@ -100,6 +104,16 @@ import { exportCitations } from "./CitationMenu";
 
 /** Drag payload for papers moved onto sidebar targets. */
 export const PAPER_DRAG_TYPE = "application/x-neoread-papers";
+
+const categoryDragType = "application/x-neoread-category";
+
+function categoryPlacement(
+  event: React.DragEvent<HTMLElement>,
+): CategoryPlacement {
+  const row = event.currentTarget.getBoundingClientRect();
+  const fraction = (event.clientY - row.top) / row.height;
+  return fraction < 0.25 ? "before" : fraction > 0.75 ? "after" : "inside";
+}
 
 const viewIcons: Record<BuiltinView, typeof Library> = {
   all: Library,
@@ -213,6 +227,34 @@ function SidebarRow({
   );
 }
 
+function SectionToggle({
+  label,
+  open,
+  onClick,
+}: {
+  label: string;
+  open: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      size="icon-xs"
+      variant="ghost"
+      className="bg-transparent hover:bg-transparent aria-expanded:bg-transparent dark:hover:bg-transparent"
+      aria-label={`${open ? "收起" : "展开"}${label}`}
+      aria-expanded={open}
+      title={`${open ? "收起" : "展开"}${label}`}
+      onClick={onClick}
+    >
+      {open ? (
+        <ChevronDown aria-hidden="true" />
+      ) : (
+        <ChevronUp aria-hidden="true" />
+      )}
+    </Button>
+  );
+}
+
 export function PaperSidebar({
   documents,
   jobs,
@@ -227,17 +269,31 @@ export function PaperSidebar({
   onNewCategory: () => void;
 }) {
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
-  const {
-    view,
-    setView,
-    select,
-    selectedId,
-    setNaming,
-    setSmartEditing,
-  } = usePaperUI();
+  const { view, setView, select, selectedId, setNaming, setSmartEditing } =
+    usePaperUI();
+  const draggedCategory = useRef<string | null>(null);
+  const movingCategory = useRef(false);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [recentOpen, setRecentOpen] = useState(false);
+  const collapsedSections = prefs.collapsedSections || [];
+  const isOpen = (name: string) => !collapsedSections.includes(name);
+  const toggleSection = (name: string) =>
+    void savePaperPreferences((p) => {
+      const items = p.collapsedSections || [];
+      return {
+        ...p,
+        collapsedSections: items.includes(name)
+          ? items.filter((item) => item !== name)
+          : [...items, name],
+      };
+    });
+  const sectionToggle = (name: string) => (
+    <SectionToggle
+      label={name}
+      open={isOpen(name)}
+      onClick={() => toggleSection(name)}
+    />
+  );
   const alt = useAltKey();
   const pinned = prefs.pinned || [];
   const hidden = prefs.hidden || [];
@@ -326,7 +382,6 @@ export function PaperSidebar({
       (key) => key.startsWith("folder:") && withinCategory(name, key.slice(7)),
     );
   const tree = categoryTree(categories.filter((name) => !isHidden(name)));
-  const nested = tree.some((node) => node.children.length > 0);
   const categoryRow = (
     node: Pick<CategoryNode, "name" | "label" | "depth" | "children">,
     isPinned = false,
@@ -337,7 +392,6 @@ export function PaperSidebar({
     const expanded = open(name);
     const indent = {
       "--depth": isPinned ? 0 : node.depth,
-      "--gutter": nested && !isPinned ? "14px" : "0px",
     } as React.CSSProperties;
     if (renaming === name && !isPinned)
       return (
@@ -506,7 +560,65 @@ export function PaperSidebar({
     );
     if (isPinned) return row;
     return (
-      <div key={key} className="paper-nav-node" style={indent}>
+      <div
+        key={key}
+        className="paper-nav-node"
+        style={indent}
+        draggable
+        onDragStart={(event) => {
+          if (
+            movingCategory.current ||
+            (event.target as Element).closest("input")
+          ) {
+            event.preventDefault();
+            return;
+          }
+          draggedCategory.current = name;
+          event.dataTransfer.setData(categoryDragType, name);
+          event.dataTransfer.effectAllowed = "move";
+        }}
+        onDragOver={(event) => {
+          const from = draggedCategory.current;
+          if (
+            !from ||
+            withinCategory(name, from) ||
+            !event.dataTransfer.types.includes(categoryDragType)
+          )
+            return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "move";
+          event.currentTarget.dataset.placement = categoryPlacement(event);
+        }}
+        onDragLeave={(event) => {
+          if (!(
+            event.relatedTarget instanceof Node &&
+            event.currentTarget.contains(event.relatedTarget)
+          ))
+            delete event.currentTarget.dataset.placement;
+        }}
+        onDragEnd={() => {
+          draggedCategory.current = null;
+        }}
+        onDrop={(event) => {
+          delete event.currentTarget.dataset.placement;
+          const from = draggedCategory.current;
+          if (
+            !from ||
+            event.dataTransfer.getData(categoryDragType) !== from ||
+            withinCategory(name, from)
+          )
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          draggedCategory.current = null;
+          movingCategory.current = true;
+          void dropPaperCategory(from, name, categoryPlacement(event)).finally(
+            () => {
+              movingCategory.current = false;
+            },
+          );
+        }}
+      >
         {hasChildren && (
           <Button
             size="icon-xs"
@@ -638,8 +750,7 @@ export function PaperSidebar({
       return managedViews.includes(v) ? viewRow(v, true) : null;
     })
     .filter(Boolean);
-  const recent = recentPapers(documents, pinned, recentOpen ? 10 : 5);
-  const recentTotal = recentPapers(documents, pinned, 10).length;
+  const recent = recentPapers(documents, pinned, 10);
   const hiddenLabel = (key: string) =>
     key.startsWith("folder:")
       ? categories.includes(key.slice(7))
@@ -658,102 +769,114 @@ export function PaperSidebar({
       </nav>
       {pinnedRows.length > 0 && (
         <section>
-          <h3 className="paper-nav-heading">置顶</h3>
-          <nav className="space-y-0.5">{pinnedRows}</nav>
+          <h3 className="paper-nav-heading">置顶{sectionToggle("置顶")}</h3>
+          {isOpen("置顶") && <nav className="space-y-0.5">{pinnedRows}</nav>}
         </section>
       )}
       <section>
-        <h3 className="paper-nav-heading">阅读</h3>
-        <nav className="space-y-0.5">
-          {managedViews
-            .filter(
-              (v) =>
-                !hidden.includes(`view:${v}`) && !pinned.includes(`view:${v}`),
-            )
-            .map((v) => viewRow(v))}
-          {count("processing") > 0 && viewRow("processing")}
-          {count("questions") > 0 && viewRow("questions")}
-          {(duplicates > 0 || view === "duplicates") && viewRow("duplicates")}
-        </nav>
+        <h3 className="paper-nav-heading">阅读{sectionToggle("阅读")}</h3>
+        {isOpen("阅读") && (
+          <nav className="space-y-0.5">
+            {managedViews
+              .filter(
+                (v) =>
+                  !hidden.includes(`view:${v}`) &&
+                  !pinned.includes(`view:${v}`),
+              )
+              .map((v) => viewRow(v))}
+            {count("processing") > 0 && viewRow("processing")}
+            {count("questions") > 0 && viewRow("questions")}
+            {(duplicates > 0 || view === "duplicates") && viewRow("duplicates")}
+          </nav>
+        )}
       </section>
       <section>
         <h3 className="paper-nav-heading">
-          分类
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button size="icon-xs" variant="ghost" aria-label="新建分类" />
-              }
-            >
-              <Plus />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
-              <DropdownMenuItem onClick={onNewCategory}>
-                <Folder />
-                新建分类
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={newSmart}>
-                <Tags />
-                新建智能标签分类
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <span className="flex items-center">
+            分类
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label="新建分类"
+                  />
+                }
+              >
+                <Plus />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem onClick={onNewCategory}>
+                  <Folder />
+                  新建分类
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={newSmart}>
+                  <Tags />
+                  新建智能标签分类
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </span>
+          {sectionToggle("分类")}
         </h3>
-        <nav className="space-y-0.5">
-          {flattenCategories(
-            tree,
-            (node) => !open(node.name) && node.children.length > 0,
-          ).map((node) => categoryRow(node))}
-          {smart
-            .filter((item) => !hidden.includes(`smart:${item.id}`))
-            .map((item) => smartRow(item))}
-          {categories.length > 0 && count("unfiled") > 0 && viewRow("unfiled")}
-        </nav>
-        {hiddenItems.length > 0 && (
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="xs"
-                  className="mt-1 text-muted-foreground"
-                />
-              }
-            >
-              已隐藏 {hiddenItems.length} 项
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-48">
-              {hiddenItems.map((key) => (
-                <DropdownMenuItem
-                  key={key}
-                  onClick={() =>
-                    void savePaperPreferences((p) => setHidden(p, key, false))
+        {isOpen("分类") && (
+          <>
+            <nav className="space-y-0.5">
+              {flattenCategories(
+                tree,
+                (node) => !open(node.name) && node.children.length > 0,
+              ).map((node) => categoryRow(node))}
+              {smart
+                .filter((item) => !hidden.includes(`smart:${item.id}`))
+                .map((item) => smartRow(item))}
+              {categories.length > 0 &&
+                count("unfiled") > 0 &&
+                viewRow("unfiled")}
+            </nav>
+            {hiddenItems.length > 0 && (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      className="mt-1 text-muted-foreground"
+                    />
                   }
                 >
-                  <Eye />
-                  显示“{hiddenLabel(key)}”
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
+                  已隐藏 {hiddenItems.length} 项
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="w-48">
+                  {hiddenItems.map((key) => (
+                    <DropdownMenuItem
+                      key={key}
+                      onClick={() =>
+                        void savePaperPreferences((p) =>
+                          setHidden(p, key, false),
+                        )
+                      }
+                    >
+                      <Eye />
+                      显示“{hiddenLabel(key)}”
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+          </>
         )}
       </section>
       {recent.length > 0 && (
         <section>
-          <h3 className="paper-nav-heading">最近阅读</h3>
-          <nav className="space-y-0.5">
-            {recent.map((doc) => paperRow(doc))}
-            {recentTotal > 5 && (
-              <Button
-                variant="ghost"
-                size="xs"
-                className="text-muted-foreground"
-                onClick={() => setRecentOpen(!recentOpen)}
-              >
-                {recentOpen ? "收起" : `展开更多（${recentTotal - 5}）`}
-              </Button>
-            )}
-          </nav>
+          <h3 className="paper-nav-heading">
+            最近阅读{sectionToggle("最近阅读")}
+          </h3>
+          {isOpen("最近阅读") && (
+            <nav className="space-y-0.5">
+              {recent.map((doc) => paperRow(doc))}
+            </nav>
+          )}
         </section>
       )}
       {(trashCount > 0 || view === "trash") && (

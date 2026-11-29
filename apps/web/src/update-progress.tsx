@@ -33,14 +33,16 @@ export function useUpdateProgress() {
                   value={Math.min(100, (received / total) * 100)}
                 />
               )}
-              <span className="tabular-nums">
-                {total
-                  ? `${megabytes(received)} / ${megabytes(total)} MB`
-                  : `已下载 ${megabytes(received)} MB`}
-              </span>
-              <span className="text-xs opacity-70">
-                速度较慢时可开启代理加速。
-              </span>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="tabular-nums">
+                  {total
+                    ? `${megabytes(received)} / ${megabytes(total)} MB`
+                    : `已下载 ${megabytes(received)} MB`}
+                </span>
+                <span className="text-xs opacity-70">
+                  速度较慢时可开启代理加速。
+                </span>
+              </div>
             </div>
           ),
         });

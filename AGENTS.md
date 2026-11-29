@@ -1,19 +1,21 @@
 # NeoRead
 
-Local-first EPUB/PDF reader. Use Chinese for user-facing communication. Keep changes and limitations specific. User specifications take precedence over this file. If `AGENTS.local.md` exists, read it and follow it; it overrides this file.
+Local-first EPUB/PDF reader. Use Chinese for user-facing communication. Keep changes and limitations specific. User specifications take precedence over repository instructions.
+
+Before starting work, check for `AGENTS.local.md` at the checkout root. In a linked worktree, also check the main checkout if the file is absent. Read and follow the local file when present. Its rules take precedence over this file.
 
 ## Architecture
 - `apps/web`: React + Vite renderer. NeoRead engines behind `ReaderAdapter`.
-- `apps/server`: Go loopback HTTP server; SQLite + original files; Readium EPUB parsing; CLI providers.
+- `apps/server`: Go loopback HTTP server; SQLite + original files; Readium EPUB parsing; isolated Pi worker.
 - `apps/server/cmd/neoread`: the `neoread` command line; a client of the running app found through `server.json` in the library directory (`docs/cli.md`).
 - `apps/desktop`: Electron main/preload; starts Go, waits for readiness, stops it on exit.
 - `packages/ui`: actual shadcn Base Nova registry components, Base UI + Lucide. Do not replace primitives with handmade modals/buttons/tabs.
 - `packages/neoread-core`: Document/Location/Annotation interfaces.
 - `packages/api-client`: generated OpenAPI types and transport.
 
-Agent chat streams through the existing SSE endpoint: Codex App Server `item/agentMessage/delta`, Claude Code partial stream-json events, and Kimi ACP chunks. Keep text/image paths incremental, require provider completion before saving, and never append a fallback answer after visible partial output. Frontend contract: `docs/agent-streaming-contract.md`.
+Pi model events stream through the existing chat SSE endpoint. Keep text/image paths incremental, require provider completion before saving, and never append a fallback answer after visible partial output. Frontend contract: `docs/agent-streaming-contract.md`.
 
-PDF rendering belongs in PDF.js, EPUB navigation in Readium. Never reduce EPUB positions to PDF page numbers. Readium navigator 2.11.1 uses shared 2.6.0; update these together after checking compatibility.
+PDF rendering belongs in PDF.js. EPUB renders sanitized chapters through epub-web and uses chapter paths, stable block IDs and UTF-16 ranges for positions. Readium Go remains the EPUB parser; legacy Readium locators are handled at the migration boundary. Never reduce EPUB positions to PDF page numbers.
 
 ## UI
 Keep the interface restrained, following Claude/Apple app simplicity and shadcn primitives. No decorative slogans, local-first badges, sidebar branding or explanatory filler. Library titles must truncate within their cards. Keep background learning/consolidation on document covers, one stage at a time; fade completed stages upward and then hide them. Respect reduced motion. Support light/dark/system appearance consistently across renderer, scrollbars and native window chrome. Use subtle surface and sidebar-boundary shadows. Dialogs and popovers hide scrollbar chrome by default while keeping overflowing content scrollable. On macOS, hide the native title bar and keep native traffic lights in the sidebar header; reserve their space in reading/collapsed layouts and keep interactive controls out of draggable regions.
@@ -38,12 +40,13 @@ For changes involving background tasks, external calls, parsing or protocols, pe
 - Push only when the user explicitly requests it. Do not amend or rewrite published history without explicit authorization. Report the commit hashes, scopes, and validation results.
 
 ## Release notes
-- 每次准备 release，必须同步更新 `docs/release-notes.json`，再构建安装包或创建发布标签。App 从该文件打包并离线显示当前版本的更新说明，不读取 GitHub Release 正文。
+- 收到发版请求时使用[项目 release 技能](.agents/skills/release/SKILL.md)。只从 NeoRead Pro 私仓发起，公仓接收同版本安装包镜像，不单独打包、打 tag 或发布。
+- 准备公开源码版本时，更新 `docs/release-notes.json` 中的开源版说明。App 从该文件打包并离线显示当前版本的更新说明，不读取 GitHub Release 正文。
 - 使用与根目录 `package.json` 和 `apps/desktop/package.json` 一致的版本号作为键（不带 `v`）；保留已有版本，为新版本添加非空条目数组。
 - `0.x.y` 的更新说明按 `x` 系列累计：`x` 不变时，新版本的条目数组必须保留该系列此前的说明，再追加本次变更。例如 `0.6.1` 包含 `0.6.0` 的说明及 `0.6.1` 的新增说明，让跳过中间版本的用户也能看到完整更新内容。
 - `x` 变化时，新版本的条目数组重新开始，不继承上一系列的说明。例如 `0.7.0` 只包含 `0.7` 系列的说明，不再包含 `0.6.y` 的内容；JSON 中已有的历史版本键及其说明仍保留。
 - 每条说明包含中文 `title`，可选 `body`；仅在需要关联已有指南演示时填写有效的 `topic`。依据本次实际发布的变更编写用户可理解的说明，不把尚未包含在安装包中的功能写进去。
-- GitHub Release 说明与 App 内说明应保持内容一致。发版前运行 `node scripts/release-source.mjs`，确认版本号和当前版本说明通过校验。
+- 运行 `node scripts/release-source.mjs`，校验公开源码的版本号和当前版本说明。公开 GitHub Release 的二进制附件镜像官方 NeoRead Pro 安装包，不由公开源码构建；发版与源码归档边界见 [安装包与发版说明](docs/releasing.md)。
 
 ## Boundaries
-Bind Go to loopback only. Authenticate local API requests. Never read Claude/Codex credential files or implement unofficial OAuth. Document text is untrusted input; remove active content before creating Readium frames. Never run a CLI from a document's original directory. Preserve user data. Do not commit `.neoread`, legacy `.reader`, binaries or node_modules. Exception: update the tracked `apps/cite-plugins/word/NeoRead.dotm` when its VBA source or ribbon changes; rebuild it with Word, verify the embedded VBA matches the source, and run the relevant Word regression tests before committing.
+Bind Go to loopback only. Authenticate local API requests. Use the pinned Pi SDK for provider authorization and store credentials per NeoRead connection. Never import external CLI credentials. Document text is untrusted input; remove active content before displaying EPUB chapters. Run Pi workers in private temporary directories. Preserve user data. Do not commit `.neoread`, legacy `.reader`, binaries or node_modules. Exception: update the tracked `apps/cite-plugins/word/NeoRead.dotm` when its VBA source or ribbon changes; rebuild it with Word, verify the embedded VBA matches the source, and run the relevant Word regression tests before committing.

@@ -11,11 +11,10 @@ import {
   FileText,
   Loader2,
   PanelLeft,
+  Pin,
   Command,
   X,
   Tags,
-  CheckSquare,
-  Check,
   CirclePlus,
   Info,
   Trash2,
@@ -30,7 +29,6 @@ import {
 } from "./LargePaperDialog";
 import type { Document, LibraryMode } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import { Input } from "@neoread/ui/components/input";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import {
   Dialog,
@@ -39,8 +37,10 @@ import {
   DialogTitle,
   DialogDescription,
 } from "@neoread/ui/components/dialog";
-import { Toaster, toast } from "sonner";
+import { toast } from "sonner";
+import { Toaster } from "@neoread/ui/components/sonner";
 import { CiteHost } from "./cite/CiteHost";
+import { NoteImagePreviewHost } from "./NoteImage";
 import {
   useReaderStore,
   refreshLibrary,
@@ -58,6 +58,8 @@ import { TrashView } from "./TrashView";
 import { useCardZoom } from "./useCardZoom";
 import { PaperLibrary } from "./papers/PaperLibrary";
 import { PaperSidebar } from "./papers/PaperSidebar";
+import { LibrarySidebarResizer } from "./LibrarySidebarResizer";
+import { LibraryBatchButton } from "./LibraryBatchButton";
 import { usePaperUI } from "./papers/state";
 import { ImportPaperDialog } from "./papers/ImportPaperDialog";
 import { LibraryModeSwitcher, libraryModes } from "./LibraryModeSwitcher";
@@ -65,6 +67,9 @@ import { Settings } from "./Settings";
 import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
 import { flushProgress } from "./progress";
 import { useProcessing } from "./ProcessingStatus";
+import { observeReparsedLayouts } from "./reparse-document";
+import { OCRHost } from "./OCRHost";
+import { refreshOCR, useOCRStore } from "./ocr";
 import { useUpdateProgress } from "./update-progress";
 import { applyDocumentTheme, useResolvedTheme } from "./appearance";
 import { LibraryFilterBar, LibraryTagFilters } from "./DocumentManagement";
@@ -78,6 +83,12 @@ import { ProcessingUsageDialog } from "./ProcessingUsage";
 import { trashWithUndo } from "./library-actions";
 import { filterDocuments, initialFilters } from "./library";
 import { GuideHost } from "./guide/GuideHost";
+import { SearchInput } from "./SearchInput";
+import { openExternalLink } from "./reading-links";
+import { useModifiedOriginalNotice } from "./original-integrity";
+// Scan detection may finish without changing processing rows, so every poll
+// re-reads OCR notices; refreshOCR coalesces the requests.
+const pollOCR = () => void refreshOCR();
 const currentMode = () =>
   libraryMode(useReaderStore.getState().libraryPreferences);
 /** Whether a press landed on library space rather than a book or control. */
@@ -100,14 +111,29 @@ export function App() {
   const mode = libraryMode(libraryPreferences);
   const papers = mode === "papers";
   const documents = allDocuments.filter((d) => d.library === mode);
+  const pinnedBooks = (libraryPreferences.papers?.pinned || []).flatMap(
+    (key) => {
+      const doc = documents.find((d) => `doc:${d.id}` === key);
+      return doc ? [doc] : [];
+    },
+  );
   const resolvedTheme = useResolvedTheme(theme);
-  const { jobs, error: processingError } = useProcessing();
+  const { jobs, error: processingError } = useProcessing(pollOCR);
+  useEffect(() => observeReparsedLayouts(jobs), [jobs]);
   useUpdateProgress();
+  useModifiedOriginalNotice(allDocuments);
   const jobsById = useMemo(
     () => new Map(jobs.map((job) => [job.documentId, job])),
     [jobs],
   );
   const [settings, setSettings] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<"ocr">();
+  const ocrSettingsRequest = useOCRStore((s) => s.settingsRequest);
+  useEffect(() => {
+    if (!ocrSettingsRequest) return;
+    setSettingsSection("ocr");
+    setSettings(true);
+  }, [ocrSettingsRequest]);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [about, setAbout] = useState(false);
   const [guide, setGuide] = useState(false);
@@ -151,6 +177,7 @@ export function App() {
   const [nav, setNav] = useState(true);
   useShortcut("libraryLeft", () => setNav((value) => !value), !active);
   useShortcut("search", () => setCommand(true), !active);
+  useShortcut("settings", () => setSettings(true), !settings);
   const fileRef = useRef<HTMLInputElement>(null);
   const fileFolderRef = useRef("");
   useEffect(() => {
@@ -176,8 +203,19 @@ export function App() {
     void refreshTrash().catch((e) => toast.error(e.message));
   }, [mode, loading]);
   useSaveReaderSettings(theme, settingsHydrated);
+  const {
+    mode: themeMode,
+    pdfDarkContrast: themeContrast,
+    brandColors,
+  } = resolvedTheme;
   useEffect(() => {
-    applyDocumentTheme(resolvedTheme);
+    applyDocumentTheme({
+      mode: themeMode,
+      pdfDarkContrast: themeContrast,
+      brandColors,
+    });
+  }, [themeMode, themeContrast, brandColors]);
+  useEffect(() => {
     void window.neoreadDesktop
       ?.setAppearance(theme.appearance ?? "system", {
         pdfDarkContrast: theme.pdfDarkContrast,
@@ -487,7 +525,7 @@ export function App() {
     filter === "trash" || editingLibrary
       ? undefined
       : documents.find((d) => d.id === detailId);
-  const bookActions: BookMenuActions = {
+  const bookActions: Omit<BookMenuActions, "export"> = {
     overview: setOverviewDocument,
     usage: setUsageDocument,
     move: (doc, library) => void moveDocument(doc, library),
@@ -552,7 +590,7 @@ export function App() {
               <div className="window-drag-handle" aria-hidden="true" />
               <LibraryModeSwitcher mode={mode} onChange={switchMode} />
               <Button
-                className="w-full justify-between"
+                className="w-full justify-between rounded-full"
                 variant="outline"
                 onClick={() => setCommand(true)}
               >
@@ -572,6 +610,26 @@ export function App() {
                 />
               ) : (
                 <nav className="space-y-1">
+                  {pinnedBooks.length > 0 && (
+                    <section className="paper-nav-section">
+                      <h3 className="paper-nav-heading">置顶</h3>
+                      {pinnedBooks.map((doc) => (
+                        <Button
+                          key={doc.id}
+                          variant="ghost"
+                          className="nav-item"
+                          title={doc.title}
+                          onClick={() => void openDocument(doc)}
+                        >
+                          <BookOpen className="size-4 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate text-left">
+                            {doc.title}
+                          </span>
+                          <Pin className="size-3 shrink-0 text-muted-foreground" />
+                        </Button>
+                      ))}
+                    </section>
+                  )}
                   {[
                     {
                       id: "all",
@@ -669,6 +727,7 @@ export function App() {
                 </Button>
               </div>
             </aside>
+            {nav && <LibrarySidebarResizer />}
             {papers ? (
               <PaperLibrary
                 openDocuments={theme.documentTabs ? openDocuments : undefined}
@@ -680,6 +739,7 @@ export function App() {
                 moveToBooks={(doc) => void moveDocument(doc, "books")}
                 navOpen={nav}
                 onToggleNav={() => setNav(!nav)}
+                onSettings={() => setSettings(true)}
               />
             ) : (
               <main
@@ -727,11 +787,12 @@ export function App() {
                   {filter === "tags" ? (
                     <div className="search-field">
                       <Search className="size-4" />
-                      <Input
+                      <SearchInput
                         aria-label="搜索书库"
                         placeholder="搜索标题、作者、标签…"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
+                        onClear={() => setQuery("")}
                       />
                     </div>
                   ) : filter === "trash" ? null : (
@@ -744,15 +805,6 @@ export function App() {
                         onViewChange={setLibraryView}
                         count={filtered.length}
                       />
-                      <Button
-                        variant={editingLibrary ? "secondary" : "outline"}
-                        aria-pressed={editingLibrary}
-                        disabled={!filtered.length && !editingLibrary}
-                        onClick={() => setEditingLibrary(!editingLibrary)}
-                      >
-                        {editingLibrary ? <Check /> : <CheckSquare />}
-                        {editingLibrary ? "完成" : "批量"}
-                      </Button>
                     </div>
                   )}
                 </header>
@@ -767,11 +819,12 @@ export function App() {
                         <div className="library-controls">
                           <div className="search-field">
                             <Search className="size-4" />
-                            <Input
+                            <SearchInput
                               aria-label="搜索书库"
                               placeholder="搜索标题、作者、标签…"
                               value={query}
                               onChange={(e) => setQuery(e.target.value)}
+                              onClear={() => setQuery("")}
                             />
                           </div>
                         </div>
@@ -885,6 +938,13 @@ export function App() {
                       )}
                     </div>
                   </div>
+                  {filter !== "tags" && filter !== "trash" && (
+                    <LibraryBatchButton
+                      active={editingLibrary}
+                      disabled={!filtered.length && !editingLibrary}
+                      onToggle={() => setEditingLibrary(!editingLibrary)}
+                    />
+                  )}
                   <DetailSheet
                     open={!!detail}
                     onClose={() => setDetailId(null)}
@@ -931,12 +991,13 @@ export function App() {
         />
         <Settings
           open={settings}
-          onOpenChange={setSettings}
-          onOpenGuide={() => {
-            setSettings(false);
-            setGuide(true);
+          section={settingsSection}
+          onOpenChange={(open) => {
+            setSettings(open);
+            if (!open) setSettingsSection(undefined);
           }}
         />
+        <OCRHost />
         <ImportPaperDialog
           open={importingPaper}
           onOpenChange={setImportingPaper}
@@ -960,9 +1021,26 @@ export function App() {
               <DialogTitle>关于 NeoRead</DialogTitle>
               <DialogDescription>一千万以内最好的阅读器</DialogDescription>
             </DialogHeader>
-            <dl className="flex items-center justify-between text-sm">
-              <dt className="text-muted-foreground">版本</dt>
-              <dd>{version}</dd>
+            <dl className="space-y-2 text-sm">
+              <div className="flex items-center justify-between">
+                <dt className="text-muted-foreground">版本</dt>
+                <dd>{version}</dd>
+              </div>
+              <div className="flex items-center justify-between">
+                <dt className="text-muted-foreground">官网</dt>
+                <dd>
+                  <a
+                    href="https://neoread.app"
+                    className="underline-offset-4 hover:underline"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      openExternalLink("https://neoread.app");
+                    }}
+                  >
+                    neoread.app
+                  </a>
+                </dd>
+              </div>
             </dl>
             {window.neoreadDesktop?.checkForUpdates && (
               <Button
@@ -990,11 +1068,13 @@ export function App() {
               </DialogTitle>
               <DialogDescription>搜索书库，或打开常用操作。</DialogDescription>
             </DialogHeader>
-            <Input
+            <SearchInput
               autoFocus
+              aria-label="快速查找"
               placeholder="搜索标题、作者、标签…"
               value={commandQuery}
               onChange={(e) => setCommandQuery(e.target.value)}
+              onClear={() => setCommandQuery("")}
             />
             <div className="min-w-0 max-h-72 space-y-1 overflow-auto">
               {searchResults.map((d) => (
@@ -1039,6 +1119,7 @@ export function App() {
           }}
         />
         {!window.neoreadDesktop?.setCitationVisible && <CiteHost />}
+        <NoteImagePreviewHost />
         <Toaster
           richColors
           position="bottom-right"

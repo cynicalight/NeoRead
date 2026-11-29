@@ -85,8 +85,8 @@ const agentCards = [0, 1, 2, 3].map((i) => ({
   h: 70,
 }));
 const providers = [
-  { name: "Codex", mark: "C", tint: "#10a37f" },
-  { name: "Claude Code", mark: "*", tint: "#d97757" },
+  { name: "ChatGPT", mark: "C", tint: "#10a37f" },
+  { name: "Claude", mark: "*", tint: "#d97757" },
   { name: "Kimi", mark: "K", tint: "#3b3b3b" },
   { name: "API", mark: "API", tint: "#6366f1" },
 ];
@@ -160,7 +160,7 @@ function checking(
   ];
 }
 
-const sdkOptions = ["Codex", "Claude Code", "Kimi", "API"];
+const sdkOptions = ["ChatGPT", "Claude", "Kimi", "API"];
 const menuRow = (x: number, y: number, w: number, i: number) => ({
   x: x + 4,
   y: y + 4 + i * 26,
@@ -202,10 +202,10 @@ const detect = scene({
             ? checking(f, "open", 1300)
             : checking(f, "recheck", 900),
         },
-        { badge: "未安装" },
+        { badge: "未连接" },
         { badge: "未配置", note: "点击卡片配置你的 API Key" },
       ];
-      agentPanel(f, f.after("pick") ? "Claude Code" : "Codex", states);
+      agentPanel(f, f.after("pick") ? "Claude" : "ChatGPT", states);
       if (f.hover(refreshButton))
         tooltip(
           f,
@@ -216,53 +216,13 @@ const detect = scene({
       if (f.between("sdk", "pick"))
         menu(f, sdkSelect.x, sdkSelect.y + 30, sdkSelect.w, sdkOptions, {
           appear: f.progress("sdk", 150),
-          selected: "Codex",
+          selected: "ChatGPT",
         });
     });
   },
 });
 
-// Terminal login, then a recheck in NeoRead.
-const term: Rect = { x: 22, y: 46, w: 360, h: 300 };
-const loginPanel: Rect = { x: 400, y: 96, w: 220, h: 170 };
-const loginRefresh = {
-  x: loginPanel.x + loginPanel.w - 34,
-  y: loginPanel.y + 12,
-  w: 22,
-  h: 22,
-};
-
-const loginCommand = "claude auth login";
-
-const loginScript = script({ x: 200, y: 372 })
-  .wait(400)
-  .move({ x: 210, y: 210 }, 600)
-  .click("focus")
-  .wait(200)
-  .type("cmd", loginCommand)
-  .wait(400)
-  .mark("browser")
-  .wait(1300)
-  .mark("done")
-  .wait(800)
-  .move(loginRefresh, 800)
-  .click("recheck")
-  .wait(1600)
-  .build(1800);
-
-const terminalLines = (f: Frame) => {
-  const lines: TerminalLine[] = [
-    { text: `~ % ${f.typed(loginCommand, "cmd")}` },
-  ];
-  if (f.after("browser"))
-    lines.push({ text: "Opening browser to sign in…", color: "#a1a1aa" });
-  if (f.after("done")) {
-    lines.push({ text: "Login successful.", color: "#4ade80" });
-    lines.push({ text: "~ % " });
-  }
-  return lines;
-};
-
+// Account connection in the NeoRead settings dialog.
 interface TerminalLine {
   text: string;
   color?: string;
@@ -301,55 +261,38 @@ function terminal(f: Frame, r: Rect, lines: TerminalLine[], focus: boolean) {
   }
 }
 
+const loginAction: Rect = { x: 226, y: 185, w: 188, h: 32 };
 const login = scene({
-  script: loginScript,
+  script: script({ x: 320, y: 340 })
+    .wait(450)
+    .move(loginAction, 600)
+    .click("authorize")
+    .wait(1400)
+    .mark("connected")
+    .build(1400),
   draw(f) {
     const { p, c } = f;
     chrome(f);
-    terminal(f, term, terminalLines(f), f.after("focus"));
-
-    p.text("NeoRead", loginPanel.x, 36, {
-      size: 11,
-      weight: 600,
-      color: c.mutedForeground,
-    });
-    p.box(loginPanel, { fill: c.popover, radius: 12, shadow: 14 });
-    p.text("Agent 连接", loginPanel.x + 16, loginPanel.y + 23, {
-      size: 12,
-      weight: 600,
-    });
-    button(f, loginRefresh, "", "ghost", { icon: glyphs.refresh });
-    const r = {
-      x: loginPanel.x + 14,
-      y: loginPanel.y + 46,
-      w: loginPanel.w - 28,
-      h: 72,
-    };
-    p.box(r, { stroke: c.border, radius: 10 });
-    providerMark(f, r.x + 12, r.y + 12, "*", "#d97757");
-    p.text("Claude Code", r.x + 42, r.y + 23, { size: 12.5, weight: 600 });
-    const state: [CheckState, CheckState] = f.after("recheck")
-      ? checking(f, "recheck", 700)
-      : ["failed", "failed"];
-    checks(f, r.x + 14, r.y + 52, state);
-    if (f.hover(loginRefresh))
-      tooltip(f, center(loginRefresh).x, loginRefresh.y - 2, "重新检测 Agent");
-    if (!f.after("recheck"))
-      p.text("登录后回到这里重新检测", loginPanel.x + 16, loginPanel.y + 140, {
-        size: 10.5,
-        color: c.mutedForeground,
-      });
-    else
-      p.alpha(f.progress("recheck", 300, 1200), () =>
-        p.text("可以开始使用了", loginPanel.x + 16, loginPanel.y + 140, {
-          size: 10.5,
-          color: c.success,
-        }),
+    p.box(
+      { x: 176, y: 110, w: 288, h: 150 },
+      { fill: c.popover, radius: 12, shadow: 14 },
+    );
+    p.text("Agent", 202, 147, { size: 15, weight: 600 });
+    if (!f.after("authorize")) {
+      button(f, loginAction, "ChatGPT · 未连接", "outline");
+    } else {
+      p.text(
+        f.after("connected") ? "ChatGPT 已连接" : "请在浏览器中完成授权",
+        202,
+        183,
+        { size: 12, color: c.mutedForeground },
       );
+      if (!f.after("connected"))
+        button(f, { ...loginAction, y: 207 }, "取消", "outline");
+    }
   },
 });
 
-// API key.
 const urlInput = { x: D.x + 20, y: D.y + 62, w: D.w - 40, h: 28 };
 const keyInput = { x: D.x + 20, y: D.y + 98, w: D.w - 100, h: 28 };
 const saveButton = { x: D.x + D.w - 72, y: D.y + 98, w: 52, h: 28 };
@@ -382,10 +325,10 @@ const apiScene = scene({
     library(f);
     dialog(f, D, 1, () => {
       if (!f.after("api", 120)) {
-        agentPanel(f, "Codex", [
+        agentPanel(f, "ChatGPT", [
           { checks: ["passed", "passed"] },
           { checks: ["passed", "passed"] },
-          { badge: "未安装" },
+          { badge: "未连接" },
           { badge: "未配置", note: "点击卡片配置你的 API Key" },
         ]);
         return;
@@ -484,7 +427,7 @@ const models = scene({
       tabs(f, settingsTabs, ["Agent", "显示", "阅读", "论文库"], 0);
       p.text("Agent 连接", D.x + 22, D.y + 99, { size: 12, weight: 600 });
       p.text("Agent SDK", D.x + 22, D.y + 124, { size: 11.5 });
-      select(f, sdkSelect, "Codex");
+      select(f, sdkSelect, "ChatGPT");
       const luna = f.after("luna");
       const low = f.after("low");
       p.text("问答", D.x + 22, modelRows.chat, { size: 11.5 });
@@ -542,10 +485,17 @@ const models = scene({
 });
 
 // Import by link.
-const I: Rect = { x: 170, y: 92, w: 300, h: 214 };
-const refInput = { x: I.x + 18, y: I.y + 70, w: I.w - 36 - 72, h: 28 };
-const importSubmit = { x: I.x + I.w - 18 - 66, y: I.y + 70, w: 66, h: 28 };
-const choosePDF = { x: I.x + 18, y: I.y + 136, w: I.w - 36, h: 26 };
+const I: Rect = { x: 170, y: 86, w: 300, h: 232 };
+const choosePDF = { x: I.x + 18, y: I.y + 44, w: I.w - 36, h: 26 };
+const refInput = { x: I.x + 18, y: I.y + 80, w: I.w - 36 - 72, h: 28 };
+const importSubmit = { x: I.x + I.w - 18 - 66, y: I.y + 80, w: 66, h: 28 };
+const importFolder = { x: I.x + I.w - 18 - 132, y: I.y + 118, w: 132, h: 26 };
+const migrationButton = (i: number) => ({
+  x: I.x + 18 + i * ((I.w - 36 + 8) / 2),
+  y: I.y + 188,
+  w: (I.w - 36 - 8) / 2,
+  h: 26,
+});
 const paperURL = "https://arxiv.org/abs/1706.03762";
 
 function importDialog(
@@ -556,18 +506,9 @@ function importDialog(
   const { p, c } = f;
   dialog(f, I, o.appear, () => {
     p.text("导入论文", I.x + 18, I.y + 25, { size: 13.5, weight: 600 });
-    p.text(
-      "arXiv 编号、DOI、论文页面或 PDF 链接、完整标题",
-      I.x + 18,
-      I.y + 47,
-      {
-        size: 10.5,
-        color: c.mutedForeground,
-        max: I.w - 36,
-      },
-    );
+    button(f, choosePDF, "选择 PDF 文件", "outline", { icon: glyphs.file });
     input(f, refInput, value, {
-      placeholder: "例如 2401.01234 或 10.1145/…",
+      placeholder: "arXiv 编号、DOI、链接或标题",
       focus: o.focus,
     });
     if (o.busy) {
@@ -587,20 +528,16 @@ function importDialog(
         });
       });
     } else button(f, importSubmit, "导入", "primary");
-    p.line(I.x + 18, I.y + 118, I.x + I.w / 2 - 14, I.y + 118, c.border);
-    p.line(I.x + I.w / 2 + 14, I.y + 118, I.x + I.w - 18, I.y + 118, c.border);
-    p.text("或", I.x + I.w / 2, I.y + 118, {
+    p.text("导入到分类", I.x + 18, importFolder.y + 13, { size: 11.5 });
+    select(f, importFolder, "不放入分类");
+    p.line(I.x + 18, I.y + 158, I.x + I.w - 18, I.y + 158, c.border);
+    p.text("从其他软件迁移", I.x + 18, I.y + 174, {
       size: 10.5,
-      align: "center",
+      weight: 500,
       color: c.mutedForeground,
     });
-    button(f, choosePDF, "选择 PDF 文件", "outline", { icon: glyphs.file });
-    button(
-      f,
-      { ...choosePDF, y: choosePDF.y + 34 },
-      "从 Zotero 导入",
-      "outline",
-    );
+    button(f, migrationButton(0), "从 Zotero 导入", "outline");
+    button(f, migrationButton(1), "从 EndNote 导入", "outline");
   });
 }
 
@@ -767,7 +704,7 @@ const pdf = scene({
 
 // Reading modes.
 const modeTabs = { x: 360, y: 8, w: 222, h: 28 };
-const modeLabels = ["仅原文", "原文译文", "仅译文"];
+const modeLabels = ["原文", "对照", "重排", "译文"];
 const content: Rect = { x: 8, y: 44, w: 624, h: 348 };
 const source =
   "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks that include an encoder and a decoder. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely.";
@@ -808,15 +745,15 @@ function translatedText(f: Frame, x: number, width: number) {
 
 const modeScript = script({ x: 470, y: 230 })
   .wait(900)
-  .move(tabRects(modeTabs, 3)[1], 700)
+  .move(tabRects(modeTabs, 4)[1], 700)
   .click("parallel")
   .wait(1300)
   .mark("parallelShown")
   .wait(900)
-  .move(tabRects(modeTabs, 3)[2], 500)
+  .move(tabRects(modeTabs, 4)[3], 500)
   .click("translation")
   .wait(2000)
-  .move(tabRects(modeTabs, 3)[0], 500)
+  .move(tabRects(modeTabs, 4)[0], 500)
   .click("source")
   .wait(400)
   .build(1400);
@@ -829,7 +766,7 @@ const modes = scene({
     const mode = f.after("source")
       ? 0
       : f.after("translation")
-        ? 2
+        ? 3
         : f.after("parallel")
           ? 1
           : 0;
@@ -840,7 +777,7 @@ const modes = scene({
     card(f, content);
     p.alpha(changed ? f.progress(changed, 260) : 1, () => {
       if (mode === 0) sourceText(f, content.x + 110, content.w - 220);
-      if (mode === 2) translatedText(f, content.x + 110, content.w - 220);
+      if (mode === 3) translatedText(f, content.x + 110, content.w - 220);
       if (mode === 1) {
         const half = content.w / 2;
         sourceText(f, content.x + 26, half - 46);
@@ -1560,7 +1497,7 @@ const overview = scene({
 });
 
 // Zotero migration.
-const zoteroButton = { ...choosePDF, y: choosePDF.y + 34 };
+const zoteroButton = migrationButton(0);
 const Z: Rect = { x: 96, y: 30, w: 448, h: 340 };
 const scanButton = { x: Z.x + 18, y: Z.y + 178, w: 96, h: 28 };
 const selectAll = { x: Z.x + Z.w - 18 - 84, y: Z.y + 84, w: 84, h: 24 };
@@ -1814,7 +1751,10 @@ const connector = scene({
     if (!f.after("open")) return;
     p.alpha(f.progress("open", 180), () => {
       p.box(P, { fill: c.popover, radius: 10, shadow: 18, stroke: c.border });
-      p.text("NeoRead Connector", P.x + 14, P.y + 24, { size: 13, weight: 600 });
+      p.text("NeoRead Connector", P.x + 14, P.y + 24, {
+        size: 13,
+        weight: 600,
+      });
       p.text("保存当前页面的 PDF 论文。", P.x + 14, P.y + 46, {
         size: 10.5,
         color: c.mutedForeground,
@@ -1849,7 +1789,7 @@ const connector = scene({
       else
         paragraph(
           f,
-          "首次收录时，Chrome 会请求网站访问权限。",
+          "首次收录时，浏览器会请求网站访问权限。",
           P.x + 14,
           P.y + 236,
           P.w - 28,
@@ -1973,7 +1913,7 @@ const ranks = scene({
     const appear = f.after("close") ? 1 - f.progress("close", 200) : 1;
     dialog(f, D, appear, () => {
       settingsFrame(f);
-      tabs(f, settingsTabs, ["Agent", "显示", "阅读", "论文库"], 1);
+      tabs(f, settingsTabs, ["Agent", "显示", "阅读", "论文库"], 3);
       p.text("期刊指标", D.x + 22, D.y + 99, { size: 12, weight: 600 });
       checkbox(f, D.x + 28, D.y + 126, true);
       p.text("在论文库显示 easyScholar 期刊指标", D.x + 42, D.y + 126, {
@@ -2416,7 +2356,306 @@ const cli = scene({
   },
 });
 
+// Reading interaction settings, in the same order as the real settings panel.
+const interactionLabels = [
+  "多文档标签页",
+  "自动复制选中文字",
+  "原文译文悬停关联",
+  "点击段落聚焦",
+];
+const interactionY = (i: number) => D.y + 130 + i * 44;
+const interactionToggle = (i: number): Rect => ({
+  x: D.x + D.w - 48,
+  y: interactionY(i) - 8,
+  w: 26,
+  h: 16,
+});
+
+function readingSettings(f: Frame, active: number) {
+  dialog(f, D, 1 - f.progress("close", 240), () => {
+    const { p, c } = f;
+    settingsFrame(f);
+    tabs(f, settingsTabs, ["Agent", "显示", "阅读", "论文库"], 2);
+    p.text("阅读交互", D.x + 22, D.y + 99, { size: 12, weight: 600 });
+    interactionLabels.forEach((label, i) => {
+      const r = interactionToggle(i);
+      const on = i === active ? f.progress("on", 220) : i === 1 ? 0 : 1;
+      p.text(label, D.x + 22, interactionY(i), { size: 11.5 });
+      p.box(r, { fill: c.input, radius: 8 });
+      p.alpha(on, () => p.box(r, { fill: c.primary, radius: 8 }));
+      p.circle(
+        r.x + 8 + on * 10,
+        r.y + 8,
+        5.5,
+        on > 0.5 ? c.primaryForeground : c.background,
+      );
+    });
+  });
+}
+
+const reflowPairs = [
+  [
+    "We propose a new simple network architecture, the Transformer, based solely on attention mechanisms.",
+    "我们提出一种仅基于注意力机制的新型网络架构：Transformer。",
+  ],
+  [
+    "Attention connects distant positions directly, without recurrence or convolutions.",
+    "注意力直接连接相距较远的位置，无需循环或卷积结构。",
+  ],
+  [
+    "Experiments show better translation quality with significantly less time to train.",
+    "实验表明，模型在提升翻译质量的同时，显著缩短了训练时间。",
+  ],
+];
+const reflow = scene({
+  pointerScale: 1.5,
+  script: script({ x: 470, y: 360 })
+    .wait(500)
+    .move(tabRects(modeTabs, 4)[2], 800)
+    .click("reflow")
+    .move({ x: 566, y: 330 }, 650)
+    .wait(3000)
+    .build(1200),
+  draw(f) {
+    const { p, c } = f;
+    readingToolbar(f, f.after("reflow") ? 2 : 0);
+    card(f, content);
+    p.alpha(1 - f.progress("reflow", 350), () => {
+      p.text("Attention Is All You Need", 320, 83, {
+        size: 16,
+        weight: 600,
+        align: "center",
+      });
+      [54, 338].forEach((x) =>
+        p.bars(
+          { x, y: 124, w: 240, h: 230 },
+          [1, 0.95, 1, 0.88, 1, 0.97, 0.7, 1, 0.95, 1, 0.84, 1, 0.9, 0.6],
+          { gap: 16, height: 4 },
+        ),
+      );
+    });
+    p.alpha(f.progress("reflow", 350), () => {
+      p.text("Abstract", 104, 78, { size: 14, weight: 600 });
+      let y = 108;
+      reflowPairs.forEach(([en, zh], i) => {
+        p.alpha(f.progress("reflow", 350, i * 170), () => {
+          const next = paragraph(f, en, 104, y, 432, {
+            size: 11.5,
+            leading: 18,
+          });
+          paragraph(f, zh, 104, next + 7, 432, {
+            size: 11,
+            leading: 18,
+            color: c.mutedForeground,
+          });
+        });
+        y += 88;
+      });
+    });
+  },
+});
+
+const focusBlock = (i: number): Rect => ({
+  x: 30,
+  y: 97 + i * 80,
+  w: 580,
+  h: 68,
+});
+const blockFocus = scene({
+  pointerScale: 1.5,
+  script: script({ x: 568, y: 350 })
+    .wait(500)
+    .move({ x: 185, y: 278 }, 850)
+    .click("third")
+    .wait(1700)
+    .move({ x: 190, y: 198 }, 750)
+    .click("second")
+    .wait(1200)
+    .move({ x: 555, y: 343 }, 500)
+    .mark("hint")
+    .wait(2800)
+    .build(1200),
+  draw(f) {
+    const { p, c } = f;
+    readingToolbar(f, 1);
+    card(f, content);
+    p.line(320, 64, 320, 344, c.border);
+    p.text("Abstract", 42, 77, { size: 13, weight: 600 });
+    p.text("摘要", 338, 77, { size: 13, weight: 600 });
+    reflowPairs.forEach(([en, zh], i) => {
+      const r = focusBlock(i);
+      const focused =
+        i === 2
+          ? f.progress("third", 260) * (1 - f.progress("second", 260))
+          : i === 1
+            ? f.progress("second", 260)
+            : 0;
+      p.alpha(focused, () =>
+        p.box(r, {
+          fill: c.dark ? "rgb(255 255 255 / 7%)" : "rgb(0 0 0 / 5%)",
+          stroke: "rgb(128 128 128 / 22%)",
+          radius: 7,
+        }),
+      );
+      paragraph(f, en, 42, r.y + 14, 258, { size: 11.5, leading: 18 });
+      paragraph(f, zh, 338, r.y + 14, 258, { size: 11.5, leading: 19 });
+    });
+    callout(
+      f,
+      320,
+      355,
+      "不喜欢可在「设置 → 阅读」关闭",
+      f.progress("hint", 250),
+    );
+  },
+});
+
+const autoCopy = scene({
+  pointerScale: 1.5,
+  still: "copied",
+  script: script({ x: 470, y: 360 })
+    .wait(500)
+    .move(interactionToggle(1), 800)
+    .click("on")
+    .wait(600)
+    .move(settingsClose, 600)
+    .click("close")
+    .wait(450)
+    .move(selectionStart, 700)
+    .mark("down")
+    .move(selectionEnd, 1200)
+    .mark("up")
+    .wait(450)
+    .mark("copied")
+    .wait(1500)
+    .move({ x: 465, y: 300 }, 650)
+    .wait(1000)
+    .build(1200),
+  draw(f) {
+    const { p } = f;
+    readerTop(f);
+    card(f, page);
+    const lines = wrap(f, pageText, textWidth, 11.5);
+    selection(f, lines);
+    p.text("Abstract", textX, page.y + 30, { size: 13, weight: 600 });
+    lines.forEach((line, i) => p.text(line, textX, lineY(i), { size: 11.5 }));
+    assistantSide(f);
+    sideHint(f);
+    readingSettings(f, 1);
+    toast(
+      f,
+      "已复制",
+      f.progress("up", 200, 150) * (1 - f.progress("up", 250, 2300)),
+    );
+  },
+});
+
+// Table layout uses the same journal badges as the list layout.
+const rankTable = scene({
+  pointerScale: 1.5,
+  script: script({ x: 570, y: 370 })
+    .wait(450)
+    .move({ x: 513, y: 38 }, 650)
+    .click("table")
+    .wait(500)
+    .mark("badges")
+    .move({ x: 266, y: 171 }, 750)
+    .wait(1500)
+    .move({ x: 267, y: 233 }, 650)
+    .wait(2000)
+    .build(1400),
+  draw(f) {
+    const { p, c } = f;
+    sidebar(f);
+    card(f);
+    libraryHeader(f);
+    // Explicit layout controls keep the switch gesture recognizable.
+    tabs(
+      f,
+      { x: 473, y: 24, w: 76, h: 26 },
+      ["列表", "表格"],
+      f.after("table") ? 1 : 0,
+    );
+    if (!f.after("table")) {
+      rankedPapers
+        .slice(0, 4)
+        .forEach((paper, i) =>
+          paperRow(f, main.y + 60 + i * 62, paper.title, paper.meta),
+        );
+      return;
+    }
+    const left = main.x + 16;
+    p.box(
+      { x: left, y: 67, w: main.w - 32, h: 28 },
+      { fill: c.muted, radius: 4 },
+    );
+    [
+      ["标题", left + 8],
+      ["年份", 468],
+      ["出处", 516],
+    ].forEach(([label, x]) =>
+      p.text(String(label), Number(x), 81, {
+        size: 10,
+        color: c.mutedForeground,
+      }),
+    );
+    const rows = [
+      {
+        title: "Attention Is All You Need",
+        year: "2017",
+        venue: "NeurIPS",
+        ranks: [["CCF A", "high"]],
+      },
+      {
+        title: "Highly accurate protein structure prediction",
+        year: "2021",
+        venue: "Nature",
+        ranks: [
+          ["SCI Q1", "high"],
+          ["中科院 1区", "high"],
+          ["IF 50.5", "high"],
+        ],
+      },
+      {
+        title: "BERT: Pre-training of Deep Bidirectional Transformers",
+        year: "2019",
+        venue: "NAACL",
+        ranks: [["CCF B", "mid"]],
+      },
+      {
+        title: "Graph Neural Networks: A Review",
+        year: "2020",
+        venue: "AI Open",
+        ranks: [
+          ["SCI Q2", "mid"],
+          ["中科院 2区", "mid"],
+        ],
+      },
+    ] as const;
+    rows.forEach((row, i) => {
+      const y = 114 + i * 62;
+      p.text(row.title, left + 8, y, { size: 10.5, weight: 500, max: 274 });
+      p.text(row.year, 468, y, { size: 10, color: c.mutedForeground });
+      p.text(row.venue, 516, y, {
+        size: 10,
+        color: c.mutedForeground,
+        max: 88,
+      });
+      p.alpha(f.progress("badges", 350, i * 140), () => {
+        let x = left + 8;
+        for (const [label, tone] of row.ranks)
+          x += rankBadge(f, x, y + 23, label, tone) + 5;
+      });
+      p.line(left, y + 43, 616, y + 43, c.border);
+    });
+  },
+});
+
 export const scenes = {
+  reflow,
+  blockFocus,
+  autoCopy,
+  rankTable,
   detect,
   login,
   api: apiScene,

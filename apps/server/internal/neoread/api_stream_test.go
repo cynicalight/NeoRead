@@ -67,19 +67,25 @@ func TestCompletionStreamBoundaries(t *testing.T) {
 			t.Fatalf("length=%d %v", len(result.Text), err)
 		}
 	})
-	t.Run("answer-limit", func(t *testing.T) {
-		wire := `data: {"choices":[{"index":0,"delta":{"content":"` + strings.Repeat("a", (1<<20)+1) + `"}}]}` + "\n\n"
-		_, err := readCompletionStream(t.Context(), strings.NewReader(wire), nil)
-		if errorKind(err) != ErrorLimit {
-			t.Fatal(err)
+	t.Run("large-answer-and-reasoning", func(t *testing.T) {
+		answer := strings.Repeat("a", (1<<20)+1)
+		reasoning := strings.Repeat("r", (1<<20)+1)
+		wire := "data: " + jsonText(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{"content": answer, "reasoning_content": reasoning}}}}) + "\n\n" + stop + end
+		var observed strings.Builder
+		result, err := readCompletionStream(t.Context(), strings.NewReader(wire), func(e ProviderEvent) error { observed.WriteString(e.Reasoning); return nil })
+		if err != nil || result.Text != answer || observed.String() != reasoning {
+			t.Fatalf("large result lost: text=%d reasoning=%d %v", len(result.Text), observed.Len(), err)
 		}
 	})
-	t.Run("frame-limit", func(t *testing.T) {
-		_, err := readCompletionStream(t.Context(), strings.NewReader("data: "+strings.Repeat("a", maxProviderFrame)), nil)
-		if err == nil {
-			t.Fatal("accepted oversized frame")
+	t.Run("large-frame", func(t *testing.T) {
+		answer := strings.Repeat("a", (8<<20)+1)
+		wire := "data: " + jsonText(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{"content": answer}}}}) + "\n\n" + stop + end
+		result, err := readCompletionStream(t.Context(), strings.NewReader(wire), nil)
+		if err != nil || result.Text != answer {
+			t.Fatalf("large frame lost: text=%d %v", len(result.Text), err)
 		}
 	})
+
 }
 
 type oneByteReader struct{ io.Reader }
@@ -144,10 +150,11 @@ func TestAPIHTTPBoundaries(t *testing.T) {
 }
 
 func TestAPIFallbackStreamsOverHTTP(t *testing.T) {
+	piTestRuntime(t)
 	for _, provider := range []string{"codex", "claude", "kimi"} {
 		for _, vision := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/image=%t", provider, vision), func(t *testing.T) {
-				fakeAgent(t, provider, "fail-before")
+
 				gate := make(chan struct{})
 				var released sync.Once
 				defer released.Do(func() { close(gate) })
@@ -222,7 +229,7 @@ func TestAPIFallbackStreamsOverHTTP(t *testing.T) {
 						fallback++
 					case "done":
 						done++
-					case "delta":
+					case "draft", "delta":
 						if fallback != 1 {
 							t.Fatal("delta before fallback")
 						}
@@ -232,8 +239,10 @@ func TestAPIFallbackStreamsOverHTTP(t *testing.T) {
 						if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &e) != nil {
 							t.Fatal(line)
 						}
-						text += e.Text
-						if text == "首段" {
+						if event == "delta" {
+							text += e.Text
+						}
+						if event == "draft" && e.Text == "首段" {
 							var count int
 							if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages").Scan(&count); err != nil || count != 1 {
 								t.Fatal("premature save", count, err)

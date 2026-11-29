@@ -4,6 +4,7 @@ import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
 import type { Message } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
+import { Badge } from "@neoread/ui/components/badge";
 import { ScrollArea } from "@neoread/ui/components/scroll-area";
 import {
   Trace,
@@ -53,6 +54,7 @@ export function chatRows(state: ChatSnapshot): ChatRow[] {
           documentId: "",
           role: "user",
           content: pending.input.prompt,
+          skill: pending.input.skill,
           context: pending.input.context,
           readingLocation: pending.input.readingLocation,
           references: pending.input.references,
@@ -72,6 +74,7 @@ export function AssistantPanel({
   onRegenerate,
   regenerateDisabled = false,
   renderAnswer = (_message, content) => content,
+  renderPendingAnswer = (_answer, content) => content,
 }: {
   session: ChatSession;
   empty: ReactNode;
@@ -80,11 +83,20 @@ export function AssistantPanel({
   onRegenerate: () => void;
   regenerateDisabled?: boolean;
   renderAnswer?: (message: Message, content: ReactNode) => ReactNode;
+  /**
+   * Wraps the current unsaved answer from its first render until it is saved,
+   * so the streaming renderer never remounts when read sources arrive.
+   */
+  renderPendingAnswer?: (
+    answer: PendingAnswer,
+    content: ReactNode,
+  ) => ReactNode;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const scroll = useChatScroll(state.pending?.key);
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
+  const regenerable = retryAction === "regenerate";
   return (
     <div className="chat-thread">
       <ScrollArea className="chat-scroll" viewportRef={scroll.viewportRef}>
@@ -98,7 +110,12 @@ export function AssistantPanel({
               content = answer
                 ? answer.content + (answer.draft || "")
                 : (message?.content ?? "");
-            const reasoning = answer?.reasoning ?? message?.reasoning ?? "";
+            // Reasoning of only line breaks has nothing to show.
+            const reasoning = (
+              answer?.reasoning ??
+              message?.reasoning ??
+              ""
+            ).trim();
             const waiting =
               answer?.phase === "generating" &&
               !content &&
@@ -167,49 +184,63 @@ export function AssistantPanel({
                 {assistant ? (
                   message ? (
                     renderAnswer(message, markdown)
+                  ) : answer && answer === pending ? (
+                    renderPendingAnswer(answer, markdown)
                   ) : (
                     markdown
                   )
                 ) : (
                   <>
                     {message && references(message)}
+                    {message?.skill && (
+                      <Badge
+                        variant="secondary"
+                        className="mb-1 max-w-full bg-background"
+                      >
+                        <span className="truncate">/{message.skill}</span>
+                      </Badge>
+                    )}
                     <div className="chat-question">{content}</div>
                   </>
                 )}
                 {answer?.fallback && (
                   <p className="chat-status">{answer.fallback}</p>
                 )}
-                {answer?.notice && !waiting && !answer.activity && (
+                {answer?.notice && !waiting && !answer.activity && !regenerable && (
                   <p role="status" className="chat-status">
                     {answer.notice}
                   </p>
                 )}
-                {assistant && !!content && (
-                  <AnswerActions content={content} timestamp={timestamp} />
+                {assistant && (!!content || (answer && regenerable)) && (
+                  <AnswerActions
+                    content={content}
+                    timestamp={timestamp}
+                    onRegenerate={answer && regenerable ? onRegenerate : undefined}
+                    regenerateDisabled={state.busy || regenerateDisabled}
+                    status={answer && regenerable ? answer.notice : undefined}
+                  />
                 )}
                 {message && extras(message)}
               </div>
             );
           })}
-          {retryAction && (
+          {retryAction && retryAction !== "regenerate" && (
             <Button
               variant="ghost"
               size="sm"
-              disabled={
-                state.busy ||
-                (retryAction === "regenerate" && regenerateDisabled)
-              }
-              onClick={() =>
-                retryAction === "regenerate"
-                  ? onRegenerate()
-                  : void session.retrySync()
-              }
+              disabled={state.busy}
+              onClick={() => {
+                if (retryAction === "continue") void session.continueRun();
+                else if (retryAction === "reconnect") void session.reconnect();
+                else void session.retrySync();
+              }}
             >
               {
                 {
                   reload: "重新加载",
                   sync: "恢复回答",
-                  regenerate: "重新生成",
+                  continue: "继续",
+                  reconnect: "重新连接",
                 }[retryAction]
               }
             </Button>

@@ -74,7 +74,7 @@ func TestRetranslationPreservesTextFormulasAndSnapshotAcrossRestart(t *testing.T
 	}
 	assertVisibleOldTranslation(t, s)
 	items, _ := s.translations("doc", m)
-	if items[0].Status != "pending" || items[2].Status != "complete" || items[2].FormulaMarkdown != "$$x$$" {
+	if items[0].Status != "complete" || items[2].Status != "complete" || items[2].FormulaMarkdown != "$$x$$" {
 		t.Fatal(items)
 	}
 	if out := request(t, s, "POST", "/api/documents/doc/assistance", strings.NewReader(`{"action":"retranslate"}`)); out.Code != 409 {
@@ -112,7 +112,12 @@ func TestRetranslationWaitsForProviderCompletionAndRetainsFailedOutput(t *testin
 	for _, outcome := range []string{"success", "failure", "cancel"} {
 		t.Run(outcome, func(t *testing.T) {
 			s, _, m := completedTranslationFixture(t)
-			assistanceRequest(t, s, "retranslate")
+			prepareReparseDocument(t, s)
+			reparseFixture(t, m)
+			p := assistanceRequest(t, s, "retranslate")
+			if err := s.refreshRetranslationLayout(t.Context(), &p); err != nil {
+				t.Fatal(err)
+			}
 			doc, _ := s.Store.Document("doc")
 			items, _ := s.translations("doc", m)
 			batch := translationBatches(m, items, translationBatchCharacters)[0]
@@ -221,5 +226,42 @@ func TestRetranslationRunsThroughExistingLaneAndClearsRestartState(t *testing.T)
 	visible, _ := s.visibleTranslations("doc", m)
 	if visible[0].Sentences[0].Target != "译文。" {
 		t.Fatal(visible)
+	}
+}
+
+func TestRetranslationFailureVisibleWithPreviousTranslationPreserved(t *testing.T) {
+	s, _, m := completedTranslationFixture(t)
+	assistanceRequest(t, s, "retranslate")
+	item := newTranslation(m.Blocks[0])
+	item.Status, item.Error = "failed", "原文句子未完整对应"
+	events := make(chan TranslationBlock, 1)
+	s.translationMu.Lock()
+	s.translationSubscribers = map[string]map[chan TranslationBlock]struct{}{"doc": {events: {}}}
+	s.translationMu.Unlock()
+	if err := s.saveTranslation("doc", item); err != nil {
+		t.Fatal(err)
+	}
+	visible, err := s.visibleTranslations("doc", m)
+	if err != nil || visible[0].Status != "failed" || visible[0].Error != item.Error {
+		t.Fatalf("failure hidden: %+v, %v", visible, err)
+	}
+	if len(visible[0].Sentences) != 1 || visible[0].Sentences[0].Target != "旧译文" {
+		t.Fatalf("failed replacement hid the previous text: %+v", visible[0])
+	}
+	select {
+	case event := <-events:
+		if jsonText(event) != jsonText(visible[0]) {
+			t.Fatalf("SSE differs from reloaded translation: %+v %+v", event, visible[0])
+		}
+	default:
+		t.Fatal("failure did not publish a translation")
+	}
+	current, err := s.translations("doc", m)
+	if err != nil || current[0].Status != "failed" {
+		t.Fatalf("failed replacement no longer retryable: %+v %v", current, err)
+	}
+	previous, err := s.translationPrevious("doc")
+	if err != nil || !previous[item.BlockID+":"+item.SourceHash] {
+		t.Fatal("previous translation lost", err)
 	}
 }

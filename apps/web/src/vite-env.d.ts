@@ -2,6 +2,9 @@
 
 interface Window {
   neoreadDesktop?: {
+    saveExportFile?: (name: string, bytes: Uint8Array) => Promise<boolean>;
+    markdownPDF?: (id: string, html: string) => Promise<Uint8Array>;
+    cancelMarkdownPDF?: (id: string) => Promise<void>;
     platform: string;
     startupAppearance?: Partial<import("@neoread/core").ReaderTheme>;
     exportDiagnostics?: () => Promise<boolean>;
@@ -26,6 +29,7 @@ interface Window {
     libraryLocation?: () => Promise<string>;
     libraryWarning?: () => Promise<string>;
     importLibrary?: () => Promise<boolean>;
+    resetLibrary?: () => Promise<boolean>;
     moveLibrary?: () => Promise<boolean>;
     commandLine?: () => Promise<import("@neoread/core").CommandLineStatus>;
     setCommandLine?: (
@@ -61,7 +65,6 @@ interface Window {
     showDocumentFile: (id: string, type: "pdf" | "epub") => Promise<void>;
     openDocumentFile: (id: string, type: "pdf" | "epub") => Promise<void>;
     openExternal: (url: string) => Promise<void>;
-    openCodexThread?: (threadId: string) => Promise<void>;
     focusWindow?: () => Promise<void>;
     setCitationVisible?: (visible: boolean) => Promise<void>;
     setCitationSize?: (width: number, height: number) => Promise<void>;

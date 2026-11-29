@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, FileSearch, Pause, RotateCcw, Languages } from "lucide-react";
-import type { EPUBLocation, LibraryMode, Processing } from "@neoread/core";
+import type { Document, Processing } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -14,28 +14,24 @@ import {
   AlertDialogCancel,
 } from "@neoread/ui/components/alert-dialog";
 import { toast } from "sonner";
-import type { PageRange } from "./chapters";
+import { trackReparsePublication } from "../reparse-document";
 
-type Action = "start" | "pause" | "resume" | "chapter";
+type Action = "start" | "pause" | "resume";
 
 /**
- * Papers translate the whole document with start, pause and resume. Books
- * translate the current chapter on request; the server caps each request.
+ * Papers translate the whole document with start, pause and resume. Books use
+ * BookChapterControls, bound to the current chapter.
  */
 export function AssistanceControls({
-  documentId,
+  document: doc,
   processing,
-  library = "papers",
-  chapter,
-  epubChapter,
+  showTranslation = true,
 }: {
-  documentId: string;
+  document: Document;
   processing?: Processing;
-  library?: LibraryMode;
-  /** The chapter at the reading position, read when the button is pressed. */
-  chapter?: () => PageRange | undefined;
-  epubChapter?: () => EPUBLocation | undefined;
+  showTranslation?: boolean;
 }) {
+  const documentId = doc.id;
   const [saved, setSaved] = useState<Processing>();
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -64,28 +60,20 @@ export function AssistanceControls({
   }, [documentId]);
   const complete = job?.status === "complete";
   const paperParsing =
-    library === "papers" &&
-    !epubChapter &&
-    job?.phase === "learning" &&
-    !job.retranslating &&
-    !complete;
+    job?.phase === "learning" && !job.retranslating && !complete;
+  if (!showTranslation && !paperParsing) return null;
   const parsingPending = paperParsing && job.status !== "failed";
   const [action, label]: [Action, string] =
-    job?.enabled && job.status === "failed"
-      ? ["resume", "重试翻译"]
+    job?.enabled && (job.status === "failed" || job.status === "paused")
+      ? ["resume", job.status === "failed" ? "重试翻译" : "继续翻译"]
       : job?.enabled && !complete
         ? ["pause", "暂停翻译"]
         : !job?.enabled
-          ? epubChapter &&
-            (!job?.startedAt || job.translating?.status === "complete")
-            ? ["chapter", "翻译本章"]
-            : job?.startedAt && !job.manualTranslation
-              ? ["resume", "继续翻译"]
-              : ["start", "翻译"]
-          : library === "books"
-            ? ["chapter", "翻译本章"]
-            : ["start", "翻译完成"];
-  const finished = complete && action !== "chapter";
+          ? job?.startedAt && !job.manualTranslation
+            ? ["resume", "继续翻译"]
+            : ["start", "翻译"]
+          : ["start", "翻译完成"];
+  const finished = complete;
   const actionLabel = paperParsing
     ? job.status === "failed"
       ? "重试解析"
@@ -97,38 +85,20 @@ export function AssistanceControls({
         ? "暂停重译"
         : "继续重译"
       : label;
-  const run = async () => {
-    if (action !== "chapter") return api.setAssistance(documentId, action);
-    if (epubChapter) {
-      const location = epubChapter();
-      if (!location?.href) throw new Error("正文仍在加载，请稍后再试");
-      await api.translateEPUBChapter(documentId, location);
-      return api.assistance(documentId);
-    }
-    const range = chapter?.();
-    if (!range) return undefined;
-    const result = await api.translateRange(
-      documentId,
-      range.fromPage,
-      range.toPage,
-    );
-    if (result.parsing) toast("正在解析本章，完成后开始翻译");
-    return api.assistance(documentId);
-  };
+  const run = () => api.setAssistance(documentId, action);
   return (
     <div className="assistance-controls">
       <Button
         variant="ghost"
-        size="sm"
+        size={finished ? "icon-sm" : "sm"}
+        aria-label={actionLabel}
         disabled={busy || !job || finished || parsingPending}
         title={
-          action === "chapter"
-            ? "翻译当前完整章节，复用已完成译文"
+          finished
+            ? "翻译完成"
             : job?.enabled
               ? job.detail
-              : epubChapter
-                ? "继续已请求章节的翻译"
-                : "使用当前 AI 连接翻译全文与公式"
+              : "使用当前 AI 连接翻译全文与公式"
         }
         onClick={async () => {
           const operation = ++serial.current;
@@ -143,20 +113,20 @@ export function AssistanceControls({
           }
         }}
       >
-        {parsingPending ? (
+        {paperParsing ? (
           <FileSearch />
         ) : finished ? (
-          <Check />
+          <Check aria-hidden="true" />
         ) : action === "pause" ? (
           <Pause />
         ) : action === "resume" && job?.status === "failed" ? (
-          <RotateCcw />
+          <RotateCcw aria-hidden="true" />
         ) : (
           <Languages />
         )}
-        {actionLabel}
+        {!finished && actionLabel}
       </Button>
-      {finished && library === "papers" && !epubChapter && (
+      {finished && (
         <AlertDialog open={confirming} onOpenChange={setConfirming}>
           <AlertDialogTrigger
             render={
@@ -164,19 +134,19 @@ export function AssistanceControls({
                 variant="ghost"
                 size="icon-sm"
                 disabled={busy}
-                title="重新翻译"
-                aria-label="重新翻译"
+                title="重新解析并翻译"
+                aria-label="重新解析并翻译"
               />
             }
           >
-            <RotateCcw />
+            <RotateCcw aria-hidden="true" />
           </AlertDialogTrigger>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>重新翻译全文？</AlertDialogTitle>
+              <AlertDialogTitle>重新解析并翻译全文？</AlertDialogTitle>
               <AlertDialogDescription>
-                将重新解析全文版面，并使用当前 Agent
-                翻译模型和已保存的翻译提示词重新翻译。解析成功前保留现有内容；仍能对应原文的旧译文会在新结果完成后逐段替换。
+                将在后台重新解析全文版面，再使用当前 Agent
+                翻译模型和已保存的翻译提示词翻译新版的所有段落，包括未变化的段落。这是手动翻译请求，不受自动翻译页数上限限制。解析成功前保留现有内容；仍能对应原文的旧译文会在新结果完成后逐段替换。
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -192,8 +162,10 @@ export function AssistanceControls({
                       "retranslate",
                     );
                     if (operation === serial.current) {
+                      trackReparsePublication(doc, next);
                       setConfirming(false);
                       setSaved(next);
+                      toast.success("已开始重新解析并翻译全文");
                     }
                   } catch (e) {
                     if (operation === serial.current)
@@ -203,7 +175,7 @@ export function AssistanceControls({
                   }
                 }}
               >
-                {busy ? "正在开始…" : "开始重新翻译"}
+                {busy ? "正在开始…" : "开始重新解析并翻译"}
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

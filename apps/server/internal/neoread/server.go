@@ -49,8 +49,6 @@ type Server struct {
 	annotationRevisions    map[string]string
 	annotationSubscribers  map[string]map[chan struct{}]struct{}
 	annotationHistory      []annotationChange
-	codexChat              codexChatCache
-	documentCodex          documentCodexCache
 	corpusMu               sync.Mutex
 	overviewMu             sync.Mutex
 	overviewActive         map[string]context.CancelFunc
@@ -62,24 +60,30 @@ type Server struct {
 	documentClosed         bool
 	documentTasks          map[string]map[*documentTask]struct{}
 	deletingDocuments      map[string]bool
-	reparsingDocuments     map[string]bool
 	importMu               sync.Mutex
 	configMu               sync.Mutex
+	piLogins               sync.Map
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
 	processingMu           sync.Mutex
 	bookLayout             bookLayoutState
+	ocrDownload            ocrDownload
+	ocrProbes              ocrProbes
 	processingControlMu    sync.Mutex
 	activeProcessing       map[string]*documentTask
 	blockedProcessing      map[string]bool
 	modelMu                sync.Mutex
 	modelCache             map[string]modelCatalogEntry
+	modelLoads             map[string]*modelCatalogLoad
 	paperRefresh           paperRefreshState
+	paperTitleBackfill      atomic.Bool
 	scholarMu              sync.Mutex
 	scholar                *scholar.Client
 	journalRankMu          sync.Mutex
 	journalRankLast        time.Time
 	journalRankRequests    singleflight.Group
+	capabilityRecheckMu    sync.Mutex
+	capabilityRechecks     map[string]capabilityRecheck
 }
 
 func NewServer(s *Store, token, web string) *Server { return &Server{Store: s, Token: token, Web: web} }
@@ -167,7 +171,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/documents/{id}/attachments/{attachment}", s.deletePaperAttachment)
 	mux.HandleFunc("GET /api/documents/{id}/attachments/{attachment}/file", s.downloadPaperAttachment)
 	mux.HandleFunc("PUT /api/documents/{id}/note", s.saveDocumentNote)
+	mux.HandleFunc("POST /api/documents/{id}/note-images", s.uploadNoteImage)
+	mux.HandleFunc("GET /api/note-images/{name}", s.downloadNoteImage)
 	mux.HandleFunc("POST /api/documents/{id}/metadata/lookup", s.lookupMetadata)
+	mux.HandleFunc("POST /api/libraries/papers/title-translations", s.backfillPaperTitles)
 	mux.HandleFunc("GET /api/processing", s.processingList)
 	mux.HandleFunc("POST /api/translate-selection", s.translateSelection)
 	mux.HandleFunc("GET /api/overviews", s.listOverviewStatuses)
@@ -179,6 +186,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/assistance", s.setAssistance)
 	mux.HandleFunc("POST /api/documents/{id}/translations/range", s.requestTranslationRange)
 	mux.HandleFunc("POST /api/documents/{id}/translations/chapter", s.requestEPUBTranslationChapter)
+	mux.HandleFunc("POST /api/documents/{id}/translations/chapter-status", s.translationChapterState)
 	mux.HandleFunc("GET /api/documents/{id}/blocks", s.documentBlocks)
 	mux.HandleFunc("GET /api/documents/{id}/epub-blocks", s.epubBlocks)
 	mux.HandleFunc("GET /api/documents/{id}/epub-chapters", s.epubChapters)
@@ -217,28 +225,38 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/search", s.search)
 	mux.HandleFunc("GET /api/documents/{id}/text", s.documentText)
 	mux.HandleFunc("GET /api/search", s.librarySearch)
+	mux.HandleFunc("GET /api/skills", s.listSkills)
+	mux.HandleFunc("POST /api/skills", s.saveSkill)
+	mux.HandleFunc("POST /api/skills/draft", s.draftSkill)
 	mux.HandleFunc("GET /api/documents/{id}/messages", s.messages)
 	mux.HandleFunc("GET /api/documents/{id}/messages/{message}/sources/{source}", s.validateChatEvidence)
 	mux.HandleFunc("POST /api/documents/{id}/chat", s.chat)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions", s.listChatSessions)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions", s.createChatSession)
 	mux.HandleFunc("PATCH /api/documents/{id}/chat-sessions/{session}", s.updateChatSession)
+	mux.HandleFunc("DELETE /api/documents/{id}/chat-sessions/{session}", s.deleteChatSession)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions/{session}/messages", s.sessionMessages)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/chat", s.chat)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions/{session}/runs/{run}/events", s.sessionRunEvents)
+	mux.HandleFunc("GET /api/documents/{id}/chat-sessions/{session}/runs/{run}/read-sources/{attempt}/{source}", s.sessionRunReadSource)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/cancel", s.cancelSessionRun)
-	mux.HandleFunc("POST /api/documents/{id}/codex-handoff", s.handoffCodex)
+	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/continue", s.continueSessionRun)
 	mux.HandleFunc("GET /api/providers", s.providers)
+	mux.HandleFunc("POST /api/ai/auth/{provider}", s.loginPiProvider)
+	mux.HandleFunc("DELETE /api/ai/auth/{provider}", s.logoutPiProvider)
 	mux.HandleFunc("GET /api/documents/{id}/processing-usage", s.processingUsage)
 	mux.HandleFunc("GET /api/documents/{id}/chat-usage", s.chatUsage)
 	mux.HandleFunc("GET /api/ai/config", s.getAIConfig)
 	mux.HandleFunc("GET /api/ai/models", s.agentModels)
+	mux.HandleFunc("GET /api/ai/quota", s.agentQuota)
 	mux.HandleFunc("PUT /api/ai/config", s.putAIConfig)
 	mux.HandleFunc("POST /api/ai/test/{provider}", s.testConnection)
 	mux.HandleFunc("POST /api/libraries/{library}/tags", s.changeLibraryLabels("tags"))
 	mux.HandleFunc("POST /api/libraries/{library}/folders", s.changeLibraryLabels("folders"))
 	mux.HandleFunc("GET /api/preferences/{key}", s.preferences)
 	mux.HandleFunc("PUT /api/preferences/{key}", s.savePreferences)
+	mux.HandleFunc("GET /api/ocr", s.getOCR)
+	mux.HandleFunc("POST /api/ocr", s.updateOCR)
 	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("startup") == "1" && len(s.startupSettings) > 0 {
 			respond(w, 200, s.startupSettings)
@@ -280,6 +298,20 @@ func (s *Server) Handler() http.Handler {
 			n, ok := value.(float64)
 			if !ok || n < 0 || n > 150 || n != float64(int(n)) || int(n)%10 != 0 {
 				fail(w, 400, "自动翻译页数须为 0—150 之间的 10 的整数倍")
+				return
+			}
+		}
+		if value, exists := v["layoutPanelConfidence"]; exists {
+			n, ok := value.(float64)
+			if !ok || n < minLayoutPanelConfidence || n > maxLayoutPanelConfidence {
+				fail(w, 400, "子图置信度须在 0.2—0.5 之间")
+				return
+			}
+		}
+		if value, exists := v["formulaConcurrency"]; exists {
+			n, ok := value.(float64)
+			if !ok || n < 0 || n > maxFormulaConcurrency || n != float64(int(n)) {
+				fail(w, 400, "公式转换并发数须为 0—5 的整数")
 				return
 			}
 		}
@@ -602,6 +634,7 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 		return failure(500, "书库保存失败")
 	}
 	success = true
+	s.sealOriginal(dest)
 	if saved, e := s.Store.Document(d.ID); e == nil {
 		d = saved
 	}
@@ -631,17 +664,18 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var v struct {
-		Title      json.RawMessage            `json:"title"`
-		Author     json.RawMessage            `json:"author"`
-		Category   json.RawMessage            `json:"category"`
-		Tags       json.RawMessage            `json:"tags"`
-		Folders    json.RawMessage            `json:"folders"`
-		Favorite   *bool                      `json:"favorite"`
-		Progress   json.RawMessage            `json:"progress"`
-		Percentage *float64                   `json:"percentage"`
-		Library    *string                    `json:"library"`
-		Metadata   map[string]json.RawMessage `json:"metadata"`
-		Status     *string                    `json:"readingStatus"`
+		Title           json.RawMessage            `json:"title"`
+		Author          json.RawMessage            `json:"author"`
+		Category        json.RawMessage            `json:"category"`
+		Tags            json.RawMessage            `json:"tags"`
+		Folders         json.RawMessage            `json:"folders"`
+		ExpectedFolders []string                   `json:"expectedFolders"`
+		Favorite        *bool                      `json:"favorite"`
+		Progress        json.RawMessage            `json:"progress"`
+		Percentage      *float64                   `json:"percentage"`
+		Library         *string                    `json:"library"`
+		Metadata        map[string]json.RawMessage `json:"metadata"`
+		Status          *string                    `json:"readingStatus"`
 	}
 	if !decode(w, r, &v) {
 		return
@@ -767,15 +801,42 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 	if v.Progress != nil {
 		progress = string(v.Progress)
 	}
-	_, err = s.Store.DB.Exec("UPDATE documents SET title=COALESCE(?,title),author=COALESCE(?,author),favorite=COALESCE(?,favorite),progress=COALESCE(?,progress),percentage=COALESCE(?,percentage),last_opened_at=COALESCE(?,last_opened_at),category=COALESCE(?,category),tags=COALESCE(?,tags),folders=COALESCE(?,folders),library=COALESCE(?,library),metadata=COALESCE(?,metadata),reading_status=COALESCE(?,reading_status),category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?", title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, library, metadata, status, category, category, category, d.ID)
+	query := "UPDATE documents SET title=COALESCE(?,title),author=COALESCE(?,author),favorite=COALESCE(?,favorite),progress=COALESCE(?,progress),percentage=COALESCE(?,percentage),last_opened_at=COALESCE(?,last_opened_at),category=COALESCE(?,category),tags=COALESCE(?,tags),folders=COALESCE(?,folders),library=COALESCE(?,library),metadata=COALESCE(?,metadata),reading_status=COALESCE(?,reading_status),category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?"
+	args := []any{title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, library, metadata, status, category, category, category, d.ID}
+	if v.ExpectedFolders != nil {
+		if v.Folders == nil {
+			fail(w, 400, "须同时指定分类")
+			return
+		}
+		// Compare the membership snapshot in the write itself: a folder migration
+		// may commit between loading the document and updating it.
+		expected, _ := json.Marshal(v.ExpectedFolders)
+		query += " AND (SELECT json_group_array(value) FROM json_each(folders)) = (SELECT json_group_array(value) FROM json_each(?))"
+		args = append(args, string(expected))
+	}
+	result, err := s.Store.DB.Exec(query, args...)
 	if err != nil {
 		fail(w, 500, "保存失败")
 		return
+	}
+	if v.ExpectedFolders != nil {
+		changed, err := result.RowsAffected()
+		if err != nil {
+			fail(w, 500, "无法确认分类更新")
+			return
+		}
+		if changed == 0 {
+			fail(w, 409, "论文归属已变更，请按最新分类重试")
+			return
+		}
 	}
 	d, err = s.Store.Document(d.ID)
 	if err != nil {
 		fail(w, 500, "无法读取文档")
 		return
+	}
+	if openedAt != nil && v.Progress == nil && v.Percentage == nil {
+		s.probeCachedScan(d, 0)
 	}
 	respond(w, 200, d)
 }
@@ -815,9 +876,15 @@ func (s *Server) saveAnnotation(w http.ResponseWriter, r *http.Request) {
 	a.DocumentID = d.ID
 	a.CreatedAt = now()
 	a.AnswerID, a.Resolved = "", false
-	if m, e := s.readTranslationSource(d.ID); e == nil {
-		if translations, e := s.visibleTranslations(d.ID, m); e == nil {
-			a = enrichTranslationAnnotation(a, translations)
+	var location struct {
+		Translation *translationMark `json:"translation"`
+	}
+	json.Unmarshal(a.Location, &location)
+	if location.Translation != nil {
+		if m, e := s.readTranslationSource(d.ID); e == nil {
+			if translations, e := s.visibleTranslations(d.ID, m); e == nil {
+				a = enrichTranslationAnnotation(a, translations)
+			}
 		}
 	}
 	result, err := s.Store.saveAnnotation(a)
@@ -1003,4 +1070,27 @@ func (s *Store) saveMessage(m Message) error {
 	}
 	_, err = s.DB.Exec("INSERT INTO messages VALUES(?,?,?,?)", m.ID, m.DocumentID, string(b), m.CreatedAt)
 	return err
+}
+
+func (s *Server) Close() {
+	s.piLogins.Range(func(_, value any) bool {
+		if login, ok := value.(*piLoginSession); ok && login.cancel != nil {
+			login.cancel()
+		}
+		return true
+	})
+	s.documentMu.Lock()
+	s.documentClosed = true
+	var tasks []*documentTask
+	for _, group := range s.documentTasks {
+		for task := range group {
+			task.cancel()
+			tasks = append(tasks, task)
+		}
+	}
+	s.documentMu.Unlock()
+	for _, task := range tasks {
+		<-task.done
+	}
+	s.ocrDownload.close()
 }

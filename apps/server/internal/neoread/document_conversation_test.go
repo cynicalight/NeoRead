@@ -33,10 +33,10 @@ func writeConversationReply(w http.ResponseWriter, text, continuation string) {
 	data := map[string]any{"model": "deepseek-test", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": text, "reasoning_content": continuation}, "finish_reason": "stop"}}}
 	fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", jsonText(data))
 }
-func TestAPIConversationPersistsCompactsAndRestarts(t *testing.T) {
+func TestPiConversationPersistsAndRestarts(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	_, _ = s.Store.DB.Exec(`INSERT INTO settings VALUES('neoread','{"documentContextTokens":8192}')`)
-	compactCalls, answerCalls := 0, 0
+	answerCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
 			respond(w, 200, map[string]any{"data": []any{map[string]any{"id": "test", "context_window": 8192}}})
@@ -48,15 +48,6 @@ func TestAPIConversationPersistsCompactsAndRestarts(t *testing.T) {
 		}
 		if json.NewDecoder(r.Body).Decode(&payload) != nil {
 			t.Error("invalid request")
-			return
-		}
-		first, _ := payload.Messages[0].Content.(string)
-		if strings.Contains(first, "整理对话检查点") {
-			compactCalls++
-			if !strings.Contains(jsonText(payload.Messages), "CIVET-42") {
-				t.Error("compaction lost the first-turn requirement")
-			}
-			writeConversationReply(w, "用户要求记住 CIVET-42，使用中文解释；后续问题应延续这个要求。", "")
 			return
 		}
 		answerCalls++
@@ -75,7 +66,7 @@ func TestAPIConversationPersistsCompactsAndRestarts(t *testing.T) {
 	}))
 	defer server.Close()
 	configureDocumentAPI(t, s, server.URL)
-	for i := 0; i < 18; i++ {
+	for i := 0; i < 5; i++ {
 		question := fmt.Sprintf("继续说明第 %d 点", i)
 		if i == 0 {
 			question = "请记住 CIVET-42，后面都用中文解释。"
@@ -87,17 +78,17 @@ func TestAPIConversationPersistsCompactsAndRestarts(t *testing.T) {
 		if !strings.Contains(out.Body.String(), "event: reasoning") {
 			t.Fatal("provider thinking missing from its separate UI channel")
 		}
-		if i == 10 {
+		if i == 2 {
 			s.Close()
 			s = NewServer(s.Store, "test-secret", "")
 			t.Cleanup(s.Close)
 		}
 	}
-	if answerCalls != 18 || compactCalls == 0 {
-		t.Fatal("missing single-loop replies or compaction", answerCalls, compactCalls)
+	if answerCalls != 5 {
+		t.Fatal("missing single-loop replies", answerCalls)
 	}
 	history, err := s.Store.chatHistory("doc")
-	if err != nil || len(history) != 36 || !strings.Contains(history[0].Content, "CIVET-42") {
+	if err != nil || len(history) != 10 || !strings.Contains(history[0].Content, "CIVET-42") {
 		t.Fatal("fixed history clipping remains", len(history), err)
 	}
 	var raw string
@@ -106,15 +97,11 @@ func TestAPIConversationPersistsCompactsAndRestarts(t *testing.T) {
 	}
 	var state documentConversation
 	_ = json.Unmarshal([]byte(raw), &state)
-	if state.Compactions == 0 || state.LastMessageID != history[len(history)-1].ID || !strings.Contains(jsonText(state.Messages), "private-continuation") {
-		t.Fatal("active API window not durably saved")
-	}
-	var archived int
-	_ = s.Store.DB.QueryRow("SELECT count(*) FROM chat_agent_runs WHERE json_array_length(json_extract(body,'$.conversationEvents'))>=2").Scan(&archived)
-	if archived != 18 {
-		t.Fatal("raw successful turns not archived", archived)
+	if state.LastMessageID != history[len(history)-1].ID || !strings.Contains(string(state.PiEntries), "private-continuation") {
+		t.Fatal("Pi window not durably saved")
 	}
 }
+
 func TestConversationCompactionKeepsProtocolGroups(t *testing.T) {
 	call := completionToolCall{ID: "call", Type: "function"}
 	call.Function.Name = "read_passage"
@@ -205,5 +192,124 @@ func TestConversationContextDeltaAndRevision(t *testing.T) {
 	}
 	if !strings.Contains(a.conversationInput(input, false), "new-source-version") || a.conversation.SourceOffset != state.PassageCount {
 		t.Fatal("source update silently reused old context/IDs")
+	}
+}
+
+func TestConversationCitationsSurviveModelAndProviderChanges(t *testing.T) {
+	for _, provider := range []string{"api", "claude"} {
+		t.Run(provider, func(t *testing.T) {
+			s, first := originalDocumentFixture(t)
+			first.provider = "api"
+			input := AIInput{Chat: &chatInput{Question: "explain", Agent: first}}
+			if _, err := first.beginConversation(t.Context(), input, "first-model"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := first.call(t.Context(), "read_passage", json.RawMessage(`{"full":true}`)); err != nil {
+				t.Fatal(err)
+			}
+			source := first.Evidence[0]
+			answer := "Original explanation [" + source.SourceID + "]"
+			if err := s.saveDocumentAgentAnswer(t.Context(), first, answer, "api"); err != nil {
+				t.Fatal(err)
+			}
+			history, err := s.Store.chatHistory("doc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := &documentAgent{server: s, corpus: first.corpus, ctx: t.Context(), provider: provider}
+			input.Chat.Agent, input.Chat.History = next, history
+			missed, err := next.beginConversation(t.Context(), input, "second-model")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(missed) != 1 || len(next.conversation.PiEntries) != 0 {
+				t.Fatal("model-specific continuation was reused or visible history lost", missed)
+			}
+			if err := s.saveDocumentAgentAnswer(t.Context(), next, "Follow-up ["+source.SourceID+"]", provider); err != nil {
+				t.Fatal(err)
+			}
+			history, err = s.Store.chatHistory("doc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			message := history[len(history)-1]
+			var refs []documentEvidence
+			if err := json.Unmarshal(message.References, &refs); err != nil || len(refs) != 1 || refs[0].SourceID != source.SourceID || refs[0].BlockID != source.BlockID {
+				t.Fatalf("model switch lost the saved source: %s %v", message.References, err)
+			}
+			if out := request(t, s, "GET", "/api/documents/doc/messages/"+message.ID+"/sources/"+source.SourceID, nil); out.Code != 200 {
+				t.Fatal("follow-up citation cannot navigate", out.Code, out.Body.String())
+			}
+			if len(next.Evidence) != 0 || len(next.turnRead) != 0 {
+				t.Fatal("historical citations were counted as a new original-text read")
+			}
+		})
+	}
+}
+
+func TestHistoricalCitationsValidateChatScopeAndOriginalContent(t *testing.T) {
+	for _, scenario := range []string{"valid", "legacy", "old revision", "different document", "different session", "user message", "unknown block", "altered text", "wrong hash"} {
+		t.Run(scenario, func(t *testing.T) {
+			_, a := originalDocumentFixture(t)
+			a.provider, a.sessionID = "claude", "current-session"
+			ev := a.passageEvidence(0)
+			message := Message{ID: "previous-answer", Role: "assistant", DocumentID: "doc", SessionID: a.sessionID}
+			switch scenario {
+			case "legacy":
+				ev.BlockID = ""
+			case "old revision":
+				ev.Revision = "old"
+			case "different document":
+				message.DocumentID = "another-document"
+			case "different session":
+				message.SessionID = "another-session"
+			case "user message":
+				message.Role = "user"
+			case "unknown block":
+				ev.BlockID = "unreturned-999"
+			case "altered text":
+				ev.Text = "not the original"
+				ev.Hash = sourceKey(ev.Text)
+			case "wrong hash":
+				ev.Hash = "wrong"
+			}
+			message.References = json.RawMessage(jsonText([]documentEvidence{ev}))
+			input := AIInput{Chat: &chatInput{Agent: a, History: []Message{message}}}
+			if _, err := a.beginConversation(t.Context(), input, "new-model"); err != nil {
+				t.Fatal(err)
+			}
+			refs, err := a.references("Answer [" + ev.SourceID + "]")
+			var parsed []documentEvidence
+			if err != nil || json.Unmarshal(refs, &parsed) != nil {
+				t.Fatal(string(refs), err)
+			}
+			want := 0
+			if scenario == "valid" || scenario == "legacy" {
+				want = 1
+			}
+			if len(parsed) != want {
+				t.Fatalf("unsafe or lost historical citation: %s", refs)
+			}
+			coverage := a.readingCoverage().(map[string]any)
+			if coverage["readPassages"] != 0 || len(a.Evidence) != 0 {
+				t.Fatal("historical citation inflated reading coverage", coverage)
+			}
+		})
+	}
+}
+
+func TestHistoricalSourceLabelConflictsDoNotGuessTargets(t *testing.T) {
+	_, a := originalDocumentFixture(t)
+	first, second := a.passageEvidence(0), a.passageEvidence(1)
+	second.SourceID = first.SourceID
+	message := Message{Role: "assistant", DocumentID: "doc", References: json.RawMessage(jsonText([]documentEvidence{first, second}))}
+	a.restoreHistoricalEvidence([]Message{message})
+	if refs, err := a.references("[" + first.SourceID + "]"); err != nil || string(refs) != "[]" {
+		t.Fatalf("ambiguous historical label acquired a target: %s %v", refs, err)
+	}
+	refs, err := a.references("[" + first.BlockID + "][" + second.BlockID + "]")
+	var parsed []documentEvidence
+	if err != nil || json.Unmarshal(refs, &parsed) != nil || len(parsed) != 2 {
+		t.Fatalf("unambiguous block citations were lost: %s %v", refs, err)
 	}
 }

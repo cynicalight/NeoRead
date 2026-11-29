@@ -13,7 +13,11 @@ import {
   consumeTranslationStream,
   type TranslationEvent,
 } from "./translation-stream";
-import { consumeChatStream, type ChatStreamEvent } from "./chat-stream";
+import {
+  ChatStreamError,
+  consumeChatStream,
+  type ChatStreamEvent,
+} from "./chat-stream";
 export { ChatStreamError, type ChatStreamEvent } from "./chat-stream";
 import { consumeCiteEvents, type CiteEvent } from "./cite-events";
 export type { CiteEvent } from "./cite-events";
@@ -49,6 +53,9 @@ import type {
   JournalRankResult,
 } from "@neoread/core";
 let sessionToken = "";
+export type CustomPrompt = { id: string; description: string; prompt: string };
+export type SkillSummary = components["schemas"]["SkillSummary"];
+export type SkillDraft = components["schemas"]["SkillDraft"];
 export function configureAPI(token: string) {
   sessionToken = token;
 }
@@ -121,6 +128,17 @@ export class RequestError extends Error {
     message: string,
     readonly code?: string,
     readonly pages?: number,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
+/** A provider login rejection; the upstream response is kept separate from the user message. */
+export class PiLoginError extends RequestError {
+  constructor(
+    message: string,
+    readonly upstreamStatus?: number,
+    readonly upstreamErrorBody?: string,
   ) {
     super(message);
   }
@@ -142,6 +160,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       data.error || `请求失败 (${response.status})`,
       data.code,
       data.pages,
+      response.status,
     );
   }
   return response.status === 204 ? (undefined as T) : response.json();
@@ -185,8 +204,72 @@ export type ZoteroImportResult = components["schemas"]["ZoteroImportResult"];
 export type PaperAttachment = components["schemas"]["PaperAttachment"];
 export type PaperRefreshProgress =
   components["schemas"]["PaperRefreshProgress"];
+export type ChapterTranslationStatus =
+  paths["/api/documents/{id}/translations/chapter-status"]["post"]["responses"]["200"]["content"]["application/json"];
+export type OCRStatus = components["schemas"]["OCRStatus"];
+export type OCRAction = components["schemas"]["OCRAction"];
+
+async function fetchMarkdownExport(
+  id: string,
+  format: "markdown" | "zip",
+  signal?: AbortSignal,
+  selection?: {
+    notesMarkdown: string;
+    sources?: ("original" | "translation")[];
+  },
+  annotations = false,
+): Promise<Blob> {
+  const response = await diagnosticFetch(
+    `/api/documents/${encodeURIComponent(id)}/translations/export?format=${format}${annotations ? "&annotations=1" : ""}`,
+    {
+      method: selection ? "POST" : "GET",
+      headers: {
+        Authorization: `Bearer ${sessionToken}`,
+        ...(selection && { "Content-Type": "application/json" }),
+      },
+      body: selection && JSON.stringify(selection),
+      signal,
+    },
+  );
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new RequestError(data.error || `导出失败 (${response.status})`);
+  }
+  return response.blob();
+}
+
+export function isNoteImagePath(path: string): boolean {
+  return /^assets\/[0-9a-f]{64}\.(png|jpg|gif|webp)$/.test(path);
+}
 
 export const api = {
+  uploadNoteImage: (id: string, file: Blob) =>
+    request<{ path: string }>(
+      `/api/documents/${encodeURIComponent(id)}/note-images`,
+      {
+        method: "POST",
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+        body: file,
+      },
+    ),
+  noteImage: async (path: string, signal?: AbortSignal): Promise<Blob> => {
+    if (!isNoteImagePath(path)) throw new Error("不是书库图片");
+    const response = await diagnosticFetch(
+      `/api/note-images/${path.slice("assets/".length)}`,
+      {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+        signal,
+      },
+    );
+    if (!response.ok)
+      throw new RequestError(
+        `读取图片失败 (${response.status})`,
+        undefined,
+        undefined,
+        response.status,
+      );
+    return response.blob();
+  },
   paperRefreshStatus: () =>
     request<PaperRefreshProgress>("/api/diagnostics/paper-refresh"),
   startPaperRefresh: () =>
@@ -294,7 +377,11 @@ export const api = {
   importEndNote: (
     scanId: string,
     entryId: string,
-    options?: { library: LibraryMode; allowLarge: boolean },
+    options?: {
+      library?: LibraryMode;
+      allowLarge?: boolean;
+      autoTranslate?: boolean;
+    },
   ) =>
     request<ZoteroImportResult>("/api/import/endnote", {
       method: "POST",
@@ -309,7 +396,11 @@ export const api = {
   importZotero: (
     scanId: string,
     entryId: string,
-    options?: { library: LibraryMode; allowLarge: boolean },
+    options?: {
+      library?: LibraryMode;
+      allowLarge?: boolean;
+      autoTranslate?: boolean;
+    },
   ) =>
     request<ZoteroImportResult>("/api/import/zotero", {
       method: "POST",
@@ -408,46 +499,41 @@ export const api = {
       `/api/documents/${encodeURIComponent(id)}/epub-chapter?href=${encodeURIComponent(href)}`,
       { signal },
     ),
-  epubBlocks: (id: string) =>
+  epubBlocks: (id: string, signal?: AbortSignal) =>
     request<import("@neoread/core").EPUBReadingBlock[]>(
       `/api/documents/${id}/epub-blocks`,
+      { signal },
     ),
   translations: (id: string, signal?: AbortSignal) =>
     request<import("@neoread/core").TranslationBlock[]>(
       `/api/documents/${id}/translations`,
       { signal },
     ),
-  exportTranslation: async (
+  /** `annotations` adds translated marks for the print renderer only. */
+  exportTranslation: (
     id: string,
     format: "markdown" | "zip",
     signal?: AbortSignal,
-    notesMarkdown = "",
-  ): Promise<Blob> => {
-    const response = await diagnosticFetch(
-      `/api/documents/${encodeURIComponent(id)}/translations/export?format=${format}`,
-      {
-        method: notesMarkdown ? "POST" : "GET",
-        headers: {
-          Authorization: `Bearer ${sessionToken}`,
-          ...(notesMarkdown && { "Content-Type": "application/json" }),
-        },
-        ...(notesMarkdown && { body: JSON.stringify({ notesMarkdown }) }),
-        signal,
-      },
-    );
-    if (!response.ok) {
-      const data = await response.json().catch(() => ({}));
-      throw new RequestError(data.error || `导出失败 (${response.status})`);
-    }
-    return response.blob();
-  },
-  translate: (id: string, blockId = "") =>
+    { annotations = false }: { annotations?: boolean } = {},
+  ) => fetchMarkdownExport(id, format, signal, undefined, annotations),
+  exportMarkdownArchive: (
+    id: string,
+    sources: ("original" | "translation")[],
+    notesMarkdown: string,
+    signal?: AbortSignal,
+  ) => fetchMarkdownExport(id, "zip", signal, { sources, notesMarkdown }),
+  translate: (id: string, blockId = "", force = false) =>
     request<{ queued: boolean }>(`/api/documents/${id}/translations`, {
       method: "POST",
-      body: JSON.stringify({ blockId }),
+      body: JSON.stringify({ blockId, force }),
     }),
   /** Queues the entire page range through the shared translation workers. */
-  translateRange: (id: string, fromPage: number, toPage: number) =>
+  translateRange: (
+    id: string,
+    fromPage: number,
+    toPage: number,
+    retranslate = false,
+  ) =>
     request<{
       queued: number;
       characters: number;
@@ -456,26 +542,53 @@ export const api = {
       parsing: boolean;
     }>(`/api/documents/${id}/translations/range`, {
       method: "POST",
-      body: JSON.stringify({ fromPage, toPage }),
+      body: JSON.stringify({ fromPage, toPage, retranslate }),
     }),
   translateEPUBChapter: (
     id: string,
     location: import("@neoread/core").EPUBLocation,
+    retranslate = false,
   ) =>
     request<{ queued: number; characters: number; hasMore: boolean }>(
       `/api/documents/${id}/translations/chapter`,
       {
         method: "POST",
         body: JSON.stringify({
+          retranslate,
           location: {
             type: "epub",
             href: location.href,
             blockId: location.blockId,
-            locator: location.locator,
             start: location.start,
             end: location.end,
           },
         }),
+      },
+    ),
+  /** Translation counts of the book chapter at an EPUB location or PDF range. */
+  chapterTranslationStatus: (
+    id: string,
+    chapter:
+      | { location: import("@neoread/core").EPUBLocation }
+      | { fromPage: number; toPage: number },
+    signal?: AbortSignal,
+  ) =>
+    request<ChapterTranslationStatus>(
+      `/api/documents/${id}/translations/chapter-status`,
+      {
+        method: "POST",
+        body: JSON.stringify(
+          "location" in chapter
+            ? {
+                location: {
+                  type: "epub",
+                  href: chapter.location.href,
+                  blockId: chapter.location.blockId,
+                },
+              }
+            : chapter,
+        ),
+        signal,
       },
     ),
   assistance: (id: string) =>
@@ -502,22 +615,31 @@ export const api = {
     request<void>(`/api/documents/${encodeURIComponent(id)}/overview/job`, {
       method: "DELETE",
     }),
-  processing: () => request<Processing[]>("/api/processing"),
+  processing: (signal?: AbortSignal) =>
+    request<Processing[]>("/api/processing", { signal }),
+  /** Accepts a background reparse; the server decides any translation follow-up from current settings. */
   reparseDocument: (id: string) =>
-    request<{ reparsed: boolean }>(
-      `/api/documents/${encodeURIComponent(id)}/reparse`,
-      {
-        method: "POST",
-      },
-    ),
+    request<Processing>(`/api/documents/${encodeURIComponent(id)}/reparse`, {
+      method: "POST",
+    }),
   process: (id: string) =>
     request<Processing>(`/api/documents/${id}/processing`, { method: "POST" }),
   blocks: (id: string, signal?: AbortSignal) =>
     request<PDFBlock[]>(`/api/documents/${id}/blocks`, { signal }),
-  aiConfig: () => request<AIConfig>("/api/ai/config"),
-  agentModels: (provider: string, signal?: AbortSignal) =>
+  aiConfig: (signal?: AbortSignal) =>
+    request<AIConfig>("/api/ai/config", { signal }),
+  agentQuota: (provider: "codex" | "claude", signal?: AbortSignal) =>
+    request<
+      paths["/api/ai/quota"]["get"]["responses"][200]["content"]["application/json"]
+    >(`/api/ai/quota?provider=${provider}`, { signal }),
+  agentModels: (
+    provider: string,
+    signal?: AbortSignal,
+    refresh = false,
+    cacheOnly = false,
+  ) =>
     request<AgentModel[]>(
-      `/api/ai/models?provider=${encodeURIComponent(provider)}`,
+      `/api/ai/models?provider=${encodeURIComponent(provider)}${refresh ? "&refresh=true" : ""}${cacheOnly ? "&cached=true" : ""}`,
       { signal },
     ),
   saveAIConfig: (config: AIConfig) =>
@@ -580,9 +702,9 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ ref, ...options }),
     }),
-  lookupMetadata: (id: string, byTitle = false) =>
+  lookupMetadata: (id: string) =>
     request<Document>(
-      `/api/documents/${encodeURIComponent(id)}/metadata/lookup${byTitle ? "?by=title" : ""}`,
+      `/api/documents/${encodeURIComponent(id)}/metadata/lookup`,
       { method: "POST" },
     ),
   removeDocument: (id: string) =>
@@ -630,6 +752,7 @@ export const api = {
       category?: Document["category"];
       tags?: string[];
       folders?: string[];
+      expectedFolders?: string[];
       favorite?: boolean;
       progress?: DocumentLocation;
       percentage?: number;
@@ -720,6 +843,26 @@ export const api = {
     request<SearchResult[]>(
       `/api/documents/${id}/search?q=${encodeURIComponent(query)}`,
     ),
+  skills: (signal?: AbortSignal) =>
+    request<SkillSummary[]>("/api/skills", { signal }),
+  draftSkill: (
+    input: components["schemas"]["DraftSkillRequest"],
+    signal?: AbortSignal,
+  ) =>
+    request<SkillDraft>("/api/skills/draft", {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    }),
+  saveSkill: (
+    input: components["schemas"]["SaveSkillRequest"],
+    signal?: AbortSignal,
+  ) =>
+    request<SkillSummary>("/api/skills", {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    }),
   messages: (id: string, signal?: AbortSignal) =>
     request<Message[]>(`/api/documents/${id}/messages`, { signal }),
   chatSessions: (id: string, signal?: AbortSignal) =>
@@ -740,6 +883,11 @@ export const api = {
       `/api/documents/${id}/chat-sessions/${sessionId}`,
       { method: "PATCH", body: JSON.stringify(patch) },
     ),
+  deleteChatSession: (id: string, sessionId: string) =>
+    request<{ ok: boolean }>(
+      `/api/documents/${id}/chat-sessions/${sessionId}`,
+      { method: "DELETE" },
+    ),
   sessionMessages: (id: string, sessionId: string, signal?: AbortSignal) =>
     request<Message[]>(
       `/api/documents/${id}/chat-sessions/${sessionId}/messages`,
@@ -751,6 +899,7 @@ export const api = {
     input: {
       provider: string;
       prompt: string;
+      skill?: string;
       context: string;
       userMessageId?: string;
       webSearch?: boolean;
@@ -764,27 +913,130 @@ export const api = {
       body: JSON.stringify(input),
       signal: AbortSignal.timeout(30_000),
     }),
+  continueChatRun: (
+    id: string,
+    sessionId: string,
+    runId: string,
+    signal?: AbortSignal,
+  ) =>
+    request<ChatRun>(
+      `/api/documents/${id}/chat-sessions/${sessionId}/runs/${runId}/continue`,
+      {
+        method: "POST",
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+          : AbortSignal.timeout(30_000),
+      },
+    ),
   cancelChatRun: (id: string, sessionId: string, runId: string) =>
     request<{ ok: boolean }>(
       `/api/documents/${id}/chat-sessions/${sessionId}/runs/${runId}/cancel`,
       { method: "POST", signal: AbortSignal.timeout(30_000) },
     ),
-  codexHandoff: (id: string, sessionId?: string) =>
-    request<components["schemas"]["CodexHandoff"]>(
-      `/api/documents/${encodeURIComponent(id)}/codex-handoff${sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""}`,
-      { method: "POST" },
+  liveReadSource: (
+    id: string,
+    session: string,
+    run: string,
+    attempt: string,
+    source: string,
+    signal?: AbortSignal,
+  ) =>
+    request<SourceReference>(
+      `/api/documents/${encodeURIComponent(id)}/chat-sessions/${encodeURIComponent(session)}/runs/${encodeURIComponent(run)}/read-sources/${encodeURIComponent(attempt)}/${encodeURIComponent(source)}`,
+      { signal },
     ),
   validateEvidence: (id: string, message: string, source: string) =>
     request<{ valid: boolean }>(
       `/api/documents/${encodeURIComponent(id)}/messages/${encodeURIComponent(message)}/sources/${encodeURIComponent(source)}`,
     ),
-  providers: (checkAuth = true) =>
-    request<Provider[]>(`/api/providers${checkAuth ? "" : "?auth=skip"}`),
+  providers: () => request<Provider[]>("/api/providers"),
+  disconnectPiProvider: (provider: string) =>
+    request<void>(`/api/ai/auth/${encodeURIComponent(provider)}`, {
+      method: "DELETE",
+    }),
+  connectPiProvider: async (
+    provider: string,
+    signal: AbortSignal,
+    onEvent: (
+      event:
+        | { type: "auth_url" | "device_code"; url: string; code?: string }
+        | { type: "progress"; phase: "authorizing" | "exchanging" },
+    ) => void,
+  ) => {
+    const response = await diagnosticFetch(
+      `/api/ai/auth/${encodeURIComponent(provider)}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${sessionToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/x-ndjson",
+        },
+        body: "{}",
+        signal,
+      },
+    );
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new RequestError(data.error || "无法连接模型服务");
+    }
+    if (!response.body) throw new RequestError("模型连接没有返回结果");
+    const reader = response.body
+      .pipeThrough(new TextDecoderStream())
+      .getReader();
+    let pending = "";
+    let complete = false;
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        const lines = (pending + chunk.value).split("\n");
+        pending = lines.pop() ?? "";
+        for (const line of lines) {
+          const event = JSON.parse(line);
+          if (complete) throw new RequestError("模型连接返回无效状态");
+          if (
+            (event.type === "auth_url" || event.type === "device_code") &&
+            typeof event.url === "string"
+          )
+            onEvent(event);
+          else if (
+            event.type === "progress" &&
+            (event.phase === "authorizing" || event.phase === "exchanging")
+          )
+            onEvent(event);
+          else if (event.type === "complete") complete = true;
+          else if (event.type === "error")
+            throw new PiLoginError(
+              typeof event.error === "string" ? event.error : "连接失败",
+              Number.isInteger(event.upstreamStatus) &&
+                event.upstreamStatus >= 400 &&
+                event.upstreamStatus <= 599
+                ? event.upstreamStatus
+                : undefined,
+              typeof event.upstreamErrorBody === "string"
+                ? event.upstreamErrorBody
+                : undefined,
+            );
+          else throw new RequestError("模型连接返回无效状态");
+        }
+      }
+      if (!complete || pending) throw new RequestError("模型连接未确认");
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  },
   /** Rename a category across a library, or remove it when `to` is omitted. */
-  changeLibraryFolder: (library: LibraryMode, from: string, to?: string) =>
+  changeLibraryFolder: (
+    library: LibraryMode,
+    from: string,
+    to?: string,
+    paperPreferences?: LibraryPreferences["papers"],
+  ) =>
     request<{ changed: number }>(`/api/libraries/${library}/folders`, {
       method: "POST",
-      body: JSON.stringify(to === undefined ? { from } : { from, to }),
+      body: JSON.stringify({ from, to, paperPreferences }),
     }),
   changeLibraryTag: (
     library: LibraryMode,
@@ -796,6 +1048,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ from, to, expectedCount }),
     }),
+  backfillPaperTitles: () =>
+    request<{ translated: number; failed: number }>(
+      "/api/libraries/papers/title-translations",
+      { method: "POST" },
+    ),
   libraryPreferences: () =>
     request<LibraryPreferences>("/api/preferences/library"),
   saveLibraryPreferences: (preferences: LibraryPreferences) =>
@@ -814,6 +1071,20 @@ export const api = {
       "/api/preferences/shortcuts",
       { method: "PUT", body: JSON.stringify(preferences) },
     ),
+  fontPreferences: () =>
+    request<{ families?: string[] }>("/api/preferences/fonts"),
+  customPromptPreferences: () =>
+    request<{ prompts?: CustomPrompt[] }>("/api/preferences/chat-prompts"),
+  saveCustomPromptPreferences: (prompts: CustomPrompt[]) =>
+    request<{ prompts: CustomPrompt[] }>("/api/preferences/chat-prompts", {
+      method: "PUT",
+      body: JSON.stringify({ prompts }),
+    }),
+  saveFontPreferences: (preferences: { families: string[] }) =>
+    request<{ families: string[] }>("/api/preferences/fonts", {
+      method: "PUT",
+      body: JSON.stringify(preferences),
+    }),
   guidePreferences: () => request<GuidePreferences>("/api/preferences/guide"),
   saveGuidePreferences: (preferences: GuidePreferences) =>
     request<GuidePreferences>("/api/preferences/guide", {
@@ -852,6 +1123,12 @@ export const api = {
       `/api/cite/transactions/${encodeURIComponent(transaction)}/complete`,
       { method: "POST", body: JSON.stringify(result) },
     ),
+  ocr: () => request<OCRStatus>("/api/ocr"),
+  updateOCR: (payload: OCRAction) =>
+    request<OCRStatus>("/api/ocr", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   settings: () => request<Partial<ReaderTheme>>("/api/settings"),
   saveSettings: (theme: ReaderTheme) =>
     request<ReaderTheme>("/api/settings", {
@@ -873,6 +1150,7 @@ export async function chat(
   readingLocation?: DocumentLocation,
   userMessageId?: string,
   webSearch?: boolean,
+  skill?: string,
 ) {
   const response = await diagnosticFetch(`/api/documents/${id}/chat`, {
     method: "POST",
@@ -889,6 +1167,7 @@ export async function chat(
       attachments,
       userMessageId,
       webSearch,
+      skill,
     }),
     signal,
   });
@@ -933,7 +1212,14 @@ export async function watchChatRun(
   );
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || `读取运行失败 (${response.status})`);
+    const message = data.error || `读取运行失败 (${response.status})`;
+    if (
+      response.status !== 408 &&
+      response.status !== 429 &&
+      response.status < 500
+    )
+      throw new ChatStreamError(message, "provider");
+    throw new Error(message);
   }
   if (!response.body) throw new Error("没有收到运行事件");
   await consumeChatStream(response.body, signal, emit);

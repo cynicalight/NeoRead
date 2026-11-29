@@ -1,15 +1,14 @@
 package neoread
 
 import (
-	"bufio"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
-	"os"
 	"neoread.local/server/internal/runtimeenv"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -19,32 +18,53 @@ import (
 // Each run has an isolated worker. Only a successful, settled result is returned
 // for the caller's message + continuation transaction.
 type piRequest struct {
-	Version  int                 `json:"version"`
-	RunID    string              `json:"runId"`
-	Prompt   string              `json:"prompt"`
-	System   string              `json:"system"`
-	Model    map[string]any      `json:"model"`
-	Key      string              `json:"key"`
-	Effort   string              `json:"effort"`
-	Payload  map[string]any      `json:"payload"`
-	Endpoint string              `json:"endpoint"`
-	Entries  json.RawMessage     `json:"entries,omitempty"`
-	Images   []map[string]string `json:"images,omitempty"`
-	Tools    []map[string]any    `json:"tools"`
+	DisableRetry       bool                `json:"disableRetry,omitempty"`
+	Connection         *piConnection       `json:"connection,omitempty"`
+	Mode               string              `json:"mode,omitempty"`
+	DurableCheckpoints bool                `json:"durableCheckpoints,omitempty"`
+	Version            int                 `json:"version"`
+	RunID              string              `json:"runId"`
+	Prompt             string              `json:"prompt"`
+	System             string              `json:"system"`
+	Model              map[string]any      `json:"model"`
+	Key                string              `json:"key"`
+	Effort             string              `json:"effort"`
+	Payload            map[string]any      `json:"payload"`
+	Endpoint           string              `json:"endpoint"`
+	Entries            json.RawMessage     `json:"entries,omitempty"`
+	Images             []map[string]string `json:"images,omitempty"`
+	Tools              []map[string]any    `json:"tools"`
 }
+type piCatalogModel struct {
+	AgentModel
+	Efforts []string `json:"supportedEfforts"`
+}
+
 type piEvent struct {
-	Version int                                                  `json:"version"`
-	RunID   string                                               `json:"runId"`
-	Type    string                                               `json:"type"`
-	Text    string                                               `json:"text"`
-	Reset   bool                                                 `json:"reset"`
-	Message string                                               `json:"message"`
-	ID      string                                               `json:"id"`
-	Name    string                                               `json:"name"`
-	Args    json.RawMessage                                      `json:"args"`
-	Entries json.RawMessage                                      `json:"entries"`
-	Model   string                                               `json:"model"`
-	Usage   struct{ Input, Output, CacheRead, CacheWrite int64 } `json:"usage"`
+	piLoginFailure
+	Diagnostics    *piFailureDiagnostics                                `json:"diagnostics,omitempty"`
+	Diagnostic     *piLoginDiagnostic                                   `json:"diagnostic,omitempty"`
+	Quota          *agentQuota                                          `json:"quota,omitempty"`
+	Phase          string                                               `json:"phase"`
+	UpstreamStatus int                                                  `json:"upstreamStatus"`
+	ErrorCode      ErrorKind                                            `json:"errorCode"`
+	Code           string                                               `json:"code"`
+	URL            string                                               `json:"url"`
+	Models         []piCatalogModel                                     `json:"models"`
+	CanContinue    bool                                                 `json:"canContinue"`
+	Version        int                                                  `json:"version"`
+	RunID          string                                               `json:"runId"`
+	Status         string                                               `json:"status"`
+	Type           string                                               `json:"type"`
+	Text           string                                               `json:"text"`
+	Reset          bool                                                 `json:"reset"`
+	Message        string                                               `json:"message"`
+	ID             string                                               `json:"id"`
+	Name           string                                               `json:"name"`
+	Args           json.RawMessage                                      `json:"args"`
+	Entries        json.RawMessage                                      `json:"entries"`
+	Model          string                                               `json:"model"`
+	Usage          struct{ Input, Output, CacheRead, CacheWrite int64 } `json:"usage"`
 }
 
 func piImage(data []byte) map[string]string {
@@ -52,7 +72,39 @@ func piImage(data []byte) map[string]string {
 }
 
 func runPiWorker(ctx context.Context, root string, request piRequest, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error)) (piEvent, error) {
-	node, worker := os.Getenv("NEOREAD_NODE"), os.Getenv("NEOREAD_AGENT")
+	return runPiOperation(ctx, root, "start", request.RunID, request, request.DurableCheckpoints, event, tool)
+}
+
+var piRuntimePaths = func() (node, worker string, err error) {
+	return os.Getenv("NEOREAD_NODE"), os.Getenv("NEOREAD_AGENT"), nil
+}
+
+func runPiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error)) (result piEvent, err error) {
+	started := time.Now()
+	failure := piFailureDiagnostics{Phase: "worker_start", ReasonCode: "worker_failed"}
+	partialOutput, canContinue := false, false
+	defer func() {
+		if operation == "start" && err != nil {
+			diagnosticErr := err
+			if ctx.Err() != nil {
+				diagnosticErr = ctx.Err()
+				failure.ReasonCode = "cancelled"
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					failure.ReasonCode = "timeout"
+				}
+				canContinue = false
+			}
+			logPiFailure(ctx, runID, diagnosticErr, failure, partialOutput, canContinue, time.Since(started).Milliseconds())
+		}
+	}()
+	reject := func(reason, message string) error {
+		failure.ReasonCode = reason
+		return generationError(ErrorProtocol, message)
+	}
+	node, worker, err := piRuntimePaths()
+	if err != nil {
+		return piEvent{}, err
+	}
 	if node == "" || worker == "" {
 		return piEvent{}, generationError(ErrorConfiguration, "pi 运行时不可用，请重新构建或安装 NeoRead")
 	}
@@ -64,7 +116,20 @@ func runPiWorker(ctx context.Context, root string, request piRequest, event func
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := runtimeenv.CommandContext(child, node, worker)
-	cmd.Dir, cmd.Env, cmd.Stderr = work, append(os.Environ(), "ELECTRON_RUN_AS_NODE=1"), io.Discard
+	// Node fetch needs its startup flag to use the desktop proxy environment.
+	// Keep local model endpoints direct even when the worker runs outside Electron.
+	bypass := os.Getenv("no_proxy")
+	if bypass == "" {
+		bypass = os.Getenv("NO_PROXY")
+	}
+	bypass = strings.Trim(bypass+",localhost,127.0.0.1,[::1]", ",")
+	cmd.Dir, cmd.Stderr = work, io.Discard
+	cmd.Env = append(os.Environ(),
+		"ELECTRON_RUN_AS_NODE=1",
+		"NODE_USE_ENV_PROXY=1",
+		"NO_PROXY="+bypass,
+		"no_proxy="+bypass,
+	)
 	cmd.WaitDelay = 3 * time.Second
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -77,37 +142,71 @@ func runPiWorker(ctx context.Context, root string, request piRequest, event func
 	if err = cmd.Start(); err != nil {
 		return piEvent{}, generationError(ErrorConfiguration, "无法启动 pi 运行时")
 	}
+	failure.Phase, failure.ReasonCode = "worker_stream", "worker_interrupted"
+	frames := newPiOutputReader(output)
+	slog.InfoContext(ctx, "pi.worker.start", "runId", runID, "operation", operation, "pid", cmd.Process.Pid)
 	// Reap on every exit, including malformed output and canceled tools.
 	waited := false
 	defer func() {
-		input.Close()
-		cancel()
 		if !waited {
+			cancel()
+			_ = input.Close()
+			_ = output.Close()
+			<-frames.done
 			_ = cmd.Wait()
 		}
 	}()
 	encoder := json.NewEncoder(input)
-	if err = encoder.Encode(map[string]any{"type": "start", "input": request}); err != nil {
+	send := func(kind string, value any) error {
+		started := time.Now()
+		slog.InfoContext(ctx, "pi.worker.send", "runId", runID, "operation", operation, "kind", kind, "phase", "start")
+		err := encoder.Encode(value)
+		level := slog.LevelInfo
+		errorCode := ErrorKind("")
+		if err != nil {
+			errorCode = ErrorProtocol
+			level = slog.LevelError
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				err = ctxErr
+				errorCode = errorKind(ctxErr)
+				if ctxErr == context.Canceled {
+					level = slog.LevelInfo
+				}
+			}
+		}
+		slog.Log(ctx, level, "pi.worker.send", "runId", runID, "operation", operation, "kind", kind, "phase", "finish", "durationMs", time.Since(started).Milliseconds(), "errorCode", errorCode)
+		return err
+	}
+	if err = send(operation, map[string]any{"type": operation, "input": request}); err != nil {
 		return piEvent{}, err
 	}
-	scan := bufio.NewScanner(output)
-	scan.Buffer(make([]byte, 64<<10), 40<<20)
 	var complete piEvent
 	seen := map[string]bool{}
-	for scan.Scan() {
+	checkpoints := map[string]bool{}
+	for {
+		line, readErr := frames.next(ctx)
+		if readErr == io.EOF && len(line) == 0 {
+			break
+		}
+		if readErr != nil {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return piEvent{}, ctxErr
+			}
+			return piEvent{}, reject("event_incomplete", "pi 输出读取失败或事件未完成")
+		}
 		var e piEvent
-		if json.Unmarshal(scan.Bytes(), &e) != nil || e.Version != 1 || e.RunID != request.RunID || complete.Type != "" {
-			return piEvent{}, generationError(ErrorProtocol, "pi 返回了无效的运行事件")
+		if json.Unmarshal(line, &e) != nil || e.Version != 1 || e.RunID != runID || complete.Type != "" {
+			return piEvent{}, reject("invalid_event", "pi 返回了无效的运行事件")
 		}
 		switch e.Type {
 		case "tool":
 			if e.ID == "" || seen[e.ID] || tool == nil {
-				return piEvent{}, generationError(ErrorProtocol, "pi 返回了无效的工具请求")
+				return piEvent{}, reject("invalid_tool", "pi 返回了无效的工具请求")
 			}
 			seen[e.ID] = true
 			if len(e.Args) > 4096 {
 				content := []any{map[string]string{"type": "text", "text": `{"error":"invalid_arguments","message":"Tool arguments exceed the size limit. Use shorter arguments or available evidence."}`}}
-				if err = encoder.Encode(map[string]any{"type": "toolResult", "runId": request.RunID, "id": e.ID, "content": content}); err != nil {
+				if err = send("toolResult", map[string]any{"type": "toolResult", "runId": runID, "id": e.ID, "content": content}); err != nil {
 					return piEvent{}, err
 				}
 				continue
@@ -116,42 +215,96 @@ func runPiWorker(ctx context.Context, root string, request piRequest, event func
 			if callErr != nil {
 				return piEvent{}, callErr
 			}
-			if err = encoder.Encode(map[string]any{"type": "toolResult", "runId": request.RunID, "id": e.ID, "content": content}); err != nil {
+			if err = send("toolResult", map[string]any{"type": "toolResult", "runId": runID, "id": e.ID, "content": content}); err != nil {
+				return piEvent{}, err
+			}
+		case "checkpoint":
+			if !durable || e.ID == "" || checkpoints[e.ID] || len(e.Entries) == 0 || !json.Valid(e.Entries) {
+				return piEvent{}, reject("invalid_checkpoint", "pi 继续位置事件无效")
+			}
+			checkpoints[e.ID] = true
+			if event == nil {
+				return piEvent{}, generationError(ErrorSave, "未配置继续位置存储")
+			}
+			if err = event(e); err != nil {
+				return piEvent{}, err
+			}
+			if err = send("checkpointAck", map[string]any{"type": "checkpointAck", "runId": runID, "id": e.ID}); err != nil {
 				return piEvent{}, err
 			}
 		case "complete":
-			if strings.TrimSpace(e.Text) == "" || len(e.Text) > 1<<20 || len(e.Entries) == 0 || len(e.Entries) > 32<<20 || !json.Valid(e.Entries) {
-				return piEvent{}, generationError(ErrorProtocol, "pi 未返回完整回答和会话状态")
+			if operation == "start" && (strings.TrimSpace(e.Text) == "" || len(e.Entries) == 0 || !json.Valid(e.Entries)) {
+				return piEvent{}, reject("invalid_completion", "pi 未返回完整回答和会话状态")
 			}
 			complete = e
 		case "error":
+			failure.Phase, failure.ReasonCode = "completion", "worker_error"
+			if e.Diagnostics != nil {
+				failure = *e.Diagnostics
+			}
+			canContinue = e.CanContinue
+			if event != nil {
+				if err := event(e); err != nil {
+					return piEvent{}, err
+				}
+			}
 			// Do not surface upstream bodies, prompts or credentials from child errors.
-			return piEvent{}, generationError(ErrorProtocol, "pi 模型调用失败或未正常结束，请检查模型配置后重试")
+			if err := ctx.Err(); err != nil {
+				return piEvent{}, err
+			}
+			switch e.ErrorCode {
+			case ErrorAuthentication, ErrorPermission:
+				return piEvent{}, generationError(e.ErrorCode, "模型授权失效，请检查连接后重试")
+			case ErrorBilling, ErrorLimit:
+				return piEvent{}, generationError(e.ErrorCode, "模型额度或请求频率达到上限")
+			case ErrorTimeout:
+				return piEvent{}, generationError(ErrorTimeout, "模型请求超时")
+			case ErrorNetwork:
+				return piEvent{}, generationError(ErrorNetwork, "无法连接模型服务")
+			case ErrorUpstream:
+				return piEvent{}, generationError(ErrorUpstream, "模型服务请求失败")
+			default:
+				return piEvent{}, generationError(ErrorProtocol, "pi 模型调用失败或未正常结束，请检查模型配置后重试")
+			}
+		case "auth_url", "device_code", "progress", "diagnostic":
+			if operation != "login" || event == nil {
+				return piEvent{}, reject("unexpected_event", "pi 返回了无效授权事件")
+			}
+			if err := event(e); err != nil {
+				return piEvent{}, err
+			}
 		case "draft", "reasoning", "activity", "usage":
+			if (e.Type == "draft" || e.Type == "reasoning") && e.Text != "" {
+				partialOutput = true
+			}
 			if event != nil {
 				if err = event(e); err != nil {
 					return piEvent{}, err
 				}
 			}
 		default:
-			return piEvent{}, generationError(ErrorProtocol, "pi 返回了未知事件")
+			return piEvent{}, reject("unexpected_event", "pi 返回了未知事件")
 		}
 	}
-	if scan.Err() != nil {
-		return piEvent{}, generationError(ErrorProtocol, "pi 输出超过限制或读取失败")
-	}
+	// Wait closes StdoutPipe; only call it after the reader has drained it.
+	<-frames.done
+	_ = input.Close()
 	err = cmd.Wait()
 	waited = true
 	if ctx.Err() != nil {
 		return piEvent{}, ctx.Err()
 	}
 	if err != nil || complete.Type == "" {
-		return piEvent{}, generationError(ErrorProtocol, "pi 运行中断，回答未保存")
+		return piEvent{}, generationError(ErrorUpstream, "pi 运行中断，回答未保存")
 	}
 	return complete, nil
 }
 
 func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
+	binding := piResumeBinding(c, req)
+	if cp := in.Chat.piResume; cp != nil && (cp.Binding != binding || cp.RunID != in.Chat.piRunID) {
+		return GenerateResult{}, generationError(ErrorConfiguration, "API 配置或模型已改变，无法继续此运行")
+	}
 	a := in.Chat.Agent
 	if a != nil {
 		a.chat = in.Chat
@@ -173,22 +326,21 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 
 	endpoint := resolveAPIEndpoint(c)
-	api, path := "openai-completions", "/chat/completions"
-	if endpoint.Protocol == "anthropic" {
-		api, path = "anthropic-messages", "/messages"
+	if a != nil {
+		if override := a.server.documentContextOverride(); override > 0 {
+			req.ContextWindow = override
+		}
 	}
-	window := req.ContextWindow
-	if window <= 0 {
-		window = defaultDocumentContextTokens
+	request, _, window := newPiRequest(c, req)
+	request.Prompt, request.System = in.Prompt, chatInstructions
+	if in.Chat.Agent == nil && in.SystemPrompt != "" {
+		request.System = in.SystemPrompt
 	}
-	rule := reasoningRule(endpoint, req.Model, req.SupportedEfforts)
-	payload := map[string]any{}
-	rule.apply(payload, endpoint.Protocol, req.Effort, rule.resolve(req.Effort))
-	request := piRequest{Version: 1, RunID: id(), Prompt: in.Prompt, System: chatInstructions, Key: c.Key, Effort: "off", Payload: payload, Endpoint: endpoint.Base + path, Tools: []map[string]any{}}
-	request.Model = map[string]any{"id": req.Model, "name": req.Model, "api": api, "provider": "neoread-api", "baseUrl": endpoint.Base, "reasoning": false, "input": []string{"text", "image"}, "contextWindow": window, "maxTokens": min(8192, window/4), "cost": map[string]int{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "compat": map[string]any{"supportsStore": false, "supportsDeveloperRole": false, "supportsReasoningEffort": false, "maxTokensField": "max_tokens"}}
-	if api == "anthropic-messages" {
-		delete(request.Model, "compat")
+	if in.Chat.piRunID != "" {
+		request.RunID = in.Chat.piRunID
 	}
+	request.DurableCheckpoints = in.Chat.piCheckpoint != nil
+	request.DisableRetry = in.Chat.SessionID == ""
 	for _, image := range in.images() {
 		request.Images = append(request.Images, piImage(image))
 	}
@@ -205,10 +357,23 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return GenerateResult{}, err
 		}
 		a.updateContextWindow(window, 0, "pi_model")
-		key := sourceKey("pi-v1\n" + endpoint.Protocol + "\n" + c.URL + "\n" + c.Key + "\n" + req.Model + "\n" + req.Effort)
+		key := sourceKey("pi-v1\n" + endpoint.Protocol + "\n" + piConnectionIdentity(c) + "\n" + req.Model + "\n" + req.Effort)
 		missed, err := a.beginConversation(ctx, in, key)
 		if err != nil {
 			return GenerateResult{}, err
+		}
+		if cp := in.Chat.piResume; cp != nil {
+			if cp.Revision != a.corpus.Revision {
+				return GenerateResult{}, generationError(ErrorProtocol, "文档内容已改变，无法继续")
+			}
+			restored := cp.Conversation
+			restored.ConnectionKey = key
+			a.conversation = &restored
+			a.Evidence = append([]documentEvidence(nil), cp.Evidence...)
+			a.Searched = cp.Searched
+			a.Traces = append([]documentToolTrace(nil), cp.Traces...)
+			a.turnRead = cp.TurnRead
+			a.calls = len(cp.Traces)
 		}
 		request.Entries = a.conversation.PiEntries
 		request.Prompt = a.conversationInput(in, len(request.Entries) == 0)
@@ -226,6 +391,8 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 		} else {
 			a.Mode = "retrieval"
+		}
+		if !req.Tools && in.Chat.piResume == nil {
 			if in.Chat.CurrentText == "" {
 				if selector := readingLocationSelector(in.Chat.ReadingLocation); len(selector) > 0 {
 					if _, err = a.call(ctx, "read_passage", selector); err != nil {
@@ -244,7 +411,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if provider == "" {
 			provider = "api"
 		}
-		key := sourceKey("pi-text-v1\n" + endpoint.Protocol + "\n" + c.URL + "\n" + c.Key + "\n" + req.Model + "\n" + req.Effort)
+		key := sourceKey("pi-text-v1\n" + endpoint.Protocol + "\n" + piConnectionIdentity(c) + "\n" + req.Model + "\n" + req.Effort)
 		state, err := in.Chat.server.Store.documentConversation(ctx, in.Chat.DocumentID, conversationProvider(in.Chat.SessionID, provider), key)
 		if err != nil {
 			return GenerateResult{}, err
@@ -267,6 +434,14 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		current.History = history
 		request.Prompt = current.legacyPrompt() + readingLocationPrompt(current.ReadingLocation)
 		request.Entries = state.PiEntries
+		if cp := in.Chat.piResume; cp != nil {
+			if cp.Revision != "" {
+				return GenerateResult{}, generationError(ErrorProtocol, "文档工具状态已改变，无法继续")
+			}
+			state = cp.Conversation
+			state.ConnectionKey = key
+			request.Entries = cp.Entries
+		}
 		in.Chat.piConversation = &state
 		in.Chat.piProvider = provider
 	}
@@ -276,10 +451,83 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		}
 	}
+	if cp := in.Chat.piResume; cp != nil {
+		request.Mode = "continue"
+		request.Prompt = ""
+		request.Images = nil
+		request.Entries = cp.Entries
+	}
 	request.System = webInstructions(request.System, in.Chat.WebSearch)
 	root := in.Chat.server.Store.Root
+	checkpointFingerprint := ""
+	if request.DurableCheckpoints {
+		doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
+		if err != nil {
+			return GenerateResult{}, generationError(ErrorSave, "无法核对继续位置的文档")
+		}
+		checkpointFingerprint, err = in.Chat.server.corpusFingerprint(doc)
+		if err != nil {
+			return GenerateResult{}, generationError(ErrorSave, "无法核对继续位置的文档")
+		}
+		if cp := in.Chat.piResume; cp != nil && checkpointFingerprint != cp.DocumentFingerprint {
+			return GenerateResult{}, generationError(ErrorProtocol, "文档内容已改变，无法继续")
+		}
+	}
+	if cp := in.Chat.piResume; cp != nil && a != nil && a.run != nil {
+		var reads []chatReadSourceProof
+		for _, ev := range cp.Evidence {
+			if cp.TurnRead[ev.SourceID] && ev.PageImage == nil && ev.Revision == a.corpus.Revision {
+				reads = append(reads, ev.readSourceProof())
+			}
+		}
+		if len(reads) > 0 {
+			a.run.publishReadSources(a.ID, reads)
+		}
+	}
+	workerCanContinue := false
 	complete, err := runPiWorker(ctx, root, request, func(e piEvent) error {
 		switch e.Type {
+		case "error":
+			workerCanContinue = e.CanContinue
+			if !e.CanContinue && in.Chat.piInvalidateCheckpoint != nil {
+				in.Chat.piInvalidateCheckpoint()
+			}
+		case "checkpoint":
+			cp := &piCheckpoint{RunID: request.RunID, Binding: binding, Model: req.Model, Entries: e.Entries, CanContinue: e.CanContinue, Tools: in.Chat.toolSnapshot(), WebSources: in.Chat.webSourcesSnapshot()}
+			doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
+			if err != nil {
+				return generationError(ErrorSave, "无法核对继续位置的文档")
+			}
+			fingerprint, err := in.Chat.server.corpusFingerprint(doc)
+			if err != nil {
+				return generationError(ErrorSave, "无法核对继续位置的文档")
+			}
+			if fingerprint != checkpointFingerprint {
+				return generationError(ErrorProtocol, "文档内容已改变，继续位置已失效")
+			}
+			cp.DocumentFingerprint = checkpointFingerprint
+			if a != nil {
+				a.mu.Lock()
+				cp.Revision = a.corpus.Revision
+				cp.Conversation = *a.conversation
+				cp.Evidence = a.Evidence
+				cp.Searched = a.Searched
+				cp.Traces = a.Traces
+				cp.TurnRead = a.turnRead
+				a.mu.Unlock()
+			} else if in.Chat.piConversation != nil {
+				cp.Conversation = *in.Chat.piConversation
+			}
+			cp.Conversation.PiEntries = e.Entries
+			raw, err := json.Marshal(cp)
+			if err != nil {
+				return generationError(ErrorSave, "无法保存继续位置")
+			}
+			snapshot := new(piCheckpoint)
+			if json.Unmarshal(raw, snapshot) != nil {
+				return generationError(ErrorSave, "无法保存继续位置")
+			}
+			return in.Chat.piCheckpoint(snapshot)
 		case "draft":
 			if emit != nil {
 				return emit(ProviderEvent{Draft: e.Text, ResetDraft: e.Reset})
@@ -299,7 +547,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				if tokens.TotalTokens == 0 {
 					tokens = nil
 				}
-				if err := in.UsageSink(UsageCall{ID: id(), Provider: in.UsageProvider, StartedAt: now(), FinishedAt: now(), Status: "complete", Models: []ModelTokens{{Model: e.Model, Tokens: tokens}}}); err != nil {
+				if err := in.UsageSink(UsageCall{ID: id(), Provider: in.UsageProvider, StartedAt: now(), FinishedAt: now(), Status: piUsageStatus(e.Status), Models: []ModelTokens{{Model: e.Model, Tokens: tokens}}}); err != nil {
 					return generationError(ErrorSave, "无法保存调用统计")
 				}
 			}
@@ -319,7 +567,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if isWebTool(name) {
 			raw, err := in.Chat.callWebTool(ctx, in.Chat.WebAPI, name, args)
 			if err != nil {
-				if ctx.Err() != nil {
+				if ctx.Err() != nil || errors.Is(err, context.Canceled) || errorKind(err) == ErrorSave {
 					return nil, err
 				}
 				slog.WarnContext(ctx, "web.tool.failed", "requestId", requestID(ctx), "errorCode", errorKind(err))
@@ -338,7 +586,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		v.Target = ""
 		v.Status = "completed"
 		if err != nil {
-			v.Detail = err.Error()
+			v.Detail = "文档工具暂未取得结果"
 			v.Status = "failed"
 		}
 		if ctx.Err() != nil {
@@ -371,6 +619,13 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		return content, nil
 	})
 	if err != nil {
+		fatalKind := errorKind(err)
+		if in.Chat.piInvalidateCheckpoint != nil && (fatalKind == ErrorAuthentication || fatalKind == ErrorBilling || fatalKind == ErrorPermission || fatalKind == ErrorConfiguration || fatalKind == ErrorSave || fatalKind == ErrorProtocol && !workerCanContinue) {
+			in.Chat.piInvalidateCheckpoint()
+		}
+		if ctx.Err() != nil {
+			return GenerateResult{}, ctx.Err()
+		}
 		return GenerateResult{}, err
 	}
 	if a != nil {
@@ -391,4 +646,110 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		return a.finishDocumentAnswer(ctx, result, emit)
 	}
 	return result, nil
+}
+
+// Non-document calls use the same worker without session checkpoints or tools.
+func streamPiPrompt(ctx context.Context, root string, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
+	request, _, _ := newPiRequest(c, req)
+	request.Prompt, request.System = in.Prompt, in.systemPrompt()
+	request.DisableRetry = true
+	for _, image := range in.images() {
+		request.Images = append(request.Images, piImage(image))
+	}
+	var reasoning strings.Builder
+	var published strings.Builder
+	result, err := runPiWorker(ctx, root, request, func(e piEvent) error {
+		switch e.Type {
+		case "draft":
+			if e.Reset {
+				return nil
+			}
+			published.WriteString(e.Text)
+			if emit != nil {
+				return emit(ProviderEvent{Text: e.Text})
+			}
+		case "reasoning":
+			reasoning.WriteString(e.Text)
+			if emit != nil {
+				return emit(ProviderEvent{Reasoning: e.Text})
+			}
+		case "usage":
+			if emit != nil {
+				return emit(ProviderEvent{Metrics: []ModelTokens{{
+					Model: e.Model, Tokens: &TokenCounts{
+						InputTokens: e.Usage.Input + e.Usage.CacheRead + e.Usage.CacheWrite, OutputTokens: e.Usage.Output,
+						TotalTokens:       e.Usage.Input + e.Usage.CacheRead + e.Usage.CacheWrite + e.Usage.Output,
+						CachedInputTokens: &e.Usage.CacheRead, CacheWriteInputTokens: &e.Usage.CacheWrite,
+					},
+				}}})
+			}
+		}
+		return nil
+	}, nil)
+	if err != nil {
+		return GenerateResult{}, err
+	}
+	if text := published.String(); text != "" && !strings.HasPrefix(result.Text, text) {
+		return GenerateResult{}, generationError(ErrorProtocol, "pi 流式回答与完成结果不一致")
+	}
+	if emit != nil && len(result.Text) > published.Len() {
+		if err := emit(ProviderEvent{Text: result.Text[published.Len():]}); err != nil {
+			return GenerateResult{}, err
+		}
+	}
+	return GenerateResult{Text: result.Text, Reasoning: reasoning.String(), FinishReason: "stop"}, nil
+}
+
+// newPiRequest builds the model request for the configured API protocol.
+func newPiRequest(c APIConnection, req completionRequest) (piRequest, string, int) {
+	endpoint := resolveAPIEndpoint(c)
+	api, path := piWireAPI(endpoint.Protocol)
+	window := req.ContextWindow
+	if window <= 0 {
+		window = defaultDocumentContextTokens
+	}
+	rule := reasoningRule(endpoint, req.Model, req.SupportedEfforts)
+	payload := map[string]any{}
+	rule.apply(payload, endpoint.Protocol, req.Effort, rule.resolve(req.Effort))
+	applyOutputLimit(payload, endpoint.Protocol, req.MaxOutput)
+	if c.pi == nil && api == "openai-completions" {
+		payload["n"] = 1
+	}
+	request := piRequest{Connection: c.pi, Version: 1, RunID: id(), Key: c.Key, Effort: "off", Payload: payload, Endpoint: endpoint.Base + path, Tools: []map[string]any{}}
+	request.Model = map[string]any{"id": req.Model, "name": req.Model, "api": api, "provider": "neoread-api", "baseUrl": endpoint.Base, "reasoning": false, "input": []string{"text", "image"}, "contextWindow": window, "maxTokens": min(8192, window/4), "cost": map[string]int{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "compat": map[string]any{"supportsStore": false, "supportsDeveloperRole": false, "supportsReasoningEffort": false, "maxTokensField": "max_tokens"}}
+	if c.pi != nil {
+		request.Model["provider"] = c.pi.Provider
+	}
+	if api == "anthropic-messages" {
+		delete(request.Model, "compat")
+	}
+	if req.MaxOutput > 0 {
+		request.Model["maxTokens"] = req.MaxOutput
+	}
+	return request, path, window
+}
+
+func piWireAPI(protocol string) (api, path string) {
+	switch protocol {
+	case "anthropic":
+		return "anthropic-messages", "/messages"
+	case "responses":
+		return "openai-responses", "/responses"
+	default:
+		return "openai-completions", "/chat/completions"
+	}
+}
+
+func piUsageStatus(status string) string {
+	switch status {
+	case "failed", "cancelled":
+		return status
+	default:
+		return "complete"
+	}
+}
+
+func piResumeBinding(c APIConnection, req completionRequest) string {
+	identity := piConnectionIdentity(c)
+	return sourceKey(identity + "\n" + resolveAPIEndpoint(c).Protocol + "\n" + req.Model + "\n" + req.Effort + "\n" + jsonText([]bool{req.Tools, req.Vision}))
 }

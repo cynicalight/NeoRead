@@ -8,7 +8,9 @@ it("uses exact saved locations for selected passages and bounds long previews", 
   const location: DocumentLocation = {
     type: "epub",
     href: "ch2.xhtml",
-    locator: '{"locations":{"domRange":{}}}',
+    blockId: "paragraph-2",
+    start: 3,
+    end: 12,
   };
   const cards = referenceCards(
     { references: [{ text: "A long passage ".repeat(100), location }] },
@@ -18,6 +20,22 @@ it("uses exact saved locations for selected passages and bounds long previews", 
   expect(cards[0].label).toBe("第二章 · 重点句");
   expect(cards[0].location).toEqual(location);
   expect(cards[0].preview.length).toBeLessThanOrEqual(161);
+});
+it("uses the S label, else the raw search blockId, as the citation key", () => {
+  const location: DocumentLocation = { type: "pdf", page: 4 };
+  const cards = referenceCards(
+    {
+      references: [
+        { sourceId: "S1", blockId: "c41151675761-181", text: "a", location },
+        { blockId: "c41151675761-182", text: "b", location },
+      ],
+    },
+    [],
+  );
+  expect(cards.map((card) => card.sourceId)).toEqual([
+    "S1",
+    "c41151675761-182",
+  ]);
 });
 it("splits legacy context into compact entries without inventing historical locations", () => {
   const cards = referenceCards(
@@ -78,7 +96,9 @@ it("retains a return point on failed navigation and permits retrying", async () 
     getLocation: () => ({
       type: "epub" as const,
       href: "ch2.xhtml",
-      locator: "exact-position",
+      blockId: "paragraph-2",
+      start: 3,
+      end: 12,
     }),
     goTo: vi.fn().mockResolvedValue(undefined),
   };
@@ -92,7 +112,9 @@ it("retains a return point on failed navigation and permits retrying", async () 
   expect(reader.goTo).toHaveBeenLastCalledWith({
     type: "epub",
     href: "ch2.xhtml",
-    locator: "exact-position",
+    blockId: "paragraph-2",
+    start: 3,
+    end: 12,
   });
 });
 it("finds a PDF quote's text run instead of always jumping to the page top", () => {

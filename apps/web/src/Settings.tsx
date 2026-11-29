@@ -1,42 +1,51 @@
+import { PiConnectionPanel } from "./PiConnectionPanel";
+import { loadModelCatalog } from "./model-catalog";
+import { useLocalQuota, type LocalQuota } from "./useLocalQuota";
 import { Switch } from "@neoread/ui/components/switch";
+import { Slider } from "@neoread/ui/components/slider";
 import { PaperServiceSettings } from "./papers/PaperServiceSettings";
 import { AutoTranslationSettings } from "./papers/AutoTranslationSettings";
 import { TranslationPromptSettings } from "./TranslationPromptSettings";
+import { CustomPromptSettings } from "./CustomPromptSettings";
 import { WebSearchSettings } from "./WebSearchSettings";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { OCRSettings } from "./OCRSettings";
+import { LayoutSettings } from "./LayoutSettings";
+import { FormulaSettings } from "./FormulaSettings";
 import {
   ChevronLeft,
   FileText,
   Bot,
   CircleCheck,
-  CircleHelp,
   Highlighter,
   Library,
   LoaderCircle,
   Monitor,
   Pencil,
   RefreshCw,
+  RotateCcw,
   TriangleAlert,
   X,
 } from "lucide-react";
 import { LegacyAnnotationMigration } from "./LegacyAnnotationMigration";
 import { DiagnosticExport } from "./DiagnosticExport";
 import { PaperRefreshSettings } from "./PaperRefreshSettings";
+import { PaperTitleTranslationSettings } from "./PaperTitleTranslationSettings";
 import { LibraryLocationSettings } from "./LibraryLocationSettings";
 import { CommandLineSettings } from "./CommandLineSettings";
 import { ProviderIcon, providerLabel } from "./ProviderIdentity";
 import { TaskModels } from "./TaskModels";
-import { APIAgentForm, APIModelForm } from "./APIAgentForm";
+import { APIProfilesForm, APIModelForm } from "./APIAgentForm";
 import { api } from "@neoread/api";
-import type {
-  AICapability,
-  AIConfig,
-  AgentModel,
-  APIConnection,
-  LibraryMode,
-  JournalRankConfig,
-  PaperColumn,
-  Provider,
+import {
+  validBrandColor,
+  type AICapability,
+  type AIConfig,
+  type AgentModel,
+  type LibraryMode,
+  type JournalRankConfig,
+  type Provider,
+  type ReaderTheme,
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { cn } from "@neoread/ui/lib/utils";
@@ -72,29 +81,124 @@ import {
 import { libraryModes } from "./LibraryModeSwitcher";
 import { Checkbox } from "@neoread/ui/components/checkbox";
 import { toast } from "sonner";
-import { columnLabels, defaultColumns, toggleColumn } from "./papers/model";
 import { savePaperPreferences } from "./papers/actions";
+import {
+  columnOrder,
+  showColumn,
+  tableColumnLabel,
+  visibleColumns,
+} from "./papers/columns";
+import { openExternalLink } from "./reading-links";
 import { AppearancePicker } from "./AppearancePicker";
+import { themeBrandColor, useResolvedTheme } from "./appearance";
 import { AgentDeck, type DeckItem } from "./AgentDeck";
 import { recentAgentCalls } from "./agentUsage";
 // Checks run automatically for this many API models; the rest on demand.
+const agentConnections = ["codex", "claude", "kimi", "api"];
 const autoAPIChecks = 12;
-// Terminal commands that sign each CLI agent in.
-const cliLogin: Record<string, string> = {
-  codex: "codex login",
-  claude: "claude auth login",
-  kimi: "kimi",
+const quotaDateTime = new Intl.DateTimeFormat("zh-CN", {
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+// Codex uses this app's authorization allowance; Claude uses its weekly window.
+const providerQuota = (
+  provider: "codex" | "claude",
+  quota?: LocalQuota,
+): DeckItem["quota"] => {
+  const remaining =
+    quota?.remaining === undefined ? undefined : Math.round(quota.remaining);
+  return {
+    label: provider === "codex" ? "本应用额度" : "周额度剩余",
+    value: !quota ? "…" : remaining === undefined ? "—" : `${remaining}%`,
+    percent: remaining,
+    hint:
+      quota &&
+      (quota.error ??
+        (remaining === undefined
+          ? "未返回额度"
+          : quota.resetsAt
+            ? `下次重置 ${quotaDateTime.format(new Date(quota.resetsAt))}`
+            : "下次重置时间未知")),
+  };
 };
+
+function BrandColorSetting({
+  theme,
+  setTheme,
+}: {
+  theme: ReaderTheme;
+  setTheme: (patch: Partial<ReaderTheme>) => void;
+}) {
+  const { mode, defaultColor, customColor } = themeBrandColor(
+    useResolvedTheme(theme),
+  );
+  return (
+    <div className="mt-3 flex items-center justify-between gap-3">
+      <label htmlFor="brand-color" className="text-sm font-medium">
+        品牌色
+      </label>
+      <div className="flex items-center gap-2">
+        {customColor && (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            className="pointer-coarse:size-11"
+            aria-label="恢复默认品牌色"
+            title="恢复默认品牌色"
+            onClick={() => {
+              const brandColors = { ...theme.brandColors };
+              delete brandColors[mode];
+              setTheme({ brandColors });
+            }}
+          >
+            <RotateCcw aria-hidden="true" />
+          </Button>
+        )}
+        <Input
+          key={mode}
+          id="brand-color"
+          type="color"
+          value={customColor ?? defaultColor}
+          className="h-8 w-9 cursor-pointer p-[3px] pointer-coarse:size-11"
+          onChange={(event) => {
+            const color = event.currentTarget.value;
+            if (validBrandColor(color))
+              setTheme({ brandColors: { ...theme.brandColors, [mode]: color } });
+          }}
+        />
+      </div>
+    </div>
+  );
+}
 
 export function Settings({
   open,
   onOpenChange,
-  onOpenGuide,
+  section,
 }: {
   open: boolean;
   onOpenChange: (value: boolean) => void;
-  onOpenGuide?: () => void;
+  /** Opens on the given section, e.g. from a notification. */
+  section?: "ocr";
 }) {
+  const [tab, setTab] = useState("agent");
+  useLayoutEffect(() => {
+    if (open) setTab(section === "ocr" ? "reading" : "agent");
+  }, [open, section]);
+  useEffect(() => {
+    if (!open || section !== "ocr") return;
+    const frame = requestAnimationFrame(() => {
+      const target = document.getElementById("settings-ocr");
+      target?.scrollIntoView({ block: "start" });
+      target?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, section]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [testing, setTesting] = useState<Map<string, "text" | "vision">>(
     new Map(),
@@ -102,15 +206,17 @@ export function Settings({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const checked = useRef(new Set<string>());
   const refreshing = useRef(false);
+  const [refreshingAPI, setRefreshingAPI] = useState(false);
+  const refreshQueued = useRef(false);
   const [saving, setSaving] = useState(false);
+  const pendingAgent = useRef<string | null>(null);
+  const agentSaveRunning = useRef(false);
   const [deckOpen, setDeckOpen] = useState(false);
   // This is a presentation preference, independent of asynchronous detection.
   const [deckFront, setDeckFront] = useState(() => {
     try {
       const saved = localStorage.getItem("neoread.agent-deck-front");
-      return saved && ["codex", "claude", "kimi", "api"].includes(saved)
-        ? saved
-        : "codex";
+      return saved && agentConnections.includes(saved) ? saved : "codex";
     } catch {
       return "codex";
     }
@@ -123,13 +229,17 @@ export function Settings({
       /* Storage may be unavailable. */
     }
   };
+  const [quotaNonce, setQuotaNonce] = useState(0);
+  const localQuota = useLocalQuota(open, quotaNonce);
   const [searchSaving, setSearchSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   // Whether a detection has finished since the dialog opened.
   const [probed, setProbed] = useState(false);
+  const [modelRefresh, setModelRefresh] = useState(0);
   const [apiModels, setAPIModels] = useState<AgentModel[]>([]);
   const [apiModelsError, setAPIModelsError] = useState("");
   const [apiDetails, setAPIDetails] = useState(false);
+  const [piDetails, setPiDetails] = useState<string | null>(null);
   const [probeWait, setProbeWait] = useState("");
   const probeSeconds = Number(probeWait);
   const validProbeWait =
@@ -269,30 +379,44 @@ export function Settings({
     );
   };
   const warnWithoutVision = (models: AgentModel[]) => {
-    const capabilities = useReaderStore.getState().aiConfig?.capabilities;
+    // Checks may finish after the user switches providers. Read the live choice.
+    const current = useReaderStore.getState().aiConfig;
+    if (current?.primary !== "api") return;
+    const capabilities = current.capabilities;
     const results = models.map(({ id }) => capabilities?.[`api:${id}`]);
     if (
       results.length &&
-      results.every(Boolean) &&
+      results.every((result) => result && !result.pendingVision) &&
       !results.some((r) => r?.vision)
     )
       toast.warning(
         "此 API Key 不符合图片理解要求：拉取到的模型都没有通过图片理解检测。",
       );
   };
-  const refresh = async (force = false) => {
-    if (refreshing.current) return;
+  const refresh = async (force = false, fromQueue = false) => {
+    // A connection refresh hides old-account quotas even while checks queue.
+    if (force && !fromQueue) setQuotaNonce((n) => n + 1);
+    if (refreshing.current) {
+      if (force) refreshQueued.current = true;
+      return;
+    }
     refreshing.current = true;
+    setRefreshingAPI(true);
     // Reopening refreshes metadata silently; preserve the last confirmed UI.
-    if (force || !probed) setLoading(true);
+    if (force) setLoading(true);
     try {
-      const [providers, config] = await Promise.all([
-        api.providers(false),
+      const before = useReaderStore.getState().aiConfig;
+      const [providers, loadedConfig] = await Promise.all([
+        api.providers(),
         api.aiConfig(),
       ]);
       setProviders(providers);
-      setAIConfig(config);
-      // CLI agents are checked as a whole, the API agent one model at a time.
+      // Keep config changes published while this settings snapshot was loading.
+      const latest = useReaderStore.getState().aiConfig;
+      const config =
+        latest === before ? loadedConfig : (latest ?? loadedConfig);
+      if (latest === before) setAIConfig(config);
+      // Built-in connections check their selected model; custom API checks each model.
       const pending = providers
         .filter((provider) => {
           if (provider.id === "api" || !provider.installed) return false;
@@ -310,14 +434,19 @@ export function Settings({
           return true;
         })
         .map(({ id }) => id);
+      // Initialize missing catalogs; only the Settings model picker checks expiry.
+      const catalogProviders = providers.filter(({ installed }) => installed);
+      const results = await Promise.allSettled(
+        catalogProviders.map(({ id }) => loadModelCatalog(id)),
+      );
       let models: AgentModel[] = [];
-      if (providers.some(({ id, installed }) => id === "api" && installed)) {
-        try {
-          models = await api.agentModels("api");
-          setAPIModelsError("");
-        } catch (error) {
-          setAPIModelsError((error as Error).message);
-        }
+      const apiIndex = catalogProviders.findIndex(({ id }) => id === "api");
+      const apiResult = results[apiIndex];
+      if (apiResult?.status === "fulfilled") {
+        models = apiResult.value;
+        setAPIModelsError("");
+      } else if (apiResult?.status === "rejected") {
+        setAPIModelsError((apiResult.reason as Error).message);
       }
       setAPIModels(models);
       // Large catalogs are checked on demand, row by row.
@@ -334,7 +463,6 @@ export function Settings({
         checked.current.add(JSON.stringify(["api", model.id]));
       const firstStage = (id: string): "text" | "vision" =>
         !force && config.capabilities[id]?.pendingVision ? "vision" : "text";
-      setLoading(false);
       await checkAll(
         [...pending, ...modelChecks.map(({ id }) => `api:${id}`)],
         firstStage,
@@ -345,12 +473,19 @@ export function Settings({
       toast.error(String(e));
     } finally {
       refreshing.current = false;
+      setRefreshingAPI(false);
       setLoading(false);
       setProbed(true);
+      setModelRefresh((n) => n + 1);
+      if (refreshQueued.current) {
+        refreshQueued.current = false;
+        void refresh(true, true);
+      }
     }
   };
   useEffect(() => {
     if (open) void refresh();
+    else setPiDetails(null);
   }, [open]);
   const checkModel = async (model: AgentModel) => {
     const snapshot = useReaderStore.getState().aiConfig;
@@ -405,13 +540,37 @@ export function Settings({
     if (refreshAfter) await refresh();
     return true;
   };
-  const saveAPI = async (connection: APIConnection) => {
-    // A new address or key is a new connection: test its models again.
-    for (const key of checked.current)
-      if (key.startsWith('["api"')) checked.current.delete(key);
-    if (await saveConfig((latest) => ({ ...latest, api: connection }), false)) {
-      await refresh();
+  const saveAPIProfiles = async (
+    change: (
+      latest: Pick<AIConfig, "apiProfiles" | "activeAPIProfile">,
+    ) => Pick<AIConfig, "apiProfiles" | "activeAPIProfile">,
+    connectionChanged: boolean,
+  ) => {
+    if (refreshing.current) return false;
+    const saved = await saveConfig(
+      (latest) => ({
+        ...latest,
+        ...change({
+          apiProfiles: latest.apiProfiles,
+          activeAPIProfile: latest.activeAPIProfile,
+        }),
+      }),
+      false,
+    );
+    if (saved && connectionChanged) {
+      // Never show the previous endpoint's catalog or failed checks.
+      for (const key of checked.current)
+        if (key.startsWith('["api"')) checked.current.delete(key);
+      setErrors((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([key]) => !key.startsWith("api:")),
+        ),
+      );
+      setAPIModels([]);
+      setAPIModelsError("");
+      void refresh();
     }
+    return saved;
   };
   const saveAPIModels = async (change: (models: string[]) => string[]) => {
     await saveConfig((latest) => ({
@@ -466,14 +625,8 @@ export function Settings({
                           ? "文本推理可用，图片理解未通过检测。"
                           : apiModel
                             ? "检测未通过，请检查 API 地址、Key、模型名称、网络或额度。"
-                            : "检测未通过，请检查终端中的 Agent、API 配置、网络或额度。")}
+                            : "检测未通过，请检查模型连接、网络或额度。")}
                     </p>
-                    {!capability?.text && !apiModel && (
-                      <p>
-                        支持 CLI 当前使用的订阅登录或 API Key
-                        配置；以实际调用结果为准。
-                      </p>
-                    )}
                   </TooltipContent>
                 </Tooltip>
               )}
@@ -497,26 +650,24 @@ export function Settings({
     });
   const apiPending = () =>
     loading || [...testing.keys()].some((id) => id.startsWith("api:"));
-  const cliReady = (name: string, kind: "text" | "vision") =>
+  const providerReady = (name: string, kind: "text" | "vision") =>
     !errors[`${name}:text`] &&
     !errors[`${name}:${kind}`] &&
     !!config?.capabilities[name]?.[kind];
-  // Why an agent card cannot be selected, or "" once it passed every check.
+  // Why an agent card cannot be selected. Built-in agents only need a
+  // connection; their check result is informational.
   const agentBlocker = (name: string) => {
     const installed = providers.find((p) => p.id === name)?.installed;
     if (name === "api") {
       if (!installed) return "需要先配置 API Key";
-      if (apiReady("text") && apiReady("vision")) return "";
+      if (apiReady("text")) return "";
       if (apiPending()) return "正在检测，请稍候";
       if (apiModelsError) return "无法获取模型列表，请检查 API 配置";
-      return apiReady("text")
-        ? "没有图片理解能力"
-        : "没有通过文本推理检测的模型";
+      return "没有通过文本推理检测的模型";
     }
-    if (loading || testing.has(name)) return "正在检测，请稍候";
-    if (!installed) return "未安装 CLI";
-    if (!cliReady(name, "text")) return "文本推理未通过检测";
-    return cliReady(name, "vision") ? "" : "没有图片理解能力";
+    if (loading) return "正在检测，请稍候";
+    if (!installed) return "请先连接";
+    return "";
   };
   // Read by the first-run tour to point at an agent that works.
   const agentStatus = (name: string) => {
@@ -529,7 +680,14 @@ export function Settings({
           ? "pending"
           : "failed";
     }
-    if (loading || testing.has(name)) return "pending";
+    if (loading || (testing.has(name) && !config?.capabilities[name]))
+      return "pending";
+    if (!probed && !providers.length)
+      return config?.capabilities[name]
+        ? providerReady(name, "text")
+          ? "ready"
+          : "failed"
+        : "pending";
     if (!installed) return "missing";
     return agentBlocker(name) ? "failed" : "ready";
   };
@@ -539,22 +697,32 @@ export function Settings({
       toast.warning(`${providerLabel(name)} 未配置好：${blocker}`);
       return;
     }
-    if (config?.primary === name) {
-      rememberCard(name);
-      return;
-    }
-    if (testing.size) {
-      toast.info("正在检测 Agent，请稍候");
-      return;
-    }
+    // Serialize writes and retain the last choice while a previous save runs.
+    pendingAgent.current = name;
+    if (agentSaveRunning.current) return;
+    agentSaveRunning.current = true;
     setSaving(true);
     try {
-      const latest = await api.aiConfig();
-      setAIConfig(await api.saveAIConfig({ ...latest, primary: name }));
-      rememberCard(name);
-    } catch (e) {
-      toast.error((e as Error).message);
+      while (pendingAgent.current) {
+        const next = pendingAgent.current;
+        pendingAgent.current = null;
+        try {
+          const latest = await api.aiConfig();
+          setAIConfig(
+            latest.primary === next
+              ? latest
+              : await api.saveAIConfig({ ...latest, primary: next }),
+          );
+          if (next === "api" && !pendingAgent.current)
+            warnWithoutVision(apiModels);
+          rememberCard(next);
+          setModelRefresh((n) => n + 1);
+        } catch (e) {
+          toast.error((e as Error).message);
+        }
+      }
     } finally {
+      agentSaveRunning.current = false;
       setSaving(false);
     }
   };
@@ -590,18 +758,10 @@ export function Settings({
   );
   const installed = (name: string) =>
     !!providers.find((p) => p.id === name)?.installed;
-  // Explains why a CLI agent cannot be used and points at the guide.
-  const cliHint = (name: string) => {
-    const label = providerLabel(name);
-    toast.warning(
-      installed(name) ? `${label} 还不能使用` : `未安装 ${label} CLI`,
-      {
-        description: installed(name)
-          ? `请在终端运行 ${cliLogin[name]} 完成登录，然后重新检测。`
-          : `请先安装 ${label} CLI，在终端运行 ${cliLogin[name]} 登录，然后重新检测。`,
-        action: onOpenGuide && { label: "查看指南", onClick: onOpenGuide },
-      },
-    );
+  const openPiConfig = (name: string) => {
+    setDeckOpen(true);
+    setAPIDetails(false);
+    setPiDetails(name);
   };
   const openAPIConfig = () => {
     setDeckOpen(true);
@@ -609,7 +769,7 @@ export function Settings({
   };
   // Handles a card click in the open deck; true moves the card to the middle.
   const pickCard = (id: string) => {
-    if (!config || saving || aiModelSaving) return false;
+    if (!config || aiModelSaving) return false;
     const status = agentStatus(id);
     if (id === "api" && status === "missing") {
       openAPIConfig();
@@ -620,7 +780,7 @@ export function Settings({
       return false;
     }
     if (id !== "api" && status !== "ready") {
-      cliHint(id);
+      openPiConfig(id);
       return false;
     }
     void selectAgent(id);
@@ -631,11 +791,11 @@ export function Settings({
     if (status === "ready") return true;
     if (status === "pending") toast.info("正在检测 Agent，请稍候");
     else if (id === "api") toast.warning("请先配置 API Key");
-    else cliHint(id);
+    else openPiConfig(id);
     return false;
   };
   const deckItems: DeckItem[] = [
-    ...(["codex", "claude", "kimi", "api"] as const).map((name): DeckItem => {
+    ...agentConnections.map((name): DeckItem => {
       const capability = config?.capabilities[name];
       const ready = installed(name);
       const selected = config?.primary === name;
@@ -646,7 +806,7 @@ export function Settings({
           !loading && !ready
             ? name === "api"
               ? "未配置"
-              : "未安装"
+              : "未连接"
             : undefined,
         icon: <ProviderIcon provider={name} size={40} />,
         status: agentStatus(name),
@@ -660,17 +820,24 @@ export function Settings({
           name === "api"
             ? ready && apiReady("text") && apiReady("vision")
             : !testing.has(name) &&
-              cliReady(name, "text") &&
-              cliReady(name, "vision"),
+              providerReady(name, "text") &&
+              providerReady(name, "vision"),
+        quota:
+          ready && (name === "codex" || name === "claude")
+            ? providerQuota(name, localQuota[name])
+            : undefined,
         tour: "agent-card",
-        extra: name === "api" && (
+        extra: (
           <Button
             variant="ghost"
             size="icon-sm"
             className="pointer-events-auto -mb-1"
-            aria-label="配置 API Key"
-            title="配置 API Key"
-            onClick={openAPIConfig}
+            aria-label={
+              name === "api" ? "配置 API Key" : `配置${providerLabel(name)}`
+            }
+            onClick={() =>
+              name === "api" ? openAPIConfig() : openPiConfig(name)
+            }
           >
             <Pencil />
           </Button>
@@ -690,7 +857,7 @@ export function Settings({
             Agent 连接、显示、阅读、诊断与{libraryModes[currentLibrary].label}
           </DialogDescription>
         </DialogHeader>
-        <Tabs defaultValue="agent" className="settings-tabs">
+        <Tabs value={tab} onValueChange={setTab} className="settings-tabs">
           <TabsList aria-label="设置分类" className="settings-nav">
             <TabsTrigger value="agent" data-tour="settings-agent-tab">
               <Bot />
@@ -723,6 +890,9 @@ export function Settings({
             )}
             <section>
               <PaperRefreshSettings open={open} />
+            </section>
+            <section>
+              <PaperTitleTranslationSettings />
             </section>
             <section>
               <LegacyAnnotationMigration />
@@ -778,12 +948,48 @@ export function Settings({
                 setTheme={setTheme}
                 layout="settings"
               />
+              <BrandColorSetting theme={theme} setTheme={setTheme} />
             </section>
-            <section>
-              <div className="flex items-center justify-between gap-3">
-                <h3 id="motion-label" className="text-sm font-medium">
-                  动态效果
-                </h3>
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <div>
+                  <label id="bilingual-titles-label" htmlFor="bilingual-titles">
+                    双语标题
+                  </label>
+                  <p
+                    id="bilingual-titles-description"
+                    className="text-xs text-muted-foreground"
+                  >
+                    在原标题下显示已有译名，不会自动翻译。
+                  </p>
+                </div>
+                <Switch
+                  id="bilingual-titles"
+                  aria-labelledby="bilingual-titles-label"
+                  aria-describedby="bilingual-titles-description"
+                  checked={libraryPreferences.showBilingualTitles === true}
+                  onCheckedChange={(checked) =>
+                    void updateLibraryPreferences({
+                      showBilingualTitles: checked,
+                    }).catch((error) => toast.error((error as Error).message))
+                  }
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span id="authors-label">显示作者名称</span>
+                <Switch
+                  aria-labelledby="authors-label"
+                  checked={paperPreferences.showAuthors !== false}
+                  onCheckedChange={(checked) =>
+                    void savePaperPreferences((prefs) => ({
+                      ...prefs,
+                      showAuthors: !!checked,
+                    }))
+                  }
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span id="motion-label">动态效果</span>
                 <Switch
                   id="motion-enabled"
                   aria-labelledby="motion-label"
@@ -794,159 +1000,85 @@ export function Settings({
                 />
               </div>
             </section>
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <div>
+                  <span id="selection-toolbar-context-label">
+                    右键弹出高亮浮窗
+                  </span>
+                  <p
+                    id="selection-toolbar-context-description"
+                    className="text-xs text-muted-foreground"
+                  >
+                    关闭时选中文字即弹出；开启后选中文字再右键才弹出。
+                  </p>
+                </div>
+                <Switch
+                  aria-labelledby="selection-toolbar-context-label"
+                  aria-describedby="selection-toolbar-context-description"
+                  checked={theme.selectionToolbarOnContextMenu === true}
+                  onCheckedChange={(checked) =>
+                    setTheme({ selectionToolbarOnContextMenu: !!checked })
+                  }
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 text-sm">
+                <span id="always-annotation-cards-label">始终显示批注浮窗</span>
+                <Switch
+                  aria-labelledby="always-annotation-cards-label"
+                  checked={theme.alwaysShowAnnotationCards !== false}
+                  onCheckedChange={(checked) =>
+                    setTheme({ alwaysShowAnnotationCards: !!checked })
+                  }
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4 text-sm">
+                <span>批注浮窗透明度</span>
+                <span className="rounded bg-muted px-2 py-0.5 tabular-nums">
+                  {Math.round((theme.annotationCardOpacity ?? 0.9) * 100)}%
+                </span>
+              </div>
+              <Slider
+                thumbLabel="批注浮窗透明度"
+                thumbAlignment="center"
+                min={20}
+                max={100}
+                step={5}
+                value={[Math.round((theme.annotationCardOpacity ?? 0.9) * 100)]}
+                onValueChange={(value) => {
+                  const next = Array.isArray(value) ? value[0] : value;
+                  setTheme({ annotationCardOpacity: next / 100 });
+                }}
+              />
+            </section>
             <section>
               <fieldset>
                 <legend className="mb-1 text-sm font-medium">表格显示列</legend>
-                <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                  {(Object.keys(columnLabels) as PaperColumn[]).map(
-                    (column) => (
-                      <label
-                        key={column}
-                        htmlFor={`paper-column-${column}`}
-                        className="flex items-center gap-2 text-sm"
-                      >
-                        <Checkbox
-                          id={`paper-column-${column}`}
-                          checked={(
-                            paperPreferences.columns ?? defaultColumns
-                          ).includes(column)}
-                          onCheckedChange={() =>
-                            void savePaperPreferences((prefs) => ({
-                              ...prefs,
-                              columns: toggleColumn(
-                                prefs.columns ?? defaultColumns,
-                                column,
-                              ),
-                            }))
-                          }
-                        />
-                        {columnLabels[column]}
-                      </label>
-                    ),
-                  )}
+                <div className="grid grid-cols-4 gap-x-4 gap-y-3">
+                  {columnOrder(paperPreferences).map((column) => (
+                    <label
+                      key={column}
+                      htmlFor={`paper-column-${column}`}
+                      className="flex min-w-0 items-center gap-2 text-sm"
+                    >
+                      <Checkbox
+                        id={`paper-column-${column}`}
+                        checked={visibleColumns(paperPreferences).includes(
+                          column,
+                        )}
+                        onCheckedChange={(checked) =>
+                          void savePaperPreferences((prefs) =>
+                            showColumn(prefs, column, !!checked),
+                          )
+                        }
+                      />
+                      <span className="truncate">
+                        {tableColumnLabel(column)}
+                      </span>
+                    </label>
+                  ))}
                 </div>
               </fieldset>
-            </section>
-            <section>
-              <h3 className="mb-3 text-sm font-medium">期刊指标</h3>
-              <label className="flex items-center justify-between gap-4 text-sm">
-                <span>
-                  在论文库显示 easyScholar 期刊指标
-                  <span className="block text-xs text-muted-foreground">
-                    默认开启；配置 SecretKey 后按论文出处查询。
-                  </span>
-                </span>
-                <Switch
-                  aria-label="在论文库显示 easyScholar 期刊指标"
-                  checked={journalRank?.enabled ?? true}
-                  disabled={!journalRank || journalSaving}
-                  onCheckedChange={(checked) =>
-                    void saveJournalRank({ enabled: !!checked })
-                  }
-                />
-              </label>
-              {journalRank?.enabled && (
-                <>
-                  <div className="mt-4 flex items-center gap-2">
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      aria-label="easyScholar SecretKey"
-                      placeholder={
-                        journalRank.hasKey
-                          ? "已保存 SecretKey；输入新密钥可替换"
-                          : "输入 easyScholar SecretKey"
-                      }
-                      value={journalKey}
-                      onChange={(event) => setJournalKey(event.target.value)}
-                    />
-                    <Button
-                      variant="outline"
-                      disabled={!journalKey.trim() || journalSaving}
-                      onClick={() =>
-                        void saveJournalRank({}, journalKey.trim())
-                      }
-                    >
-                      保存
-                    </Button>
-                  </div>
-                  <div className="mt-4 flex items-center gap-2 text-xs">
-                    <span id="journal-rank-filter-label">指标筛选</span>
-                    <Tabs
-                      value={journalRank.filterMode}
-                      className="min-w-0 flex-1"
-                      onValueChange={(value) => {
-                        if (value !== "include" && value !== "exclude") return;
-                        void saveJournalRank({
-                          filterMode: value,
-                          selected:
-                            value === "include"
-                              ? journalRank.available.map((field) => field.key)
-                              : [],
-                        });
-                      }}
-                    >
-                      <TabsList
-                        aria-labelledby="journal-rank-filter-label"
-                        className="w-full"
-                      >
-                        <TabsTrigger value="include" disabled={journalSaving}>
-                          只显示选中的指标
-                        </TabsTrigger>
-                        <TabsTrigger value="exclude" disabled={journalSaving}>
-                          隐藏选中的指标
-                        </TabsTrigger>
-                      </TabsList>
-                    </Tabs>
-                  </div>
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    {journalRank.filterMode === "include"
-                      ? "勾选要显示的指标。"
-                      : "勾选不想显示的指标。"}
-                    无数据或超出标题列宽度的标签会省略。
-                  </p>
-                  <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2">
-                    {journalRank.available.map((field) => (
-                      <label
-                        key={field.key}
-                        className="flex min-w-0 items-center gap-2 text-xs"
-                      >
-                        <Checkbox
-                          checked={journalRank.selected.includes(field.key)}
-                          disabled={journalSaving}
-                          onCheckedChange={(checked) =>
-                            void saveJournalRank({
-                              selected: checked
-                                ? [...journalRank.selected, field.key]
-                                : journalRank.selected.filter(
-                                    (value) => value !== field.key,
-                                  ),
-                            })
-                          }
-                        />
-                        <span className="truncate" title={field.name}>
-                          {field.name}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                  {journalRank.hasKey && (
-                    <Button
-                      className="mt-4"
-                      size="sm"
-                      variant="outline"
-                      onClick={() =>
-                        window.dispatchEvent(
-                          new Event("neoread:journal-rank-refresh"),
-                        )
-                      }
-                    >
-                      <RefreshCw />
-                      刷新当前列表的期刊指标
-                    </Button>
-                  )}
-                </>
-              )}
             </section>
           </TabsContent>
           <TabsContent value="reading" className="settings-panel" keepMounted>
@@ -986,7 +1118,7 @@ export function Settings({
             </section>
             <section className="space-y-4">
               <h3 className="text-sm font-medium">阅读交互</h3>
-              <label className="flex items-center justify-between gap-4 text-sm">
+              <div className="flex items-center justify-between gap-4 text-sm">
                 <span>多文档标签页</span>
                 <Switch
                   aria-label="多文档标签页"
@@ -995,8 +1127,8 @@ export function Settings({
                     setTheme({ documentTabs: !!checked })
                   }
                 />
-              </label>
-              <label className="flex items-center justify-between gap-4 text-sm">
+              </div>
+              <div className="flex items-center justify-between gap-4 text-sm">
                 <span>自动复制选中文字</span>
                 <Switch
                   aria-label="自动复制选中文字"
@@ -1005,8 +1137,8 @@ export function Settings({
                     setTheme({ autoCopySelection: !!checked })
                   }
                 />
-              </label>
-              <label className="flex items-center justify-between gap-4 text-sm">
+              </div>
+              <div className="flex items-center justify-between gap-4 text-sm">
                 <span>
                   原文译文悬停关联
                   <span className="block text-xs text-muted-foreground">
@@ -1020,8 +1152,31 @@ export function Settings({
                     setTheme({ linkTranslationAnnotations: !!checked })
                   }
                 />
-              </label>
+              </div>
+              <div className="flex items-center justify-between gap-4 text-sm">
+                <span>原文重排显示</span>
+                <Switch
+                  aria-label="原文重排显示"
+                  checked={theme.sourceReflow === true}
+                  onCheckedChange={(checked) =>
+                    setTheme({ sourceReflow: !!checked })
+                  }
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4 text-sm">
+                <span>点击段落聚焦</span>
+                <Switch
+                  aria-label="点击段落聚焦"
+                  checked={theme.blockFocus !== false}
+                  onCheckedChange={(checked) =>
+                    setTheme({ blockFocus: !!checked })
+                  }
+                />
+              </div>
             </section>
+            <OCRSettings open={open} />
+            <LayoutSettings theme={theme} setTheme={setTheme} />
+            <FormulaSettings theme={theme} setTheme={setTheme} />
             <section>
               <HighlightColorsEditor />
             </section>
@@ -1033,29 +1188,6 @@ export function Settings({
             {currentLibrary === "papers" && (
               <>
                 <CitePluginSettings open={open} />
-                <section>
-                  <h3 className="mb-3 text-sm font-medium">显示设置</h3>
-                  <label className="flex items-center justify-between gap-4 text-sm">
-                    <span>
-                      论文显示作者名字
-                      <span className="block text-xs text-muted-foreground">
-                        在表格和卡片中的标题下方显示
-                      </span>
-                    </span>
-                    <Switch
-                      aria-label="论文显示作者名字"
-                      checked={paperPreferences.showAuthors !== false}
-                      onCheckedChange={(checked) =>
-                        void updateLibraryPreferences({
-                          papers: {
-                            ...paperPreferences,
-                            showAuthors: !!checked,
-                          },
-                        }).catch((e) => toast.error(e.message))
-                      }
-                    />
-                  </label>
-                </section>
                 <section>
                   <h3 className="mb-3 text-sm font-medium">导入设置</h3>
                   <label className="flex items-center justify-between gap-4 text-sm">
@@ -1096,6 +1228,150 @@ export function Settings({
                   </label>
                   <AutoTranslationSettings theme={theme} setTheme={setTheme} />
                 </section>
+                <section>
+                  <h3 className="mb-3 text-sm font-medium">期刊指标</h3>
+                  <div className="flex items-center justify-between gap-4 text-sm">
+                    <span>
+                      在论文库显示 easyScholar 期刊指标
+                      <span className="block text-xs text-muted-foreground">
+                        默认开启；配置 SecretKey 后按论文出处查询。
+                        <a
+                          href="https://www.easyscholar.cc/console/user/open"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline underline-offset-4 hover:text-foreground"
+                          onClick={(event) => {
+                            event.preventDefault();
+                            openExternalLink(event.currentTarget.href);
+                          }}
+                        >
+                          前往 easyScholar 获取 API Key
+                        </a>
+                      </span>
+                    </span>
+                    <Switch
+                      aria-label="在论文库显示 easyScholar 期刊指标"
+                      checked={journalRank?.enabled ?? true}
+                      disabled={!journalRank || journalSaving}
+                      onCheckedChange={(checked) =>
+                        void saveJournalRank({ enabled: !!checked })
+                      }
+                    />
+                  </div>
+                  {journalRank?.enabled && (
+                    <>
+                      <div className="mt-4 flex items-center gap-2">
+                        <Input
+                          type="password"
+                          autoComplete="off"
+                          aria-label="easyScholar SecretKey"
+                          placeholder={
+                            journalRank.hasKey
+                              ? "已保存 SecretKey；输入新密钥可替换"
+                              : "输入 easyScholar SecretKey"
+                          }
+                          value={journalKey}
+                          onChange={(event) =>
+                            setJournalKey(event.target.value)
+                          }
+                        />
+                        <Button
+                          variant="outline"
+                          disabled={!journalKey.trim() || journalSaving}
+                          onClick={() =>
+                            void saveJournalRank({}, journalKey.trim())
+                          }
+                        >
+                          保存
+                        </Button>
+                      </div>
+                      <div className="mt-4 flex items-center gap-2 text-xs">
+                        <span id="journal-rank-filter-label">指标筛选</span>
+                        <Tabs
+                          value={journalRank.filterMode}
+                          className="ml-auto w-1/2 min-w-fit"
+                          onValueChange={(value) => {
+                            if (value !== "include" && value !== "exclude")
+                              return;
+                            void saveJournalRank({
+                              filterMode: value,
+                              selected:
+                                value === "include"
+                                  ? journalRank.available.map(
+                                      (field) => field.key,
+                                    )
+                                  : [],
+                            });
+                          }}
+                        >
+                          <TabsList
+                            aria-labelledby="journal-rank-filter-label"
+                            className="w-full"
+                          >
+                            <TabsTrigger
+                              value="include"
+                              disabled={journalSaving}
+                            >
+                              只显示选中的指标
+                            </TabsTrigger>
+                            <TabsTrigger
+                              value="exclude"
+                              disabled={journalSaving}
+                            >
+                              隐藏选中的指标
+                            </TabsTrigger>
+                          </TabsList>
+                        </Tabs>
+                      </div>
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {journalRank.filterMode === "include"
+                          ? "勾选要显示的指标。"
+                          : "勾选不想显示的指标。"}
+                        无数据或超出标题列宽度的标签会省略。
+                      </p>
+                      <div className="mt-2 grid grid-cols-4 gap-x-4 gap-y-2">
+                        {journalRank.available.map((field) => (
+                          <label
+                            key={field.key}
+                            className="flex min-w-0 items-center gap-2 text-xs"
+                          >
+                            <Checkbox
+                              checked={journalRank.selected.includes(field.key)}
+                              disabled={journalSaving}
+                              onCheckedChange={(checked) =>
+                                void saveJournalRank({
+                                  selected: checked
+                                    ? [...journalRank.selected, field.key]
+                                    : journalRank.selected.filter(
+                                        (value) => value !== field.key,
+                                      ),
+                                })
+                              }
+                            />
+                            <span className="truncate" title={field.name}>
+                              {field.name}
+                            </span>
+                          </label>
+                        ))}
+                      </div>
+                      {journalRank.hasKey && (
+                        <Button
+                          className="mt-4"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            window.dispatchEvent(
+                              new Event("neoread:journal-rank-refresh"),
+                            )
+                          }
+                        >
+                          <RefreshCw />
+                          刷新当前列表的期刊指标
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </section>
                 <PaperServiceSettings open={open} />
               </>
             )}
@@ -1123,11 +1399,26 @@ export function Settings({
                 </div>
                 <AgentDeck
                   items={deckItems}
-                  front={deckFront}
+                  disabled={!config}
+                  front={config?.primary || deckFront}
                   open={deckOpen}
                   onOpenChange={setDeckOpen}
                   panel={
-                    apiDetails ? (
+                    piDetails ? (
+                      <PiConnectionPanel
+                        key={piDetails}
+                        provider={piDetails}
+                        connected={installed(piDetails)}
+                        autoConnect={
+                          probed && !loading && !installed(piDetails)
+                        }
+                        onBack={() => setPiDetails(null)}
+                        onChange={() => {
+                          checked.current.clear();
+                          void refresh(true);
+                        }}
+                      />
+                    ) : apiDetails ? (
                       <div className="p-5" data-tour="api-panel">
                         <Button
                           variant="ghost"
@@ -1141,13 +1432,16 @@ export function Settings({
                         <div className="settings-panel" data-tour="api-details">
                           <section data-tour="api-form">
                             {config && (
-                              <APIAgentForm
-                                connection={config.api}
-                                disabled={saving || testing.size > 0}
-                                onSave={saveAPI}
+                              <APIProfilesForm
+                                config={config}
+                                disabled={
+                                  saving || refreshingAPI || testing.size > 0
+                                }
+                                onSave={saveAPIProfiles}
                               />
                             )}
                             {config &&
+                              config.api.url &&
                               providers.some(
                                 (p) => p.id === "api" && p.installed,
                               ) && (
@@ -1259,7 +1553,7 @@ export function Settings({
                                           )}
                                           {model.custom && (
                                             <Button
-                                              variant="ghost"
+                                              variant="destructive-ghost"
                                               size="icon-sm"
                                               aria-label={`移除 ${model.name}`}
                                               title="移除"
@@ -1315,14 +1609,14 @@ export function Settings({
                   }
                   onPanelClose={() => {
                     setAPIDetails(false);
+                    setPiDetails(null);
                   }}
+                  onFallback={rememberCard}
                   usable={(id) => agentStatus(id) === "ready"}
                   onPick={pickCard}
                   onDetail={openDetail}
-                  onRefresh={() => {
-                    void refresh(true);
-                  }}
-                  refreshing={loading || testing.size > 0}
+                  onRefresh={() => void refresh(true)}
+                  refreshing={loading}
                   loadCalls={(id, signal) =>
                     recentAgentCalls(id, documents, signal)
                   }
@@ -1331,14 +1625,14 @@ export function Settings({
               {config && (
                 <div className="mt-4 flex flex-col gap-2">
                   <div data-tour="task-models">
-                    <TaskModels disabled={saving || testing.size > 0} />
+                    <TaskModels
+                      disabled={saving || testing.size > 0}
+                      refreshKey={modelRefresh}
+                      onAPIModelsLoaded={setAPIModels}
+                    />
                   </div>
                 </div>
               )}
-              <p className="mt-4 flex gap-2 text-xs leading-5 text-muted-foreground">
-                <CircleHelp className="mt-0.5 size-4 shrink-0" />
-                NeoRead 调用已安装的 CLI，不读取账号凭据，保护您的隐私。
-              </p>
             </section>
             {config && (
               <WebSearchSettings
@@ -1367,6 +1661,7 @@ export function Settings({
                 }
               />
             )}
+            <CustomPromptSettings />
           </TabsContent>
         </Tabs>
       </DialogContent>

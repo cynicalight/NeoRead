@@ -3,13 +3,15 @@ import { act, type ComponentProps, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AIConfig, AgentModel, ProxySettingsState } from "@neoread/core";
-import { api } from "@neoread/api";
+import { api, type PaperRefreshProgress } from "@neoread/api";
 import { toast } from "sonner";
 import { Settings } from "./Settings";
 import { useReaderStore } from "./store";
+import { readEmptyOCRStatus } from "./ocr-test-fixture";
 
 vi.mock("@neoread/api", () => ({
   api: {
+    ocr: () => readEmptyOCRStatus(),
     connectorStatus: vi.fn(async () => ({ available: true })),
     paperRefreshStatus: vi.fn(async () => ({
       status: "idle",
@@ -32,6 +34,7 @@ vi.mock("@neoread/api", () => ({
       available: [],
     })),
     providers: vi.fn(),
+    agentQuota: vi.fn(async () => ({ error: "未读取" })),
     aiConfig: vi.fn(),
     saveAIConfig: vi.fn(),
     testAI: vi.fn(),
@@ -115,6 +118,21 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("PointerEvent", MouseEvent);
   vi.clearAllMocks();
+  // The status endpoint observes the same task state as the start endpoint.
+  let paperProgress: PaperRefreshProgress = {
+    status: "idle",
+    total: 0,
+    processed: 0,
+    failed: 0,
+    skipped: 0,
+  };
+  vi.mocked(api.paperRefreshStatus).mockImplementation(
+    async () => paperProgress,
+  );
+  vi.mocked(api.startPaperRefresh).mockImplementation(async () => {
+    paperProgress = { ...paperProgress, status: "done" };
+    return paperProgress;
+  });
   config = {
     primary: "api",
     models: {},
@@ -136,6 +154,33 @@ beforeEach(() => {
   vi.mocked(api.aiConfig).mockImplementation(async () => config);
   listed = { "deepseek-flash": true, "deepseek-v4-pro": false };
   vi.mocked(api.saveAIConfig).mockImplementation(async (next) => {
+    if (next.apiProfiles) {
+      const apiProfiles = next.apiProfiles.map(({ key, ...profile }) => ({
+        ...profile,
+        hasKey: !!key || profile.hasKey,
+      }));
+      const active =
+        apiProfiles.find(({ id }) => id === next.activeAPIProfile) ??
+        apiProfiles[0];
+      const changed =
+        config.activeAPIProfile !== active?.id ||
+        config.api.url !== active?.url ||
+        config.api.protocol !== active?.protocol ||
+        !!next.apiProfiles.find(({ id }) => id === active?.id)?.key;
+      config = {
+        ...next,
+        api: {
+          url: active?.url ?? "",
+          protocol: active?.protocol,
+          model: "",
+          hasKey: active?.hasKey ?? false,
+        },
+        apiProfiles,
+        activeAPIProfile: active?.id,
+        capabilities: changed ? {} : next.capabilities,
+      };
+      return config;
+    }
     const { key, ...rest } = next.api;
     const changed = next.api.url !== config.api.url || !!key;
     config = {
@@ -241,13 +286,16 @@ it("saves the API endpoint and key, then tests the new connection", async () => 
   await submit();
   expect(api.saveAIConfig).toHaveBeenLastCalledWith(
     expect.objectContaining({
-      api: {
-        url: "https://api.deepseek.com",
-        protocol: "auto",
-        model: "",
-        key: "sk-test",
-        hasKey: false,
-      },
+      apiProfiles: [
+        {
+          id: expect.any(String),
+          name: "api.deepseek.com",
+          url: "https://api.deepseek.com",
+          protocol: "openai",
+          key: "sk-test",
+          hasKey: false,
+        },
+      ],
     }),
   );
   // Each listed model is checked on its own, text first, then vision.
@@ -262,6 +310,58 @@ it("saves the API endpoint and key, then tests the new connection", async () => 
   expect(input("API Key").value).toBe("");
   expect(input("API Key").placeholder).toBe("已保存，留空保持不变");
 }, 30_000);
+it("switches profiles in Settings without carrying the draft key or old models", async () => {
+  const alpha = {
+    id: "profile-alpha",
+    name: "Alpha",
+    url: "https://alpha.example",
+    protocol: "openai",
+    hasKey: true,
+  } as const;
+  const beta = {
+    id: "profile-beta",
+    name: "Beta",
+    url: "https://beta.example",
+    protocol: "responses",
+    hasKey: true,
+  } as const;
+  config.api = {
+    url: alpha.url,
+    protocol: alpha.protocol,
+    model: "",
+    hasKey: true,
+  };
+  config.apiProfiles = [alpha, beta];
+  config.activeAPIProfile = alpha.id;
+  listed = { "alpha-model": true };
+  await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
+  await openAPI();
+  expect(host.querySelector(".api-model-list")?.textContent).toContain(
+    "alpha-model",
+  );
+  await type("API Key", "draft-key-for-alpha");
+  listed = { "beta-model": true };
+  await click('[aria-label="API 连接模板"]');
+  const option = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="option"]'),
+  ).find((item) => item.textContent === "Beta")!;
+  await act(async () => {
+    option.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    option.click();
+  });
+  expect(config.activeAPIProfile).toBe(beta.id);
+  expect(api.saveAIConfig).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      activeAPIProfile: beta.id,
+      apiProfiles: [alpha, beta],
+    }),
+  );
+  expect(input("API Key").value).toBe("");
+  expect(input("Base URL").value).toBe(beta.url);
+  const models = host.querySelector(".api-model-list")?.textContent;
+  expect(models).toContain("beta-model");
+  expect(models).not.toContain("alpha-model");
+}, 60_000);
 it("selects the API agent from its card once a model passes", async () => {
   config.primary = "";
   config.api = { url: "https://api.example.com", model: "", hasKey: true };
@@ -277,6 +377,33 @@ it("selects the API agent from its card once a model passes", async () => {
   );
   expect(host.querySelector(apiCard)?.hasAttribute("data-selected")).toBe(true);
 });
+it.each(["codex", "claude"] as const)(
+  "does not warn about API vision failures while using %s, but warns when API is selected",
+  async (primary) => {
+    config.primary = primary;
+    config.api = { url: "https://api.example.com", model: "", hasKey: true };
+    config.capabilities = {
+      [primary]: { text: true, vision: true, checkedAt: "saved" },
+    };
+    listed = { "text-only": false };
+    vi.mocked(api.providers).mockResolvedValue([
+      { id: primary, installed: true, authenticated: true, status: "已登录" },
+      { id: "api", installed: true, authenticated: true, status: "已配置" },
+    ]);
+    await act(async () =>
+      root.render(<Settings open onOpenChange={() => {}} />),
+    );
+    expect(
+      useReaderStore.getState().aiConfig?.capabilities["api:text-only"],
+    ).toMatchObject({ text: true, vision: false });
+    expect(toast.warning).not.toHaveBeenCalled();
+    await selectAPI();
+    expect(useReaderStore.getState().aiConfig?.primary).toBe("api");
+    expect(toast.warning).toHaveBeenCalledWith(
+      expect.stringContaining("图片理解"),
+    );
+  },
+);
 it("opens the API settings from an unconfigured card", async () => {
   config.primary = "";
   await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
@@ -298,10 +425,9 @@ it("keeps selection auto-copy opt-in and lets reading settings toggle it", async
       ...host.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
     ].find((tab) => tab.textContent === "阅读")!;
     await act(async () => reading.click());
-    const label = [...host.querySelectorAll("label")].find((node) =>
-      node.textContent?.includes("自动复制选中文字"),
+    const toggle = host.querySelector<HTMLButtonElement>(
+      '[role="switch"][aria-label="自动复制选中文字"]',
     )!;
-    const toggle = label.querySelector<HTMLButtonElement>('[role="switch"]')!;
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     await act(async () => toggle.click());
     expect(useReaderStore.getState().theme.autoCopySelection).toBe(true);
@@ -412,25 +538,6 @@ it.each(["text", "vision"] as const)(
   },
 );
 
-it("persists CLI web search directly from the toggle without a Save action", async () => {
-  await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
-  const label = [...host.querySelectorAll("span")].find(
-    (node) => node.textContent === "允许 CLI 原生联网搜索",
-  )!;
-  const toggle =
-    label.parentElement!.querySelector<HTMLButtonElement>('[role="switch"]')!;
-  vi.mocked(api.saveAIConfig).mockClear();
-  await act(async () => label.click());
-  await act(async () => label.parentElement!.click());
-  expect(api.saveAIConfig).not.toHaveBeenCalled();
-  await act(async () => toggle.click());
-  expect(
-    vi.mocked(api.saveAIConfig).mock.lastCall?.[0].webSearch?.cliEnabled,
-  ).toBe(true);
-  expect(useReaderStore.getState().aiConfig?.webSearch?.cliEnabled).toBe(true);
-  expect(toggle.getAttribute("aria-checked")).toBe("true");
-});
-
 it("shows only library location in the books tab for the current library", async () => {
   const previous = useReaderStore.getState().libraryPreferences;
   libraryPanel.visible = true;
@@ -464,5 +571,129 @@ it("shows only library location in the books tab for the current library", async
     await act(async () =>
       useReaderStore.setState({ libraryPreferences: previous }),
     );
+  }
+});
+
+it("checks installed providers' shared catalog caches whenever settings opens", async () => {
+  config.capabilities = {
+    codex: { text: true, vision: true, checkedAt: "checked" },
+    claude: { text: true, vision: true, checkedAt: "checked" },
+  };
+  vi.mocked(api.providers).mockResolvedValue([
+    { id: "codex", installed: true, authenticated: true, status: "ready" },
+    { id: "claude", installed: true, authenticated: true, status: "ready" },
+    { id: "kimi", installed: false, authenticated: false, status: "missing" },
+  ]);
+  await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
+  expect(api.agentModels).toHaveBeenCalledWith("codex");
+  expect(api.agentModels).toHaveBeenCalledWith("claude");
+  expect(
+    vi.mocked(api.agentModels).mock.calls.some(([id]) => id === "kimi"),
+  ).toBe(false);
+  vi.mocked(api.agentModels).mockClear();
+  await act(async () =>
+    root.render(<Settings open={false} onOpenChange={() => {}} />),
+  );
+  await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
+  expect(api.agentModels).toHaveBeenCalledWith("codex");
+  expect(api.agentModels).toHaveBeenCalledWith("claude");
+});
+
+it("does not overwrite freshly updated capabilities with a slower settings snapshot", async () => {
+  let release!: (providers: Awaited<ReturnType<typeof api.providers>>) => void;
+  vi.mocked(api.providers).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
+  const updated = {
+    ...config,
+    capabilities: {
+      ...config.capabilities,
+      codex: { text: true, vision: true, checkedAt: "new-check" },
+    },
+  };
+  await act(async () => useReaderStore.getState().setAIConfig(updated));
+  await act(async () => release([]));
+  expect(useReaderStore.getState().aiConfig?.capabilities.codex).toEqual(
+    updated.capabilities.codex,
+  );
+});
+
+it("saves the last navigated ready agent when the previous save is still running", async () => {
+  config.capabilities = {
+    codex: { text: true, vision: true, checkedAt: "saved" },
+    claude: { text: true, vision: true, checkedAt: "saved" },
+  };
+  vi.mocked(api.providers).mockResolvedValue(
+    (["codex", "claude"] as const).map((id) => ({
+      id,
+      installed: true,
+      authenticated: true,
+      status: "已登录",
+    })),
+  );
+  let finishFirst!: () => void;
+  vi.mocked(api.saveAIConfig).mockImplementationOnce(
+    (next) =>
+      new Promise((resolve) => {
+        finishFirst = () => {
+          config = next;
+          resolve(next);
+        };
+      }),
+  );
+  await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
+  await expand();
+  // Focus centres the starting card; arrow navigation performs the selection.
+  await act(async () =>
+    host.querySelector<HTMLElement>('[aria-label="使用 ChatGPT"]')!.focus(),
+  );
+  const navigate = async (key: string) => {
+    await act(async () => {
+      host
+        .querySelector('[role="radiogroup"]')!
+        .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    });
+  };
+  await navigate("ArrowDown");
+  expect(api.saveAIConfig).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ primary: "claude" }),
+  );
+  await navigate("ArrowUp");
+  await click('[aria-label="收起"]');
+  await act(async () => finishFirst());
+  expect(api.saveAIConfig).toHaveBeenLastCalledWith(
+    expect.objectContaining({ primary: "codex" }),
+  );
+  expect(useReaderStore.getState().aiConfig?.primary).toBe("codex");
+});
+
+it.each([
+  ["多文档标签页", "documentTabs"],
+  ["自动复制选中文字", "autoCopySelection"],
+  ["原文译文悬停关联", "linkTranslationAnnotations"],
+  ["点击段落聚焦", "blockFocus"],
+] as const)("changes %s only when its switch is clicked", async (name, key) => {
+  const theme = useReaderStore.getState().theme;
+  try {
+    useReaderStore.getState().setTheme({ [key]: false });
+    await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
+    const control = host.querySelector<HTMLElement>(
+      `[role="switch"][aria-label="${name}"]`,
+    )!;
+    const row = control.parentElement!;
+    await act(async () => row.querySelector("span")!.click());
+    expect(useReaderStore.getState().theme[key]).toBe(false);
+    await act(async () => row.click());
+    expect(useReaderStore.getState().theme[key]).toBe(false);
+    await act(async () => control.click());
+    expect(useReaderStore.getState().theme[key]).toBe(true);
+    await act(async () => control.click());
+    expect(useReaderStore.getState().theme[key]).toBe(false);
+  } finally {
+    await act(async () => useReaderStore.getState().setTheme(theme));
   }
 });

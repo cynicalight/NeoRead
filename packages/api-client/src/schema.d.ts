@@ -125,6 +125,127 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/note-images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store a pasted raster image in the local library for this document */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "image/*": string;
+                };
+            };
+            responses: {
+                /** @description Stable Markdown destination, including when identical bytes already exist */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            path: string;
+                        };
+                    };
+                };
+                /** @description Malformed image */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing or trashed document */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Image exceeds 10 MiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Unsupported image format */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/note-images/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        /** Read a managed local note image */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Original image bytes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "image/*": string;
+                    };
+                };
+                /** @description Invalid or unavailable image */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/attachments": {
         parameters: {
             query?: never;
@@ -1389,6 +1510,11 @@ export interface paths {
                         entryId: string;
                         /** @enum {string} */
                         library?: "papers" | "books";
+                        /**
+                         * @description Translate all newly imported PDF papers after parsing, independently of global page limits. False or omitted imports and parses originals only. Existing documents and PDF books keep their processing policy.
+                         * @default false
+                         */
+                        autoTranslate?: boolean;
                         allowLarge?: boolean;
                     };
                 };
@@ -1476,6 +1602,11 @@ export interface paths {
                          * @enum {string}
                          */
                         library?: "papers" | "books";
+                        /**
+                         * @description Translate all newly imported PDF papers after parsing, independently of global page limits. False or omitted imports and parses originals only. Existing documents and PDF books keep their processing policy.
+                         * @default false
+                         */
+                        autoTranslate?: boolean;
                         /** @default false */
                         allowLarge?: boolean;
                     };
@@ -1731,6 +1862,8 @@ export interface paths {
                         /** @enum {unknown} */
                         category?: "book" | "article" | "paper";
                         tags?: string[];
+                        /** @description When replacing folders, reject a stale membership snapshot with HTTP 409. */
+                        expectedFolders?: string[];
                         folders?: string[];
                         favorite?: boolean;
                         progress?: components["schemas"]["DocumentLocation"];
@@ -1750,6 +1883,7 @@ export interface paths {
                             affiliation?: string;
                             date?: string;
                             venue?: string;
+                            venueShort?: string;
                             volume?: string;
                             issue?: string;
                             pages?: string;
@@ -2284,7 +2418,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/documents/{id}/codex-handoff": {
+    "/api/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List local skills available for chat */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Skill metadata only; an empty array if no skills are available */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SkillSummary"][];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Save a confirmed local skill
+         * @description Writes ~/.agents/skills/<name>/SKILL.md. Skills of the same name in other roots are not modified; the saved skill takes precedence in discovery.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SaveSkillRequest"];
+                };
+            };
+            responses: {
+                /** @description Saved skill metadata */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SkillSummary"];
+                    };
+                };
+                /** @description The destination already exists and overwrite was not confirmed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/skills/draft": {
         parameters: {
             query?: never;
             header?: never;
@@ -2293,30 +2517,42 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Fork the last committed Codex reading turn into an independent conversation with local document and chat snapshots. Does not generate a model answer or change the NeoRead conversation. Repeated requests for the same snapshot reuse the fork. */
+        /**
+         * Generate a local skill draft for review
+         * @description Sends the request and up to 12 recent user and assistant message texts (up to 1024 Unicode characters each) to the configured primary Agent. The session selects transcript context, not the model provider. Does not send document content separately or save a file or a chat turn.
+         */
         post: {
             parameters: {
-                query?: {
-                    sessionId?: string;
-                };
+                query?: never;
                 header?: never;
-                path: {
-                    id: string;
-                };
+                path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["DraftSkillRequest"];
+                };
+            };
             responses: {
-                /** @description Prepared independent Codex conversation */
+                /** @description Generated draft */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["CodexHandoff"];
+                        "application/json": components["schemas"]["SkillDraft"];
                     };
                 };
-                /** @description Document unavailable, no committed Codex conversation, active generation, or handoff failed */
+                /** @description The document or selected chat session was not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
                 default: {
                     headers: {
                         [name: string]: unknown;
@@ -2357,9 +2593,11 @@ export interface paths {
                         /** @enum {unknown} */
                         provider: "codex" | "claude" | "kimi" | "api";
                         attachments?: string[];
-                        /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments and reading location. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
+                        /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
                         prompt: string;
+                        /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
+                        skill?: string;
                         context: string;
                         /** @description Reading position captured when sending the question. Navigation context only; does not attach page text or establish evidence. */
                         readingLocation?: components["schemas"]["DocumentLocation"];
@@ -2369,6 +2607,7 @@ export interface paths {
                             kind?: "selection" | "section";
                             location: components["schemas"]["DocumentLocation"];
                             sourceId?: string;
+                            blockId?: string;
                             pageImage?: components["schemas"]["PageImageEvidence"];
                             corpusRevision?: string;
                             contentHash?: string;
@@ -2448,6 +2687,84 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ocr": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read the local OCR engine, model installation progress, and pending scan notices without starting a download. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OCR status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OCRStatus"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** @description Install the pinned OCR model or select a ready engine. A download does not switch the macOS default. Dismiss requires a documentId and permanently acknowledges that document's notice. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["OCRAction"];
+                };
+            };
+            responses: {
+                /** @description Updated OCR status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OCRStatus"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -2626,7 +2943,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /**
-                         * @description retranslate restarts completed paper text with saved current translation choices, retaining previous translations until replacement succeeds. Books keep chapter translation controls.
+                         * @description retranslate is an explicit manual request for a completed PDF paper: it queues a background reparse and then retranslates every unit of the new layout with saved current translation choices, even above the automatic translation page limit. Previous translations stay visible until replacement succeeds.
                          * @enum {string}
                          */
                         action: "start" | "pause" | "resume" | "retranslate";
@@ -2715,7 +3032,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Rebuild the EPUB publication cache or PDF layout from the stored original while keeping document identity and user data. */
+        /** @description Queue a background reparse of the PDF paper, PDF book, or EPUB, keeping document identity and user data. The stored original is parsed again; the previous source stays readable until the new layout or publication cache validates and is published, and `layoutRevision` then changes. Reparse does not grant translation permission. The current automatic translation settings are captured when the request is accepted: a PDF paper whose new layout has at most `autoTranslateMaxPages` pages is retranslated automatically; above the limit, with the limit 0, or with legacy `autoTranslatePDF=false`, it waits for manual translation (`manualTranslation=true`). PDF books and EPUB are never translated automatically after reparse; their new units stay idle until a chapter or paragraph is requested. The response is returned once the job is persisted; the job continues after the request disconnects or the app restarts. */
         post: {
             parameters: {
                 query?: never;
@@ -2727,15 +3044,13 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Reparsed */
-                200: {
+                /** @description Reparse queued */
+                202: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": {
-                            reparsed: boolean;
-                        };
+                        "application/json": components["schemas"]["Processing"];
                     };
                 };
                 /** @description Error */
@@ -2948,6 +3263,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Claude weekly quota or Codex app allowance availability */
+        get: {
+            parameters: {
+                query: {
+                    provider: "codex" | "claude";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Quota or an explicit unavailable reason */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            remaining?: number;
+                            /** Format: date-time */
+                            resetsAt?: string;
+                            error?: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/auth/{provider}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: "codex" | "claude" | "kimi";
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Connect a built-in Pi provider with browser authorization or a device code. The NDJSON stream emits auth_url, device_code, progress (authorizing or exchanging), complete or error. Browser callbacks are handled by the SDK; complete confirms credentials were saved and activated. Failed upstream requests include optional upstreamStatus (HTTP 400-599) and upstreamErrorBody (the full response text) on the terminal error event. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    provider: "codex" | "claude" | "kimi";
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            responses: {
+                /** @description Connection events */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/x-ndjson": string;
+                    };
+                };
+                /** @description Connection rejected */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        /** @description Remove the local credential for a built-in Pi provider. */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    provider: "codex" | "claude" | "kimi";
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Disconnected */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Disconnection rejected */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/models": {
         parameters: {
             query?: never;
@@ -2960,6 +3400,10 @@ export interface paths {
             parameters: {
                 query: {
                     provider: "codex" | "claude" | "kimi" | "api";
+                    /** @description Reload an expired catalog from the Settings picker. Fresh snapshots are reused. */
+                    refresh?: boolean;
+                    /** @description Read the existing snapshot, including expired data, without starting discovery. */
+                    cached?: boolean;
                 };
                 header?: never;
                 path?: never;
@@ -3203,7 +3647,9 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /** @description Selected content without a document title; appended after the translation */
+                        /** @description ZIP sections. An empty array exports notes only; omit to export the translation. */
+                        sources?: ("original" | "translation")[];
+                        /** @description Selected notes and annotations in Markdown */
                         notesMarkdown?: string;
                     };
                 };
@@ -3275,6 +3721,7 @@ export interface paths {
             };
         };
         put?: never;
+        /** @description Queue unfinished translation units. With force=true, blockId is required and only that unit is explicitly retranslated, including completed or paused units; unrelated units and automatic translation policy remain unchanged. */
         post: {
             parameters: {
                 query?: never;
@@ -3288,11 +3735,16 @@ export interface paths {
                 content: {
                     "application/json": {
                         blockId?: string;
+                        /**
+                         * @description Explicitly retranslate only blockId. Requires a nonempty blockId.
+                         * @default false
+                         */
+                        force?: boolean;
                     };
                 };
             };
             responses: {
-                /** @description Translation queued; completed blocks are retained */
+                /** @description Translation queued; completed blocks are retained unless their blockId is explicitly forced */
                 202: {
                     headers: {
                         [name: string]: unknown;
@@ -3342,12 +3794,16 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        /**
+                         * @description Explicitly retranslate this finished book chapter, keeping old translations until replacements complete. Rejects pending or running chapter work.
+                         * @default false
+                         */
+                        retranslate?: boolean;
                         location: {
                             /** @enum {string} */
                             type: "epub";
                             href: string;
                             blockId?: string;
-                            locator?: string;
                             start?: number;
                             end?: number;
                         };
@@ -3366,6 +3822,81 @@ export interface paths {
                             characters: number;
                             /** @description Legacy compatibility field; always false because the entire chapter is queued. */
                             hasMore: boolean;
+                        };
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{id}/translations/chapter-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Count the translation units of the book chapter at the reader's position. EPUB sends `location` and uses the same chapter boundaries as `/translations/chapter`; a book PDF sends the inclusive page range of its chapter. Failed units are counted separately and keep their own retry controls. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        location?: {
+                            /** @enum {string} */
+                            type: "epub";
+                            href: string;
+                            blockId?: string;
+                        };
+                        fromPage?: number;
+                        toPage?: number;
+                    };
+                };
+            };
+            responses: {
+                /** @description Chapter translation status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Stable while the position stays in the same chapter. */
+                            key: string;
+                            /** @description EPUB TOC title, or the chapter's opening words without a TOC. Empty for PDF; the reader names it from its outline or page range. */
+                            title: string;
+                            total: number;
+                            idle: number;
+                            pending: number;
+                            running: number;
+                            complete: number;
+                            failed: number;
+                            /** @description Book PDF pages in the range not yet parsed. */
+                            unparsed: number;
+                            /** @description The range's pages are being parsed on request. */
+                            parsing: boolean;
                         };
                     };
                 };
@@ -3408,6 +3939,11 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        /**
+                         * @description Explicitly retranslate this finished book chapter, keeping old translations until replacements complete. Rejects pending or running chapter work.
+                         * @default false
+                         */
+                        retranslate?: boolean;
                         fromPage: number;
                         toPage: number;
                     };
@@ -3760,7 +4296,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    key: "library" | "guide" | "shortcuts";
+                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts";
                 };
                 cookie?: never;
             };
@@ -3793,7 +4329,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    key: "library" | "guide" | "shortcuts";
+                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts";
                 };
                 cookie?: never;
             };
@@ -4168,6 +4704,10 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
+                        /** @description When renaming, moving or deleting (omit to) a paper folder, persist updated paper library preferences in the same transaction. */
+                        paperPreferences?: {
+                            [key: string]: unknown;
+                        };
                         from: string;
                         to?: string;
                     };
@@ -4241,6 +4781,63 @@ export interface paths {
                         "application/json": {
                             changed: number;
                         };
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/libraries/papers/title-translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Translate missing paper titles in the current request */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Saved translations and failures */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            translated: number;
+                            failed: number;
+                        };
+                    };
+                };
+                /** @description No usable translation model */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
                     };
                 };
                 /** @description Error */
@@ -4340,13 +4937,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Look up metadata by DOI, arXiv ID (also detected on the first pages) or a close title match; manual fields are kept */
+        /** Look up metadata using the current paper title; returned fields replace existing values and missing fields are preserved */
         post: {
             parameters: {
-                query?: {
-                    /** @description Search by the current title even if identifiers are present */
-                    by?: "title";
-                };
+                query?: never;
                 header?: never;
                 path: {
                     id: string;
@@ -4622,7 +5216,55 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete an idle session with its transcript, runs and provider conversations */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    session: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                        };
+                    };
+                };
+                /** @description Session is missing */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Session has an active run */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         /** Rename a session or change its backend while idle */
@@ -4742,9 +5384,11 @@ export interface paths {
                         /** @enum {unknown} */
                         provider: "codex" | "claude" | "kimi" | "api";
                         attachments?: string[];
-                        /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments and reading location. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
+                        /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
                         prompt: string;
+                        /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
+                        skill?: string;
                         context: string;
                         /** @description Reading position captured when sending the question. Navigation context only; does not attach page text or establish evidence. */
                         readingLocation?: components["schemas"]["DocumentLocation"];
@@ -4754,6 +5398,7 @@ export interface paths {
                             kind?: "selection" | "section";
                             location: components["schemas"]["DocumentLocation"];
                             sourceId?: string;
+                            blockId?: string;
                             pageImage?: components["schemas"]["PageImageEvidence"];
                             corpusRevision?: string;
                             contentHash?: string;
@@ -4786,6 +5431,115 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{id}/chat-sessions/{session}/runs/{run}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Continue this run from its persisted Pi checkpoint without repeating the user message */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    session: string;
+                    run: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Continuation accepted; same logical run identity */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatRun"];
+                    };
+                };
+                /** @description No checkpoint, identity changed, active run, or other error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{id}/chat-sessions/{session}/runs/{run}/read-sources/{attempt}/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve a paragraph actually read by this run and attempt against the current document revision */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    session: string;
+                    run: string;
+                    attempt: string;
+                    source: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Verified original text and native reading position */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            sourceId?: string;
+                            blockId?: string;
+                            text: string;
+                            /** @enum {string} */
+                            kind?: "section";
+                            location: components["schemas"]["DocumentLocation"];
+                            contentHash?: string;
+                            corpusRevision?: string;
+                        };
+                    };
+                };
+                /** @description Unknown, superseded or stale source */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4915,14 +5669,6 @@ export interface components {
             /** @enum {string} */
             kind: "file" | "link";
             size: number;
-        };
-        CodexHandoff: {
-            /** Format: uuid */
-            threadId: string;
-            /** @description Local codex://threads/<threadId> link */
-            url: string;
-            /** @description Absolute path of the independent document snapshot */
-            directory: string;
         };
         OverviewContent: {
             summary: string;
@@ -5074,6 +5820,7 @@ export interface components {
             translation?: components["schemas"]["TranslationLocation"];
         } | components["schemas"]["EPUBLocation"];
         Document: {
+            originalModified?: boolean;
             /** @enum {unknown} */
             category: "book" | "article" | "paper";
             /** @enum {unknown} */
@@ -5172,12 +5919,37 @@ export interface components {
             excerpt: string;
             location: components["schemas"]["DocumentLocation"];
         };
+        SkillSummary: {
+            name: string;
+            description: string;
+            /** @enum {string} */
+            source: "agents" | "claude" | "codex";
+        };
+        DraftSkillRequest: {
+            documentId: string;
+            /** @description A chat session of the given document. If omitted, uses its default session, or unassigned legacy messages if there is no default session. */
+            sessionId?: string;
+            /** @description Instructions for the skill, 1 to 4096 UTF-8 bytes after trimming. */
+            request: string;
+        };
+        SkillDraft: {
+            name: string;
+            description: string;
+            /** @description Markdown instructions, without YAML front matter. */
+            body: string;
+        };
+        SaveSkillRequest: components["schemas"]["SkillDraft"] & {
+            /** @description True only after the user confirms replacing the existing file. */
+            overwrite: boolean;
+        };
         Message: {
             id: string;
             documentId: string;
             /** @enum {unknown} */
             role: "user" | "assistant";
             content: string;
+            /** @description Name of the local skill explicitly selected for this user question. */
+            skill?: string;
             /** @description Provider-returned thinking displayed separately from the final answer. */
             reasoning?: string;
             createdAt: string;
@@ -5196,6 +5968,7 @@ export interface components {
                 kind?: "selection" | "section";
                 location: components["schemas"]["DocumentLocation"];
                 sourceId?: string;
+                blockId?: string;
                 pageImage?: components["schemas"]["PageImageEvidence"];
                 corpusRevision?: string;
                 contentHash?: string;
@@ -5212,15 +5985,45 @@ export interface components {
         Provider: {
             /** @enum {string} */
             id: "codex" | "claude" | "kimi" | "api";
+            /** @description Whether the connection is configured. */
             installed: boolean;
+            /** @enum {string} */
+            authMethod?: "oauth";
             authenticated: boolean;
             status: string;
+        };
+        OCRStatus: {
+            systemAvailable: boolean;
+            /** @enum {string} */
+            engine: "system" | "paddle" | "none";
+            /** @enum {string} */
+            modelState: "missing" | "downloading" | "ready" | "failed";
+            downloadedBytes: number;
+            totalBytes: number;
+            notices: {
+                documentId: string;
+                title: string;
+            }[];
+        };
+        OCRAction: {
+            /** @enum {string} */
+            action: "download" | "use-system" | "use-paddle" | "dismiss";
+            /** @description Required for dismiss. */
+            documentId?: string;
         };
         Settings: {
             [key: string]: unknown;
         };
         /** @description Decoded SSE event union for documentation and generated types only. Wire uses event: NAME and data: JSON lines; no envelope is transmitted. Append delta text verbatim. Only done confirms successful persistence. EOF is not completion. After error/done ignore late data. No automatic POST replay. */
         ChatStreamEvent: {
+            /** @constant */
+            event: "read_sources";
+            data: {
+                runId: string;
+                attemptId: string;
+                keys: string[];
+            };
+        } | {
             /** @constant */
             event: "reasoning";
             data: {
@@ -5292,6 +6095,14 @@ export interface components {
             enabled?: boolean;
             readonly manualTranslation?: boolean;
             readonly retranslating?: boolean;
+            /**
+             * @description Kind of the persisted translationBlocks scope. Chapter requests cancel and join paragraph work before replacing its scope. Missing kind with nonempty IDs denotes a paragraph scope.
+             * @enum {string}
+             */
+            readonly translationScopeKind?: "paragraph" | "chapter";
+            /** @description Explicitly requested paragraph IDs processed by the existing translation lane without resuming unrelated paused work. */
+            readonly translationBlocks?: string[];
+            /** @description Changes when a reparse publishes new source; readers reload source and translations. */
             readonly layoutRevision?: string;
             readonly autoTranslateMaxPages?: number;
             /** @description EPUB work uses explicit chapter requests; the legacy automatic queue has been migrated. */
@@ -5321,21 +6132,30 @@ export interface components {
                 pagesTotal: number;
             };
         };
+        /** @description Rectangle in normalized displayed-page coordinates, measured from the top left. */
+        PDFPageBounds: {
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+        };
         PDFBlock: {
             id: string;
             page: number;
             label: string;
-            bounds: {
-                x: number;
-                y: number;
-                width: number;
-                height: number;
-            };
+            bounds: components["schemas"]["PDFPageBounds"];
             text: string;
             /** @enum {unknown} */
             kind?: "selection" | "section";
             image?: string;
             caption?: string;
+            /** @description True if the block includes text recognized by OCR. */
+            ocr?: boolean;
+            /** @description OCR-only text lines in reading order. Absent from older parses and native blocks. */
+            ocrLines?: {
+                text: string;
+                bounds: components["schemas"]["PDFPageBounds"];
+            }[];
         };
         AICapability: {
             text: boolean;
@@ -5359,12 +6179,22 @@ export interface components {
         };
         APIConnection: {
             /**
-             * @default auto
+             * @description openai is Chat Completions. Responses return the protocol in use; auto is accepted only for configurations saved before the explicit choice.
+             * @default openai
              * @enum {string}
              */
-            protocol: "auto" | "openai" | "anthropic";
+            protocol: "openai" | "responses" | "anthropic" | "auto";
             url: string;
             model: string;
+            key?: string;
+            hasKey: boolean;
+        };
+        APIProfile: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            protocol?: "openai" | "responses" | "anthropic" | "auto";
+            url: string;
             key?: string;
             hasKey: boolean;
         };
@@ -5395,14 +6225,12 @@ export interface components {
         /** @enum {string} */
         ReasoningEffort: "low" | "medium" | "high" | "max";
         WebSearchConfig: {
-            /** @description Allow supported CLI native web search. Currently Codex. */
-            cliEnabled: boolean;
             /**
              * @description Empty disables the search API.
              * @enum {string}
              */
-            provider: "" | "deepseek";
-            /** @description DeepSeek Search/Fetch compatible base URL. Independent of the chat model endpoint. */
+            provider: "" | "deepseek" | "keenable";
+            /** @description DeepSeek Search/Fetch compatible base URL. Independent of the chat model endpoint. Fixed to https://api.keenable.ai for keenable, which works without a key. */
             url: string;
             key?: string;
             /** @description An empty key with hasKey=true preserves the saved key only at the same address. */
@@ -5443,7 +6271,11 @@ export interface components {
             };
             /** @description Model IDs the user added beside the api endpoint's /models list. */
             apiModels?: string[];
-            /** @description OpenAI-compatible endpoint of the api agent. Its models are chosen in models and translationModels; model here is unused. */
+            /** @description Saved API connections without model settings. On PUT, an empty array deletes all profiles; a key omitted with hasKey true keeps the saved key for the same profile and base URL. */
+            apiProfiles?: components["schemas"]["APIProfile"][];
+            /** @description ID of the active connection. If the active profile is deleted, the first remaining profile is selected. */
+            activeAPIProfile?: string;
+            /** @description Active endpoint of the api agent. The server mirrors the selected profile here. Model settings are separate. */
             api: components["schemas"]["APIConnection"];
             textAPI: components["schemas"]["APIConnection"];
             imageAPI: components["schemas"]["APIConnection"];
@@ -5462,7 +6294,7 @@ export interface components {
             blockId: string;
             sourceHash: string;
             /**
-             * @description idle: a book paragraph that has not been requested.
+             * @description idle: a book paragraph that has not been requested. failed with error "重新解析后匹配错误": an earlier translation lost its correspondence to a replaced layout and no new translation is queued.
              * @enum {unknown}
              */
             status: "idle" | "pending" | "running" | "complete" | "failed";
@@ -5545,6 +6377,7 @@ export interface components {
             affiliation?: string;
             date?: string;
             venue?: string;
+            venueShort?: string;
             volume?: string;
             issue?: string;
             pages?: string;
@@ -5559,7 +6392,7 @@ export interface components {
             remark?: string;
             /** @description The reader's own star rating; absent when unrated */
             rating?: number;
-            /** @description Origin per field; lookups never replace manual values */
+            /** @description Origin per field; successful lookups can replace existing values */
             sources?: {
                 [key: string]: "file" | "lookup" | "manual";
             };
@@ -5610,13 +6443,18 @@ export interface components {
         EPUBLocation: {
             /** @constant */
             type: "epub";
+            unresolved?: boolean;
+            /** @description Zero-based publication chapter and chapter-local block positions. */
+            order?: {
+                chapter: number;
+                block: number;
+            };
             href: string;
             blockId?: string;
             start?: number;
             end?: number;
             endBlockId?: string;
             endHref?: string;
-            locator?: string;
             progression?: number;
             quote?: string;
             sentenceLink?: components["schemas"]["SentenceLink"];
@@ -5654,6 +6492,8 @@ export interface components {
             /** @enum {unknown} */
             status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
             error?: string;
+            /** @description A safe persisted checkpoint can continue this unanswered run. */
+            resumable?: boolean;
             startedAt: string;
             finishedAt?: string;
         };
@@ -5676,7 +6516,7 @@ export interface components {
             /** Format: uri */
             url?: string;
             /** @enum {unknown} */
-            status: "running" | "completed" | "failed" | "cancelled";
+            status: "running" | "completed" | "failed" | "cancelled" | "unavailable" | "deferred";
             detail?: string;
             startedAt: string;
             finishedAt?: string;
