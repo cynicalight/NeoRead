@@ -576,8 +576,9 @@ func (s *Server) probeCapability(ctx context.Context, p, mode string, textTimeou
 		return cap, err
 	}
 	// A failed check cannot unblock anything. Waking here would make work
-	// waiting on a rejected login retry once per automatic recheck.
-	if cap.Text {
+	// waiting on a rejected login retry once per automatic recheck. A vision
+	// recheck reuses the earlier text result, so only its own success counts.
+	if mode == "vision" && cap.Vision || mode != "vision" && cap.Text {
 		s.wakeProcessing()
 	}
 	return cap, nil
