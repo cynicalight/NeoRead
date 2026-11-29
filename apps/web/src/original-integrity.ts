@@ -18,10 +18,9 @@ export function useModifiedOriginalNotice(documents: Document[]) {
       }
       if (notified.has(doc.id)) continue;
       notified.add(doc.id);
-      toast.warning(`《${doc.title}》的原件已被直接修改`, {
+      toast.warning("原件被修改", {
         id,
-        description:
-          "书库中的原件不能修改，修改后与导入记录不一致，批注和译文可能无法对应。请彻底删除该文档（包括回收站）后重新导入；只移到回收站时，重新导入会恢复原记录。",
+        description: `《${doc.title}》的原件已被直接修改。\n书库中的原件不能修改，修改后与导入记录不一致，批注和译文可能无法对应。请彻底删除该文档（包括回收站）后重新导入；只移到回收站时，重新导入会恢复原记录。`,
         duration: Infinity,
         closeButton: true,
       });

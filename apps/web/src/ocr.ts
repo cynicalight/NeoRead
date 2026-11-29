@@ -84,9 +84,10 @@ function showScanToast(status: OCRStatus) {
     docs.length === 1
       ? `《${docs[0].title}》`
       : `《${docs[0].title}》等 ${docs.length} 份文档`;
-  toast.info(`${subject}中发现扫描页`, {
+  // A fixed title stays on one line; the documents go in the description.
+  toast.info("发现扫描页", {
     id: scanToastId,
-    description: scanDescription(status),
+    description: `${subject}中有扫描页。\n${scanDescription(status)}`,
     duration: Infinity,
     closeButton: true,
     action: {
