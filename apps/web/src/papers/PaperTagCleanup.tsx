@@ -108,9 +108,16 @@ export function PaperTagCleanup({
           {referenced.length > 0 && (
             <details className="break-words text-sm text-muted-foreground">
               <summary className="cursor-pointer">
-                {referenced.length} 个智能分类引用此标签，规则将保留
+                {referenced.length} 个智能分类使用此标签
               </summary>
-              <p className="mt-1">{referenced.map((c) => c.name).join("、")}</p>
+              <p className="mt-1">
+                移除后，这些分类仍会按此标签筛选，暂时不会匹配任何论文。
+              </p>
+              <ul className="mt-1 list-disc ps-5">
+                {referenced.map((category) => (
+                  <li key={category.id}>{category.name}</li>
+                ))}
+              </ul>
             </details>
           )}
           {count ? (

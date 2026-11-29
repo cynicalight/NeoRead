@@ -82,9 +82,10 @@ function PaperTagFilter({
           size="xs"
           variant={allTags ? "secondary" : "ghost"}
           aria-pressed={allTags}
+          title="显示论文库的所有标签，包括回收站"
           onClick={() => setAllTags(!allTags)}
         >
-          全库标签
+          显示全部标签
         </Button>
       </div>
       <ToggleGroup
@@ -138,7 +139,7 @@ function PaperTagFilter({
                   title={`从论文库移除标签 ${tag}`}
                   onClick={() => onRemove(tag)}
                 >
-                  <X aria-hidden="true" />
+                  <X aria-hidden="true" className="size-2.5" />
                 </Button>
               )}
             </div>

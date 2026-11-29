@@ -265,7 +265,7 @@ it("confirms library-wide paper tag removal across views, with the count and ref
     const popover = document.querySelector('[data-slot="popover-content"]')!;
     expect(popover.textContent).toContain("当前范围暂无标签");
     const manage = [...popover.querySelectorAll("button")].find(
-      (b) => b.textContent?.trim() === "全库标签",
+      (b) => b.textContent?.trim() === "显示全部标签",
     );
     expect(manage).toBeDefined();
     await act(async () => manage!.click());
@@ -283,11 +283,17 @@ it("confirms library-wide paper tag removal across views, with the count and ref
       '[role="region"][aria-label="标签与影响范围"]',
     );
     expect(details?.textContent).toContain("待审论文智能分类 29");
-    expect(details?.querySelectorAll("li")).toHaveLength(12);
+    expect(details?.querySelectorAll(":scope > ul > li")).toHaveLength(12);
     expect(details?.textContent).toContain("回收站");
     expect(details?.contains(inDialog("确认移除"))).toBe(false);
     expect(confirmation).not.toContain("已审");
-    expect(confirmation).toContain("规则将保留");
+    const references = details?.querySelector<HTMLDetailsElement>("details");
+    expect(references?.open).toBe(false);
+    expect(references?.querySelector("summary")?.textContent).toContain(
+      "30 个智能分类使用此标签",
+    );
+    expect(references?.querySelectorAll("li")).toHaveLength(30);
+    expect(references?.textContent).toContain("分类仍会按此标签筛选");
   };
   await selectDraft();
   await act(async () => inDialog("取消").click());
