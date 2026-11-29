@@ -28,10 +28,12 @@ function MessageMarkdown({
   content,
   blockId,
   onCitation,
+  resizableTables,
 }: {
   content: string;
   blockId?: string;
   onCitation?: (blockId: string, label: string) => void;
+  resizableTables?: boolean;
 }) {
   return (
     <Suspense fallback={<span>{content}</span>}>
@@ -39,6 +41,7 @@ function MessageMarkdown({
         <Markdown
           content={content}
           citationBlockId={onCitation ? blockId : undefined}
+          resizableTables={resizableTables}
         />
       </ReadingLinkNavigation.Provider>
     </Suspense>
@@ -260,6 +263,48 @@ function TranslationContent({
       }
     />
   ) : null;
+  // PDF tables convert to Markdown during translation. A captioned table's
+  // record status belongs to its caption, so the conversion has its own.
+  const conversion =
+    block.label === "table" && block.image ? translation?.table : undefined;
+  const captioned = !!block.caption?.trim();
+  const tableStatus = captioned ? conversion?.status : translation?.status;
+  const tableError = captioned ? conversion?.error : translation?.error;
+  const table = conversion?.markdown ? (
+    <div className="translation-table">
+      <MessageMarkdown content={conversion.markdown} resizableTables />
+    </div>
+  ) : (
+    image
+  );
+  const tableState =
+    conversion && !conversion.markdown && showTranslation ? (
+      <div className="translation-table-status" role="status">
+        {tableStatus === "failed" ? (
+          <>
+            <span>{tableError || "表格转换失败"}</span>
+            <Button variant="ghost" size="sm" onClick={retry}>
+              重试表格
+            </Button>
+          </>
+        ) : tableStatus === "pending" || tableStatus === "running" ? (
+          paused && tableStatus === "pending" ? (
+            <>
+              <span>翻译已暂停</span>
+              <Button variant="ghost" size="sm" onClick={retry}>
+                转换表格
+              </Button>
+            </>
+          ) : (
+            <span>表格转换中…</span>
+          )
+        ) : (
+          <Button variant="ghost" size="sm" onClick={retry}>
+            转换表格
+          </Button>
+        )}
+      </div>
+    ) : null;
   const formulaFallback = image || <MessageMarkdown content={block.text} />;
   const preservedFailure =
     translation?.status === "failed" &&
@@ -329,7 +374,8 @@ function TranslationContent({
     preservedLabels.includes(block.label) || (asset && !block.caption);
   return (
     <>
-      {image}
+      {table}
+      {tableState}
       {!preserve && source}
       {!preserve && !showTranslation ? null : preserve ? (
         !asset && (

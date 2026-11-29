@@ -415,7 +415,8 @@
   white-space: nowrap;
 }
 
-.translation-formula-status {
+.translation-formula-status,
+.translation-table-status {
   display: flex;
   align-items: center;
   gap: 0.5rem;

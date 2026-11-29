@@ -852,7 +852,21 @@ export interface TranslationBlock {
   status: "idle" | "pending" | "running" | "complete" | "failed";
   sentences: TranslationSentence[];
   formulaMarkdown?: string;
+  /** Table image converted to Markdown; only on PDF table blocks. */
+  table?: TableConversion;
   error?: string;
+}
+/**
+ * A captioned table's record status tracks its caption translation, so the
+ * conversion keeps its own `status`/`error`; a captionless table uses the
+ * record's. An empty status is a conversion nobody requested yet.
+ */
+export interface TableConversion {
+  source: string;
+  status?: "" | "idle" | "pending" | "running" | "complete" | "failed";
+  error?: string;
+  /** Set only once the conversion completed. */
+  markdown?: string;
 }
 export interface AICapability {
   /** Observed time to first reasoning or text output, excluding catalog lookup. */

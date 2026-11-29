@@ -523,3 +523,115 @@ it.each([
     expect(retry).toHaveBeenCalledTimes(paused ? 1 : 0);
   },
 );
+
+const tableMarkdown = "| Model | BLEU |\n| --- | --- |\n| Base | 27.3 |\n";
+async function renderTable(
+  block: PDFBlock,
+  translation: TranslationBlock,
+  retry = () => {},
+) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  await act(async () =>
+    root.render(
+      <TranslationText
+        block={block}
+        translation={translation}
+        documentId="doc"
+        retry={retry}
+      />,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector(".translation-table table, img")).not.toBeNull(),
+  );
+}
+
+it("replaces a captioned table image with its Markdown table and keeps the caption", async () => {
+  await renderTable(
+    { ...base, caption: "Table 2. Results." },
+    {
+      blockId: base.id,
+      sourceHash: "caption",
+      status: "complete",
+      sentences: [{ source: "Table 2. Results.", target: "表 2. 结果。" }],
+      table: { source: "image", status: "complete", markdown: tableMarkdown },
+    },
+  );
+  expect(host.querySelector("img")).toBeNull();
+  expect(host.querySelector(".translation-table td")?.textContent).toBe("Base");
+  expect(host.textContent).toContain("表 2. 结果。");
+  expect(host.querySelectorAll('[role="separator"]')).toHaveLength(2);
+});
+
+it("keeps a captioned table's conversion status apart from its caption", async () => {
+  const retry = vi.fn();
+  await renderTable(
+    { ...base, caption: "Table 2. Results." },
+    {
+      blockId: base.id,
+      sourceHash: "caption",
+      status: "complete",
+      sentences: [{ source: "Table 2. Results.", target: "表 2. 结果。" }],
+      table: { source: "image", status: "failed", error: "表格识别失败" },
+    },
+    retry,
+  );
+  expect(host.querySelector("img")).not.toBeNull();
+  expect(host.textContent).toContain("表 2. 结果。");
+  expect(host.textContent).toContain("表格识别失败");
+  const button = [...host.querySelectorAll("button")].find(
+    (b) => b.textContent === "重试表格",
+  );
+  await act(async () => button?.click());
+  expect(retry).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["pending", "表格转换中…", undefined],
+  ["idle", "", "转换表格"],
+] as const)(
+  "shows a captionless %s table by its record status",
+  async (status, text, button) => {
+    await renderTable(base, {
+      blockId: base.id,
+      sourceHash: "image",
+      status,
+      sentences: [],
+      table: { source: "image" },
+    });
+    expect(host.querySelector("img")).not.toBeNull();
+    expect(host.querySelector(".translation-table-status")?.textContent).toBe(
+      text || button,
+    );
+  },
+);
+
+it("resizes one table column from its handle", async () => {
+  await renderTable(base, {
+    blockId: base.id,
+    sourceHash: "image",
+    status: "complete",
+    sentences: [],
+    table: { source: "image", markdown: tableMarkdown },
+  });
+  const cells = host.querySelectorAll<HTMLElement>("tr:first-child > *");
+  cells.forEach((cell, i) => {
+    cell.getBoundingClientRect = () =>
+      ({ width: 100 + i * 20, right: 100 * (i + 1) }) as DOMRect;
+  });
+  const handle = host.querySelector<HTMLElement>('[role="separator"]')!;
+  await act(async () =>
+    handle.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    ),
+  );
+  const cols = [...host.querySelectorAll("col")].map((col) => col.style.width);
+  expect(cols).toEqual(["116px", "120px"]);
+  expect(host.querySelector("table")?.style.tableLayout).toBe("fixed");
+});
