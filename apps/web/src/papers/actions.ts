@@ -1,5 +1,5 @@
 import { confirmLargePaper } from "../LargePaperDialog";
-import { api, RequestError } from "@neoread/api";
+import { api, reportDiagnostic, RequestError } from "@neoread/api";
 import type {
   Document,
   LibraryMode,
@@ -8,12 +8,14 @@ import type {
   ReadingStatus,
 } from "@neoread/core";
 import { toast } from "sonner";
-import { sameTag } from "../library";
 import {
+  invalidateDocumentTags,
   refreshLibrary,
   refreshTrash,
   updateLibraryPreferences,
   useReaderStore,
+  verifyDocumentTags,
+  verifyLibraryPreferences,
 } from "../store";
 import {
   categoryDrop,
@@ -24,6 +26,7 @@ import {
   renameCategoryPreferences,
   hasTag,
   sameCategory,
+  sameTag,
   inSmartCategory,
   validCategory,
   withinCategory,
@@ -84,6 +87,7 @@ export async function patchPapers(changes: [Document, Patch][]) {
         patch.folders ? { ...patch, expectedFolders: doc.folders } : patch,
       );
     } catch (e) {
+      if (patch.tags) invalidateDocumentTags([doc.id]);
       failed++;
       message = (e as Error).message;
     }
@@ -130,68 +134,157 @@ function queueTagWrite<T>(write: () => Promise<T>): Promise<T> {
   return next;
 }
 
-/** Each queued write reads the latest tags, not the snapshot from the click. */
-function writePaperTags(docs: Document[], edit: (tags: string[]) => string[]) {
+const sameBookTag = (a: string, b: string) =>
+  a.toLowerCase() === b.toLowerCase();
+
+function writeDocumentTags(
+  docs: Document[],
+  edit: (tags: string[], equal: typeof sameTag) => string[],
+) {
   const ids = new Set(docs.map((doc) => doc.id));
-  return queueTagWrite(() =>
-    patchPapers(
-      useReaderStore
-        .getState()
-        .documents.filter((doc) => ids.has(doc.id))
-        .flatMap((doc) => {
-          const tags = edit(doc.tags);
-          return tags.length !== doc.tags.length
-            ? [[doc, { tags }] as const]
-            : [];
-        }),
-    ),
-  );
+  return queueTagWrite(async () => {
+    if (!(await verifyDocumentTags(ids))) {
+      toast.error("无法重新载入标签，请重试");
+      return 0;
+    }
+    const changes: [Document, Patch][] = [];
+    for (const doc of useReaderStore.getState().documents) {
+      if (!ids.has(doc.id)) continue;
+      const equal = doc.library === "books" ? sameBookTag : sameTag;
+      const tags = edit(doc.tags, equal);
+      if (tags.length !== doc.tags.length) changes.push([doc, { tags }]);
+    }
+    return patchPapers(changes);
+  });
 }
 
-/** Adds every missing name to each document in one patch. */
+/** Add all selected tags in one patch per document. */
 export function addTags(docs: Document[], names: string[]) {
-  names = names.map((name) => name.trim()).filter(Boolean);
-  return writePaperTags(docs, (current) => {
+  const selected = names.map((name) => name.trim()).filter(Boolean);
+  if (!selected.length) return Promise.resolve(0);
+  return writeDocumentTags(docs, (current, equal) => {
     const tags = [...current];
-    for (const name of names)
-      if (!tags.some((tag) => sameTag(tag, name))) tags.push(name);
+    for (const name of selected)
+      if (!tags.some((tag) => equal(tag, name))) tags.push(name);
     return tags;
   });
 }
 
 export function removeTag(docs: Document[], name: string) {
-  return writePaperTags(docs, (tags) =>
-    tags.filter((tag) => !sameTag(tag, name)),
+  return writeDocumentTags(docs, (tags, equal) =>
+    tags.filter((tag) => !equal(tag, name)),
   );
 }
 
-export function removeLibraryTag(name: string, expectedDocumentIds: string[]) {
+export function changePaperLibraryTag(
+  name: string,
+  to: string | undefined,
+  expectedDocumentIds: string[],
+) {
   return queueTagWrite(async () => {
+    let attempted = false;
+    let failure:
+      "invalid_response" | "change_failed" | "preferences_failed" | undefined;
     try {
-      const result = await api.changeLibraryTag(
-        "papers",
-        name,
-        undefined,
-        expectedDocumentIds,
-      );
+      let result = { changed: 0 };
+      if (to) await verifyLibraryPreferences();
+      const prefs = sectionPrefs("papers");
+      // Smart categories follow the new name. Like a folder move, they are
+      // saved in the same transaction and queued with other preference writes.
+      if (
+        to &&
+        prefs.smartCategories?.some((category) => hasTag(category, name))
+      )
+        await updateLibraryPreferences(
+          {
+            papers: {
+              ...prefs,
+              smartCategories: prefs.smartCategories.map((category) =>
+                hasTag(category, name)
+                  ? {
+                      ...category,
+                      tags: replacePaperTag(
+                        // A rule already naming the target keeps it once.
+                        category.tags.map((tag) =>
+                          sameTag(tag, to) ? name : tag,
+                        ),
+                        name,
+                        to,
+                      ),
+                    }
+                  : category,
+              ),
+            },
+          },
+          async ({ papers }) => {
+            attempted = true;
+            result = await api.changeLibraryTag(
+              "papers",
+              name,
+              to,
+              expectedDocumentIds,
+              papers,
+            );
+          },
+        );
+      else {
+        attempted = true;
+        result = await api.changeLibraryTag(
+          "papers",
+          name,
+          to,
+          expectedDocumentIds,
+        );
+      }
       const ids = new Set(expectedDocumentIds);
-      const withoutTag = (doc: Document) =>
+      const withChangedTag = (doc: Document) =>
         ids.has(doc.id)
-          ? { ...doc, tags: doc.tags.filter((tag) => !sameTag(tag, name)) }
+          ? { ...doc, tags: replacePaperTag(doc.tags, name, to) }
           : doc;
       // Queued edits need the committed tags even if refreshing fails.
       const state = useReaderStore.getState();
-      state.setDocuments(state.documents.map(withoutTag));
-      state.setTrash(state.trash.map(withoutTag));
+      state.setDocuments(state.documents.map(withChangedTag));
+      state.setTrash(state.trash.map(withChangedTag));
       return result;
+    } catch (error) {
+      if (attempted) {
+        invalidateDocumentTags(expectedDocumentIds);
+        failure =
+          error instanceof SyntaxError ? "invalid_response" : "change_failed";
+      } else {
+        failure = "preferences_failed";
+      }
+      throw error;
     } finally {
       const refreshed = await Promise.allSettled([
         refreshLibrary(),
         refreshTrash(),
       ]);
+      if (failure) {
+        const outcome = (read: PromiseSettledResult<boolean>) => {
+          if (read.status === "rejected") return "failed";
+          return read.value ? "reloaded" : "superseded";
+        };
+        reportDiagnostic({
+          level: "error",
+          event: "paper.tag_change.failed",
+          detail: `operation=${to ? "rename" : "remove"} reasonCode=${failure} documents=${outcome(refreshed[0])} trash=${outcome(refreshed[1])}`,
+        });
+      }
       if (refreshed.some((result) => result.status === "rejected"))
         toast.error("无法刷新论文库");
     }
+  });
+}
+
+/** Replace the matching labels once, preserving unrelated labels and their order. */
+export function replacePaperTag(tags: string[], name: string, to?: string) {
+  let replacement = to;
+  return tags.flatMap((tag) => {
+    if (!sameTag(tag, name)) return tag;
+    const next = replacement;
+    replacement = undefined;
+    return next ?? [];
   });
 }
 
@@ -256,6 +349,11 @@ function followCategory(library: LibraryMode, from: string, to?: string) {
   );
 }
 
+const folderMigration =
+  (library: LibraryMode, from: string, to?: string) =>
+  (prefs: LibraryPreferences) =>
+    api.changeLibraryFolder(library, from, to, prefs[library]);
+
 /** Rename a category; its subcategories move with it. */
 export async function renameCategory(
   library: LibraryMode,
@@ -282,7 +380,7 @@ export async function renameCategory(
   try {
     await updateLibraryPreferences(
       { [library]: renameCategoryPreferences(prefs, categories, from, to) },
-      { library, from, to },
+      folderMigration(library, from, to),
     );
   } catch (e) {
     toast.error((e as Error).message);
@@ -314,7 +412,9 @@ export async function dropCategory(
       );
     await updateLibraryPreferences(
       { [library]: prefs },
-      from === move.path ? undefined : { library, from, to: move.path },
+      from === move.path
+        ? undefined
+        : folderMigration(library, from, move.path),
     );
     if (from !== move.path) {
       followCategory(library, from, move.path);
@@ -332,7 +432,7 @@ export async function deleteCategory(library: LibraryMode, name: string) {
   try {
     await updateLibraryPreferences(
       { [library]: removeCategoryPreferences(prefs, categories, name) },
-      { library, from: name },
+      folderMigration(library, name),
     );
   } catch (e) {
     toast.error((e as Error).message);
