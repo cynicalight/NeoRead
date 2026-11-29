@@ -15,6 +15,7 @@ func mergeProcessing(current, update Processing) Processing {
 	}
 	if update.lane != "" {
 		current.Translating = &ProcessingStage{Status: update.Status, Detail: update.Detail, Warning: update.Warning}
+		current.WaitReason = update.WaitReason
 		current.TranslationsDone, current.TranslationsTotal = update.TranslationsDone, update.TranslationsTotal
 		if update.LayoutRevision != "" {
 			current.LayoutRevision = update.LayoutRevision
@@ -43,13 +44,14 @@ func mergeProcessing(current, update Processing) Processing {
 			if (update.resetStages && (stage.Status == "failed" || stage.Status == "waiting")) || (update.wakeStages && stage.Status == "waiting") || (update.recoverStages && stage.Status == "running") {
 				stage.Status = "queued"
 				stage.Detail = "等待继续处理"
+				current.WaitReason = ""
 			}
 		}
 		if update.queueTranslation && (current.Translating == nil || current.Translating.Status != "running") {
 			current.Translating = &ProcessingStage{Status: "queued", Detail: "等待翻译正文与公式"}
 		}
 		if current.Translating == nil {
-			current.Status, current.Detail = update.Status, update.Detail
+			current.Status, current.Detail, current.WaitReason = update.Status, update.Detail, update.WaitReason
 		}
 	}
 	if current.Translating != nil {

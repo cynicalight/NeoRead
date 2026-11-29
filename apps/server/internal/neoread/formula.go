@@ -203,6 +203,13 @@ func (s *Server) convertFormula(ctx context.Context, documentID string, b PDFBlo
 		service.timeout = 15 * time.Minute
 		t.FormulaMarkdown, callErr = generateFormula(ctx, service, AIInput{Prompt: formulaPrompt + b.Text, Image: image})
 	}
+	if agentBlocked(callErr) && ctx.Err() == nil {
+		t.Status, t.Error, t.FormulaMarkdown = "pending", "", ""
+		if err := s.saveTranslation(documentID, t); err != nil {
+			return err
+		}
+		return agentBlockedError{callErr}
+	}
 	t.Status = "complete"
 	if callErr != nil {
 		t.Status = "failed"
@@ -237,6 +244,7 @@ func (s *Server) translateContent(ctx context.Context, p *Processing, input tran
 		return err
 	}
 	defer finish()
+	wakes := s.processingWakes.Load()
 	m, ok := input.(layoutManifest)
 	if !ok {
 		// EPUB paragraphs have no formula images to convert.
@@ -246,7 +254,7 @@ func (s *Server) translateContent(ctx context.Context, p *Processing, input tran
 			return err
 		}
 		textErr := s.settleTranslations(ctx, p, input)
-		return errors.Join(textErr, s.refreshTranslationCounts(p, input))
+		return errors.Join(s.waitIfBlocked(p, wakes, textErr), s.refreshTranslationCounts(p, input))
 	}
 	workers := s.formulaConcurrency()
 	if workers == 0 && len(p.TranslationBlocks) > 0 {
@@ -290,5 +298,23 @@ func (s *Server) translateContent(ctx context.Context, p *Processing, input tran
 	formulaErr := <-result
 	items, readErr := s.translations(p.DocumentID, m)
 	p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
-	return errors.Join(textErr, formulaErr, readErr)
+	return s.waitIfBlocked(p, wakes, textErr, formulaErr, readErr)
+}
+
+// waitIfBlocked saves the job as waiting when any error is a provider
+// rejection the user must resolve, and returns the remaining errors.
+func (s *Server) waitIfBlocked(p *Processing, wakes uint64, errs ...error) error {
+	var blocked, found agentBlockedError
+	var rest []error
+	for _, err := range errs {
+		if errors.As(err, &found) {
+			blocked = found
+			continue
+		}
+		rest = append(rest, err)
+	}
+	if blocked.err != nil {
+		rest = append(rest, s.waitForBlockedAgent(p, blocked, wakes))
+	}
+	return errors.Join(rest...)
 }

@@ -339,6 +339,16 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 		}
 		return out
 	}
+	// A rejected login, model permission or quota fails every batch the same
+	// way; keep the paragraphs pending and let the job wait for the user.
+	if agentBlocked(first.err) && ctx.Err() == nil {
+		for _, paragraph := range unfinished() {
+			if err := s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}, m); err != nil {
+				return err
+			}
+		}
+		return agentBlockedError{first.err}
+	}
 	// A provider that ended normally but skipped or broke rows is asked once
 	// more for just those paragraphs. Provider errors are left to the user.
 	if missing := unfinished(); first.err == nil && len(missing) > 0 && ctx.Err() == nil {
@@ -621,6 +631,39 @@ func (s *Server) agentConfigOrWait(p *Processing, options *translationRunOptions
 	defer s.processingMu.Unlock()
 	p.Status = "waiting"
 	p.Detail = detail
+	p.WaitReason = ""
 	s.diagnosticEvent(slog.LevelWarn, "translation.agent_waiting", "documentId", p.DocumentID, "reasonCode", reason)
 	return config, true, s.Store.saveProcessing(*p)
+}
+
+// agentBlockedError marks a provider rejection only the user can resolve:
+// an expired login, a model the account may not use, or exhausted quota.
+type agentBlockedError struct{ err error }
+
+func (e agentBlockedError) Error() string { return e.err.Error() }
+func (e agentBlockedError) Unwrap() error { return e.err }
+
+func agentBlocked(err error) bool {
+	switch errorKind(err) {
+	case ErrorAuthentication, ErrorPermission, ErrorBilling:
+		return true
+	}
+	return false
+}
+
+// waitForBlockedAgent saves the job as waiting on a provider rejection so the
+// next connection change, test or membership refresh resumes it. If a wake
+// already ran since wakes was read, the user acted meanwhile: the job stays
+// runnable and its pending items are retried instead.
+func (s *Server) waitForBlockedAgent(p *Processing, blocked agentBlockedError, wakes uint64) error {
+	s.processingMu.Lock()
+	defer s.processingMu.Unlock()
+	if s.processingWakes.Load() != wakes {
+		return nil
+	}
+	p.Status = "waiting"
+	p.Detail = "翻译已暂停：" + blocked.Error()
+	p.WaitReason = string(errorKind(blocked))
+	s.diagnosticEvent(slog.LevelWarn, "translation.agent_blocked", "documentId", p.DocumentID, "errorCode", p.WaitReason)
+	return s.Store.saveProcessing(*p)
 }

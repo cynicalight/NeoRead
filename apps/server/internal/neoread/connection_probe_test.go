@@ -35,12 +35,16 @@ func TestConnectionStages(t *testing.T) {
 	if !s.aiConfig().Capabilities["image-api"].Text {
 		t.Fatal("text result not persisted")
 	}
+	wakes := s.processingWakes.Load()
 	vision := request(t, s, "POST", "/api/ai/test/image-api?capability=vision", nil)
 	if err := json.Unmarshal(vision.Body.Bytes(), &cap); err != nil {
 		t.Fatal(err)
 	}
 	if vision.Code != 200 || !cap.Text || cap.Vision || cap.Error == "" || calls != 2 {
 		t.Fatalf("vision failure must preserve text without repeating its probe: calls=%d response=%s", calls, vision.Body.String())
+	}
+	if s.processingWakes.Load() != wakes {
+		t.Fatal("a failed vision probe woke waiting work")
 	}
 }
 
