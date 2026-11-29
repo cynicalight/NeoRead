@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../../../packages/ui/src/styles/shimmer.css";
+@import "../../../packages/ui/src/styles/sonner.css";
 @source "../../../packages/ui/src";
 @custom-variant dark (&:is(.dark *));
 @custom-variant motion-reduce (&:where([data-reduced-motion="true"], [data-reduced-motion="true"] *));
