@@ -4557,6 +4557,28 @@ textarea.citation-preview {
 .paper-tag-options::-webkit-scrollbar {
   display: none;
 }
+.paper-tag-actions {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.paper-tag-actions .paper-tag-option {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.paper-tag-remove {
+  flex-shrink: 0;
+}
+@media (hover: hover) {
+  .paper-tag-remove {
+    opacity: 0;
+  }
+  .paper-tag-actions:hover .paper-tag-remove,
+  .paper-tag-actions:focus-within .paper-tag-remove {
+    opacity: 1;
+  }
+}
 .paper-tag-summary {
   -webkit-app-region: no-drag;
   display: flex;

@@ -289,22 +289,24 @@ func TestRemoveConfirmedPaperTag(t *testing.T) {
 	if _, err := s.Store.DB.Exec("INSERT INTO settings VALUES('preferences:library',?)", prefs); err != nil {
 		t.Fatal(err)
 	}
-	remove := func(expected int) *httptest.ResponseRecorder {
-		return request(t, s, "POST", "/api/libraries/papers/tags", strings.NewReader(fmt.Sprintf(`{"from":"Draft","expectedCount":%d}`, expected)))
+	expected := []string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"}
+	remove := func(ids []string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]any{"from": "Draft", "expectedDocumentIds": ids})
+		return request(t, s, "POST", "/api/libraries/papers/tags", bytes.NewReader(body))
 	}
-	if w := remove(11); w.Code != 409 {
+	if w := remove(append([]string{"12"}, expected[1:]...)); w.Code != 409 {
 		t.Fatalf("stale confirmation: got %d %s", w.Code, w.Body.String())
 	}
 	if _, err := s.Store.DB.Exec(`CREATE TRIGGER fail_tag BEFORE UPDATE OF tags ON documents WHEN OLD.id='11' BEGIN SELECT RAISE(ABORT, 'blocked'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if w := remove(12); w.Code != 500 {
+	if w := remove(expected); w.Code != 500 {
 		t.Fatalf("write failure: got %d %s", w.Code, w.Body.String())
 	}
 	if _, err := s.Store.DB.Exec("DROP TRIGGER fail_tag"); err != nil {
 		t.Fatal(err)
 	}
-	if w := remove(12); w.Code != 200 || !strings.Contains(w.Body.String(), `"changed":12`) {
+	if w := remove(expected); w.Code != 200 || !strings.Contains(w.Body.String(), `"changed":12`) {
 		t.Fatalf("confirmed removal: got %d %s", w.Code, w.Body.String())
 	}
 	for i := 0; i <= 30; i++ {
@@ -336,7 +338,7 @@ func TestPaperTagRemovalMatchesTheDisplayedTag(t *testing.T) {
 		VALUES ('doc','pdf','Paper','',1,'t','t','papers','["ΟΣ","ος","οσ"]')`); err != nil {
 		t.Fatal(err)
 	}
-	w := request(t, s, "POST", "/api/libraries/papers/tags", strings.NewReader(`{"from":"ΟΣ","expectedCount":1}`))
+	w := request(t, s, "POST", "/api/libraries/papers/tags", strings.NewReader(`{"from":"ΟΣ","expectedDocumentIds":["doc"]}`))
 	d, err := s.Store.Document("doc")
 	if w.Code != 200 || err != nil || strings.Join(d.Tags, ",") != "οσ" {
 		t.Fatalf("remaining tags=%v, status=%d, err=%v", d.Tags, w.Code, err)

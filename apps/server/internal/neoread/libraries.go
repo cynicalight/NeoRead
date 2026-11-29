@@ -227,7 +227,7 @@ func validFontPreferences(v map[string]any) string {
 // errInvalidTag is a rename that would produce an invalid tag on some document.
 type errInvalidTag struct{ error }
 
-var errLabelCountChanged = errors.New("使用此标签的文档数量已变化，请重新确认")
+var errTagMembershipChanged = errors.New("使用此标签的论文名单已变化，请重新确认")
 var errFolderCollision = errors.New("目标位置已有同名分类")
 var errFolderPreferencesTooLarge = errors.New("偏好内容过大")
 
@@ -242,7 +242,7 @@ func tagSuffix(tag, name string) (string, bool) {
 	return "", false
 }
 
-func (s *Store) changeLabels(library, column, from, to string, paperPreferences json.RawMessage, expectedCount *int) (int, error) {
+func (s *Store) changeLabels(library, column, from, to string, paperPreferences json.RawMessage, expectedDocumentIDs []string) (int, error) {
 	nested := column == "folders"
 	removePaperTag := library == "papers" && !nested && to == ""
 	// Match the paper filter's Unicode toLowerCase, including contextual Greek sigma.
@@ -308,8 +308,19 @@ func (s *Store) changeLabels(library, column, from, to string, paperPreferences 
 	if err := rows.Err(); err != nil {
 		return 0, err
 	}
-	if expectedCount != nil && *expectedCount != len(changes) {
-		return 0, errLabelCountChanged
+	if expectedDocumentIDs != nil {
+		expected := make(map[string]bool, len(expectedDocumentIDs))
+		for _, id := range expectedDocumentIDs {
+			expected[id] = true
+		}
+		if len(expected) != len(changes) {
+			return 0, errTagMembershipChanged
+		}
+		for _, c := range changes {
+			if !expected[c.id] {
+				return 0, errTagMembershipChanged
+			}
+		}
 	}
 	for _, c := range changes {
 		if _, err = tx.Exec("UPDATE documents SET "+column+"=? WHERE id=?", c.tags, c.id); err != nil {
@@ -345,10 +356,10 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		return
 	}
 	var v struct {
-		From             string          `json:"from"`
-		To               *string         `json:"to"`
-		PaperPreferences json.RawMessage `json:"paperPreferences"`
-		ExpectedCount    *int            `json:"expectedCount"`
+		From                string          `json:"from"`
+		To                  *string         `json:"to"`
+		PaperPreferences    json.RawMessage `json:"paperPreferences"`
+		ExpectedDocumentIDs []string        `json:"expectedDocumentIds"`
 	}
 	if !decode(w, r, &v) {
 		return
@@ -368,8 +379,8 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "请指定名称")
 		return
 	}
-	if v.ExpectedCount != nil && (column != "tags" || *v.ExpectedCount < 0) {
-		fail(w, 400, "无效的影响数量")
+	if v.ExpectedDocumentIDs != nil && (library != "papers" || column != "tags" || to != "") {
+		fail(w, 400, "无效的论文名单")
 		return
 	}
 	// A move may only change case, but never nest a folder inside itself; an empty to deletes.
@@ -379,7 +390,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "无效的论文分类移动")
 		return
 	}
-	count, err := s.Store.changeLabels(library, column, from, to, v.PaperPreferences, v.ExpectedCount)
+	count, err := s.Store.changeLabels(library, column, from, to, v.PaperPreferences, v.ExpectedDocumentIDs)
 	if errors.Is(err, errFolderCollision) {
 		fail(w, 409, err.Error())
 		return
@@ -388,7 +399,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, err.Error())
 		return
 	}
-	if errors.Is(err, errLabelCountChanged) {
+	if errors.Is(err, errTagMembershipChanged) {
 		fail(w, 409, err.Error())
 		return
 	}

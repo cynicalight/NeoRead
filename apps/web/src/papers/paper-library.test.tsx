@@ -76,6 +76,7 @@ let jobs = new Map<string, Processing>();
 const openMany = vi.fn();
 function Harness({ navOpen = true }: { navOpen?: boolean } = {}) {
   const documents = useReaderStore((s) => s.documents);
+  const trash = useReaderStore((s) => s.trash);
   return (
     <>
       {navOpen && (
@@ -89,7 +90,7 @@ function Harness({ navOpen = true }: { navOpen?: boolean } = {}) {
       )}
       <PaperLibrary
         documents={documents}
-        trash={[]}
+        trash={trash}
         jobs={jobs}
         loading={false}
         openDocument={open}
@@ -264,13 +265,16 @@ it("confirms library-wide paper tag removal across views, with the count and ref
     const popover = document.querySelector('[data-slot="popover-content"]')!;
     expect(popover.textContent).toContain("当前范围暂无标签");
     const manage = [...popover.querySelectorAll("button")].find(
-      (b) => b.textContent?.trim() === "管理论文标签",
+      (b) => b.textContent?.trim() === "全库标签",
     );
     expect(manage).toBeDefined();
     await act(async () => manage!.click());
+    const remove = popover.querySelector<HTMLButtonElement>(
+      '[aria-label="从论文库移除标签 Draft"]',
+    )!;
+    expect(remove).toBeDefined();
+    await act(async () => remove.click());
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    expect(inDialog("确认移除").disabled).toBe(true);
-    await act(async () => inDialog("#Draft").click());
     const confirmation =
       document.querySelector('[role="dialog"]')!.textContent!;
     expect(confirmation).toContain("12 篇");
@@ -279,6 +283,8 @@ it("confirms library-wide paper tag removal across views, with the count and ref
       '[role="region"][aria-label="标签与影响范围"]',
     );
     expect(details?.textContent).toContain("待审论文智能分类 29");
+    expect(details?.querySelectorAll("li")).toHaveLength(12);
+    expect(details?.textContent).toContain("回收站");
     expect(details?.contains(inDialog("确认移除"))).toBe(false);
     expect(confirmation).not.toContain("已审");
     expect(confirmation).toContain("规则将保留");
@@ -289,6 +295,32 @@ it("confirms library-wide paper tag removal across views, with the count and ref
   await vi.waitFor(() =>
     expect(document.activeElement).toBe(button("按标签筛选")),
   );
+  for (const [title, id, view] of [
+    ["Paper 1", "1", "all"],
+    ["Paper 0", "0", "trash"],
+  ] as const) {
+    await selectDraft();
+    const preview = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] li button'),
+    ).find((button) => button.textContent?.startsWith(title));
+    expect(preview).toBeDefined();
+    await act(async () => preview!.click());
+    expect(api.changeLibraryTag).not.toHaveBeenCalled();
+    expect(usePaperUI.getState().view).toBe(view);
+    if (view === "all") {
+      expect(usePaperUI.getState().selectedId).toBe(id);
+      expect(document.querySelector(".paper-detail")?.textContent).toContain(
+        title,
+      );
+    } else {
+      await vi.waitFor(() =>
+        expect(document.activeElement?.getAttribute("data-trash-id")).toBe(id),
+      );
+    }
+    await act(async () =>
+      usePaperUI.setState({ selectedId: null, view: "all", query: "Paper 29" }),
+    );
+  }
   await selectDraft();
   await act(async () =>
     usePaperUI
@@ -310,7 +342,7 @@ it("confirms library-wide paper tag removal across views, with the count and ref
     "papers",
     "Draft",
     undefined,
-    11,
+    Array.from({ length: 11 }, (_, i) => String(i + 1)),
   );
   expect(api.update).not.toHaveBeenCalled();
   expect(api.saveLibraryPreferences).not.toHaveBeenCalled();

@@ -1042,11 +1042,11 @@ export const api = {
     library: LibraryMode,
     from: string,
     to?: string,
-    expectedCount?: number,
+    expectedDocumentIds?: string[],
   ) =>
     request<{ changed: number }>(`/api/libraries/${library}/tags`, {
       method: "POST",
-      body: JSON.stringify({ from, to, expectedCount }),
+      body: JSON.stringify({ from, to, expectedDocumentIds }),
     }),
   backfillPaperTitles: () =>
     request<{ translated: number; failed: number }>(

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BookOpen, FileText, RotateCcw, Trash2 } from "lucide-react";
 import type { Document } from "@neoread/core";
 import { api } from "@neoread/api";
@@ -31,7 +31,17 @@ const deletedLabel = (value?: string) => {
       });
 };
 
-export function TrashView({ documents }: { documents: Document[] }) {
+export function TrashView({
+  documents,
+  focusedId,
+}: {
+  documents: Document[];
+  focusedId?: string | null;
+}) {
+  const target = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    target.current?.focus();
+  }, [focusedId]);
   const mode = useReaderStore((s) => libraryMode(s.libraryPreferences));
   const [purging, setPurging] = useState<Document[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -80,7 +90,13 @@ export function TrashView({ documents }: { documents: Document[] }) {
       )}
       <ul className="trash-list">
         {documents.map((d) => (
-          <li key={d.id} className="trash-row">
+          <li
+            key={d.id}
+            className="trash-row focus:bg-muted"
+            data-trash-id={d.id}
+            tabIndex={focusedId === d.id ? -1 : undefined}
+            ref={focusedId === d.id ? target : undefined}
+          >
             {d.type === "epub" ? <BookOpen /> : <FileText />}
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm" title={d.title}>

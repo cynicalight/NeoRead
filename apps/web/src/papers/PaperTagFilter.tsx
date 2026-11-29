@@ -5,6 +5,7 @@ import {
   type ReactElement,
   type ComponentProps,
 } from "react";
+import { X } from "lucide-react";
 import type { Document, Processing } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -25,10 +26,18 @@ import { usePaperUI } from "./state";
 interface Props {
   documents: Document[];
   jobs: Map<string, Processing>;
+  trash: Document[];
+  onLocate: (doc: Document, trashed: boolean) => void;
 }
 
 /** Temporary conditions opened from the table tag column. */
-function PaperTagFilter({ documents, jobs }: Props) {
+function PaperTagFilter({
+  documents,
+  jobs,
+  trash,
+  onRemove,
+}: Omit<Props, "onLocate"> & { onRemove: (tag: string) => void }) {
+  const [allTags, setAllTags] = useState(false);
   const { tagFilter, setTagFilter, view, query: textQuery } = usePaperUI();
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
   const scope = filterPapers(documents, view, textQuery, "title", jobs, {
@@ -37,7 +46,11 @@ function PaperTagFilter({ documents, jobs }: Props) {
     notDuplicates: prefs.notDuplicates,
   });
   const selected = new Set(tagFilter.tags.map((tag) => tag.toLowerCase()));
-  const options = paperTags([...scope, { tags: tagFilter.tags }]);
+  const libraryTags = paperTags([...documents, ...trash]);
+  const libraryKeys = new Set(libraryTags.map((tag) => tag.toLowerCase()));
+  const options = allTags
+    ? libraryTags
+    : paperTags([...scope, { tags: tagFilter.tags }]);
   const counted =
     tagFilter.match === "all" ? matchTagBoard(scope, tagFilter) : scope;
   const counts = new Map<string, number>();
@@ -46,23 +59,33 @@ function PaperTagFilter({ documents, jobs }: Props) {
       counts.set(tag, (counts.get(tag) || 0) + 1);
   return (
     <section className="paper-tag-filter" aria-label="标签筛选">
-      <div className="paper-tag-match" role="group" aria-label="标签匹配方式">
-        {(
-          [
-            ["all", "全部 AND"],
-            ["any", "任一 OR"],
-          ] as const
-        ).map(([match, label]) => (
-          <Button
-            key={match}
-            variant="ghost"
-            size="xs"
-            aria-pressed={tagFilter.match === match}
-            onClick={() => setTagFilter({ ...tagFilter, match })}
-          >
-            {label}
-          </Button>
-        ))}
+      <div className="flex items-center justify-between gap-1">
+        <div className="paper-tag-match" role="group" aria-label="标签匹配方式">
+          {(
+            [
+              ["all", "全部 AND"],
+              ["any", "任一 OR"],
+            ] as const
+          ).map(([match, label]) => (
+            <Button
+              key={match}
+              variant="ghost"
+              size="xs"
+              aria-pressed={tagFilter.match === match}
+              onClick={() => setTagFilter({ ...tagFilter, match })}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        <Button
+          size="xs"
+          variant={allTags ? "secondary" : "ghost"}
+          aria-pressed={allTags}
+          onClick={() => setAllTags(!allTags)}
+        >
+          全库标签
+        </Button>
       </div>
       <ToggleGroup
         multiple
@@ -85,26 +108,40 @@ function PaperTagFilter({ documents, jobs }: Props) {
           const active = selected.has(key);
           const count = counts.get(key) || 0;
           return (
-            <ToggleGroupItem
-              key={key}
-              value={key}
-              className="paper-tag-option max-w-full px-2 text-xs aria-pressed:border-emerald-300 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-900 dark:aria-pressed:border-emerald-500/40 dark:aria-pressed:bg-emerald-500/20 dark:aria-pressed:text-emerald-200"
-              aria-label={`筛选标签 ${tag}`}
-              disabled={!active && !count}
-              title={tag}
-            >
-              <span className="min-w-0 truncate">#{tag}</span>
-              <span
-                className="tabular-nums text-muted-foreground"
-                title={
-                  tagFilter.match === "all"
-                    ? "当前结果篇数"
-                    : "当前分类与搜索中的篇数"
-                }
+            <div key={key} className="paper-tag-actions">
+              <ToggleGroupItem
+                value={key}
+                className="paper-tag-option max-w-full px-2 text-xs aria-pressed:border-emerald-300 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-900 dark:aria-pressed:border-emerald-500/40 dark:aria-pressed:bg-emerald-500/20 dark:aria-pressed:text-emerald-200"
+                aria-label={`筛选标签 ${tag}`}
+                disabled={!active && !count}
+                title={tag}
               >
-                {count}
-              </span>
-            </ToggleGroupItem>
+                <span className="min-w-0 truncate">#{tag}</span>
+                <span
+                  className="tabular-nums text-muted-foreground"
+                  title={
+                    tagFilter.match === "all"
+                      ? "当前结果篇数"
+                      : "当前分类与搜索中的篇数"
+                  }
+                >
+                  {count}
+                </span>
+              </ToggleGroupItem>
+              {libraryKeys.has(key) && (
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  className="paper-tag-remove"
+                  aria-label={`从论文库移除标签 ${tag}`}
+                  title={`从论文库移除标签 ${tag}`}
+                  onClick={() => onRemove(tag)}
+                >
+                  <X aria-hidden="true" />
+                </Button>
+              )}
+            </div>
           );
         })}
       </ToggleGroup>
@@ -120,12 +157,15 @@ function PaperTagFilter({ documents, jobs }: Props) {
 export function PaperTagFilterButton({
   documents,
   jobs,
+  trash,
+  onLocate,
   trigger,
 }: Props & {
   trigger?: ReactElement<ComponentProps<typeof Button>>;
 }) {
   const [open, setOpen] = useState(false);
-  const [managing, setManaging] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const locating = useRef(false);
   const column = useRef<HTMLButtonElement>(null);
   const count = usePaperUI((s) => s.tagFilter.tags.length);
   return (
@@ -156,27 +196,33 @@ export function PaperTagFilterButton({
           align="start"
           className="w-64"
           aria-label="标签筛选条件"
-          finalFocus={managing ? false : undefined}
+          finalFocus={removing ? false : undefined}
         >
-          <PaperTagFilter documents={documents} jobs={jobs} />
-          <Button
-            size="sm"
-            variant="ghost"
-            className="justify-start"
-            onClick={() => {
+          <PaperTagFilter
+            documents={documents}
+            jobs={jobs}
+            trash={trash}
+            onRemove={(tag) => {
+              locating.current = false;
               setOpen(false);
-              setManaging(true);
+              setRemoving(tag);
             }}
-          >
-            管理论文标签
-          </Button>
+          />
         </PopoverContent>
       </Popover>
       <PaperTagCleanup
         documents={documents}
-        open={managing}
-        onClose={() => setManaging(false)}
-        finalFocus={column}
+        trash={trash}
+        tag={removing}
+        onClose={() => setRemoving(null)}
+        onLocate={(doc, trashed) => {
+          locating.current = true;
+          setRemoving(null);
+          onLocate(doc, trashed);
+        }}
+        finalFocus={() =>
+          locating.current ? false : (column.current ?? false)
+        }
       />
     </>
   );

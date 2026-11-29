@@ -1,4 +1,5 @@
-import { useMemo, useState, type RefObject } from "react";
+import { useRef, useState } from "react";
+import { ArrowUpRight } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@neoread/api";
 import type { Document } from "@neoread/core";
@@ -11,89 +12,47 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@neoread/ui/components/dialog";
-import {
-  ToggleGroup,
-  ToggleGroupItem,
-} from "@neoread/ui/components/toggle-group";
 import { refreshLibrary, refreshTrash, useReaderStore } from "../store";
-import { hasTag, paperTags } from "./model";
+import { hasTag } from "./model";
 import { usePaperUI } from "./state";
 
 export function PaperTagCleanup({
   documents,
-  open,
+  trash,
+  tag,
   onClose,
+  onLocate,
   finalFocus,
 }: {
   documents: Document[];
-  open: boolean;
+  trash: Document[];
+  tag: string | null;
   onClose: () => void;
-  finalFocus: RefObject<HTMLButtonElement | null>;
+  onLocate: (doc: Document, trashed: boolean) => void;
+  finalFocus: () => HTMLElement | false;
 }) {
   const [saving, setSaving] = useState(false);
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (!next && !saving) onClose();
-      }}
-    >
-      <DialogContent
-        className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-md"
-        showCloseButton={!saving}
-        finalFocus={finalFocus}
-      >
-        <PaperTagCleanupForm
-          documents={documents}
-          onClose={onClose}
-          saving={saving}
-          setSaving={setSaving}
-        />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// Mounted by the dialog portal only while visible.
-function PaperTagCleanupForm({
-  documents,
-  onClose,
-  saving,
-  setSaving,
-}: {
-  documents: Document[];
-  onClose: () => void;
-  saving: boolean;
-  setSaving: (value: boolean) => void;
-}) {
-  const trash = useReaderStore((s) => s.trash);
+  const cancel = useRef<HTMLButtonElement>(null);
   const smart = useReaderStore(
     (s) => s.libraryPreferences.papers?.smartCategories,
   );
-  const [tag, setTag] = useState("");
-  const trashed = useMemo(
-    () => trash.filter((d) => d.library === "papers"),
-    [trash],
-  );
-  const options = useMemo(
-    () => paperTags([...documents, ...trashed]),
-    [documents, trashed],
-  );
-  const trashCount = trashed.filter((d) => hasTag(d, tag)).length;
-  const count = tag
-    ? documents.filter((d) => hasTag(d, tag)).length + trashCount
-    : 0;
-  const referenced = smart?.filter((category) => hasTag(category, tag)) || [];
+  const active = tag ? documents.filter((doc) => hasTag(doc, tag)) : [];
+  const trashed = tag ? trash.filter((doc) => hasTag(doc, tag)) : [];
+  const expectedDocumentIds = [...active, ...trashed].map((doc) => doc.id);
+  const count = expectedDocumentIds.length;
+  const referenced = tag
+    ? (smart?.filter((category) => hasTag(category, tag)) ?? [])
+    : [];
 
   async function remove() {
-    if (!count || saving) return;
+    if (!tag || !count || saving) return;
     setSaving(true);
     try {
       const { changed } = await api.changeLibraryTag(
         "papers",
         tag,
         undefined,
-        count,
+        expectedDocumentIds,
       );
       const ui = usePaperUI.getState();
       if (hasTag(ui.tagFilter, tag)) {
@@ -111,7 +70,7 @@ function PaperTagCleanupForm({
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
-      // A conflict leaves the dialog open with the new library count.
+      // A conflict leaves the dialog open with the refreshed document list.
       await Promise.all([refreshLibrary(), refreshTrash()]).catch(() =>
         toast.error("无法刷新论文库"),
       );
@@ -120,70 +79,91 @@ function PaperTagCleanupForm({
   }
 
   return (
-    <>
-      <DialogHeader>
-        <DialogTitle>管理论文标签</DialogTitle>
-        <DialogDescription>
-          选择要从整个论文库移除的标签，包括回收站中的论文。
-        </DialogDescription>
-      </DialogHeader>
-      <div
-        role="region"
-        aria-label="标签与影响范围"
-        tabIndex={0}
-        className="min-h-0 space-y-4 overflow-y-auto overscroll-contain"
+    <Dialog
+      open={tag !== null}
+      onOpenChange={(next) => {
+        if (!next && !saving) onClose();
+      }}
+    >
+      <DialogContent
+        className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-md"
+        showCloseButton={!saving}
+        initialFocus={cancel}
+        finalFocus={finalFocus}
       >
-        {options.length ? (
-          <ToggleGroup
-            size="sm"
-            variant="outline"
-            aria-label="要移除的标签"
-            className="max-w-full flex-wrap justify-start"
-            value={tag ? [tag] : []}
-            onValueChange={(values: string[]) => setTag(values[0] || "")}
-            disabled={saving}
-          >
-            {options.map((name) => (
-              <ToggleGroupItem
-                key={name}
-                value={name}
-                title={name}
-                className="max-w-full px-2"
-              >
-                <span className="truncate">#{name}</span>
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        ) : (
-          <p className="text-sm text-muted-foreground">论文库中没有标签</p>
-        )}
-        {tag && (
-          <div className="space-y-2 break-words text-sm" aria-live="polite">
-            <p>
-              将从 {count} 篇论文移除“{tag}”
-              {trashCount > 0 && `（回收站中有 ${trashCount} 篇）`}。
-            </p>
-            {referenced.length > 0 && (
-              <p>
-                智能分类{referenced.map((c) => `“${c.name}”`).join("、")}
-                使用此标签。规则将保留，移除后这些分类将暂时没有匹配论文。
-              </p>
-            )}
-          </div>
-        )}
-      </div>
-      <DialogFooter>
-        <Button variant="outline" disabled={saving} onClick={onClose}>
-          取消
-        </Button>
-        <Button
-          variant="destructive"
-          disabled={!count || saving}
-          onClick={() => void remove()}
+        <DialogHeader>
+          <DialogTitle>移除标签「{tag}」</DialogTitle>
+          <DialogDescription aria-live="polite">
+            涉及 {count} 篇论文
+            {trashed.length > 0 && `（回收站中有 ${trashed.length} 篇）`}
+            。论文与其他标签会保留。
+          </DialogDescription>
+        </DialogHeader>
+        <div
+          role="region"
+          aria-label="标签与影响范围"
+          tabIndex={0}
+          className="min-h-0 space-y-2 overflow-y-auto overscroll-contain"
         >
-          {saving ? "正在移除…" : "确认移除"}
-        </Button>
-      </DialogFooter>
-    </>
+          {referenced.length > 0 && (
+            <details className="break-words text-sm text-muted-foreground">
+              <summary className="cursor-pointer">
+                {referenced.length} 个智能分类引用此标签，规则将保留
+              </summary>
+              <p className="mt-1">{referenced.map((c) => c.name).join("、")}</p>
+            </details>
+          )}
+          {count ? (
+            <ul className="divide-y divide-border">
+              {[...active, ...trashed].map((doc, i) => (
+                <li key={doc.id}>
+                  <Button
+                    variant="ghost"
+                    className="h-auto min-h-8 w-full justify-start whitespace-normal text-left"
+                    title={doc.title}
+                    disabled={saving}
+                    onClick={() => onLocate(doc, i >= active.length)}
+                  >
+                    <span className="min-w-0 flex-1 break-words">
+                      {doc.title}
+                    </span>
+                    {i >= active.length && (
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        回收站
+                      </span>
+                    )}
+                    <ArrowUpRight
+                      aria-hidden="true"
+                      className="text-muted-foreground"
+                    />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="py-2 text-sm text-muted-foreground">
+              已没有论文使用此标签
+            </p>
+          )}
+        </div>
+        <DialogFooter>
+          <Button
+            ref={cancel}
+            variant="outline"
+            disabled={saving}
+            onClick={onClose}
+          >
+            取消
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={!count || saving}
+            onClick={() => void remove()}
+          >
+            {saving ? "正在移除…" : "确认移除"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
