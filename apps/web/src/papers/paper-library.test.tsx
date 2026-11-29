@@ -4,10 +4,15 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
-import type { Document, Processing } from "@neoread/core";
+import type { Document, LibraryPreferences, Processing } from "@neoread/core";
 import { updateLibraryPreferences, useReaderStore } from "../store";
 import { PaperLibrary } from "./PaperLibrary";
-import { addTag, deleteCategory, renameCategory } from "./actions";
+import {
+  addTag,
+  changePaperLibraryTag,
+  deleteCategory,
+  renameCategory,
+} from "./actions";
 import { doubleClickWindow } from "../DetailSheet";
 import { PaperSidebar } from "./PaperSidebar";
 import { usePaperUI } from "./state";
@@ -239,7 +244,9 @@ it("keeps a selected tag removable after its last paper loses the tag", async ()
   await act(async () => button("按标签筛选").click());
   const popover = document.querySelector('[data-slot="popover-content"]')!;
   const tagOption = (name: string) =>
-    popover.querySelector<HTMLButtonElement>(`[aria-label="筛选标签 ${name}"]`)!;
+    popover.querySelector<HTMLButtonElement>(
+      `[aria-label="筛选标签 ${name}"]`,
+    )!;
   const allTags = [...popover.querySelectorAll("button")].find(
     (control) => control.textContent === "显示全部标签",
   )!;
@@ -461,6 +468,82 @@ it("confirms library-wide paper tag removal across views, with the count and ref
     tags: ["Keep"],
     match: "any",
   });
+});
+
+it("renames a paper tag from its preview and keeps the active filter", async () => {
+  const trashed = paper({
+    id: "trash",
+    title: "Trashed paper",
+    tags: ["draft"],
+  });
+  const preferences = {
+    papers: {
+      layout: "table",
+      columns: ["tags"],
+      smartCategories: [{ id: "draft", name: "Draft papers", tags: ["Draft"] }],
+    },
+  } satisfies LibraryPreferences;
+  await act(async () => {
+    useReaderStore.setState({
+      documents: [{ ...docs[0], tags: ["Draft", "Keep"] }],
+      trash: [trashed],
+      libraryPreferences: preferences,
+    });
+    usePaperUI.setState({ tagFilter: { tags: ["Draft"], match: "any" } });
+  });
+  await act(async () => button("按标签筛选").click());
+  const rename = document.querySelector<HTMLButtonElement>(
+    '[aria-label="重命名标签 Draft"]',
+  );
+  expect(rename).not.toBeNull();
+  await act(async () => rename!.click());
+  const dialog = document.querySelector('[role="dialog"]')!;
+  const name = dialog.querySelector<HTMLInputElement>("input")!;
+  const confirm = [...dialog.querySelectorAll("button")].find(
+    (control) => control.textContent === "确认改名",
+  )!;
+  expect(name.value).toBe("Draft");
+  expect(dialog.textContent).toContain(docs[0].title);
+  expect(dialog.textContent).toContain(trashed.title);
+  expect(dialog.textContent).toContain("这些分类会改用新标签名");
+  const enterName = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(name, value);
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await enterName("keep");
+  await act(async () => confirm.click());
+  expect(dialog.textContent).toContain("论文库已有同名标签");
+  expect(api.changeLibraryTag).not.toHaveBeenCalled();
+  await enterName("  Final  ");
+  vi.mocked(api.changeLibraryTag).mockResolvedValueOnce({ changed: 2 });
+  vi.mocked(api.trash).mockResolvedValueOnce([{ ...trashed, tags: ["Final"] }]);
+  await act(async () => confirm.click());
+  expect(api.changeLibraryTag).toHaveBeenCalledExactlyOnceWith(
+    "papers",
+    "Draft",
+    "Final",
+    ["a", "trash"],
+    {
+      ...preferences.papers,
+      smartCategories: [{ id: "draft", name: "Draft papers", tags: ["Final"] }],
+    },
+  );
+  expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
+  expect(usePaperUI.getState().tagFilter.tags).toEqual(["Final"]);
+  expect(useReaderStore.getState().documents[0].tags).toEqual([
+    "Final",
+    "Keep",
+  ]);
+  expect(useReaderStore.getState().trash[0].tags).toEqual(["Final"]);
+  expect(
+    useReaderStore.getState().libraryPreferences.papers?.smartCategories?.[0]
+      .tags,
+  ).toEqual(["Final"]);
 });
 
 it("shows details on click and saves an edited field as manual metadata", async () => {
@@ -2052,9 +2135,9 @@ it("shows the paper translation in the title column and on cards, not in other c
   await act(async () =>
     savePaperPreferences((prefs) => showColumn(prefs, "title", false)),
   );
-  expect(host.querySelector('tr[data-paper-id="a"]')?.textContent).not.toContain(
-    translatedTitle,
-  );
+  expect(
+    host.querySelector('tr[data-paper-id="a"]')?.textContent,
+  ).not.toContain(translatedTitle);
 
   await act(async () =>
     savePaperPreferences((prefs) => ({ ...prefs, layout: "card" })),
@@ -3035,23 +3118,37 @@ it("opens the shared export dialog for the context-clicked paper", async () => {
 it("switches to the third graph view, leaves batch mode, and keeps paper selection separate from opening", async () => {
   await import("./PaperGraph");
   await act(async () => usePaperUI.getState().startPicking(["a"]));
-  const graphTab = host.querySelector<HTMLButtonElement>('[role="tab"][aria-label="图谱"]')!;
+  const graphTab = host.querySelector<HTMLButtonElement>(
+    '[role="tab"][aria-label="图谱"]',
+  )!;
   await act(async () => graphTab.click());
   expect(api.saveLibraryPreferences).toHaveBeenLastCalledWith(
-    expect.objectContaining({ papers: expect.objectContaining({ layout: "graph" }) }),
+    expect.objectContaining({
+      papers: expect.objectContaining({ layout: "graph" }),
+    }),
   );
   expect(usePaperUI.getState().picking).toBe(false);
   expect(host.querySelector('[aria-label="排序"]')).toBeNull();
-  const node = host.querySelector<HTMLButtonElement>('.paper-graph-node[aria-label="论文：Attention Is All You Need"]')!;
+  const node = host.querySelector<HTMLButtonElement>(
+    '.paper-graph-node[aria-label="论文：Attention Is All You Need"]',
+  )!;
   expect(node).not.toBeNull();
   await act(async () => node.click());
   expect(usePaperUI.getState().selectedId).toBe("a");
   expect(open).not.toHaveBeenCalled();
-  await act(async () => node.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  await act(async () =>
+    node.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+  );
   expect(open).toHaveBeenCalledExactlyOnceWith(docs[0]);
-  await act(async () => host.querySelector<HTMLButtonElement>('[role="tab"][aria-label="表格"]')!.click());
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[role="tab"][aria-label="表格"]')!
+      .click(),
+  );
   expect(host.querySelector("table")).not.toBeNull();
-  expect(useReaderStore.getState().libraryPreferences.papers?.layout).toBe("table");
+  expect(useReaderStore.getState().libraryPreferences.papers?.layout).toBe(
+    "table",
+  );
 });
 
 it("updates paper node and inspector titles when bilingual display changes in graph view", async () => {
@@ -3083,9 +3180,9 @@ it("updates paper node and inspector titles when bilingual display changes in gr
   expect(node.textContent).toContain(translatedTitle);
   expect(inspector.textContent).toContain(translatedTitle);
   await act(async () => node.click());
-  expect(inspector.querySelector(".paper-graph-current")?.textContent).toContain(
-    translatedTitle,
-  );
+  expect(
+    inspector.querySelector(".paper-graph-current")?.textContent,
+  ).toContain(translatedTitle);
 
   await act(async () =>
     useReaderStore.setState(({ libraryPreferences }) => ({
@@ -3169,7 +3266,7 @@ it("does not persist a later preference snapshot containing a rejected folder mo
   await act(async () => {
     const moving = updateLibraryPreferences(
       { papers: { categories: ["AI/ML"] } },
-      { from: "ML", to: "AI/ML" },
+      (papers) => api.changeLibraryFolder("papers", "ML", "AI/ML", papers),
     );
     const later = updateLibraryPreferences({
       papers: {
@@ -3187,6 +3284,87 @@ it("does not persist a later preference snapshot containing a rejected folder mo
   expect(useReaderStore.getState().libraryPreferences).toEqual(before);
 });
 
+const draftRule = {
+  mode: "papers",
+  papers: {
+    layout: "card",
+    smartCategories: [{ id: "s", name: "Drafts", tags: ["Draft"] }],
+  },
+} satisfies LibraryPreferences;
+
+it("renames smart category rules after earlier preference snapshots are saved", async () => {
+  useReaderStore.setState({ libraryPreferences: draftRule });
+  let finish!: () => void;
+  vi.mocked(api.saveLibraryPreferences).mockImplementationOnce(
+    (value) =>
+      new Promise((resolve) => {
+        finish = () => resolve(value);
+      }),
+  );
+  let renaming!: Promise<{ changed: number }>;
+  await act(async () => {
+    void savePaperPreferences((prefs) => ({ ...prefs, layout: "table" }));
+    renaming = changePaperLibraryTag("Draft", "Final", ["a"]);
+  });
+  expect(api.changeLibraryTag).not.toHaveBeenCalled();
+  await act(async () => {
+    finish();
+    await renaming;
+  });
+  const renamed = {
+    layout: "table",
+    smartCategories: [{ id: "s", name: "Drafts", tags: ["Final"] }],
+  };
+  expect(api.changeLibraryTag).toHaveBeenCalledExactlyOnceWith(
+    "papers",
+    "Draft",
+    "Final",
+    ["a"],
+    renamed,
+  );
+  await act(async () => {
+    await savePaperPreferences((prefs) => ({ ...prefs, sort: "title" }));
+  });
+  expect(api.saveLibraryPreferences).toHaveBeenLastCalledWith({
+    mode: "papers",
+    papers: { ...renamed, sort: "title" },
+  });
+});
+
+it("reloads preferences instead of saving old rules after a rename with an unknown outcome", async () => {
+  useReaderStore.setState({ libraryPreferences: draftRule });
+  vi.mocked(api.changeLibraryTag).mockRejectedValueOnce(
+    new Error("connection lost"),
+  );
+  vi.mocked(api.libraryPreferences).mockRejectedValueOnce(new Error("offline"));
+  await act(async () => {
+    await expect(
+      changePaperLibraryTag("Draft", "Final", ["a"]),
+    ).rejects.toThrow("connection lost");
+  });
+  // The rename committed after all.
+  const persisted = {
+    ...draftRule,
+    papers: {
+      ...draftRule.papers,
+      smartCategories: [{ id: "s", name: "Drafts", tags: ["Final"] }],
+    },
+  };
+  vi.mocked(api.libraryPreferences).mockResolvedValueOnce(persisted);
+  await act(async () => {
+    await savePaperPreferences((prefs) => ({ ...prefs, layout: "table" }));
+  });
+  expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
+  expect(useReaderStore.getState().libraryPreferences).toEqual(persisted);
+  await act(async () => {
+    await savePaperPreferences((prefs) => ({ ...prefs, layout: "table" }));
+  });
+  expect(api.saveLibraryPreferences).toHaveBeenCalledExactlyOnceWith({
+    ...persisted,
+    papers: { ...persisted.papers, layout: "table" },
+  });
+});
+
 it("queues a category rename behind a pending folder move", async () => {
   let finish!: () => void;
   vi.mocked(api.changeLibraryFolder).mockImplementationOnce(
@@ -3199,7 +3377,7 @@ it("queues a category rename behind a pending folder move", async () => {
   await act(async () => {
     moving = updateLibraryPreferences(
       { papers: { categories: ["AI", "AI/ML"] } },
-      { from: "ML", to: "AI/ML" },
+      (papers) => api.changeLibraryFolder("papers", "ML", "AI/ML", papers),
     );
     renaming = renameCategory("AI/ML", "AI/Renamed");
   });

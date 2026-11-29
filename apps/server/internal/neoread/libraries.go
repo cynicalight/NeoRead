@@ -226,6 +226,7 @@ func validFontPreferences(v map[string]any) string {
 type errInvalidTag struct{ error }
 
 var errTagMembershipChanged = errors.New("使用此标签的论文名单已变化，请重新确认")
+var errPaperTagCollision = errors.New("论文库已有同名标签")
 var errFolderCollision = errors.New("目标位置已有同名分类")
 var errFolderPreferencesTooLarge = errors.New("偏好内容过大")
 
@@ -242,9 +243,10 @@ func tagSuffix(tag, name string) (string, bool) {
 
 func (s *Store) changeLabels(library, column, from, to string, paperPreferences json.RawMessage, expectedDocumentIDs []string) (int, error) {
 	nested := column == "folders"
-	removePaperTag := library == "papers" && !nested && to == ""
-	// Match the same key normalizeTags de-duplicates by.
-	tagKey := strings.ToLower(from)
+	// Flat tags match by the key normalizeTags de-duplicates with.
+	fromKey, toKey := strings.ToLower(from), strings.ToLower(to)
+	// A confirmed paper tag change keeps other labels verbatim and never merges tags.
+	confirmed := expectedDocumentIDs != nil
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, err
@@ -265,33 +267,42 @@ func (s *Store) changeLabels(library, column, from, to string, paperPreferences 
 		}
 		next, hit := []string{}, false
 		for _, tag := range tags {
-			// Tags inside from are moving; any other tag at to is a collision.
-			if _, moving := tagSuffix(tag, from); paperPreferences != nil && to != "" && !moving {
-				if _, occupied := tagSuffix(tag, to); occupied {
+			if nested {
+				rest, moving := tagSuffix(tag, from)
+				// Tags inside from are moving; any other tag at to is a collision.
+				if _, occupied := tagSuffix(tag, to); paperPreferences != nil && to != "" && !moving && occupied {
 					rows.Close()
 					return 0, errFolderCollision
 				}
-			}
-			if removePaperTag {
-				if strings.ToLower(tag) == tagKey {
+				if moving {
 					hit = true
-					continue
+					if to == "" {
+						continue
+					}
+					tag = to + rest
 				}
-			} else if rest, ok := tagSuffix(tag, from); ok && (nested || rest == "") {
-				hit = true
-				if to == "" {
-					continue
-				}
-				tag = to + rest
+				next = append(next, tag)
+				continue
 			}
-			next = append(next, tag)
+			key := strings.ToLower(tag)
+			if confirmed && to != "" && key == toKey && toKey != fromKey {
+				rows.Close()
+				return 0, errPaperTagCollision
+			}
+			if key != fromKey {
+				next = append(next, tag)
+				continue
+			}
+			if to != "" && !hit {
+				next = append(next, to)
+			}
+			hit = true
 		}
 		if !hit {
 			continue
 		}
 		b, _ := json.Marshal(next)
-		// Removing a paper tag must preserve all surviving labels verbatim.
-		if !removePaperTag {
+		if !confirmed {
 			normalized, e := normalizeTags(b)
 			if e != nil {
 				rows.Close()
@@ -376,15 +387,20 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "请指定名称")
 		return
 	}
-	if v.ExpectedDocumentIDs != nil && (library != "papers" || column != "tags" || to != "") {
+	if v.ExpectedDocumentIDs != nil && (library != "papers" || column != "tags") {
 		fail(w, 400, "无效的论文名单")
 		return
 	}
 	// A move may only change case, but never nest a folder inside itself; an empty to deletes.
 	_, recursive := tagSuffix(to, from)
 	recursive = recursive && !strings.EqualFold(to, from)
-	if v.PaperPreferences != nil && (recursive || !validImportFolder(from) || library != "papers" || column != "folders" || (to != "" && !validImportFolder(to)) || v.PaperPreferences[0] != '{') {
+	if v.PaperPreferences != nil && column == "folders" && (recursive || !validImportFolder(from) || library != "papers" || (to != "" && !validImportFolder(to)) || v.PaperPreferences[0] != '{') {
 		fail(w, 400, "无效的论文分类移动")
+		return
+	}
+	// A confirmed paper tag rename saves the renamed smart categories in the same transaction.
+	if v.PaperPreferences != nil && column == "tags" && (v.ExpectedDocumentIDs == nil || to == "" || v.PaperPreferences[0] != '{') {
+		fail(w, 400, "无效的论文标签改名")
 		return
 	}
 	count, err := s.Store.changeLabels(library, column, from, to, v.PaperPreferences, v.ExpectedDocumentIDs)
@@ -396,7 +412,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, err.Error())
 		return
 	}
-	if errors.Is(err, errTagMembershipChanged) {
+	if errors.Is(err, errTagMembershipChanged) || errors.Is(err, errPaperTagCollision) {
 		fail(w, 409, err.Error())
 		return
 	}

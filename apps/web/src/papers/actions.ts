@@ -148,24 +148,68 @@ export function removeTag(docs: Document[], name: string) {
   return writePaperTags(docs, name, false);
 }
 
-export function removeLibraryTag(name: string, expectedDocumentIds: string[]) {
+export function changePaperLibraryTag(
+  name: string,
+  to: string | undefined,
+  expectedDocumentIds: string[],
+) {
   return queueTagWrite(async () => {
     try {
-      const result = await api.changeLibraryTag(
-        "papers",
-        name,
-        undefined,
-        expectedDocumentIds,
-      );
+      let result = { changed: 0 };
+      const prefs = paperPrefs();
+      // Smart categories follow the new name. Like a folder move, they are
+      // saved in the same transaction and queued with other preference writes.
+      if (
+        to &&
+        prefs.smartCategories?.some((category) => hasTag(category, name))
+      )
+        await updateLibraryPreferences(
+          {
+            papers: {
+              ...prefs,
+              smartCategories: prefs.smartCategories.map((category) =>
+                hasTag(category, name)
+                  ? {
+                      ...category,
+                      tags: replacePaperTag(
+                        // A rule already naming the target keeps it once.
+                        category.tags.map((tag) =>
+                          same(tag, to) ? name : tag,
+                        ),
+                        name,
+                        to,
+                      ),
+                    }
+                  : category,
+              ),
+            },
+          },
+          async (papers) => {
+            result = await api.changeLibraryTag(
+              "papers",
+              name,
+              to,
+              expectedDocumentIds,
+              papers,
+            );
+          },
+        );
+      else
+        result = await api.changeLibraryTag(
+          "papers",
+          name,
+          to,
+          expectedDocumentIds,
+        );
       const ids = new Set(expectedDocumentIds);
-      const withoutTag = (doc: Document) =>
+      const withChangedTag = (doc: Document) =>
         ids.has(doc.id)
-          ? { ...doc, tags: doc.tags.filter((tag) => !same(tag, name)) }
+          ? { ...doc, tags: replacePaperTag(doc.tags, name, to) }
           : doc;
       // Queued edits need the committed tags even if refreshing fails.
       const state = useReaderStore.getState();
-      state.setDocuments(state.documents.map(withoutTag));
-      state.setTrash(state.trash.map(withoutTag));
+      state.setDocuments(state.documents.map(withChangedTag));
+      state.setTrash(state.trash.map(withChangedTag));
       return result;
     } finally {
       const refreshed = await Promise.allSettled([
@@ -175,6 +219,17 @@ export function removeLibraryTag(name: string, expectedDocumentIds: string[]) {
       if (refreshed.some((result) => result.status === "rejected"))
         toast.error("无法刷新论文库");
     }
+  });
+}
+
+/** Replace the matching labels once, preserving unrelated labels and their order. */
+export function replacePaperTag(tags: string[], name: string, to?: string) {
+  let replacement = to;
+  return tags.flatMap((tag) => {
+    if (!same(tag, name)) return tag;
+    const next = replacement;
+    replacement = undefined;
+    return next ?? [];
   });
 }
 
@@ -237,6 +292,10 @@ function followCategory(from: string, to?: string) {
   );
 }
 
+const folderMigration =
+  (from: string, to?: string) => (prefs?: PaperLibraryPreferences) =>
+    api.changeLibraryFolder("papers", from, to, prefs);
+
 /** Rename a category; its subcategories move with it. */
 export async function renameCategory(from: string, to: string) {
   to = cleanCategory(to);
@@ -258,7 +317,7 @@ export async function renameCategory(from: string, to: string) {
   try {
     await updateLibraryPreferences(
       { papers: renameCategoryPreferences(paperPrefs(), categories, from, to) },
-      { from, to },
+      folderMigration(from, to),
     );
   } catch (e) {
     toast.error((e as Error).message);
@@ -288,7 +347,7 @@ export async function dropPaperCategory(
       );
     await updateLibraryPreferences(
       { papers: prefs },
-      from === move.path ? undefined : { from, to: move.path },
+      from === move.path ? undefined : folderMigration(from, move.path),
     );
     if (from !== move.path) {
       followCategory(from, move.path);
@@ -305,7 +364,7 @@ export async function deleteCategory(name: string) {
   try {
     await updateLibraryPreferences(
       { papers: removeCategoryPreferences(paperPrefs(), categories, name) },
-      { from: name },
+      folderMigration(name),
     );
   } catch (e) {
     toast.error((e as Error).message);

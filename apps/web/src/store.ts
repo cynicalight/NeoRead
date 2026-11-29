@@ -295,45 +295,52 @@ export async function loadLibraryPreferences() {
   });
 }
 let preferenceWrite = Promise.resolve();
-let pendingFolderMove: Promise<void> | undefined;
-/** Apply locally at once; writes are serialized so the last change wins. */
+let pendingMigration: Promise<void> | undefined;
+// A failed migration may still have committed. If reloading failed too, older
+// snapshots must not be saved until the server's preferences are reloaded.
+let unverifiedPreferences = false;
+/**
+ * Apply locally at once; writes are serialized so the last change wins.
+ * `migrate` saves the paper preferences with a server-side label change.
+ */
 export function updateLibraryPreferences(
   patch: Partial<LibraryPreferences>,
-  move?: { from: string; to?: string },
+  migrate?: (papers: LibraryPreferences["papers"]) => Promise<unknown>,
 ) {
   const state = useReaderStore.getState();
   const next = { ...state.libraryPreferences, ...patch };
   state.setLibraryPreferences(next);
-  // Later snapshots can contain the optimistic tree. Only persist them if its
-  // folder migration commits too.
-  const dependency = pendingFolderMove;
+  // Later snapshots can contain the optimistic change. Only persist them if its
+  // migration commits too.
+  const dependency = pendingMigration;
   preferenceWrite = preferenceWrite
     .catch(() => {})
     .then(async () => {
       await dependency;
-      if (move)
-        await api.changeLibraryFolder(
-          "papers",
-          move.from,
-          move.to,
-          next.papers,
-        );
+      if (unverifiedPreferences) {
+        const persisted = await api.libraryPreferences();
+        unverifiedPreferences = false;
+        useReaderStore.getState().setLibraryPreferences(persisted);
+        throw new Error("论文库设置已从服务器重新载入，请重试");
+      }
+      if (migrate) await migrate(next.papers);
       else await api.saveLibraryPreferences(next);
     });
-  if (move) {
+  if (migrate) {
     const migration = preferenceWrite
       .catch(async (error) => {
         state.setLibraryPreferences(state.libraryPreferences);
         // A lost response may follow a successful commit.
         const persisted = await api.libraryPreferences().catch(() => null);
         if (persisted) state.setLibraryPreferences(persisted);
+        else unverifiedPreferences = true;
         await refreshLibrary().catch(() => {});
         throw error;
       })
       .finally(() => {
-        if (pendingFolderMove === migration) pendingFolderMove = undefined;
+        if (pendingMigration === migration) pendingMigration = undefined;
       });
-    preferenceWrite = pendingFolderMove = migration;
+    preferenceWrite = pendingMigration = migration;
   }
   return preferenceWrite;
 }

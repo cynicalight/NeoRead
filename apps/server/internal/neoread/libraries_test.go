@@ -348,6 +348,97 @@ func TestPaperTagRemovalUsesTheStoredTagKey(t *testing.T) {
 	}
 }
 
+func TestUnconfirmedPaperTagRenameKeepsDistinctTags(t *testing.T) {
+	s := testServer(t)
+	w := uploadTo(t, s, "papers", "p.pdf", testPDF(1))
+	var d Document
+	_ = json.Unmarshal(w.Body.Bytes(), &d)
+	if w = request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"tags":["ΟΣ","ος","Other"]}`)); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if w = request(t, s, "POST", "/api/libraries/papers/tags", strings.NewReader(`{"from":"Other","to":"Keep"}`)); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	d, err := s.Store.Document(d.ID)
+	if err != nil || strings.Join(d.Tags, ",") != "ΟΣ,ος,Keep" {
+		t.Fatalf("tags=%q err=%v", d.Tags, err)
+	}
+}
+
+func TestRenameConfirmedPaperTag(t *testing.T) {
+	s := testServer(t)
+	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,tags,deleted_at) VALUES
+		('active','pdf','Paper','',1,'t','t','papers','["Draft","Draft/child","Keep","Keep"]',''),
+		('trash','pdf','Trashed','',1,'t','t','papers','["draft"]','t'),
+		('other','pdf','Other','',1,'t','t','papers','["Existing"]',''),
+		('book','pdf','Book','',1,'t','t','books','["Draft","Final"]','')`); err != nil {
+		t.Fatal(err)
+	}
+	const prefs = `{"papers":{"layout":"table","smartCategories":[{"id":"s","name":"待审","tags":["draft","Keep"],"color":"blue"},{"id":"u","name":"其他","tags":["Existing"]}]},"books":{"sort":"title"}}`
+	if _, err := s.Store.DB.Exec("INSERT INTO settings VALUES('preferences:library',?)", prefs); err != nil {
+		t.Fatal(err)
+	}
+	rename := func(name string, ids ...string) *httptest.ResponseRecorder {
+		// The client renames the smart categories and saves them with the tags.
+		papers := map[string]any{"layout": "table", "smartCategories": []map[string]any{
+			{"id": "s", "name": "待审", "tags": []string{name, "Keep"}, "color": "blue"},
+			{"id": "u", "name": "其他", "tags": []string{"Existing"}},
+		}}
+		body, _ := json.Marshal(map[string]any{"from": "Draft", "to": name, "expectedDocumentIds": ids, "paperPreferences": papers})
+		return request(t, s, "POST", "/api/libraries/papers/tags", bytes.NewReader(body))
+	}
+	if w := request(t, s, "POST", "/api/libraries/papers/tags", strings.NewReader(`{"from":"Draft","to":"Final","paperPreferences":{}}`)); w.Code != 400 {
+		t.Fatalf("unconfirmed rename with preferences: status=%d body=%s", w.Code, w.Body.String())
+	}
+	for _, test := range []struct {
+		name string
+		ids  []string
+	}{
+		{"Final", []string{"active", "other"}},
+		{"EXISTING", []string{"active", "trash"}},
+	} {
+		if w := rename(test.name, test.ids...); w.Code != 409 {
+			t.Fatalf("rename conflict %q: status=%d body=%s", test.name, w.Code, w.Body.String())
+		}
+	}
+	if w := rename("DRAFT", "active", "trash"); w.Code != 200 {
+		t.Fatalf("case-only rename: status=%d body=%s", w.Code, w.Body.String())
+	}
+	if _, err := s.Store.DB.Exec(`CREATE TRIGGER fail_smart_rename BEFORE UPDATE OF value ON settings
+		WHEN OLD.key='preferences:library' BEGIN SELECT RAISE(ABORT, 'blocked'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if w := rename("Final", "active", "trash"); w.Code != 500 {
+		t.Fatalf("failed rule update: status=%d body=%s", w.Code, w.Body.String())
+	}
+	if _, err := s.Store.DB.Exec("DROP TRIGGER fail_smart_rename"); err != nil {
+		t.Fatal(err)
+	}
+	if w := rename("Final", "active", "trash"); w.Code != 200 || !strings.Contains(w.Body.String(), `"changed":2`) {
+		t.Fatalf("rename: status=%d body=%s", w.Code, w.Body.String())
+	}
+	for id, want := range map[string]string{
+		"active": `["Final","Draft/child","Keep","Keep"]`,
+		"trash":  `["Final"]`,
+		"other":  `["Existing"]`,
+		"book":   `["Draft","Final"]`,
+	} {
+		var tags string
+		if err := s.Store.DB.QueryRow("SELECT tags FROM documents WHERE id=?", id).Scan(&tags); err != nil || tags != want {
+			t.Fatalf("%s: tags=%s err=%v", id, tags, err)
+		}
+	}
+	var saved string
+	if err := s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='preferences:library'").Scan(&saved); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"tags":["Final","Keep"]`, `"tags":["Existing"]`, `"layout":"table"`, `"color":"blue"`, `"books":{"sort":"title"}`} {
+		if !strings.Contains(saved, want) {
+			t.Fatalf("missing %s in %s", want, saved)
+		}
+	}
+}
+
 func TestFoldersNestButTagsStayFlat(t *testing.T) {
 	s := testServer(t)
 	w := uploadTo(t, s, "papers", "p.pdf", testPDF(1))

@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { toast } from "sonner";
 import type { Document } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
+import { Input } from "@neoread/ui/components/input";
 import {
   Dialog,
   DialogContent,
@@ -12,27 +13,35 @@ import {
   DialogTitle,
 } from "@neoread/ui/components/dialog";
 import { useReaderStore } from "../store";
-import { removeLibraryTag } from "./actions";
+import { changePaperLibraryTag, replacePaperTag } from "./actions";
 import { hasTag, tagKey } from "./model";
 import { usePaperUI } from "./state";
+
+export type PaperTagChange = { tag: string; kind: "rename" | "remove" };
 
 export function PaperTagCleanup({
   documents,
   trash,
-  tag,
+  change,
   onClose,
   onLocate,
   finalFocus,
 }: {
   documents: Document[];
   trash: Document[];
-  tag: string | null;
+  change: PaperTagChange | null;
   onClose: () => void;
   onLocate: (doc: Document, trashed: boolean) => void;
   finalFocus: () => HTMLElement | false;
 }) {
   const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [nameError, setNameError] = useState("");
+  const formId = useId();
+  const nameInput = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
+  const tag = change?.tag;
+  const renaming = change?.kind === "rename";
   const smart = useReaderStore(
     (s) => s.libraryPreferences.papers?.smartCategories,
   );
@@ -44,25 +53,66 @@ export function PaperTagCleanup({
     ? (smart?.filter((category) => hasTag(category, tag)) ?? [])
     : [];
 
-  async function remove() {
-    if (!tag || !count || saving) return;
+  function resetDraft() {
+    setDraft(null);
+    setNameError("");
+  }
+
+  function close() {
+    resetDraft();
+    onClose();
+  }
+
+  async function save() {
+    const to = renaming ? (draft ?? tag)?.trim() : undefined;
+    if (!tag || !count || saving || to === tag) return;
+    if (to !== undefined) {
+      let error = "";
+      if (!to || [...to].length > 40 || /\p{Cc}/u.test(to))
+        error = "标签须为 1–40 个字符，不能包含控制字符";
+      else if (
+        tagKey(to) !== tagKey(tag) &&
+        (documents.some((doc) => hasTag(doc, to)) ||
+          trash.some((doc) => hasTag(doc, to)))
+      )
+        error = "论文库已有同名标签";
+      if (error) {
+        setNameError(error);
+        nameInput.current?.focus();
+        return;
+      }
+    }
     setSaving(true);
     try {
-      const { changed } = await removeLibraryTag(tag, expectedDocumentIds);
+      const { changed } = await changePaperLibraryTag(
+        tag,
+        to,
+        expectedDocumentIds,
+      );
       const ui = usePaperUI.getState();
       if (hasTag(ui.tagFilter, tag)) {
+        const seen = new Set<string>();
         ui.setTagFilter({
           ...ui.tagFilter,
-          tags: ui.tagFilter.tags.filter((t) => tagKey(t) !== tagKey(tag)),
+          tags: replacePaperTag(ui.tagFilter.tags, tag, to).filter((label) => {
+            const key = tagKey(label);
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          }),
         });
       }
       if (
         ui.view.startsWith("tag:") &&
         tagKey(ui.view.slice(4)) === tagKey(tag)
       )
-        ui.setView("all");
-      toast.success(`已从 ${changed} 篇论文移除标签“${tag}”`);
-      onClose();
+        ui.setView(to ? `tag:${to}` : "all");
+      toast.success(
+        to
+          ? `已将 ${changed} 篇论文的标签改为“${to}”`
+          : `已从 ${changed} 篇论文移除标签“${tag}”`,
+      );
+      close();
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -72,24 +122,64 @@ export function PaperTagCleanup({
 
   return (
     <Dialog
-      open={tag !== null}
+      open={change !== null}
       onOpenChange={(next) => {
-        if (!next && !saving) onClose();
+        if (!next && !saving) close();
       }}
     >
       <DialogContent
         className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-md"
         showCloseButton={!saving}
-        initialFocus={cancel}
+        initialFocus={renaming ? nameInput : cancel}
         finalFocus={finalFocus}
       >
         <DialogHeader>
-          <DialogTitle>移除标签「{tag}」</DialogTitle>
+          <DialogTitle>
+            {renaming ? "重命名" : "移除"}标签「{tag}」
+          </DialogTitle>
           <DialogDescription aria-live="polite">
             涉及 {count} 篇论文
             {trashed.length > 0 && `（回收站中有 ${trashed.length} 篇）`}
             。论文与其他标签会保留。
           </DialogDescription>
+          {renaming && (
+            <form
+              id={formId}
+              className="mt-2 space-y-1.5"
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                void save();
+              }}
+            >
+              <label className="text-sm" htmlFor={`${formId}-name`}>
+                新标签名
+              </label>
+              <Input
+                ref={nameInput}
+                id={`${formId}-name`}
+                value={draft ?? tag ?? ""}
+                onFocus={(event) => event.currentTarget.select()}
+                required
+                disabled={saving}
+                aria-invalid={nameError ? true : undefined}
+                aria-describedby={nameError ? `${formId}-error` : undefined}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                  setNameError("");
+                }}
+              />
+              {nameError && (
+                <p
+                  id={`${formId}-error`}
+                  role="alert"
+                  className="text-xs text-destructive"
+                >
+                  {nameError}
+                </p>
+              )}
+            </form>
+          )}
         </DialogHeader>
         <div
           role="region"
@@ -103,7 +193,9 @@ export function PaperTagCleanup({
                 {referenced.length} 个智能分类使用此标签
               </summary>
               <p className="mt-1">
-                移除后，这些分类仍会按此标签筛选，暂时不会匹配任何论文。
+                {renaming
+                  ? "改名后，这些分类会改用新标签名。"
+                  : "移除后，这些分类仍会按此标签筛选，暂时不会匹配任何论文。"}
               </p>
               <ul className="mt-1 list-disc ps-5">
                 {referenced.map((category) => (
@@ -121,7 +213,10 @@ export function PaperTagCleanup({
                     className="h-auto min-h-8 w-full justify-start whitespace-normal text-left"
                     title={doc.title}
                     disabled={saving}
-                    onClick={() => onLocate(doc, i >= active.length)}
+                    onClick={() => {
+                      resetDraft();
+                      onLocate(doc, i >= active.length);
+                    }}
                   >
                     <span className="min-w-0 flex-1 break-words">
                       {doc.title}
@@ -150,17 +245,27 @@ export function PaperTagCleanup({
             ref={cancel}
             variant="outline"
             disabled={saving}
-            onClick={onClose}
+            onClick={close}
           >
             取消
           </Button>
-          <Button
-            variant="destructive"
-            disabled={!count || saving}
-            onClick={() => void remove()}
-          >
-            {saving ? "正在移除…" : "确认移除"}
-          </Button>
+          {renaming ? (
+            <Button
+              type="submit"
+              form={formId}
+              disabled={!count || saving || (draft ?? tag)?.trim() === tag}
+            >
+              {saving ? "正在改名…" : "确认改名"}
+            </Button>
+          ) : (
+            <Button
+              variant="destructive"
+              disabled={!count || saving}
+              onClick={() => void save()}
+            >
+              {saving ? "正在移除…" : "确认移除"}
+            </Button>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
