@@ -370,3 +370,151 @@ it("keeps each detected contents row and its page number in a separate reading b
     blocks[1].bounds.y,
   );
 });
+
+describe("equation numbers", () => {
+  const region = (
+    label: string,
+    order: number,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ) => ({ label, confidence: 0.9, order, bounds: { x, y, width, height } });
+  const span = (text: string, x: number, y: number, width: number) => ({
+    text,
+    bounds: { x, y, width, height: 0.012 },
+  });
+  const prose = "The equilibrium equations that correspond to the loads are";
+
+  it("joins a distant same-row number, even garbled, to each formula line", () => {
+    const { blocks, unmatched } = readingRegions(
+      [
+        region("text", 0, 0.1, 0.2, 0.8, 0.04),
+        region("display_formula", 1, 0.1, 0.3, 0.35, 0.014),
+        region("display_formula", 2, 0.1, 0.32, 0.4, 0.014),
+        region("text", 3, 0.82, 0.3, 0.06, 0.014),
+      ],
+      [
+        span(prose, 0.1, 0.2, 0.8),
+        span("\uE001\uE002\uE003", 0.82, 0.301, 0.06),
+        span("(7.2)", 0.82, 0.321, 0.06),
+      ],
+    );
+    expect(blocks.map((b) => b.label)).toEqual([
+      "text",
+      "display_formula",
+      "display_formula",
+    ]);
+    expect(blocks[1].bounds.x + blocks[1].bounds.width).toBeCloseTo(0.88);
+    expect(blocks[1].bounds.height).toBeCloseTo(0.014);
+    expect(blocks[2].bounds.x + blocks[2].bounds.width).toBeCloseTo(0.88);
+    expect(unmatched).toBe("");
+  });
+
+  it("extends a long formula down to its number wrapped onto the next line", () => {
+    const { blocks } = readingRegions(
+      [
+        region("text", 0, 0.1, 0.2, 0.8, 0.04),
+        region("display_formula", 1, 0.12, 0.3, 0.78, 0.05),
+        region("paragraph_title", 2, 0.1, 0.42, 0.2, 0.015),
+      ],
+      [
+        span(prose, 0.1, 0.2, 0.8),
+        span("(B5)", 0.85, 0.355, 0.05),
+        span("Appendix C", 0.1, 0.42, 0.2),
+      ],
+    );
+    expect(blocks).toHaveLength(3);
+    expect(blocks[1].bounds.y + blocks[1].bounds.height).toBeCloseTo(0.367);
+    expect(blocks[2].text).toBe("Appendix C");
+  });
+
+  it("keeps a connective below a formula as prose", () => {
+    const { blocks } = readingRegions(
+      [
+        region("text", 0, 0.1, 0.2, 0.8, 0.04),
+        region("display_formula", 1, 0.3, 0.3, 0.4, 0.014),
+        region("text", 2, 0.1, 0.318, 0.04, 0.012),
+        region("display_formula", 3, 0.3, 0.336, 0.4, 0.014),
+      ],
+      [span(prose, 0.1, 0.2, 0.8), span("and", 0.1, 0.318, 0.04)],
+    );
+    expect(blocks.map((b) => b.label)).toEqual([
+      "text",
+      "display_formula",
+      "text",
+      "display_formula",
+    ]);
+    expect(blocks[1].bounds.height).toBeCloseTo(0.014);
+  });
+
+  it("does not reach into the other column of a two-column page", () => {
+    const { blocks } = readingRegions(
+      [
+        region("text", 0, 0.08, 0.2, 0.4, 0.06),
+        region("text", 1, 0.52, 0.2, 0.4, 0.08),
+        region("display_formula", 2, 0.12, 0.3, 0.3, 0.014),
+        region("text", 3, 0.52, 0.3, 0.05, 0.012),
+        region("display_formula", 4, 0.12, 0.34, 0.34, 0.03),
+        region("text", 5, 0.52, 0.32, 0.4, 0.1),
+      ],
+      [
+        span(prose, 0.08, 0.2, 0.4),
+        span(prose, 0.52, 0.2, 0.4),
+        span("where", 0.52, 0.3, 0.05),
+        span(prose, 0.52, 0.33, 0.4),
+      ],
+    );
+    expect(blocks.filter((b) => b.label === "text")).toHaveLength(4);
+    for (const b of blocks.filter((b) => b.label === "display_formula"))
+      expect(b.bounds.x + b.bounds.width).toBeLessThan(0.5);
+  });
+
+  // Page 12 of a two-column iFEM paper: (C4) wraps below the right formula,
+  // level with a formula in the left column.
+  it("gives a wrapped number to the formula above it, not the other column", () => {
+    const { blocks } = readingRegions(
+      [
+        region("display_formula", 0, 0.0701, 0.5086, 0.423, 0.0678),
+        region("text", 1, 0.0656, 0.5786, 0.4304, 0.0548),
+        region("display_formula", 2, 0.5208, 0.428, 0.3657, 0.1299),
+        region("formula_number", 3, 0.9165, 0.5576, 0.0284, 0.0137),
+        region("display_formula", 4, 0.517, 0.5845, 0.4281, 0.1277),
+      ],
+      [
+        span(prose, 0.0656, 0.5786, 0.4304),
+        span("ðC4Þ", 0.9165, 0.5576, 0.0284),
+      ],
+    );
+    expect(blocks.map((b) => b.label)).not.toContain("formula_number");
+    expect(blocks[0].bounds.width).toBeCloseTo(0.423);
+    const right = blocks.find((b) => b.bounds.x === 0.5208)!;
+    expect(right.bounds.y + right.bounds.height).toBeCloseTo(0.5713);
+  });
+
+  it("joins a number the formula box already covers", () => {
+    const { blocks } = readingRegions(
+      [
+        region("display_formula", 0, 0.048, 0.381, 0.426, 0.088),
+        region("formula_number", 1, 0.45, 0.415, 0.026, 0.013),
+      ],
+      [span("Þ", 0.45, 0.415, 0.026)],
+    );
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].bounds.x + blocks[0].bounds.width).toBeCloseTo(0.476);
+  });
+
+  // Page 3: a short formula with its number sits under a column-wide formula.
+  it("still joins a same-row number under a wider formula of the same column", () => {
+    const { blocks } = readingRegions(
+      [
+        region("display_formula", 0, 0.5018, 0.6807, 0.425, 0.0282),
+        region("display_formula", 1, 0.503, 0.7153, 0.1005, 0.0148),
+        region("formula_number", 2, 0.9002, 0.7166, 0.0286, 0.013),
+      ],
+      [span("ð10Þ", 0.9002, 0.7166, 0.0286)],
+    );
+    expect(blocks).toHaveLength(2);
+    expect(blocks[1].bounds.x + blocks[1].bounds.width).toBeCloseTo(0.9288);
+  });
+});
