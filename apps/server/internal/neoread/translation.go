@@ -27,6 +27,7 @@ type TranslationBlock struct {
 	Status          string                `json:"status"`
 	Sentences       []TranslationSentence `json:"sentences"`
 	FormulaMarkdown string                `json:"formulaMarkdown,omitempty"`
+	Table           *TableConversion      `json:"table,omitempty"`
 	Error           string                `json:"error,omitempty"`
 }
 
@@ -48,14 +49,28 @@ func translationHash(source string) string {
 	return hex.EncodeToString(sum[:])
 }
 func needsTranslation(b PDFBlock) bool {
-	return translationSource(b) != "" || (isFormula(b) && b.Image != "")
+	return translationSource(b) != "" || (isFormula(b) && b.Image != "") || isTable(b)
 }
 func newTranslation(b PDFBlock) TranslationBlock {
 	source := translationSource(b)
 	if isFormula(b) {
 		source = "formula-image:v1:" + b.Image + ":" + b.Text
 	}
-	return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "pending", Sentences: []TranslationSentence{}}
+	// A captioned table keeps its caption hash so existing caption
+	// translations stay valid; the conversion tracks its image separately.
+	if isTable(b) && source == "" {
+		source = "table-image:v1:" + b.Image + ":" + b.Text
+	}
+	t := TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "pending", Sentences: []TranslationSentence{}}
+	if isTable(b) {
+		t.Table = &TableConversion{Source: tableSource(b)}
+		// Older documents had no record for a captionless table. It stays out
+		// of progress until a translation run covering it queues it.
+		if translationSource(b) == "" {
+			t.Status = "idle"
+		}
+	}
+	return t
 }
 
 // Book paragraphs stay idle until requested; PDF papers translate in full.
@@ -156,8 +171,14 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 	}
 	result := []TranslationBlock{}
 	for _, t := range m.translationItems() {
+		table := t.Table
 		if value, ok := saved[t.BlockID+":"+t.SourceHash]; ok {
 			t = value
+			// A reparsed table image invalidates its conversion even when the
+			// caption, and so the record, is unchanged.
+			if table == nil || t.Table == nil || t.Table.Source != table.Source {
+				t.Table = table
+			}
 		} else if replaced && translated[t.BlockID] {
 			t.Status, t.Error = "failed", "重新解析后匹配错误，需要重新翻译"
 		} else if replaced || d.Library == "books" || d.Type == "epub" {
@@ -196,6 +217,26 @@ func (s *Server) saveTranslation(documentID string, t TranslationBlock, source .
 	}
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
+	return s.writeTranslation(documentID, t, source...)
+}
+
+// writeTranslation saves one record. Callers hold translationMu, and
+// annotationMu when the record is complete. A record without a table keeps
+// the saved conversion: text batches write fresh caption records while the
+// table converts concurrently.
+func (s *Server) writeTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
+	if t.Table == nil {
+		var saved TranslationBlock
+		var raw string
+		err := s.Store.DB.QueryRow("SELECT body FROM translations WHERE document_id=? AND block_id=? AND source_hash=?", documentID, t.BlockID, t.SourceHash).Scan(&raw)
+		if err == nil {
+			err = json.Unmarshal([]byte(raw), &saved)
+		}
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		t.Table = saved.Table
+	}
 	body, err := json.Marshal(t)
 	if err != nil {
 		return err

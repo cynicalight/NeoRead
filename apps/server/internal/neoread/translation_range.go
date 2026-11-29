@@ -75,6 +75,9 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 			cost = formulaTranslationCharacters
 		}
 		t.Status, t.Error, t.FormulaMarkdown = "pending", "", ""
+		if t.Table != nil && (t.Table.Status == "failed" || t.Table.Status == "idle") {
+			t.Table.Status, t.Table.Error = "pending", ""
+		}
 		if err = s.saveTranslation(d.ID, t); err != nil {
 			return result, err
 		}
@@ -130,6 +133,10 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`,
 	visible := item
 	item.Status, item.Error, item.FormulaMarkdown = "pending", "", ""
 	item.Sentences = []TranslationSentence{}
+	// Requesting the block again also redoes its table conversion.
+	if item.Table != nil {
+		item.Table = &TableConversion{Source: item.Table.Source, Status: "pending"}
+	}
 	if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)
 ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
 		return err

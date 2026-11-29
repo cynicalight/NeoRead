@@ -50,7 +50,7 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 	complete := 0
 	for _, item := range items {
 		translations[item.BlockID] = item
-		if item.Status == "complete" && (item.FormulaMarkdown != "" || len(item.Sentences) > 0) {
+		if item.Status == "complete" && (item.FormulaMarkdown != "" || len(item.Sentences) > 0 || item.Table != nil && item.Table.Markdown != "") {
 			complete++
 		}
 	}
@@ -71,7 +71,9 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 			notes = marks.block(b.ID, t, nil, false)
 			return
 		}
-		if b.Image != "" {
+		if isTable(b) && t.Table != nil && t.Table.Markdown != "" {
+			out.WriteString(strings.TrimSpace(t.Table.Markdown) + "\n\n")
+		} else if b.Image != "" {
 			label := b.Caption
 			if label == "" {
 				label = b.Text
@@ -80,6 +82,10 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 				label = "原文图片"
 			}
 			writeImage(b.Image, label)
+		}
+		// A captionless table's record holds only its conversion.
+		if isTable(b) && translationSource(b) == "" {
+			return
 		}
 		text := b.Text
 		if requested {
