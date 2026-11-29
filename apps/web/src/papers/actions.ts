@@ -8,6 +8,7 @@ import type {
 import { toast } from "sonner";
 import {
   refreshLibrary,
+  refreshTrash,
   updateLibraryPreferences,
   useReaderStore,
 } from "../store";
@@ -105,25 +106,75 @@ export const toggleCategoryFor = (docs: Document[], name: string) =>
     ? removeFromCategory(docs, name)
     : addToCategory(docs, name);
 
+let tagWrites = Promise.resolve();
+
+function queueTagWrite<T>(write: () => Promise<T>): Promise<T> {
+  const next = tagWrites.then(write);
+  tagWrites = next.then(
+    () => {},
+    () => {},
+  );
+  return next;
+}
+
+function writePaperTags(docs: Document[], name: string, adding: boolean) {
+  const ids = new Set(docs.map((doc) => doc.id));
+  return queueTagWrite(() =>
+    patchPapers(
+      useReaderStore
+        .getState()
+        .documents.filter((doc) => ids.has(doc.id) && hasTag(doc, name) !== adding)
+        .map((doc) => [
+          doc,
+          {
+            tags: adding
+              ? [...doc.tags, name]
+              : doc.tags.filter((tag) => !same(tag, name)),
+          },
+        ]),
+    ),
+  );
+}
+
 export function addTag(docs: Document[], name: string) {
   name = name.trim();
-  if (!name) return Promise.resolve(0);
-  return patchPapers(
-    docs
-      .filter((doc) => !hasTag(doc, name))
-      .map((doc) => [doc, { tags: [...doc.tags, name] }]),
-  );
+  return name ? writePaperTags(docs, name, true) : Promise.resolve(0);
 }
+
 export function removeTag(docs: Document[], name: string) {
-  return patchPapers(
-    docs
-      .filter((doc) => hasTag(doc, name))
-      .map((doc) => [
-        doc,
-        { tags: doc.tags.filter((tag) => !same(tag, name)) },
-      ]),
-  );
+  return writePaperTags(docs, name, false);
 }
+
+export function removeLibraryTag(name: string, expectedDocumentIds: string[]) {
+  return queueTagWrite(async () => {
+    try {
+      const result = await api.changeLibraryTag(
+        "papers",
+        name,
+        undefined,
+        expectedDocumentIds,
+      );
+      const ids = new Set(expectedDocumentIds);
+      const withoutTag = (doc: Document) =>
+        ids.has(doc.id)
+          ? { ...doc, tags: doc.tags.filter((tag) => !same(tag, name)) }
+          : doc;
+      // Queued edits need the committed tags even if refreshing fails.
+      const state = useReaderStore.getState();
+      state.setDocuments(state.documents.map(withoutTag));
+      state.setTrash(state.trash.map(withoutTag));
+      return result;
+    } finally {
+      const refreshed = await Promise.allSettled([
+        refreshLibrary(),
+        refreshTrash(),
+      ]);
+      if (refreshed.some((result) => result.status === "rejected"))
+        toast.error("无法刷新论文库");
+    }
+  });
+}
+
 export const toggleTagFor = (docs: Document[], name: string) =>
   docs.every((doc) => hasTag(doc, name))
     ? removeTag(docs, name)

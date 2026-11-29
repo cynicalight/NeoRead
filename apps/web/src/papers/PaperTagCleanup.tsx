@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "@neoread/api";
 import type { Document } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -12,7 +11,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@neoread/ui/components/dialog";
-import { refreshLibrary, refreshTrash, useReaderStore } from "../store";
+import { useReaderStore } from "../store";
+import { removeLibraryTag } from "./actions";
 import { hasTag } from "./model";
 import { usePaperUI } from "./state";
 
@@ -48,12 +48,7 @@ export function PaperTagCleanup({
     if (!tag || !count || saving) return;
     setSaving(true);
     try {
-      const { changed } = await api.changeLibraryTag(
-        "papers",
-        tag,
-        undefined,
-        expectedDocumentIds,
-      );
+      const { changed } = await removeLibraryTag(tag, expectedDocumentIds);
       const ui = usePaperUI.getState();
       if (hasTag(ui.tagFilter, tag)) {
         ui.setTagFilter({
@@ -70,10 +65,6 @@ export function PaperTagCleanup({
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
-      // A conflict leaves the dialog open with the refreshed document list.
-      await Promise.all([refreshLibrary(), refreshTrash()]).catch(() =>
-        toast.error("无法刷新论文库"),
-      );
       setSaving(false);
     }
   }

@@ -48,9 +48,11 @@ function PaperTagFilter({
   const selected = new Set(tagFilter.tags.map((tag) => tag.toLowerCase()));
   const libraryTags = paperTags([...documents, ...trash]);
   const libraryKeys = new Set(libraryTags.map((tag) => tag.toLowerCase()));
-  const options = allTags
-    ? libraryTags
-    : paperTags([...scope, { tags: tagFilter.tags }]);
+  const options = paperTags([
+    ...(allTags ? [{ tags: libraryTags }] : scope),
+    { tags: tagFilter.tags },
+  ]);
+  const optionsByKey = new Map(options.map((tag) => [tag.toLowerCase(), tag]));
   const counted =
     tagFilter.match === "all" ? matchTagBoard(scope, tagFilter) : scope;
   const counts = new Map<string, number>();
@@ -98,9 +100,9 @@ function PaperTagFilter({
         onValueChange={(value: string[]) =>
           setTagFilter({
             ...tagFilter,
-            tags: value.map((key) =>
-              options.find((tag) => tag.toLowerCase() === key)!,
-            ),
+            tags: value
+              .map((key) => optionsByKey.get(key))
+              .filter((tag) => tag !== undefined),
           })
         }
       >
@@ -139,7 +141,7 @@ function PaperTagFilter({
                   title={`从论文库移除标签 ${tag}`}
                   onClick={() => onRemove(tag)}
                 >
-                  <X aria-hidden="true" className="size-2.5" />
+                  <X aria-hidden="true" className="relative size-2" />
                 </Button>
               )}
             </div>

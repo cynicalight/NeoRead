@@ -4578,15 +4578,24 @@ textarea.citation-preview {
   width: 18px;
   height: 18px;
   padding: 0;
-  border-color: var(--border);
-  border-radius: 50%;
-  background: var(--background);
+  border: 0;
+  background: transparent;
   color: var(--muted-foreground);
 }
+.paper-tag-remove::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--background);
+}
 .paper-tag-remove:is(:hover, :focus-visible) {
-  border-color: var(--destructive);
-  background: var(--destructive);
-  color: white;
+  color: color-mix(in oklch, var(--destructive) 70%, var(--foreground));
+}
+.paper-tag-remove:is(:hover, :focus-visible)::before {
+  border-color: color-mix(in oklch, var(--destructive) 28%, var(--border));
+  background: color-mix(in oklch, var(--destructive) 12%, var(--background));
 }
 @media (hover: hover) {
   .paper-tag-remove {
