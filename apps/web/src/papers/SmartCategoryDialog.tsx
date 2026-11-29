@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { SmartCategory } from "@neoread/core";
-import { sameTag } from "../library";
+import { sameTag } from "./model";
 import { Button } from "@neoread/ui/components/button";
 import { Input } from "@neoread/ui/components/input";
 import {

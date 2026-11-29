@@ -104,7 +104,7 @@ import type { BookMenuActions } from "./BookMenu";
 import { DocumentOverviewDialog } from "./DocumentOverview";
 import { ProcessingUsageDialog } from "./ProcessingUsage";
 import { trashWithUndo } from "./library-actions";
-import { filterDocuments, initialFilters, tagKey } from "./library";
+import { filterDocuments, initialFilters } from "./library";
 import { GuideHost } from "./guide/GuideHost";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
@@ -1048,7 +1048,7 @@ export function App() {
                           setBookView("all");
                           setFilters({
                             ...initialFilters,
-                            tags: [tagKey(tag)],
+                            tags: [tag.toLowerCase()],
                           });
                         }}
                         pages={
