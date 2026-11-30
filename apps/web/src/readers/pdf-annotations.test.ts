@@ -5,6 +5,7 @@ import { PDFBlockOverlay } from "./pdf-blocks";
 import type { Annotation, PDFBlock } from "@neoread/core";
 import { PDFAnnotationLayer } from "./pdf-annotations";
 import { readFileSync } from "node:fs";
+import { blockActionsHold } from "../BlockActions";
 
 let host: HTMLDivElement;
 let text: HTMLSpanElement;
@@ -207,7 +208,10 @@ it("keeps block and annotation hover active together, with independent hit regio
     expect(activate).toHaveBeenCalledTimes(1);
     expect(action).not.toHaveBeenCalled();
 
+    vi.useFakeTimers();
     host.dispatchEvent(new Event("pointerleave"));
+    vi.advanceTimersByTime(blockActionsHold);
+    vi.useRealTimers();
     expect(
       host.querySelectorAll(".neoread-highlight[data-hovered]"),
     ).toHaveLength(0);

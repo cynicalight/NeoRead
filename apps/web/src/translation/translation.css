@@ -414,13 +414,20 @@
 .translation-formula-number {
   white-space: nowrap;
 }
-
-.translation-formula-status {
+.translation-formula-status,
+.translation-table-status {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   font-size: 0.8em;
   color: var(--muted-foreground);
+}
+/* Converted tables: half the reading line height plus padding per row.
+   markdown.css loads lazily, so outrank its cell rule instead of relying on order. */
+.translation-table .markdown-table th,
+.translation-table .markdown-table td {
+  padding-block: 0.05em;
+  line-height: 1.2;
 }
 
 .neoread-block-hover:not(.neoread-block-focus) {

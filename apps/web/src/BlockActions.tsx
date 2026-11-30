@@ -3,6 +3,12 @@ import { Expand, Sparkles } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import type { PDFBlockAction } from "@neoread/core";
 import { CopyButton } from "./CopyButton";
+/**
+ * After the pointer leaves a block, its toolbar stays clickable this long, so
+ * the pointer can cross a gap to reach it. Reaching the toolbar or the block
+ * again keeps it; another block takes over at once.
+ */
+export const blockActionsHold = 320;
 // Shared by PDF layout blocks and EPUB paragraphs.
 export function BlockActions<Block extends { image?: string }>({
   block,

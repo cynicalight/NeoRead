@@ -129,8 +129,10 @@ func TestFormulaConversionDoesNotBlockCaptionTranslation(t *testing.T) {
 			sendTranslationDelta(w, "$$\nx_t=yx\n$$")
 			w.(http.Flusher).Flush()
 			<-release
+		} else if strings.Contains(string(body.Messages[len(body.Messages)-1].Content), "INTERNAL CELLS") {
+			sendTranslationDelta(w, "| A | B |\n| --- | --- |\n| 1 | 2 |")
 		} else {
-			t.Error("table attachment sent to the vision provider")
+			t.Error("unexpected attachment sent to the vision provider")
 		}
 		finishTranslationStream(w)
 	}))
@@ -188,6 +190,11 @@ func TestFormulaConversionDoesNotBlockCaptionTranslation(t *testing.T) {
 	if items[0].FormulaMarkdown != "$$\nx_t=yx\n$$\n" {
 		t.Fatalf("%+v", items[0])
 	}
+	// The caption and the concurrently converted table share one record.
+	if items[1].Status != "complete" || len(items[1].Sentences) == 0 || items[1].Table == nil ||
+		items[1].Table.Status != "complete" || items[1].Table.Markdown != "| A | B |\n| --- | --- |\n| 1 | 2 |\n" {
+		t.Fatalf("%+v %+v", items[1], items[1].Table)
+	}
 	for _, relative := range []string{"formulas", "transcripts/p1-b1.md"} {
 		if _, err := os.Stat(filepath.Join(s.analysisDir("doc"), relative)); !os.IsNotExist(err) {
 			t.Fatalf("obsolete formula artifact: %s", relative)
@@ -196,8 +203,8 @@ func TestFormulaConversionDoesNotBlockCaptionTranslation(t *testing.T) {
 	if err := s.processTranslation(context.Background(), &p); err != nil {
 		t.Fatal(err)
 	}
-	if imageCalls.Load() != 1 {
-		t.Fatal("repeated completed formula conversion")
+	if imageCalls.Load() != 2 {
+		t.Fatal("repeated completed formula or table conversion")
 	}
 }
 func TestFormulaWaitsForAgentAndResumesAfterConnection(t *testing.T) {
@@ -361,6 +368,7 @@ func TestAssetBodyExcludedFromTranslationFrontMatter(t *testing.T) {
 
 func TestFormulaCancellationResumesWithoutSavingPartialResult(t *testing.T) {
 	s, _, m := formulaFixture(t)
+	m.Blocks = m.Blocks[:1]
 	started := make(chan struct{})
 	release := make(chan struct{})
 	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -376,7 +384,7 @@ func TestFormulaCancellationResumesWithoutSavingPartialResult(t *testing.T) {
 	configureFormulaTest(t, s, images.URL, images.URL)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- s.convertFormulas(ctx, "doc", m, defaultFormulaConcurrency) }()
+	go func() { done <- s.convertImageBlocks(ctx, "doc", m, defaultFormulaConcurrency) }()
 	waitFormulaSignal(t, started)
 	cancel()
 	if err := <-done; err == nil {
@@ -416,7 +424,7 @@ func TestFormulaConversionRunsConfiguredWorkersConcurrently(t *testing.T) {
 	}))
 	defer images.Close()
 	configureFormulaTest(t, s, images.URL, images.URL)
-	if err := s.convertFormulas(t.Context(), "doc", m, 3); err != nil {
+	if err := s.convertImageBlocks(t.Context(), "doc", m, 3); err != nil {
 		t.Fatal(err)
 	}
 	items, _ := s.translations("doc", m)

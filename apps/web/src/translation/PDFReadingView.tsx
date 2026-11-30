@@ -80,6 +80,7 @@ import { chapterRange, chapterTitle, headingPages } from "./chapters";
 import { useChapterTranslation } from "./chapterTranslation";
 import { searchPDFBlocks } from "./pdf-search";
 import {
+  movesOntoToolbar,
   TranslationHover,
   translationBlockAction,
 } from "./translation-block-actions";
@@ -366,9 +367,9 @@ export function PDFReadingView({
   useEffect(() => {
     if (pane.current) return installTranslationSelectionHighlight(pane.current);
   }, [mode, doc.id]);
-  const translate = async (blockId: string) => {
+  const translate = async (blockId: string, table = false) => {
     try {
-      await api.translate(doc.id, blockId, true);
+      await api.translate(doc.id, blockId, true, table);
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -654,14 +655,16 @@ export function PDFReadingView({
   }, [reflow, doc.id]);
   useEffect(() => {
     if (reflow) return;
-    const value = new TranslationHover<PDFBlock>((block, action) =>
-      translationBlockAction(
-        block,
-        action,
-        state.current.translations.find((t) => t.blockId === block.id),
-        (b, a, translation) =>
-          state.current.events.blockAction?.(b, a, translation),
-      ),
+    const value = new TranslationHover<PDFBlock>(
+      (block, action) =>
+        translationBlockAction(
+          block,
+          action,
+          state.current.translations.find((t) => t.blockId === block.id),
+          (b, a, translation) =>
+            state.current.events.blockAction?.(b, a, translation),
+        ),
+      () => rowEvents.leave(),
     );
     paragraphHover.current = value;
     return () => {
@@ -1267,6 +1270,7 @@ export function PDFReadingView({
     citation: (blockId: string, label: string) =>
       void visitCitation(blockId, label),
     retry: (blockId: string) => void translate(blockId),
+    convertTable: (blockId: string) => void translate(blockId, true),
     click: (event: ReactMouseEvent<HTMLElement>, block: PDFBlock) => {
       const pressed = pressedBlock.current;
       pressedBlock.current = undefined;
@@ -1300,7 +1304,12 @@ export function PDFReadingView({
     pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => {
       if (!event.buttons && !selecting.current) hover("translation", blockId);
     },
-    leave: () => hover("translation"),
+    leave: (event?: { relatedTarget: EventTarget | null }) => {
+      if (event && movesOntoToolbar(event)) return;
+      const clear = () => hover("translation");
+      if (paragraphHover.current) paragraphHover.current.deferLeave(clear);
+      else clear();
+    },
   });
   const paused =
     processing?.enabled === false || processing?.status === "paused";
@@ -1452,7 +1461,7 @@ export function PDFReadingView({
                 hover("translation");
                 translatedScroll();
               }}
-              onPointerLeave={() => hover("translation")}
+              onPointerLeave={rowEvents.leave}
               onWheelCapture={() => input("translation")}
               onPointerDownCapture={(event) => {
                 // The paragraph toolbar handles its own presses.
@@ -1604,10 +1613,11 @@ export function PDFReadingView({
 type PDFRowEvents = {
   citation: (blockId: string, label: string) => void;
   retry: (blockId: string) => void;
+  convertTable: (blockId: string) => void;
   click: (event: ReactMouseEvent<HTMLElement>, block: PDFBlock) => void;
   keyDown: (event: ReactKeyboardEvent<HTMLElement>, block: PDFBlock) => void;
   pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => void;
-  leave: () => void;
+  leave: (event: { relatedTarget: EventTarget | null }) => void;
 };
 
 /**
@@ -1644,6 +1654,10 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   events: PDFRowEvents;
 }) {
   const retry = useCallback(() => events.retry(block.id), [events, block.id]);
+  const convertTable = useCallback(
+    () => events.convertTable(block.id),
+    [events, block.id],
+  );
   const text = (
     <TranslationText
       block={block}
@@ -1654,6 +1668,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       renderImage={renderImage}
       imageTheme={imageTheme}
       retry={retry}
+      convertTable={convertTable}
       paused={paused}
       showTranslation={showTranslation}
     />

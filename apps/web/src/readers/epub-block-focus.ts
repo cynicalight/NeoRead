@@ -3,7 +3,7 @@ import { DeferredBlockFocus } from "./deferred-block-focus";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { EPUBReadingBlock, PDFBlockAction } from "@neoread/core";
-import { BlockActions } from "../BlockActions";
+import { BlockActions, blockActionsHold } from "../BlockActions";
 
 // EPUB paragraphs are already DOM blocks: hover, counterpart and focus boxes
 // follow the rendered element (or the text runs of a mixed container) instead
@@ -63,6 +63,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
   private linked = this.box("neoread-block-hover neoread-block-counterpart");
   private focusBox = this.box("neoread-block-hover neoread-block-focus");
   private hovered?: string;
+  private leaving?: ReturnType<typeof setTimeout>;
   private actions: Root;
   private actionsFor?: string;
   private linkedId: string | null = null;
@@ -160,7 +161,11 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
 
   private move = (event: PointerEvent) => {
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest(blockActionTarget)) return;
+    if (target?.closest(blockActionTarget)) {
+      clearTimeout(this.leaving);
+      this.leaving = undefined;
+      return;
+    }
     if (event.buttons || window.getSelection()?.toString().trim()) {
       this.clear();
       return;
@@ -170,6 +175,8 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
       this.leave();
       return;
     }
+    clearTimeout(this.leaving);
+    this.leaving = undefined;
     if (id !== this.focusId) {
       this.place(this.hover, id);
       this.showActions(id);
@@ -218,12 +225,17 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
       .catch(() => {});
   }
 
-  private leave = () => this.dismiss(false);
+  // Keep the toolbar clickable while the pointer crosses a gap to it.
+  private leave = () => {
+    this.leaving ??= setTimeout(() => this.dismiss(false), blockActionsHold);
+  };
   private clear = () => {
     this.pendingFocus.cancel();
     this.dismiss(true);
   };
   private dismiss(immediate: boolean) {
+    clearTimeout(this.leaving);
+    this.leaving = undefined;
     this.hideHover(immediate);
     if (this.hovered) {
       this.hovered = undefined;
@@ -343,6 +355,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
 
   destroy() {
     this.pendingFocus.cancel();
+    clearTimeout(this.leaving);
     this.operation++;
     this.abort.abort();
     this.actions.unmount();

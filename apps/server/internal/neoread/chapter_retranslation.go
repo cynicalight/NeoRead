@@ -39,6 +39,10 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`,
 		}
 		item.Status, item.Error, item.FormulaMarkdown = "idle", "", ""
 		item.Sentences = []TranslationSentence{}
+		// Unrequested again: the table converts with the retranslated chapter.
+		if item.Table != nil {
+			item.Table = &TableConversion{Source: item.Table.Source}
+		}
 		if _, err = tx.Exec("UPDATE translations SET status='idle',body=? WHERE document_id=? AND block_id=? AND source_hash=?", jsonText(item), documentID, item.BlockID, item.SourceHash); err != nil {
 			return err
 		}

@@ -55,7 +55,8 @@ func (s *Server) readDocumentText(d Document, translations bool) (documentText, 
 			if isImageAsset(b) {
 				text = strings.TrimSpace(b.Caption)
 			}
-			if text == "" {
+			// A captionless table has no source text but may have converted Markdown.
+			if text == "" && !(translations && isTable(b)) {
 				continue
 			}
 			out.Blocks = append(out.Blocks, textBlock{ID: b.ID, Unit: b.Page, Label: b.Label, Text: text})
@@ -94,11 +95,21 @@ func (s *Server) readDocumentText(d Document, translations bool) (documentText, 
 		if t.FormulaMarkdown != "" {
 			parts = append(parts, t.FormulaMarkdown)
 		}
-		targets[t.BlockID] = strings.TrimSpace(strings.Join(parts, " "))
+		target := strings.TrimSpace(strings.Join(parts, " "))
+		// A Markdown table must start on its own line to stay a table.
+		if t.Table != nil && t.Table.Markdown != "" {
+			target = strings.TrimSpace(target + "\n\n" + t.Table.Markdown)
+		}
+		targets[t.BlockID] = target
 	}
-	for i := range out.Blocks {
-		out.Blocks[i].Translation = targets[out.Blocks[i].ID]
+	blocks := out.Blocks[:0]
+	for _, b := range out.Blocks {
+		b.Translation = targets[b.ID]
+		if b.Text != "" || b.Translation != "" {
+			blocks = append(blocks, b)
+		}
 	}
+	out.Blocks = blocks
 	return out, nil
 }
 

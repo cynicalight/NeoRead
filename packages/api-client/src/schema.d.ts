@@ -3740,6 +3740,11 @@ export interface paths {
                          * @default false
                          */
                         force?: boolean;
+                        /**
+                         * @description Redo only the table conversion of blockId, keeping a captioned table's caption translation. Implies force.
+                         * @default false
+                         */
+                        table?: boolean;
                     };
                 };
             };
@@ -6299,6 +6304,15 @@ export interface components {
             sentences: components["schemas"]["TranslationSentence"][];
             /** @description Formula-only Markdown converted asynchronously from the original image during translation. */
             formulaMarkdown?: string;
+            /** @description PDF table image converted to GitHub Flavored Markdown during translation. A captioned table's record status tracks its caption translation, so the conversion keeps its own status and error; a captionless table uses the record's. An empty status means the conversion has not been requested. */
+            table?: {
+                source: string;
+                /** @enum {unknown} */
+                status?: "" | "idle" | "pending" | "running" | "complete" | "failed";
+                error?: string;
+                /** @description Set only once the conversion completed. */
+                markdown?: string;
+            };
             error?: string;
         };
         TagBoardInput: {

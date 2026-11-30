@@ -23,6 +23,36 @@
 [data-neoread-scrolling]::-webkit-scrollbar-thumb {
   background-color: rgb(128 128 128 / 55%);
 }
+/*
+ * Sideways scrollers also reveal the thumb on hover, so readers can find and
+ * drag it. The thin gutter is always reserved, so nothing shifts.
+ */
+:is(
+  .message-markdown pre,
+  .markdown-table,
+  .markdown-math.display,
+  .translation-formula-content,
+  .translation-toolbar,
+  .epub-web-chapter table,
+  .usage-table-scroll,
+  .paper-tag-summary,
+  [data-slot="table-container"]
+):hover {
+  scrollbar-color: rgb(128 128 128 / 55%) transparent;
+}
+:is(
+    .message-markdown pre,
+    .markdown-table,
+    .markdown-math.display,
+    .translation-formula-content,
+    .translation-toolbar,
+    .epub-web-chapter table,
+    .usage-table-scroll,
+    .paper-tag-summary,
+    [data-slot="table-container"]
+  ):hover::-webkit-scrollbar-thumb {
+  background-color: rgb(128 128 128 / 55%);
+}
 [data-slot="scroll-area-scrollbar"] {
   opacity: 0;
   pointer-events: none;

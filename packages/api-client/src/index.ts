@@ -522,10 +522,11 @@ export const api = {
     notesMarkdown: string,
     signal?: AbortSignal,
   ) => fetchMarkdownExport(id, "zip", signal, { sources, notesMarkdown }),
-  translate: (id: string, blockId = "", force = false) =>
+  /** `table` redoes only a table's conversion, keeping its caption translation. */
+  translate: (id: string, blockId = "", force = false, table = false) =>
     request<{ queued: boolean }>(`/api/documents/${id}/translations`, {
       method: "POST",
-      body: JSON.stringify({ blockId, force }),
+      body: JSON.stringify({ blockId, force, table }),
     }),
   /** Queues the entire page range through the shared translation workers. */
   translateRange: (

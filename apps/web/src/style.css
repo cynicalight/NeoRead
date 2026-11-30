@@ -1101,16 +1101,10 @@ kbd {
   isolation: isolate;
   overflow: auto;
 }
-/* Both reading panes keep a discoverable scrollbar, even before wheel input. */
+/* Both reading panes keep their gutter; the thumb shows while scrolling. */
 .neoread-engine.pdf-container,
 .pdf-reading .translation-document {
-  scrollbar-width: thin;
   scrollbar-gutter: stable;
-  scrollbar-color: var(--muted-foreground) transparent;
-}
-.neoread-engine.pdf-container::-webkit-scrollbar-thumb,
-.pdf-reading .translation-document::-webkit-scrollbar-thumb {
-  background-color: var(--muted-foreground);
 }
 .pdfViewer .page {
   margin: 20px auto !important;
@@ -2612,6 +2606,11 @@ kbd {
   background: white;
   border-radius: 6px;
   max-height: 70vh;
+  /* Still scrolls by wheel and trackpad; no scrollbar chrome or gutter. */
+  scrollbar-width: none;
+}
+.image-preview-scroll::-webkit-scrollbar {
+  display: none;
 }
 .image-preview-scroll img {
   display: block;
