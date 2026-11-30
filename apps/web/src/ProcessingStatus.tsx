@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ScanLine, RefreshCw, Languages } from "lucide-react";
+import { Check, ImageIcon, ScanLine, RefreshCw, Languages } from "lucide-react";
 import type { Processing } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Progress } from "@neoread/ui/components/progress";
@@ -117,6 +117,28 @@ export function processingStages(job: Processing) {
         ? `${job.translationsDone} / ${job.translationsTotal} 段`
         : "等待解析完成",
     },
+    // Image conversions run in their own queue and report separately.
+    ...(job.conversionsTotal
+      ? [
+          {
+            key: "converting",
+            label:
+              job.converting?.status === "complete"
+                ? "转换完成"
+                : job.converting?.status === "waiting"
+                  ? "等待识图模型"
+                  : "转换中",
+            icon: ImageIcon,
+            done: job.converting?.status === "complete",
+            active: job.converting?.status === "running",
+            value: Math.min(
+              100,
+              ((job.conversionsDone ?? 0) / (job.conversionsTotal ?? 1)) * 100,
+            ),
+            count: `${job.conversionsDone ?? 0} / ${job.conversionsTotal ?? 0}`,
+          },
+        ]
+      : []),
   ];
 }
 // Learning advances to a compact translation row; hide it once translation finishes.
@@ -226,7 +248,9 @@ export function CoverProcessing({
             ? stage.value === null
               ? ""
               : `${Math.floor(stage.value)}%`
-            : `${job.translationsDone}/${job.translationsTotal}`;
+            : stage.key === "converting"
+              ? `${job.conversionsDone ?? 0}/${job.conversionsTotal ?? 0}`
+              : `${job.translationsDone}/${job.translationsTotal}`;
         return (
           <div
             key={stage.key}

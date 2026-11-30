@@ -318,7 +318,7 @@ function TranslationContent({
           {translation.error || (formula ? "公式转换失败" : "此段翻译失败")}
         </span>
         {formula && (
-          <Button variant="ghost" size="sm" onClick={retry}>
+          <Button variant="ghost" size="sm" onClick={convertTable}>
             重试公式
           </Button>
         )}
@@ -356,14 +356,14 @@ function TranslationContent({
             {translation?.status === "failed" ? (
               <>
                 <span>{translation.error || "公式转换失败"}</span>
-                <Button variant="ghost" size="sm" onClick={retry}>
+                <Button variant="ghost" size="sm" onClick={convertTable}>
                   重试公式
                 </Button>
               </>
             ) : idle || halted ? (
               <>
-                {halted && <span>翻译已暂停</span>}
-                <Button variant="ghost" size="sm" onClick={retry}>
+                {halted && <span>图片转换已暂停</span>}
+                <Button variant="ghost" size="sm" onClick={convertTable}>
                   转换公式
                 </Button>
               </>

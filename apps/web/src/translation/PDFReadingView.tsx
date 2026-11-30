@@ -367,9 +367,10 @@ export function PDFReadingView({
   useEffect(() => {
     if (pane.current) return installTranslationSelectionHighlight(pane.current);
   }, [mode, doc.id]);
-  const translate = async (blockId: string, table = false) => {
+  const translate = async (blockId: string, convert = false) => {
     try {
-      await api.translate(doc.id, blockId, true, table);
+      if (convert) await api.convert(doc.id, blockId);
+      else await api.translate(doc.id, blockId, true);
     } catch (e) {
       toast.error((e as Error).message);
     }
