@@ -447,7 +447,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 			_ = s.Store.saveProcessing(p)
 		}
 	}
-	for _, phase := range []string{"learning", "translating"} {
+	for _, phase := range processingLanes(physicalMemoryBytes()) {
 		workers.Add(1)
 		go func(phase string) {
 			defer workers.Done()
