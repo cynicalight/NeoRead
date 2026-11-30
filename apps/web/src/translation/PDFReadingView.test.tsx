@@ -497,6 +497,35 @@ it("links block hover in both directions and clears it without changing sentence
   expect(adapter.hoverBlock).toHaveBeenLastCalledWith(null);
 });
 
+it("keeps the translation toolbar while the pointer moves onto it", async () => {
+  await click("对照");
+  const block = host.querySelector<HTMLElement>(
+    '[data-translation-block="p1-b1"]',
+  )!;
+  await act(async () =>
+    block.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })),
+  );
+  const toolbar = block.querySelector<HTMLElement>(".block-actions")!;
+  expect(toolbar).not.toBeNull();
+  // The toolbar renders in its own React root, so React reports this move as
+  // leaving the paragraph and the pane.
+  await act(async () =>
+    block.dispatchEvent(
+      new MouseEvent("pointerout", { bubbles: true, relatedTarget: toolbar }),
+    ),
+  );
+  expect(block.hasAttribute("data-hovered")).toBe(true);
+  expect(toolbar.isConnected).toBe(true);
+  const pane = block.closest<HTMLElement>(".translation-document")!;
+  await act(async () =>
+    toolbar.dispatchEvent(
+      new MouseEvent("pointerout", { bubbles: true, relatedTarget: pane }),
+    ),
+  );
+  expect(block.hasAttribute("data-hovered")).toBe(false);
+  expect(toolbar.isConnected).toBe(false);
+});
+
 it("supports explicit block focus in source and parallel modes", async () => {
   expect(adapter.focusBlock).not.toHaveBeenCalled();
   await act(async () =>

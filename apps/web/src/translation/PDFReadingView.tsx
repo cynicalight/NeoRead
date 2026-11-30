@@ -80,6 +80,7 @@ import { chapterRange, chapterTitle, headingPages } from "./chapters";
 import { useChapterTranslation } from "./chapterTranslation";
 import { searchPDFBlocks } from "./pdf-search";
 import {
+  movesOntoToolbar,
   TranslationHover,
   translationBlockAction,
 } from "./translation-block-actions";
@@ -654,14 +655,16 @@ export function PDFReadingView({
   }, [reflow, doc.id]);
   useEffect(() => {
     if (reflow) return;
-    const value = new TranslationHover<PDFBlock>((block, action) =>
-      translationBlockAction(
-        block,
-        action,
-        state.current.translations.find((t) => t.blockId === block.id),
-        (b, a, translation) =>
-          state.current.events.blockAction?.(b, a, translation),
-      ),
+    const value = new TranslationHover<PDFBlock>(
+      (block, action) =>
+        translationBlockAction(
+          block,
+          action,
+          state.current.translations.find((t) => t.blockId === block.id),
+          (b, a, translation) =>
+            state.current.events.blockAction?.(b, a, translation),
+        ),
+      () => rowEvents.leave(),
     );
     paragraphHover.current = value;
     return () => {
@@ -1300,7 +1303,9 @@ export function PDFReadingView({
     pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => {
       if (!event.buttons && !selecting.current) hover("translation", blockId);
     },
-    leave: () => hover("translation"),
+    leave: (event?: { relatedTarget: EventTarget | null }) => {
+      if (!event || !movesOntoToolbar(event)) hover("translation");
+    },
   });
   const paused =
     processing?.enabled === false || processing?.status === "paused";
@@ -1452,7 +1457,7 @@ export function PDFReadingView({
                 hover("translation");
                 translatedScroll();
               }}
-              onPointerLeave={() => hover("translation")}
+              onPointerLeave={rowEvents.leave}
               onWheelCapture={() => input("translation")}
               onPointerDownCapture={(event) => {
                 // The paragraph toolbar handles its own presses.
@@ -1607,7 +1612,7 @@ type PDFRowEvents = {
   click: (event: ReactMouseEvent<HTMLElement>, block: PDFBlock) => void;
   keyDown: (event: ReactKeyboardEvent<HTMLElement>, block: PDFBlock) => void;
   pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => void;
-  leave: () => void;
+  leave: (event: { relatedTarget: EventTarget | null }) => void;
 };
 
 /**

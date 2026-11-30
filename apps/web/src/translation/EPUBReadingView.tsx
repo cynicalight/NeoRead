@@ -52,6 +52,7 @@ import { defaultTheme } from "@neoread/core";
 import { translationFont } from "../appearance";
 import "./translation.css";
 import {
+  movesOntoToolbar,
   TranslationHover,
   translationBlockAction,
 } from "./translation-block-actions";
@@ -207,6 +208,7 @@ export function EPUBReadingView({
           (b, a, translation) =>
             live.current.events.epubBlockAction?.(b, a, translation),
         ),
+      () => rowEvents.leave(),
     );
     paragraphHover.current = value;
     return () => {
@@ -1009,7 +1011,9 @@ export function EPUBReadingView({
     pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => {
       if (!event.buttons && !dragging.current) hover("translation", blockId);
     },
-    leave: () => hover("translation"),
+    leave: (event?: { relatedTarget: EventTarget | null }) => {
+      if (!event || !movesOntoToolbar(event)) hover("translation");
+    },
   });
   const paused =
     processing?.enabled === false || processing?.status === "paused";
@@ -1189,7 +1193,7 @@ type EPUBRowEvents = {
   click: (event: ReactMouseEvent<HTMLElement>, blockId: string) => void;
   keyDown: (event: ReactKeyboardEvent<HTMLElement>, blockId: string) => void;
   pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => void;
-  leave: () => void;
+  leave: (event: { relatedTarget: EventTarget | null }) => void;
 };
 
 /**
