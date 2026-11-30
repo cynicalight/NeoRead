@@ -423,6 +423,13 @@
   font-size: 0.8em;
   color: var(--muted-foreground);
 }
+/* Converted tables: half the reading line height plus padding per row.
+   markdown.css loads lazily, so outrank its cell rule instead of relying on order. */
+.translation-table .markdown-table th,
+.translation-table .markdown-table td {
+  padding-block: 0.05em;
+  line-height: 1.2;
+}
 
 .neoread-block-hover:not(.neoread-block-focus) {
   animation: block-hover-in 160ms ease-out;
