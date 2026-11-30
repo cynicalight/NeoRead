@@ -53,6 +53,8 @@ export type TranslationRecoveryAnchor = {
   targetText?: string;
   recovered?: boolean;
   wholeSentence?: boolean;
+  /** An explicit whole-sentence annotation shared by source and translation. */
+  bilingual?: boolean;
   matchedQuote?: string;
 };
 export type TranslationLocation = TranslationRecoveryAnchor & {
@@ -614,6 +616,8 @@ export interface ReaderEvents {
   ) => void;
   location: (location: DocumentLocation, percentage: number) => void;
   selection: (selection: ReaderSelection | null) => void;
+  /** Whole-sentence actions without changing the native text selection. */
+  sentenceHover?: (selection: ReaderSelection | null) => void;
 }
 export interface ReaderAdapter {
   open(document: Document): Promise<void>;

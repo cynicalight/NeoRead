@@ -20,11 +20,17 @@ import type {
   ReaderAdapter,
   ReaderEvents,
   ReaderAnnotationTarget,
+  ReaderSelection,
   SearchResult,
   TranslationBlock,
 } from "@neoread/core";
+import { isSelectionToolbar } from "../readers/selection-anchor";
 import { translatedAnnotationRanges } from "./annotations";
 import { sourcePassage, translatedSentenceRanges } from "./sentence-links";
+import {
+  bilingualSourceRanges,
+  hoveredSentenceSelection,
+} from "./sentence-annotation";
 import { blockRange } from "../readers/epub-web-location";
 import { epubSentenceSlice } from "./epub-links";
 import { searchRanges } from "./search-ranges";
@@ -47,8 +53,9 @@ const skipTargets =
 type Mark = { annotation: Annotation; range: Range };
 const hit = (range: Range, x: number, y: number) =>
   Array.from(range.getClientRects()).some((r) => inside(r, x, y));
+const noSearchResults: SearchResult[] = [];
 
-/** Saved marks stay on their origin side; hover may still link sentences. */
+/** Match saved ranges and show actions on an aligned translated sentence. */
 export function useSentenceMarks(
   root: RefObject<HTMLDivElement | null>,
   engine: ReaderAdapter | undefined,
@@ -59,7 +66,7 @@ export function useSentenceMarks(
   mode: string,
   events: ReaderEvents,
   searchQuery = "",
-  searchResults: SearchResult[] = [],
+  searchResults: SearchResult[] = noSearchResults,
 ) {
   const prefix = `neoread-sentences-${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const latest = useRef({
@@ -143,7 +150,19 @@ export function useSentenceMarks(
     // Marks in the active sentence and its hover, so moving within the
     // sentence can switch between the note card and the sentence highlight.
     let activeMarked: Annotation[] = [];
-    let activeHover: { key: string; ranges: Range[] } | undefined;
+    let activeHover:
+      | {
+          key: string;
+          ranges: Range[];
+          selection: ReaderSelection | null;
+        }
+      | undefined;
+    let reportedSentence: ReaderSelection | null = null;
+    const reportSentence = (selection: ReaderSelection | null) => {
+      if (reportedSentence === selection) return;
+      reportedSentence = selection;
+      latest.current.events.sentenceHover?.(selection);
+    };
     const cancelEnter = () => {
       clearTimeout(enterTimer);
       enterTimer = undefined;
@@ -161,6 +180,7 @@ export function useSentenceMarks(
         activeAnnotationTarget = null;
         activeMarked = [];
         activeHover = undefined;
+        reportSentence(null);
         hover.clear();
       }, 500);
     };
@@ -180,6 +200,7 @@ export function useSentenceMarks(
       activeAnnotationTarget = null;
       activeMarked = [];
       activeHover = undefined;
+      reportSentence(null);
       if (hover instanceof PDFSentenceHover) hover.clear(true);
       else hover.clear();
     };
@@ -203,7 +224,7 @@ export function useSentenceMarks(
       clearFormulaMarks(host, prefix);
       names = [];
       marks = translatedAnnotationRanges(host, annotations, translations);
-      for (const annotation of annotations)
+      for (const annotation of annotations) {
         for (const range of pdfSourceMarkRanges(
           host,
           annotation,
@@ -211,6 +232,16 @@ export function useSentenceMarks(
           engine,
         ))
           marks.push({ annotation, range });
+        for (const range of bilingualSourceRanges(
+          host,
+          annotation,
+          blocks,
+          translations,
+          engine,
+          sourceRanges,
+        ))
+          marks.push({ annotation, range });
+      }
       const groups = new Map<string, Range[]>();
       const rules: string[] = [];
       for (const mark of marks) {
@@ -449,6 +480,7 @@ export function useSentenceMarks(
       }
       if (!t || index < 0 || !t.sentences[index]) {
         report(direct.annotations, direct.rects, point.x);
+        if (direct.annotations.length) reportSentence(null);
         deferClear();
         return;
       }
@@ -474,7 +506,18 @@ export function useSentenceMarks(
           ...direct.annotations,
         ]),
       ];
-      activeHover = { key: `${t.blockId}:${index}:${fromTranslation}`, ranges };
+      const blockId = t.blockId;
+      const block =
+        fromTranslation && !t.error && latest.current.events.sentenceHover
+          ? blocks.find((block) => block.id === blockId)
+          : undefined;
+      activeHover = {
+        key: `${t.blockId}:${index}:${fromTranslation}`,
+        ranges,
+        selection: block
+          ? hoveredSentenceSelection(block, t, index, activeRanges, rects)
+          : null,
+      };
       applyPoint(point.x, point.y);
     };
     // Only the marked text opens the note; the rest of the sentence hovers.
@@ -483,8 +526,13 @@ export function useSentenceMarks(
         ? annotationsAtPoint(host, activeMarked, allMarks(), x, y, rectsOf)
         : { annotations: [], rects: [] };
       report(hit.annotations, hit.rects, x);
-      if (hit.annotations.length) hover.clear();
-      else if (activeHover) hover.show(activeHover.key, activeHover.ranges);
+      if (hit.annotations.length) {
+        hover.clear();
+        reportSentence(null);
+      } else if (activeHover) {
+        hover.show(activeHover.key, activeHover.ranges);
+        reportSentence(activeHover.selection);
+      }
     };
     const move = (event: PointerEvent) => {
       if (event.buttons || window.getSelection()?.toString().trim()) {
@@ -533,6 +581,25 @@ export function useSentenceMarks(
       interruptHover();
       pressed =
         event.button === 0 ? { x: event.clientX, y: event.clientY } : undefined;
+    };
+    // The selection toolbar sits outside the reader. Leave enough time to
+    // cross the gap, and keep the sentence active while using its actions.
+    const outsideMove = (event: PointerEvent) => {
+      if (!reportedSentence) return;
+      if (isSelectionToolbar(event.target)) cancelLeave();
+      else if (leaveTimer === undefined && !host.contains(event.target as Node))
+        clearHover();
+    };
+    const outsideDown = (event: PointerEvent) => {
+      if (
+        reportedSentence &&
+        !host.contains(event.target as Node) &&
+        !isSelectionToolbar(event.target)
+      )
+        interruptHover();
+    };
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") interruptHover();
     };
     const click = (event: MouseEvent) => {
       const start = pressed;
@@ -614,6 +681,10 @@ export function useSentenceMarks(
     host.addEventListener("pointerleave", clearHover);
     host.addEventListener("pointerdown", down, true);
     host.addEventListener("click", click, true);
+    document.addEventListener("pointermove", outsideMove);
+    document.addEventListener("pointerdown", outsideDown, true);
+    document.addEventListener("keydown", keydown);
+    window.addEventListener("blur", interruptHover);
     // Invalidate pointer geometry and pending dwell on any reader scroll.
     window.addEventListener("scroll", interruptHover, {
       capture: true,
@@ -629,10 +700,15 @@ export function useSentenceMarks(
       host.removeEventListener("pointerleave", clearHover);
       host.removeEventListener("pointerdown", down, true);
       host.removeEventListener("click", click, true);
+      document.removeEventListener("pointermove", outsideMove);
+      document.removeEventListener("pointerdown", outsideDown, true);
+      document.removeEventListener("keydown", keydown);
+      window.removeEventListener("blur", interruptHover);
       window.removeEventListener("scroll", interruptHover, true);
       repaint.current = undefined;
       removeNoteAnchors();
       latest.current.events.annotationHover?.(null);
+      reportSentence(null);
       hover.destroy();
       names.forEach((name) => registry.delete(name));
       registry.delete(searchName);

@@ -7,6 +7,7 @@ import type {
   PDFBlock,
   EPUBReadingBlock,
   ReaderAdapter,
+  ReaderSelection,
   SearchResult,
   TranslationBlock,
 } from "@neoread/core";
@@ -54,6 +55,7 @@ const events = {
   selection: vi.fn(),
   annotation: vi.fn(),
   annotationHover: vi.fn(),
+  sentenceHover: vi.fn(),
 };
 let host: HTMLDivElement, root: Root;
 const registry = new Map<string, Set<Range>>();
@@ -189,6 +191,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   events.annotation.mockClear();
   events.annotationHover.mockClear();
+  events.sentenceHover.mockClear();
   window.getSelection()?.removeAllRanges();
   delete (Element.prototype as Partial<Element>).animate;
 });
@@ -292,6 +295,99 @@ it("highlights both sentence texts in either direction, clears on drag, and keep
   expect(window.getSelection()?.toString()).toBe("");
   await pointer("[data-sentence]", "pointerdown", 210, 1);
   expect(hover()).toBeUndefined();
+});
+it.each([
+  [false, false, "[data-source]"],
+  [true, false, "[data-epub-run]"],
+  [false, true, "[data-source-sentence]"],
+] as const)(
+  "shows one shared annotation on both sides (EPUB: %s, reflow: %s)",
+  async (epub, reflow, source) => {
+    await act(async () => root.render(<App epub={epub} reflow={reflow} />));
+    await pointer(source, "pointermove", 5);
+    expect(events.sentenceHover).not.toHaveBeenCalled();
+    await pointer("[data-sentence]", "pointermove", 205);
+    const selected = events.sentenceHover.mock.lastCall?.[0] as ReaderSelection;
+    expect(selected.text).toBe("翻译句子。");
+    expect(selected.location.translation).toMatchObject({
+      bilingual: true,
+      wholeSentence: true,
+      sourceText: "Original sentence.",
+    });
+    await pointer("[data-sentence]", "pointermove", 215);
+    expect(events.sentenceHover).toHaveBeenCalledTimes(1);
+    expect(window.getSelection()?.toString()).toBe("");
+    const annotation: Annotation = {
+      id: "shared-note",
+      documentId: "doc",
+      kind: "note",
+      color: "#e6b94c",
+      quote: selected.text,
+      note: "同一条批注",
+      createdAt: "",
+      location: selected.location,
+    };
+    await act(async () =>
+      root.render(
+        <App epub={epub} reflow={reflow} annotations={[annotation]} />,
+      ),
+    );
+    const marks = () =>
+      [...registry.entries()]
+        .filter(([name]) => name.includes("-highlight-"))
+        .flatMap(([, ranges]) => texts(ranges))
+        .sort();
+    expect(marks()).toEqual(["Original sentence.", "翻译句子。"]);
+    for (const [selector, x] of [
+      [source, 5],
+      ["[data-sentence]", 205],
+    ] as const) {
+      await pointer(selector, "pointerdown", x);
+      await pointer(selector, "click", x);
+      expect(events.annotation).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ids: ["shared-note"] }),
+      );
+    }
+    await act(async () =>
+      root.render(
+        <App
+          epub={epub}
+          reflow={reflow}
+          annotations={[annotation]}
+          translations={[]}
+        />,
+      ),
+    );
+    expect(marks()).toEqual(["Original sentence."]);
+  },
+);
+
+it("keeps the sentence action accessible across the toolbar gap and dismisses it outside", async () => {
+  await act(async () => root.render(<App />));
+  const toolbar = document.createElement("div");
+  toolbar.className = "selection-bar";
+  document.body.append(toolbar);
+  try {
+    await pointer("[data-sentence]", "pointermove", 205);
+    expect(events.sentenceHover.mock.lastCall?.[0]).toBeTruthy();
+    await pointer("[data-sentence]", "pointerleave", 205);
+    await act(async () => {
+      toolbar.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(events.sentenceHover.mock.lastCall?.[0]).toBeTruthy();
+    await act(async () =>
+      document.body.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true }),
+      ),
+    );
+    expect(events.sentenceHover).toHaveBeenLastCalledWith(null);
+    await pointer("[data-sentence]", "pointermove", 205);
+    await act(async () => window.dispatchEvent(new Event("blur")));
+    expect(events.sentenceHover).toHaveBeenLastCalledWith(null);
+  } finally {
+    toolbar.remove();
+  }
 });
 it("keeps legacy translated marks single-sided regardless of hover association", async () => {
   const annotation: Annotation = {

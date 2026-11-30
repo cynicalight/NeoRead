@@ -293,6 +293,9 @@ export function Workspace({
   const [translationSelection, setTranslationSelection] =
     useState<ReaderSelection | null>(null);
   const [selection, setSelection] = useState<ReaderSelection | null>(null);
+  const [hoveredSentence, setHoveredSentence] =
+    useState<ReaderSelection | null>(null);
+  const toolbarSelection = selection ?? hoveredSentence;
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const annotationSaving = useRef(false);
   const [noteSaving, setNoteSaving] = useState(false);
@@ -684,7 +687,7 @@ export function Workspace({
     color = markColor,
   ) => {
     const written = kind === "note" || kind === "question";
-    const source = written ? noteSelection : selection;
+    const source = written ? noteSelection : toolbarSelection;
     const target =
       kind === "bookmark"
         ? (adapter?.getLocation() ?? location.current)
@@ -726,11 +729,12 @@ export function Workspace({
               },
               (pending) => {
                 if (written) setNoteSelection(pending);
-                else setSelection(pending);
+                else if (selection) setSelection(pending);
               },
             );
       if (written && editingAnnotation)
         setAnnotations((items) => applySavedAnnotation(items, a));
+      setHoveredSentence(null);
       adapter?.clearSelection();
       if (kind === "bookmark")
         toast.success("已添加书签", { id: "neoread-annotation-save" });
@@ -757,6 +761,7 @@ export function Workspace({
       setAnnotationTarget(null);
       adapter?.clearSelection();
       setSelection(null);
+      setHoveredSentence(null);
     },
     () => !active || !annotationsLoaded || annotationSaving.current || noteOpen,
   );
@@ -767,7 +772,10 @@ export function Workspace({
     ? activeAnnotation(annotations, annotationTarget.ids)
     : undefined;
   const selectAnnotation = (target: ReaderAnnotationTarget | null) => {
-    if (target) setTranslationSelection(null);
+    if (target) {
+      setHoveredSentence(null);
+      setTranslationSelection(null);
+    }
     setHoveredAnnotation(null);
     setAnnotationTarget(target);
     const annotation = target
@@ -778,6 +786,7 @@ export function Workspace({
   const selectText = (next: ReaderSelection | null) => {
     if (next) {
       setHoveredAnnotation(null);
+      setHoveredSentence(null);
       setTranslationSelection(null);
     }
     setSelection(next);
@@ -791,12 +800,12 @@ export function Workspace({
     text: string;
     anchor: SelectionAnchor;
   } | null>(null);
-  const toolbarAnchor = contextToolbar
-    ? contextAnchor &&
-      selection?.text.replace(/\s+/g, "") === contextAnchor.text
-      ? contextAnchor.anchor
-      : undefined
-    : selection?.anchor;
+  const toolbarAnchor =
+    selection && contextToolbar
+      ? selection.text.replace(/\s+/g, "") === contextAnchor?.text
+        ? contextAnchor.anchor
+        : undefined
+      : toolbarSelection?.anchor;
   const editAnnotationNote = (
     annotation: Annotation,
     anchor: SelectionAnchor,
@@ -925,12 +934,13 @@ export function Workspace({
     void go?.catch((error) => toast.error(error.message));
   };
   const addQuote = () => {
-    if (selection) {
-      setQuotes((items) => [...items, selection].slice(-6));
+    if (toolbarSelection) {
+      setQuotes((items) => [...items, toolbarSelection].slice(-6));
       setRight(true);
       setRightTab("ai");
       adapter?.clearSelection();
       setSelection(null);
+      setHoveredSentence(null);
     }
   };
   const send = async (
@@ -1252,6 +1262,7 @@ export function Workspace({
     if (active) return;
     adapter?.clearSelection();
     setSelection(null);
+    setHoveredSentence(null);
     setTranslationSelection(null);
     setLinkPreview(null);
     setAnnotationTarget(null);
@@ -1524,6 +1535,16 @@ export function Workspace({
                     zoom: onZoom,
                     location: saveLocation,
                     selection: selectText,
+                    sentenceHover: (next) =>
+                      setHoveredSentence(
+                        active &&
+                          !selection &&
+                          !annotationTarget &&
+                          !noteOpen &&
+                          !translationSelection
+                          ? next
+                          : null,
+                      ),
                     annotation: selectAnnotation,
                     annotationHover: (target) =>
                       setHoveredAnnotation((current) =>
@@ -1544,7 +1565,7 @@ export function Workspace({
                 />
               );
             })()}
-            {!selection && annotationTarget && selectedAnnotation && (
+            {!toolbarSelection && annotationTarget && selectedAnnotation && (
               <AnnotationToolbar
                 annotation={selectedAnnotation}
                 anchor={annotationTarget.anchor}
@@ -1560,7 +1581,7 @@ export function Workspace({
               />
             )}
 
-            {toolbarAnchor && selection && (
+            {toolbarAnchor && toolbarSelection && (
               <SelectionToolbar anchor={toolbarAnchor} pane={readingPane}>
                 <ColorSwatches
                   action="高亮"
@@ -1580,9 +1601,10 @@ export function Workspace({
                   onClick={() => {
                     setNoteKind("note");
                     setEditingAnnotation(null);
-                    setNoteSelection(selection);
+                    setNoteSelection(toolbarSelection);
                     setNote("");
                     setNoteAnchor(toolbarAnchor);
+                    setHoveredSentence(null);
                     adapter?.clearSelection();
                   }}
                 >
@@ -1593,9 +1615,10 @@ export function Workspace({
                   onClick={() => {
                     setNoteKind("question");
                     setEditingAnnotation(null);
-                    setNoteSelection(selection);
+                    setNoteSelection(toolbarSelection);
                     setNote("");
                     setNoteAnchor(toolbarAnchor);
+                    setHoveredSentence(null);
                     adapter?.clearSelection();
                   }}
                 >
@@ -1606,7 +1629,7 @@ export function Workspace({
                   onClick={() =>
                     void send(
                       "请解释这段文字的含义，区分原文结论与你的补充说明。",
-                      [selection],
+                      [toolbarSelection],
                     )
                   }
                 >
@@ -1619,8 +1642,9 @@ export function Workspace({
                   <IconButton
                     label="划词翻译"
                     onClick={() => {
-                      setTranslationSelection(selection);
+                      setTranslationSelection(toolbarSelection);
                       setSelection(null);
+                      setHoveredSentence(null);
                       adapter?.clearSelection();
                     }}
                   >
@@ -1924,7 +1948,9 @@ export function Workspace({
         onClose={() => setTranslationSelection(null)}
       />
       <AnnotationHoverCard
-        target={active && !selection && !noteOpen ? hoveredAnnotation : null}
+        target={
+          active && !toolbarSelection && !noteOpen ? hoveredAnnotation : null
+        }
         annotations={annotations}
         editor={
           active && noteAnchor

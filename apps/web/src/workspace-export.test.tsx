@@ -2,7 +2,11 @@
 import { act, type ReactNode, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { defaultTheme, type Processing } from "@neoread/core";
+import {
+  defaultTheme,
+  type Processing,
+  type ReaderSelection,
+} from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import { api } from "@neoread/api";
 import { Workspace } from "./Workspace";
@@ -28,6 +32,7 @@ vi.mock("@neoread/api", () => ({
     })),
     recoverAnnotations: vi.fn(async () => ({ checked: true })),
     annotations: vi.fn(async () => []),
+    annotate: vi.fn(),
     annotationStream: vi.fn(async (_id, signal, callback) => {
       callback("revision");
       await new Promise<void>((resolve) =>
@@ -128,6 +133,10 @@ const button = (text: string) =>
 beforeEach(() => {
   vi.clearAllMocks();
   useReaderStore.setState({ theme: defaultTheme });
+  Object.defineProperty(Element.prototype, "getAnimations", {
+    configurable: true,
+    value: () => [],
+  });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("PointerEvent", MouseEvent);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
@@ -318,6 +327,7 @@ afterEach(async () => {
   host.remove();
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  delete (Element.prototype as Partial<Element>).getAnimations;
 });
 
 it.each(["Close"])(
@@ -365,4 +375,62 @@ it("activates the independent note tab separately from annotations", async () =>
   expect(note()?.getAttribute("data-active")).toBe("true");
   await act(async () => tab("批注").click());
   expect(note()?.getAttribute("data-active")).toBe("false");
+});
+
+it("saves the hovered sentence through the selection toolbar even with right-click selection actions", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  await act(async () =>
+    render(0, { ...defaultTheme, selectionToolbarOnContextMenu: true }),
+  );
+  const hovered: ReaderSelection = {
+    text: "译文。",
+    anchor: { x: 30, top: 20, bottom: 40 },
+    location: {
+      type: "pdf",
+      page: 1,
+      translation: {
+        blockId: "p1-b1",
+        sourceHash: "hash",
+        sentenceIndexes: [0],
+        start: 0,
+        end: 0,
+        bilingual: true,
+        wholeSentence: true,
+        sourceText: "Original sentence.",
+      },
+    },
+  };
+  vi.mocked(api.annotate).mockImplementation(async (id, mark) => ({
+    ...mark,
+    id: "shared-sentence",
+    documentId: id,
+    createdAt: "",
+  }));
+  await act(async () => panels.reader!.events.sentenceHover!(hovered));
+  expect(
+    host.querySelector('.selection-bar [aria-label="添加批注"]'),
+  ).not.toBeNull();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>(
+        '.selection-bar [aria-label="黄色高亮"]',
+      )!
+      .click(),
+  );
+  expect(api.annotate).toHaveBeenCalledExactlyOnceWith(
+    doc.id,
+    expect.objectContaining({
+      kind: "highlight",
+      quote: hovered.text,
+      location: hovered.location,
+    }),
+  );
+  expect(host.querySelector(".selection-bar")).toBeNull();
+  expect(window.getSelection()?.isCollapsed).toBe(true);
 });
