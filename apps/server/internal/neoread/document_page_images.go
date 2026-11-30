@@ -20,13 +20,14 @@ const pageImageVersion = "pdfjs-pages-v1"
 const pageImageTokens = 8192 // Conservative context estimate, not billable usage.
 
 type documentPageImage struct {
-	Bytes    int    `json:"bytes"`
-	Page     int    `json:"page"`
-	Width    int    `json:"width"`
-	Height   int    `json:"height"`
-	Revision string `json:"corpusRevision"`
-	Hash     string `json:"contentHash"`
-	SourceID string `json:"sourceId"`
+	DocumentID string `json:"documentId,omitempty"`
+	Bytes      int    `json:"bytes"`
+	Page       int    `json:"page"`
+	Width      int    `json:"width"`
+	Height     int    `json:"height"`
+	Revision   string `json:"corpusRevision"`
+	Hash       string `json:"contentHash"`
+	SourceID   string `json:"sourceId"`
 }
 
 func pageImageName(revision string, page int) (string, error) {
@@ -129,8 +130,31 @@ func pageEvidence(image documentPageImage) documentEvidence {
 	return documentEvidence{SourceID: image.SourceID, BlockID: fmt.Sprintf("page-image-%d", image.Page), Text: fmt.Sprintf("PDF 第 %d 页图像", image.Page), Location: json.RawMessage(fmt.Sprintf(`{"type":"pdf","page":%d}`, image.Page)), Revision: image.Revision, Hash: image.Hash, Precision: "page", PageImage: &image}
 }
 
+func (a *documentAgent) pageEvidence(image documentPageImage) documentEvidence {
+	ev := pageEvidence(image)
+	if library := a.corpus.Library; library != nil {
+		ev.DocumentID, ev.DocumentRevision, ev.Revision = image.DocumentID, image.Revision, a.corpus.Revision
+		ev.BlockID = libraryBlockID(image.DocumentID, ev.BlockID)
+		for _, p := range library.Papers {
+			if p.ID == image.DocumentID {
+				ev.DocumentTitle = p.Title
+				break
+			}
+		}
+	}
+	return ev
+}
+
 func (a *documentAgent) pageImageData(image documentPageImage) ([]byte, error) {
-	data, actual, err := a.server.cachedPageImage(a.corpus.DocumentID, image.Revision, image.Page)
+	documentID := a.corpus.DocumentID
+	if library := a.corpus.Library; library != nil {
+		source := library.Sources[image.DocumentID]
+		if source == nil || source.Revision != image.Revision {
+			return nil, generationError(ErrorProtocol, "已读页面图片不属于当前论文范围")
+		}
+		documentID = image.DocumentID
+	}
+	data, actual, err := a.server.cachedPageImage(documentID, image.Revision, image.Page)
 	if err != nil || actual.Hash != image.Hash {
 		return nil, generationError(ErrorProtocol, "已读页面图片不可用，请重新读取")
 	}
@@ -148,7 +172,8 @@ func resultPageImages(raw json.RawMessage) []documentPageImage {
 // Uses the same attempt lock, cancellation, trace and coverage as text tools.
 func (a *documentAgent) readPDFPages(ctx context.Context, args json.RawMessage) (map[string]any, error) {
 	var q struct {
-		Pages []int `json:"pages"`
+		DocumentID string `json:"documentId"`
+		Pages      []int  `json:"pages"`
 	}
 	if strictToolArguments(args, &q) != nil || len(q.Pages) == 0 {
 		return map[string]any{"error": "invalid_arguments"}, nil
@@ -156,7 +181,18 @@ func (a *documentAgent) readPDFPages(ctx context.Context, args json.RawMessage) 
 	if !a.canViewPages {
 		return map[string]any{"error": "vision_unavailable", "message": "The current model has no verified image input capability. Do not infer unseen figures."}, nil
 	}
-	d, err := a.server.Store.Document(a.corpus.DocumentID)
+	corpus := a.corpus
+	offset := len(corpus.Passages)
+	if library := a.corpus.Library; library != nil {
+		corpus = library.Sources[q.DocumentID]
+		if corpus == nil {
+			return map[string]any{"error": "invalid_document", "message": "Choose documentId from the selected papers."}, nil
+		}
+		offset += library.PageOffsets[q.DocumentID]
+	} else if q.DocumentID != "" {
+		return map[string]any{"error": "invalid_document"}, nil
+	}
+	d, err := a.server.Store.Document(corpus.DocumentID)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +201,7 @@ func (a *documentAgent) readPDFPages(ctx context.Context, args json.RawMessage) 
 	}
 	pages, seen := []int{}, map[int]bool{}
 	for _, p := range q.Pages {
-		if p < 1 || p > a.corpus.Coverage.TotalUnits {
+		if p < 1 || p > corpus.Coverage.TotalUnits {
 			return map[string]any{"error": "invalid_page"}, nil
 		}
 		if !seen[p] {
@@ -183,18 +219,20 @@ func (a *documentAgent) readPDFPages(ctx context.Context, args json.RawMessage) 
 			return nil, err
 		}
 	}
-	images, err := a.server.renderDocumentPages(ctx, a.corpus, pages[:count])
+	images, err := a.server.renderDocumentPages(ctx, corpus, pages[:count])
 	if err != nil {
 		return nil, err
 	}
 	if err = a.check(ctx); err != nil {
 		return nil, err
 	}
-	offset := len(a.corpus.Passages)
 	if a.conversation != nil {
 		offset += a.conversation.SourceOffset
 	}
 	for i := range images {
+		if a.corpus.Library != nil {
+			images[i].DocumentID = corpus.DocumentID
+		}
 		images[i].SourceID = fmt.Sprintf("S%d", offset+images[i].Page)
 		found := false
 		for _, ev := range a.Evidence {
@@ -204,7 +242,7 @@ func (a *documentAgent) readPDFPages(ctx context.Context, args json.RawMessage) 
 			}
 		}
 		if !found {
-			a.Evidence = append(a.Evidence, pageEvidence(images[i]))
+			a.Evidence = append(a.Evidence, a.pageEvidence(images[i]))
 		}
 		if a.turnRead != nil {
 			a.turnRead[images[i].SourceID] = true

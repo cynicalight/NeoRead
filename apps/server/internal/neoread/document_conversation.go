@@ -31,7 +31,7 @@ type documentConversation struct {
 func (s *Store) documentConversation(ctx context.Context, documentID, provider, key string) (documentConversation, error) {
 	var c documentConversation
 	var raw string
-	err := s.DB.QueryRowContext(ctx, "SELECT body FROM document_conversations WHERE document_id=? AND provider=?", documentID, provider).Scan(&raw)
+	err := s.DB.QueryRowContext(ctx, "SELECT body FROM "+chatTable(documentID, "document_conversations")+" WHERE document_id=? AND provider=?", documentID, provider).Scan(&raw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return c, err
 	}
@@ -52,7 +52,7 @@ func saveDocumentConversation(ctx context.Context, db interface {
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, "INSERT INTO document_conversations(document_id,provider,body) VALUES(?,?,?) ON CONFLICT(document_id,provider) DO UPDATE SET body=excluded.body", documentID, provider, string(raw))
+	_, err = db.ExecContext(ctx, "INSERT INTO "+chatTable(documentID, "document_conversations")+"(document_id,provider,body) VALUES(?,?,?) ON CONFLICT(document_id,provider) DO UPDATE SET body=excluded.body", documentID, provider, string(raw))
 	return err
 }
 func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key string) ([]toolCompletionMessage, error) {
@@ -77,7 +77,7 @@ func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key s
 	c.Revision = a.corpus.Revision
 	c.PassageCount = len(a.corpus.Passages) + a.corpus.Coverage.TotalUnits
 	for _, image := range c.ReadPages {
-		a.Evidence = append(a.Evidence, pageEvidence(image))
+		a.Evidence = append(a.Evidence, a.pageEvidence(image))
 	}
 	seen := map[string]bool{}
 	for _, block := range c.ReadBlocks {
@@ -167,8 +167,16 @@ func (a *documentAgent) restoreHistoricalEvidence(history []Message) {
 				ref.SourceID = ""
 			}
 			if ref.PageImage != nil {
-				if ref.PageImage.Revision == a.corpus.Revision && ref.PageImage.Hash == ref.Hash && ref.PageImage.Page > 0 {
-					ev := pageEvidence(*ref.PageImage)
+				revision := a.corpus.Revision
+				if library := a.corpus.Library; library != nil {
+					source := library.Sources[ref.DocumentID]
+					if source == nil || ref.PageImage.DocumentID != ref.DocumentID || ref.DocumentRevision != source.Revision {
+						continue
+					}
+					revision = source.Revision
+				}
+				if ref.PageImage.Revision == revision && ref.PageImage.Hash == ref.Hash && ref.PageImage.Page > 0 {
+					ev := a.pageEvidence(*ref.PageImage)
 					ev.SourceID = ref.SourceID
 					add(ev)
 				}
@@ -196,8 +204,8 @@ func (a *documentAgent) restoreHistoricalEvidence(history []Message) {
 		}
 		hash := sourceKey(passage.Text)
 		for _, ref := range refs {
-			if ref.Text == passage.Text && ref.Hash == hash {
-				ref.Location, ref.Precision = passage.Location, passage.Precision
+			if ref.Text == passage.Text && ref.Hash == hash && ref.DocumentID == passage.DocumentID && ref.DocumentRevision == passage.DocumentRevision {
+				ref.Location, ref.Precision, ref.DocumentTitle = passage.Location, passage.Precision, passage.DocumentTitle
 				add(ref)
 			}
 		}
@@ -273,7 +281,16 @@ func (a *documentAgent) passageEvidence(index int) documentEvidence {
 	if a.conversation != nil {
 		offset = a.conversation.SourceOffset
 	}
-	return documentEvidence{SourceID: fmt.Sprintf("S%d", offset+index+1), BlockID: p.ID, Text: p.Text, Location: p.Location, Revision: a.corpus.Revision, Hash: sourceKey(p.Text), Precision: p.Precision}
+	ev := p.evidence(a.corpus.Revision)
+	ev.SourceID = fmt.Sprintf("S%d", offset+index+1)
+	return ev
+}
+func (p documentPassage) evidence(revision string) documentEvidence {
+	return documentEvidence{
+		BlockID: p.ID, Text: p.Text, Location: p.Location, Revision: revision,
+		Hash: sourceKey(p.Text), Precision: p.Precision,
+		DocumentID: p.DocumentID, DocumentTitle: p.DocumentTitle, DocumentRevision: p.DocumentRevision,
+	}
 }
 func (a *documentAgent) commitConversation(ctx context.Context, tx *sql.Tx, messageID string) error {
 	if a.conversation == nil {

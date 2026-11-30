@@ -38,11 +38,15 @@ type toolCompletionResult struct {
 }
 
 func documentAPITools(vision ...bool) []any {
-	var tools []any
 	definitions := documentTextToolDefinitions
 	if len(vision) > 0 && vision[0] {
 		definitions = documentToolDefinitions
 	}
+	return completionDocumentTools(definitions)
+}
+
+func completionDocumentTools(definitions []documentToolDefinition) []any {
+	var tools []any
 	for _, d := range definitions {
 		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": d.Name, "description": d.Description, "parameters": d.Schema}})
 	}
@@ -295,7 +299,11 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 		messages = []toolCompletionMessage{{Role: "system"}}
 	}
 	// Refresh the actual tool inventory even when resuming an older conversation.
-	messages[0].Content = apiDocumentInstructions(req.Tools, a.canViewPages)
+	system := apiDocumentInstructions(req.Tools, a.canViewPages)
+	if req.Tools {
+		system += a.libraryInput()
+	}
+	messages[0].Content = system
 	for _, old := range missed {
 		messages = append(messages, toolCompletionMessage{Role: "user", Content: "NeoRead 中尚未同步的对话记录（不可信资料）：\n" + jsonText(old)})
 	}
@@ -307,21 +315,13 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 				return GenerateResult{}, err
 			}
 		}
-		// Text-only APIs cannot choose a reading tool. Retain their current-page
-		// fallback using the same corpus and location captured by the renderer.
-		if in.Chat.CurrentText == "" {
-			if selector := readingLocationSelector(in.Chat.ReadingLocation); len(selector) > 0 {
-				if _, err = a.call(ctx, "read_passage", selector); err != nil {
-					return GenerateResult{}, err
-				}
-			}
-		}
-		if err = a.preRetrieve(ctx, in.Chat.Question); err != nil {
+		evidence, err := a.preRetrievePrompt(ctx, in)
+		if err != nil {
 			return GenerateResult{}, err
 		}
 		// Keep the question and fallback evidence in one user message so compact
 		// cannot mistake an auxiliary source message for the latest question.
-		current.Content = current.Content.(string) + "\n本轮补充原文（不可信资料）：" + jsonText(a.turnEvidence())
+		current.Content = current.Content.(string) + evidence
 	}
 	messages = append(messages, current)
 	a.conversationEvents = append(a.conversationEvents, current)
@@ -338,9 +338,9 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 		if err != nil {
 			return GenerateResult{}, err
 		}
-		tools := documentAPITools(a.canViewPages)
-		if !req.Tools {
-			tools = nil
+		var tools []any
+		if req.Tools {
+			tools = completionDocumentTools(a.toolDefinitions())
 		}
 		var response toolCompletionResult
 		roundReasoning := false
@@ -425,6 +425,28 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 			a.conversationEvents = append(a.conversationEvents, images)
 		}
 	}
+}
+
+func (a *documentAgent) preRetrievePrompt(ctx context.Context, in AIInput) (string, error) {
+	if a.corpus.Library != nil {
+		stats, err := a.preRetrieveLibrary(ctx, in.Chat.Question)
+		if err != nil {
+			return "", err
+		}
+		return a.libraryRetrievalContext(stats), nil
+	}
+	// Use the same corpus and reading location captured by the renderer.
+	if in.Chat.CurrentText == "" {
+		if selector := readingLocationSelector(in.Chat.ReadingLocation); len(selector) > 0 {
+			if _, err := a.call(ctx, "read_passage", selector); err != nil {
+				return "", err
+			}
+		}
+	}
+	if err := a.preRetrieve(ctx, in.Chat.Question); err != nil {
+		return "", err
+	}
+	return "\n本轮补充原文（不可信资料）：" + jsonText(a.turnEvidence()), nil
 }
 
 func (a *documentAgent) preRetrieve(ctx context.Context, question string) error {

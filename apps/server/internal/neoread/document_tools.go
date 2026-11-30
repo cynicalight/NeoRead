@@ -31,14 +31,17 @@ var documentToolDefinitions = append(append([]documentToolDefinition(nil), docum
 var documentToolSchemaVersion = sourceKey("chat-completions-v1\n" + jsonText(documentTextToolDefinitions))
 
 type documentEvidence struct {
-	PageImage *documentPageImage `json:"pageImage,omitempty"`
-	SourceID  string             `json:"sourceId"`
-	BlockID   string             `json:"blockId"`
-	Text      string             `json:"text"`
-	Location  json.RawMessage    `json:"location"`
-	Revision  string             `json:"corpusRevision"`
-	Hash      string             `json:"contentHash"`
-	Precision string             `json:"precision"`
+	DocumentID       string             `json:"documentId,omitempty"`
+	DocumentTitle    string             `json:"documentTitle,omitempty"`
+	DocumentRevision string             `json:"documentRevision,omitempty"`
+	PageImage        *documentPageImage `json:"pageImage,omitempty"`
+	SourceID         string             `json:"sourceId"`
+	BlockID          string             `json:"blockId"`
+	Text             string             `json:"text"`
+	Location         json.RawMessage    `json:"location"`
+	Revision         string             `json:"corpusRevision"`
+	Hash             string             `json:"contentHash"`
+	Precision        string             `json:"precision"`
 }
 type documentToolTrace struct {
 	Tool      string          `json:"tool"`
@@ -93,8 +96,8 @@ func (a *documentAgent) resetAttempt(provider string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if len(a.Traces) > 0 {
-		body, _ := json.Marshal(map[string]any{"id": a.ID, "provider": a.provider, "mode": a.Mode, "status": "failed", "errorCode": "superseded_attempt", "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.Evidence})
-		_, _ = a.server.Store.DB.Exec("INSERT OR IGNORE INTO chat_agent_runs VALUES(?,?,?)", a.ID, a.corpus.DocumentID, string(body))
+		body, _ := json.Marshal(map[string]any{"id": a.ID, "sessionId": a.sessionID, "provider": a.provider, "mode": a.Mode, "status": "failed", "errorCode": "superseded_attempt", "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.Evidence})
+		_, _ = a.server.Store.DB.Exec("INSERT OR IGNORE INTO "+chatTable(a.corpus.DocumentID, "chat_agent_runs")+" VALUES(?,?,?)", a.ID, a.corpus.DocumentID, string(body))
 	}
 	a.ID = id()
 	a.provider = provider
@@ -134,6 +137,9 @@ func (a *documentAgent) check(ctx context.Context) error {
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if a.corpus.Library != nil {
+		return a.corpus.Library.check(ctx, a.server)
 	}
 	d, e := a.server.Store.Document(a.corpus.DocumentID)
 	if e != nil || d.DeletedAt != "" {
@@ -186,7 +192,11 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		a.repeatedCalls = 1
 	}
 	invalid := func() (json.RawMessage, error) {
-		r := json.RawMessage(`{"error":"invalid_arguments","message":"Check the tool schema; no paths or document IDs are accepted."}`)
+		message := "Check the tool schema; no file paths are accepted."
+		if a.corpus.Library != nil {
+			message += " Choose documentId from the selected papers."
+		}
+		r := json.RawMessage(jsonText(map[string]string{"error": "invalid_arguments", "message": message}))
 		a.Traces = append(a.Traces, documentToolTrace{tool, append(json.RawMessage(nil), args...), r})
 		return r, nil
 	}
@@ -219,6 +229,22 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 			return invalid()
 		}
 		start := 0
+		if library := a.corpus.Library; library != nil {
+			if q.Cursor != "" {
+				var err error
+				start, err = strconv.Atoi(q.Cursor)
+				if err != nil || start < 0 || start >= len(library.Papers) {
+					return invalid()
+				}
+			}
+			if err := activity("正在查看会话的论文范围"); err != nil {
+				return nil, err
+			}
+			for _, paper := range library.Papers[start:] {
+				items = append(items, map[string]any{"documentId": paper.ID, "sectionId": paper.ID, "title": paper.Title, "available": paper.Available, "abstract": documentExcerpt(paper.Abstract, 1000)})
+			}
+			break
+		}
 		if q.Cursor != "" {
 			var e error
 			start, e = strconv.Atoi(q.Cursor)
@@ -244,16 +270,21 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		}
 	case "search_document":
 		var q struct {
-			Query string `json:"query"`
-			Limit int    `json:"limit"`
+			DocumentID string `json:"documentId"`
+			Query      string `json:"query"`
+			Limit      int    `json:"limit"`
 		}
 		if strictToolArguments(args, &q) != nil || len(q.Query) > 512 || strings.TrimSpace(q.Query) == "" || q.Limit < 0 {
+			return invalid()
+		}
+		if q.DocumentID != "" && (a.corpus.Library == nil || a.corpus.Library.Sources[q.DocumentID] == nil) {
 			return invalid()
 		}
 		if q.Limit == 0 {
 			q.Limit = len(a.corpus.Passages)
 		}
 		query := strings.TrimSpace(q.Query)
+		lowerQuery := strings.ToLower(query)
 		if err := activity("正在检索“" + documentActivityLabel(query) + "” · 查找相关原文"); err != nil {
 			return nil, err
 		}
@@ -264,21 +295,7 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		for i, t := range terms {
 			terms[i] = `"` + strings.ReplaceAll(t, `"`, `""`) + `"`
 		}
-		rows, e := a.server.Store.DB.QueryContext(ctx, "SELECT block_id FROM document_passages_fts WHERE document_id=? AND revision=? AND document_passages_fts MATCH ? ORDER BY bm25(document_passages_fts),rowid LIMIT ?", a.corpus.DocumentID, a.corpus.Revision, strings.Join(terms, " OR "), q.Limit)
-		if e != nil {
-			return nil, e
-		}
-		var ids []string
-		for rows.Next() {
-			var v string
-			if e = rows.Scan(&v); e != nil {
-				rows.Close()
-				return nil, e
-			}
-			ids = append(ids, v)
-		}
-		e = rows.Err()
-		rows.Close()
+		ids, e := a.searchPassageIDs(ctx, terms, q.Limit, q.DocumentID)
 		if e != nil {
 			return nil, e
 		}
@@ -286,7 +303,7 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		matches := []documentPassage{}
 		seen := map[string]bool{}
 		for _, p := range a.corpus.Passages {
-			if strings.Contains(strings.ToLower(p.Text), strings.ToLower(query)) {
+			if (q.DocumentID == "" || q.DocumentID == p.DocumentID) && strings.Contains(strings.ToLower(p.Text), lowerQuery) {
 				matches = append(matches, p)
 				seen[p.ID] = true
 				if len(matches) >= q.Limit {
@@ -296,6 +313,13 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		}
 		for _, v := range ids {
 			if !seen[v] && len(matches) < q.Limit {
+				if library := a.corpus.Library; library != nil {
+					if i, ok := library.blockIndices[v]; ok {
+						matches = append(matches, a.corpus.Passages[i])
+						seen[v] = true
+					}
+					continue
+				}
 				for _, p := range a.corpus.Passages {
 					if p.ID == v {
 						matches = append(matches, p)
@@ -309,8 +333,12 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 			if a.Searched == nil {
 				a.Searched = map[string]documentEvidence{}
 			}
-			a.Searched[p.ID] = documentEvidence{BlockID: p.ID, Text: p.Text, Location: p.Location, Revision: a.corpus.Revision, Hash: sourceKey(p.Text), Precision: p.Precision}
-			items = append(items, map[string]any{"blockId": p.ID, "sectionId": p.Section, "excerpt": p.Text, "location": compactDocumentLocation(p.Location)})
+			a.Searched[p.ID] = p.evidence(a.corpus.Revision)
+			item := map[string]any{"blockId": p.ID, "sectionId": p.Section, "excerpt": p.Text, "location": compactDocumentLocation(p.Location)}
+			if p.DocumentID != "" {
+				item["documentId"], item["documentTitle"] = p.DocumentID, p.DocumentTitle
+			}
+			items = append(items, item)
 		}
 	case "read_passage":
 		var q documentReadRequest
@@ -355,10 +383,10 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 				return nil, err
 			}
 		}
-		if start > 0 {
+		if start > 0 && (a.corpus.Library == nil || a.corpus.Passages[start-1].DocumentID == a.corpus.Passages[start].DocumentID) {
 			result["prevBlockId"] = a.corpus.Passages[start-1].ID
 		}
-		if returned < len(a.corpus.Passages) {
+		if returned < len(a.corpus.Passages) && (a.corpus.Library == nil || a.corpus.Passages[returned-1].DocumentID == a.corpus.Passages[returned].DocumentID) {
 			result["nextBlockId"] = a.corpus.Passages[returned].ID
 		}
 	default:
@@ -442,19 +470,25 @@ func (a *documentAgent) references(text string) (json.RawMessage, error) {
 		if !found || (a.corpus != nil && evidence.Revision != a.corpus.Revision) {
 			continue
 		}
-		ref := map[string]any{"text": evidence.Text, "location": evidence.Location, "kind": "section", "corpusRevision": evidence.Revision, "contentHash": evidence.Hash, "precision": evidence.Precision}
-		if documentSourceIDPattern.MatchString(source) {
-			ref["sourceId"] = source
-		}
-		if evidence.BlockID != "" {
-			ref["blockId"] = evidence.BlockID
-		}
-		if evidence.PageImage != nil {
-			ref["pageImage"] = evidence.PageImage
-		}
-		refs = append(refs, ref)
+		refs = append(refs, evidence.reference(source))
 	}
 	return json.Marshal(refs)
+}
+func (ev documentEvidence) reference(source string) map[string]any {
+	ref := map[string]any{"text": ev.Text, "location": ev.Location, "kind": "section", "corpusRevision": ev.Revision, "contentHash": ev.Hash, "precision": ev.Precision}
+	if documentSourceIDPattern.MatchString(source) {
+		ref["sourceId"] = source
+	}
+	if ev.BlockID != "" {
+		ref["blockId"] = ev.BlockID
+	}
+	if ev.PageImage != nil {
+		ref["pageImage"] = ev.PageImage
+	}
+	if ev.DocumentID != "" {
+		ref["documentId"], ref["documentTitle"], ref["documentRevision"] = ev.DocumentID, ev.DocumentTitle, ev.DocumentRevision
+	}
+	return ref
 }
 func (a *documentAgent) readingCoverage() any {
 	read := len(a.Evidence)
@@ -489,7 +523,11 @@ func documentExcerpt(text string, limit int) string {
 	return strings.TrimSuffix(truncateChatText(text, limit), "…（历史回答已截短）") + "…"
 }
 func modelDocumentEvidence(ev documentEvidence) any {
-	return map[string]any{"sourceId": ev.SourceID, "blockId": ev.BlockID, "text": ev.Text, "location": compactDocumentLocation(ev.Location), "corpusRevision": ev.Revision, "contentHash": ev.Hash, "precision": ev.Precision}
+	item := map[string]any{"sourceId": ev.SourceID, "blockId": ev.BlockID, "text": ev.Text, "location": compactDocumentLocation(ev.Location), "corpusRevision": ev.Revision, "contentHash": ev.Hash, "precision": ev.Precision}
+	if ev.DocumentID != "" {
+		item["documentId"], item["documentTitle"], item["documentRevision"] = ev.DocumentID, ev.DocumentTitle, ev.DocumentRevision
+	}
+	return item
 }
 func compactDocumentLocation(raw json.RawMessage) any {
 	var location map[string]any

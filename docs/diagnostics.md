@@ -157,6 +157,8 @@ Worker 只提取固定枚举和计数，Go 接收端再次白名单校验；未�
 
 `paper.title.ai` 记录 AI 标题识别结果，也记录同一次识别生成的译名保存失败。`paper.title_backfill.finish` 记录诊断页手动补译的结果与计数，按 `requestId` 关联模型调用；均不记录原标题或译名。
 
+书库 Agent 的 `chat.library_scope_prepared` 按 `sessionId` 记录可检索的论文数和索引覆盖状态 `ready` 或 `partial`。生成、保存和取消沿用现有聊天诊断。范围事件只记录计数和状态。
+
 ## API 适配诊断
 
 常用 prompt 存在书库数据库的 `preferences:chat-prompts`，不随桌面服务端口变化。前端 `chat.prompts.load_failed` 区分服务端读取失败、服务端数据格式无效、旧浏览器存储读取失败、旧 JSON 解析失败及旧数据格式无效；失败时保留原始数据，不开放空列表写回。`chat.prompts.save_failed` 区分内容校验失败与服务端写入失败。旧配置仅在数据库写入成功后清理，清理失败记录 `chat.prompts.migration_cleanup_failed`，数据库中的已保存列表（包括空列表）始终优先。事件仅含受控原因，不记录描述、提示词、原始异常或存储正文。

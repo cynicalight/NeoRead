@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ChatRun, Message } from "@neoread/core";
 import { api, watchChatRun } from "@neoread/api";
 import { getChatSession } from "./session-registry";
+import { createLibraryChatDraft } from "./library-chat-drafts";
 vi.mock("../store", () => ({
   refreshAIConfig: vi.fn().mockResolvedValue(undefined),
 }));
@@ -16,6 +17,7 @@ vi.mock("@neoread/api", async (importOriginal) => {
       chatSessions: vi.fn(),
       sessionMessages: vi.fn(),
       cancelChatRun: vi.fn(),
+      createLibraryChatSession: vi.fn(),
     },
     watchChatRun: vi.fn(),
   };
@@ -25,6 +27,99 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
+
+it("saves the library draft scope once before the first stream and keeps the same session", async () => {
+  vi.stubGlobal("window", new EventTarget());
+  vi.stubGlobal("requestAnimationFrame", (callback: () => void) =>
+    setTimeout(callback, 0),
+  );
+  vi.stubGlobal("cancelAnimationFrame", clearTimeout);
+  const scope = {
+    category: "全部论文",
+    categoryKey: "all",
+    documentIds: ["a", "b"],
+  };
+  const draft = createLibraryChatDraft("api", scope);
+  scope.documentIds.push("new");
+  const saved = { ...draft, title: "这些论文有什么分歧？" };
+  const create = vi.mocked(api.createLibraryChatSession);
+  create.mockResolvedValue(saved);
+  let run: ChatRun;
+  let messages: Message[] = [];
+  vi.mocked(api.chatSessions).mockImplementation(async () => [
+    { ...saved, latestRun: run },
+  ]);
+  vi.mocked(api.sessionMessages).mockImplementation(async () => messages);
+  vi.mocked(api.startChatRun).mockImplementation(
+    async (_, sessionId, input) => {
+      run = {
+        id: "library-run",
+        documentId: "library",
+        sessionId,
+        userMessageId: input.userMessageId!,
+        provider: input.provider,
+        status: "running",
+        startedAt: "now",
+      };
+      messages = [
+        {
+          id: run.userMessageId,
+          sessionId,
+          documentId: "library",
+          role: "user",
+          content: input.prompt,
+          createdAt: "now",
+        },
+      ];
+      return run;
+    },
+  );
+  vi.mocked(watchChatRun).mockImplementation(
+    async (_, sessionId, _run, _signal, emit) => {
+      emit({ event: "delta", data: { text: "这两篇论文采用不同设定。" } });
+      messages.push({
+        id: "library-answer",
+        sessionId,
+        documentId: "library",
+        role: "assistant",
+        content: "这两篇论文采用不同设定。",
+        createdAt: "now",
+      });
+      run = { ...run, status: "completed" };
+      emit({ event: "done", data: { ok: true } });
+    },
+  );
+  const session = getChatSession("library", draft.id);
+  await session.load();
+  expect(create).not.toHaveBeenCalled();
+  expect(api.sessionMessages).not.toHaveBeenCalled();
+  await session.send({
+    provider: "api",
+    prompt: saved.title,
+    context: "",
+    references: [],
+    attachments: [],
+  });
+  expect(create).toHaveBeenCalledExactlyOnceWith(
+    "api",
+    { ...scope, documentIds: ["a", "b"] },
+    { id: draft.id, title: saved.title, titleManual: false },
+  );
+  expect(api.startChatRun).toHaveBeenCalledAfter(create);
+  expect(watchChatRun).toHaveBeenCalledWith(
+    "library",
+    draft.id,
+    "library-run",
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+  expect(getChatSession("library", draft.id)).toBe(session);
+  expect(session.getSnapshot().messages.at(-1)?.content).toBe(
+    "这两篇论文采用不同设定。",
+  );
+  session.dispose();
+});
+
 it("reconnects one run automatically, then continues its checkpoint through the resume endpoint", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("requestAnimationFrame", (callback: () => void) =>

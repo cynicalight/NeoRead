@@ -23,7 +23,7 @@ func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, 
 		return e
 	}
 	a.mu.Lock()
-	run, e := json.Marshal(map[string]any{"id": a.ID, "messageId": message.ID, "provider": provider, "mode": a.Mode, "status": "complete", "coverage": a.corpus.Coverage, "readingCoverage": a.readingCoverage(), "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.turnEvidence(), "conversationEvents": cleanConversationEvents(a.conversationEvents), "checkpoints": a.checkpoints})
+	run, e := json.Marshal(map[string]any{"id": a.ID, "sessionId": a.sessionID, "messageId": message.ID, "provider": provider, "mode": a.Mode, "status": "complete", "coverage": a.corpus.Coverage, "readingCoverage": a.readingCoverage(), "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.turnEvidence(), "conversationEvents": cleanConversationEvents(a.conversationEvents), "checkpoints": a.checkpoints})
 	a.mu.Unlock()
 	if e != nil {
 		return e
@@ -33,18 +33,32 @@ func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, 
 		return generationError(ErrorSave, "无法保存回答与来源")
 	}
 	defer tx.Rollback()
-	var deleted string
-	if e = tx.QueryRowContext(ctx, "SELECT deleted_at FROM documents WHERE id=?", a.corpus.DocumentID).Scan(&deleted); e != nil || deleted != "" {
-		return generationError(ErrorCanceled, "文档已不可用")
+	if library := a.corpus.Library; library != nil {
+		var raw string
+		if e = tx.QueryRowContext(ctx, "SELECT scope FROM library_chat_sessions WHERE id=?", a.sessionID).Scan(&raw); e != nil {
+			return generationError(ErrorCanceled, "书库会话已不可用")
+		}
+		var scope libraryChatScope
+		if json.Unmarshal([]byte(raw), &scope) != nil || jsonText(scope) != jsonText(library.Scope) {
+			return generationError(ErrorProtocol, "书库会话范围已改变，回答未保存")
+		}
+		if e = library.checkStored(ctx, tx); e != nil {
+			return e
+		}
+	} else {
+		var deleted string
+		if e = tx.QueryRowContext(ctx, "SELECT deleted_at FROM documents WHERE id=?", a.corpus.DocumentID).Scan(&deleted); e != nil || deleted != "" {
+			return generationError(ErrorCanceled, "文档已不可用")
+		}
+		var revision string
+		if e = tx.QueryRowContext(ctx, "SELECT revision FROM document_corpora WHERE document_id=?", a.corpus.DocumentID).Scan(&revision); e != nil || revision != a.corpus.Revision {
+			return generationError(ErrorProtocol, "原文版本已改变，回答未保存")
+		}
 	}
-	var revision string
-	if e = tx.QueryRowContext(ctx, "SELECT revision FROM document_corpora WHERE document_id=?", a.corpus.DocumentID).Scan(&revision); e != nil || revision != a.corpus.Revision {
-		return generationError(ErrorProtocol, "原文版本已改变，回答未保存")
-	}
-	if _, e = tx.ExecContext(ctx, "INSERT INTO messages VALUES(?,?,?,?)", message.ID, message.DocumentID, string(body), message.CreatedAt); e != nil {
+	if _, e = tx.ExecContext(ctx, "INSERT INTO "+chatTable(message.DocumentID, "messages")+" VALUES(?,?,?,?)", message.ID, message.DocumentID, string(body), message.CreatedAt); e != nil {
 		return generationError(ErrorSave, "无法保存回答与来源")
 	}
-	if _, e = tx.ExecContext(ctx, "INSERT INTO chat_agent_runs VALUES(?,?,?)", a.ID, message.DocumentID, string(run)); e != nil {
+	if _, e = tx.ExecContext(ctx, "INSERT INTO "+chatTable(message.DocumentID, "chat_agent_runs")+" VALUES(?,?,?)", a.ID, message.DocumentID, string(run)); e != nil {
 		return generationError(ErrorSave, "无法保存回答与来源")
 	}
 	if e = a.commitConversation(ctx, tx, message.ID); e != nil {
@@ -58,8 +72,8 @@ func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, 
 func (s *Server) saveFailedDocumentRun(a *documentAgent, provider string, cause error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	body, _ := json.Marshal(map[string]any{"id": a.ID, "provider": provider, "mode": a.Mode, "status": "failed", "errorCode": errorKind(cause), "readingCoverage": a.readingCoverage(), "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.turnEvidence(), "conversationEvents": cleanConversationEvents(a.conversationEvents), "checkpoints": a.checkpoints})
-	_, _ = s.Store.DB.Exec("INSERT OR IGNORE INTO chat_agent_runs VALUES(?,?,?)", a.ID, a.corpus.DocumentID, string(body))
+	body, _ := json.Marshal(map[string]any{"id": a.ID, "sessionId": a.sessionID, "provider": provider, "mode": a.Mode, "status": "failed", "errorCode": errorKind(cause), "readingCoverage": a.readingCoverage(), "corpusRevision": a.corpus.Revision, "tools": a.Traces, "evidence": a.turnEvidence(), "conversationEvents": cleanConversationEvents(a.conversationEvents), "checkpoints": a.checkpoints})
+	_, _ = s.Store.DB.Exec("INSERT OR IGNORE INTO "+chatTable(a.corpus.DocumentID, "chat_agent_runs")+" VALUES(?,?,?)", a.ID, a.corpus.DocumentID, string(body))
 }
 func (s *Server) validateChatEvidence(w http.ResponseWriter, r *http.Request) {
 	d, e := s.Store.Document(r.PathValue("id"))

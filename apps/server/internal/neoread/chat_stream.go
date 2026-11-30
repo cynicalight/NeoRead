@@ -117,8 +117,42 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 	}
 	contextWarning := ""
 	if in.Chat != nil && (len(in.images()) == 0 || in.Chat.SessionID != "") {
-		d, docErr := s.Store.Document(documentID)
-		if docErr == nil {
+		attachAgent := func(corpus *documentCorpus) {
+			run, _ := w.(*chatRun)
+			in.Chat.Agent = &documentAgent{chat: in.Chat, sessionID: in.Chat.SessionID, server: s, corpus: corpus, ctx: ctx, ID: id(), run: run, activity: func(phase, tool, message string) error {
+				for _, step := range in.Chat.toolSnapshot() {
+					if step.Status == "running" && (step.Tool == tool || strings.HasSuffix(step.Tool, "/"+tool)) {
+						step.Target = message
+						if err := in.Chat.recordTool(step); err != nil {
+							return err
+						}
+					}
+				}
+				return out.send("activity", map[string]string{"phase": phase, "tool": tool, "message": message})
+			}}
+		}
+		if documentID == libraryChatOwner {
+			corpus, finish, err := s.libraryCorpus(ctx, in.Chat.SessionID, func(title string) error {
+				return out.send("activity", map[string]string{"phase": "indexing", "message": "正在检查论文全文索引 · " + documentActivityLabel(title)})
+			})
+			if err != nil {
+				finalErr = err
+				if ctx.Err() == nil {
+					_ = out.send("error", map[string]string{"error": err.Error()})
+				}
+				return
+			}
+			defer finish()
+			stop := context.AfterFunc(corpus.Library.ctx, cancel)
+			defer stop()
+			if cp := in.Chat.piResume; cp != nil && (cp.DocumentFingerprint != corpus.Fingerprint || cp.Revision != corpus.Revision) {
+				in.Chat.piInvalidateCheckpoint()
+				finalErr = generationError(ErrorProtocol, "论文原文已改变，无法继续此运行")
+				_ = out.send("error", map[string]string{"error": finalErr.Error()})
+				return
+			}
+			attachAgent(corpus)
+		} else if d, docErr := s.Store.Document(documentID); docErr == nil {
 			if _, fileErr := os.Stat(s.Store.File(d)); fileErr == nil {
 				corpus, corpusErr := s.documentCorpus(ctx, documentID, func() error {
 					return out.send("activity", map[string]string{"phase": "indexing", "message": "正在建立全文检索索引"})
@@ -136,18 +170,7 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 						return
 					}
 				} else {
-					run, _ := w.(*chatRun)
-					in.Chat.Agent = &documentAgent{chat: in.Chat, sessionID: in.Chat.SessionID, server: s, corpus: corpus, ctx: ctx, ID: id(), run: run, activity: func(phase, tool, message string) error {
-						for _, step := range in.Chat.toolSnapshot() {
-							if step.Status == "running" && (step.Tool == tool || strings.HasSuffix(step.Tool, "/"+tool)) {
-								step.Target = message
-								if err := in.Chat.recordTool(step); err != nil {
-									return err
-								}
-							}
-						}
-						return out.send("activity", map[string]string{"phase": phase, "tool": tool, "message": message})
-					}}
+					attachAgent(corpus)
 				}
 			}
 		}
@@ -157,10 +180,12 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 	}
 	service := s.generationService(config)
 
-	if _, err := s.Store.DB.Exec("INSERT OR IGNORE INTO chat_usage_coverage(document_id,history_complete) VALUES(?,1)", documentID); err != nil {
-		finalErr = generationError(ErrorSave, "无法保存聊天统计")
-		_ = out.send("error", map[string]string{"error": finalErr.Error()})
-		return
+	if documentID != libraryChatOwner {
+		if _, err := s.Store.DB.Exec("INSERT OR IGNORE INTO chat_usage_coverage(document_id,history_complete) VALUES(?,1)", documentID); err != nil {
+			finalErr = generationError(ErrorSave, "无法保存聊天统计")
+			_ = out.send("error", map[string]string{"error": finalErr.Error()})
+			return
+		}
 	}
 	service.usageSink = s.processingUsageSink(documentID, "chat", requestID)
 	citations := &webCitationStream{normalize: func(text string) string { return in.Chat.normalizeWebCitations(text) }}
@@ -209,10 +234,13 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 		}
 		in.Chat.settleTools(status)
 	}
-	if err == nil {
+	if err == nil && documentID != libraryChatOwner {
 		if _, err = s.Store.Document(documentID); err != nil {
 			err = generationError(ErrorCanceled, "文档已不可用")
-		} else if in.Chat != nil && in.Chat.Agent != nil {
+		}
+	}
+	if err == nil {
+		if in.Chat != nil && in.Chat.Agent != nil {
 			err = s.saveDocumentAgentAnswer(ctx, in.Chat.Agent, result.Text, result.Provider, result.Reasoning)
 		} else if err = s.Store.saveChatAnswer(ctx, in.Chat, result.Text, result.Reasoning); err != nil {
 			err = generationError(ErrorSave, "回答已收到，但无法保存到本地数据库")

@@ -2,6 +2,7 @@ import { create } from "zustand";
 import {
   defaultTheme,
   type Document,
+  type DocumentLocation,
   type ReaderTheme,
   type AIConfig,
   type LibraryMode,
@@ -12,6 +13,9 @@ import { api } from "@neoread/api";
 import { readingSession } from "./reading-session";
 import { forgetProgress } from "./progress";
 let openRevision = 0;
+type ReaderLinkTarget = NeoReadLinkTarget & {
+  reference?: { location: DocumentLocation; text: string };
+};
 type ClosedTabGroup = {
   tabs: { id: string; index: number }[];
   activeId: string;
@@ -66,9 +70,9 @@ export const useReaderStore = create<{
   libraryPreferences: LibraryPreferences;
   trash: Document[];
   setTrash: (trash: Document[]) => void;
-  /** A neoread:// target waiting for its document to open. */
-  linkTarget: NeoReadLinkTarget | null;
-  setLinkTarget: (target: NeoReadLinkTarget | null) => void;
+  /** A citation or neoread:// target waiting for its reader. */
+  linkTarget: ReaderLinkTarget | null;
+  setLinkTarget: (target: ReaderLinkTarget | null) => void;
   setLibraryPreferences: (preferences: LibraryPreferences) => void;
   setAIConfig: (config: AIConfig) => void;
   setAIModelSaving: (saving: boolean) => void;
@@ -348,7 +352,7 @@ export async function refreshTrash() {
 /** Check the persisted parsing stage before entering a paper reader. */
 export async function openLibraryDocument(
   doc: Document,
-  target?: NeoReadLinkTarget,
+  target?: ReaderLinkTarget,
 ) {
   const revision = ++openRevision;
   if (doc.library === "papers") {

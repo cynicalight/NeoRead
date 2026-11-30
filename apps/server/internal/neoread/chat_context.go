@@ -81,7 +81,7 @@ func truncateChatText(text string, limit int) string {
 	return text[:n] + marker
 }
 func (s *Store) chatHistory(documentID string, session ...string) ([]Message, error) {
-	query := "SELECT body FROM messages WHERE document_id=?"
+	query := "SELECT body FROM " + chatTable(documentID, "messages") + " WHERE document_id=?"
 	args := []any{documentID}
 	if len(session) > 0 {
 		query += " AND COALESCE(json_extract(body,'$.sessionId'),'')=?"

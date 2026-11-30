@@ -138,6 +138,15 @@ import { ReadingTextControls } from "./ReadingTextControls";
 import { translationFont } from "./appearance";
 import { AppearancePicker } from "./AppearancePicker";
 import { SearchInput } from "./SearchInput";
+async function focusReaderReference(
+  adapter: ReaderAdapter,
+  location: DocumentLocation,
+  text: string,
+) {
+  if (!(await adapter.focusReference?.(location, text)))
+    await adapter.goTo(location);
+}
+
 function IconButton({
   label,
   children,
@@ -240,10 +249,9 @@ export function Workspace({
     if (!adapter || !referenceNavigation || referenceNavigation.busy) return;
     setReferenceBusy(true);
     try {
-      await referenceNavigation.visit(target, async (location) => {
-        if (!(await adapter.focusReference?.(location, text)))
-          await adapter.goTo(location);
-      });
+      await referenceNavigation.visit(target, (location) =>
+        focusReaderReference(adapter, location, text),
+      );
       setReturnLocation(referenceNavigation.origin);
     } finally {
       setReferenceBusy(false);
@@ -641,8 +649,12 @@ export function Workspace({
     void go?.catch((e) => toast.error(e.message));
   };
   useEffect(() => {
-    // Follow a neoread:// link once the reader and annotations are ready.
-    if (linkTarget?.id !== doc.id || !adapter || !annotationsLoaded) return;
+    if (
+      linkTarget?.id !== doc.id ||
+      !adapter ||
+      (!linkTarget.reference && !annotationsLoaded)
+    )
+      return;
     useReaderStore.getState().setLinkTarget(null);
     if (linkTarget.annotation) {
       const target = annotations.find((a) => a.id === linkTarget.annotation);
@@ -651,6 +663,11 @@ export function Workspace({
         setRight(true);
         setRightTab("notes");
       } else toast.info("这条批注已不存在，已打开文档");
+    } else if (linkTarget.reference) {
+      const { location, text } = linkTarget.reference;
+      void focusReaderReference(adapter, location, text)
+        .then(() => adapter.flashReference?.(location, text))
+        .catch((e) => toast.error(e.message));
     } else if (linkTarget.page && doc.type === "pdf")
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })

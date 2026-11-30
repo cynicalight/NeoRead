@@ -20,6 +20,7 @@ import {
 } from "react";
 import {
   X,
+  Bot,
   ChevronRight,
   Paperclip,
   ArrowDown,
@@ -125,6 +126,7 @@ import {
   filterPapers,
   flattenCategories,
   hasTag,
+  matchesView,
   pairKey,
   paperCategories,
   paperTags,
@@ -165,6 +167,11 @@ import { LibraryBatchButton } from "../LibraryBatchButton";
 import { SearchInput } from "../SearchInput";
 const AttachmentPreview = lazy(() => import("./AttachmentPreview"));
 const PaperGraph = lazy(() => import("./PaperGraph"));
+const LibraryAgentPanel = lazy(() =>
+  import("./LibraryAgentPanel").then(({ LibraryAgentPanel }) => ({
+    default: LibraryAgentPanel,
+  })),
+);
 
 export interface PaperLibraryProps {
   documents: Document[];
@@ -202,6 +209,8 @@ export function PaperLibrary({
   const {
     view,
     query,
+    libraryAgentOpen,
+    setLibraryAgentOpen,
     tagFilter,
     selectedId,
     picking,
@@ -243,6 +252,29 @@ export function PaperLibrary({
       reverse,
     ],
   );
+  // A conversation captures a category, even while its list is searched.
+  const agentDocumentIds = useMemo(() => {
+    if (!libraryAgentOpen || view === "trash") return [];
+    const papers = documents.filter((doc) => doc.library === "papers");
+    return (
+      view === "duplicates"
+        ? duplicateGroups(papers, prefs.notDuplicates).flat()
+        : papers.filter((doc) =>
+            matchesView(doc, view, jobs, {
+              subcategories: prefs.subcategoryItems !== false,
+              smart: prefs.smartCategories,
+            }),
+          )
+    ).map((doc) => doc.id);
+  }, [
+    libraryAgentOpen,
+    documents,
+    view,
+    jobs,
+    prefs.subcategoryItems,
+    prefs.smartCategories,
+    prefs.notDuplicates,
+  ]);
   const [exportDocuments, setExportDocuments] = useState<Document[] | null>(
     null,
   );
@@ -844,6 +876,15 @@ export function PaperLibrary({
                 </SelectContent>
               </Select>
             )}
+            <Button
+              variant={libraryAgentOpen ? "secondary" : "outline"}
+              size="sm"
+              aria-pressed={libraryAgentOpen}
+              onClick={() => setLibraryAgentOpen(!libraryAgentOpen)}
+            >
+              <Bot />
+              Agent
+            </Button>
             <Tabs
               value={layout}
               onValueChange={(value) => {
@@ -1257,8 +1298,33 @@ export function PaperLibrary({
               </div>
             </div>
           )}
+          {libraryAgentOpen && (
+            <Suspense
+              fallback={
+                <div
+                  className="library-agent-pane"
+                  role="status"
+                  aria-label="正在打开书库 Agent"
+                />
+              }
+            >
+              <LibraryAgentPanel
+                scope={{
+                  category: title,
+                  categoryKey: view,
+                  documentIds: agentDocumentIds,
+                }}
+                onClose={() => setLibraryAgentOpen(false)}
+                onSettings={onSettings ?? (() => {})}
+                width={prefs.agentWidth}
+                onWidthChange={(agentWidth) =>
+                  void savePaperPreferences((p) => ({ ...p, agentWidth }))
+                }
+              />
+            </Suspense>
+          )}
           <DetailSheet
-            open={!!selected && !picking}
+            open={!!selected && !picking && !libraryAgentOpen}
             onClose={() => ui.select(null)}
             container={libraryBody}
             label="论文详情"

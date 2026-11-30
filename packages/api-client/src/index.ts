@@ -26,6 +26,8 @@ import type { components, paths } from "./schema";
 import type {
   ChatRun,
   DocumentChatSession,
+  LibraryChatScope,
+  LibraryChatSession,
   Document,
   DocumentOverview,
   OverviewJob,
@@ -241,6 +243,11 @@ async function fetchMarkdownExport(
 export function isNoteImagePath(path: string): boolean {
   return /^assets\/[0-9a-f]{64}\.(png|jpg|gif|webp)$/.test(path);
 }
+
+const chatSessionRoot = (id: string) =>
+  id === "library"
+    ? "/api/library/chat-sessions"
+    : `/api/documents/${encodeURIComponent(id)}/chat-sessions`;
 
 export const api = {
   uploadNoteImage: (id: string, file: Blob) =>
@@ -865,8 +872,29 @@ export const api = {
     }),
   messages: (id: string, signal?: AbortSignal) =>
     request<Message[]>(`/api/documents/${id}/messages`, { signal }),
+  libraryChatSessions: (signal?: AbortSignal) =>
+    request<LibraryChatSession[]>("/api/library/chat-sessions", { signal }),
+  createLibraryChatSession: (
+    provider: string,
+    scope: LibraryChatScope,
+    options?: { id?: string; title?: string; titleManual?: boolean },
+  ) =>
+    request<LibraryChatSession>("/api/library/chat-sessions", {
+      method: "POST",
+      body: JSON.stringify({ provider, scope, ...options }),
+    }),
+  validateLibraryEvidence: (
+    session: string,
+    message: string,
+    source: string,
+    signal?: AbortSignal,
+  ) =>
+    request<{ valid: boolean; documentId: string; location: DocumentLocation }>(
+      `/api/library/chat-sessions/${encodeURIComponent(session)}/messages/${encodeURIComponent(message)}/sources/${encodeURIComponent(source)}`,
+      { signal },
+    ),
   chatSessions: (id: string, signal?: AbortSignal) =>
-    request<DocumentChatSession[]>(`/api/documents/${id}/chat-sessions`, {
+    request<DocumentChatSession[]>(chatSessionRoot(id), {
       signal,
     }),
   createChatSession: (id: string, provider: string) =>
@@ -880,17 +908,17 @@ export const api = {
     patch: { title?: string; provider?: string },
   ) =>
     request<DocumentChatSession>(
-      `/api/documents/${id}/chat-sessions/${sessionId}`,
+      `${chatSessionRoot(id)}/${encodeURIComponent(sessionId)}`,
       { method: "PATCH", body: JSON.stringify(patch) },
     ),
   deleteChatSession: (id: string, sessionId: string) =>
     request<{ ok: boolean }>(
-      `/api/documents/${id}/chat-sessions/${sessionId}`,
+      `${chatSessionRoot(id)}/${encodeURIComponent(sessionId)}`,
       { method: "DELETE" },
     ),
   sessionMessages: (id: string, sessionId: string, signal?: AbortSignal) =>
     request<Message[]>(
-      `/api/documents/${id}/chat-sessions/${sessionId}/messages`,
+      `${chatSessionRoot(id)}/${encodeURIComponent(sessionId)}/messages`,
       { signal },
     ),
   startChatRun: (
@@ -908,11 +936,14 @@ export const api = {
       readingLocation?: DocumentLocation;
     },
   ) =>
-    request<ChatRun>(`/api/documents/${id}/chat-sessions/${sessionId}/chat`, {
-      method: "POST",
-      body: JSON.stringify(input),
-      signal: AbortSignal.timeout(30_000),
-    }),
+    request<ChatRun>(
+      `${chatSessionRoot(id)}/${encodeURIComponent(sessionId)}/chat`,
+      {
+        method: "POST",
+        body: JSON.stringify(input),
+        signal: AbortSignal.timeout(30_000),
+      },
+    ),
   continueChatRun: (
     id: string,
     sessionId: string,
@@ -920,7 +951,7 @@ export const api = {
     signal?: AbortSignal,
   ) =>
     request<ChatRun>(
-      `/api/documents/${id}/chat-sessions/${sessionId}/runs/${runId}/continue`,
+      `${chatSessionRoot(id)}/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/continue`,
       {
         method: "POST",
         signal: signal
@@ -930,7 +961,7 @@ export const api = {
     ),
   cancelChatRun: (id: string, sessionId: string, runId: string) =>
     request<{ ok: boolean }>(
-      `/api/documents/${id}/chat-sessions/${sessionId}/runs/${runId}/cancel`,
+      `${chatSessionRoot(id)}/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/cancel`,
       { method: "POST", signal: AbortSignal.timeout(30_000) },
     ),
   liveReadSource: (
@@ -942,7 +973,7 @@ export const api = {
     signal?: AbortSignal,
   ) =>
     request<SourceReference>(
-      `/api/documents/${encodeURIComponent(id)}/chat-sessions/${encodeURIComponent(session)}/runs/${encodeURIComponent(run)}/read-sources/${encodeURIComponent(attempt)}/${encodeURIComponent(source)}`,
+      `${chatSessionRoot(id)}/${encodeURIComponent(session)}/runs/${encodeURIComponent(run)}/read-sources/${encodeURIComponent(attempt)}/${encodeURIComponent(source)}`,
       { signal },
     ),
   validateEvidence: (id: string, message: string, source: string) =>
@@ -1202,7 +1233,7 @@ export async function watchChatRun(
   emit: (event: ChatStreamEvent) => void,
 ) {
   const response = await diagnosticFetch(
-    `/api/documents/${id}/chat-sessions/${sessionId}/runs/${runId}/events`,
+    `${chatSessionRoot(id)}/${encodeURIComponent(sessionId)}/runs/${encodeURIComponent(runId)}/events`,
     { headers: { Authorization: `Bearer ${sessionToken}` }, signal },
   );
   if (!response.ok) {

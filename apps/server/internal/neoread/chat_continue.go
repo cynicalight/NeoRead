@@ -60,7 +60,7 @@ func (s *Server) checkpointChat(run *chatRun, checkpoint *piCheckpoint) error {
 	next.Checkpoint = checkpoint
 	next.Resumable = checkpoint.CanContinue
 	next.Events = append([]chatRunEvent(nil), run.events...)
-	saved, err := s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(next), next.ID, next.SessionID)
+	saved, err := s.Store.DB.Exec("UPDATE "+chatRunTable(next.SessionID)+" SET body=? WHERE id=? AND session_id=?", jsonText(next), next.ID, next.SessionID)
 	if err != nil {
 		return generationError(ErrorSave, "无法保存继续位置，当前生成已停止")
 	}
@@ -82,16 +82,28 @@ func (s *Server) invalidateChatCheckpoint(run *chatRun) {
 	}
 	run.record.Resumable = false
 	// 主错误路径仍会保存终态；这里先撤销继续资格，避免旧检查点被误用。
-	_, _ = s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(run.record), run.record.ID, run.record.SessionID)
+	_, _ = s.Store.DB.Exec("UPDATE "+chatRunTable(run.record.SessionID)+" SET body=? WHERE id=? AND session_id=?", jsonText(run.record), run.record.ID, run.record.SessionID)
 }
 
 func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
-	document, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || document.DeletedAt != "" {
-		fail(w, 404, "文档不存在")
-		return
+	owner := chatRequestOwner(r)
+	var document Document
+	if owner == libraryChatOwner {
+		scope, err := s.Store.libraryScope(r.PathValue("session"))
+		if err != nil {
+			fail(w, 404, "会话不存在")
+			return
+		}
+		document = Document{ID: owner, Title: scope.Category}
+	} else {
+		var err error
+		document, err = s.Store.Document(owner)
+		if err != nil || document.DeletedAt != "" {
+			fail(w, 404, "文档不存在")
+			return
+		}
 	}
 	session, err := s.Store.chatSession(document.ID, r.PathValue("session"))
 	if err != nil {
@@ -140,16 +152,20 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fingerprint, fingerprintErr := s.corpusFingerprint(document)
-	if fingerprintErr != nil || fingerprint != record.Checkpoint.DocumentFingerprint {
-		fail(w, 409, "文档内容已改变，无法继续旧的工具结果")
-		return
-	}
-	if record.Checkpoint.Revision != "" {
-		corpus, err := s.documentCorpus(r.Context(), document.ID, nil)
-		if err != nil || corpus.Revision != record.Checkpoint.Revision {
+	// The library corpus is assembled by the detached run. It validates the
+	// checkpoint before model I/O without blocking other sessions here.
+	if owner != libraryChatOwner {
+		fingerprint, fingerprintErr := s.corpusFingerprint(document)
+		if fingerprintErr != nil || fingerprint != record.Checkpoint.DocumentFingerprint {
 			fail(w, 409, "文档内容已改变，无法继续旧的工具结果")
 			return
+		}
+		if record.Checkpoint.Revision != "" {
+			corpus, err := s.documentCorpus(r.Context(), document.ID, nil)
+			if err != nil || corpus.Revision != record.Checkpoint.Revision {
+				fail(w, 409, "文档内容已改变，无法继续旧的工具结果")
+				return
+			}
 		}
 	}
 	if config.Models == nil {
@@ -164,7 +180,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 		config.Models[record.Provider] = record.Checkpoint.Model
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context())), time.Hour)
-	ctx, finish, err := s.beginDocumentTask(ctx, document.ID)
+	ctx, finish, err := s.beginChatTask(ctx, document.ID, session.ID)
 	if err != nil {
 		cancel()
 		fail(w, 409, "文档不可用")
@@ -175,7 +191,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	record.Resumable = false
 	record.Events = []chatRunEvent{}
 	record.ReadSourceScope = nil
-	if _, err := s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(record), record.ID, session.ID); err != nil {
+	if _, err := s.Store.DB.Exec("UPDATE "+chatRunTable(session.ID)+" SET body=? WHERE id=? AND session_id=?", jsonText(record), record.ID, session.ID); err != nil {
 		cancel()
 		finish()
 		fail(w, 500, "无法保存继续运行状态")
