@@ -2,6 +2,7 @@ import { CustomPrompts } from "./chat/CustomPrompts";
 import { useAnnotationUpdates } from "./useAnnotationUpdates";
 import { webSearchEnabled } from "./chat/web-search";
 import { LiveNavigationTree } from "./LiveNavigationTree";
+import { PDFPageInput } from "./PDFPageInput";
 import { label, useBindings, useShortcut } from "./shortcuts/shortcuts";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { useDocumentTheme } from "./useDocumentTheme";
@@ -73,7 +74,6 @@ import {
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
-import { Input } from "@neoread/ui/components/input";
 import {
   Tabs,
   TabsList,
@@ -554,7 +554,8 @@ export function Workspace({
   const sendSerial = useRef(0);
   const [preparing, setSending] = useState(false);
   const sending = preparing || chat.busy;
-  const [pageInput, setPageInput] = useState("");
+  const pageDraft = useRef("");
+  const pageChanged = useRef<((page: number) => void) | undefined>(undefined);
   useEffect(() => {
     if (doc.type !== "pdf") return;
     const position = pdfModeLocation(
@@ -563,7 +564,9 @@ export function Workspace({
     );
     location.current = position;
     locationChanged.current?.(position);
-    setPageInput(String(position?.page ?? 1));
+    const page = position?.page ?? 1;
+    pageDraft.current = String(page);
+    pageChanged.current?.(page);
   }, [doc.id, doc.type, theme.textReflow]);
   const abort = useRef<AbortController | null>(null);
   const searchSerial = useRef(0);
@@ -670,8 +673,11 @@ export function Workspace({
     location.current = next;
     locationChanged.current?.(next);
     if (navigationRef.current?.settle()) setReturnLocation(undefined);
-    if (next.type === "pdf") setPageInput(String(next.page));
-    if (next.type === "pdf") pdfProgress.current = savePDFProgress(next);
+    if (next.type === "pdf") {
+      pageDraft.current = String(next.page);
+      pageChanged.current?.(next.page);
+      pdfProgress.current = savePDFProgress(next);
+    }
     scheduleProgress(
       doc.id,
       {
@@ -1206,20 +1212,12 @@ export function Workspace({
         <ChevronLeft />
       </IconButton>
       {doc.type === "pdf" ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const page = Number(pageInput);
-            if (Number.isInteger(page) && page > 0) move({ type: "pdf", page });
-          }}
-        >
-          <Input
-            aria-label="跳转 PDF 页码"
-            value={pageInput}
-            onChange={(e) => setPageInput(e.target.value)}
-            className="h-7 w-14 text-center"
-          />
-        </form>
+        <PDFPageInput
+          key={doc.id}
+          draft={pageDraft}
+          changed={pageChanged}
+          onNavigate={(page) => move({ type: "pdf", page })}
+        />
       ) : null}
       <IconButton
         label="下一页"

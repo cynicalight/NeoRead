@@ -58,7 +58,7 @@ vi.mock("./translation/PDFReadingView", () => ({
   PDFReadingView: (props: ComponentProps<typeof PDFReadingView>) => {
     panels.reader = props;
     panels.readerRenders++;
-    return null;
+    return props.pageNavigation;
   },
 }));
 vi.mock("./translation/EPUBReadingView", () => ({
@@ -234,11 +234,11 @@ it("saves one latest PDF paragraph across mode switches despite an old global re
   );
 });
 
-it("updates the outline without re-rendering the reader as the PDF scrolls within one page", async () => {
+it("updates the outline and page input without re-rendering the reader across PDF pages", async () => {
   vi.mocked(api.blocks).mockResolvedValueOnce(
-    [0.1, 0.7].map((y, i) => ({
+    [0.1, 0.7, 0.1].map((y, i) => ({
       id: `heading-${i}`,
-      page: 1,
+      page: i < 2 ? 1 : 2,
       label: "paragraph_title",
       text: `Section ${i + 1}`,
       bounds: { x: 0.1, y, width: 0.8, height: 0.05 },
@@ -252,17 +252,24 @@ it("updates the outline without re-rendering the reader as the PDF scrolls withi
   });
   const heading = (name: string) =>
     host.querySelector<HTMLElement>(`[aria-label="目录：${name}"]`)!;
-  const scroll = (y: number) =>
+  const pageInput = host.querySelector<HTMLInputElement>(
+    '[aria-label="跳转 PDF 页码"]',
+  )!;
+  const scroll = (page: number, y: number) =>
     act(async () =>
-      panels.reader!.events.location({ type: "pdf", page: 1, x: 0.1, y }, 0.5),
+      panels.reader!.events.location({ type: "pdf", page, x: 0.1, y }, 0.5),
     );
-  await scroll(0.12);
+  await scroll(1, 0.12);
+  expect(pageInput.value).toBe("1");
   expect(heading("Section 1").classList.contains("selected")).toBe(true);
   const renders = panels.readerRenders;
-  for (let i = 0; i < 30; i++) await scroll(0.15 + i * 0.02);
-  expect(panels.readerRenders).toBe(renders);
+  for (let i = 0; i < 30; i++) await scroll(1, 0.15 + i * 0.02);
   expect(heading("Section 2").classList.contains("selected")).toBe(true);
   expect(heading("Section 1").classList.contains("selected")).toBe(false);
+  await scroll(2, 0.12);
+  expect(pageInput.value).toBe("2");
+  expect(heading("Section 3").classList.contains("selected")).toBe(true);
+  expect(panels.readerRenders).toBe(renders);
 });
 
 it("restores user sidebar sizes and collapsed state without replacing expanded sizes with zero", async () => {
