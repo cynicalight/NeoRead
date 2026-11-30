@@ -530,3 +530,22 @@ func TestExplicitFormulaRequestConvertsWhenConversionOff(t *testing.T) {
 		t.Fatalf("explicit formula request was skipped: %+v", items)
 	}
 }
+func TestLayoutFormulaNumberFillsOnlyInsideTheCrop(t *testing.T) {
+	f := PDFBlock{Page: 2, Label: "display_formula", Bounds: pdfPageBounds{X: 0.1, Y: 0.3, Width: 0.8, Height: 0.02}}
+	number := func(text string, page int, x float64) PDFBlock {
+		return PDFBlock{Page: page, Label: "formula_number", Text: text, Bounds: pdfPageBounds{X: x, Y: 0.3, Width: 0.05, Height: 0.015}}
+	}
+	for _, c := range []struct {
+		block PDFBlock
+		want  string
+	}{
+		{number("( 3 )", 2, 0.82), "(3)"},
+		{number("ð 3 Þ", 2, 0.82), ""},
+		{number("(3)", 3, 0.82), ""},
+		{number("(3)", 2, 0.95), ""},
+	} {
+		if got := layoutFormulaNumber(layoutManifest{Blocks: []PDFBlock{f, c.block}}, f); got != c.want {
+			t.Errorf("%+v: got %q, want %q", c.block, got, c.want)
+		}
+	}
+}

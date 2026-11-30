@@ -205,3 +205,11 @@ it("pairs all six equations from the processed Focal Loss page", () => {
   ]);
   expect(result.pairedIds.size).toBe(6);
 });
+it("hides a number already inside the formula crop without a row number", () => {
+  const result = formulaNumbers([
+    block("f", "display_formula", 0.1, 0.3, 0.8, 0.03),
+    block("inside", "formula_number", 0.82, 0.305, 0.05, 0.02),
+  ]);
+  expect(result.byFormula.size).toBe(0);
+  expect([...result.pairedIds]).toEqual(["inside"]);
+});

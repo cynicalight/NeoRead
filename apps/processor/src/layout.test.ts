@@ -517,4 +517,31 @@ describe("equation numbers", () => {
     expect(blocks).toHaveLength(2);
     expect(blocks[1].bounds.x + blocks[1].bounds.width).toBeCloseTo(0.9288);
   });
+
+  it("keeps a readable number with its text inside the formula crop", () => {
+    const { blocks } = readingRegions(
+      [
+        region("display_formula", 0, 0.1, 0.3, 0.35, 0.014),
+        region("formula_number", 1, 0.82, 0.3, 0.06, 0.014),
+      ],
+      [span("( 3 )", 0.82, 0.301, 0.06)],
+    );
+    expect(blocks.map((b) => [b.label, b.text])).toEqual([
+      ["formula_number", "( 3 )"],
+      ["display_formula", ""],
+    ]);
+    expect(blocks[1].bounds.x + blocks[1].bounds.width).toBeCloseTo(0.88);
+  });
+
+  it("finds a wrapped number on a page without a text layer", () => {
+    const { blocks } = readingRegions(
+      [
+        region("display_formula", 0, 0.12, 0.3, 0.78, 0.05),
+        region("formula_number", 1, 0.85, 0.355, 0.05, 0.012),
+      ],
+      [],
+    );
+    expect(blocks).toHaveLength(1);
+    expect(blocks[0].bounds.y + blocks[0].bounds.height).toBeCloseTo(0.367);
+  });
 });

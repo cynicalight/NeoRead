@@ -393,7 +393,12 @@ function attachFormulaNumbers<T extends ReadingRegion>(
       continue;
     claimed.set(c, left as T);
   }
-  const heights = spans.map((s) => s.bounds.height).sort((a, b) => a - b);
+  // Without a text layer (an unrecognized scan) the short candidates give the
+  // line height.
+  const heights = (spans.length ? spans : items.filter(numberLike)).map(
+    (s) => s.bounds.height,
+  );
+  heights.sort((a, b) => a - b);
   const line = heights[Math.floor(heights.length / 2)] ?? 0;
   // Every formula looks below as well: a short condition such as (i = 1, 2)
   // on its row must not stop it finding a number wrapped onto the next line.
@@ -440,12 +445,26 @@ function attachFormulaNumbers<T extends ReadingRegion>(
   const grown = new Map<T, Box[]>();
   for (const [number, f] of claimed)
     grown.set(f, [...(grown.get(f) ?? [f.bounds]), number.bounds]);
-  return regions
-    .filter((r) => !claimed.has(r))
-    .map((r) => {
-      const boxes = grown.get(r);
-      return boxes ? { ...r, bounds: union(boxes) } : r;
-    });
+  // A readable number stays as a formula_number inside the crop: the server
+  // falls back to it when the converter omits \tag*{}. Garbled text is dropped.
+  // It goes just before its formula, so its spans are not assigned to the
+  // grown formula box, which comes later and only ties.
+  return regions.flatMap((r): T[] => {
+    if (claimed.has(r)) return [];
+    const boxes = grown.get(r);
+    if (!boxes) return [r];
+    const numbers = regions.filter(
+      (n) =>
+        claimed.get(n) === r &&
+        /^(?:\(.+\)|\[.+\]|\{.+\}|（.+）|【.+】|〔.+〕)$/u.test(
+          n.text.replace(/\s+/g, ""),
+        ),
+    );
+    return [
+      ...numbers.map((n) => ({ ...n, label: "formula_number" })),
+      { ...r, bounds: union(boxes) },
+    ];
+  });
 }
 // Inline symbols remain in their paragraph. Group panels only when a nearby
 // numbered caption provides evidence that they belong to one figure; panels

@@ -8,6 +8,23 @@ export function formulaNumbers(blocks: PDFBlock[]) {
   for (const number of blocks) {
     if (number.label !== "formula_number" || !number.text.trim()) continue;
     const n = number.bounds;
+    // Kept inside the formula crop: the image and the converted tag show it.
+    if (
+      formulas.some((formula) => {
+        const f = formula.bounds;
+        const w = Math.min(f.x + f.width, n.x + n.width) - Math.max(f.x, n.x);
+        const h = Math.min(f.y + f.height, n.y + n.height) - Math.max(f.y, n.y);
+        return (
+          formula.page === number.page &&
+          w > 0 &&
+          h > 0 &&
+          w * h >= n.width * n.height * 0.5
+        );
+      })
+    ) {
+      pairedIds.add(number.id);
+      continue;
+    }
     const candidates = formulas
       .flatMap((formula) => {
         if (formula.page !== number.page || byFormula.has(formula.id))
