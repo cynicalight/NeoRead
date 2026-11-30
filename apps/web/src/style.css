@@ -2612,6 +2612,11 @@ kbd {
   background: white;
   border-radius: 6px;
   max-height: 70vh;
+  /* Still scrolls by wheel and trackpad; no scrollbar chrome or gutter. */
+  scrollbar-width: none;
+}
+.image-preview-scroll::-webkit-scrollbar {
+  display: none;
 }
 .image-preview-scroll img {
   display: block;
