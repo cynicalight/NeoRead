@@ -206,6 +206,7 @@ function TranslationContent({
   translation,
   documentId,
   retry,
+  convertTable = retry,
   paused = false,
   linked = [],
   formulaNumber,
@@ -226,6 +227,8 @@ function TranslationContent({
    * also offered for blocks that are idle or held by a paused job.
    */
   retry: () => void;
+  /** Redoes only a table's conversion, keeping its caption translation. */
+  convertTable?: () => void;
   paused?: boolean;
   linked?: number[];
   formulaNumber?: string;
@@ -283,7 +286,7 @@ function TranslationContent({
         {tableStatus === "failed" ? (
           <>
             <span>{tableError || "表格转换失败"}</span>
-            <Button variant="ghost" size="sm" onClick={retry}>
+            <Button variant="ghost" size="sm" onClick={convertTable}>
               重试表格
             </Button>
           </>
@@ -291,7 +294,7 @@ function TranslationContent({
           paused && tableStatus === "pending" ? (
             <>
               <span>翻译已暂停</span>
-              <Button variant="ghost" size="sm" onClick={retry}>
+              <Button variant="ghost" size="sm" onClick={convertTable}>
                 转换表格
               </Button>
             </>
@@ -299,7 +302,7 @@ function TranslationContent({
             <span>表格转换中…</span>
           )
         ) : (
-          <Button variant="ghost" size="sm" onClick={retry}>
+          <Button variant="ghost" size="sm" onClick={convertTable}>
             转换表格
           </Button>
         )}

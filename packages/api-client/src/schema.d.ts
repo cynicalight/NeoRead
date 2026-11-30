@@ -3740,6 +3740,11 @@ export interface paths {
                          * @default false
                          */
                         force?: boolean;
+                        /**
+                         * @description Redo only the table conversion of blockId, keeping a captioned table's caption translation. Implies force.
+                         * @default false
+                         */
+                        table?: boolean;
                     };
                 };
             };

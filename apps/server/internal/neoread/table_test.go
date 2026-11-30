@@ -1,8 +1,11 @@
 package neoread
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -100,5 +103,42 @@ func TestCaptionlessTableConvertsAsOwnRecord(t *testing.T) {
 	items, _ = s.translations("doc", m)
 	if done, total := translationCounts(items); done != 1 || total != 1 || items[0].Table.Markdown != "| A |\n| --- |\n| 1 |\n" {
 		t.Fatalf("%+v %+v", items[0], items[0].Table)
+	}
+	// The command line's translation side includes it despite no source text.
+	data, _ := json.Marshal(m)
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := s.Store.Document("doc")
+	text, err := s.readDocumentText(d, true)
+	if err != nil || len(text.Blocks) != 1 || text.Blocks[0].Translation != "| A |\n| --- |\n| 1 |" {
+		t.Fatalf("%+v %v", text.Blocks, err)
+	}
+	if text, _ = s.readDocumentText(d, false); len(text.Blocks) != 0 {
+		t.Fatalf("empty source block listed: %+v", text.Blocks)
+	}
+}
+
+// Converting a captioned table again redoes only the conversion: the finished
+// caption translation stays, so no text request is needed.
+func TestTableOnlyRequestKeepsCaptionTranslation(t *testing.T) {
+	s, p, m := formulaFixture(t)
+	table := m.Blocks[1]
+	caption := newTranslation(table)
+	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
+	if err := s.saveTranslation("doc", caption); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveTableConversion("doc", table, "failed", "", "识别失败"); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := s.translations("doc", m)
+	if err := s.queueTranslationBlock(p, items[1], true); err != nil {
+		t.Fatal(err)
+	}
+	items, _ = s.translations("doc", m)
+	got := items[1]
+	if got.Status != "complete" || len(got.Sentences) != 1 || got.Table == nil || got.Table.Status != "pending" || got.Table.Error != "" {
+		t.Fatalf("%+v %+v", got, got.Table)
 	}
 }

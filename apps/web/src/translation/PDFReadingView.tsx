@@ -367,9 +367,9 @@ export function PDFReadingView({
   useEffect(() => {
     if (pane.current) return installTranslationSelectionHighlight(pane.current);
   }, [mode, doc.id]);
-  const translate = async (blockId: string) => {
+  const translate = async (blockId: string, table = false) => {
     try {
-      await api.translate(doc.id, blockId, true);
+      await api.translate(doc.id, blockId, true, table);
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -1270,6 +1270,7 @@ export function PDFReadingView({
     citation: (blockId: string, label: string) =>
       void visitCitation(blockId, label),
     retry: (blockId: string) => void translate(blockId),
+    convertTable: (blockId: string) => void translate(blockId, true),
     click: (event: ReactMouseEvent<HTMLElement>, block: PDFBlock) => {
       const pressed = pressedBlock.current;
       pressedBlock.current = undefined;
@@ -1612,6 +1613,7 @@ export function PDFReadingView({
 type PDFRowEvents = {
   citation: (blockId: string, label: string) => void;
   retry: (blockId: string) => void;
+  convertTable: (blockId: string) => void;
   click: (event: ReactMouseEvent<HTMLElement>, block: PDFBlock) => void;
   keyDown: (event: ReactKeyboardEvent<HTMLElement>, block: PDFBlock) => void;
   pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => void;
@@ -1652,6 +1654,10 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   events: PDFRowEvents;
 }) {
   const retry = useCallback(() => events.retry(block.id), [events, block.id]);
+  const convertTable = useCallback(
+    () => events.convertTable(block.id),
+    [events, block.id],
+  );
   const text = (
     <TranslationText
       block={block}
@@ -1662,6 +1668,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       renderImage={renderImage}
       imageTheme={imageTheme}
       retry={retry}
+      convertTable={convertTable}
       paused={paused}
       showTranslation={showTranslation}
     />

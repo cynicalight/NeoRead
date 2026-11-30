@@ -3996,6 +3996,12 @@
                                       "default": false,
                                       "description": "Explicitly retranslate only blockId. Requires a nonempty blockId.",
                                     },
+                                  "table":
+                                    {
+                                      "type": "boolean",
+                                      "default": false,
+                                      "description": "Redo only the table conversion of blockId, keeping a captioned table's caption translation. Implies force.",
+                                    },
                                 },
                             },
                         },

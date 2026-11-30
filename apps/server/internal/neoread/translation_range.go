@@ -110,7 +110,9 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 
 // Callers hold processingMu. Snapshot and queue the replacement atomically so
 // readers and annotation reconciliation retain the last successful translation.
-func (s *Server) queueTranslationBlock(p Processing, item TranslationBlock) error {
+// tableOnly queues just a captioned table's conversion and keeps its caption
+// translation, so no text request is made.
+func (s *Server) queueTranslationBlock(p Processing, item TranslationBlock, tableOnly bool) error {
 	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
 	if active && (item.Status == "running" || item.Status == "pending") && (p.Enabled || slices.Contains(p.TranslationBlocks, item.BlockID)) {
 		return nil
@@ -124,18 +126,23 @@ func (s *Server) queueTranslationBlock(p Processing, item TranslationBlock) erro
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
+	visible := item
+	if tableOnly {
+		item.Table = &TableConversion{Source: item.Table.Source, Status: "pending"}
+		visible = item
+	} else {
+		if _, err = tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
 SELECT document_id,block_id,source_hash,body FROM translations
 WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete'
 ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash); err != nil {
-		return err
-	}
-	visible := item
-	item.Status, item.Error, item.FormulaMarkdown = "pending", "", ""
-	item.Sentences = []TranslationSentence{}
-	// Requesting the block again also redoes its table conversion.
-	if item.Table != nil {
-		item.Table = &TableConversion{Source: item.Table.Source, Status: "pending"}
+			return err
+		}
+		item.Status, item.Error, item.FormulaMarkdown = "pending", "", ""
+		item.Sentences = []TranslationSentence{}
+		// Requesting the block again also redoes its table conversion.
+		if item.Table != nil {
+			item.Table = &TableConversion{Source: item.Table.Source, Status: "pending"}
+		}
 	}
 	if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)
 ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
@@ -153,7 +160,7 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 	if _, err = tx.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id=?", p.Phase, p.Status, jsonText(p), p.DocumentID); err != nil {
 		return err
 	}
-	if visible.Status != "complete" {
+	if !tableOnly && visible.Status != "complete" {
 		var previous string
 		err = tx.QueryRow("SELECT body FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", p.DocumentID, item.BlockID, item.SourceHash).Scan(&previous)
 		if err == nil {
