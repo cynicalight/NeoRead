@@ -13,7 +13,7 @@ import {
   ToggleGroupItem,
 } from "@neoread/ui/components/toggle-group";
 import { matchTagBoard } from "../library";
-import { filterPapers, paperTags } from "./model";
+import { filterPapers, paperTags, tagKey } from "./model";
 import { useReaderStore } from "../store";
 import {
   Popover,
@@ -45,19 +45,19 @@ function PaperTagFilter({
     smart: prefs.smartCategories,
     notDuplicates: prefs.notDuplicates,
   });
-  const selected = new Set(tagFilter.tags.map((tag) => tag.toLowerCase()));
+  const selected = new Set(tagFilter.tags.map((tag) => tagKey(tag)));
   const libraryTags = paperTags([...documents, ...trash]);
-  const libraryKeys = new Set(libraryTags.map((tag) => tag.toLowerCase()));
+  const libraryKeys = new Set(libraryTags.map((tag) => tagKey(tag)));
   const options = paperTags([
     ...(allTags ? [{ tags: libraryTags }] : scope),
     { tags: tagFilter.tags },
   ]);
-  const optionsByKey = new Map(options.map((tag) => [tag.toLowerCase(), tag]));
+  const optionsByKey = new Map(options.map((tag) => [tagKey(tag), tag]));
   const counted =
     tagFilter.match === "all" ? matchTagBoard(scope, tagFilter) : scope;
   const counts = new Map<string, number>();
   for (const doc of counted)
-    for (const tag of new Set(doc.tags.map((tag) => tag.toLowerCase())))
+    for (const tag of new Set(doc.tags.map((tag) => tagKey(tag))))
       counts.set(tag, (counts.get(tag) || 0) + 1);
   return (
     <section className="paper-tag-filter" aria-label="标签筛选">
@@ -107,7 +107,7 @@ function PaperTagFilter({
         }
       >
         {options.map((tag) => {
-          const key = tag.toLowerCase();
+          const key = tagKey(tag);
           const active = selected.has(key);
           const count = counts.get(key) || 0;
           return (

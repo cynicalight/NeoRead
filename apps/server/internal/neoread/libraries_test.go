@@ -331,16 +331,19 @@ func TestRemoveConfirmedPaperTag(t *testing.T) {
 	}
 }
 
-func TestPaperTagRemovalMatchesTheDisplayedTag(t *testing.T) {
+func TestPaperTagRemovalUsesTheStoredTagKey(t *testing.T) {
 	s := testServer(t)
-	// The renderer lowercases "ΟΣ" to "ος", but displays "οσ" separately.
-	if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,tags)
-		VALUES ('doc','pdf','Paper','',1,'t','t','papers','["ΟΣ","ος","οσ"]')`); err != nil {
-		t.Fatal(err)
+	// normalizeTags keeps "ΟΣ" and "ος" apart, so removal must too.
+	w := uploadTo(t, s, "papers", "p.pdf", testPDF(1))
+	var d Document
+	_ = json.Unmarshal(w.Body.Bytes(), &d)
+	if w = request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"tags":["ΟΣ","ος","οσ"]}`)); w.Code != 200 {
+		t.Fatal(w.Body.String())
 	}
-	w := request(t, s, "POST", "/api/libraries/papers/tags", strings.NewReader(`{"from":"ΟΣ","expectedDocumentIds":["doc"]}`))
-	d, err := s.Store.Document("doc")
-	if w.Code != 200 || err != nil || strings.Join(d.Tags, ",") != "οσ" {
+	body, _ := json.Marshal(map[string]any{"from": "οσ", "expectedDocumentIds": []string{d.ID}})
+	w = request(t, s, "POST", "/api/libraries/papers/tags", bytes.NewReader(body))
+	d, err := s.Store.Document(d.ID)
+	if w.Code != 200 || err != nil || strings.Join(d.Tags, ",") != "ος" {
 		t.Fatalf("remaining tags=%v, status=%d, err=%v", d.Tags, w.Code, err)
 	}
 }

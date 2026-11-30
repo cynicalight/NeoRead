@@ -128,6 +128,7 @@ import {
   pairKey,
   paperCategories,
   paperTags,
+  tagKey,
   saveSmartCategory,
   paperColors,
   sortLabels,
@@ -372,7 +373,11 @@ export function PaperLibrary({
   }, []);
   useEffect(() => {
     // A paper that left the library (trash, move) cannot stay selected.
-    if (selectedId && !selected && !(view === "trash" && trash.some(doc => doc.id === selectedId)))
+    if (
+      selectedId &&
+      !selected &&
+      !(view === "trash" && trash.some((doc) => doc.id === selectedId))
+    )
       ui.select(null);
   }, [selectedId, selected, view, trash, ui]);
   const mainRef = useRef<HTMLElement>(null);
@@ -715,9 +720,7 @@ export function PaperLibrary({
         onFilterTag={(tag) =>
           ui.setTagFilter({
             match: "all",
-            tags: tagFilter.tags.some(
-              (item) => item.toLowerCase() === tag.toLowerCase(),
-            )
+            tags: tagFilter.tags.some((item) => tagKey(item) === tagKey(tag))
               ? tagFilter.tags
               : [...tagFilter.tags, tag],
           })
@@ -773,7 +776,7 @@ export function PaperLibrary({
               <span>{tagFilter.match === "all" ? "全部 AND" : "任一 OR"}</span>
               {tagFilter.tags.map((tag) => (
                 <Button
-                  key={tag.toLowerCase()}
+                  key={tagKey(tag)}
                   variant="secondary"
                   size="xs"
                   title={tag}
@@ -993,12 +996,17 @@ export function PaperLibrary({
                                     trash={trash}
                                     onLocate={(doc, trashed) => {
                                       ui.stopPicking();
-                                      useAttachments.setState({selected: null});
+                                      useAttachments.setState({
+                                        selected: null,
+                                      });
                                       if (trashed) ui.setView("trash");
                                       else if (!visibleIds.includes(doc.id)) {
                                         ui.setView("all");
                                         ui.setQuery("");
-                                        ui.setTagFilter({ ...tagFilter, tags: [] });
+                                        ui.setTagFilter({
+                                          ...tagFilter,
+                                          tags: [],
+                                        });
                                       }
                                       ui.select(doc.id);
                                       if (!trashed) focusRow(doc.id);
@@ -1767,7 +1775,9 @@ function PaperRow({
         data-picked={picked || undefined}
         tabIndex={0}
         draggable
-        aria-label={translated ? `${doc.title}，译名：${translated}` : doc.title}
+        aria-label={
+          translated ? `${doc.title}，译名：${translated}` : doc.title
+        }
         onDragStart={(e) => {
           const ids = dragIds();
           e.dataTransfer.setData(PAPER_DRAG_TYPE, JSON.stringify(ids));

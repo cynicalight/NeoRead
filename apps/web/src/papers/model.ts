@@ -8,7 +8,7 @@ import type {
   Processing,
   ReadingStatus,
 } from "@neoread/core";
-import { matchTagBoard } from "../library";
+import { matchTagBoard, tagKey } from "../library";
 import {
   paperCreators,
   creatorName,
@@ -157,7 +157,7 @@ export function withinCategory(tag: string, name: string) {
   return a === b || a.startsWith(`${b}/`);
 }
 
-const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const sameName = (a: string, b: string) => tagKey(a) === tagKey(b);
 export const hasTag = (doc: Pick<Document, "tags">, name: string) =>
   doc.tags.some((tag) => sameName(tag, name));
 
@@ -662,14 +662,14 @@ export function recentPapers(docs: Document[], pinned: string[], limit = 10) {
     .slice(0, limit);
 }
 
-export { paperYear };
+export { paperYear, tagKey };
 
 /** Every tag used by the papers, A–Z, keeping the first spelling seen. */
 export function paperTags(docs: Pick<Document, "tags">[]) {
   const seen = new Map<string, string>();
   for (const doc of docs)
     for (const tag of doc.tags)
-      if (!seen.has(tag.toLowerCase())) seen.set(tag.toLowerCase(), tag);
+      if (!seen.has(tagKey(tag))) seen.set(tagKey(tag), tag);
   return [...seen.values()].sort((a, b) => a.localeCompare(b, "zh"));
 }
 

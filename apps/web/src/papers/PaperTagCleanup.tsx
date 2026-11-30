@@ -13,7 +13,7 @@ import {
 } from "@neoread/ui/components/dialog";
 import { useReaderStore } from "../store";
 import { removeLibraryTag } from "./actions";
-import { hasTag } from "./model";
+import { hasTag, tagKey } from "./model";
 import { usePaperUI } from "./state";
 
 export function PaperTagCleanup({
@@ -53,12 +53,13 @@ export function PaperTagCleanup({
       if (hasTag(ui.tagFilter, tag)) {
         ui.setTagFilter({
           ...ui.tagFilter,
-          tags: ui.tagFilter.tags.filter(
-            (t) => t.toLowerCase() !== tag.toLowerCase(),
-          ),
+          tags: ui.tagFilter.tags.filter((t) => tagKey(t) !== tagKey(tag)),
         });
       }
-      if (ui.view.toLowerCase() === `tag:${tag.toLowerCase()}`)
+      if (
+        ui.view.startsWith("tag:") &&
+        tagKey(ui.view.slice(4)) === tagKey(tag)
+      )
         ui.setView("all");
       toast.success(`已从 ${changed} 篇论文移除标签“${tag}”`);
       onClose();

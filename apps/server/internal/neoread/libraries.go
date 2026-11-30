@@ -11,8 +11,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"golang.org/x/text/cases"
-	"golang.org/x/text/language"
 	"rsc.io/pdf"
 )
 
@@ -245,9 +243,8 @@ func tagSuffix(tag, name string) (string, bool) {
 func (s *Store) changeLabels(library, column, from, to string, paperPreferences json.RawMessage, expectedDocumentIDs []string) (int, error) {
 	nested := column == "folders"
 	removePaperTag := library == "papers" && !nested && to == ""
-	// Match the paper filter's Unicode toLowerCase, including contextual Greek sigma.
-	lower := cases.Lower(language.Und)
-	tagKey := lower.String(from)
+	// Match the same key normalizeTags de-duplicates by.
+	tagKey := strings.ToLower(from)
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, err
@@ -276,7 +273,7 @@ func (s *Store) changeLabels(library, column, from, to string, paperPreferences 
 				}
 			}
 			if removePaperTag {
-				if lower.String(tag) == tagKey {
+				if strings.ToLower(tag) == tagKey {
 					hit = true
 					continue
 				}

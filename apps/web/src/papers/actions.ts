@@ -20,6 +20,7 @@ import {
   removeCategoryPreferences,
   renameCategoryPreferences,
   hasTag,
+  tagKey,
   inSmartCategory,
   validCategory,
   withinCategory,
@@ -79,7 +80,7 @@ export async function patchPapers(changes: [Document, Patch][]) {
   return changes.length - failed;
 }
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const same = (a: string, b: string) => tagKey(a) === tagKey(b);
 const inFolder = (doc: Document, name: string) =>
   doc.folders.some((folder) => same(folder, name));
 
@@ -123,7 +124,9 @@ function writePaperTags(docs: Document[], name: string, adding: boolean) {
     patchPapers(
       useReaderStore
         .getState()
-        .documents.filter((doc) => ids.has(doc.id) && hasTag(doc, name) !== adding)
+        .documents.filter(
+          (doc) => ids.has(doc.id) && hasTag(doc, name) !== adding,
+        )
         .map((doc) => [
           doc,
           {
