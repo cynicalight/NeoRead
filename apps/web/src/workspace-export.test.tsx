@@ -236,6 +236,11 @@ it("updates the outline without re-rendering the reader as the PDF scrolls withi
     })),
   );
   await act(async () => render(0));
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(api.annotations).toHaveBeenCalledWith(doc.id, expect.anything()),
+    );
+  });
   const heading = (name: string) =>
     host.querySelector<HTMLElement>(`[aria-label="目录：${name}"]`)!;
   const scroll = (y: number) =>
