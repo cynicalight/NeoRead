@@ -115,6 +115,10 @@
   content-visibility: auto;
   contain-intrinsic-block-size: auto 120px;
 }
+.translation-document [data-translation-render-target],
+.translation-document [data-translation-render-target] .translation-body {
+  content-visibility: visible;
+}
 /*
  * Containment stops edge margins from collapsing into the section margin.
  * They were never larger than it, so dropping them keeps the old spacing.

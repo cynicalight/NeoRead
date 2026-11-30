@@ -55,6 +55,10 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
     getPageView() {
       return state.pageNode ? { div: state.pageNode } : undefined;
     }
+    _getVisiblePages() {
+      const view = this.getPageView();
+      return { views: view ? [{ id: this.currentPageNumber, view }] : [] };
+    }
     get currentScale() {
       return state.scale;
     }

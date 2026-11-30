@@ -417,6 +417,11 @@ it("navigates to the matching bibliography block and restores the translated vie
   ]);
   await click("译文");
   const { pane } = translationGeometry();
+  const middle = pane.querySelector<HTMLElement>(
+    '[data-translation-block="p9-first"]',
+  )!;
+  middle.getBoundingClientRect = () =>
+    new DOMRect(40, 1000 - pane.scrollTop, 520, 200);
   const reference = host.querySelector<HTMLElement>(
     '[data-translation-block="p9-ref"]',
   )!;
@@ -645,7 +650,8 @@ it.each([false, true])(
   async (swapped) => {
     await click("对照");
     if (swapped) await click("交换原文和译文");
-    const { pane } = translationGeometry();
+    const { pane, block } = translationGeometry();
+    const measure = vi.spyOn(block, "getBoundingClientRect");
     const source = host.querySelector<HTMLElement>(".translation-source")!;
     await act(async () => {
       pane.dispatchEvent(
@@ -667,17 +673,14 @@ it.each([false, true])(
         new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
       );
       source.dispatchEvent(new Event("scroll"));
+      const before = measure.mock.calls.length;
       fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.75 });
-      await new Promise(requestAnimationFrame);
-      expect(pane.scrollTop).toBe(400);
+      expect(pane.scrollTop).toBeCloseTo(450);
       source.dispatchEvent(new Event("scroll"));
       fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.25 });
-      expect(pane.scrollTop).toBe(400);
-      // At the scroll limit another wheel tick need not move the viewport.
-      source.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
-      source.dispatchEvent(new Event("scrollend"));
+      expect(pane.scrollTop).toBeCloseTo(350);
+      expect(measure.mock.calls.length - before).toBe(1);
     });
-    await vi.waitFor(() => expect(pane.scrollTop).toBeCloseTo(350));
     await act(async () => {
       pane.dispatchEvent(new Event("scroll", { bubbles: true }));
       await new Promise(requestAnimationFrame);

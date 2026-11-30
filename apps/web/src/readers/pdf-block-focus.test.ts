@@ -129,6 +129,9 @@ function setup() {
       scale = Math.round(scale * scaleFactor * 100) / 100;
     }),
     getPageView: (i: number) => ({ div: nodes[i] }),
+    _getVisiblePages: () => ({
+      views: nodes.map((div, index) => ({ id: index + 1, view: { div } })),
+    }),
   } as unknown as PDFViewer;
   const nav = new PDFReadingNavigation(
     host,

@@ -598,7 +598,7 @@ it.each(["source", "translation"] as const)(
   },
 );
 
-it("waits for the source scroll to end, then glides to its final midpoint", async () => {
+it("follows the source midpoint during scrolling and yields to the translation pane", async () => {
   await click("对照");
   await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
   const pane = host.querySelector<HTMLElement>(".translation-document")!;
@@ -610,44 +610,20 @@ it("waits for the source scroll to end, then glides to its final midpoint", asyn
   )!;
   node.getBoundingClientRect = () =>
     new DOMRect(0, 600 - pane.scrollTop, 400, 100);
-  vi.useFakeTimers();
-  try {
-    await act(async () => {
-      fixture.events!.epubInteraction?.();
-      source.dispatchEvent(new Event("scroll"));
-      fixture.events!.epubReadingAnchor?.("p1-b1", 0.5);
-      await vi.advanceTimersByTimeAsync(50);
-      source.dispatchEvent(new Event("scroll"));
-      fixture.events!.epubReadingAnchor?.("p1-b1", 0.75);
-      await vi.advanceTimersByTimeAsync(50);
-    });
-    expect(pane.scrollTop).toBe(0);
-    await act(async () => {
-      source.dispatchEvent(new Event("scrollend"));
-      await vi.advanceTimersByTimeAsync(100);
-    });
-    expect(pane.scrollTop).toBeGreaterThan(0);
-    expect(pane.scrollTop).toBeLessThan(475);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
-    });
+
+  await act(async () => {
+    fixture.events!.epubInteraction?.();
+    source.dispatchEvent(new Event("scroll"));
+    fixture.events!.epubReadingAnchor?.("p1-b1", 0.5);
+    expect(pane.scrollTop).toBe(450);
+    source.dispatchEvent(new Event("scroll"));
+    fixture.events!.epubReadingAnchor?.("p1-b1", 0.75);
     expect(pane.scrollTop).toBe(475);
-    await act(async () => {
-      source.dispatchEvent(new Event("scroll"));
-      fixture.events!.epubReadingAnchor?.("p1-b1", 0.25);
-      await vi.advanceTimersByTimeAsync(100);
-      pane.dispatchEvent(new Event("wheel", { bubbles: true }));
-      source.dispatchEvent(new Event("scrollend"));
-    });
-    const stopped = pane.scrollTop;
-    await act(async () => {
-      fixture.events!.epubReadingAnchor?.("e-b", 0.5);
-      await vi.advanceTimersByTimeAsync(300);
-    });
-    expect(pane.scrollTop).toBe(stopped);
-  } finally {
-    vi.useRealTimers();
-  }
+
+    pane.dispatchEvent(new Event("wheel", { bubbles: true }));
+    fixture.events!.epubReadingAnchor?.("p1-b1", 0.25);
+    expect(pane.scrollTop).toBe(475);
+  });
 });
 
 it.each(["原文", "重排"])(

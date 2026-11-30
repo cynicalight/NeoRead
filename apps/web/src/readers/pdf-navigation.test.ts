@@ -8,6 +8,57 @@ vi.mock("pdfjs-dist", () => ({
 }));
 import { PDFReadingNavigation } from "./pdf-navigation";
 
+it("measures only visible PDF pages and reuses the paragraph index while scrolling", () => {
+  const host = document.createElement("div");
+  host.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  let visiblePage = 51;
+  const measure = vi.fn(
+    (page: number) => new DOMRect(0, (page - visiblePage) * 1000, 1000, 1000),
+  );
+  const nodes = Array.from({ length: 100 }, (_, index) => {
+    const node = document.createElement("div");
+    node.getBoundingClientRect = () => measure(index + 1);
+    return node;
+  });
+  const paragraph = vi.fn(() => "Readable paragraph");
+  let blocks: PDFBlock[] = nodes.flatMap((_, page) =>
+    Array.from({ length: 30 }, (_, index) => ({
+      id: `${page + 1}:${index}`,
+      page: page + 1,
+      label: "text",
+      get text() {
+        return paragraph();
+      },
+      bounds: { x: 0.1, y: 0.01 + index * 0.03, width: 0.8, height: 0.025 },
+    })),
+  );
+  const viewer = {
+    _getVisiblePages: () => ({
+      views: [{ id: visiblePage, view: { div: nodes[visiblePage - 1] } }],
+    }),
+  } as unknown as PDFViewer;
+  const nav = new PDFReadingNavigation(host, viewer, vi.fn(), () => blocks, {
+    location: vi.fn(),
+    selection: vi.fn(),
+  });
+  try {
+    expect(nav.anchor()?.blockId).toBe("51:9");
+    measure.mockClear();
+    paragraph.mockClear();
+    for (let frame = 0; frame < 60; frame++) nav.anchor();
+    expect(measure).toHaveBeenCalledTimes(60);
+    expect(paragraph).not.toHaveBeenCalled();
+    visiblePage = 52;
+    expect(nav.anchor()?.blockId).toBe("52:9");
+    blocks = blocks.map((block) =>
+      block.id === "52:9" ? { ...block, id: "updated" } : block,
+    );
+    expect(nav.anchor()?.blockId).toBe("updated");
+  } finally {
+    nav.destroy();
+  }
+});
+
 it("uses selected glyph positions to distinguish repeated words and includes both paragraphs", async () => {
   const host = document.createElement("div"),
     page = document.createElement("div");
@@ -136,5 +187,41 @@ it("cancels an in-flight page move on pointer input without reporting the destin
     expect(host.scrollTop).toBe(1176);
   } finally {
     nav.destroy();
+  }
+});
+it("applies continuous follow positions without restarting a scroll animation", async () => {
+  const host = document.createElement("div"),
+    node = document.createElement("div");
+  const frames = vi.fn();
+  vi.stubGlobal("requestAnimationFrame", frames);
+  Object.defineProperty(host, "clientHeight", { value: 600 });
+  host.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  node.getBoundingClientRect = () =>
+    new DOMRect(0, 1200 - host.scrollTop, 800, 1000);
+  const nav = new PDFReadingNavigation(
+    host,
+    { getPageView: () => ({ div: node, pdfPage: {} }) } as unknown as PDFViewer,
+    vi.fn(),
+    () => [
+      {
+        id: "follow",
+        page: 1,
+        label: "text",
+        text: "Paragraph",
+        bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.4 },
+      },
+    ],
+    { location: vi.fn(), selection: vi.fn() },
+  );
+  try {
+    const first = nav.follow({ blockId: "follow", fraction: 0.5 });
+    expect(host.scrollTop).toBe(1300);
+    const second = nav.follow({ blockId: "follow", fraction: 0.25 });
+    expect(host.scrollTop).toBe(1200);
+    await Promise.all([first, second]);
+    expect(frames).not.toHaveBeenCalled();
+  } finally {
+    nav.destroy();
+    vi.unstubAllGlobals();
   }
 });

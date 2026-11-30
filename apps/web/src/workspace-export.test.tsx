@@ -16,6 +16,7 @@ type GroupProps = ComponentProps<typeof ResizablePanelGroup>;
 const panels = vi.hoisted(() => ({
   props: undefined as GroupProps | undefined,
   reader: undefined as ComponentProps<typeof PDFReadingView> | undefined,
+  readerRenders: 0,
 }));
 
 vi.mock("@neoread/api", () => ({
@@ -51,6 +52,7 @@ vi.mock("./progress", () => ({
 vi.mock("./translation/PDFReadingView", () => ({
   PDFReadingView: (props: ComponentProps<typeof PDFReadingView>) => {
     panels.reader = props;
+    panels.readerRenders++;
     return null;
   },
 }));
@@ -221,6 +223,32 @@ it("saves one latest PDF paragraph across mode switches despite an old global re
     },
     expect.any(Function),
   );
+});
+
+it("updates the outline without re-rendering the reader as the PDF scrolls within one page", async () => {
+  vi.mocked(api.blocks).mockResolvedValueOnce(
+    [0.1, 0.7].map((y, i) => ({
+      id: `heading-${i}`,
+      page: 1,
+      label: "paragraph_title",
+      text: `Section ${i + 1}`,
+      bounds: { x: 0.1, y, width: 0.8, height: 0.05 },
+    })),
+  );
+  await act(async () => render(0));
+  const heading = (name: string) =>
+    host.querySelector<HTMLElement>(`[aria-label="目录：${name}"]`)!;
+  const scroll = (y: number) =>
+    act(async () =>
+      panels.reader!.events.location({ type: "pdf", page: 1, x: 0.1, y }, 0.5),
+    );
+  await scroll(0.12);
+  expect(heading("Section 1").classList.contains("selected")).toBe(true);
+  const renders = panels.readerRenders;
+  for (let i = 0; i < 30; i++) await scroll(0.15 + i * 0.02);
+  expect(panels.readerRenders).toBe(renders);
+  expect(heading("Section 2").classList.contains("selected")).toBe(true);
+  expect(heading("Section 1").classList.contains("selected")).toBe(false);
 });
 
 it("restores user sidebar sizes and collapsed state without replacing expanded sizes with zero", async () => {

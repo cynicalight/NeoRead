@@ -1,7 +1,7 @@
 import { CustomPrompts } from "./chat/CustomPrompts";
 import { useAnnotationUpdates } from "./useAnnotationUpdates";
 import { webSearchEnabled } from "./chat/web-search";
-import { NavigationTree } from "./NavigationTree";
+import { LiveNavigationTree } from "./LiveNavigationTree";
 import { label, useBindings, useShortcut } from "./shortcuts/shortcuts";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { useDocumentTheme } from "./useDocumentTheme";
@@ -262,11 +262,14 @@ export function Workspace({
     }
   };
   const [toc, setTOC] = useState<TOCItem[]>([]);
-  const [location, setLocation] = useState<DocumentLocation | undefined>(
+  const location = useRef<DocumentLocation | undefined>(
     doc.progress?.type === "pdf"
       ? pdfModeLocation(doc.progress, theme.textReflow === true)
       : doc.progress,
   );
+  const locationChanged = useRef<
+    ((next: DocumentLocation | undefined) => void) | undefined
+  >(undefined);
   const lastReadingLocation = useRef(doc.progress);
   const pdfProgress = useRef(
     doc.progress?.type === "pdf" ? doc.progress : undefined,
@@ -555,7 +558,8 @@ export function Workspace({
       pdfProgress.current,
       theme.textReflow === true,
     );
-    setLocation(position);
+    location.current = position;
+    locationChanged.current?.(position);
     setPageInput(String(position?.page ?? 1));
   }, [doc.id, doc.type, theme.textReflow]);
   const abort = useRef<AbortController | null>(null);
@@ -660,7 +664,8 @@ export function Workspace({
     if (!active) return;
     lastReadingLocation.current = next;
     setTranslationSelection(null);
-    setLocation(next);
+    location.current = next;
+    locationChanged.current?.(next);
     if (navigationRef.current?.settle()) setReturnLocation(undefined);
     if (next.type === "pdf") setPageInput(String(next.page));
     if (next.type === "pdf") pdfProgress.current = savePDFProgress(next);
@@ -682,7 +687,7 @@ export function Workspace({
     const source = written ? noteSelection : selection;
     const target =
       kind === "bookmark"
-        ? (adapter?.getLocation() ?? location)
+        ? (adapter?.getLocation() ?? location.current)
         : source?.location;
     if (!target || annotationSaving.current) return;
     annotationSaving.current = true;
@@ -1396,7 +1401,7 @@ export function Workspace({
                 </TabsTrigger>
               </TabsList>
               <TabsContent value="toc" className="min-h-0 flex-1">
-                <NavigationTree
+                <LiveNavigationTree
                   key={doc.id}
                   documentId={doc.id}
                   type={doc.type}
@@ -1406,6 +1411,7 @@ export function Workspace({
                   deleting={deleting}
                   onDeleteBookmark={removeAnnotation}
                   location={location}
+                  changed={locationChanged}
                   go={move}
                   visible={active && left && leftTab === "toc"}
                 />
