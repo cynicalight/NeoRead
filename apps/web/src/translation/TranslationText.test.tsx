@@ -634,4 +634,5 @@ it("resizes one table column from its handle", async () => {
   const cols = [...host.querySelectorAll("col")].map((col) => col.style.width);
   expect(cols).toEqual(["116px", "120px"]);
   expect(host.querySelector("table")?.style.tableLayout).toBe("fixed");
+  expect(host.querySelector("table")?.hasAttribute("data-resized")).toBe(true);
 });

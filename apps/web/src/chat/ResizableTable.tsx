@@ -97,6 +97,7 @@ export function ResizableTable({ children }: { children: ReactNode }) {
       <div ref={frame} className="resizable-table">
         <table
           ref={table}
+          data-resized={widths ? "" : undefined}
           style={
             widths
               ? {

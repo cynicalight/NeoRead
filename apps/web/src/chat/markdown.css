@@ -86,6 +86,13 @@
   width: max-content;
   min-width: 100%;
 }
+/* Fixed column widths clip each cell to one line with an ellipsis. */
+.resizable-table table[data-resized] th,
+.resizable-table table[data-resized] td {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
 .table-column-handle {
   position: absolute;
   top: 0;
