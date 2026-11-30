@@ -121,7 +121,7 @@ func hasPendingFormulas(m layoutManifest, items []TranslationBlock) bool {
 
 // Formula workers come from the reading settings; 0 turns conversion off.
 const (
-	defaultFormulaConcurrency = 3
+	defaultFormulaConcurrency = 2
 	maxFormulaConcurrency     = 5
 )
 
