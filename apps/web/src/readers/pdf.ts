@@ -49,11 +49,18 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
  * fallback font (1.15-1.4 em), which made highlights overflow the glyphs.
  */
 function textLayerRects(range: Range, page: Element) {
-  const spans = Array.from(
-    page.querySelectorAll(".textLayer span:not(.markedContent)"),
-  )
-    .filter((span) => range.intersectsNode(span))
-    .map((span) => span.getBoundingClientRect());
+  const selector = ".textLayer span:not(.markedContent)";
+  const singleSpan =
+    range.startContainer === range.endContainer &&
+    range.startContainer.nodeType === Node.TEXT_NODE &&
+    range.startContainer.parentElement?.closest(selector);
+  const spans = (
+    singleSpan
+      ? [singleSpan]
+      : Array.from(page.querySelectorAll(selector)).filter((span) =>
+          range.intersectsNode(span),
+        )
+  ).map((span) => span.getBoundingClientRect());
   return Array.from(range.getClientRects()).map((r) => {
     let box: DOMRect | undefined,
       best = 0;
@@ -79,6 +86,18 @@ function textLayerRects(range: Range, page: Element) {
       Math.min(r.bottom, box.bottom) - top,
     );
   });
+}
+
+function normalizedTextRects(range: Range, page: Element, bounds: DOMRect) {
+  if (!bounds.width || !bounds.height) return [];
+  return textLayerRects(range, page)
+    .filter((r) => r.width > 0 && r.height > 0)
+    .map((r) => ({
+      x: (r.x - bounds.x) / bounds.width,
+      y: (r.y - bounds.y) / bounds.height,
+      width: r.width / bounds.width,
+      height: r.height / bounds.height,
+    }));
 }
 
 export class PDFReaderAdapter implements ReaderAdapter {
@@ -597,15 +616,11 @@ export class PDFReaderAdapter implements ReaderAdapter {
       end?.closest(".page") !== page
     )
       return this.clearState();
-    const bounds = page.getBoundingClientRect();
-    const rects = textLayerRects(range, page)
-      .filter((r) => r.width > 0 && r.height > 0)
-      .map((r) => ({
-        x: (r.x - bounds.x) / bounds.width,
-        y: (r.y - bounds.y) / bounds.height,
-        width: r.width / bounds.width,
-        height: r.height / bounds.height,
-      }));
+    const rects = normalizedTextRects(
+      range,
+      page,
+      page.getBoundingClientRect(),
+    );
     this.selection = {
       context: selectionContext(
         range,
@@ -627,6 +642,52 @@ export class PDFReaderAdapter implements ReaderAdapter {
   }
   async highlight(annotations: Annotation[]) {
     this.annotationLayer.setAnnotations(annotations);
+  }
+  paintSentenceUnderlines(marks: { annotation: Annotation; range: Range }[]) {
+    const painted = new Set<Range>();
+    if (this.disposed) return painted;
+    const byPage = new Map<
+      HTMLElement,
+      {
+        bounds: DOMRect;
+        annotations: Map<string, Annotation & { location: PDFLocation }>;
+      }
+    >();
+    for (const { annotation, range } of marks) {
+      if (annotation.location.type !== "pdf") continue;
+      const page = range.startContainer.parentElement
+        ?.closest(".textLayer")
+        ?.closest<HTMLElement>(".page[data-page-number]");
+      if (!page || !this.container.contains(page)) continue;
+      let layout = byPage.get(page);
+      if (!layout) {
+        layout = {
+          bounds: page.getBoundingClientRect(),
+          annotations: new Map(),
+        };
+        byPage.set(page, layout);
+      }
+      const rects = normalizedTextRects(range, page, layout.bounds);
+      if (!rects.length) continue;
+      const existing = layout.annotations.get(annotation.id);
+      if (existing) existing.location.rects!.push(...rects);
+      else
+        layout.annotations.set(annotation.id, {
+          ...annotation,
+          location: {
+            ...annotation.location,
+            page: Number(page.dataset.pageNumber),
+            rects,
+          },
+        });
+      painted.add(range);
+    }
+    this.annotationLayer.setSentenceUnderlines(
+      [...byPage.values()].flatMap(({ annotations }) => [
+        ...annotations.values(),
+      ]),
+    );
+    return painted;
   }
   private paintHighlights() {
     this.annotationLayer.paint();

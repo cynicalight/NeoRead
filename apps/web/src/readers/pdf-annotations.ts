@@ -9,6 +9,7 @@ import {
 // Observe the text layer without intercepting text selection or PDF links.
 export class PDFAnnotationLayer {
   private annotations: Annotation[] = [];
+  private sentenceUnderlines: Annotation[] = [];
   private pressed?: { x: number; y: number };
   private geometryStyles = new WeakMap<
     HTMLElement,
@@ -97,9 +98,19 @@ export class PDFAnnotationLayer {
     this.annotations = annotations;
     this.paint();
   }
+  setSentenceUnderlines(annotations: Annotation[]) {
+    if (!this.sentenceUnderlines.length && !annotations.length) return;
+    this.sentenceUnderlines = annotations;
+    this.paint();
+  }
   paint = () => {
     const byPage = new Map<number, Annotation[]>();
-    for (const annotation of this.annotations) {
+    // Linked underlines share the page renderer; the paired-sentence hook
+    // owns their hit-testing and these live rectangles are never persisted.
+    for (const annotation of [
+      ...this.annotations,
+      ...this.sentenceUnderlines,
+    ]) {
       if (annotation.location.type !== "pdf" || annotation.kind === "bookmark")
         continue;
       const annotations = byPage.get(annotation.location.page) ?? [];

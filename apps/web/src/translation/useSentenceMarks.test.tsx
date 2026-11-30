@@ -72,6 +72,7 @@ function App({
   epub = false,
   reflow = false,
   pdfSurface = false,
+  adapter = engine,
   annotations = [],
   translations = [t],
   searchQuery = "",
@@ -82,6 +83,7 @@ function App({
   /** Reflowed PDF text: source and translation share one paragraph. */
   reflow?: boolean;
   pdfSurface?: boolean;
+  adapter?: ReaderAdapter;
   annotations?: Annotation[];
   translations?: TranslationBlock[];
   searchQuery?: string;
@@ -90,7 +92,7 @@ function App({
   const ref = useRef<HTMLDivElement>(null);
   useSentenceMarks(
     ref,
-    engine,
+    adapter,
     epub ? epubBlocks : blocks,
     translations,
     annotations,
@@ -297,24 +299,30 @@ it("highlights both sentence texts in either direction, clears on drag, and keep
   expect(hover()).toBeUndefined();
 });
 it.each([
-  [false, false, "[data-source]"],
-  [true, false, "[data-epub-run]"],
-  [false, true, "[data-source-sentence]"],
+  [false, false, "[data-source]", "source"],
+  [false, false, "[data-source]", "translation"],
+  [true, false, "[data-epub-run]", "source"],
+  [true, false, "[data-epub-run]", "translation"],
+  [false, true, "[data-source-sentence]", "source"],
+  [false, true, "[data-source-sentence]", "translation"],
 ] as const)(
-  "shows one shared annotation on both sides (EPUB: %s, reflow: %s)",
-  async (epub, reflow, source) => {
+  "shows one shared annotation on both sides (EPUB: %s, reflow: %s, selector: %s, origin: %s)",
+  async (epub, reflow, source, origin) => {
     await act(async () => root.render(<App epub={epub} reflow={reflow} />));
-    await pointer(source, "pointermove", 5);
-    expect(events.sentenceHover).not.toHaveBeenCalled();
-    await pointer("[data-sentence]", "pointermove", 205);
+    const side = origin === "source" ? source : "[data-sentence]";
+    const x = origin === "source" ? 5 : 205;
+    await pointer(side, "pointermove", x);
     const selected = events.sentenceHover.mock.lastCall?.[0] as ReaderSelection;
-    expect(selected.text).toBe("翻译句子。");
+    expect(selected.text).toBe(
+      origin === "source" ? "Original sentence." : "翻译句子。",
+    );
+    expect(selected.anchor).toEqual({ x: x + 45, top: 0, bottom: 20 });
     expect(selected.location.translation).toMatchObject({
       bilingual: true,
       wholeSentence: true,
       sourceText: "Original sentence.",
     });
-    await pointer("[data-sentence]", "pointermove", 215);
+    await pointer(side, "pointermove", x + 10);
     expect(events.sentenceHover).toHaveBeenCalledTimes(1);
     expect(window.getSelection()?.toString()).toBe("");
     const annotation: Annotation = {
@@ -342,6 +350,11 @@ it.each([
       [source, 5],
       ["[data-sentence]", 205],
     ] as const) {
+      await pointer(selector, "pointermove", x);
+      expect(events.sentenceHover).toHaveBeenLastCalledWith(null);
+      expect(events.annotationHover).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ids: ["shared-note"] }),
+      );
       await pointer(selector, "pointerdown", x);
       await pointer(selector, "click", x);
       expect(events.annotation).toHaveBeenLastCalledWith(
@@ -388,6 +401,50 @@ it("keeps the sentence action accessible across the toolbar gap and dismisses it
   } finally {
     toolbar.remove();
   }
+});
+it("repaints the linked PDF underline when the text layer is replaced and keeps the translated range", async () => {
+  const paintSentenceUnderlines = vi.fn(
+    (marks: { annotation: Annotation; range: Range }[]) =>
+      new Set(marks.map(({ range }) => range)),
+  );
+  const adapter = { ...engine, paintSentenceUnderlines };
+  await act(async () => root.render(<App pdfSurface adapter={adapter} />));
+  await pointer("[data-sentence]", "pointermove", 205);
+  const selected = events.sentenceHover.mock.lastCall?.[0] as ReaderSelection;
+  const annotation: Annotation = {
+    id: "shared-underline",
+    documentId: "doc",
+    kind: "underline",
+    color: "#e6b94c",
+    quote: selected.text,
+    note: "",
+    createdAt: "",
+    location: selected.location,
+  };
+  await act(async () =>
+    root.render(
+      <App pdfSurface adapter={adapter} annotations={[annotation]} />,
+    ),
+  );
+  const original = host.querySelector("[data-source]")!;
+  const nativeRange = () => {
+    const marks = paintSentenceUnderlines.mock.lastCall?.[0];
+    expect(marks).toHaveLength(1);
+    expect(marks?.[0].annotation.id).toBe(annotation.id);
+    return marks![0].range;
+  };
+  expect(nativeRange().startContainer).toBe(original.firstChild);
+  const highlight = [...registry.entries()].find(([name]) =>
+    name.includes("-underline-"),
+  )?.[1];
+  expect(texts(highlight)).toEqual(["翻译句子。"]);
+
+  const replacement = document.createTextNode("Original sentence.");
+  await act(async () => {
+    original.replaceChildren(replacement);
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(nativeRange().startContainer).toBe(replacement);
 });
 it("keeps legacy translated marks single-sided regardless of hover association", async () => {
   const annotation: Annotation = {
@@ -807,6 +864,7 @@ it("segments untranslated EPUB source and rejects mismatched translation anchors
   await act(async () => root.render(<App epub translations={[]} />));
   await pointer("[data-epub-run]", "pointermove", 5);
   expect(texts(hover())).toEqual(["Original sentence."]);
+  expect(events.sentenceHover).not.toHaveBeenCalled();
   await act(async () =>
     root.render(
       <App

@@ -55,7 +55,7 @@ const hit = (range: Range, x: number, y: number) =>
   Array.from(range.getClientRects()).some((r) => inside(r, x, y));
 const noSearchResults: SearchResult[] = [];
 
-/** Match saved ranges and show actions on an aligned translated sentence. */
+/** Match saved ranges and show actions on either side of an aligned sentence. */
 export function useSentenceMarks(
   root: RefObject<HTMLDivElement | null>,
   engine: ReaderAdapter | undefined,
@@ -224,6 +224,7 @@ export function useSentenceMarks(
       clearFormulaMarks(host, prefix);
       names = [];
       marks = translatedAnnotationRanges(host, annotations, translations);
+      const sentenceUnderlines: Mark[] = [];
       for (const annotation of annotations) {
         for (const range of pdfSourceMarkRanges(
           host,
@@ -239,12 +240,21 @@ export function useSentenceMarks(
           translations,
           engine,
           sourceRanges,
-        ))
-          marks.push({ annotation, range });
+        )) {
+          const mark = { annotation, range };
+          marks.push(mark);
+          if (
+            annotation.kind === "underline" &&
+            annotation.location.type === "pdf"
+          )
+            sentenceUnderlines.push(mark);
+        }
       }
+      const painted = engine.paintSentenceUnderlines?.(sentenceUnderlines);
       const groups = new Map<string, Range[]>();
       const rules: string[] = [];
       for (const mark of marks) {
+        if (painted?.has(mark.range)) continue;
         const color = /^#[\da-f]{6}$/i.test(mark.annotation.color)
           ? mark.annotation.color.toLowerCase()
           : "#e6b94c";
@@ -508,14 +518,21 @@ export function useSentenceMarks(
       ];
       const blockId = t.blockId;
       const block =
-        fromTranslation && !t.error && latest.current.events.sentenceHover
+        t.sourceHash && !t.error && latest.current.events.sentenceHover
           ? blocks.find((block) => block.id === blockId)
           : undefined;
       activeHover = {
         key: `${t.blockId}:${index}:${fromTranslation}`,
         ranges,
         selection: block
-          ? hoveredSentenceSelection(block, t, index, activeRanges, rects)
+          ? hoveredSentenceSelection(
+              block,
+              t,
+              index,
+              fromTranslation ? "translation" : "source",
+              activeRanges,
+              rects,
+            )
           : null,
       };
       applyPoint(point.x, point.y);
@@ -710,6 +727,7 @@ export function useSentenceMarks(
       latest.current.events.annotationHover?.(null);
       reportSentence(null);
       hover.destroy();
+      engine.paintSentenceUnderlines?.([]);
       names.forEach((name) => registry.delete(name));
       registry.delete(searchName);
       clearFormulaMarks(host, prefix);

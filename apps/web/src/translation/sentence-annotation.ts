@@ -19,6 +19,7 @@ export function hoveredSentenceSelection(
   block: PDFBlock | EPUBReadingBlock,
   translation: TranslationBlock,
   index: number,
+  origin: "source" | "translation",
   ranges: Range[],
   rects: DOMRect[],
 ): ReaderSelection | null {
@@ -28,9 +29,13 @@ export function hoveredSentenceSelection(
     return null;
   const visible = rects.filter((rect) => rect.width > 0 && rect.height > 0);
   if (!visible.length) return null;
-  const text = ranges[0].cloneRange();
-  const last = ranges[ranges.length - 1];
-  text.setEnd(last.endContainer, last.endOffset);
+  let text = sentence.source;
+  if (origin === "translation") {
+    const rendered = ranges[0].cloneRange();
+    const last = ranges[ranges.length - 1];
+    rendered.setEnd(last.endContainer, last.endOffset);
+    text = rendered.toString().trim() || sentence.target;
+  }
 
   const location: DocumentLocation =
     "location" in block
@@ -58,7 +63,7 @@ export function hoveredSentenceSelection(
     location: location.type === "epub" ? location : undefined,
   };
   return {
-    text: text.toString().trim() || sentence.target,
+    text,
     location: { ...location, translation: { ...part, ranges: [part] } },
     anchor: {
       x:

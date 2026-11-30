@@ -666,6 +666,10 @@ export interface ReaderAdapter {
     scroll?: boolean,
   ): Promise<void>;
   sentenceRanges?(passages: PDFPassage[]): Range[];
+  /** Paint linked source underlines over the PDF canvas and return their ranges. */
+  paintSentenceUnderlines?(
+    marks: { annotation: Annotation; range: Range }[],
+  ): ReadonlySet<Range>;
   /** Source marks the adapter draws itself, with their current ranges. */
   annotationRanges?(): { annotation: Annotation; range: Range }[];
   prepareAnnotation?(selection: ReaderSelection): Promise<ReaderSelection>;
