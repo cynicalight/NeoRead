@@ -11,6 +11,7 @@ func TestTableMarkdownRequiresHeaderDelimiter(t *testing.T) {
 		"| A | B |\n|---|:--:|\n| 1 | 2 |":                     "| A | B |\n|---|:--:|\n| 1 | 2 |\n",
 		"```markdown\n| A |\n| --- |\n| x \\| y |\n```":        "| A |\n| --- |\n| x \\| y |\n",
 		"| A |\n| --- |\n\n| B | C |\n| - | - |\n\n* p < 0.05": "| A |\n| --- |\n\n| B | C |\n| - | - |\n\n* p < 0.05\n",
+		"| A | B | C |\n| - | - | - |\n| 1 || 3 |":             "| A | B | C |\n| - | - | - |\n| 1 || 3 |\n",
 	} {
 		if got, err := tableMarkdown(response); err != nil || got != want {
 			t.Errorf("tableMarkdown(%q) = %q, %v; want %q", response, got, err, want)
@@ -22,6 +23,10 @@ func TestTableMarkdownRequiresHeaderDelimiter(t *testing.T) {
 		"| A | B |\n| --- |\n| 1 | 2 |",
 		"| A |\n| --- |\n\n| B |\n| C |",
 		"| A |",
+		// Body rows wider or narrower than the header lose or pad values.
+		"| A | B |\n| --- | --- |\n| 1 | 2 | 3 |",
+		"| A | B |\n| --- | --- |\n| 1 |",
+		"| A |\n| --- |\n\n| B | C |\n| - | - |\n| 1 |",
 		"| A |\n| --- |\n```\ncode\n```",
 	} {
 		if _, err := tableMarkdown(invalid); err == nil {
