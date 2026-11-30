@@ -647,6 +647,21 @@ it("waits for dwell, tolerates line gaps, and cancels pending work on interrupti
   expect(hover()).toBeUndefined();
 });
 
+it("does not report repeated hover changes on scroll with no active sentence", async () => {
+  await act(async () => root.render(<App pdfSurface />));
+  events.annotationHover.mockClear();
+  for (let frame = 0; frame < 30; frame++)
+    host.dispatchEvent(new Event("scroll"));
+  expect(events.annotationHover).not.toHaveBeenCalled();
+  await pointer("[data-sentence]", "pointermove", 210);
+  expect(events.sentenceHover.mock.lastCall?.[0]).not.toBeNull();
+  events.annotationHover.mockClear();
+  host.dispatchEvent(new Event("scroll"));
+  host.dispatchEvent(new Event("scroll"));
+  expect(events.annotationHover).toHaveBeenCalledExactlyOnceWith(null);
+  expect(events.sentenceHover).toHaveBeenLastCalledWith(null);
+});
+
 it.each(["ancestor", "window"] as const)(
   "clears reflow hover and pending dwell when the %s scrolls",
   async (scroller) => {

@@ -104,12 +104,13 @@ export function useSentenceMarks(
     const allMarks = () => [...marks, ...(engine.annotationRanges?.() ?? [])];
     const searchName = `${prefix}-search`;
     const cache = new Map<string, Range[]>();
-    let geometry = new WeakMap<Range, DOMRect[]>();
+    let geometry: WeakMap<Range, DOMRect[]> | undefined;
     const rectsOf = (range: Range) => {
-      let rects = geometry.get(range);
+      const cache = (geometry ??= new WeakMap());
+      let rects = cache.get(range);
       if (!rects) {
         rects = formulaAwareRects([range]);
-        geometry.set(range, rects);
+        cache.set(range, rects);
       }
       return rects;
     };
@@ -191,8 +192,18 @@ export function useSentenceMarks(
       deferClear();
     };
     const interruptHover = () => {
+      geometry = undefined;
+      if (hover instanceof PDFSentenceHover) hover.clear(true);
+      if (
+        !pointer.current &&
+        !activeHover &&
+        !activeAnnotationTarget &&
+        !reportedSentence &&
+        enterTimer === undefined &&
+        leaveTimer === undefined
+      )
+        return;
       latest.current.events.annotationHover?.(null);
-      geometry = new WeakMap();
       pointer.current = undefined;
       cancelEnter();
       cancelLeave();
@@ -201,8 +212,7 @@ export function useSentenceMarks(
       activeMarked = [];
       activeHover = undefined;
       reportSentence(null);
-      if (hover instanceof PDFSentenceHover) hover.clear(true);
-      else hover.clear();
+      if (!(hover instanceof PDFSentenceHover)) hover.clear();
     };
     const targetCache = new Map<string, Range[]>();
     const targetRanges = (blockId: string, index: number) => {
@@ -214,7 +224,7 @@ export function useSentenceMarks(
     const paint = () => {
       frame = 0;
       cache.clear();
-      geometry = new WeakMap();
+      geometry = undefined;
       targetCache.clear();
       hover.invalidate();
       const { annotations, translations, blocks, searchQuery, searchResults } =
@@ -387,7 +397,7 @@ export function useSentenceMarks(
       if (
         !host.contains(target) ||
         target.closest(skipTargets) ||
-        window.getSelection()?.toString().trim()
+        window.getSelection()?.isCollapsed === false
       ) {
         deferClear();
         return;
@@ -552,7 +562,7 @@ export function useSentenceMarks(
       }
     };
     const move = (event: PointerEvent) => {
-      if (event.buttons || window.getSelection()?.toString().trim()) {
+      if (event.buttons || window.getSelection()?.isCollapsed === false) {
         interruptHover();
         return;
       }
@@ -624,7 +634,7 @@ export function useSentenceMarks(
       if (
         !start ||
         Math.hypot(start.x - event.clientX, start.y - event.clientY) > 5 ||
-        (window.getSelection()?.toString().trim() &&
+        (window.getSelection()?.isCollapsed === false &&
           !(event.detail === 2 && latest.current.events.doubleClickAligns?.()))
       )
         return;
