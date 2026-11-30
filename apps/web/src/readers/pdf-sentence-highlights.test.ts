@@ -4,6 +4,8 @@ import type { PDFPageProxy } from "pdfjs-dist";
 import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
 import { translatedSelection } from "../translation/selection";
+import { sourcePassage } from "../translation/sentence-links";
+import { reflowSourceParts } from "../translation/reflow";
 import oze from "./fixtures/oze-sentence-alignment.json";
 vi.mock("pdfjs-dist", () => ({
   Util: { transform: (_a: number[], b: number[]) => b },
@@ -69,6 +71,31 @@ beforeEach(() => {
     configurable: true,
     value: () => [new DOMRect(100, 100, 800, 20)],
   });
+});
+
+it("displays screenshot corrections and highlights the original extracted sentence", () => {
+  const anchor = "The confi dence interval is $1o$.";
+  const source = "The confidence interval is $1\\operatorname{\\sigma}$.";
+  currentBlock = { ...block, text: `${anchor} The sample is fixed.` };
+  const span = page.querySelector(".textLayer span")!;
+  span.textContent = currentBlock.text;
+  span.parentElement!.replaceChildren(span);
+  const translation: TranslationBlock = {
+    blockId: currentBlock.id,
+    sourceHash: "hash",
+    status: "complete",
+    sentences: [
+      { source, anchor, sourceFromImage: true, target: "译文。" },
+      { source: "The sample is fixed.", target: "样本是固定的。" },
+    ],
+  };
+  expect(reflowSourceParts(currentBlock.text, translation)[0]).toEqual({
+    text: `${anchor} `,
+    display: `${source} `,
+  });
+  expect(
+    nav.sentenceRanges([sourcePassage(translation, 0)]).map(String),
+  ).toEqual([anchor]);
 });
 
 it("maps the real page 6 cached sentences to PDF text despite displaced mathematical subscripts", async () => {

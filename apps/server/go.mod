@@ -3,6 +3,7 @@ module neoread.local/server
 go 1.26.5
 
 require (
+	github.com/clipperhouse/uax29/v2 v2.7.0
 	github.com/gofrs/flock v0.13.0
 	github.com/google/uuid v1.6.0
 	github.com/readium/go-toolkit v0.16.1

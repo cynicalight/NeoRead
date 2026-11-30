@@ -6287,6 +6287,8 @@ export interface components {
             target: string;
             /** @description Extracted text this sentence covers when it differs from source; used to locate the sentence in the PDF text layer. */
             anchor?: string;
+            /** @description Source text checked against the original PDF crop. */
+            sourceFromImage?: boolean;
         };
         TranslationBlock: {
             blockId: string;

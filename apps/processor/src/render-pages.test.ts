@@ -1,4 +1,5 @@
 import { build } from "esbuild";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -76,6 +77,34 @@ it("renders every requested PDF page beyond the former eight-page limit", async 
       expect(image.readUInt32BE(16)).toBe(200);
       expect(image.readUInt32BE(20)).toBe(200);
     }
+    const crops = join(directory, "crops");
+    await mkdir(crops);
+    const cropped = spawnSync(
+      process.execPath,
+      [
+        entry,
+        "--input",
+        input,
+        "--output",
+        crops,
+        "--pages",
+        "1",
+        "--crop",
+        "0.125,0.5,0.5,0.5",
+      ],
+      { encoding: "utf8", timeout: 20000 },
+    );
+    expect(cropped.status, cropped.stderr).toBe(0);
+    const image = await loadImage(await readFile(join(crops, "page-1.png")));
+    expect([image.width, image.height]).toEqual([100, 100]);
+    const context = createCanvas(100, 100).getContext("2d");
+    context.drawImage(image, 0, 0);
+    expect(Array.from(context.getImageData(10, 30, 1, 1).data)).toEqual([
+      255, 0, 0, 255,
+    ]);
+    expect(Array.from(context.getImageData(60, 30, 1, 1).data)).toEqual([
+      255, 255, 255, 255,
+    ]);
     const invalid = spawnSync(
       process.execPath,
       [entry, "--input", input, "--output", output, "--pages", "11"],

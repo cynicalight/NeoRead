@@ -20,6 +20,8 @@ type TranslationSentence struct {
 	// Anchor is the extracted text the sentence covers, set when it differs
 	// from Source. Readers locate sentences in the PDF text layer by it.
 	Anchor string `json:"anchor,omitempty"`
+	// SourceFromImage identifies text checked against the original PDF crop.
+	SourceFromImage bool `json:"sourceFromImage,omitempty"`
 }
 type TranslationBlock struct {
 	BlockID         string                `json:"blockId"`
@@ -369,6 +371,8 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 	respond(w, 202, map[string]bool{"queued": true})
 }
 
+var errTranslationSourceAlignment = errors.New("原文句子未完整对应，请重试此段")
+
 func parseTranslation(raw, source string) ([]TranslationSentence, error) {
 	return parseTranslationSource(raw, source, true)
 }
@@ -390,21 +394,35 @@ func parseTranslationSource(raw, source string, repairPDF bool) ([]TranslationSe
 	var joined strings.Builder
 	for i, sentence := range out.Sentences {
 		out.Sentences[i].Anchor = ""
+		out.Sentences[i].SourceFromImage = false
 		if strings.TrimSpace(sentence.Source) == "" || strings.TrimSpace(sentence.Target) == "" {
 			return nil, errors.New("译文存在空句，请重试此段")
 		}
-		joined.WriteString(sentence.Source)
+		if repairPDF {
+			out.Sentences[i].Source = repairTranslatedMath(sentence.Source)
+			out.Sentences[i].Target = repairTranslatedMath(sentence.Target)
+		}
+		joined.WriteString(out.Sentences[i].Source)
 		joined.WriteByte(' ')
 	}
 	normalize := func(v string) string { return strings.Join(strings.Fields(v), "") }
-	if normalize(joined.String()) == normalize(source) {
-		return out.Sentences, nil
+	if normalize(joined.String()) != normalize(source) {
+		if !repairPDF || !similarText(joined.String(), source) {
+			return nil, errTranslationSourceAlignment
+		}
+		for i, anchor := range alignAnchors(source, out.Sentences) {
+			if strings.TrimSpace(anchor) == "" {
+				return nil, errTranslationSourceAlignment
+			}
+			out.Sentences[i].Anchor = anchor
+		}
 	}
-	if !repairPDF || !similarText(joined.String(), source) {
-		return nil, errors.New("原文句子未完整对应，请重试此段")
-	}
-	for i, anchor := range alignAnchors(source, out.Sentences) {
-		out.Sentences[i].Anchor = anchor
+	if repairPDF {
+		for _, pair := range out.Sentences {
+			if hasMathSource(pair.Source) && (!matchingMathDecorations(pair.Source, pair.Target) || !matchingInlineFormulas(pair.Source, pair.Target, false)) {
+				return nil, errTranslationMath
+			}
+		}
 	}
 	return out.Sentences, nil
 }
