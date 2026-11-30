@@ -264,6 +264,7 @@ export function PDFReadingView({
         top: number;
         height: number;
         viewportHeight: number;
+        maxTop: number;
       }
     | undefined
   >(undefined);
@@ -413,6 +414,13 @@ export function PDFReadingView({
     [searchResults],
   );
   const searchHits = useMemo(() => new Set(searchBlockIds), [searchBlockIds]);
+  const sourceAnnotations = useMemo(
+    () =>
+      annotations.filter(
+        (item) => item.location.type !== "pdf" || !item.location.translation,
+      ),
+    [annotations],
+  );
   // Paragraphs whose current translation carries a saved translation mark.
   const annotatedIds = useMemo(() => {
     const ids = new Set<string>();
@@ -475,20 +483,27 @@ export function PDFReadingView({
       if (geometry?.node !== node || geometry.host !== host) {
         const rect = node.getBoundingClientRect();
         const viewport = host.getBoundingClientRect();
+        const scrollHeight = host.scrollHeight;
         geometry = {
           node,
           host,
           top: host.scrollTop + rect.top - viewport.top,
           height: rect.height,
           viewportHeight: viewport.height,
+          maxTop: scrollHeight
+            ? Math.max(0, scrollHeight - host.clientHeight)
+            : Infinity,
         };
         followGeometry.current = geometry;
       }
       const top = Math.max(
         0,
-        geometry.top +
-          geometry.height * anchor.fraction -
-          geometry.viewportHeight / 2,
+        Math.min(
+          geometry.maxTop,
+          geometry.top +
+            geometry.height * anchor.fraction -
+            geometry.viewportHeight / 2,
+        ),
       );
       if (Math.abs(host.scrollTop - top) > 0.5) host.scrollTop = top;
       return;
@@ -1190,6 +1205,7 @@ export function PDFReadingView({
       pane.current,
       translationRows.current.nodes,
       blockAttribute,
+      true,
     );
     if (anchor) recordReading(anchor);
     return anchor;
@@ -1439,9 +1455,7 @@ export function PDFReadingView({
               active={active}
               document={doc}
               theme={theme}
-              annotations={annotations.filter(
-                (a) => a.location.type !== "pdf" || !a.location.translation,
-              )}
+              annotations={sourceAnnotations}
               blocks={blocks}
               onReady={ready}
               events={{
@@ -1651,6 +1665,7 @@ export function PDFReadingView({
                     formulaNumber={equationNumbers.byFormula.get(block.id)}
                     documentId={doc.id}
                     renderImage={blockImages?.url}
+                    releaseImage={blockImages?.release}
                     imageTheme={imageKey}
                     paused={paused}
                     events={rowEvents}
@@ -1686,6 +1701,7 @@ export function PDFReadingView({
                 translation={activePopup}
                 documentId={doc.id}
                 renderImage={blockImages?.url}
+                releaseImage={blockImages?.release}
                 imageTheme={imageKey}
                 retry={() => void translate(popup.block.id)}
                 paused={
@@ -1735,6 +1751,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   formulaNumber,
   documentId,
   renderImage,
+  releaseImage,
   imageTheme,
   paused,
   events,
@@ -1749,6 +1766,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   formulaNumber?: string;
   documentId: string;
   renderImage: ComponentProps<typeof TranslationText>["renderImage"];
+  releaseImage: ComponentProps<typeof TranslationText>["releaseImage"];
   imageTheme: string;
   paused: boolean;
   events: PDFRowEvents;
@@ -1762,6 +1780,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       translation={translation}
       documentId={documentId}
       renderImage={renderImage}
+      releaseImage={releaseImage}
       imageTheme={imageTheme}
       retry={retry}
       paused={paused}

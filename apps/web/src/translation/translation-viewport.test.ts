@@ -27,5 +27,9 @@ it.each(["data-translation-block", "data-reflow-block"] as const)(
 
     host.getBoundingClientRect = () => new DOMRect(0, 102400, 500, 200);
     expect(translationReadingAnchor(host, rows, attribute)).toBeUndefined();
+    expect(translationReadingAnchor(host, rows, attribute, true)).toEqual({
+      blockId: "row-1023",
+      fraction: 1,
+    });
   },
 );

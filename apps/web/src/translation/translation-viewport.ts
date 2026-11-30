@@ -48,12 +48,16 @@ export function translationReadingAnchor(
   host: HTMLElement,
   nodes: readonly HTMLElement[],
   attribute: TranslationRowAttribute,
+  keepLast = false,
 ): ReadingAnchor | undefined {
   const viewport = host.getBoundingClientRect();
   if (!viewport.height) return;
   const y = viewport.top + viewport.height * 0.5;
   const match = translationBlockAt(nodes, y);
-  if (!match) return;
+  if (!match) {
+    const blockId = keepLast && nodes.at(-1)?.getAttribute(attribute);
+    return blockId ? { blockId, fraction: 1 } : undefined;
+  }
   const blockId = match.node.getAttribute(attribute);
   if (!blockId) return;
   return {
