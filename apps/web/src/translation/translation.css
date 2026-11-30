@@ -414,6 +414,23 @@
 .translation-formula-number {
   white-space: nowrap;
 }
+/*
+ * Wide formulas and tables scroll sideways. The thin scrollbar always keeps
+ * its space, so hovering only reveals the thumb and nothing shifts.
+ */
+.translation-document
+  :is(.translation-formula-content, .markdown-table, .markdown-math.display) {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.translation-document
+  :is(
+    .translation-formula-content,
+    .markdown-table,
+    .markdown-math.display
+  ):hover {
+  scrollbar-color: var(--muted-foreground) transparent;
+}
 
 .translation-formula-status,
 .translation-table-status {
