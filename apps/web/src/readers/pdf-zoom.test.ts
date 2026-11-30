@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { defaultTheme, type Document } from "@neoread/core";
+import type { PDFPageProxy } from "pdfjs-dist";
 
 const state = vi.hoisted(() => ({
   scale: 1,
@@ -52,8 +53,16 @@ vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
       return this.options.viewer;
     }
     currentPageNumber = 1;
+    private pdfPage?: PDFPageProxy;
     getPageView() {
-      return state.pageNode ? { div: state.pageNode } : undefined;
+      if (state.pageNode)
+        return {
+          div: state.pageNode,
+          pdfPage: this.pdfPage,
+          setPdfPage: (page: PDFPageProxy) => {
+            this.pdfPage = page;
+          },
+        };
     }
     _getVisiblePages() {
       const view = this.getPageView();

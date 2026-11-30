@@ -74,9 +74,14 @@ export class PDFReadingNavigation {
       }
     }
   }
-  async goTo(page: number, point?: { x: number; y: number }) {
+  async goTo(
+    page: number,
+    point?: { x: number; y: number },
+    loadedPage?: pdfjs.PDFPageProxy,
+  ) {
     this.interrupt();
     const operation = ++this.operation;
+    if (!(await this.preparePage(page, operation, loadedPage))) return false;
     const node = this.pageNode(page);
     if (!node || this.disposed || operation !== this.operation) return false;
     this.onFocus(null);
@@ -91,6 +96,20 @@ export class PDFReadingNavigation {
   }
   private pageNode(n: number) {
     return this.viewer.getPageView(n - 1)?.div as HTMLElement | undefined;
+  }
+  private async preparePage(
+    n: number,
+    operation: number,
+    loadedPage?: pdfjs.PDFPageProxy,
+  ) {
+    const view = this.viewer.getPageView(n - 1);
+    if (!view || this.disposed) return;
+    if (view.pdfPage) return view.pdfPage;
+    const page = loadedPage ?? (await this.page(n));
+    if (this.disposed || operation !== this.operation) return;
+    // Unloaded PDF.js views use the first page's dimensions as a placeholder.
+    if (!view.pdfPage) view.setPdfPage(page);
+    return page;
   }
   private scrolled = () => {
     if (!this.events.readingAnchor) return;
@@ -200,8 +219,8 @@ export class PDFReadingNavigation {
     const operation = ++this.operation;
     this.moving = true;
     try {
-      const page = await this.page(block.page);
-      if (this.disposed || operation !== this.operation) return false;
+      const page = await this.preparePage(block.page, operation);
+      if (!page || this.disposed || operation !== this.operation) return false;
       const node = this.pageNode(block.page);
       if (!node || !this.host.clientWidth || !this.host.clientHeight)
         return false;
@@ -321,6 +340,12 @@ export class PDFReadingNavigation {
     if (!block || isPDFPageDecoration(block)) return;
     this.interrupt();
     const operation = ++this.operation;
+    if (
+      !this.viewer.getPageView(block.page - 1)?.pdfPage &&
+      !(await this.preparePage(block.page, operation))
+    )
+      return;
+    if (this.disposed || operation !== this.operation) return;
     const node = this.pageNode(block.page);
     if (!node) return;
     const r = node.getBoundingClientRect(),

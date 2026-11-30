@@ -170,7 +170,7 @@ it("cancels an in-flight page move on pointer input without reporting the destin
     new DOMRect(0, 1200 - host.scrollTop, 800, 1000);
   const nav = new PDFReadingNavigation(
     host,
-    { getPageView: () => ({ div: node }) } as unknown as PDFViewer,
+    { getPageView: () => ({ div: node, pdfPage: {} }) } as unknown as PDFViewer,
     vi.fn(),
     () => [],
     { location: vi.fn(), selection: vi.fn() },
@@ -189,6 +189,51 @@ it("cancels an in-flight page move on pointer input without reporting the destin
     nav.destroy();
   }
 });
+it("uses the destination page's dimensions before scrolling to an unloaded PDF block", async () => {
+  const host = document.createElement("div");
+  const node = document.createElement("div");
+  Object.defineProperty(host, "clientHeight", { value: 600 });
+  host.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  let height = 1000;
+  node.getBoundingClientRect = () =>
+    new DOMRect(0, 1200 - host.scrollTop, 800, height);
+  const view = {
+    div: node,
+    pdfPage: undefined as PDFPageProxy | undefined,
+    setPdfPage(page: PDFPageProxy) {
+      this.pdfPage = page;
+      height = 1800;
+    },
+  };
+  const page = {} as PDFPageProxy;
+  const load = vi.fn(async () => page);
+  const nav = new PDFReadingNavigation(
+    host,
+    { getPageView: () => view } as unknown as PDFViewer,
+    load,
+    () => [
+      {
+        id: "follow",
+        page: 2,
+        label: "text",
+        text: "Paragraph",
+        bounds: { x: 0.1, y: 0.2, width: 0.8, height: 0.4 },
+      },
+    ],
+    { location: vi.fn(), selection: vi.fn() },
+  );
+  try {
+    await nav.follow({ blockId: "follow", fraction: 0.5 });
+    expect(host.scrollTop).toBe(1620);
+    expect(view.pdfPage).toBe(page);
+    await nav.follow({ blockId: "follow", fraction: 0.25 });
+    expect(host.scrollTop).toBe(1440);
+    expect(load).toHaveBeenCalledExactlyOnceWith(2);
+  } finally {
+    nav.destroy();
+  }
+});
+
 it("applies continuous follow positions without restarting a scroll animation", async () => {
   const host = document.createElement("div"),
     node = document.createElement("div");

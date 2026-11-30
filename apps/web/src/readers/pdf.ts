@@ -237,7 +237,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     });
     this.bus.on(
       "pagerendered",
-      (event: { error?: unknown; isDetailView?: boolean }) => {
+      (event: { pageNumber: number; error?: unknown; isDetailView?: boolean }) => {
         if (event?.error && !this.renderErrorReported) {
           this.renderErrorReported = true;
           reportDiagnostic({
@@ -246,7 +246,9 @@ export class PDFReaderAdapter implements ReaderAdapter {
             detail: `pipeline=${pdfObjectColors(this.theme) ? "object-colors" : "original"}; layer=${event.isDetailView ? "detail" : "page"}`,
           });
         }
-        this.paintHighlights();
+        // Detail canvases replace pixels without changing page or text geometry.
+        if (event.isDetailView) return;
+        this.annotationLayer.paint(event.pageNumber);
         this.locationHighlight.paint();
         this.navigation.repaint();
         this.blocks.repaint();
@@ -256,7 +258,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       // Scan lines join the text layer before anything searches its text.
       if (event?.pageNumber) this.ocrText.paint(event.pageNumber);
       this.navigation.repaint();
-      this.figureLinks.repaint();
+      this.figureLinks.repaint(event?.pageNumber);
       this.locationHighlight.paint();
     });
     document.addEventListener("mouseup", this.onMouseUp);
@@ -306,6 +308,10 @@ export class PDFReaderAdapter implements ReaderAdapter {
   async open(doc: Document) {
     this.task = pdfjs.getDocument({
       url: publicationURL(doc.id, "original.pdf"),
+      // Fetch visible/restored pages on demand instead of loading the whole file.
+      disableAutoFetch: true,
+      disableStream: true,
+      rangeChunkSize: 256 * 1024,
       cMapUrl: "/pdf-assets/cmaps/",
       cMapPacked: true,
       standardFontDataUrl: "/pdf-assets/standard_fonts/",
@@ -384,7 +390,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       );
     }
     if (this.disposed || request !== this.navigationRequest) return;
-    const completed = await this.navigation.goTo(page, point);
+    const completed = await this.navigation.goTo(page, point, pdfPage);
     if (!completed || this.disposed || request !== this.navigationRequest)
       return;
     this.location = { ...location, page };
@@ -688,9 +694,6 @@ export class PDFReaderAdapter implements ReaderAdapter {
       ]),
     );
     return painted;
-  }
-  private paintHighlights() {
-    this.annotationLayer.paint();
   }
   async setTheme(theme: ReaderTheme) {
     const previous = this.theme;

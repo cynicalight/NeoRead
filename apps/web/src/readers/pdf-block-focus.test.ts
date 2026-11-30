@@ -111,6 +111,13 @@ function setup() {
   });
   const focus = vi.fn(),
     anchor = vi.fn();
+  const views = nodes.map((div) => ({
+    div,
+    pdfPage: undefined as PDFPageProxy | undefined,
+    setPdfPage(page: PDFPageProxy) {
+      this.pdfPage = page;
+    },
+  }));
   const page = vi.fn(
     async () =>
       ({ getViewport: () => ({ width: 750, height: 900 }) }) as PDFPageProxy,
@@ -128,7 +135,7 @@ function setup() {
     updateScale: vi.fn(({ scaleFactor }: { scaleFactor: number }) => {
       scale = Math.round(scale * scaleFactor * 100) / 100;
     }),
-    getPageView: (i: number) => ({ div: nodes[i] }),
+    getPageView: (i: number) => views[i],
     _getVisiblePages: () => ({
       views: nodes.map((div, index) => ({ id: index + 1, view: { div } })),
     }),
