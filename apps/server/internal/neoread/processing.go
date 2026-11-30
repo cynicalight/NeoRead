@@ -563,10 +563,19 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	go func() { defer workers.Done(); s.paperRefreshWorker(ctx) }()
 	return func() { cancel(); workers.Wait() }
 }
+
+// wakeProcessing resumes work that waited for a connection. Callers may hold
+// configMu (a config save wakes under it), so nothing here takes configMu.
 func (s *Server) wakeProcessing() {
 	if _, err := s.Store.DB.Exec("UPDATE document_overview_jobs SET status='queued',error='' WHERE status='waiting'"); err != nil {
 		log.Printf("cannot wake overview jobs: %v", err)
 	}
+	s.wakeTranslations()
+	// After processingMu is released: admitting conversions takes it again.
+	s.queueWaitingConversions()
+}
+
+func (s *Server) wakeTranslations() {
 	s.processingMu.Lock()
 	defer s.processingMu.Unlock()
 	s.processingWakes.Add(1)
@@ -594,14 +603,13 @@ func (s *Server) wakeProcessing() {
 		p.wakeStages = true
 		_ = s.Store.saveProcessing(p)
 	}
-	// A connection that now reads images admits the conversions that waited.
-	s.queueWaitingConversions()
 }
 
 // queueWaitingConversions admits conversions whose document waited for a
-// vision route; the image queue then picks them up on its next pass.
+// vision route; the image queue then picks them up on its next pass. It reads
+// the stored config directly because its caller may already hold configMu.
 func (s *Server) queueWaitingConversions() {
-	if !s.formulaAgentReady(s.aiConfig()) {
+	if !s.formulaAgentReady(s.readAIConfig()) {
 		return
 	}
 	s.processingMu.Lock()

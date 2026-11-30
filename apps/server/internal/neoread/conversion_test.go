@@ -2,8 +2,11 @@ package neoread
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 )
 
 // drainConversions runs the image queue to completion the way the worker does:
@@ -108,4 +111,49 @@ func databaseDigest(t *testing.T, s *Server) string {
 		t.Fatal(err)
 	}
 	return digest
+}
+
+// A config save wakes waiting work while holding configMu. Admitting the
+// conversions that waited for a vision route must neither take configMu nor
+// re-enter processingMu, or the save never returns.
+func TestVisionWakeAdmitsWaitingConversionsUnderConfigLock(t *testing.T) {
+	s, p, m := formulaFixture(t)
+	text := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		input := readTranslationInput(t, r)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, para := range input.Batch.Paragraphs {
+			sendTranslationDelta(w, translationParagraphLine(para))
+		}
+		finishTranslationStream(w)
+	}))
+	defer text.Close()
+	configureTranslationTest(t, s, text.URL)
+	if err := s.learnPDF(context.Background(), &p); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.processTranslation(context.Background(), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ = s.Store.processing("doc"); p.Converting == nil || p.Converting.Status != "waiting" {
+		t.Fatalf("conversions did not wait for vision: %+v", p.Converting)
+	}
+	configureFormulaTest(t, s, text.URL, text.URL)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.configMu.Lock()
+		defer s.configMu.Unlock()
+		s.wakeProcessing()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("waking under configMu deadlocked")
+	}
+	if row := conversionStatus(t, s, m.Blocks[0]); row.Status != "pending" {
+		t.Fatalf("waiting conversion not admitted: %+v", row)
+	}
+	if p, _ = s.Store.processing("doc"); p.Converting == nil || p.Converting.Status != "running" {
+		t.Fatalf("conversion stage still waiting: %+v", p.Converting)
+	}
 }
