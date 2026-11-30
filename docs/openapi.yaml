@@ -3918,7 +3918,58 @@
                 },
             },
         },
-      "/api/documents/{id}/translations":
+      "/api/documents/{id}/conversions":
+    {
+      "post":
+        {
+          "description": "Queue one block's image conversion immediately, independent of any translation run. Only formulas and tables have conversions; text rows are untouched.",
+          "parameters":
+            [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": { "type": "string" },
+              },
+            ],
+          "requestBody":
+            {
+              "required": true,
+              "content":
+                {
+                  "application/json":
+                    {
+                      "schema":
+                        {
+                          "type": "object",
+                          "required": ["blockId"],
+                          "properties": { "blockId": { "type": "string" } },
+                        },
+                    },
+                },
+            },
+          "responses":
+            {
+              "202":
+                {
+                  "description": "Queued for the image worker",
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "properties":
+                                { "queued": { "type": "boolean" } },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    },
+  "/api/documents/{id}/translations":
         {
           "get":
             {
@@ -3995,12 +4046,6 @@
                                       "type": "boolean",
                                       "default": false,
                                       "description": "Explicitly retranslate only blockId. Requires a nonempty blockId.",
-                                    },
-                                  "table":
-                                    {
-                                      "type": "boolean",
-                                      "default": false,
-                                      "description": "Redo only the table conversion of blockId, keeping a captioned table's caption translation. Implies force.",
                                     },
                                 },
                             },

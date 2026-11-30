@@ -48,7 +48,24 @@ func (m layoutManifest) translationParagraphs() []translationParagraph {
 	}
 	return out
 }
+
+// translationItems lists every work unit, text rows and image conversions:
+// one block can own both, keyed apart by source hash.
 func (m layoutManifest) translationItems() []TranslationBlock {
+	out := []TranslationBlock{}
+	for _, b := range m.Blocks {
+		if needsTranslation(b) {
+			out = append(out, newTranslation(b))
+		}
+		if item, ok := conversionItem(b); ok {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// textItems lists only the rows the text queue translates.
+func (m layoutManifest) textItems() []TranslationBlock {
 	out := []TranslationBlock{}
 	for _, b := range m.Blocks {
 		if needsTranslation(b) {

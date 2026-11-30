@@ -73,9 +73,30 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法读取译文")
 		return
 	}
-	sourceHashes := map[string]string{}
+	// Each block owns a text row and, for images, a conversion row. Track both
+	// by hash so a table's conversion and its caption each update the reader.
+	expected := map[string]map[string]bool{}
 	for _, item := range m.translationItems() {
-		sourceHashes[item.BlockID] = item.SourceHash
+		if expected[item.BlockID] == nil {
+			expected[item.BlockID] = map[string]bool{}
+		}
+		expected[item.BlockID][item.SourceHash] = true
+	}
+	blocks := map[string]PDFBlock{}
+	if layout, ok := m.(layoutManifest); ok {
+		for _, b := range layout.Blocks {
+			blocks[b.ID] = b
+		}
+	}
+	rows := map[string]map[string]TranslationBlock{}
+	for _, item := range items {
+		if item.Conversion == "" {
+			continue
+		}
+		if rows[item.BlockID] == nil {
+			rows[item.BlockID] = map[string]TranslationBlock{}
+		}
+		rows[item.BlockID][item.SourceHash] = item
 	}
 	ch := make(chan TranslationBlock, 64)
 	if s.translationSubscribers == nil {
@@ -126,11 +147,32 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 			if allowed != nil && !allowed[block.BlockID] {
 				continue
 			}
-			if hash, known := sourceHashes[block.BlockID]; known && hash != block.SourceHash {
+			if hashes, known := expected[block.BlockID]; known && !hashes[block.SourceHash] {
 				continue
 			}
-			sourceHashes[block.BlockID] = block.SourceHash
-			if send("translation", block) != nil {
+			if block.Conversion == "" {
+				if send("translation", block) != nil {
+					return
+				}
+				continue
+			}
+			// A conversion updates the block's composed entry.
+			if rows[block.BlockID] == nil {
+				rows[block.BlockID] = map[string]TranslationBlock{}
+			}
+			rows[block.BlockID][block.SourceHash] = block
+			b, ok := blocks[block.BlockID]
+			if !ok {
+				continue
+			}
+			item := TranslationBlock{BlockID: b.ID, Sentences: []TranslationSentence{}}
+			for _, known := range items {
+				if known.BlockID == b.ID {
+					item = known
+					break
+				}
+			}
+			if send("translation", composeBlock(b, item, rows[b.ID])) != nil {
 				return
 			}
 		case <-heartbeat.C:

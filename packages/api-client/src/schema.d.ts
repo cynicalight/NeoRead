@@ -3682,6 +3682,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/conversions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Queue one block's image conversion immediately, independent of any translation run. Only formulas and tables have conversions; text rows are untouched. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        blockId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Queued for the image worker */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            queued?: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/translations": {
         parameters: {
             query?: never;
@@ -3740,11 +3786,6 @@ export interface paths {
                          * @default false
                          */
                         force?: boolean;
-                        /**
-                         * @description Redo only the table conversion of blockId, keeping a captioned table's caption translation. Implies force.
-                         * @default false
-                         */
-                        table?: boolean;
                     };
                 };
             };

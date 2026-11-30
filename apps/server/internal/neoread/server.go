@@ -200,6 +200,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/translations/export", s.exportTranslation)
 	mux.HandleFunc("GET /api/documents/{id}/translations/stream", s.streamTranslations)
 	mux.HandleFunc("POST /api/documents/{id}/translations", s.requestTranslation)
+	mux.HandleFunc("POST /api/documents/{id}/conversions", s.requestConversions)
 	mux.HandleFunc("PATCH /api/documents/{id}", s.updateDocument)
 	mux.HandleFunc("PUT /api/documents/{id}/cover", s.saveDocumentCover)
 	mux.HandleFunc("DELETE /api/documents/{id}", s.deleteDocument)
@@ -315,7 +316,14 @@ func (s *Server) Handler() http.Handler {
 		if value, exists := v["formulaConcurrency"]; exists {
 			n, ok := value.(float64)
 			if !ok || n < 0 || n > maxFormulaConcurrency || n != float64(int(n)) {
-				fail(w, 400, "公式转换并发数须为 0—5 的整数")
+				fail(w, 400, "公式与表格转换并发数须为 0—5 的整数")
+				return
+			}
+		}
+		if value, exists := v["textTranslationConcurrency"]; exists {
+			n, ok := value.(float64)
+			if !ok || n < minTextConcurrency || n > maxTextConcurrency || n != float64(int(n)) {
+				fail(w, 400, "文本翻译并发数须为 1—5 的整数")
 				return
 			}
 		}

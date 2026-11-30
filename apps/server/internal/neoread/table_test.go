@@ -38,22 +38,19 @@ func TestTableMarkdownRequiresHeaderDelimiter(t *testing.T) {
 	}
 }
 
-// Text batches save fresh caption records while the table converts; neither
-// save may drop the other's result.
-func TestTableConversionAndCaptionKeepEachOther(t *testing.T) {
+// A captioned table owns two rows: its caption text and its conversion. Each
+// is written by its own queue, so neither can overwrite the other.
+func TestTableCaptionAndConversionAreSeparateRows(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	table := m.Blocks[1]
 	caption := newTranslation(table)
-	caption.Table = nil
-	caption.Status, caption.Sentences = "running", []TranslationSentence{}
-	if err := s.saveTranslation("doc", caption); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.saveTableConversion("doc", table, "complete", "| A |\n| --- |\n", ""); err != nil {
-		t.Fatal(err)
-	}
 	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
 	if err := s.saveTranslation("doc", caption); err != nil {
+		t.Fatal(err)
+	}
+	conv, _ := conversionItem(table)
+	conv.Status, conv.TableMarkdown = "complete", "| A |\n| --- |\n"
+	if err := s.saveConversionRow("doc", conv); err != nil {
 		t.Fatal(err)
 	}
 	items, err := s.translations("doc", m)
@@ -64,17 +61,23 @@ func TestTableConversionAndCaptionKeepEachOther(t *testing.T) {
 	if got.Status != "complete" || len(got.Sentences) != 1 || got.Table == nil || got.Table.Status != "complete" || got.Table.Markdown != "| A |\n| --- |\n" {
 		t.Fatalf("%+v %+v", got, got.Table)
 	}
-	// A reparsed table image invalidates the conversion but not the caption.
+	// The caption row keeps nothing of the conversion, so re-saving it cannot
+	// drop the result.
+	if items, _ = s.translations("doc", m); items[1].Conversion != "" {
+		t.Fatalf("caption composed as a conversion: %+v", items[1])
+	}
+	// A reparsed table image is a different row: the old conversion no longer
+	// applies and the caption translation stays.
 	table.Text = "NEW CELLS"
 	m.Blocks[1] = table
 	items, _ = s.translations("doc", m)
-	if got = items[1]; got.Status != "complete" || got.Table == nil || got.Table.Markdown != "" || !needsTableConversion(table, got) {
+	if got = items[1]; got.Status != "complete" || got.Table == nil || got.Table.Markdown != "" || got.Table.Status != "idle" {
 		t.Fatalf("stale conversion kept: %+v %+v", got, got.Table)
 	}
 }
 
-// A captionless table has no text to translate: its record status is the
-// conversion's. It stays idle, outside progress, until a run queues it.
+// A captionless table is only a conversion; it stays idle, outside progress,
+// until a run queues it.
 func TestCaptionlessTableConvertsAsOwnRecord(t *testing.T) {
 	s, _, m := formulaFixture(t)
 	table := m.Blocks[1]
@@ -91,17 +94,15 @@ func TestCaptionlessTableConvertsAsOwnRecord(t *testing.T) {
 	if done, total := translationCounts(items); len(items) != 1 || items[0].Status != "idle" || total != 0 || done != 0 {
 		t.Fatalf("unrequested captionless table counted: %+v", items)
 	}
-	if err := s.queueTables("doc", m, items); err != nil {
+	if err := s.queueConversions("doc", m, m.Blocks, true); err != nil {
 		t.Fatal(err)
 	}
 	if items, _ = s.translations("doc", m); items[0].Status != "pending" {
 		t.Fatalf("run did not queue the table: %+v", items[0])
 	}
-	if err := s.convertImageBlocks(t.Context(), "doc", m, 1); err != nil {
-		t.Fatal(err)
-	}
+	drainConversions(t, s, 1)
 	items, _ = s.translations("doc", m)
-	if done, total := translationCounts(items); done != 1 || total != 1 || items[0].Table.Markdown != "| A |\n| --- |\n| 1 |\n" {
+	if done, total := conversionCounts(items); done != 1 || total != 1 || items[0].Table.Markdown != "| A |\n| --- |\n| 1 |\n" {
 		t.Fatalf("%+v %+v", items[0], items[0].Table)
 	}
 	// The command line's translation side includes it despite no source text.
@@ -119,26 +120,50 @@ func TestCaptionlessTableConvertsAsOwnRecord(t *testing.T) {
 	}
 }
 
-// Converting a captioned table again redoes only the conversion: the finished
-// caption translation stays, so no text request is needed.
-func TestTableOnlyRequestKeepsCaptionTranslation(t *testing.T) {
-	s, p, m := formulaFixture(t)
+// Requesting a conversion queues only that image: the finished caption is
+// untouched and no translation run is involved.
+func TestConversionRequestKeepsCaptionTranslation(t *testing.T) {
+	s, _, m := formulaFixture(t)
 	table := m.Blocks[1]
 	caption := newTranslation(table)
 	caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
 	if err := s.saveTranslation("doc", caption); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.saveTableConversion("doc", table, "failed", "", "识别失败"); err != nil {
+	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		sendTranslationDelta(w, "| A |\n| --- |\n| 1 |")
+		finishTranslationStream(w)
+	}))
+	defer images.Close()
+	configureFormulaTest(t, s, images.URL, images.URL)
+	if err := s.requestConversion("doc", table, 1); err != nil {
 		t.Fatal(err)
 	}
+	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != 1 {
+		t.Fatalf("%+v", row)
+	}
+	drainConversions(t, s, 1)
 	items, _ := s.translations("doc", m)
-	if err := s.queueTranslationBlock(p, items[1], true); err != nil {
+	got := items[1]
+	if got.Status != "complete" || len(got.Sentences) != 1 || got.Table == nil || got.Table.Markdown != "| A |\n| --- |\n| 1 |\n" {
+		t.Fatalf("%+v %+v", got, got.Table)
+	}
+}
+
+// An explicit request runs for a paused document: the queue only holds
+// automatic work back.
+func TestConversionRequestRunsWhilePaused(t *testing.T) {
+	s, p, m := formulaFixture(t)
+	p.Enabled = false
+	if err := s.Store.saveProcessing(p); err != nil {
 		t.Fatal(err)
 	}
-	items, _ = s.translations("doc", m)
-	got := items[1]
-	if got.Status != "complete" || len(got.Sentences) != 1 || got.Table == nil || got.Table.Status != "pending" || got.Table.Error != "" {
-		t.Fatalf("%+v %+v", got, got.Table)
+	table := m.Blocks[1]
+	if err := s.requestConversion("doc", table, 1); err != nil {
+		t.Fatal(err)
+	}
+	if row := conversionStatus(t, s, table); row.Status != "pending" || row.Priority != 1 {
+		t.Fatalf("%+v", row)
 	}
 }

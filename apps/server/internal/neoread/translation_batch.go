@@ -18,7 +18,28 @@ import (
 )
 
 const translationBatchCharacters = 10000
-const translationBatchConcurrency = 3
+const (
+	defaultTextConcurrency = 3
+	minTextConcurrency     = 1
+	maxTextConcurrency     = 5
+)
+
+// textConcurrency is the number of text batches in flight; batches are
+// independent, so a paper's paragraphs translate in parallel.
+func (s *Server) textConcurrency() int {
+	var body string
+	var settings struct {
+		TextConcurrency *int `json:"textTranslationConcurrency"`
+	}
+	if s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&body) == nil {
+		_ = json.Unmarshal([]byte(body), &settings)
+	}
+	if v := settings.TextConcurrency; v != nil && *v >= minTextConcurrency && *v <= maxTextConcurrency {
+		return *v
+	}
+	return defaultTextConcurrency
+}
+
 const translationBatchTimeout = time.Hour
 
 type translationParagraph struct {
@@ -40,7 +61,9 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 	paragraphs := m.translationParagraphs()
 	pending := map[string]bool{}
 	for _, t := range items {
-		pending[t.BlockID] = t.Status == "pending" || t.Status == "running"
+		if t.Conversion == "" {
+			pending[t.BlockID+":"+t.SourceHash] = t.Status == "pending" || t.Status == "running"
+		}
 	}
 	batches := []translationBatch{}
 	for start := 0; start < len(paragraphs); {
@@ -51,7 +74,7 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 		}
 		batch := translationBatch{Before: paragraphs[max(0, start-2):start], After: paragraphs[end:min(len(paragraphs), end+2)], Paragraphs: []translationParagraph{}}
 		for _, paragraph := range paragraphs[start:end] {
-			if pending[paragraph.BlockID] {
+			if pending[paragraph.BlockID+":"+paragraph.SourceHash] {
 				batch.Paragraphs = append(batch.Paragraphs, paragraph)
 			}
 		}
@@ -507,10 +530,11 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 			}
 		}
 		jobs := make(chan translationBatch)
-		failures := make(chan error, translationBatchConcurrency)
+		concurrency := s.textConcurrency()
+		failures := make(chan error, concurrency)
 		work, cancel := context.WithCancel(ctx)
 		var workers sync.WaitGroup
-		for i := 0; i < min(translationBatchConcurrency, len(batches)); i++ {
+		for i := 0; i < min(concurrency, len(batches)); i++ {
 			workers.Add(1)
 			go func() {
 				defer workers.Done()
@@ -559,16 +583,13 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 	}
 }
 
-// Text batches never reset or count the concurrently converted formula records.
+// Text batches never reset or count the image conversions: rows are matched by
+// block and source hash, so a table's conversion cannot stand in for its caption.
 func (s *Server) textTranslations(documentID string, m translationInput) ([]TranslationBlock, error) {
 	items, err := s.translations(documentID, m)
-	textIDs := map[string]bool{}
-	for _, p := range m.translationParagraphs() {
-		textIDs[p.BlockID] = true
-	}
 	out := []TranslationBlock{}
 	for _, t := range items {
-		if textIDs[t.BlockID] {
+		if t.Conversion == "" {
 			out = append(out, t)
 		}
 	}
@@ -584,10 +605,11 @@ func (s *Server) refreshTranslationCounts(p *Processing, m translationInput) err
 	return nil
 }
 
-// Idle paragraphs were never requested and do not count toward progress.
+// Idle paragraphs were never requested and do not count toward progress;
+// image conversions have their own counters.
 func translationCounts(items []TranslationBlock) (done, total int) {
 	for _, item := range items {
-		if item.Status == "idle" {
+		if item.Conversion != "" || item.Status == "idle" {
 			continue
 		}
 		total++

@@ -31,8 +31,16 @@ type Processing struct {
 	TranslationBlocks    []string `json:"translationBlocks,omitempty"`
 	TranslationScopeKind string   `json:"translationScopeKind,omitempty"`
 	// Chapter is a book chapter waiting for its pages to be parsed.
-	Chapter           *PageRange       `json:"chapter,omitempty"`
-	Translating       *ProcessingStage `json:"translating,omitempty"`
+	Chapter     *PageRange       `json:"chapter,omitempty"`
+	Translating *ProcessingStage `json:"translating,omitempty"`
+	// Converting is the image queue's stage: formulas and tables, independent
+	// of text translation.
+	Converting       *ProcessingStage `json:"converting,omitempty"`
+	ConversionsDone  int              `json:"conversionsDone,omitempty"`
+	ConversionsTotal int              `json:"conversionsTotal,omitempty"`
+	// convertingUpdate marks a save from the image queue: only these replace
+	// the conversion stage, so text lane saves never overwrite its progress.
+	convertingUpdate bool
 	lane              string
 	resetStages       bool
 	wakeStages        bool
@@ -404,6 +412,8 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	}
 	var workers sync.WaitGroup
 	workers.Add(1)
+	go func() { defer workers.Done(); s.conversionWorker(ctx) }()
+	workers.Add(1)
 	go func() { defer workers.Done(); s.originalIntegrityWorker(ctx) }()
 	workers.Add(1)
 	go func() {
@@ -421,6 +431,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	if _, e := s.Store.DB.Exec("UPDATE document_corpus_jobs SET status='queued' WHERE status='running'"); e != nil {
 		log.Printf("cannot recover document indexing: %v", e)
 	}
+	s.recoverConversions()
 	if _, e := s.Store.DB.Exec(`INSERT OR IGNORE INTO document_corpus_jobs(document_id,status)
  SELECT d.id,'queued' FROM documents d LEFT JOIN document_corpora c ON c.document_id=d.id
  WHERE c.document_id IS NULL AND d.deleted_at=''`); e != nil {
@@ -581,6 +592,45 @@ func (s *Server) wakeProcessing() {
 		p.Detail = "等待继续处理"
 		p.WaitReason = ""
 		p.wakeStages = true
+		_ = s.Store.saveProcessing(p)
+	}
+	// A connection that now reads images admits the conversions that waited.
+	s.queueWaitingConversions()
+}
+
+// queueWaitingConversions admits conversions whose document waited for a
+// vision route; the image queue then picks them up on its next pass.
+func (s *Server) queueWaitingConversions() {
+	if !s.formulaAgentReady(s.aiConfig()) {
+		return
+	}
+	s.processingMu.Lock()
+	defer s.processingMu.Unlock()
+	rows, err := s.Store.DB.Query("SELECT document_id FROM document_processing WHERE json_extract(body,'$.converting.status')='waiting'")
+	if err != nil {
+		return
+	}
+	var docs []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			docs = append(docs, id)
+		}
+	}
+	rows.Close()
+	for _, id := range docs {
+		m, err := s.readLayout(id)
+		if err != nil {
+			continue
+		}
+		if err = s.queueConversions(id, m, m.Blocks, false); err != nil {
+			continue
+		}
+		p, err := s.Store.processing(id)
+		if err != nil {
+			continue
+		}
+		p.Converting = &ProcessingStage{Status: "running", Detail: "正在转换公式与表格"}
 		_ = s.Store.saveProcessing(p)
 	}
 }

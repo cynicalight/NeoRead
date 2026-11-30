@@ -88,6 +88,15 @@ type bundledPaper struct {
 	PreviousTranslations map[string]string  `json:"previousTranslations"`
 }
 
+func exampleHasTranslation(items []TranslationBlock, want TranslationBlock) bool {
+	for _, item := range items {
+		if item.BlockID == want.BlockID && item.SourceHash == want.SourceHash {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Store) installExamplePaper() error {
 	var count int
 	if err := s.DB.QueryRow("SELECT count(*) FROM documents").Scan(&count); err != nil {
@@ -138,6 +147,12 @@ func (s *Store) installExamplePaper() error {
 	}
 	expected := map[string]string{}
 	for _, item := range manifest.translationItems() {
+		// The example predates image conversions as their own rows: a formula
+		// entry it ships still has to match, a conversion it omits is simply
+		// unrequested.
+		if item.Conversion != "" && !exampleHasTranslation(paper.Translations, item) {
+			continue
+		}
 		expected[item.BlockID] = item.SourceHash
 	}
 	if len(expected) != len(paper.Translations) {

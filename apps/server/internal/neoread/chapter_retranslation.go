@@ -29,6 +29,14 @@ func (s *Server) prepareChapterRetranslation(documentID string, input translatio
 	}
 	count := 0
 	for _, item := range items {
+		// A retranslated chapter redoes its image conversions too, as separate
+		// rows the image queue picks up when the document is enabled.
+		if item.Conversion != "" {
+			if _, err = tx.Exec("UPDATE translations SET status='pending' WHERE document_id=? AND block_id=? AND source_hash=? AND status<>'pending'", documentID, item.BlockID, item.SourceHash); err != nil {
+				return err
+			}
+			continue
+		}
 		if item.Status != "complete" {
 			continue
 		}
@@ -39,10 +47,7 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`,
 		}
 		item.Status, item.Error, item.FormulaMarkdown = "idle", "", ""
 		item.Sentences = []TranslationSentence{}
-		// Unrequested again: the table converts with the retranslated chapter.
-		if item.Table != nil {
-			item.Table = &TableConversion{Source: item.Table.Source}
-		}
+		item.Table = nil
 		if _, err = tx.Exec("UPDATE translations SET status='idle',body=? WHERE document_id=? AND block_id=? AND source_hash=?", jsonText(item), documentID, item.BlockID, item.SourceHash); err != nil {
 			return err
 		}

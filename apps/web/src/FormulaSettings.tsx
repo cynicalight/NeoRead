@@ -1,7 +1,7 @@
 import type { ReaderTheme } from "@neoread/core";
 import { Slider } from "@neoread/ui/components/slider";
 
-/** PDF formula and table image workers in the reading settings; 0 turns conversion off. */
+/** Image conversion and text translation run in separate queues. */
 export function FormulaSettings({
   theme,
   setTheme,
@@ -17,7 +17,7 @@ export function FormulaSettings({
       <div className="flex items-center justify-between gap-4 text-sm">
         <h3 className="font-medium">公式与表格转换并发数</h3>
         <span className="rounded bg-muted px-2 py-0.5 tabular-nums">
-          {workers === 0 ? "关闭" : workers}
+          {images === 0 ? "关闭" : images}
         </span>
       </div>
       <Slider
@@ -26,13 +26,9 @@ export function FormulaSettings({
         min={0}
         max={5}
         step={1}
-        value={[workers]}
-        getAriaValueText={(_, value) => label(value)}
-        onValueChange={(value) =>
-          setTheme({
-            formulaConcurrency: Array.isArray(value) ? value[0] : value,
-          })
-        }
+        value={[images]}
+        getAriaValueText={(_, v) => imageLabel(v)}
+        onValueChange={(v) => setTheme({ formulaConcurrency: value(v) })}
       />
     </section>
   );
