@@ -9,7 +9,7 @@ export function FormulaSettings({
   theme: ReaderTheme;
   setTheme: (patch: Partial<ReaderTheme>) => void;
 }) {
-  const workers = theme.formulaConcurrency ?? 3;
+  const workers = theme.formulaConcurrency ?? 2;
   const label = (value: number) =>
     value === 0 ? "不转换公式" : `同时转换 ${value} 个公式`;
   return (

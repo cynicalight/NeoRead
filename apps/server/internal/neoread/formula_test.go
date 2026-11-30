@@ -26,6 +26,27 @@ func TestFormulaMarkdownRequiresFormulaOnlyResponse(t *testing.T) {
 		}
 	}
 }
+func TestFormulaMarkdownKeepsOneValidatedEquationNumber(t *testing.T) {
+	for response, want := range map[string]string{
+		`$$N_x + q_x = 0 \tag*{(7.1)}$$`:  "$$N_x + q_x = 0\n\\tag*{(7.1)}\n$$\n",
+		"$$a$$\n\n$$b\n\\tag{B5}\n$$":     "$$a$$\n\n$$b\n\\tag*{(B5)}\n$$\n",
+		`$$x \tag*{\text{[iii]}}$$`:       "$$x\n\\tag*{[iii]}\n$$\n",
+		`$$x \tag*{\{4\}}$$`:              "$$x\n\\tag*{\\{4\\}}\n$$\n",
+		`$$x \tag*{（II.3′）}$$`:            "$$x\n\\tag*{（II.3′）}\n$$\n",
+		`$$x \tag*{where}$$`:              "$$x $$\n",
+		`$$x \tag*{(3.1]}$$`:              "$$x $$\n",
+		`$$x \tag*{(1)} = y \tag*{(2)}$$`: "$$x  = y\n\\tag*{(1)}\n$$\n",
+		`$$x = y$$`:                       "$$x = y$$\n",
+	} {
+		got, err := formulaMarkdown(response)
+		if err != nil || got != want {
+			t.Errorf("formulaMarkdown(%q) = %q, %v; want %q", response, got, err, want)
+		}
+	}
+	if _, err := formulaMarkdown(`$$\tag*{(1)}$$`); err == nil {
+		t.Fatal("accepted a block holding only its number")
+	}
+}
 func TestImageAssetsTranslateOnlyCaption(t *testing.T) {
 	for _, label := range []string{"table", "image", "chart"} {
 		b := PDFBlock{Label: label, Image: "assets/p1-b1.png", Text: "INTERNAL CELLS", Caption: "Table 5. Results."}

@@ -221,6 +221,29 @@ it.each(["$$\n x=1\n$$", "$$\n\\unknowncommand{x}\n$$", ""])(
   },
 );
 
+it("shows the converted equation number once, ahead of a paired block", async () => {
+  await render(
+    { ...base, label: "display_formula" },
+    {
+      blockId: base.id,
+      sourceHash: "formula",
+      status: "complete",
+      sentences: [],
+      formulaMarkdown: "$$\nx=1\n\\tag*{\\{B5\\}}\n$$\n",
+    },
+    "\uE001\uE002",
+  );
+  for (let i = 0; i < 80 && !host.querySelector(".katex-display"); i++) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 25));
+    });
+  }
+  expect(host.querySelector(".katex-display")).not.toBeNull();
+  const numbers = host.querySelectorAll(".translation-formula-number");
+  expect([...numbers].map((n) => n.textContent)).toEqual(["{B5}"]);
+  expect(host.querySelector(".katex-display")?.textContent).not.toContain("B5");
+});
+
 it("replaces the formula image placeholder when an asynchronous result arrives", async () => {
   const block = { ...base, label: "display_formula" };
   await render(

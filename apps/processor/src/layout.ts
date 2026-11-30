@@ -299,6 +299,154 @@ function gapBetween(a: Box, b: Box): Box {
     [y0, y1] = span(a.y, a.y + a.height, b.y, b.y + b.height);
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
 }
+
+// Equation numbers are often missed by the layout model or extracted as garbled
+// text. A short block that ends a formula's row, or sits alone on the line
+// below at the right, joins the formula so its crop carries the number to the
+// converter and the garbled text is not translated. Geometry only: no column
+// detection and no reliance on the extracted characters.
+const pageDecoration = [
+  "header",
+  "header_image",
+  "footer",
+  "footer_image",
+  "number",
+  "footnote",
+  "vision_footnote",
+  "aside_text",
+  "seal",
+];
+interface NumberCandidate {
+  label: string;
+  bounds: Box;
+  text: string;
+}
+const rowOverlap = (a: Box, b: Box) =>
+  Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) >=
+  Math.min(a.height, b.height) * 0.5;
+function attachFormulaNumbers<T extends ReadingRegion>(
+  regions: T[],
+  spans: TextSpan[],
+): T[] {
+  const formulas = regions.filter((r) => r.label === "display_formula");
+  if (!formulas.length) return regions;
+  const loose: NumberCandidate[] = readingLines(
+    partitionText(regions, spans).unmatched,
+  ).map((line) => ({
+    label: "text",
+    bounds: union(line.map((s) => s.bounds)),
+    text: spanText(line),
+  }));
+  const items: NumberCandidate[] = [
+    ...regions.filter((r) => !pageDecoration.includes(r.label)),
+    ...loose,
+  ];
+  // Paragraph lines start at the column edge; numbers are right-aligned.
+  const paragraphEdges = items
+    .filter((r) => r.label === "text" && r.text.length > 10)
+    .map((r) => r.bounds.x);
+  const numberLike = (c: NumberCandidate) => {
+    if (c.label !== "text" && c.label !== "formula_number") return false;
+    const compact = c.text.replace(/\s+/g, "");
+    if (compact.length > 10 || (!compact && c.label !== "formula_number"))
+      return false;
+    return (
+      c.bounds.width <= c.bounds.height * 5 &&
+      !paragraphEdges.some((x) => Math.abs(x - c.bounds.x) < 0.005)
+    );
+  };
+  const claimed = new Map<NumberCandidate, T>();
+  // Same row first, so a number beside one line of a split formula is not
+  // taken by the line above it: the nearest block to its left must be a formula.
+  for (const c of items.filter(numberLike)) {
+    const b = c.bounds;
+    const inside = formulas.find(
+      (f) => intersection(f.bounds, b) >= b.width * b.height * 0.5,
+    );
+    if (inside) {
+      claimed.set(c, inside);
+      continue;
+    }
+    const left = items
+      .filter(
+        (r) =>
+          r !== c &&
+          r.bounds.x + r.bounds.width <= b.x + 0.005 &&
+          rowOverlap(r.bounds, b),
+      )
+      .sort(
+        (a, z) => z.bounds.x + z.bounds.width - (a.bounds.x + a.bounds.width),
+      )[0];
+    if (left?.label !== "display_formula") continue;
+    // A formula just above the number and wholly right of the left formula
+    // puts that formula in the other column: the number wrapped instead.
+    const leftEdge = left.bounds.x + left.bounds.width;
+    if (
+      formulas.some(
+        (f) =>
+          f.bounds.x >= leftEdge - 0.005 &&
+          f.bounds.x < b.x + b.width &&
+          f.bounds.y < b.y &&
+          b.y - f.bounds.y - f.bounds.height < b.height,
+      )
+    )
+      continue;
+    claimed.set(c, left as T);
+  }
+  const heights = spans.map((s) => s.bounds.height).sort((a, b) => a - b);
+  const line = heights[Math.floor(heights.length / 2)] ?? 0;
+  // Every formula looks below as well: a short condition such as (i = 1, 2)
+  // on its row must not stop it finding a number wrapped onto the next line.
+  for (const f of formulas) {
+    const fb = f.bounds,
+      bottom = fb.y + fb.height,
+      centre = fb.x + fb.width / 2;
+    const below = items.filter(
+      (c) =>
+        c !== f &&
+        !claimed.has(c) &&
+        c.bounds.y >= bottom - line * 0.3 &&
+        c.bounds.y <= bottom + line * 1.5,
+    );
+    // Another formula or prose directly below: the number is not wrapped.
+    if (
+      below.some(
+        (c) =>
+          !numberLike(c) &&
+          Math.min(c.bounds.x + c.bounds.width, fb.x + fb.width) >
+            Math.max(c.bounds.x, fb.x),
+      )
+    )
+      continue;
+    const number = below
+      .filter(
+        (c) =>
+          numberLike(c) &&
+          c.bounds.x + c.bounds.width / 2 > centre &&
+          // Blocks left of a right-column number may be the other column.
+          !items.some(
+            (r) =>
+              r !== c &&
+              r !== f &&
+              r.bounds.x + r.bounds.width > fb.x &&
+              r.bounds.x + r.bounds.width <= c.bounds.x + 0.005 &&
+              rowOverlap(r.bounds, c.bounds),
+          ),
+      )
+      .sort((a, b) => a.bounds.y - b.bounds.y)[0];
+    if (number) claimed.set(number, f);
+  }
+  if (!claimed.size) return regions;
+  const grown = new Map<T, Box[]>();
+  for (const [number, f] of claimed)
+    grown.set(f, [...(grown.get(f) ?? [f.bounds]), number.bounds]);
+  return regions
+    .filter((r) => !claimed.has(r))
+    .map((r) => {
+      const boxes = grown.get(r);
+      return boxes ? { ...r, bounds: union(boxes) } : r;
+    });
+}
 // Inline symbols remain in their paragraph. Group panels only when a nearby
 // numbered caption provides evidence that they belong to one figure; panels
 // stacked above the caption join through their adjacent grouped neighbours.
@@ -421,7 +569,7 @@ export function readingRegions(
   ))
     groups.set(caption, [...(groups.get(caption) ?? []), asset]);
   const consumed = new Set<ReadingRegion>();
-  const merged: (Region & { members: number[] })[] = [];
+  const merged: (ReadingRegion & { members: number[] })[] = [];
   for (const [caption, assets] of groups) {
     let bounds = union([caption.bounds, ...assets.map((a) => a.bounds)]);
     // Subfigure captions inside the figure, not the caption's next column.
@@ -444,15 +592,18 @@ export function readingRegions(
       members: members.map((r) => r.order),
     });
   }
-  const composed = orderPageBlocks(
-    [
-      ...entries.filter(
-        (r) =>
-          !consumed.has(r) &&
-          !(isPanel(r.label) && r.confidence < minimumConfidence),
-      ),
-      ...merged,
-    ].sort((a, b) => a.order - b.order),
+  const composed = attachFormulaNumbers(
+    orderPageBlocks(
+      [
+        ...entries.filter(
+          (r) =>
+            !consumed.has(r) &&
+            !(isPanel(r.label) && r.confidence < minimumConfidence),
+        ),
+        ...merged,
+      ].sort((a, b) => a.order - b.order),
+    ),
+    spans,
   );
   const final = partitionText(composed, spans);
   const blocks = composed.flatMap((region, i): ReadingRegion[] => {
