@@ -135,7 +135,7 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 	if user.ID == "" {
 		user.ID = id()
 	}
-	history, status, err := s.Store.prepareChatQuestion(messages, user)
+	history, status, err := s.Store.prepareChatQuestion(messages, user, config.Primary)
 	if err != nil {
 		abandon()
 		fail(w, status, err.Error())

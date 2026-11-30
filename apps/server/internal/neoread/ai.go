@@ -17,7 +17,7 @@ type Provider struct {
 
 func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
 	config := s.aiConfig()
-	out := make([]Provider, 0, len(piProviderOrder)+1)
+	out := make([]Provider, 0, len(piProviderOrder)+2)
 	for _, name := range piProviderOrder {
 		_, connected := config.piConnections[name]
 		status := "未连接"
@@ -26,6 +26,12 @@ func (s *Server) providers(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, Provider{ID: name, AuthMethod: "oauth", Installed: connected, Authenticated: connected, Status: status})
 	}
+	antigravity := Provider{ID: antigravityProvider, Status: "未安装"}
+	if _, err := findAntigravityCLI(); err == nil {
+		antigravity.Installed = true
+		antigravity.Status = "请测试可用性"
+	}
+	out = append(out, antigravity)
 	respond(w, 200, append(out, apiProvider(config.API)))
 }
 

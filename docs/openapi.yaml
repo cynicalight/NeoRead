@@ -2799,7 +2799,7 @@
                                   "provider":
                                     {
                                       "enum":
-                                        ["codex", "claude", "kimi", "api"],
+                                        ["codex", "claude", "kimi", "antigravity", "api"],
                                     },
                                   "attachments":
                                     {
@@ -3577,7 +3577,7 @@
         {
           "get":
             {
-              "summary": "List models reported by the installed Agent SDK without sending a prompt",
+              "summary": "List models reported by the selected connection without sending a prompt",
               "parameters":
                 [
                   {
@@ -3587,7 +3587,7 @@
                     "schema":
                       {
                         "type": "string",
-                        "enum": ["codex", "claude", "kimi", "api"],
+                        "enum": ["codex", "claude", "kimi", "antigravity", "api"],
                       },
                   },
                   {
@@ -3607,7 +3607,7 @@
                 {
                   "200":
                     {
-                      "description": "Models available through this SDK",
+                      "description": "Models available through this connection",
                       "content":
                         {
                           "application/json":
@@ -5666,7 +5666,7 @@
                                   "provider":
                                     {
                                       "enum":
-                                        ["api", "codex", "claude", "kimi"],
+                                        ["api", "codex", "claude", "kimi", "antigravity"],
                                     },
                                 },
                               "required": ["provider"],
@@ -5743,7 +5743,7 @@
                                   "provider":
                                     {
                                       "enum":
-                                        ["api", "codex", "claude", "kimi"],
+                                        ["api", "codex", "claude", "kimi", "antigravity"],
                                     },
                                 },
                             },
@@ -5947,7 +5947,7 @@
                                   "provider":
                                     {
                                       "enum":
-                                        ["codex", "claude", "kimi", "api"],
+                                        ["codex", "claude", "kimi", "antigravity", "api"],
                                     },
                                   "attachments":
                                     {
@@ -7127,12 +7127,12 @@
                   "id":
                     {
                       "type": "string",
-                      "enum": ["codex", "claude", "kimi", "api"],
+                      "enum": ["codex", "claude", "kimi", "antigravity", "api"],
                     },
                   "installed":
                     {
                       "type": "boolean",
-                      "description": "Whether the connection is configured.",
+                      "description": "Whether the connection is configured or, for Antigravity, the local CLI was found.",
                     },
                   "authMethod":
                     { "type": "string", "enum": ["oauth"] },

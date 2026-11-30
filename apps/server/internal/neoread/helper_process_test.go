@@ -10,6 +10,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if mode := os.Getenv("NEOREAD_AGY_TEST_MODE"); mode != "" {
+		runAntigravityTestProcess(mode)
+		os.Exit(0)
+	}
 	if os.Getenv("NEOREAD_CORPUS_TEST_CHILD") == "1" {
 		runMissingPageCorpusProcess()
 		os.Exit(0)

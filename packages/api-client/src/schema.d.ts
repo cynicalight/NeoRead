@@ -2591,7 +2591,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
+                        provider: "codex" | "claude" | "kimi" | "antigravity" | "api";
                         attachments?: string[];
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
@@ -3395,11 +3395,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List models reported by the installed Agent SDK without sending a prompt */
+        /** List models reported by the selected connection without sending a prompt */
         get: {
             parameters: {
                 query: {
-                    provider: "codex" | "claude" | "kimi" | "api";
+                    provider: "codex" | "claude" | "kimi" | "antigravity" | "api";
                     /** @description Reload an expired catalog from the Settings picker. Fresh snapshots are reused. */
                     refresh?: boolean;
                     /** @description Read the existing snapshot, including expired data, without starting discovery. */
@@ -3411,7 +3411,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Models available through this SDK */
+                /** @description Models available through this connection */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -5173,7 +5173,7 @@ export interface paths {
                     "application/json": {
                         title?: string;
                         /** @enum {unknown} */
-                        provider: "api" | "codex" | "claude" | "kimi";
+                        provider: "api" | "codex" | "claude" | "kimi" | "antigravity";
                     };
                 };
             };
@@ -5281,7 +5281,7 @@ export interface paths {
                     "application/json": {
                         title?: string;
                         /** @enum {unknown} */
-                        provider?: "api" | "codex" | "claude" | "kimi";
+                        provider?: "api" | "codex" | "claude" | "kimi" | "antigravity";
                     };
                 };
             };
@@ -5380,7 +5380,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
+                        provider: "codex" | "claude" | "kimi" | "antigravity" | "api";
                         attachments?: string[];
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
@@ -5982,8 +5982,8 @@ export interface components {
         };
         Provider: {
             /** @enum {string} */
-            id: "codex" | "claude" | "kimi" | "api";
-            /** @description Whether the connection is configured. */
+            id: "codex" | "claude" | "kimi" | "antigravity" | "api";
+            /** @description Whether the connection is configured or, for Antigravity, the local CLI was found. */
             installed: boolean;
             /** @enum {string} */
             authMethod?: "oauth";

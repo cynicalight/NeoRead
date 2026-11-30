@@ -92,6 +92,7 @@ export const agentNames: Record<string, string> = {
   codex: "ChatGPT",
   claude: "Claude",
   kimi: "Kimi",
+  antigravity: "Antigravity",
   api: "API",
 };
 
@@ -117,9 +118,9 @@ const closeDeck = (): TourView => ({
 });
 const apiKey = `${tour("api-form")} input[aria-label="API Key"]`;
 const deepseek = "https://platform.deepseek.com/api_keys";
-const localAgents = ["codex", "claude", "kimi"];
+const localAgents = ["codex", "claude", "kimi", "antigravity"];
 const connections = [
-  { value: "local", label: "内置模型连接" },
+  { value: "local", label: "账号或命令行" },
   { value: "api", label: "API Key" },
 ];
 
@@ -172,7 +173,7 @@ function agentView(s: TourState): TourView {
   if (!s.method)
     return {
       title: "选择连接方式",
-      body: "问答和翻译由 AI 完成。可以登录 ChatGPT、Claude 或 Kimi Code，也可以使用 API Key。",
+      body: "可以登录 ChatGPT、Claude 或 Kimi Code，使用已登录的 Antigravity CLI，或填写 API Key。",
       focus: [tour("agent-connection")],
       pointer: { gesture: "hover", target: ".tour-options" },
       ...choice,

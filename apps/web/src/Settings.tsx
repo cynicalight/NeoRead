@@ -94,7 +94,8 @@ import { themeBrandColor, useResolvedTheme } from "./appearance";
 import { AgentDeck, type DeckItem } from "./AgentDeck";
 import { recentAgentCalls } from "./agentUsage";
 // Checks run automatically for this many API models; the rest on demand.
-const agentConnections = ["codex", "claude", "kimi", "api"];
+const agentConnections = ["codex", "claude", "kimi", "antigravity", "api"];
+const antigravityGuide = "https://antigravity.google/docs/cli/tutorial";
 const autoAPIChecks = 12;
 const quotaDateTime = new Intl.DateTimeFormat("zh-CN", {
   year: "numeric",
@@ -239,7 +240,9 @@ export function Settings({
   const [apiModels, setAPIModels] = useState<AgentModel[]>([]);
   const [apiModelsError, setAPIModelsError] = useState("");
   const [apiDetails, setAPIDetails] = useState(false);
-  const [piDetails, setPiDetails] = useState<string | null>(null);
+  const [connectionDetails, setConnectionDetails] = useState<string | null>(
+    null,
+  );
   const [probeWait, setProbeWait] = useState("");
   const probeSeconds = Number(probeWait);
   const validProbeWait =
@@ -393,11 +396,15 @@ export function Settings({
         "此 API Key 不符合图片理解要求：拉取到的模型都没有通过图片理解检测。",
       );
   };
-  const refresh = async (force = false, fromQueue = false) => {
+  const refresh = async (
+    force = false,
+    fromQueue = false,
+    only?: Provider["id"],
+  ) => {
     // A connection refresh hides old-account quotas even while checks queue.
-    if (force && !fromQueue) setQuotaNonce((n) => n + 1);
+    if (force && !fromQueue && !only) setQuotaNonce((n) => n + 1);
     if (refreshing.current) {
-      if (force) refreshQueued.current = true;
+      if (force && !only) refreshQueued.current = true;
       return;
     }
     refreshing.current = true;
@@ -417,7 +424,10 @@ export function Settings({
         latest === before ? loadedConfig : (latest ?? loadedConfig);
       if (latest === before) setAIConfig(config);
       // Built-in connections check their selected model; custom API checks each model.
-      const pending = providers
+      const candidates = only
+        ? providers.filter(({ id }) => id === only)
+        : providers;
+      const pending = candidates
         .filter((provider) => {
           if (provider.id === "api" || !provider.installed) return false;
           // Saved results survive dialog remounts and application restarts.
@@ -435,7 +445,7 @@ export function Settings({
         })
         .map(({ id }) => id);
       // Initialize missing catalogs; only the Settings model picker checks expiry.
-      const catalogProviders = providers.filter(({ installed }) => installed);
+      const catalogProviders = candidates.filter(({ installed }) => installed);
       const results = await Promise.allSettled(
         catalogProviders.map(({ id }) => loadModelCatalog(id)),
       );
@@ -448,7 +458,7 @@ export function Settings({
       } else if (apiResult?.status === "rejected") {
         setAPIModelsError((apiResult.reason as Error).message);
       }
-      setAPIModels(models);
+      if (!only || only === "api") setAPIModels(models);
       // Large catalogs are checked on demand, row by row.
       const modelChecks = models
         .filter((model) => {
@@ -485,7 +495,7 @@ export function Settings({
   };
   useEffect(() => {
     if (open) void refresh();
-    else setPiDetails(null);
+    else setConnectionDetails(null);
   }, [open]);
   const checkModel = async (model: AgentModel) => {
     const snapshot = useReaderStore.getState().aiConfig;
@@ -654,8 +664,12 @@ export function Settings({
     !errors[`${name}:text`] &&
     !errors[`${name}:${kind}`] &&
     !!config?.capabilities[name]?.[kind];
-  // Why an agent card cannot be selected. Built-in agents only need a
-  // connection; their check result is informational.
+  const antigravityError =
+    errors["antigravity:text"] ||
+    errors["antigravity:vision"] ||
+    config?.capabilities.antigravity?.error;
+  // Pi cards use their saved connection. Antigravity's text probe confirms
+  // that the terminal session can actually run the selected model.
   const agentBlocker = (name: string) => {
     const installed = providers.find((p) => p.id === name)?.installed;
     if (name === "api") {
@@ -666,6 +680,11 @@ export function Settings({
       return "没有通过文本推理检测的模型";
     }
     if (loading) return "正在检测，请稍候";
+    if (name === "antigravity") {
+      if (!installed) return "请安装 Antigravity CLI";
+      if (providerReady(name, "text")) return "";
+      return antigravityError || "请在终端运行 agy 完成登录后重新检测";
+    }
     if (!installed) return "请先连接";
     return "";
   };
@@ -758,13 +777,14 @@ export function Settings({
   );
   const installed = (name: string) =>
     !!providers.find((p) => p.id === name)?.installed;
-  const openPiConfig = (name: string) => {
+  const openConnection = (name: string) => {
     setDeckOpen(true);
     setAPIDetails(false);
-    setPiDetails(name);
+    setConnectionDetails(name);
   };
   const openAPIConfig = () => {
     setDeckOpen(true);
+    setConnectionDetails(null);
     setAPIDetails(true);
   };
   // Handles a card click in the open deck; true moves the card to the middle.
@@ -780,7 +800,7 @@ export function Settings({
       return false;
     }
     if (id !== "api" && status !== "ready") {
-      openPiConfig(id);
+      openConnection(id);
       return false;
     }
     void selectAgent(id);
@@ -791,7 +811,7 @@ export function Settings({
     if (status === "ready") return true;
     if (status === "pending") toast.info("正在检测 Agent，请稍候");
     else if (id === "api") toast.warning("请先配置 API Key");
-    else openPiConfig(id);
+    else openConnection(id);
     return false;
   };
   const deckItems: DeckItem[] = [
@@ -806,7 +826,9 @@ export function Settings({
           !loading && !ready
             ? name === "api"
               ? "未配置"
-              : "未连接"
+              : name === "antigravity"
+                ? "未安装"
+                : "未连接"
             : undefined,
         icon: <ProviderIcon provider={name} size={40} />,
         status: agentStatus(name),
@@ -836,7 +858,7 @@ export function Settings({
               name === "api" ? "配置 API Key" : `配置${providerLabel(name)}`
             }
             onClick={() =>
-              name === "api" ? openAPIConfig() : openPiConfig(name)
+              name === "api" ? openAPIConfig() : openConnection(name)
             }
           >
             <Pencil />
@@ -1404,15 +1426,63 @@ export function Settings({
                   open={deckOpen}
                   onOpenChange={setDeckOpen}
                   panel={
-                    piDetails ? (
+                    connectionDetails === "antigravity" ? (
+                      <div className="space-y-4 p-5">
+                        <Button
+                          variant="ghost"
+                          aria-label="返回 Agent 设置"
+                          onClick={() => setConnectionDetails(null)}
+                        >
+                          <ChevronLeft />
+                          Antigravity
+                        </Button>
+                        <p className="text-sm text-muted-foreground">
+                          按官方指南安装 Antigravity CLI，在终端运行{" "}
+                          <code>agy</code> 完成登录，再回到 NeoRead 检测。
+                        </p>
+                        {installed("antigravity") && (
+                          <>
+                            {checkStatus(
+                              "antigravity",
+                              config?.capabilities.antigravity,
+                            )}
+                            {!testing.has("antigravity") &&
+                              !loading &&
+                              antigravityError && (
+                                <p role="alert" className="text-sm break-words">
+                                  {antigravityError}
+                                </p>
+                              )}
+                          </>
+                        )}
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            variant="outline"
+                            onClick={() => openExternalLink(antigravityGuide)}
+                          >
+                            安装指南
+                          </Button>
+                          <Button
+                            disabled={
+                              refreshingAPI || testing.has("antigravity")
+                            }
+                            onClick={() =>
+                              void refresh(true, false, "antigravity")
+                            }
+                          >
+                            重新检测 Antigravity
+                          </Button>
+                        </div>
+                      </div>
+                    ) : connectionDetails ? (
                       <PiConnectionPanel
-                        key={piDetails}
-                        provider={piDetails}
-                        connected={installed(piDetails)}
+                        key={connectionDetails}
+                        provider={connectionDetails}
+                        connected={installed(connectionDetails)}
                         autoConnect={
-                          probed && !loading && !installed(piDetails)
+                          probed && !loading && !installed(connectionDetails)
                         }
-                        onBack={() => setPiDetails(null)}
+                        onBack={() => setConnectionDetails(null)}
                         onChange={() => {
                           checked.current.clear();
                           void refresh(true);
@@ -1609,7 +1679,7 @@ export function Settings({
                   }
                   onPanelClose={() => {
                     setAPIDetails(false);
-                    setPiDetails(null);
+                    setConnectionDetails(null);
                   }}
                   onFallback={rememberCard}
                   usable={(id) => agentStatus(id) === "ready"}

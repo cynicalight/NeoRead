@@ -29,11 +29,12 @@ var taskFamilies = map[modelTask]map[string][]string{
 		"api": {"pro", "max", "plus"},
 	},
 	taskTranslation: {
-		"codex":  {"luna", "mini", "terra"},
-		"claude": {"sonnet", "haiku"},
-		"kimi":   {"flash", "turbo", "lite", "mini"},
-		"api":    {"flash", "turbo", "lite", "mini"},
-		"":       {"luna", "sonnet", "flash", "mini", "lite", "haiku"},
+		"codex":             {"luna", "mini", "terra"},
+		"claude":            {"sonnet", "haiku"},
+		"kimi":              {"flash", "turbo", "lite", "mini"},
+		antigravityProvider: {"flash", "lite"},
+		"api":               {"flash", "turbo", "lite", "mini"},
+		"":                  {"luna", "sonnet", "flash", "mini", "lite", "haiku"},
 	},
 	taskVision: {
 		"api": {"vl", "vision", "flash", "omni"},

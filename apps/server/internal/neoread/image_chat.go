@@ -231,6 +231,10 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 	}
 	s.diagnosticEvent(slog.LevelInfo, "web.search.permissions", "requestId", requestID(r.Context()), "provider", provider, "requested", webSearch, "enabled", webSearch && webSearchEnabled(config, provider), "configured", webSearchEnabled(config, provider))
 	if webSearch {
+		if provider == antigravityProvider {
+			fail(w, 400, "Antigravity 阅读模式不支持联网搜索")
+			return
+		}
 		if err := validateWebSearchConfig(config); err != nil {
 			fail(w, 400, err.Error())
 			return
@@ -267,7 +271,7 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 		fail(w, 500, "无法读取聊天历史")
 		return
 	}
-	history, status, err := s.Store.prepareChatQuestion(messages, user)
+	history, status, err := s.Store.prepareChatQuestion(messages, user, provider)
 	if err != nil {
 		fail(w, status, err.Error())
 		return
@@ -279,7 +283,7 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 
 // Called under aiMu: only the unanswered tail may be reused. Never delete a
 // saved answer or resend the failed question as both history and current input.
-func (s *Store) prepareChatQuestion(messages []Message, user Message) ([]Message, int, error) {
+func (s *Store) prepareChatQuestion(messages []Message, user Message, provider string) ([]Message, int, error) {
 	if user.ID != "" {
 		for i, m := range messages {
 			if m.ID != user.ID {
@@ -287,6 +291,10 @@ func (s *Store) prepareChatQuestion(messages []Message, user Message) ([]Message
 			}
 			if i != len(messages)-1 || m.Role != "user" {
 				return nil, 409, errors.New("这轮问题已有回答或后续对话，请同步记录")
+			}
+			if provider == antigravityProvider {
+				// Preserve the stored question while replaying it with a tool-free provider.
+				user.WebSearch = m.WebSearch
 			}
 			if !sameChatQuestion(m, user) {
 				return nil, 409, errors.New("重新生成必须保留原问题、引用、附件、阅读位置和技能")

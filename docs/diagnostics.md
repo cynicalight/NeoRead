@@ -4,7 +4,11 @@ NeoRead 持续保存本地运行日志。用户在「设置 → 诊断 → 导�
 
 桌面版的代理设置和 ChatGPT 连接检测也在「设置 → 诊断」中，可先排查连接，再按需导出日志。检测固定访问 `https://chatgpt.com/robots.txt`；跟随系统模式检测当前已生效配置，切换系统代理后需重启 NeoRead。
 
-Agent 未连接时，点击卡片直接在浏览器发起授权；应用自动接收 SDK 回调，不再要求粘贴授权码或回调地址。浏览器显示成功仅代表回调已收到，应用收到换码、凭据保存与激活的完成确认后才更新连接。登录期间可取消，失败后可重新登录；重新登录失败不会替换已有连接。
+ChatGPT、Claude 和 Kimi Code 未连接时，点击卡片直接在浏览器发起授权；应用自动接收 SDK 回调，不再要求粘贴授权码或回调地址。浏览器显示成功仅代表回调已收到，应用收到换码、凭据保存与激活的完成确认后才更新连接。登录期间可取消，失败后可重新登录；重新登录失败不会替换已有连接。
+
+Antigravity 使用终端中已登录的 `agy`。若模型调用返回许可错误 `#3501`，在 Antigravity 卡片中查看检测详情，核对该账号的模型权限后重试。
+
+`antigravity.acp.request_ended` 记录失败或取消的 ACP 阶段、错误类别及 `requestId`、`attemptId`。许可拒绝归入 `permission`，日志仅保存受控字段。
 
 `ai.connection.phase` 记录 `authorizing` / `exchanging`，`ai.connection.finish` 记录最终阶段与 `upstreamStatus`（未收到有效 HTTP 状态时为 `0`）。可按 `runId` 区分“仍在等待浏览器”和“回调后换码被上游拒绝”。终态还包含 `reasonCode`、`systemCode`、`errorType` 与最后一个 `callbackStage`。
 

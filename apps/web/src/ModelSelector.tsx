@@ -1,4 +1,5 @@
 import { subscribeModelCatalog } from "./model-catalog";
+import { checkSavedAntigravityModel } from "./model-capability";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { api } from "@neoread/api";
 import type {
@@ -176,12 +177,12 @@ export function ModelSelector({
         setAIConfig(latest);
         throw new Error("Agent SDK 已改变，请重新选择模型");
       }
-      setAIConfig(
-        await api.saveAIConfig({
-          ...latest,
-          models: { ...latest.models, [provider]: value },
-        }),
-      );
+      const saved = await api.saveAIConfig({
+        ...latest,
+        models: { ...latest.models, [provider]: value },
+      });
+      setAIConfig(saved);
+      await checkSavedAntigravityModel(latest, saved);
     } catch (error) {
       toast.error((error as Error).message);
     } finally {

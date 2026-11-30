@@ -4,11 +4,16 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
-import type { AIConfig, AgentModel } from "@neoread/core";
+import type { AICapability, AIConfig, AgentModel } from "@neoread/core";
 import { ModelSelector, selectedAgentModel } from "./ModelSelector";
 import { useReaderStore } from "./store";
 vi.mock("@neoread/api", () => ({
-  api: { agentModels: vi.fn(), aiConfig: vi.fn(), saveAIConfig: vi.fn() },
+  api: {
+    agentModels: vi.fn(),
+    aiConfig: vi.fn(),
+    saveAIConfig: vi.fn(),
+    testAI: vi.fn(),
+  },
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 // Branding has its own tests. Keep model interactions independent of Lobe's
@@ -115,8 +120,61 @@ it("saves the selected model while preserving the latest SDK and API configurati
   expect(host.querySelector(".model-trigger-name")?.textContent).toBe(
     "Model B",
   );
+  expect(api.testAI).not.toHaveBeenCalled();
   expect(useReaderStore.getState().aiModelSaving).toBe(false);
 });
+it.each([false, true])(
+  "checks Antigravity after a model change and discards superseded vision results (%s)",
+  async (switchBeforeVision) => {
+    config = {
+      ...config,
+      primary: "antigravity",
+      models: { antigravity: "model-a" },
+      capabilities: {
+        antigravity: { text: true, vision: true, checkedAt: "original" },
+      },
+    };
+    useReaderStore.setState({ aiConfig: config });
+    vi.mocked(api.saveAIConfig).mockImplementationOnce(async (value) => ({
+      ...value,
+      capabilities: {},
+    }));
+    let finishText!: (result: AICapability) => void;
+    let finishVision!: (result: AICapability) => void;
+    vi.mocked(api.testAI)
+      .mockReturnValueOnce(new Promise((resolve) => (finishText = resolve)))
+      .mockReturnValueOnce(new Promise((resolve) => (finishVision = resolve)));
+
+    await render();
+    await chooseB();
+    expect(api.testAI).toHaveBeenCalledExactlyOnceWith("antigravity", "text");
+    expect(useReaderStore.getState().aiConfig?.models.antigravity).toBe(
+      "model-b",
+    );
+    expect(useReaderStore.getState().aiModelSaving).toBe(true);
+
+    const text = {
+      text: true,
+      vision: false,
+      pendingVision: true,
+      checkedAt: "text",
+    };
+    await act(async () => finishText(text));
+    expect(api.testAI).toHaveBeenNthCalledWith(2, "antigravity", "vision");
+    expect(
+      useReaderStore.getState().aiConfig?.capabilities.antigravity,
+    ).toEqual(text);
+    expect(useReaderStore.getState().aiModelSaving).toBe(false);
+
+    if (switchBeforeVision)
+      await act(async () => useReaderStore.getState().setAIConfig(config));
+    const vision = { text: true, vision: true, checkedAt: "vision" };
+    await act(async () => finishVision(vision));
+    expect(
+      useReaderStore.getState().aiConfig?.capabilities.antigravity,
+    ).toEqual(switchBeforeVision ? config.capabilities.antigravity : vision);
+  },
+);
 it("keeps the previous model after a failed save", async () => {
   vi.mocked(api.saveAIConfig).mockRejectedValue(new Error("save failed"));
   await render();

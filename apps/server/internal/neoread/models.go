@@ -48,6 +48,10 @@ func (s *Server) agentModels(w http.ResponseWriter, r *http.Request) {
 	}
 	models, err := s.modelCatalog(ctx, provider)
 	if err != nil {
+		if provider == antigravityProvider {
+			fail(w, 502, err.Error())
+			return
+		}
 		fail(w, 502, "无法获取模型列表，请确认 Agent 已登录后重试")
 		return
 	}

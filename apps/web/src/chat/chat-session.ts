@@ -526,7 +526,16 @@ export class ChatSession {
           pending,
           run,
         );
-      } else await this.generate({ ...pending.input, provider }, pending);
+      } else {
+        await this.generate(
+          {
+            ...pending.input,
+            provider,
+            ...(provider === "antigravity" && { webSearch: false }),
+          },
+          pending,
+        );
+      }
     } catch (error) {
       if (this.current(serial)) this.publish({ busy: false });
       throw error;

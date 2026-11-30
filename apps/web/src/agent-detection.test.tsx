@@ -22,6 +22,8 @@ vi.mock("@neoread/api", () => ({
     providers: vi.fn(),
     agentQuota: vi.fn(async () => ({ error: "未读取" })),
     aiConfig: vi.fn(),
+    saveAIConfig: vi.fn(),
+    connectPiProvider: vi.fn(),
     testAI: vi.fn(),
     agentModels: vi.fn(async () => []),
     saveLibraryPreferences: vi.fn(async (value) => value),
@@ -166,6 +168,78 @@ it("keeps successful text when the vision request disconnects", async () => {
   await render();
   expect(host.querySelector('[aria-label="文本推理：已通过"]')).not.toBeNull();
   expect(host.querySelector('[aria-label="图片理解：未通过"]')).not.toBeNull();
+});
+
+it("shows an Antigravity license failure, then checks text and vision after retry", async () => {
+  const licenseError = "Antigravity 拒绝当前账号的模型调用（许可错误 #3501）";
+  config.primary = "";
+  config.capabilities.codex = passed;
+  vi.mocked(api.providers).mockResolvedValue([
+    { id: "codex", installed: true, authenticated: true, status: "已登录" },
+    {
+      id: "antigravity",
+      installed: true,
+      authenticated: false,
+      status: "请测试可用性",
+    },
+  ]);
+  vi.mocked(api.testAI)
+    .mockResolvedValueOnce({
+      ...passed,
+      text: false,
+      vision: false,
+      error: licenseError,
+    })
+    .mockImplementation(async (_id, stage) => {
+      const result =
+        stage === "text"
+          ? { ...passed, vision: false, pendingVision: true }
+          : passed;
+      config = {
+        ...config,
+        capabilities: { ...config.capabilities, antigravity: result },
+      };
+      return result;
+    });
+  vi.mocked(api.saveAIConfig).mockImplementation(async (next) => {
+    config = next;
+    return config;
+  });
+  const click = async (label: string) =>
+    act(async () =>
+      document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!.click(),
+    );
+  const licenseAlert = () =>
+    Array.from(document.querySelectorAll('[role="alert"]')).find(
+      (alert) => alert.textContent === licenseError,
+    );
+  const theme = useReaderStore.getState().theme;
+  useReaderStore.setState({ theme: { ...theme, reducedMotion: true } });
+  try {
+    await render();
+    expect(api.testAI).toHaveBeenCalledExactlyOnceWith("antigravity", "text");
+    await click("展开 Agent 卡片");
+    await click("使用 Antigravity");
+    expect(licenseAlert()).toBeDefined();
+    expect(api.connectPiProvider).not.toHaveBeenCalled();
+
+    await act(async () =>
+      Array.from(document.querySelectorAll("button"))
+        .find((button) => button.textContent === "重新检测 Antigravity")!
+        .click(),
+    );
+    expect(vi.mocked(api.testAI).mock.calls).toEqual([
+      ["antigravity", "text"],
+      ["antigravity", "text"],
+      ["antigravity", "vision"],
+    ]);
+    expect(licenseAlert()).toBeUndefined();
+    await click("返回 Agent 设置");
+    await click("使用 Antigravity");
+    expect(useReaderStore.getState().aiConfig?.primary).toBe("antigravity");
+  } finally {
+    await act(async () => useReaderStore.setState({ theme }));
+  }
 });
 
 it("resumes an interrupted vision check without repeating text", async () => {

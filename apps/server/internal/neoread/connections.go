@@ -108,7 +108,7 @@ type AIResult struct {
 
 func validAgent(p string) bool {
 	_, ok := piProviders[p]
-	return p == "api" || ok
+	return p == "api" || p == antigravityProvider || ok
 }
 func (s *Server) aiConfig() AIConfig {
 	s.configMu.Lock()
@@ -144,6 +144,10 @@ func (s *Server) readAIConfig() AIConfig {
 	}
 	for k, v := range c.Capabilities {
 		v.Fingerprint = stored.Fingerprints[k]
+		if k == antigravityProvider && !strings.HasPrefix(v.Fingerprint, antigravityProbeFingerprint) {
+			delete(c.Capabilities, k)
+			continue
+		}
 		if _, native := piProviders[k]; native && v.Fingerprint == legacyPiPrint(c, k) {
 			// Earlier results also covered the selected model; keep them.
 			v.Fingerprint = configPrint(c, k)
@@ -204,6 +208,9 @@ func configPrint(c AIConfig, p string) string {
 	} else if p == "api" {
 		// Checked per model, never as a whole.
 		return ""
+	} else if p == antigravityProvider {
+		path, _ := findAntigravityCLI()
+		value = []string{p, path, c.Models[p]}
 	} else {
 		// A built-in agent's result belongs to its login, not the selected
 		// model: switching models must not invalidate it.
@@ -211,6 +218,9 @@ func configPrint(c AIConfig, p string) string {
 	}
 	b, _ := json.Marshal(value)
 	h := sha256.Sum256(b)
+	if p == antigravityProvider {
+		return antigravityProbeFingerprint + hex.EncodeToString(h[:])
+	}
 	return hex.EncodeToString(h[:])
 }
 func legacyPiPrint(c AIConfig, p string) string {
@@ -241,7 +251,7 @@ func publicConfig(c AIConfig) AIConfig {
 		if _, retired := retiredAPIProviders[provider]; retired || provider == retiredKimiCodeKey {
 			continue
 		}
-		if _, native := piProviders[provider]; native && capability.Fingerprint != configPrint(c, provider) {
+		if _, native := piProviders[provider]; (native || provider == antigravityProvider) && capability.Fingerprint != configPrint(c, provider) {
 			continue
 		}
 		capabilities[provider] = capability
@@ -511,6 +521,8 @@ var (
 	errProbeStale     = errors.New("configuration changed during check")
 )
 
+const textProbeToken = "NEOREAD_OK"
+
 // probeCapability runs the text check and then, unless mode limits it, the
 // vision check. The result is saved only if the connection is unchanged.
 func (s *Server) probeCapability(ctx context.Context, p, mode string, textTimeout, visionTimeout time.Duration) (Capability, error) {
@@ -530,14 +542,15 @@ func (s *Server) probeCapability(ctx context.Context, p, mode string, textTimeou
 		}
 		cap.Text = true
 	} else {
-		// A completed, nonempty model response establishes text availability.
-		// Formatting and CLI subscription-login metadata are not capability gates.
-		answer, firstOutput, err := s.probeConnection(ctx, c, p, AIInput{Prompt: "Reply with exactly NEOREAD_OK. Do not use any tools."}, textTimeout)
+		answer, firstOutput, err := s.probeConnection(ctx, c, p, AIInput{Prompt: "Reply with exactly " + textProbeToken + ". Do not use any tools."}, textTimeout)
 		cap.TextFirstOutputMs = firstOutput
 		if err != nil {
 			cap.Error = err.Error()
 		} else if strings.TrimSpace(answer) == "" {
 			cap.Error = "测试未返回文字"
+		} else if p == antigravityProvider && !strings.Contains(answer, textProbeToken) {
+			// agy may return a completed account notice instead of a model answer.
+			cap.Error = "Antigravity 未返回文本检测口令"
 		} else {
 			cap.Text = true
 		}
@@ -590,6 +603,9 @@ func (s *Server) probeConnection(parent context.Context, c AIConfig, p string, i
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	var adapter Adapter = piProviderAdapter{s, p, c, taskChat}
+	if p == antigravityProvider {
+		adapter = antigravityAdapter{s.Store.Root, c, taskChat}
+	}
 	if model, ok := strings.CutPrefix(p, "api:"); ok {
 		// Exercise the same parameter builder as generation, including the
 		// saved effort. A successful probe establishes acceptance, not efficacy.

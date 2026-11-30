@@ -202,6 +202,7 @@ export function diagnosticRoute(path: string): string {
     "codex",
     "claude",
     "kimi",
+    "antigravity",
     "pub",
     "assets",
   ]);

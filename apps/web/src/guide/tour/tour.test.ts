@@ -219,7 +219,7 @@ describe("tour steps", () => {
     const { view } = at(1, inSettings);
     expect(view?.title).toBe("选择连接方式");
     expect(view?.options?.map((o) => [o.label, !!o.disabled])).toEqual([
-      ["内置模型连接", false],
+      ["账号或命令行", false],
       ["API Key", false],
     ]);
   });

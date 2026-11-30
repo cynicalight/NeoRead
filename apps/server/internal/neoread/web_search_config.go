@@ -72,5 +72,5 @@ func webSearchEnabled(c AIConfig, provider string) bool {
 	if c.WebSearch == nil {
 		return false
 	}
-	return validAgent(provider) && validSearchConnection(searchAPIConnection(c))
+	return provider != antigravityProvider && validAgent(provider) && validSearchConnection(searchAPIConnection(c))
 }

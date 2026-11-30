@@ -15,7 +15,7 @@ A local-first EPUB / PDF reader for books and papers, with side-by-side translat
 </picture>
 </p>
 
-NeoRead treats EPUB and PDF as core document formats. It separates books and papers into two libraries and shares contents, search, bilingual reading, annotation, and chat tools across both. Documents, reading progress, and notes stay on your machine. The built-in Pi runtime supports ChatGPT, Claude, and Kimi Code account connections, provider API keys, and custom compatible endpoints.
+NeoRead treats EPUB and PDF as core document formats. It separates books and papers into two libraries and shares contents, search, bilingual reading, annotation, and chat tools across both. Documents, reading progress, and notes stay on your machine. The built-in Pi runtime supports ChatGPT, Claude, and Kimi Code accounts, provider API keys, and custom compatible endpoints. NeoRead also works with a local Antigravity CLI.
 
 New [stable GitHub releases](https://github.com/cynicalight/NeoRead/releases/latest) mirror official **NeoRead Pro** installers: a DMG (plus an in-app update ZIP) for Apple Silicon Macs and an EXE for Windows x64. The mirror does not currently provide Intel Mac or Linux installers. These binaries are not built from this repository. GitHub's source archives contain only the public source, which you can still run yourself. See the [packaging and release guide (Chinese)](docs/releasing.md) for upgrade requirements for older open-source versions.
 
@@ -97,6 +97,8 @@ AI is optional. Local reading, search, and annotations do not require an AI acco
 
 **Connect an account.** Open the ChatGPT, Claude, or Kimi Code card in Settings and follow the browser or device-code prompts. Available models depend on the connected account and its capability checks.
 
+**Use Antigravity CLI.** Run `agy` and sign in from your terminal. In Settings → Agent, check the text and image capabilities, then select Antigravity. Model access follows your CLI account. [Official Antigravity installation guide](https://antigravity.google/docs/cli/tutorial)
+
 **Through an API**: choose API in Settings and enter the endpoint, key, and model. The request protocol is detected automatically for official endpoints, or you can choose OpenAI Chat Completions or Anthropic Messages manually; relay endpoints keep the root path you enter. The key is stored only by the local backend, and the interface only shows whether one is configured. See [API provider compatibility (Chinese)](docs/api-provider-compatibility.md) for per-provider reasoning effort rules.
 
 Open NeoRead settings, choose a primary Agent, and check the text and image capability results. Successful real requests produce green capability badges and resume waiting PDF translations. Question answering and translation can use separate models and supported reasoning effort levels; unspecified models use the recommendations for each task.
@@ -105,7 +107,7 @@ The app bundles approximately 67 MB of layout-model weights, so the first PDF an
 
 **Using AI sends relevant content off your machine.** Capability tests use a synthetic image. With a verified primary Agent configured, imported PDF body text and captions are sent for translation and formula images for LaTeX conversion; figures and tables are not sent for interpretation. EPUB chapter text is sent only after you click “Translate chapter”. When you request a translation, explanation, summary, or send a question, NeoRead passes the selected excerpts, the paper title and abstract, any included chapter or current page context, and recent conversation history to the selected model service. Chapter and context lengths are limited; a summary of the current page is not a summary of the entire paper.
 
-Pi workers run in private temporary directories and access documents through NeoRead tools. Text and image requests stream incrementally, and answers are saved after the model completes. See the [frontend integration contract (Chinese)](docs/agent-streaming-contract.md).
+Pi workers run in private temporary directories and access documents through NeoRead tools. Antigravity CLI receives the document excerpts NeoRead prepares and any user-supplied images. Text and image requests stream incrementally, and answers are saved after the model completes. See the [frontend integration contract (Chinese)](docs/agent-streaming-contract.md).
 
 ## Local data
 

@@ -64,7 +64,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 describe("chat request lifecycle", () => {
-  it("regenerates a failed question with the current provider and replaces all partial output", async () => {
+  it.each(["api", "antigravity"])("regenerates with %s", async (provider) => {
     let history: Message[] = [];
     const requests: ChatInput[] = [];
     const stream = vi.fn<ChatTransport["stream"]>(
@@ -101,6 +101,7 @@ describe("chat request lifecycle", () => {
     const original: ChatInput = {
       ...input,
       context: "original selection",
+      webSearch: true,
       skill: "review",
       readingLocation: { type: "pdf", page: 4 },
       attachments: [
@@ -108,10 +109,14 @@ describe("chat request lifecycle", () => {
       ],
     };
     await session.send(original);
-    await session.regenerate("api");
+    await session.regenerate(provider);
     expect(stream).toHaveBeenCalledTimes(2);
     expect(requests[0].userMessageId).toMatch(/^[a-f0-9]{32}$/);
-    expect(requests[1]).toEqual({ ...requests[0], provider: "api" });
+    expect(requests[1]).toEqual({
+      ...requests[0],
+      provider,
+      webSearch: provider !== "antigravity",
+    });
     expect(session.getSnapshot()).toMatchObject({
       busy: false,
       archived: [],

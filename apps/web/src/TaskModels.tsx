@@ -1,4 +1,5 @@
 import { loadModelCatalog } from "./model-catalog";
+import { checkSavedAntigravityModel } from "./model-capability";
 import { useEffect, useState } from "react";
 import { api } from "@neoread/api";
 import type {
@@ -116,7 +117,9 @@ export function TaskModels({
         setAIConfig(latest);
         throw new Error("Agent SDK 已改变，请重新选择模型");
       }
-      setAIConfig(await api.saveAIConfig(change(latest)));
+      const saved = await api.saveAIConfig(change(latest));
+      setAIConfig(saved);
+      await checkSavedAntigravityModel(latest, saved);
     } catch (error) {
       toast.error((error as Error).message);
     } finally {

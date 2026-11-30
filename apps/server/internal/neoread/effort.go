@@ -27,6 +27,15 @@ func (s *Server) modelCatalog(ctx context.Context, provider string) ([]AgentMode
 	if provider == "api" {
 		return s.apiAgentModels(ctx, s.aiConfig())
 	}
+	if provider == antigravityProvider {
+		path, err := findAntigravityCLI()
+		if err != nil {
+			return nil, generationError(ErrorConfiguration, "未找到 Antigravity CLI，请先安装 agy")
+		}
+		return s.cachedCatalog(ctx, "agy:"+path, func(ctx context.Context) ([]AgentModel, error) {
+			return discoverAntigravityModels(ctx, s.Store.Root)
+		})
+	}
 	c, ok := s.piAPIConnection(provider)
 	if !ok {
 		return nil, generationError(ErrorAuthentication, "请先连接模型服务")

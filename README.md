@@ -12,7 +12,7 @@
   <img src="website/assets/screenshots/pdf-bilingual-ai.webp" alt="NeoRead 的 PDF 双语阅读界面：左侧目录，中间原文与译文，右侧 AI 助读" />
 </p>
 
-NeoRead 以 EPUB 和 PDF 为两种核心文档格式，将图书库与论文库分开管理，提供目录、搜索、双语对照、批注与 AI 助读。文档、阅读进度和笔记保存在本机。AI 由内置 Pi 运行。用户可以登录 ChatGPT、Claude 或 Kimi Code，也可以使用厂商 API Key 或自定义兼容接口。
+NeoRead 以 EPUB 和 PDF 为两种核心文档格式，将图书库与论文库分开管理，提供目录、搜索、双语对照、批注与 AI 助读。文档、阅读进度和笔记保存在本机。内置 Pi 支持 ChatGPT、Claude、Kimi Code 账号及厂商 API Key，NeoRead 也支持本机 Antigravity CLI。
 
 可从[官网](https://neoread.app/)了解项目。新的 [GitHub 正式版](https://github.com/cynicalight/NeoRead/releases/latest)镜像官方 **NeoRead Pro** 安装包：Apple Silicon Mac 的 DMG（另有应用内更新 ZIP）与 Windows x64 的 EXE，暂不提供 Intel Mac 或 Linux 安装包。附件不是由本仓库构建的开源版；同页自动生成的源码归档仅包含公开源码，也可从源码运行。旧开源版的升级条件见[安装包与发版说明](docs/releasing.md)。
 
@@ -112,6 +112,8 @@ AI 是可选功能。本地阅读、搜索和批注不需要登录 AI 账户。
 
 **通过账号接入**。在「设置 → Agent」里打开 ChatGPT、Claude 或 Kimi Code 卡片，然后按浏览器授权或设备验证码提示操作。连接使用对应厂商的订阅权限，最终可用的模型以该账号的检测结果为准。
 
+**通过 Antigravity CLI 接入**。先在终端运行 `agy` 并完成登录。在「设置 → Agent」中检测文字和图片能力，再选择 Antigravity。模型调用使用终端已登录账号的权限。[Antigravity 官方安装指南](https://antigravity.google/docs/cli/tutorial)
+
 **通过 API 接入**：在设置中选择 API，填写地址、Key 和模型。请求协议默认按官方地址自动识别，也可手动选择 OpenAI Chat Completions 或 Anthropic Messages；中转地址保持填写的根路径。Key 只保存在本机后端，界面只显示是否已配置。各厂商思考强度的适配规则见 [API 厂商适配](docs/api-provider-compatibility.md)。
 
 打开 NeoRead 设置，指定主 Agent，并检查文字与图片能力检测结果。真实测试通过后显示绿色徽标，等待中的 PDF 翻译会自动继续。问答与翻译可分别选择模型及支持的思考强度；未指定时使用对应任务的推荐模型。
@@ -120,7 +122,7 @@ AI 是可选功能。本地阅读、搜索和批注不需要登录 AI 账户。
 
 **调用 AI 时，相关内容会离开本机。** 图片能力测试使用合成图片；启用主 Agent 后，导入 PDF 的正文和图题会发送翻译，公式图片会发送转换为 LaTeX；图表和表格不会发送解析。EPUB 只在点击“翻译本章”后发送该章正文。触发翻译、解释、总结或发送问题后，NeoRead 会将选区、论文标题与摘要、按需附带的章节或当前页面上下文及最近对话交给所选的模型服务。章节和上下文有长度限制；当前页总结不等于整篇论文总结。
 
-Pi worker 在私有临时目录运行，通过 NeoRead 提供的工具按权限读取文档。纯文字和图片对话均增量传输，回答在模型完成后才保存。参见 [Agent 流式输出文档](docs/agent-streaming-contract.md)。
+Pi worker 在私有临时目录运行，通过 NeoRead 提供的工具按权限读取文档。Antigravity CLI 接收 NeoRead 准备的文档摘录和用户附图。纯文字和图片对话均增量传输，回答在模型完成后才保存。参见 [Agent 流式输出文档](docs/agent-streaming-contract.md)。
 
 ## 本地数据
 

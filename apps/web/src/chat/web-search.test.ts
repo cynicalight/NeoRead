@@ -25,4 +25,6 @@ it("uses saved search permissions independently of the chat model connection", (
     );
     expect(webSearchEnabled(provider)).toBe(false);
   }
+  expect(webSearchEnabled("antigravity", config)).toBe(false);
+  expect(webSearchEnabled("antigravity", keenable)).toBe(false);
 });

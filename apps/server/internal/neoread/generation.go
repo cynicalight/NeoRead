@@ -100,6 +100,12 @@ func (s *Server) taskGenerationService(config AIConfig, task modelTask) *Generat
 	for p := range piProviders {
 		g.connections[p] = generationConnection{piProviderAdapter{s, p, config, task}, piReady(config, p, false), piReady(config, p, true), true}
 	}
+	g.connections[antigravityProvider] = generationConnection{
+		antigravityAdapter{s.Store.Root, config, task},
+		capable(config, antigravityProvider, false),
+		capable(config, antigravityProvider, true),
+		true,
+	}
 	g.recheck = s.recheckAfterFailure
 	g.connections["api"] = generationConnection{s.apiAgentAdapter(config, task), apiCapable(config, task, false), apiCapable(config, task, true), true}
 	g.connections["text-api"] = generationConnection{piFallbackAdapter{s.Store.Root, config.TextAPI}, capable(config, "text-api", false), false, true}
