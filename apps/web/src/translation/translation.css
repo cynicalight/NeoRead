@@ -84,6 +84,10 @@
   color: var(--foreground);
   overflow-anchor: auto;
 }
+.translation-document[data-aligning] {
+  overflow-anchor: none;
+  scroll-behavior: auto;
+}
 .pdf-reading[data-theme="dark"] .translation-document {
   background: var(--pdf-dark-paper);
   color: var(--pdf-dark-ink);

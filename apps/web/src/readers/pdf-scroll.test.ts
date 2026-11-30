@@ -38,6 +38,26 @@ it("moves both axes through intermediate positions before settling", async () =>
   expect(host.scrollLeft).toBe(500);
   expect(frames).toHaveLength(0);
 });
+it("eases through half of an alignment target at 240 ms and settles at 480 ms", async () => {
+  const host = document.createElement("div");
+  const pending = animatePDFScroll(
+    host,
+    400,
+    800,
+    () => false,
+    () => {},
+    "focus",
+  );
+  tick(0);
+  tick(120);
+  expect(host.scrollTop).toBe(125);
+  tick(240);
+  expect(host.scrollLeft).toBe(200);
+  expect(host.scrollTop).toBe(400);
+  tick(480);
+  await pending;
+  expect(host.scrollTop).toBe(800);
+});
 it("does not overwrite manual positioning after cancellation", async () => {
   const host = document.createElement("div");
   let cancelled = false;

@@ -540,7 +540,8 @@ export function useSentenceMarks(
       if (
         !start ||
         Math.hypot(start.x - event.clientX, start.y - event.clientY) > 5 ||
-        window.getSelection()?.toString().trim()
+        (window.getSelection()?.toString().trim() &&
+          !(event.detail === 2 && latest.current.events.doubleClickAligns?.()))
       )
         return;
       const target = event.target instanceof Element ? event.target : undefined;

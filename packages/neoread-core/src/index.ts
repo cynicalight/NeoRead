@@ -458,6 +458,8 @@ export interface ReaderTheme {
   sourceReflow?: boolean;
   /** Clicking a paragraph centers and outlines it, with or without reflow. */
   blockFocus?: boolean;
+  /** Mouse gesture for aligning blocks in side-by-side reading. */
+  translationAlignment?: "single" | "double";
   translationFontWeight?: "normal" | "bold";
   /** The highlight palette, in order; the defaults apply when unset. */
   highlightColors?: HighlightColor[];
@@ -530,6 +532,7 @@ export const defaultTheme: ReaderTheme = {
   textReflow: false,
   sourceReflow: false,
   blockFocus: true,
+  translationAlignment: "single",
   epubFlow: "scroll",
   alwaysShowAnnotationCards: true,
   annotationCardOpacity: 0.9,
@@ -580,6 +583,8 @@ export interface ReaderEvents {
   epubBlockHover?: (blockId: string | null) => void;
   /** A click on an EPUB paragraph; the default centers it in the source. */
   epubBlockFocus?: (blockId: string) => void;
+  /** Whether a double click aligns the paired blocks in the current view. */
+  doubleClickAligns?: () => boolean;
   /**
    * The copy, ask-AI or preview button on a hovered EPUB paragraph.
    * `translation` quotes the paragraph's complete translation when the button

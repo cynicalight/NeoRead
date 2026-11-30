@@ -1,5 +1,9 @@
 import { reducedMotion } from "../motion";
-import { animatePDFScroll } from "./pdf-scroll";
+import {
+  animatePDFScroll,
+  blockFocusDuration,
+  blockFocusProgress,
+} from "./pdf-scroll";
 import { sentenceTextRanges } from "./pdf-sentence-matching";
 import * as pdfjs from "pdfjs-dist";
 import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
@@ -233,6 +237,8 @@ export class PDFReadingNavigation {
       const originalOrigin = element.style.transformOrigin;
       const originalWillChange = element.style.willChange;
       const reduced = reducedMotion();
+      const paired = layout === "parallel";
+      const duration = paired ? blockFocusDuration : 240;
       let started: number | undefined;
       let ease = 0;
       let animationFrame = 0;
@@ -281,8 +287,8 @@ export class PDFReadingNavigation {
         element.style.willChange = "transform";
         const frame = (now: number) => {
           started ??= now;
-          const progress = reduced ? 1 : Math.min(1, (now - started) / 240);
-          ease = 1 - (1 - progress) ** 3;
+          const progress = reduced ? 1 : Math.min(1, (now - started) / duration);
+          ease = paired ? blockFocusProgress(progress) : 1 - (1 - progress) ** 3;
           if (progress === 1) {
             settle();
             return;

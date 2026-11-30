@@ -136,8 +136,10 @@ export class PDFReaderAdapter implements ReaderAdapter {
       },
     );
     this.locationHighlight = new PDFLocationHighlight(container);
-    this.annotationLayer = new PDFAnnotationLayer(container, (target) =>
-      this.events.annotation?.(target),
+    this.annotationLayer = new PDFAnnotationLayer(
+      container,
+      (target) => this.events.annotation?.(target),
+      () => this.events.doubleClickAligns?.() ?? false,
     );
     this.linkPreview = new PDFLinkPreview(
       container,
@@ -155,6 +157,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
         else void this.focusBlock(block.id, "source");
         return true;
       },
+      () => this.events.doubleClickAligns?.() ?? false,
     );
     const viewer = document.createElement("div");
     viewer.className = "pdfViewer";
@@ -559,6 +562,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   private onMouseUp = (event: MouseEvent) => {
     this.selecting = false;
     if (!isSelectionToolbar(event.target)) {
+      if (event.detail === 2 && this.events.doubleClickAligns?.()) return;
       // A double click selects the whole sentence instead of one word.
       const layer =
         event.detail === 2 && event.target instanceof Element

@@ -706,6 +706,7 @@ it("smoothly centers clicked translation blocks and follows their original witho
     await act(async () => block.click());
     expect(pane.scrollTop).toBe(0);
     expect(block.hasAttribute("data-focused")).toBe(true);
+    expect(pane.hasAttribute("data-aligning")).toBe(true);
     expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-b1", "parallel");
     const calls = vi.mocked(adapter.focusBlock!).mock.calls.length;
     await act(async () => {
@@ -719,6 +720,7 @@ it("smoothly centers clicked translation blocks and follows their original witho
     });
     expect(pane.scrollTop).toBe(400);
     expect(block.hasAttribute("data-focused")).toBe(false);
+    expect(pane.hasAttribute("data-aligning")).toBe(false);
     expect(adapter.focusBlock).toHaveBeenCalledTimes(calls);
     expect(adapter.followBlock).not.toHaveBeenCalled();
   } finally {
@@ -751,6 +753,45 @@ it("top-aligns tall translation blocks and cancels their motion when the user sc
       await vi.advanceTimersByTimeAsync(400);
     });
     expect(pane.scrollTop).toBe(75);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("aligns the PDF translation on a second click and dismisses native selection", async () => {
+  await renderView({ ...defaultTheme, translationAlignment: "double" });
+  await click("对照");
+  const { pane, block } = translationGeometry();
+  vi.useFakeTimers();
+  const selected = window.getSelection()!;
+  const dispatch = (type: string, detail: number) =>
+    block.dispatchEvent(new MouseEvent(type, { bubbles: true, detail }));
+  try {
+    await act(async () => {
+      dispatch("pointerdown", 1);
+      dispatch("pointerup", 1);
+      dispatch("click", 1);
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(adapter.focusBlock).not.toHaveBeenCalled();
+    await act(async () => {
+      dispatch("pointerdown", 2);
+      const range = document.createRange();
+      range.selectNodeContents(block);
+      selected.addRange(range);
+      dispatch("pointerup", 2);
+      dispatch("click", 2);
+      dispatch("dblclick", 2);
+    });
+    expect(selected.isCollapsed).toBe(true);
+    expect(events.selection).toHaveBeenLastCalledWith(null);
+    expect(adapter.focusBlock).toHaveBeenCalledExactlyOnceWith(
+      "p1-b1",
+      "parallel",
+    );
+    expect(pane.hasAttribute("data-aligning")).toBe(true);
+    await act(async () => vi.advanceTimersByTimeAsync(520));
+    expect(pane.scrollTop).toBe(400);
   } finally {
     vi.useRealTimers();
   }
@@ -819,7 +860,7 @@ it("replaces an unfinished click with an image focus and does not re-highlight o
     expect(block.hasAttribute("data-focused")).toBe(false);
     expect(image.hasAttribute("data-focused")).toBe(true);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
+      await vi.advanceTimersByTimeAsync(520);
     });
     expect(pane.scrollTop).toBe(800);
     expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-image", "parallel");
@@ -892,7 +933,7 @@ it("centers both panels from a source click and recalculates a focused translati
   try {
     await act(async () => fixture.events!.blockFocus?.(sourceBlock));
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
+      await vi.advanceTimersByTimeAsync(520);
     });
     expect(pane.scrollTop).toBe(600); // tall translation top, independent of short original
     expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-b1", "parallel");
@@ -907,7 +948,7 @@ it("centers both panels from a source click and recalculates a focused translati
     blockHeight = 200;
     await act(async () => block.click());
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(400);
+      await vi.advanceTimersByTimeAsync(520);
     });
     expect(pane.scrollTop).toBe(450);
     expect(pane.scrollLeft).toBe(100);

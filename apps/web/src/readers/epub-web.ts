@@ -104,11 +104,13 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       container,
       (id) => this.events.epubBlockHover?.(id),
       (id) => {
+        if (this.events.doubleClickAligns?.()) this.clearSelection();
         if (this.events.epubBlockFocus) this.events.epubBlockFocus(id);
         else void this.focusBlock(id);
       },
       () => this.blocks,
       (block, action) => this.events.epubBlockAction?.(block, action),
+      () => this.events.doubleClickAligns?.() ?? false,
     );
     const signal = this.abort.signal;
     signal.addEventListener(
@@ -164,6 +166,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     container.addEventListener(
       "dblclick",
       () => {
+        if (this.events.doubleClickAligns?.()) return;
         const selection = window.getSelection();
         if (!selection?.rangeCount) return;
         const current = selection.getRangeAt(0);
@@ -963,7 +966,8 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       );
       return;
     }
-    if (window.getSelection()?.toString().trim()) return;
+    const aligning = event.detail === 2 && this.events.doubleClickAligns?.();
+    if (!aligning && window.getSelection()?.toString().trim()) return;
     const hits = this.marks.filter((mark) =>
       Array.from(mark.range.getClientRects()).some(
         (r) =>
@@ -973,6 +977,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
           event.clientY <= r.bottom,
       ),
     );
+    if (aligning && hits.length) this.clearSelection();
     this.events.annotation?.(
       hits.length
         ? {
@@ -1166,7 +1171,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     );
     this.rememberAnchor();
   }
-  async focusBlock(blockId: string) {
+  async focusBlock(blockId: string, layout: "source" | "parallel" = "source") {
     this.cancelBlockFocus();
     const operation = this.followOperation;
     const block = this.blocks.find((b) => b.id === blockId);
@@ -1174,7 +1179,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     if (!chapter || this.disposed) return;
     await this.load(chapter);
     if (!this.disposed && operation === this.followOperation)
-      await this.blockOverlay.focus(blockId);
+      await this.blockOverlay.focus(blockId, layout === "parallel");
   }
   cancelBlockFocus() {
     this.followOperation++;

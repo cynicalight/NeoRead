@@ -529,6 +529,42 @@ it("prioritizes double-click selection over translation block focus", async () =
   expect(adapter.focusBlock).toHaveBeenCalledWith("e-b", "parallel");
 });
 
+it("aligns EPUB translation only on the configured second click", async () => {
+  await renderView({ ...defaultTheme, translationAlignment: "double" });
+  await click("对照");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+  const section = host.querySelector<HTMLElement>(
+    '[data-translation-block="e-b"]',
+  )!;
+  vi.mocked(adapter.focusBlock!).mockClear();
+  const press = () =>
+    section.dispatchEvent(
+      new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+    );
+  const clickBlock = (detail: number) =>
+    section.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+  const selected = window.getSelection()!;
+  await act(async () => {
+    press();
+    clickBlock(1);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  expect(adapter.focusBlock).not.toHaveBeenCalled();
+  await act(async () => {
+    press();
+    const range = document.createRange();
+    range.selectNodeContents(section);
+    selected.addRange(range);
+    section.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    clickBlock(2);
+  });
+  expect(selected.isCollapsed).toBe(true);
+  expect(adapter.focusBlock).toHaveBeenCalledExactlyOnceWith(
+    "e-b",
+    "parallel",
+  );
+});
+
 it("initializes chapter context in memory without saving progress on open", async () => {
   expect(fixture.ready!.getLocation()).toMatchObject({
     type: "epub",

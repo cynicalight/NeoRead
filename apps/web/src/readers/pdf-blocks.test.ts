@@ -217,6 +217,52 @@ it("lets a double click select PDF text before focusing", () => {
   }
 });
 
+it("aligns on the second click despite the native PDF word selection", () => {
+  vi.useFakeTimers();
+  const host = document.createElement("div");
+  host.innerHTML =
+    '<div class="page" data-page-number="2"><span>Text</span></div>';
+  document.body.append(host);
+  const page = host.firstElementChild as HTMLElement;
+  page.getBoundingClientRect = () => new DOMRect(10, 20, 1000, 1400);
+  const focus = vi.fn(() => true);
+  const layer = new PDFBlockOverlay(
+    host,
+    vi.fn(),
+    vi.fn(),
+    focus,
+    () => true,
+  );
+  layer.setBlocks([{ ...block, image: undefined, text: "Text" }]);
+  const target = page.firstElementChild!;
+  const dispatch = (type: string, detail: number) =>
+    target.dispatchEvent(
+      new MouseEvent(type, { bubbles: true, clientX: 210, clientY: 440, detail }),
+    );
+  const selection = window.getSelection()!;
+  try {
+    dispatch("pointerdown", 1);
+    dispatch("pointerup", 1);
+    dispatch("click", 1);
+    vi.advanceTimersByTime(200);
+    expect(focus).not.toHaveBeenCalled();
+
+    dispatch("pointerdown", 2);
+    const range = document.createRange();
+    range.selectNodeContents(target);
+    selection.addRange(range);
+    dispatch("pointerup", 2);
+    dispatch("click", 2);
+    expect(focus).toHaveBeenCalledOnce();
+    expect(selection.isCollapsed).toBe(true);
+  } finally {
+    selection.removeAllRanges();
+    act(() => layer.destroy());
+    host.remove();
+    vi.useRealTimers();
+  }
+});
+
 it("reports source hover and paints a passive counterpart without feeding hover back", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");

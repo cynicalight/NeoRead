@@ -28,6 +28,7 @@ export class PDFAnnotationLayer {
   constructor(
     private host: HTMLElement,
     private activate: (target: ReaderAnnotationTarget) => void,
+    private doubleClickAligns: () => boolean = () => false,
   ) {
     host.addEventListener("pointermove", this.move);
     host.addEventListener("pointerleave", this.clear);
@@ -296,15 +297,17 @@ export class PDFAnnotationLayer {
   private click = (event: MouseEvent) => {
     const pressed = this.pressed;
     this.pressed = undefined;
+    const aligning = event.detail === 2 && this.doubleClickAligns();
     if (
       !pressed ||
       event.button !== 0 ||
       Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 5 ||
-      window.getSelection()?.toString().trim()
+      (!aligning && window.getSelection()?.toString().trim())
     )
       return;
     const hit = this.find(event);
     if (!hit) return;
+    if (aligning) window.getSelection()?.removeAllRanges();
     event.preventDefault();
     event.stopPropagation();
     this.activate(hit);

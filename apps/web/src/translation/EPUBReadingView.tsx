@@ -97,6 +97,10 @@ export function EPUBReadingView({
 }) {
   const mode = readingMode === "reflow" ? "parallel" : readingMode;
   const reflow = theme.textReflow === true;
+  const doubleClickAligns =
+    readingMode === "parallel" &&
+    theme.blockFocus !== false &&
+    theme.translationAlignment === "double";
   const [companions, setCompanions] = useState<Map<string, HTMLElement>>(
     () => new Map(),
   );
@@ -278,7 +282,7 @@ export function EPUBReadingView({
     annotations,
     theme.linkTranslationAnnotations !== false,
     mode,
-    events,
+    { ...events, doubleClickAligns: () => doubleClickAligns },
   );
   // Each translated paragraph gets a node inside (or, for runs of a mixed
   // container, right after) its source block. Chapter reloads replace the
@@ -397,13 +401,22 @@ export function EPUBReadingView({
     if (!node || !host) return;
     const r = node.getBoundingClientRect(),
       v = host.getBoundingClientRect();
+    const alignment =
+      readingMode === "parallel"
+        ? String(focusMotion.current.operation)
+        : undefined;
+    if (alignment !== undefined) host.dataset.aligning = alignment;
     return animatePDFScroll(
       host,
       host.scrollLeft,
       host.scrollTop + r.top - v.top - Math.max(0, (v.height - r.height) / 2),
       () => cancelled() || pane.current !== host,
       () => {},
-    );
+      alignment !== undefined ? "focus" : true,
+    ).finally(() => {
+      if (alignment !== undefined && host.dataset.aligning === alignment)
+        host.removeAttribute("data-aligning");
+    });
   };
   // Clicking a paragraph on either side centers it in every visible pane, as
   // PDF blocks do; the box fades once both panes arrive.
@@ -444,6 +457,7 @@ export function EPUBReadingView({
   const cancelFocus = () => {
     const motion = focusMotion.current;
     if (!motion.moving) return;
+    pane.current?.removeAttribute("data-aligning");
     motion.operation++;
     motion.moving = false;
     setFocusedBlock(undefined);
@@ -932,6 +946,7 @@ export function EPUBReadingView({
               .catch((e) => toast.error((e as Error).message));
           }
         },
+        doubleClickAligns: () => doubleClickAligns,
         epubReadingAnchor: (id, fraction = 0.5) => {
           if (
             side.current !== "source" ||
@@ -987,7 +1002,8 @@ export function EPUBReadingView({
         (event.target as Element).closest(
           "a, button, input, textarea, select, [role=button], [contenteditable=true]",
         ) ||
-        window.getSelection()?.toString().trim() ||
+        (!(doubleClickAligns && event.detail === 2) &&
+          window.getSelection()?.toString().trim()) ||
         (event.detail > 0 &&
           (!pressed ||
             pressed.id !== blockId ||
@@ -996,10 +1012,14 @@ export function EPUBReadingView({
       )
         return;
       if (theme.blockFocus !== false)
-        deferredFocus.schedule(event.detail, () => {
-          if (!window.getSelection()?.toString().trim())
+        deferredFocus.schedule(
+          event.detail,
+          () => {
+            if (doubleClickAligns) clear();
             focusBlock(blockId, "translation");
-        });
+          },
+          doubleClickAligns,
+        );
     },
     keyDown: (event: ReactKeyboardEvent<HTMLElement>, blockId: string) => {
       if (
@@ -1102,7 +1122,21 @@ export function EPUBReadingView({
               input("translation");
               dragging.current = true;
             }}
-            onPointerUp={capture}
+            onPointerUp={(event) => {
+              const pressed = pressedBlock.current;
+              if (
+                doubleClickAligns &&
+                pressed &&
+                Math.hypot(
+                  event.clientX - pressed.x,
+                  event.clientY - pressed.y,
+                ) <= 5
+              ) {
+                dragging.current = false;
+                return;
+              }
+              capture();
+            }}
             onKeyUp={capture}
             onWheel={() => input("translation")}
             onTouchStart={() => input("translation")}

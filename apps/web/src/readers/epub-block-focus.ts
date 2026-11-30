@@ -1,5 +1,6 @@
 import { reducedMotion } from "../motion";
 import { DeferredBlockFocus } from "./deferred-block-focus";
+import { blockFocusDuration, blockFocusProgress } from "./pdf-scroll";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { EPUBReadingBlock, PDFBlockAction } from "@neoread/core";
@@ -79,6 +80,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
     private onFocus: (id: string) => void,
     private blocks: () => Block[] = () => [],
     private onAction: (block: Block, action: PDFBlockAction) => void = () => {},
+    private doubleClickAligns: () => boolean = () => false,
   ) {
     this.actions = createRoot(this.hover);
     this.focusBox.addEventListener("animationend", () => {
@@ -244,18 +246,24 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
   click(event: MouseEvent) {
     const pressed = this.pressed;
     this.pressed = undefined;
+    const double = this.doubleClickAligns();
     if (
       !pressed ||
       Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 5 ||
-      window.getSelection()?.toString().trim() ||
+      (!(double && event.detail === 2) &&
+        window.getSelection()?.toString().trim()) ||
       (event.target as Element | null)?.closest("a,button,input,textarea") ||
       this.blockAt(event) !== pressed.id
     )
       return;
-    this.pendingFocus.schedule(event.detail, () => {
-      this.clear();
-      this.onFocus(pressed.id);
-    });
+    this.pendingFocus.schedule(
+      event.detail,
+      () => {
+        this.clear();
+        this.onFocus(pressed.id);
+      },
+      double,
+    );
   }
 
   setLinkedBlock(id: string | null) {
@@ -268,7 +276,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
    * Smoothly center the block, or align a block taller than the viewport to
    * its top. The box shows while moving and fades once the block arrives.
    */
-  async focus(id: string) {
+  async focus(id: string, paired = false) {
     if (!epubBlockRect(this.container, id)) return false;
     const operation = ++this.operation;
     this.focusId = id;
@@ -289,6 +297,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
     if (!start) return false;
     const from = start.current;
     const reduced = reducedMotion();
+    const duration = paired ? blockFocusDuration : 240;
     let started: number | undefined;
     await new Promise<void>((resolve) => {
       const frame = (now: number) => {
@@ -297,8 +306,10 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
           return;
         }
         started ??= now;
-        const progress = reduced ? 1 : Math.min(1, (now - started) / 240);
-        const ease = 1 - (1 - progress) ** 3;
+        const progress = reduced ? 1 : Math.min(1, (now - started) / duration);
+        const ease = paired
+          ? blockFocusProgress(progress)
+          : 1 - (1 - progress) ** 3;
         // Measure every frame: chapters loading above may shift the block.
         const position = target();
         if (position) {

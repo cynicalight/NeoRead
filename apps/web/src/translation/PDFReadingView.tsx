@@ -140,6 +140,10 @@ export function PDFReadingView({
     reflow ? node.dataset.reflowBlock : node.dataset.translationBlock;
   const mode = readingMode === "reflow" ? "parallel" : readingMode;
   const paneMode = reflow ? "translation" : mode;
+  const doubleClickAligns =
+    readingMode === "parallel" &&
+    theme.blockFocus !== false &&
+    theme.translationAlignment === "double";
   const [syncEnabled, setSyncEnabled] = useState(true);
   const blocksById = useMemo(
     () => new Map(blocks.map((block) => [block.id, block])),
@@ -286,6 +290,7 @@ export function PDFReadingView({
   const cancelTranslationMotion = () => {
     translationMotion.current.operation++;
     translationMotion.current.moving = false;
+    pane.current?.removeAttribute("data-aligning");
   };
   useLayoutEffect(() => {
     if (!active) return;
@@ -355,7 +360,7 @@ export function PDFReadingView({
     annotations,
     !sourceOnly && theme.linkTranslationAnnotations !== false,
     mode,
-    events,
+    { ...events, doubleClickAligns: () => doubleClickAligns },
     searchQuery,
     searchResults,
   );
@@ -506,6 +511,8 @@ export function PDFReadingView({
     const operation = motion.operation;
     motion.moving = true;
     motion.blockId = anchor.blockId;
+    const aligning = options.center && readingMode === "parallel";
+    if (aligning) host.setAttribute("data-aligning", "");
     return animatePDFScroll(
       host,
       options.center
@@ -514,9 +521,11 @@ export function PDFReadingView({
       top,
       () => operation !== motion.operation || pane.current !== host,
       () => {},
+      aligning ? "focus" : true,
     ).finally(() => {
       if (operation === motion.operation) {
         motion.moving = false;
+        if (aligning) host.removeAttribute("data-aligning");
         // Ignore the last programmatic scroll event; fresh input releases this.
         control.current.following("translation");
       }
@@ -1352,7 +1361,8 @@ export function PDFReadingView({
         (event.target as Element).closest(
           "a, button, input, textarea, select, [role=button], [contenteditable=true]",
         ) ||
-        window.getSelection()?.toString().trim() ||
+        (!(doubleClickAligns && event.detail === 2) &&
+          window.getSelection()?.toString().trim()) ||
         (event.detail > 0 &&
           (!pressed ||
             pressed.id !== block.id ||
@@ -1361,10 +1371,17 @@ export function PDFReadingView({
       )
         return;
       if (theme.blockFocus !== false)
-        deferredFocus.schedule(event.detail, () => {
-          if (!window.getSelection()?.toString().trim())
+        deferredFocus.schedule(
+          event.detail,
+          () => {
+            if (doubleClickAligns) {
+              selection.current = null;
+              events.selection(null);
+            }
             focusTranslation(block);
-        });
+          },
+          doubleClickAligns,
+        );
     },
     keyDown: (event: ReactKeyboardEvent<HTMLElement>, block: PDFBlock) => {
       if (
@@ -1429,6 +1446,7 @@ export function PDFReadingView({
               onReady={ready}
               events={{
                 ...events,
+                doubleClickAligns: () => doubleClickAligns,
                 selection: sourceSelection,
                 blockFocus: (block) => {
                   if (state.current.theme.blockFocus !== false)
@@ -1552,8 +1570,23 @@ export function PDFReadingView({
                 events.selection(null);
                 void engine?.focusSentences?.("", []);
               }}
-              onPointerUp={translatedSelection}
+              onPointerUp={(event) => {
+                const pressed = pressedBlock.current;
+                if (
+                  doubleClickAligns &&
+                  pressed &&
+                  Math.hypot(
+                    event.clientX - pressed.x,
+                    event.clientY - pressed.y,
+                  ) <= 5
+                ) {
+                  selecting.current = false;
+                  return;
+                }
+                translatedSelection();
+              }}
               onDoubleClick={(event) => {
+                if (doubleClickAligns) return;
                 // Select the translated sentence; untranslated text falls
                 // back to the sentence around the word.
                 const target = event.target as Element;
