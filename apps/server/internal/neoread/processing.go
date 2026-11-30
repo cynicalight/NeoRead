@@ -134,7 +134,7 @@ func (s *Store) processing(id string) (Processing, error) {
 func (s *Store) saveProcessing(p Processing) error {
 	s.processingWriteMu.Lock()
 	defer s.processingWriteMu.Unlock()
-	if p.lane != "" || p.resetStages || p.wakeStages || p.recoverStages || p.queueTranslation || p.enable {
+	if p.lane != "" || p.resetStages || p.wakeStages || p.recoverStages || p.queueTranslation || p.enable || p.convertingUpdate {
 		current, err := s.processing(p.DocumentID)
 		if err != nil {
 			return err
@@ -605,15 +605,13 @@ func (s *Server) wakeTranslations() {
 	}
 }
 
-// queueWaitingConversions admits conversions whose document waited for a
-// vision route; the image queue then picks them up on its next pass. It reads
-// the stored config directly because its caller may already hold configMu.
+// queueWaitingConversions lifts the conversion wait of documents whose image
+// work waited for a usable vision route; their rows were queued when they
+// started waiting, so the image queue picks them up on its next pass.
 func (s *Server) queueWaitingConversions() {
 	if !s.formulaAgentReady(s.readAIConfig()) {
 		return
 	}
-	s.processingMu.Lock()
-	defer s.processingMu.Unlock()
 	rows, err := s.Store.DB.Query("SELECT document_id FROM document_processing WHERE json_extract(body,'$.converting.status')='waiting'")
 	if err != nil {
 		return
@@ -627,19 +625,9 @@ func (s *Server) queueWaitingConversions() {
 	}
 	rows.Close()
 	for _, id := range docs {
-		m, err := s.readLayout(id)
-		if err != nil {
-			continue
+		if m, err := s.readLayout(id); err == nil {
+			s.refreshConversions(id, m, true)
 		}
-		if err = s.queueConversions(id, m, m.Blocks, false); err != nil {
-			continue
-		}
-		p, err := s.Store.processing(id)
-		if err != nil {
-			continue
-		}
-		p.Converting = &ProcessingStage{Status: "running", Detail: "正在转换公式与表格"}
-		_ = s.Store.saveProcessing(p)
 	}
 }
 func (s *Server) learnPDF(ctx context.Context, p *Processing) error {

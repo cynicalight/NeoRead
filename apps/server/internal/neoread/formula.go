@@ -153,14 +153,13 @@ func (s *Server) translateContent(ctx context.Context, p *Processing, input tran
 	textErr := s.settleTranslations(ctx, p, m)
 	items, readErr := s.translations(p.DocumentID, m)
 	p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
-	p.ConversionsDone, p.ConversionsTotal = conversionCounts(items)
 	return s.waitIfBlocked(p, wakes, textErr, conversionErr, readErr)
 }
 
-// startConversions admits this input's images to the image queue, or reports
-// why they must wait. Text translation runs regardless.
+// startConversions admits this input's images to the image queue, or records
+// why they must wait. Text translation runs regardless. A run over explicitly
+// requested blocks queues them as explicit requests.
 func (s *Server) startConversions(p *Processing, m layoutManifest) error {
-	limit := s.conversionConcurrency()
 	var blocks []PDFBlock
 	for _, b := range m.Blocks {
 		if _, _, ok := conversionWork(b); ok {
@@ -170,19 +169,53 @@ func (s *Server) startConversions(p *Processing, m layoutManifest) error {
 	if len(blocks) == 0 {
 		return nil
 	}
-	if limit == 0 && len(p.TranslationBlocks) == 0 {
-		// Automatic conversion is off and nothing was requested explicitly.
-		p.Converting = &ProcessingStage{Status: "complete", Detail: ""}
+	priority := 0
+	if len(p.TranslationBlocks) > 0 {
+		priority = 1
+	}
+	if s.conversionConcurrency() == 0 && priority == 0 {
+		// Automatic conversion is off: earlier automatic work stays an image.
+		for _, b := range blocks {
+			row, ok, err := s.conversionRow(p.DocumentID, b)
+			if err != nil {
+				return err
+			}
+			if ok && row.Status == "pending" && row.Priority == 0 {
+				row.Status = "idle"
+				if err = s.saveConversionRow(p.DocumentID, row); err != nil {
+					return err
+				}
+			}
+		}
+		s.refreshConversions(p.DocumentID, m, true)
 		return nil
 	}
 	if !s.formulaAgentReady(s.aiConfig()) {
-		p.Converting = &ProcessingStage{Status: "waiting", Detail: "公式与表格转换需要能识别图片的模型，完成图片能力测试后继续"}
-		return nil
+		// Decide and record the wait under configMu, as agentConfigOrWait does:
+		// a connection change either precedes the second check or wakes the
+		// saved wait.
+		s.configMu.Lock()
+		if !s.formulaAgentReady(s.readAIConfig()) {
+			defer s.configMu.Unlock()
+			// Save the wait first so no worker claims the rows queued next;
+			// the wake then only lifts the wait.
+			p.Converting = &ProcessingStage{Status: "waiting", Detail: "公式与表格转换需要能识别图片的模型，完成图片能力测试后继续"}
+			saved := *p
+			saved.convertingUpdate = true
+			if err := s.Store.saveProcessing(saved); err != nil {
+				return err
+			}
+			return s.queueConversions(p.DocumentID, blocks, false, priority)
+		}
+		s.configMu.Unlock()
 	}
-	if err := s.queueConversions(p.DocumentID, m, blocks, false); err != nil {
+	if err := s.queueConversions(p.DocumentID, blocks, false, priority); err != nil {
 		return err
 	}
-	p.Converting = &ProcessingStage{Status: "running", Detail: "正在转换公式与表格"}
+	s.refreshConversions(p.DocumentID, m, true)
+	if latest, err := s.Store.processing(p.DocumentID); err == nil {
+		p.Converting, p.ConversionsDone, p.ConversionsTotal = latest.Converting, latest.ConversionsDone, latest.ConversionsTotal
+	}
 	return nil
 }
 

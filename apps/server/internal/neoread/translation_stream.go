@@ -82,22 +82,9 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 		}
 		expected[item.BlockID][item.SourceHash] = true
 	}
-	blocks := map[string]PDFBlock{}
-	if layout, ok := m.(layoutManifest); ok {
-		for _, b := range layout.Blocks {
-			blocks[b.ID] = b
-		}
-	}
-	rows := map[string]map[string]TranslationBlock{}
-	for _, item := range items {
-		if item.Conversion == "" {
-			continue
-		}
-		if rows[item.BlockID] == nil {
-			rows[item.BlockID] = map[string]TranslationBlock{}
-		}
-		rows[item.BlockID][item.SourceHash] = item
-	}
+	// Text and conversion rows of one block arrive separately; send each as
+	// the block's complete entry.
+	composer := newBlockComposer(m, items)
 	ch := make(chan TranslationBlock, 64)
 	if s.translationSubscribers == nil {
 		s.translationSubscribers = make(map[string]map[chan TranslationBlock]struct{})
@@ -150,29 +137,7 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 			if hashes, known := expected[block.BlockID]; known && !hashes[block.SourceHash] {
 				continue
 			}
-			if block.Conversion == "" {
-				if send("translation", block) != nil {
-					return
-				}
-				continue
-			}
-			// A conversion updates the block's composed entry.
-			if rows[block.BlockID] == nil {
-				rows[block.BlockID] = map[string]TranslationBlock{}
-			}
-			rows[block.BlockID][block.SourceHash] = block
-			b, ok := blocks[block.BlockID]
-			if !ok {
-				continue
-			}
-			item := TranslationBlock{BlockID: b.ID, Sentences: []TranslationSentence{}}
-			for _, known := range items {
-				if known.BlockID == b.ID {
-					item = known
-					break
-				}
-			}
-			if send("translation", composeBlock(b, item, rows[b.ID])) != nil {
+			if send("translation", composer.apply(block)) != nil {
 				return
 			}
 		case <-heartbeat.C:

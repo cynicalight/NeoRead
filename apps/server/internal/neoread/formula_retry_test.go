@@ -113,7 +113,7 @@ func TestFormulaTimeoutRetrySavesOnlyCompletedResult(t *testing.T) {
 	configureFormulaTest(t, s, images.URL, images.URL)
 	formulas := manifest
 	formulas.Blocks = manifest.Blocks[:1]
-	if err := s.queueConversions("doc", formulas, formulas.Blocks, true); err != nil {
+	if err := s.queueConversions("doc", formulas.Blocks, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	drainConversions(t, s, 1)

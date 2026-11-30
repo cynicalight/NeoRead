@@ -103,6 +103,7 @@ func waitFormulaSignal(t *testing.T, ch <-chan struct{}) {
 		t.Fatal("timed out waiting for concurrent provider")
 	}
 }
+
 // The image queue and the text queue run side by side: a slow conversion never
 // holds a caption back, and the caption never waits for it.
 func TestConversionDoesNotBlockCaptionTranslation(t *testing.T) {
@@ -269,7 +270,7 @@ func TestFormulaFailurePreservesCaptionAndCanRetry(t *testing.T) {
 	if p.Status != "complete" || p.Phase != "ready" {
 		t.Fatalf("a failed conversion should not fail the document: %+v", p)
 	}
-	if err := s.queueConversions("doc", m, m.Blocks, false); err != nil {
+	if err := s.queueConversions("doc", m.Blocks, false, 0); err != nil {
 		t.Fatal(err)
 	}
 	drainConversions(t, s, 1)
@@ -365,7 +366,7 @@ func TestFormulaConversionRunsConfiguredWorkersConcurrently(t *testing.T) {
 	}))
 	defer images.Close()
 	configureFormulaTest(t, s, images.URL, images.URL)
-	if err := s.queueConversions("doc", m, m.Blocks, true); err != nil {
+	if err := s.queueConversions("doc", m.Blocks, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	drainConversions(t, s, 3)
@@ -438,8 +439,12 @@ func TestFormulaWaitsForVisionWhileTextTranslates(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, _ := s.translations("doc", m)
-	if items[0].Status != "idle" || items[1].Status != "complete" {
+	// Queued with the run, held until a vision route wakes the document.
+	if items[0].Status != "pending" || items[1].Status != "complete" {
 		t.Fatalf("formula should wait for vision after text: %+v %+v", p, items)
+	}
+	if _, _, _, ok := s.claimConversion(t.Context(), false); ok {
+		t.Fatal("a conversion waiting for vision was claimed")
 	}
 	if p.Converting == nil || p.Converting.Status != "waiting" {
 		t.Fatalf("conversion stage did not wait for vision: %+v", p.Converting)

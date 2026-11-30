@@ -34,8 +34,10 @@ type TranslationBlock struct {
 	// Conversion marks a row as image work; text rows leave it empty.
 	Conversion string `json:"conversion,omitempty"`
 	// Priority above zero marks an explicit conversion request.
-	Priority int    `json:"priority,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Priority int `json:"priority,omitempty"`
+	// legacy marks a conversion row stored without its kind.
+	legacy bool
+	Error  string `json:"error,omitempty"`
 }
 
 func translationSource(b PDFBlock) string {
@@ -210,6 +212,8 @@ func composeRows(blocks []PDFBlock, saved map[string]TranslationBlock, translate
 		conv, hasConv := conversionItem(b)
 		if hasConv {
 			if value, found := saved[b.ID+":"+conv.SourceHash]; found {
+				// Released formula rows carry no kind; the layout supplies it.
+				value.Conversion = conv.Conversion
 				conv = value
 			}
 			rows[conv.SourceHash] = conv

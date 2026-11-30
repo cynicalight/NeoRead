@@ -31,7 +31,7 @@ func drainConversionsCtx(t *testing.T, ctx context.Context, s *Server, workers i
 		var wg sync.WaitGroup
 		empty := true
 		for ctx.Err() == nil {
-			doc, block, row, ok := s.claimConversion(ctx, nil)
+			doc, block, row, ok := s.claimConversion(ctx, false)
 			if !ok {
 				break
 			}
@@ -54,9 +54,9 @@ func drainConversionsCtx(t *testing.T, ctx context.Context, s *Server, workers i
 // conversionStatus reads a stored conversion row for a block.
 func conversionStatus(t *testing.T, s *Server, block PDFBlock) TranslationBlock {
 	t.Helper()
-	row, ok := s.conversionRow("doc", block)
-	if !ok {
-		t.Fatalf("no conversion row for %s", block.ID)
+	row, ok, err := s.conversionRow("doc", block)
+	if err != nil || !ok {
+		t.Fatalf("no conversion row for %s: %v", block.ID, err)
 	}
 	return row
 }
@@ -97,7 +97,7 @@ func TestLegacyPaperOpensWithoutConverting(t *testing.T) {
 		t.Fatal("opening an older paper wrote to the database")
 	}
 	// Nothing is pending, so the image queue has no work for it.
-	if _, _, _, ok := s.claimConversion(t.Context(), nil); ok {
+	if _, _, _, ok := s.claimConversion(t.Context(), false); ok {
 		t.Fatal("an unrequested conversion entered the queue")
 	}
 	_ = p

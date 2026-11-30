@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"unicode/utf8"
 )
@@ -86,15 +85,12 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 		result.Characters += cost
 	}
 	if layout, ok := input.(layoutManifest); ok {
+		// Only a running reparse or retranslation redoes finished conversions.
 		force := false
 		if p, err := s.Store.processing(d.ID); err == nil {
 			force = p.Retranslating
 		}
-		// A reparsed layout invalidates its crops even where the text matches.
-		if _, raw, err := readLayoutFile(filepath.Join(s.analysisDir(d.ID), "manifest.json")); err == nil && len(raw["retranslationRun"]) > 0 {
-			force = true
-		}
-		if err := s.queueConversions(d.ID, layout, layout.Blocks, force); err != nil {
+		if err := s.queueConversions(d.ID, layout.Blocks, force, 0); err != nil {
 			return result, err
 		}
 	}

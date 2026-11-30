@@ -94,7 +94,7 @@ func TestCaptionlessTableConvertsAsOwnRecord(t *testing.T) {
 	if done, total := translationCounts(items); len(items) != 1 || items[0].Status != "idle" || total != 0 || done != 0 {
 		t.Fatalf("unrequested captionless table counted: %+v", items)
 	}
-	if err := s.queueConversions("doc", m, m.Blocks, true); err != nil {
+	if err := s.queueConversions("doc", m.Blocks, true, 0); err != nil {
 		t.Fatal(err)
 	}
 	if items, _ = s.translations("doc", m); items[0].Status != "pending" {

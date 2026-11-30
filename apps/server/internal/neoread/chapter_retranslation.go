@@ -13,6 +13,10 @@ func (s *Server) prepareChapterRetranslation(documentID string, input translatio
 		return err
 	}
 	for _, item := range items {
+		// Image conversions have their own queue and never hold text back.
+		if item.Conversion != "" {
+			continue
+		}
 		if item.Status != "complete" && item.Status != "failed" {
 			return errors.New("chapter translation is not finished")
 		}
@@ -29,12 +33,7 @@ func (s *Server) prepareChapterRetranslation(documentID string, input translatio
 	}
 	count := 0
 	for _, item := range items {
-		// A retranslated chapter redoes its image conversions too, as separate
-		// rows the image queue picks up when the document is enabled.
 		if item.Conversion != "" {
-			if _, err = tx.Exec("UPDATE translations SET status='pending' WHERE document_id=? AND block_id=? AND source_hash=? AND status<>'pending'", documentID, item.BlockID, item.SourceHash); err != nil {
-				return err
-			}
 			continue
 		}
 		if item.Status != "complete" {
@@ -52,6 +51,20 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`,
 			return err
 		}
 		count++
+	}
+	// A retranslated chapter redoes its stored image conversions, captioned
+	// tables included; unrequested ones are admitted when the chapter runs.
+	if layout, ok := input.(layoutManifest); ok {
+		for _, b := range layout.Blocks {
+			conv, has := conversionItem(b)
+			if !has {
+				continue
+			}
+			if _, err = tx.Exec(`UPDATE translations SET status='pending',priority=0,body=json_set(json_remove(body,'$.formulaMarkdown','$.tableMarkdown','$.error','$.priority'),'$.status','pending')
+WHERE document_id=? AND block_id=? AND source_hash=? AND status IN ('complete','failed')`, documentID, b.ID, conv.SourceHash); err != nil {
+				return err
+			}
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err

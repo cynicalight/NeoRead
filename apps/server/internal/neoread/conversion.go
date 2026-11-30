@@ -64,79 +64,156 @@ func composeBlock(block PDFBlock, item TranslationBlock, rows map[string]Transla
 	out := item
 	if kind, source, ok := conversionWork(block); ok && kind == conversionTable {
 		if row, found := rows[translationHash(source)]; found && row.Conversion != "" {
-			markdown := conversionMarkdown(row)
-			out.Table = &TableConversion{
-				Source:   source,
-				Status:   row.Status,
-				Error:    row.Error,
-				Markdown: markdown,
-			}
+			table := &TableConversion{Source: source, Status: row.Status, Error: row.Error, Markdown: conversionMarkdown(row)}
 			if translationSource(block) == "" {
 				// A captionless table's record is only its conversion.
 				out = row
-				out.Table = &TableConversion{Source: source, Status: row.Status, Error: row.Error, Markdown: markdown}
 			}
+			out.Table = table
 		}
 	}
 	return out
 }
 
-// conversionCounts counts stored conversions in progress.
-func conversionCounts(items []TranslationBlock) (done, total int) {
-	for _, item := range items {
-		if item.Conversion == "" || item.Status == "idle" {
+// blockComposer keeps the latest text and conversion rows of each block so a
+// streamed update of either row is sent as the block's complete entry.
+type blockComposer struct {
+	blocks map[string]PDFBlock
+	texts  map[string]TranslationBlock
+	rows   map[string]map[string]TranslationBlock
+}
+
+func newBlockComposer(m translationInput, snapshot []TranslationBlock) *blockComposer {
+	c := &blockComposer{blocks: map[string]PDFBlock{}, texts: map[string]TranslationBlock{}, rows: map[string]map[string]TranslationBlock{}}
+	layout, ok := m.(layoutManifest)
+	if !ok {
+		return c
+	}
+	for _, b := range layout.Blocks {
+		c.blocks[b.ID] = b
+	}
+	for _, item := range snapshot {
+		b, known := c.blocks[item.BlockID]
+		if !known {
 			continue
 		}
-		total++
-		if item.Status == "complete" {
-			done++
+		kind, source, has := conversionWork(b)
+		table := item.Table
+		item.Table = nil
+		if item.Conversion != "" {
+			c.row(item)
+			continue
+		}
+		c.texts[item.BlockID] = item
+		if has && table != nil {
+			c.row(TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: table.Status, Error: table.Error, TableMarkdown: table.Markdown, Conversion: kind})
 		}
 	}
+	return c
+}
+
+func (c *blockComposer) row(t TranslationBlock) {
+	if c.rows[t.BlockID] == nil {
+		c.rows[t.BlockID] = map[string]TranslationBlock{}
+	}
+	c.rows[t.BlockID][t.SourceHash] = t
+}
+
+// apply records one saved row and returns the block's composed entry.
+func (c *blockComposer) apply(t TranslationBlock) TranslationBlock {
+	b, known := c.blocks[t.BlockID]
+	if !known {
+		return t
+	}
+	t.Table = nil
+	if t.Conversion == "" {
+		c.texts[t.BlockID] = t
+	} else {
+		c.row(t)
+	}
+	base, hasText := c.texts[t.BlockID]
+	if !hasText {
+		// A formula or captionless table has no text row; its conversion is the entry.
+		base, _ = conversionItem(b)
+		if row, ok := c.rows[t.BlockID][base.SourceHash]; ok {
+			base = row
+		}
+	}
+	return composeBlock(b, base, c.rows[t.BlockID])
+}
+
+// conversionCounts counts requested conversions in composed entries: formula
+// and captionless table entries are conversion rows, a captioned table carries
+// its conversion in Table.
+func conversionCounts(items []TranslationBlock) (done, total int) {
+	done, _, total = conversionProgress(items)
 	return done, total
 }
 
+// conversionProgress also counts failed conversions, which wait for a manual
+// retry and so settle the stage like finished ones.
+func conversionProgress(items []TranslationBlock) (done, failed, total int) {
+	for _, item := range items {
+		status := ""
+		switch {
+		case item.Conversion != "":
+			status = item.Status
+		case item.Table != nil:
+			status = item.Table.Status
+		default:
+			continue
+		}
+		switch status {
+		case "", "idle":
+			continue
+		case "complete":
+			done++
+		case "failed":
+			failed++
+		}
+		total++
+	}
+	return done, failed, total
+}
+
 // conversionConcurrency bounds the image queue across all documents; 0 turns
-// automatic conversion off, and explicit requests still run one at a time.
+// automatic conversion off.
 func (s *Server) conversionConcurrency() int {
 	return s.formulaConcurrency()
 }
 
-// queueConversions marks every unrequested conversion in this input pending,
-// before any worker looks, so the reader shows it as converting. An explicit
-// request of one conversion does the same for that block alone.
-func (s *Server) queueConversions(documentID string, m layoutManifest, blocks []PDFBlock, force bool) error {
-	items, err := s.translations(documentID, m)
-	if err != nil {
-		return err
+// conversionSlots is how many conversions may run at once. With automatic
+// conversion off, explicit requests still run one at a time.
+func (s *Server) conversionSlots() (limit int, explicitOnly bool) {
+	if n := s.conversionConcurrency(); n > 0 {
+		return n, false
 	}
-	pending := map[string]bool{}
-	for _, t := range items {
-		if t.Conversion != "" {
-			pending[t.BlockID+":"+t.SourceHash] = true
-		}
-	}
+	return 1, true
+}
+
+// queueConversions marks the conversions of these blocks pending, before any
+// worker looks, so the reader shows them as converting. The stored row decides:
+// a run admits only unrequested (idle) work; force redoes finished and failed
+// work too; an explicit request (priority > 0) also promotes queued work. A
+// running conversion is never reset.
+func (s *Server) queueConversions(documentID string, blocks []PDFBlock, force bool, priority int) error {
 	for _, b := range blocks {
-		item, ok := conversionItem(b)
+		stored, ok, err := s.conversionRow(documentID, b)
+		if err != nil {
+			return err
+		}
 		if !ok {
 			continue
 		}
-		saved := false
-		for _, t := range items {
-			if t.BlockID == item.BlockID && t.Conversion != "" {
-				saved = t.Status != "idle" || t.SourceHash != item.SourceHash
-				break
-			}
-		}
-		// A stored row is the source of truth: complete, idle or failed rows
-		// keep their state until a run or a request asks again. A reparse or
-		// retranslation reports force and redoes them.
-		if saved && !force && pending[item.BlockID+":"+item.SourceHash] {
+		switch {
+		case stored.Status == "running":
+			continue
+		case force, stored.Status == "idle", stored.legacy && stored.Status == "pending":
+		case priority > 0 && stored.Status == "pending" && stored.Priority < priority:
+		default:
 			continue
 		}
-		if saved && !force {
-			continue
-		}
-		if err := s.requestConversion(documentID, b, 0); err != nil {
+		if err := s.requestConversion(documentID, b, priority); err != nil {
 			return err
 		}
 	}
@@ -159,7 +236,7 @@ func (s *Server) requestConversion(documentID string, b PDFBlock, priority int) 
 func (s *Server) saveConversionRow(documentID string, t TranslationBlock) error {
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
-	t.Sentences = nil
+	t.Sentences, t.Table = nil, nil
 	body, err := json.Marshal(t)
 	if err != nil {
 		return err
@@ -173,16 +250,19 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 }
 
 // claimConversion takes the next runnable conversion row, preferring explicit
-// requests. Rows are claimed by a conditional update so workers never overlap.
-func (s *Server) claimConversion(ctx context.Context, skip map[string]bool) (string, PDFBlock, TranslationBlock, bool) {
+// requests. A paused document runs only explicit requests, and a document
+// waiting for a usable vision route runs nothing until it is woken. A row
+// whose block left the layout is retired so it cannot block the queue. Rows
+// are claimed by a conditional update so workers never overlap.
+func (s *Server) claimConversion(ctx context.Context, explicitOnly bool) (string, PDFBlock, TranslationBlock, bool) {
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
-	// A paused document only runs conversions the reader asked for.
 	rows, err := s.Store.DB.QueryContext(ctx, `SELECT t.document_id,t.body FROM translations t JOIN documents d ON d.id=t.document_id
 LEFT JOIN document_processing p ON p.document_id=t.document_id
 WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (?,?)
-AND (t.priority>0 OR COALESCE(json_extract(p.body,'$.enabled'),0)=1)
-ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable)
+AND (t.priority>0 OR (? = 0 AND COALESCE(json_extract(p.body,'$.enabled'),0)=1))
+AND COALESCE(json_extract(p.body,'$.converting.status'),'')<>'waiting'
+ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable, explicitOnly)
 	if err != nil {
 		return "", PDFBlock{}, TranslationBlock{}, false
 	}
@@ -190,54 +270,56 @@ ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable)
 		doc string
 		row TranslationBlock
 	}
-	var found *candidate
+	var candidates []candidate
 	for rows.Next() {
-		var doc, body string
-		if rows.Scan(&doc, &body) != nil {
-			continue
+		var c candidate
+		var body string
+		if rows.Scan(&c.doc, &body) == nil && json.Unmarshal([]byte(body), &c.row) == nil {
+			candidates = append(candidates, c)
 		}
-		var row TranslationBlock
-		if json.Unmarshal([]byte(body), &row) != nil || skip[doc] {
-			continue
-		}
-		found = &candidate{doc, row}
-		break
 	}
 	rows.Close()
-	if found == nil {
-		return "", PDFBlock{}, TranslationBlock{}, false
-	}
-	// The block itself lives in the document's published layout.
-	m, err := s.readLayout(found.doc)
-	if err != nil {
-		return "", PDFBlock{}, TranslationBlock{}, false
-	}
-	var block PDFBlock
-	ok := false
-	for _, b := range m.Blocks {
-		if b.ID != found.row.BlockID {
+	layouts := map[string][]PDFBlock{}
+	for _, c := range candidates {
+		blocks, read := layouts[c.doc]
+		if !read {
+			// A document without a readable layout keeps its rows for later.
+			if m, err := s.readLayout(c.doc); err == nil {
+				blocks = m.Blocks
+			}
+			layouts[c.doc] = blocks
+		}
+		if blocks == nil {
 			continue
 		}
-		if _, source, has := conversionWork(b); has && translationHash(source) == found.row.SourceHash {
-			block, ok = b, true
+		var block PDFBlock
+		kind := ""
+		for _, b := range blocks {
+			if k, source, has := conversionWork(b); has && b.ID == c.row.BlockID && translationHash(source) == c.row.SourceHash {
+				block, kind = b, k
+				break
+			}
 		}
-		break
+		if kind == "" {
+			// Reparsed away: retire it instead of retrying it every pass.
+			_, _ = s.Store.DB.Exec("UPDATE translations SET status='idle',body=json_set(body,'$.status','idle') WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", c.doc, c.row.BlockID, c.row.SourceHash)
+			continue
+		}
+		c.row.Status, c.row.Conversion = "running", kind
+		body, _ := json.Marshal(c.row)
+		result, err := s.Store.DB.Exec("UPDATE translations SET status='running',body=? WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", string(body), c.doc, c.row.BlockID, c.row.SourceHash)
+		if err != nil {
+			continue
+		}
+		if n, _ := result.RowsAffected(); n != 1 {
+			continue
+		}
+		return c.doc, block, c.row, true
 	}
-	if !ok {
-		return "", PDFBlock{}, TranslationBlock{}, false
-	}
-	found.row.Status, found.row.Conversion = "running", func() string {
-		kind, _, _ := conversionWork(block)
-		return kind
-	}()
-	body, _ := json.Marshal(found.row)
-	if _, err := s.Store.DB.Exec("UPDATE translations SET status='running',body=? WHERE document_id=? AND block_id=? AND source_hash=? AND status='pending'", string(body), found.doc, found.row.BlockID, found.row.SourceHash); err != nil {
-		return "", PDFBlock{}, TranslationBlock{}, false
-	}
-	return found.doc, block, found.row, true
+	return "", PDFBlock{}, TranslationBlock{}, false
 }
 
-// conversionWorker runs the image queue: one lane shared by every document,
+// conversionWorker runs the image queue: one pool shared by every document,
 // with as many requests in flight as the reading setting allows.
 func (s *Server) conversionWorker(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
@@ -245,41 +327,23 @@ func (s *Server) conversionWorker(ctx context.Context) {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	slots := make(chan struct{}, maxFormulaConcurrency)
-	busy := map[string]bool{}
-	var busyMu sync.Mutex
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
-		s.processingMu.Lock()
-		limit := s.conversionConcurrency()
-		s.processingMu.Unlock()
-		for inFlight := len(slots); inFlight < limit; inFlight = len(slots) {
-			busyMu.Lock()
-			skip := make(map[string]bool, len(busy))
-			for doc := range busy {
-				skip[doc] = true
-			}
-			busyMu.Unlock()
-			doc, block, row, ok := s.claimConversion(ctx, skip)
+		limit, explicitOnly := s.conversionSlots()
+		for len(slots) < limit {
+			doc, block, row, ok := s.claimConversion(ctx, explicitOnly)
 			if !ok {
 				break
 			}
 			slots <- struct{}{}
-			busyMu.Lock()
-			busy[doc] = true
-			busyMu.Unlock()
 			workers.Add(1)
 			go func() {
 				defer workers.Done()
 				defer func() { <-slots }()
-				defer func() {
-					busyMu.Lock()
-					delete(busy, doc)
-					busyMu.Unlock()
-				}()
 				s.convertImage(ctx, doc, block, row)
 			}()
 		}
@@ -287,15 +351,13 @@ func (s *Server) conversionWorker(ctx context.Context) {
 }
 
 // convertImage runs one claimed conversion and saves only a complete, validated
-// answer. A provider rejection returns the row to the queue and reports it.
+// answer. A provider rejection the user must resolve returns the row to the
+// queue and makes the document wait until a connection change wakes it.
 func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock, row TranslationBlock) {
 	if err := ctx.Err(); err != nil {
 		return
 	}
-	m, err := s.readLayout(documentID)
-	if err != nil {
-		return
-	}
+	wakes := s.processingWakes.Load()
 	image, callErr := os.ReadFile(filepath.Join(s.analysisDir(documentID), b.Image))
 	var markdown string
 	if callErr == nil {
@@ -310,11 +372,10 @@ func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock
 			markdown, callErr = generateFormula(ctx, service, input)
 		}
 	}
+	blocked := ctx.Err() == nil && agentBlocked(callErr)
 	status, message := "complete", ""
 	switch {
-	case ctx.Err() != nil:
-		status, markdown = "pending", ""
-	case agentBlocked(callErr):
+	case ctx.Err() != nil, blocked:
 		status, markdown = "pending", ""
 	case callErr != nil:
 		status, message, markdown = "failed", callErr.Error(), ""
@@ -327,12 +388,26 @@ func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock
 			row.FormulaMarkdown = markdown
 		}
 	}
-	row.Table = nil
 	if err := s.saveConversionRow(documentID, row); err != nil {
 		s.diagnosticEvent(slog.LevelError, "translation.item_failed", "documentId", documentID, "blockId", b.ID, "phase", row.Conversion, "reasonCode", "save_failed")
 		return
 	}
-	s.refreshConversions(documentID, m)
+	if ctx.Err() != nil {
+		return
+	}
+	if blocked && s.processingWakes.Load() != wakes {
+		// A connection changed meanwhile: retry instead of waiting.
+		return
+	}
+	if blocked {
+		reason := string(errorKind(callErr))
+		s.setConversionStage(documentID, &ProcessingStage{Status: "waiting", Detail: "公式与表格转换已暂停：" + callErr.Error()}, reason)
+		s.diagnosticEvent(slog.LevelWarn, "translation.agent_blocked", "documentId", documentID, "phase", row.Conversion, "errorCode", reason)
+		return
+	}
+	if m, err := s.readLayout(documentID); err == nil {
+		s.refreshConversions(documentID, m, false)
+	}
 	if status == "failed" {
 		reason := "provider_error"
 		if strings.Contains(message, "未返回完整的") {
@@ -344,13 +419,27 @@ func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock
 	}
 }
 
-// refreshConversions publishes the document's conversion progress.
-func (s *Server) refreshConversions(documentID string, m layoutManifest) {
+// setConversionStage saves the document's image stage without touching its
+// text translation stage.
+func (s *Server) setConversionStage(documentID string, stage *ProcessingStage, waitReason string) {
+	s.processingMu.Lock()
+	defer s.processingMu.Unlock()
+	p, err := s.Store.processing(documentID)
+	if err != nil {
+		return
+	}
+	p.Converting, p.WaitReason, p.convertingUpdate = stage, waitReason, true
+	_ = s.Store.saveProcessing(p)
+}
+
+// refreshConversions publishes the document's conversion progress. A waiting
+// stage stays waiting unless resume says the wait is over.
+func (s *Server) refreshConversions(documentID string, m layoutManifest, resume bool) {
 	items, err := s.translations(documentID, m)
 	if err != nil {
 		return
 	}
-	done, total := conversionCounts(items)
+	done, failed, total := conversionProgress(items)
 	s.processingMu.Lock()
 	defer s.processingMu.Unlock()
 	p, err := s.Store.processing(documentID)
@@ -360,12 +449,19 @@ func (s *Server) refreshConversions(documentID string, m layoutManifest) {
 	if p.Converting == nil && total == 0 {
 		return
 	}
-	stage := &ProcessingStage{Status: "complete", Detail: "图片转换已完成"}
-	if total > 0 && done < total {
-		stage = &ProcessingStage{Status: "running", Detail: "正在转换公式与表格"}
+	switch {
+	case !resume && p.Converting != nil && p.Converting.Status == "waiting":
+	case total > 0 && done+failed < total:
+		p.Converting = &ProcessingStage{Status: "running", Detail: "正在转换公式与表格"}
+	case failed > 0:
+		p.Converting = &ProcessingStage{Status: "complete", Detail: "部分公式或表格转换失败"}
+	default:
+		p.Converting = &ProcessingStage{Status: "complete", Detail: "图片转换已完成"}
 	}
-	p.Converting = stage
-	p.ConversionsDone, p.ConversionsTotal = done, total
+	if resume && (p.Translating == nil || p.Translating.Status != "waiting") {
+		p.WaitReason = ""
+	}
+	p.ConversionsDone, p.ConversionsTotal, p.convertingUpdate = done, total, true
 	_ = s.Store.saveProcessing(p)
 }
 
@@ -398,21 +494,33 @@ func (s *Server) recoverConversions() {
 	}
 }
 
-// conversionRow reads one stored conversion row.
-func (s *Server) conversionRow(documentID string, b PDFBlock) (TranslationBlock, bool) {
+// conversionRow reads a block's stored conversion row, or its unrequested
+// default. ok is false when the block has no image work.
+func (s *Server) conversionRow(documentID string, b PDFBlock) (TranslationBlock, bool, error) {
 	item, ok := conversionItem(b)
 	if !ok {
-		return TranslationBlock{}, false
+		return TranslationBlock{}, false, nil
 	}
+	kind := item.Conversion
 	var body string
 	err := s.Store.DB.QueryRow("SELECT body FROM translations WHERE document_id=? AND block_id=? AND source_hash=?", documentID, item.BlockID, item.SourceHash).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return item, true
+		return item, true, nil
 	}
-	if err != nil || json.Unmarshal([]byte(body), &item) != nil {
-		return TranslationBlock{}, false
+	if err != nil {
+		return TranslationBlock{}, false, err
 	}
-	return item, true
+	item.Conversion = ""
+	if err = json.Unmarshal([]byte(body), &item); err != nil {
+		return TranslationBlock{}, false, err
+	}
+	// Rows saved before conversions had their own queue (released formula
+	// rows) carry no kind: an unmarked pending row was left by the old
+	// translation stage and must be requeued to reach the image queue.
+	if item.Conversion == "" {
+		item.Conversion, item.legacy = kind, true
+	}
+	return item, true, nil
 }
 
 // requestConversions queues one block's image work immediately: it neither
@@ -458,10 +566,12 @@ func (s *Server) requestConversions(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "公式与表格转换需要能识别图片的模型，请先在设置中完成图片能力测试")
 		return
 	}
-	if err = s.requestConversion(d.ID, block, 1); err != nil {
+	if err = s.queueConversions(d.ID, []PDFBlock{block}, true, 1); err != nil {
 		fail(w, 500, "无法保存转换任务")
 		return
 	}
+	// Asking again is consent to retry a document that waited on its provider.
+	s.refreshConversions(d.ID, m, true)
 	s.diagnosticEvent(slog.LevelInfo, "translation.conversion_queued", "documentId", d.ID, "blockId", block.ID)
 	respond(w, 202, map[string]bool{"queued": true})
 }
