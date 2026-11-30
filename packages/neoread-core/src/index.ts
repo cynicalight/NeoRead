@@ -408,7 +408,7 @@ export interface ReaderTheme {
   autoTranslateMaxPages?: number;
   /** Minimum layout score for figure panels, 0.2–0.5; lower finds more subfigures. */
   layoutPanelConfidence?: number;
-  /** Concurrent formula and table image conversions, 0–5; 0 leaves them as images. */
+  /** Concurrent formula and table image conversions, 1–5. */
   formulaConcurrency?: number;
   /** Concurrent text translation batches, 1–5. */
   textTranslationConcurrency?: number;

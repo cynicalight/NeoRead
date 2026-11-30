@@ -31,7 +31,7 @@ func drainConversionsCtx(t *testing.T, ctx context.Context, s *Server, workers i
 		var wg sync.WaitGroup
 		empty := true
 		for ctx.Err() == nil {
-			doc, block, row, ok := s.claimConversion(ctx, false)
+			doc, block, row, ok := s.claimConversion(ctx)
 			if !ok {
 				break
 			}
@@ -97,7 +97,7 @@ func TestLegacyPaperOpensWithoutConverting(t *testing.T) {
 		t.Fatal("opening an older paper wrote to the database")
 	}
 	// Nothing is pending, so the image queue has no work for it.
-	if _, _, _, ok := s.claimConversion(t.Context(), false); ok {
+	if _, _, _, ok := s.claimConversion(t.Context()); ok {
 		t.Fatal("an unrequested conversion entered the queue")
 	}
 	_ = p

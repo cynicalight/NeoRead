@@ -315,8 +315,8 @@ func (s *Server) Handler() http.Handler {
 		}
 		if value, exists := v["formulaConcurrency"]; exists {
 			n, ok := value.(float64)
-			if !ok || n < 0 || n > maxFormulaConcurrency || n != float64(int(n)) {
-				fail(w, 400, "公式与表格转换并发数须为 0—5 的整数")
+			if !ok || n < minFormulaConcurrency || n > maxFormulaConcurrency || n != float64(int(n)) {
+				fail(w, 400, "公式与表格转换并发数须为 1—5 的整数")
 				return
 			}
 		}

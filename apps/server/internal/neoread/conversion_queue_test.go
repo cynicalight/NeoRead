@@ -44,32 +44,6 @@ func TestRunKeepsFinishedCaptionedTableConversion(t *testing.T) {
 	}
 }
 
-// With automatic conversion off, explicit requests still run one at a time and
-// automatic work stays out of the queue.
-func TestExplicitConversionRunsWithConversionOff(t *testing.T) {
-	s, _, m := formulaFixture(t)
-	if w := request(t, s, "PUT", "/api/settings", strings.NewReader(`{"formulaConcurrency":0}`)); w.Code != 200 {
-		t.Fatal(w.Body.String())
-	}
-	limit, explicitOnly := s.conversionSlots()
-	if limit != 1 || !explicitOnly {
-		t.Fatalf("slots %d explicitOnly=%v", limit, explicitOnly)
-	}
-	if err := s.requestConversion("doc", m.Blocks[0], 0); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.requestConversion("doc", m.Blocks[1], 1); err != nil {
-		t.Fatal(err)
-	}
-	_, block, _, ok := s.claimConversion(t.Context(), explicitOnly)
-	if !ok || block.ID != m.Blocks[1].ID {
-		t.Fatalf("explicit request not claimed: %v %s", ok, block.ID)
-	}
-	if _, _, _, ok = s.claimConversion(t.Context(), explicitOnly); ok {
-		t.Fatal("automatic conversion ran with conversion off")
-	}
-}
-
 // A pending row whose block left the layout is retired instead of stopping
 // every later conversion.
 func TestStaleConversionRowDoesNotBlockQueue(t *testing.T) {
@@ -81,7 +55,7 @@ func TestStaleConversionRowDoesNotBlockQueue(t *testing.T) {
 	if err := s.requestConversion("doc", m.Blocks[1], 1); err != nil {
 		t.Fatal(err)
 	}
-	_, block, _, ok := s.claimConversion(t.Context(), false)
+	_, block, _, ok := s.claimConversion(t.Context())
 	if !ok || block.ID != m.Blocks[1].ID {
 		t.Fatalf("stale row blocked the queue: %v %s", ok, block.ID)
 	}
@@ -100,7 +74,7 @@ func TestOneDocumentClaimsSeveralConversions(t *testing.T) {
 		}
 	}
 	for i := range m.Blocks {
-		if _, _, _, ok := s.claimConversion(t.Context(), false); !ok {
+		if _, _, _, ok := s.claimConversion(t.Context()); !ok {
 			t.Fatalf("claim %d refused while another conversion of the document ran", i)
 		}
 	}
@@ -250,13 +224,13 @@ func TestLegacyFormulaRowsReadAsConversions(t *testing.T) {
 	if _, total := translationCounts(items); total != 1 {
 		t.Fatalf("legacy formula counted as a paragraph: %d", total)
 	}
-	if _, _, _, ok := s.claimConversion(t.Context(), false); ok {
+	if _, _, _, ok := s.claimConversion(t.Context()); ok {
 		t.Fatal("unmarked row claimed before requeue")
 	}
 	if err := s.startConversions(&p, m); err != nil {
 		t.Fatal(err)
 	}
-	_, block, _, ok := s.claimConversion(t.Context(), false)
+	_, block, _, ok := s.claimConversion(t.Context())
 	if !ok || block.ID != formula.ID {
 		t.Fatalf("legacy pending formula not requeued: %v %s", ok, block.ID)
 	}
@@ -269,7 +243,7 @@ func TestConversionRequestKeepsRunningRow(t *testing.T) {
 	if err := s.requestConversion("doc", m.Blocks[1], 1); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, ok := s.claimConversion(t.Context(), false); !ok {
+	if _, _, _, ok := s.claimConversion(t.Context()); !ok {
 		t.Fatal("not claimed")
 	}
 	if w := request(t, s, "POST", "/api/documents/doc/conversions", strings.NewReader(`{"blockId":"p1-b2"}`)); w.Code != 202 {
@@ -278,7 +252,7 @@ func TestConversionRequestKeepsRunningRow(t *testing.T) {
 	if row := conversionStatus(t, s, m.Blocks[1]); row.Status != "running" {
 		t.Fatalf("running conversion reset: %+v", row)
 	}
-	if _, _, _, ok := s.claimConversion(t.Context(), false); ok {
+	if _, _, _, ok := s.claimConversion(t.Context()); ok {
 		t.Fatal("running conversion claimed twice")
 	}
 }
@@ -302,5 +276,22 @@ func TestConversionStageSaveKeepsLaneProgress(t *testing.T) {
 	got, _ := s.Store.processing("doc")
 	if got.TranslationsDone != 5 || got.Converting == nil || got.Converting.Status != "running" {
 		t.Fatalf("stage save overwrote lane progress: done=%d converting=%+v", got.TranslationsDone, got.Converting)
+	}
+}
+
+// Concurrency is 1–5: 0 is rejected, and a 0 saved by an older release, when
+// it meant "off", now runs one conversion at a time.
+func TestConversionConcurrencyNeverZero(t *testing.T) {
+	s, _, _ := formulaFixture(t)
+	for _, body := range []string{`{"formulaConcurrency":0}`, `{"formulaConcurrency":6}`} {
+		if w := request(t, s, "PUT", "/api/settings", strings.NewReader(body)); w.Code != 400 {
+			t.Fatalf("accepted %s: %d", body, w.Code)
+		}
+	}
+	if _, err := s.Store.DB.Exec(`INSERT INTO settings VALUES('neoread','{"formulaConcurrency":0}') ON CONFLICT(key) DO UPDATE SET value=excluded.value`); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.conversionConcurrency(); n != 1 {
+		t.Fatalf("stored 0 read as %d", n)
 	}
 }

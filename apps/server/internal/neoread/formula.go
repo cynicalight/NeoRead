@@ -106,6 +106,7 @@ func generateConversion(ctx context.Context, service *GenerationService, input A
 // Failed formulas wait for an explicit retry instead of repeating automatically.
 const (
 	defaultFormulaConcurrency = 4
+	minFormulaConcurrency     = 1
 	maxFormulaConcurrency     = 5
 )
 
@@ -117,10 +118,16 @@ func (s *Server) formulaConcurrency() int {
 	if s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&body) == nil {
 		_ = json.Unmarshal([]byte(body), &settings)
 	}
-	if v := settings.FormulaConcurrency; v != nil && *v >= 0 && *v <= maxFormulaConcurrency {
+	switch v := settings.FormulaConcurrency; {
+	case v == nil || *v > maxFormulaConcurrency:
+		return defaultFormulaConcurrency
+	case *v < minFormulaConcurrency:
+		// Releases before the image queue saved 0 to turn conversion off.
+		// That setting no longer exists; such libraries run the slowest pace.
+		return minFormulaConcurrency
+	default:
 		return *v
 	}
-	return defaultFormulaConcurrency
 }
 
 // With conversion off, unconverted formulas and tables become idle: they show
@@ -172,23 +179,6 @@ func (s *Server) startConversions(p *Processing, m layoutManifest) error {
 	priority := 0
 	if len(p.TranslationBlocks) > 0 {
 		priority = 1
-	}
-	if s.conversionConcurrency() == 0 && priority == 0 {
-		// Automatic conversion is off: earlier automatic work stays an image.
-		for _, b := range blocks {
-			row, ok, err := s.conversionRow(p.DocumentID, b)
-			if err != nil {
-				return err
-			}
-			if ok && row.Status == "pending" && row.Priority == 0 {
-				row.Status = "idle"
-				if err = s.saveConversionRow(p.DocumentID, row); err != nil {
-					return err
-				}
-			}
-		}
-		s.refreshConversions(p.DocumentID, m, true)
-		return nil
 	}
 	if !s.formulaAgentReady(s.aiConfig()) {
 		// Decide and record the wait under configMu, as agentConfigOrWait does:

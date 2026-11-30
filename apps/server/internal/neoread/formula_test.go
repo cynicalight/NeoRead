@@ -378,47 +378,6 @@ func TestFormulaConversionRunsConfiguredWorkersConcurrently(t *testing.T) {
 	}
 }
 
-func TestFormulaConversionOffLeavesFormulasIdle(t *testing.T) {
-	s, p, m := formulaFixture(t)
-	if w := request(t, s, "PUT", "/api/settings", strings.NewReader(`{"formulaConcurrency":0}`)); w.Code != 200 {
-		t.Fatal(w.Body.String())
-	}
-	if w := request(t, s, "PUT", "/api/settings", strings.NewReader(`{"formulaConcurrency":6}`)); w.Code != 400 {
-		t.Fatalf("accepted out-of-range concurrency: %d", w.Code)
-	}
-	var imageCalls atomic.Int32
-	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		imageCalls.Add(1)
-		w.Header().Set("Content-Type", "text/event-stream")
-		sendTranslationDelta(w, "$$x=1$$")
-		finishTranslationStream(w)
-	}))
-	defer images.Close()
-	text := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		input := readTranslationInput(t, r)
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, para := range input.Batch.Paragraphs {
-			sendTranslationDelta(w, translationParagraphLine(para))
-		}
-		finishTranslationStream(w)
-	}))
-	defer text.Close()
-	configureFormulaTest(t, s, text.URL, images.URL)
-	if err := s.learnPDF(context.Background(), &p); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.processTranslation(context.Background(), &p); err != nil {
-		t.Fatal(err)
-	}
-	items, _ := s.translations("doc", m)
-	if p.Status != "complete" || imageCalls.Load() != 0 || items[0].Status != "idle" || items[1].Status != "complete" {
-		t.Fatalf("status=%s calls=%d items=%+v", p.Status, imageCalls.Load(), items)
-	}
-	if p.Converting != nil && p.Converting.Status == "running" {
-		t.Fatalf("conversion stage ran with conversion off: %+v", p.Converting)
-	}
-}
-
 func TestFormulaWaitsForVisionWhileTextTranslates(t *testing.T) {
 	s, p, m := formulaFixture(t)
 	text := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -443,53 +402,10 @@ func TestFormulaWaitsForVisionWhileTextTranslates(t *testing.T) {
 	if items[0].Status != "pending" || items[1].Status != "complete" {
 		t.Fatalf("formula should wait for vision after text: %+v %+v", p, items)
 	}
-	if _, _, _, ok := s.claimConversion(t.Context(), false); ok {
+	if _, _, _, ok := s.claimConversion(t.Context()); ok {
 		t.Fatal("a conversion waiting for vision was claimed")
 	}
 	if p.Converting == nil || p.Converting.Status != "waiting" {
 		t.Fatalf("conversion stage did not wait for vision: %+v", p.Converting)
-	}
-}
-
-func TestExplicitFormulaRequestConvertsWhenConversionOff(t *testing.T) {
-	s, p, m := formulaFixture(t)
-	if w := request(t, s, "PUT", "/api/settings", strings.NewReader(`{"formulaConcurrency":0}`)); w.Code != 200 {
-		t.Fatal(w.Body.String())
-	}
-	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		sendTranslationDelta(w, "$$x=1$$")
-		finishTranslationStream(w)
-	}))
-	defer images.Close()
-	text := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		input := readTranslationInput(t, r)
-		w.Header().Set("Content-Type", "text/event-stream")
-		for _, para := range input.Batch.Paragraphs {
-			sendTranslationDelta(w, translationParagraphLine(para))
-		}
-		finishTranslationStream(w)
-	}))
-	defer text.Close()
-	configureFormulaTest(t, s, text.URL, images.URL)
-	if err := s.learnPDF(context.Background(), &p); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.processTranslation(context.Background(), &p); err != nil {
-		t.Fatal(err)
-	}
-	// The reader's 转换公式 button queues only that image, with conversion off.
-	if w := request(t, s, "POST", "/api/documents/doc/conversions", strings.NewReader(`{"blockId":"p1-b1"}`)); w.Code != 202 {
-		t.Fatalf("explicit request failed: %s", w.Body.String())
-	}
-	first, _ := conversionItem(m.Blocks[0])
-	if row := conversionStatus(t, s, m.Blocks[0]); row.Status != "pending" || row.Priority != 1 {
-		t.Fatalf("%+v", row)
-	}
-	_ = first
-	drainConversions(t, s, 1)
-	items, _ := s.translations("doc", m)
-	if items[0].FormulaMarkdown != "$$x=1$$\n" {
-		t.Fatalf("explicit formula request was skipped: %+v", items)
 	}
 }

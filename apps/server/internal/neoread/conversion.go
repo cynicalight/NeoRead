@@ -176,19 +176,9 @@ func conversionProgress(items []TranslationBlock) (done, failed, total int) {
 	return done, failed, total
 }
 
-// conversionConcurrency bounds the image queue across all documents; 0 turns
-// automatic conversion off.
+// conversionConcurrency bounds the image queue across all documents, 1–5.
 func (s *Server) conversionConcurrency() int {
 	return s.formulaConcurrency()
-}
-
-// conversionSlots is how many conversions may run at once. With automatic
-// conversion off, explicit requests still run one at a time.
-func (s *Server) conversionSlots() (limit int, explicitOnly bool) {
-	if n := s.conversionConcurrency(); n > 0 {
-		return n, false
-	}
-	return 1, true
 }
 
 // queueConversions marks the conversions of these blocks pending, before any
@@ -254,15 +244,15 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 // waiting for a usable vision route runs nothing until it is woken. A row
 // whose block left the layout is retired so it cannot block the queue. Rows
 // are claimed by a conditional update so workers never overlap.
-func (s *Server) claimConversion(ctx context.Context, explicitOnly bool) (string, PDFBlock, TranslationBlock, bool) {
+func (s *Server) claimConversion(ctx context.Context) (string, PDFBlock, TranslationBlock, bool) {
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
 	rows, err := s.Store.DB.QueryContext(ctx, `SELECT t.document_id,t.body FROM translations t JOIN documents d ON d.id=t.document_id
 LEFT JOIN document_processing p ON p.document_id=t.document_id
 WHERE t.status='pending' AND d.deleted_at='' AND json_extract(t.body,'$.conversion') IN (?,?)
-AND (t.priority>0 OR (? = 0 AND COALESCE(json_extract(p.body,'$.enabled'),0)=1))
+AND (t.priority>0 OR COALESCE(json_extract(p.body,'$.enabled'),0)=1)
 AND COALESCE(json_extract(p.body,'$.converting.status'),'')<>'waiting'
-ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable, explicitOnly)
+ORDER BY t.priority DESC, t.rowid`, conversionFormula, conversionTable)
 	if err != nil {
 		return "", PDFBlock{}, TranslationBlock{}, false
 	}
@@ -333,9 +323,9 @@ func (s *Server) conversionWorker(ctx context.Context) {
 			return
 		case <-tick.C:
 		}
-		limit, explicitOnly := s.conversionSlots()
+		limit := s.conversionConcurrency()
 		for len(slots) < limit {
-			doc, block, row, ok := s.claimConversion(ctx, explicitOnly)
+			doc, block, row, ok := s.claimConversion(ctx)
 			if !ok {
 				break
 			}
