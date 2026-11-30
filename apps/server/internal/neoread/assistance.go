@@ -130,7 +130,14 @@ func (s *Server) setAssistance(w http.ResponseWriter, r *http.Request) {
 		p.Status, p.Detail = "queued", "等待继续处理"
 		// Prepare the complete manifest; cached completed results remain reusable.
 		// Completed translations and formula results are reused.
-		if d.Type == "epub" || p.Retranslating {
+		// A paper with a published layout goes straight to translation; the serial parse
+		// lane may be busy with a large import for many minutes.
+		direct := d.Type == "epub" || p.Retranslating
+		if !direct && d.Library == "papers" {
+			_, layoutErr := s.readLayout(d.ID)
+			direct = layoutErr == nil
+		}
+		if direct {
 			p.Phase = "translating"
 			p.Translating = &ProcessingStage{Status: "queued", Detail: "等待继续翻译"}
 		} else {
