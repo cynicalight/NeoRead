@@ -1,5 +1,9 @@
 import { reducedMotion } from "../motion";
-import { animatePDFScroll } from "./pdf-scroll";
+import {
+  animatePDFScroll,
+  blockFocusDuration,
+  blockFocusProgress,
+} from "./pdf-scroll";
 import { sentenceTextRanges } from "./pdf-sentence-matching";
 import * as pdfjs from "pdfjs-dist";
 import type { PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
@@ -23,6 +27,9 @@ export class PDFReadingNavigation {
   private settleFocus?: () => void;
   private focus: PDFPassage[] = [];
   private linkedRanges: Range[] = [];
+  private indexedBlocks?: PDFBlock[];
+  private blocksByPage = new Map<number, PDFBlock[]>();
+  private blocksById = new Map<string, PDFBlock>();
   get isNavigating() {
     return this.moving;
   }
@@ -44,7 +51,12 @@ export class PDFReadingNavigation {
     this.moving = false;
     this.onFocus(null);
   };
-  private async moveTo(left: number, top: number, operation: number) {
+  private async moveTo(
+    left: number,
+    top: number,
+    operation: number,
+    smooth = true,
+  ) {
     this.moving = true;
     try {
       await animatePDFScroll(
@@ -53,17 +65,23 @@ export class PDFReadingNavigation {
         top,
         () => this.disposed || operation !== this.operation,
         () => {},
+        smooth,
       );
     } finally {
       if (operation === this.operation) {
         this.moving = false;
-        this.scrolled();
+        if (smooth) this.scrolled();
       }
     }
   }
-  async goTo(page: number, point?: { x: number; y: number }) {
+  async goTo(
+    page: number,
+    point?: { x: number; y: number },
+    loadedPage?: pdfjs.PDFPageProxy,
+  ) {
     this.interrupt();
     const operation = ++this.operation;
+    if (!(await this.preparePage(page, operation, loadedPage))) return false;
     const node = this.pageNode(page);
     if (!node || this.disposed || operation !== this.operation) return false;
     this.onFocus(null);
@@ -79,7 +97,22 @@ export class PDFReadingNavigation {
   private pageNode(n: number) {
     return this.viewer.getPageView(n - 1)?.div as HTMLElement | undefined;
   }
+  private async preparePage(
+    n: number,
+    operation: number,
+    loadedPage?: pdfjs.PDFPageProxy,
+  ) {
+    const view = this.viewer.getPageView(n - 1);
+    if (!view || this.disposed) return;
+    if (view.pdfPage) return view.pdfPage;
+    const page = loadedPage ?? (await this.page(n));
+    if (this.disposed || operation !== this.operation) return;
+    // Unloaded PDF.js views use the first page's dimensions as a placeholder.
+    if (!view.pdfPage) view.setPdfPage(page);
+    return page;
+  }
   private scrolled = () => {
+    if (!this.events.readingAnchor) return;
     cancelAnimationFrame(this.frame);
     this.frame = requestAnimationFrame(() => {
       if (this.disposed || this.moving) return;
@@ -88,27 +121,37 @@ export class PDFReadingNavigation {
     });
   };
   anchor(): PDFReadingAnchor | undefined {
+    this.indexBlocks();
+    if (!this.blocksByPage.size) return;
     const viewport = this.host.getBoundingClientRect(),
       y = viewport.top + viewport.height * 0.5,
       x = viewport.left + viewport.width / 2;
     let best: PDFBlock | undefined,
       distance = Infinity,
       fraction = 0;
-    for (const b of this.readableBlocks()) {
-      const node = this.pageNode(b.page);
-      if (!node) continue;
-      const r = node.getBoundingClientRect();
+    const { views } = this.viewer._getVisiblePages() as {
+      views: { id: number; view: { div: HTMLElement } }[];
+    };
+    // PDF.js orders visible pages by coverage. Keep the earlier page when
+    // paragraph distances are tied, as with the parser's page order.
+    for (const { id, view } of [...views].sort((a, b) => a.id - b.id)) {
+      const blocks = this.blocksByPage.get(id);
+      if (!blocks) continue;
+      const r = view.div.getBoundingClientRect();
       if (r.bottom < viewport.top || r.top > viewport.bottom) continue;
-      const bx = r.left + b.bounds.x * r.width,
-        by = r.top + b.bounds.y * r.height,
-        bw = b.bounds.width * r.width,
-        bh = b.bounds.height * r.height;
-      const d =
-        Math.max(bx - x, x - bx - bw, 0) * 2 + Math.max(by - y, y - by - bh, 0);
-      if (d < distance) {
-        distance = d;
-        best = b;
-        fraction = Math.max(0, Math.min(1, (y - by) / (bh || 1)));
+      for (const b of blocks) {
+        const bx = r.left + b.bounds.x * r.width,
+          by = r.top + b.bounds.y * r.height,
+          bw = b.bounds.width * r.width,
+          bh = b.bounds.height * r.height;
+        const d =
+          Math.max(bx - x, x - bx - bw, 0) * 2 +
+          Math.max(by - y, y - by - bh, 0);
+        if (d < distance) {
+          distance = d;
+          best = b;
+          fraction = Math.max(0, Math.min(1, (y - by) / (bh || 1)));
+        }
       }
     }
     return best ? { blockId: best.id, fraction } : undefined;
@@ -125,11 +168,25 @@ export class PDFReadingNavigation {
       this.host.scrollTop += after.top - before.top;
     }
   }
-  private readableBlocks() {
-    // The parser supplies reading order within each page, including figures.
-    return this.blocks()
-      .filter((b) => !isPDFPageDecoration(b) && (b.image || b.text.trim()))
-      .sort((a, b) => a.page - b.page);
+  private indexBlocks() {
+    const blocks = this.blocks();
+    if (blocks === this.indexedBlocks) return;
+    this.indexedBlocks = blocks;
+    this.blocksByPage.clear();
+    this.blocksById.clear();
+    // Preserve the parser's reading order within each page.
+    for (const block of blocks) {
+      this.blocksById.set(block.id, block);
+      if (isPDFPageDecoration(block) || !(block.image || block.text.trim()))
+        continue;
+      const page = this.blocksByPage.get(block.page) ?? [];
+      page.push(block);
+      this.blocksByPage.set(block.page, page);
+    }
+  }
+  private blockById(id: string) {
+    this.indexBlocks();
+    return this.blocksById.get(id);
   }
   cancelMotion() {
     this.interrupt();
@@ -150,14 +207,20 @@ export class PDFReadingNavigation {
     this.host.classList.add("pdf-block-reading");
   }
   async focusBlock(id: string, layout: "source" | "parallel" = "source") {
-    const block = this.readableBlocks().find((b) => b.id === id);
-    if (!block || this.disposed) return false;
+    const block = this.blockById(id);
+    if (
+      !block ||
+      isPDFPageDecoration(block) ||
+      !(block.image || block.text.trim()) ||
+      this.disposed
+    )
+      return false;
     this.interrupt();
     const operation = ++this.operation;
     this.moving = true;
     try {
-      const page = await this.page(block.page);
-      if (this.disposed || operation !== this.operation) return false;
+      const page = await this.preparePage(block.page, operation);
+      if (!page || this.disposed || operation !== this.operation) return false;
       const node = this.pageNode(block.page);
       if (!node || !this.host.clientWidth || !this.host.clientHeight)
         return false;
@@ -193,6 +256,8 @@ export class PDFReadingNavigation {
       const originalOrigin = element.style.transformOrigin;
       const originalWillChange = element.style.willChange;
       const reduced = reducedMotion();
+      const paired = layout === "parallel";
+      const duration = paired ? blockFocusDuration : 240;
       let started: number | undefined;
       let ease = 0;
       let animationFrame = 0;
@@ -241,8 +306,8 @@ export class PDFReadingNavigation {
         element.style.willChange = "transform";
         const frame = (now: number) => {
           started ??= now;
-          const progress = reduced ? 1 : Math.min(1, (now - started) / 240);
-          ease = 1 - (1 - progress) ** 3;
+          const progress = reduced ? 1 : Math.min(1, (now - started) / duration);
+          ease = paired ? blockFocusProgress(progress) : 1 - (1 - progress) ** 3;
           if (progress === 1) {
             settle();
             return;
@@ -270,11 +335,17 @@ export class PDFReadingNavigation {
       }
     }
   }
-  async follow(anchor: PDFReadingAnchor) {
-    const block = this.blocks().find((b) => b.id === anchor.blockId);
+  async follow(anchor: PDFReadingAnchor, smooth = false) {
+    const block = this.blockById(anchor.blockId);
     if (!block || isPDFPageDecoration(block)) return;
     this.interrupt();
     const operation = ++this.operation;
+    if (
+      !this.viewer.getPageView(block.page - 1)?.pdfPage &&
+      !(await this.preparePage(block.page, operation))
+    )
+      return;
+    if (this.disposed || operation !== this.operation) return;
     const node = this.pageNode(block.page);
     if (!node) return;
     const r = node.getBoundingClientRect(),
@@ -291,6 +362,7 @@ export class PDFReadingNavigation {
         (block.bounds.y + anchor.fraction * block.bounds.height) * r.height -
         this.host.clientHeight * 0.5,
       operation,
+      smooth,
     );
   }
   focusSentences(blockId: string, sources: string[], scroll = false) {
@@ -314,17 +386,20 @@ export class PDFReadingNavigation {
       : undefined;
     // An unrendered sentence can still scroll to its paragraph. It must never
     // use that paragraph's bounds as the visible sentence highlight.
-    await this.follow({
-      blockId: block.id,
-      fraction: Math.max(
-        0,
-        Math.min(
-          1,
-          ((top ?? block.bounds.y) - block.bounds.y) /
-            (block.bounds.height || 1),
+    await this.follow(
+      {
+        blockId: block.id,
+        fraction: Math.max(
+          0,
+          Math.min(
+            1,
+            ((top ?? block.bounds.y) - block.bounds.y) /
+              (block.bounds.height || 1),
+          ),
         ),
-      ),
-    });
+      },
+      true,
+    );
     if (!this.disposed && this.focus === passages) this.paintFocus();
   }
   sentenceRanges(passages: PDFPassage[]): Range[] {

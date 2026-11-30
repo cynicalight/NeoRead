@@ -1,7 +1,8 @@
 import { CustomPrompts } from "./chat/CustomPrompts";
 import { useAnnotationUpdates } from "./useAnnotationUpdates";
 import { webSearchEnabled } from "./chat/web-search";
-import { NavigationTree } from "./NavigationTree";
+import { LiveNavigationTree } from "./LiveNavigationTree";
+import { PDFPageInput } from "./PDFPageInput";
 import { label, useBindings, useShortcut } from "./shortcuts/shortcuts";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { useDocumentTheme } from "./useDocumentTheme";
@@ -73,7 +74,6 @@ import {
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
-import { Input } from "@neoread/ui/components/input";
 import {
   Tabs,
   TabsList,
@@ -262,11 +262,14 @@ export function Workspace({
     }
   };
   const [toc, setTOC] = useState<TOCItem[]>([]);
-  const [location, setLocation] = useState<DocumentLocation | undefined>(
+  const location = useRef<DocumentLocation | undefined>(
     doc.progress?.type === "pdf"
       ? pdfModeLocation(doc.progress, theme.textReflow === true)
       : doc.progress,
   );
+  const locationChanged = useRef<
+    ((next: DocumentLocation | undefined) => void) | undefined
+  >(undefined);
   const lastReadingLocation = useRef(doc.progress);
   const pdfProgress = useRef(
     doc.progress?.type === "pdf" ? doc.progress : undefined,
@@ -290,6 +293,9 @@ export function Workspace({
   const [translationSelection, setTranslationSelection] =
     useState<ReaderSelection | null>(null);
   const [selection, setSelection] = useState<ReaderSelection | null>(null);
+  const [hoveredSentence, setHoveredSentence] =
+    useState<ReaderSelection | null>(null);
+  const toolbarSelection = selection ?? hoveredSentence;
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const annotationSaving = useRef(false);
   const [noteSaving, setNoteSaving] = useState(false);
@@ -548,15 +554,19 @@ export function Workspace({
   const sendSerial = useRef(0);
   const [preparing, setSending] = useState(false);
   const sending = preparing || chat.busy;
-  const [pageInput, setPageInput] = useState("");
+  const pageDraft = useRef("");
+  const pageChanged = useRef<((page: number) => void) | undefined>(undefined);
   useEffect(() => {
     if (doc.type !== "pdf") return;
     const position = pdfModeLocation(
       pdfProgress.current,
       theme.textReflow === true,
     );
-    setLocation(position);
-    setPageInput(String(position?.page ?? 1));
+    location.current = position;
+    locationChanged.current?.(position);
+    const page = position?.page ?? 1;
+    pageDraft.current = String(page);
+    pageChanged.current?.(page);
   }, [doc.id, doc.type, theme.textReflow]);
   const abort = useRef<AbortController | null>(null);
   const searchSerial = useRef(0);
@@ -660,10 +670,14 @@ export function Workspace({
     if (!active) return;
     lastReadingLocation.current = next;
     setTranslationSelection(null);
-    setLocation(next);
+    location.current = next;
+    locationChanged.current?.(next);
     if (navigationRef.current?.settle()) setReturnLocation(undefined);
-    if (next.type === "pdf") setPageInput(String(next.page));
-    if (next.type === "pdf") pdfProgress.current = savePDFProgress(next);
+    if (next.type === "pdf") {
+      pageDraft.current = String(next.page);
+      pageChanged.current?.(next.page);
+      pdfProgress.current = savePDFProgress(next);
+    }
     scheduleProgress(
       doc.id,
       {
@@ -679,10 +693,10 @@ export function Workspace({
     color = markColor,
   ) => {
     const written = kind === "note" || kind === "question";
-    const source = written ? noteSelection : selection;
+    const source = written ? noteSelection : toolbarSelection;
     const target =
       kind === "bookmark"
-        ? (adapter?.getLocation() ?? location)
+        ? (adapter?.getLocation() ?? location.current)
         : source?.location;
     if (!target || annotationSaving.current) return;
     annotationSaving.current = true;
@@ -721,11 +735,12 @@ export function Workspace({
               },
               (pending) => {
                 if (written) setNoteSelection(pending);
-                else setSelection(pending);
+                else if (selection) setSelection(pending);
               },
             );
       if (written && editingAnnotation)
         setAnnotations((items) => applySavedAnnotation(items, a));
+      setHoveredSentence(null);
       adapter?.clearSelection();
       if (kind === "bookmark")
         toast.success("已添加书签", { id: "neoread-annotation-save" });
@@ -752,6 +767,7 @@ export function Workspace({
       setAnnotationTarget(null);
       adapter?.clearSelection();
       setSelection(null);
+      setHoveredSentence(null);
     },
     () => !active || !annotationsLoaded || annotationSaving.current || noteOpen,
   );
@@ -762,7 +778,10 @@ export function Workspace({
     ? activeAnnotation(annotations, annotationTarget.ids)
     : undefined;
   const selectAnnotation = (target: ReaderAnnotationTarget | null) => {
-    if (target) setTranslationSelection(null);
+    if (target) {
+      setHoveredSentence(null);
+      setTranslationSelection(null);
+    }
     setHoveredAnnotation(null);
     setAnnotationTarget(target);
     const annotation = target
@@ -773,6 +792,7 @@ export function Workspace({
   const selectText = (next: ReaderSelection | null) => {
     if (next) {
       setHoveredAnnotation(null);
+      setHoveredSentence(null);
       setTranslationSelection(null);
     }
     setSelection(next);
@@ -786,12 +806,12 @@ export function Workspace({
     text: string;
     anchor: SelectionAnchor;
   } | null>(null);
-  const toolbarAnchor = contextToolbar
-    ? contextAnchor &&
-      selection?.text.replace(/\s+/g, "") === contextAnchor.text
-      ? contextAnchor.anchor
-      : undefined
-    : selection?.anchor;
+  const toolbarAnchor =
+    selection && contextToolbar
+      ? selection.text.replace(/\s+/g, "") === contextAnchor?.text
+        ? contextAnchor.anchor
+        : undefined
+      : toolbarSelection?.anchor;
   const editAnnotationNote = (
     annotation: Annotation,
     anchor: SelectionAnchor,
@@ -920,12 +940,13 @@ export function Workspace({
     void go?.catch((error) => toast.error(error.message));
   };
   const addQuote = () => {
-    if (selection) {
-      setQuotes((items) => [...items, selection].slice(-6));
+    if (toolbarSelection) {
+      setQuotes((items) => [...items, toolbarSelection].slice(-6));
       setRight(true);
       setRightTab("ai");
       adapter?.clearSelection();
       setSelection(null);
+      setHoveredSentence(null);
     }
   };
   const send = async (
@@ -1191,20 +1212,12 @@ export function Workspace({
         <ChevronLeft />
       </IconButton>
       {doc.type === "pdf" ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            const page = Number(pageInput);
-            if (Number.isInteger(page) && page > 0) move({ type: "pdf", page });
-          }}
-        >
-          <Input
-            aria-label="跳转 PDF 页码"
-            value={pageInput}
-            onChange={(e) => setPageInput(e.target.value)}
-            className="h-7 w-14 text-center"
-          />
-        </form>
+        <PDFPageInput
+          key={doc.id}
+          draft={pageDraft}
+          changed={pageChanged}
+          onNavigate={(page) => move({ type: "pdf", page })}
+        />
       ) : null}
       <IconButton
         label="下一页"
@@ -1247,6 +1260,7 @@ export function Workspace({
     if (active) return;
     adapter?.clearSelection();
     setSelection(null);
+    setHoveredSentence(null);
     setTranslationSelection(null);
     setLinkPreview(null);
     setAnnotationTarget(null);
@@ -1396,7 +1410,7 @@ export function Workspace({
                 </TabsTrigger>
               </TabsList>
               <TabsContent value="toc" className="min-h-0 flex-1">
-                <NavigationTree
+                <LiveNavigationTree
                   key={doc.id}
                   documentId={doc.id}
                   type={doc.type}
@@ -1406,6 +1420,7 @@ export function Workspace({
                   deleting={deleting}
                   onDeleteBookmark={removeAnnotation}
                   location={location}
+                  changed={locationChanged}
                   go={move}
                   visible={active && left && leftTab === "toc"}
                 />
@@ -1518,6 +1533,16 @@ export function Workspace({
                     zoom: onZoom,
                     location: saveLocation,
                     selection: selectText,
+                    sentenceHover: (next) =>
+                      setHoveredSentence(
+                        active &&
+                          !selection &&
+                          !annotationTarget &&
+                          !noteOpen &&
+                          !translationSelection
+                          ? next
+                          : null,
+                      ),
                     annotation: selectAnnotation,
                     annotationHover: (target) =>
                       setHoveredAnnotation((current) =>
@@ -1538,7 +1563,7 @@ export function Workspace({
                 />
               );
             })()}
-            {!selection && annotationTarget && selectedAnnotation && (
+            {!toolbarSelection && annotationTarget && selectedAnnotation && (
               <AnnotationToolbar
                 annotation={selectedAnnotation}
                 anchor={annotationTarget.anchor}
@@ -1554,7 +1579,7 @@ export function Workspace({
               />
             )}
 
-            {toolbarAnchor && selection && (
+            {toolbarAnchor && toolbarSelection && (
               <SelectionToolbar anchor={toolbarAnchor} pane={readingPane}>
                 <ColorSwatches
                   action="高亮"
@@ -1574,9 +1599,10 @@ export function Workspace({
                   onClick={() => {
                     setNoteKind("note");
                     setEditingAnnotation(null);
-                    setNoteSelection(selection);
+                    setNoteSelection(toolbarSelection);
                     setNote("");
                     setNoteAnchor(toolbarAnchor);
+                    setHoveredSentence(null);
                     adapter?.clearSelection();
                   }}
                 >
@@ -1587,9 +1613,10 @@ export function Workspace({
                   onClick={() => {
                     setNoteKind("question");
                     setEditingAnnotation(null);
-                    setNoteSelection(selection);
+                    setNoteSelection(toolbarSelection);
                     setNote("");
                     setNoteAnchor(toolbarAnchor);
+                    setHoveredSentence(null);
                     adapter?.clearSelection();
                   }}
                 >
@@ -1600,7 +1627,7 @@ export function Workspace({
                   onClick={() =>
                     void send(
                       "请解释这段文字的含义，区分原文结论与你的补充说明。",
-                      [selection],
+                      [toolbarSelection],
                     )
                   }
                 >
@@ -1613,8 +1640,9 @@ export function Workspace({
                   <IconButton
                     label="划词翻译"
                     onClick={() => {
-                      setTranslationSelection(selection);
+                      setTranslationSelection(toolbarSelection);
                       setSelection(null);
+                      setHoveredSentence(null);
                       adapter?.clearSelection();
                     }}
                   >
@@ -1918,7 +1946,9 @@ export function Workspace({
         onClose={() => setTranslationSelection(null)}
       />
       <AnnotationHoverCard
-        target={active && !selection && !noteOpen ? hoveredAnnotation : null}
+        target={
+          active && !toolbarSelection && !noteOpen ? hoveredAnnotation : null
+        }
         annotations={annotations}
         editor={
           active && noteAnchor

@@ -75,6 +75,10 @@ export function ReaderView({
         epubBlockFocus: (id) => {
           if (!disposed) latest.current.events.epubBlockFocus?.(id);
         },
+        doubleClickAligns: () =>
+          !disposed &&
+          latest.current.active &&
+          (latest.current.events.doubleClickAligns?.() ?? false),
         epubBlockAction: (block, action) => {
           if (!disposed) latest.current.events.epubBlockAction?.(block, action);
         },

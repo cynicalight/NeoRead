@@ -11,15 +11,19 @@ const fixture = vi.hoisted(() => ({
   refresh: vi.fn(),
   diagnostic: vi.fn(),
   viewerOptions: undefined as Record<string, unknown> | undefined,
+  loadOptions: undefined as Record<string, unknown> | undefined,
 }));
 vi.mock("../diagnostics", () => ({ reportDiagnostic: fixture.diagnostic }));
 vi.mock("pdfjs-dist", () => ({
   GlobalWorkerOptions: {},
   AnnotationMode: { ENABLE: 1 },
-  getDocument: () => ({
-    promise: Promise.resolve({ numPages: 1 }),
-    destroy: vi.fn(),
-  }),
+  getDocument: (options: Record<string, unknown>) => {
+    fixture.loadOptions = options;
+    return {
+      promise: Promise.resolve({ numPages: 1 }),
+      destroy: vi.fn(),
+    };
+  },
 }));
 vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
   EventBus: class {
@@ -91,6 +95,48 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 const doc = { id: "test", type: "pdf" } as Document;
+
+it("loads PDF byte ranges on demand", async () => {
+  await adapter.open(doc);
+  expect(fixture.loadOptions).toMatchObject({
+    disableAutoFetch: true,
+    disableStream: true,
+    rangeChunkSize: 256 * 1024,
+  });
+});
+
+it("only paints the rendered page's annotations, excluding detail canvas updates", async () => {
+  await adapter.open(doc);
+  host.querySelector(".pdfViewer")!.innerHTML =
+    '<div class="page" data-page-number="1"></div><div class="page" data-page-number="2"></div>';
+  await adapter.highlight(
+    [1, 2].map((page) => ({
+      id: `mark-${page}`,
+      documentId: doc.id,
+      kind: "highlight",
+      quote: "Marked text",
+      note: "A note",
+      color: "#e6b94c",
+      createdAt: "",
+      location: {
+        type: "pdf",
+        page,
+        rects: [{ x: 0.1, y: 0.1, width: 0.3, height: 0.05 }],
+      },
+    })),
+  );
+  const overlay = ".neoread-annotation, .neoread-note-marker";
+  host.querySelectorAll(overlay).forEach((node) => node.remove());
+  fixture.dispatch!("pagerendered", { pageNumber: 1, isDetailView: true });
+  expect(host.querySelector(overlay)).toBeNull();
+  fixture.dispatch!("pagerendered", { pageNumber: 2 });
+  expect(
+    host.querySelector('[data-page-number="1"]')!.querySelector(overlay),
+  ).toBeNull();
+  expect(
+    host.querySelector('[data-page-number="2"]')!.querySelectorAll(overlay),
+  ).toHaveLength(2);
+});
 
 it("uses object colors and never reads back or hides a completed canvas", async () => {
   adapter.preferTheme({ ...defaultTheme, mode: "dark" });

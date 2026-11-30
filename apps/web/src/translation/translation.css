@@ -84,6 +84,10 @@
   color: var(--foreground);
   overflow-anchor: auto;
 }
+.translation-document[data-aligning] {
+  overflow-anchor: none;
+  scroll-behavior: auto;
+}
 .pdf-reading[data-theme="dark"] .translation-document {
   background: var(--pdf-dark-paper);
   color: var(--pdf-dark-ink);
@@ -114,6 +118,10 @@
 .translation-body {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 120px;
+}
+.translation-document [data-translation-render-target],
+.translation-document [data-translation-render-target] .translation-body {
+  content-visibility: visible;
 }
 /*
  * Containment stops edge margins from collapsing into the section margin.

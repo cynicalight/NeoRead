@@ -529,6 +529,42 @@ it("prioritizes double-click selection over translation block focus", async () =
   expect(adapter.focusBlock).toHaveBeenCalledWith("e-b", "parallel");
 });
 
+it("aligns EPUB translation only on the configured second click", async () => {
+  await renderView({ ...defaultTheme, translationAlignment: "double" });
+  await click("对照");
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+  const section = host.querySelector<HTMLElement>(
+    '[data-translation-block="e-b"]',
+  )!;
+  vi.mocked(adapter.focusBlock!).mockClear();
+  const press = () =>
+    section.dispatchEvent(
+      new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+    );
+  const clickBlock = (detail: number) =>
+    section.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+  const selected = window.getSelection()!;
+  await act(async () => {
+    press();
+    clickBlock(1);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  });
+  expect(adapter.focusBlock).not.toHaveBeenCalled();
+  await act(async () => {
+    press();
+    const range = document.createRange();
+    range.selectNodeContents(section);
+    selected.addRange(range);
+    section.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    clickBlock(2);
+  });
+  expect(selected.isCollapsed).toBe(true);
+  expect(adapter.focusBlock).toHaveBeenCalledExactlyOnceWith(
+    "e-b",
+    "parallel",
+  );
+});
+
 it("initializes chapter context in memory without saving progress on open", async () => {
   expect(fixture.ready!.getLocation()).toMatchObject({
     type: "epub",
@@ -598,7 +634,7 @@ it.each(["source", "translation"] as const)(
   },
 );
 
-it("waits for the source scroll to end, then glides to its final midpoint", async () => {
+it("follows the source midpoint during scrolling and yields to the translation pane", async () => {
   await click("对照");
   await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
   const pane = host.querySelector<HTMLElement>(".translation-document")!;
@@ -610,44 +646,20 @@ it("waits for the source scroll to end, then glides to its final midpoint", asyn
   )!;
   node.getBoundingClientRect = () =>
     new DOMRect(0, 600 - pane.scrollTop, 400, 100);
-  vi.useFakeTimers();
-  try {
-    await act(async () => {
-      fixture.events!.epubInteraction?.();
-      source.dispatchEvent(new Event("scroll"));
-      fixture.events!.epubReadingAnchor?.("p1-b1", 0.5);
-      await vi.advanceTimersByTimeAsync(50);
-      source.dispatchEvent(new Event("scroll"));
-      fixture.events!.epubReadingAnchor?.("p1-b1", 0.75);
-      await vi.advanceTimersByTimeAsync(50);
-    });
-    expect(pane.scrollTop).toBe(0);
-    await act(async () => {
-      source.dispatchEvent(new Event("scrollend"));
-      await vi.advanceTimersByTimeAsync(100);
-    });
-    expect(pane.scrollTop).toBeGreaterThan(0);
-    expect(pane.scrollTop).toBeLessThan(475);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300);
-    });
+
+  await act(async () => {
+    fixture.events!.epubInteraction?.();
+    source.dispatchEvent(new Event("scroll"));
+    fixture.events!.epubReadingAnchor?.("p1-b1", 0.5);
+    expect(pane.scrollTop).toBe(450);
+    source.dispatchEvent(new Event("scroll"));
+    fixture.events!.epubReadingAnchor?.("p1-b1", 0.75);
     expect(pane.scrollTop).toBe(475);
-    await act(async () => {
-      source.dispatchEvent(new Event("scroll"));
-      fixture.events!.epubReadingAnchor?.("p1-b1", 0.25);
-      await vi.advanceTimersByTimeAsync(100);
-      pane.dispatchEvent(new Event("wheel", { bubbles: true }));
-      source.dispatchEvent(new Event("scrollend"));
-    });
-    const stopped = pane.scrollTop;
-    await act(async () => {
-      fixture.events!.epubReadingAnchor?.("e-b", 0.5);
-      await vi.advanceTimersByTimeAsync(300);
-    });
-    expect(pane.scrollTop).toBe(stopped);
-  } finally {
-    vi.useRealTimers();
-  }
+
+    pane.dispatchEvent(new Event("wheel", { bubbles: true }));
+    fixture.events!.epubReadingAnchor?.("p1-b1", 0.25);
+    expect(pane.scrollTop).toBe(475);
+  });
 });
 
 it.each(["原文", "重排"])(

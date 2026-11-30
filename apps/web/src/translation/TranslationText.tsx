@@ -7,6 +7,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useId,
   useRef,
   useState,
   type ReactNode,
@@ -54,36 +55,130 @@ function BlockImage({
   src,
   alt,
   render,
+  release,
 }: {
   src: string;
   alt: string;
   render?: (width: number) => Promise<string>;
+  release?: () => void;
 }) {
-  const [sharp, setSharp] = useState<{ url: string; width: number }>();
+  const [sharp, setSharp] = useState<{
+    url: string;
+    pixels: number;
+  }>();
+  const imageRef = useRef<HTMLImageElement>(null);
+  const visible = useRef(typeof IntersectionObserver === "undefined");
+  const originalWidth = useRef<number | undefined>(undefined);
+  const originalHeight = useRef<number | undefined>(undefined);
+  const generation = useRef(0);
+  const releaseRef = useRef(release);
+  releaseRef.current = release;
+  const requested = useRef(0);
+  const sharpen = (image: HTMLImageElement) => {
+    if (!visible.current || !render || !image.naturalWidth) return;
+    originalWidth.current ??= image.naturalWidth;
+    if (image.naturalHeight) originalHeight.current ??= image.naturalHeight;
+    const width = originalWidth.current;
+    const pixels = Math.ceil(
+      Math.min(width, image.clientWidth || width) *
+        (window.devicePixelRatio || 1),
+    );
+    if (pixels <= requested.current) return;
+    requested.current = pixels;
+    const version = generation.current;
+    render(pixels)
+      .then((url) => {
+        if (mounted.current && generation.current === version)
+          setSharp((previous) =>
+            previous && previous.pixels > pixels ? previous : { url, pixels },
+          );
+      })
+      .catch(() => {
+        if (generation.current === version && requested.current === pixels)
+          requested.current = 0;
+      });
+  };
+  const canSharpen = !!render;
   const mounted = useRef(false);
+  const update = useRef(sharpen);
+  update.current = sharpen;
   useEffect(() => {
+    if (!canSharpen) return;
     mounted.current = true;
+    let retirement: ReturnType<typeof setTimeout> | undefined;
+    const root = imageRef.current?.closest(".translation-document") ?? null;
+    let visibility: IntersectionObserver | undefined;
+    let preRenderHeight = -1;
+    const observeVisibility = () => {
+      if (typeof IntersectionObserver === "undefined") return;
+      const height = root?.clientHeight ?? window.innerHeight;
+      if (height === preRenderHeight) return;
+      preRenderHeight = height;
+      visibility?.disconnect();
+      visibility = new IntersectionObserver(
+        ([entry], observed) => {
+          if (!mounted.current || observed !== visibility) return;
+          const wasVisible = visible.current;
+          visible.current = entry.isIntersecting;
+          const image = imageRef.current;
+          if (entry.isIntersecting) {
+            clearTimeout(retirement);
+            if (image) image.loading = "eager";
+            if (image?.complete) update.current(image);
+          } else if (wasVisible) {
+            // Keep decoded pixels during brief boundary crossings.
+            retirement = setTimeout(() => {
+              generation.current++;
+              requested.current = 0;
+              setSharp(undefined);
+              releaseRef.current?.();
+            }, 800);
+          }
+        },
+        {
+          root,
+          rootMargin: `${height}px 0px`,
+        },
+      );
+      if (imageRef.current) visibility.observe(imageRef.current);
+    };
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(() => {
+            observeVisibility();
+            const image = imageRef.current;
+            if (!image?.complete) return;
+            if (visible.current) update.current(image);
+          });
+    if (imageRef.current) observer?.observe(imageRef.current);
+    observer?.observe(root ?? document.documentElement);
+    observeVisibility();
     return () => {
       mounted.current = false;
+      clearTimeout(retirement);
+      observer?.disconnect();
+      visibility?.disconnect();
+      generation.current++;
+      releaseRef.current?.();
     };
-  }, []);
+  }, [canSharpen]);
   return (
     <img
       className="translation-image"
+      ref={imageRef}
       src={sharp?.url ?? src}
-      width={sharp?.width}
+      width={originalWidth.current}
+      style={{
+        aspectRatio:
+          originalWidth.current && originalHeight.current
+            ? `${originalWidth.current} / ${originalHeight.current}`
+            : undefined,
+      }}
       alt={alt}
       loading="lazy"
       onLoad={(event) => {
-        if (sharp || !render) return;
-        const image = event.currentTarget;
-        const width = image.naturalWidth;
-        const pixels = Math.min(width, image.clientWidth || width);
-        render(Math.ceil(pixels * (window.devicePixelRatio || 1)))
-          .then((url) => {
-            if (mounted.current) setSharp({ url, width });
-          })
-          .catch(() => {});
+        sharpen(event.currentTarget);
       }}
     />
   );
@@ -209,6 +304,7 @@ function TranslationContent({
   onCitation,
   imageURL,
   renderImage,
+  releaseImage,
   imageTheme,
   source,
   showTranslation = true,
@@ -230,7 +326,12 @@ function TranslationContent({
   /** EPUB images come from the publication rather than the PDF asset store. */
   imageURL?: string;
   /** Replaces the low-resolution layout crop with a render sized for display. */
-  renderImage?: (blockId: string, width: number) => Promise<string>;
+  renderImage?: (
+    blockId: string,
+    width: number,
+    owner?: string,
+  ) => Promise<string>;
+  releaseImage?: (blockId: string, owner: string) => void;
   imageTheme?: string;
   /** Reflowed source text, shown between the image and the translation. */
   source?: ReactNode;
@@ -242,6 +343,7 @@ function TranslationContent({
    */
   markTranslation?: boolean;
 }) {
+  const imageOwner = useId();
   const formula = ["display_formula", "inline_formula"].includes(block.label);
   const idle = translation?.status === "idle";
   const halted = paused && translation?.status === "pending";
@@ -256,7 +358,15 @@ function TranslationContent({
       render={
         imageURL || !renderImage
           ? undefined
-          : (width) => renderImage(block.id, width)
+          : (width) =>
+              releaseImage
+                ? renderImage(block.id, width, imageOwner)
+                : renderImage(block.id, width)
+      }
+      release={
+        imageURL || !releaseImage
+          ? undefined
+          : () => releaseImage(block.id, imageOwner)
       }
     />
   ) : null;

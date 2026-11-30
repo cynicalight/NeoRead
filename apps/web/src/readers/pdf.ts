@@ -49,11 +49,18 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
  * fallback font (1.15-1.4 em), which made highlights overflow the glyphs.
  */
 function textLayerRects(range: Range, page: Element) {
-  const spans = Array.from(
-    page.querySelectorAll(".textLayer span:not(.markedContent)"),
-  )
-    .filter((span) => range.intersectsNode(span))
-    .map((span) => span.getBoundingClientRect());
+  const selector = ".textLayer span:not(.markedContent)";
+  const singleSpan =
+    range.startContainer === range.endContainer &&
+    range.startContainer.nodeType === Node.TEXT_NODE &&
+    range.startContainer.parentElement?.closest(selector);
+  const spans = (
+    singleSpan
+      ? [singleSpan]
+      : Array.from(page.querySelectorAll(selector)).filter((span) =>
+          range.intersectsNode(span),
+        )
+  ).map((span) => span.getBoundingClientRect());
   return Array.from(range.getClientRects()).map((r) => {
     let box: DOMRect | undefined,
       best = 0;
@@ -79,6 +86,18 @@ function textLayerRects(range: Range, page: Element) {
       Math.min(r.bottom, box.bottom) - top,
     );
   });
+}
+
+function normalizedTextRects(range: Range, page: Element, bounds: DOMRect) {
+  if (!bounds.width || !bounds.height) return [];
+  return textLayerRects(range, page)
+    .filter((r) => r.width > 0 && r.height > 0)
+    .map((r) => ({
+      x: (r.x - bounds.x) / bounds.width,
+      y: (r.y - bounds.y) / bounds.height,
+      width: r.width / bounds.width,
+      height: r.height / bounds.height,
+    }));
 }
 
 export class PDFReaderAdapter implements ReaderAdapter {
@@ -136,8 +155,10 @@ export class PDFReaderAdapter implements ReaderAdapter {
       },
     );
     this.locationHighlight = new PDFLocationHighlight(container);
-    this.annotationLayer = new PDFAnnotationLayer(container, (target) =>
-      this.events.annotation?.(target),
+    this.annotationLayer = new PDFAnnotationLayer(
+      container,
+      (target) => this.events.annotation?.(target),
+      () => this.events.doubleClickAligns?.() ?? false,
     );
     this.linkPreview = new PDFLinkPreview(
       container,
@@ -155,6 +176,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
         else void this.focusBlock(block.id, "source");
         return true;
       },
+      () => this.events.doubleClickAligns?.() ?? false,
     );
     const viewer = document.createElement("div");
     viewer.className = "pdfViewer";
@@ -215,7 +237,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     });
     this.bus.on(
       "pagerendered",
-      (event: { error?: unknown; isDetailView?: boolean }) => {
+      (event: { pageNumber: number; error?: unknown; isDetailView?: boolean }) => {
         if (event?.error && !this.renderErrorReported) {
           this.renderErrorReported = true;
           reportDiagnostic({
@@ -224,7 +246,9 @@ export class PDFReaderAdapter implements ReaderAdapter {
             detail: `pipeline=${pdfObjectColors(this.theme) ? "object-colors" : "original"}; layer=${event.isDetailView ? "detail" : "page"}`,
           });
         }
-        this.paintHighlights();
+        // Detail canvases replace pixels without changing page or text geometry.
+        if (event.isDetailView) return;
+        this.annotationLayer.paint(event.pageNumber);
         this.locationHighlight.paint();
         this.navigation.repaint();
         this.blocks.repaint();
@@ -234,7 +258,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       // Scan lines join the text layer before anything searches its text.
       if (event?.pageNumber) this.ocrText.paint(event.pageNumber);
       this.navigation.repaint();
-      this.figureLinks.repaint();
+      this.figureLinks.repaint(event?.pageNumber);
       this.locationHighlight.paint();
     });
     document.addEventListener("mouseup", this.onMouseUp);
@@ -284,6 +308,10 @@ export class PDFReaderAdapter implements ReaderAdapter {
   async open(doc: Document) {
     this.task = pdfjs.getDocument({
       url: publicationURL(doc.id, "original.pdf"),
+      // Fetch visible/restored pages on demand instead of loading the whole file.
+      disableAutoFetch: true,
+      disableStream: true,
+      rangeChunkSize: 256 * 1024,
       cMapUrl: "/pdf-assets/cmaps/",
       cMapPacked: true,
       standardFontDataUrl: "/pdf-assets/standard_fonts/",
@@ -362,7 +390,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       );
     }
     if (this.disposed || request !== this.navigationRequest) return;
-    const completed = await this.navigation.goTo(page, point);
+    const completed = await this.navigation.goTo(page, point, pdfPage);
     if (!completed || this.disposed || request !== this.navigationRequest)
       return;
     this.location = { ...location, page };
@@ -559,6 +587,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   private onMouseUp = (event: MouseEvent) => {
     this.selecting = false;
     if (!isSelectionToolbar(event.target)) {
+      if (event.detail === 2 && this.events.doubleClickAligns?.()) return;
       // A double click selects the whole sentence instead of one word.
       const layer =
         event.detail === 2 && event.target instanceof Element
@@ -593,15 +622,11 @@ export class PDFReaderAdapter implements ReaderAdapter {
       end?.closest(".page") !== page
     )
       return this.clearState();
-    const bounds = page.getBoundingClientRect();
-    const rects = textLayerRects(range, page)
-      .filter((r) => r.width > 0 && r.height > 0)
-      .map((r) => ({
-        x: (r.x - bounds.x) / bounds.width,
-        y: (r.y - bounds.y) / bounds.height,
-        width: r.width / bounds.width,
-        height: r.height / bounds.height,
-      }));
+    const rects = normalizedTextRects(
+      range,
+      page,
+      page.getBoundingClientRect(),
+    );
     this.selection = {
       context: selectionContext(
         range,
@@ -624,8 +649,51 @@ export class PDFReaderAdapter implements ReaderAdapter {
   async highlight(annotations: Annotation[]) {
     this.annotationLayer.setAnnotations(annotations);
   }
-  private paintHighlights() {
-    this.annotationLayer.paint();
+  paintSentenceUnderlines(marks: { annotation: Annotation; range: Range }[]) {
+    const painted = new Set<Range>();
+    if (this.disposed) return painted;
+    const byPage = new Map<
+      HTMLElement,
+      {
+        bounds: DOMRect;
+        annotations: Map<string, Annotation & { location: PDFLocation }>;
+      }
+    >();
+    for (const { annotation, range } of marks) {
+      if (annotation.location.type !== "pdf") continue;
+      const page = range.startContainer.parentElement
+        ?.closest(".textLayer")
+        ?.closest<HTMLElement>(".page[data-page-number]");
+      if (!page || !this.container.contains(page)) continue;
+      let layout = byPage.get(page);
+      if (!layout) {
+        layout = {
+          bounds: page.getBoundingClientRect(),
+          annotations: new Map(),
+        };
+        byPage.set(page, layout);
+      }
+      const rects = normalizedTextRects(range, page, layout.bounds);
+      if (!rects.length) continue;
+      const existing = layout.annotations.get(annotation.id);
+      if (existing) existing.location.rects!.push(...rects);
+      else
+        layout.annotations.set(annotation.id, {
+          ...annotation,
+          location: {
+            ...annotation.location,
+            page: Number(page.dataset.pageNumber),
+            rects,
+          },
+        });
+      painted.add(range);
+    }
+    this.annotationLayer.setSentenceUnderlines(
+      [...byPage.values()].flatMap(({ annotations }) => [
+        ...annotations.values(),
+      ]),
+    );
+    return painted;
   }
   async setTheme(theme: ReaderTheme) {
     const previous = this.theme;

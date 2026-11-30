@@ -92,6 +92,48 @@ func TestRetranslationMatchesReparsedBlockWithoutTouchingOtherRanges(t *testing.
 		t.Fatalf("incorrect scope: %+v", mark)
 	}
 }
+
+func TestBilingualSentenceAnnotationKeepsOneIdentityDuringRetranslation(t *testing.T) {
+	s, p, m := completedTranslationFixture(t)
+	b := m.Blocks[0]
+	part := translationMarkRange{
+		BlockID: b.ID, SourceHash: translationHash(b.Text), SentenceIndexes: []int{0},
+		Quote: "旧译文", SourceText: b.Text, TargetText: "旧译文", Recovered: true, WholeSentence: true, Bilingual: true,
+	}
+	location := map[string]any{
+		"type": "pdf", "page": b.Page, "quote": b.Text,
+		"translation": translationMark{translationMarkRange: part, Ranges: []translationMarkRange{part}},
+	}
+	response := request(t, s, "POST", "/api/documents/doc/annotations", strings.NewReader(jsonText(map[string]any{
+		"kind": "note", "note": "shared note", "quote": part.Quote, "location": location,
+	})))
+	var saved Annotation
+	if response.Code != 201 || json.Unmarshal(response.Body.Bytes(), &saved) != nil || saved.ID == "" {
+		t.Fatal(response.Code, response.Body.String())
+	}
+	if err := s.queueRetranslation(p, m, translationRunOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	m.Blocks[0].ID = "p1-b99"
+	current := newTranslation(m.Blocks[0])
+	current.Status = "complete"
+	current.Sentences = []TranslationSentence{{Source: b.Text, Target: "新的译文"}}
+	if err := s.saveTranslation("doc", current, m); err != nil {
+		t.Fatal(err)
+	}
+	response = request(t, s, "GET", "/api/documents/doc/annotations", nil)
+	var items []Annotation
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &items) != nil || len(items) != 1 {
+		t.Fatal(response.Code, response.Body.String())
+	}
+	mark := recoveredMark(t, items[0])
+	if items[0].ID != saved.ID || items[0].Note != saved.Note || !mark.Bilingual ||
+		len(mark.Ranges) != 1 || !mark.Ranges[0].Bilingual || !mark.WholeSentence ||
+		mark.BlockID != current.BlockID || mark.TargetText != "新的译文" {
+		t.Fatalf("shared identity or range changed: %+v, %+v", items[0], mark)
+	}
+}
+
 func TestLegacyAnnotationMigrationIsExplicitAndIdempotent(t *testing.T) {
 	s, _, m := completedTranslationFixture(t)
 	b := m.Blocks[0]

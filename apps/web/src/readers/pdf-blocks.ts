@@ -92,6 +92,7 @@ export class PDFBlockOverlay {
     ) => void = () => {},
     private onHover: (block: PDFBlock | null) => void = () => {},
     private onFocus: (block: PDFBlock) => boolean = () => false,
+    private doubleClickAligns: () => boolean = () => false,
   ) {
     // A geometry-only landmark: real pointer events still reach PDF text.
     this.tourTarget.dataset.tour = "source-block";
@@ -187,13 +188,16 @@ export class PDFBlockOverlay {
     if (element.parentElement !== page) page.append(element);
   }
   private cancelPending = () => this.pendingFocus.cancel();
-  private leave = () => this.dismiss(false);
+  private leave = () => {
+    this.pressed = undefined;
+    this.dismiss(false);
+  };
   clear = () => {
     this.pendingFocus.cancel();
+    this.pressed = undefined;
     this.dismiss(true);
   };
   private dismiss(immediate: boolean) {
-    this.pressed = undefined;
     this.hide(this.overlay, immediate);
     if (this.hovered) {
       this.hovered = undefined;
@@ -217,12 +221,14 @@ export class PDFBlockOverlay {
     if ((event.target as Element)?.closest(blockActionTarget)) return;
     const pressed = this.pressed;
     this.pressed = undefined;
+    const double = this.doubleClickAligns();
     // The annotation listener runs first on this host and claims marked text.
     if (
       event.defaultPrevented ||
       !pressed ||
       Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 5 ||
-      window.getSelection()?.toString().trim()
+      (!(double && event.detail === 2) &&
+        window.getSelection()?.toString().trim())
     )
       return;
     const block = this.find(event);
@@ -230,15 +236,20 @@ export class PDFBlockOverlay {
     if ((event.target as Element)?.closest("a, button, input, [role=button]"))
       return;
     if (!block.image) {
-      this.pendingFocus.schedule(event.detail, () => {
-        if (this.onFocus(block)) {
-          if (block.id === this.tourTarget.dataset.blockId)
-            this.tourTarget.dataset.demonstrated = "true";
-          this.clear();
-        }
-      });
+      this.pendingFocus.schedule(
+        event.detail,
+        () => {
+          if (this.onFocus(block)) {
+            if (block.id === this.tourTarget.dataset.blockId)
+              this.tourTarget.dataset.demonstrated = "true";
+            this.clear();
+          }
+        },
+        double,
+      );
       return;
     }
+    if (double && event.detail !== 0 && event.detail !== 2) return;
     if (this.onFocus(block)) {
       event.preventDefault();
       event.stopPropagation();
@@ -265,7 +276,10 @@ export class PDFBlockOverlay {
   private move = (event: PointerEvent) => {
     if ((event.target as Element | null)?.closest(blockActionTarget)) return;
     if (event.buttons || window.getSelection()?.toString().trim()) {
-      this.clear();
+      // The native word selection can arrive before the second click.
+      if (event.type === "pointerup" && this.doubleClickAligns())
+        this.dismiss(true);
+      else this.clear();
       return;
     }
     const page = (event.target as Element | null)?.closest<HTMLElement>(

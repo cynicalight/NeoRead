@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
+import type { Annotation } from "@neoread/core";
 vi.mock("pdfjs-dist", () => ({
   GlobalWorkerOptions: {},
   AnnotationMode: { ENABLE: 1 },
@@ -159,4 +160,48 @@ it("stores highlight rects at the text-layer span's em box, not the taller font 
   expect(location?.type === "pdf" && location.rects).toEqual([
     { x: 40 / 600, y: 60 / 800, width: 180 / 600, height: 20 / 800 },
   ]);
+});
+
+it("paints a linked underline above the PDF canvas at the matched sentence, alongside native marks", async () => {
+  const page = host.querySelector(".page")!;
+  page.innerHTML =
+    '<div class="canvasWrapper"><canvas></canvas></div><div class="textLayer"><span>Original sentence.</span></div>';
+  const text = page.querySelector(".textLayer span")!;
+  vi.spyOn(text, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(60, 100, 180, 20),
+  );
+  const range = document.createRange();
+  range.selectNodeContents(text.firstChild!);
+  Object.assign(range, {
+    getClientRects: () => [new DOMRect(60, 96, 180, 28)],
+  });
+  const fallback = { x: 0, y: 0, width: 1, height: 1 };
+  const annotation: Annotation = {
+    id: "shared",
+    documentId: "doc",
+    kind: "underline",
+    quote: "翻译句子。",
+    note: "",
+    color: "#e6b94c",
+    createdAt: "",
+    location: { type: "pdf", page: 1, rects: [fallback] },
+  };
+  const native = () => page.querySelector('[data-annotation-id="native"]');
+  const shared = () =>
+    page.querySelector<HTMLElement>(
+      '.neoread-highlight[data-kind="underline"][data-annotation-id="shared"]',
+    );
+  await adapter.highlight([{ ...annotation, id: "native" }]);
+  expect(adapter.paintSentenceUnderlines([{ annotation, range }])).toEqual(
+    new Set([range]),
+  );
+  expect(native()).not.toBeNull();
+  expect(shared()?.style.width).toBe("30%");
+  expect(shared()?.style.top).toBe("7.5%");
+  expect(shared()?.style.height).toBe("2.5%");
+  expect(annotation.location).toMatchObject({ rects: [fallback] });
+
+  adapter.paintSentenceUnderlines([]);
+  expect(shared()).toBeNull();
+  expect(native()).not.toBeNull();
 });

@@ -56,7 +56,11 @@ import {
   translationBlockAction,
 } from "./translation-block-actions";
 import { useStableHandlers } from "./useStableHandlers";
-import { useSettledSourceFollow } from "./useSettledSourceFollow";
+import {
+  translationReadingAnchor,
+  useTranslationRows,
+} from "./translation-viewport";
+import { useTranslationRendering } from "./useTranslationRendering";
 
 import type { ReadingMode } from "./reading-mode";
 /** Scroll settling after a pinned jump or click does not move the anchor. */
@@ -93,12 +97,20 @@ export function EPUBReadingView({
 }) {
   const mode = readingMode === "reflow" ? "parallel" : readingMode;
   const reflow = theme.textReflow === true;
+  const doubleClickAligns =
+    readingMode === "parallel" &&
+    theme.blockFocus !== false &&
+    theme.translationAlignment === "double";
   const [companions, setCompanions] = useState<Map<string, HTMLElement>>(
     () => new Map(),
   );
   const companionNodes = useRef(new Map<string, HTMLElement>());
   const { swapped, sourceWidth } = readerLayout(theme.readerLayout);
   const [blocks, setBlocks] = useState<EPUBReadingBlock[]>([]);
+  const blocksById = useMemo(
+    () => new Map(blocks.map((block) => [block.id, block])),
+    [blocks],
+  );
   const [chapter, setChapter] = useState(
     doc.progress?.type === "epub" ? doc.progress.href.split("#")[0] : "",
   );
@@ -111,6 +123,12 @@ export function EPUBReadingView({
   );
   const root = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
+  const translationRows = useTranslationRows(
+    pane,
+    "data-translation-block",
+    blocks,
+    readingMode,
+  );
   const [sentenceEngine, setSentenceEngine] = useState<ReaderAdapter>();
   const viewportAnchor = useRef<{ id: string; top: number } | undefined>(
     undefined,
@@ -179,11 +197,10 @@ export function EPUBReadingView({
   useEffect(() => () => clearTimeout(driftTimer.current), []);
   const navigating = useRef(false);
   const syncTarget = useRef<EPUBLocation | undefined>(undefined);
-  const pendingFollow = useRef<ReadingAnchor | undefined>(undefined);
+  const pendingFollow = useRef<
+    (ReadingAnchor & { instant: boolean }) | undefined
+  >(undefined);
   const sync = useRef(new ReadingSync());
-  const settled = useSettledSourceFollow(
-    active && mode === "parallel" && !reflow ? doc.id : undefined,
-  );
   const translationMotion = useRef(0);
   const scrollFrame = useRef(0);
   const modeFrame = useRef(0);
@@ -240,6 +257,7 @@ export function EPUBReadingView({
   const live = useRef({
     mode,
     blocks,
+    blocksById,
     translations,
     events,
     annotations,
@@ -249,6 +267,7 @@ export function EPUBReadingView({
   live.current = {
     mode,
     blocks,
+    blocksById,
     translations,
     events,
     annotations,
@@ -263,7 +282,7 @@ export function EPUBReadingView({
     annotations,
     theme.linkTranslationAnnotations !== false,
     mode,
-    events,
+    { ...events, doubleClickAligns: () => doubleClickAligns },
   );
   // Each translated paragraph gets a node inside (or, for runs of a mixed
   // container, right after) its source block. Chapter reloads replace the
@@ -312,16 +331,16 @@ export function EPUBReadingView({
   useLayoutEffect(() => {
     side.current = mode === "translation" ? "translation" : "source";
   }, [readingMode]);
-  const targetNode = (id: string) =>
-    Array.from(
-      pane.current?.querySelectorAll<HTMLElement>("[data-translation-block]") ??
-        [],
-    ).find((n) => n.dataset.translationBlock === id);
+  const renderTarget = useTranslationRendering(doc.id, readingMode);
+  const targetNode = (id: string) => {
+    const { host, byId } = translationRows.current;
+    return host === pane.current ? renderTarget(byId.get(id)) : undefined;
+  };
   const follow = (id: string, fraction = 0.5, instant = false) => {
     if (live.current.reflow) return;
-    const block = live.current.blocks.find((b) => b.id === id);
+    const block = live.current.blocksById.get(id);
     if (!block) return;
-    pendingFollow.current = { blockId: id, fraction };
+    pendingFollow.current = { blockId: id, fraction, instant };
     // Source mode renders no translated paragraphs; the pending target places
     // the pane once it is shown.
     if (live.current.mode === "source") return;
@@ -342,7 +361,7 @@ export function EPUBReadingView({
           host.clientHeight / 2;
         sync.current.following("translation");
         if (instant) {
-          host.scrollTop = top;
+          if (Math.abs(host.scrollTop - top) > 0.5) host.scrollTop = top;
           return;
         }
         void animatePDFScroll(
@@ -382,20 +401,28 @@ export function EPUBReadingView({
     if (!node || !host) return;
     const r = node.getBoundingClientRect(),
       v = host.getBoundingClientRect();
+    const alignment =
+      readingMode === "parallel"
+        ? String(focusMotion.current.operation)
+        : undefined;
+    if (alignment !== undefined) host.dataset.aligning = alignment;
     return animatePDFScroll(
       host,
       host.scrollLeft,
       host.scrollTop + r.top - v.top - Math.max(0, (v.height - r.height) / 2),
       () => cancelled() || pane.current !== host,
       () => {},
-    );
+      alignment !== undefined ? "focus" : true,
+    ).finally(() => {
+      if (alignment !== undefined && host.dataset.aligning === alignment)
+        host.removeAttribute("data-aligning");
+    });
   };
   // Clicking a paragraph on either side centers it in every visible pane, as
   // PDF blocks do; the box fades once both panes arrive.
   const focusBlock = (id: string, origin: "source" | "translation") => {
     const block = live.current.blocks.find((b) => b.id === id);
     if (!block) return;
-    settled.cancel();
     input(origin);
     const motion = focusMotion.current;
     const operation = ++motion.operation;
@@ -430,13 +457,13 @@ export function EPUBReadingView({
   const cancelFocus = () => {
     const motion = focusMotion.current;
     if (!motion.moving) return;
+    pane.current?.removeAttribute("data-aligning");
     motion.operation++;
     motion.moving = false;
     setFocusedBlock(undefined);
     engine.current?.cancelBlockFocus?.();
   };
   const input = (origin: "source" | "translation") => {
-    if (origin === "translation") settled.cancel();
     cancelAnimationFrame(modeFrame.current);
     modeTarget.current = undefined;
     deferredFocus.cancel();
@@ -444,6 +471,7 @@ export function EPUBReadingView({
     pendingFollow.current = undefined;
     syncTarget.current = undefined;
     cancelAnimationFrame(scrollFrame.current);
+    scrollFrame.current = 0;
     cancelFocus();
     engine.current?.cancelBlockFocus?.();
     side.current = origin;
@@ -480,7 +508,6 @@ export function EPUBReadingView({
   };
   const go = async (location: DocumentLocation) => {
     if (location.type !== "epub") return;
-    settled.cancel();
     clear();
     input(
       live.current.mode === "translation" && !live.current.reflow
@@ -548,6 +575,7 @@ export function EPUBReadingView({
       translationMotion.current++;
       focusMotion.current.operation++;
       cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = 0;
       cancelAnimationFrame(modeFrame.current);
     };
   }, [doc.id]);
@@ -559,8 +587,8 @@ export function EPUBReadingView({
       pane.current.scrollTop += node.getBoundingClientRect().top - anchor.top;
   }, [blocks]);
   useEffect(() => {
-    if (pendingFollow.current)
-      follow(pendingFollow.current.blockId, pendingFollow.current.fraction);
+    const target = pendingFollow.current;
+    if (target) follow(target.blockId, target.fraction, target.instant);
   }, [chapter, blocks, mode]);
   useEffect(() => {
     const host = pane.current;
@@ -646,8 +674,9 @@ export function EPUBReadingView({
     live.current.events.annotationHover?.(null);
     // Like the source toolbar, scrolling removes it until the pointer moves.
     paragraphHover.current?.hideActions();
-    cancelAnimationFrame(scrollFrame.current);
+    if (scrollFrame.current) return;
     scrollFrame.current = requestAnimationFrame(() => {
+      scrollFrame.current = 0;
       if (
         live.current.reflow ||
         live.current.mode === "source" ||
@@ -659,15 +688,13 @@ export function EPUBReadingView({
         !pane.current
       )
         return;
-      const top =
-        pane.current.getBoundingClientRect().top +
-        pane.current.clientHeight * 0.5;
-      const node = Array.from(
-        pane.current.querySelectorAll<HTMLElement>("[data-translation-block]"),
-      ).find((n) => n.getBoundingClientRect().bottom > top);
-      const block = live.current.blocks.find(
-        (b) => b.id === node?.dataset.translationBlock,
+      const anchor = translationReadingAnchor(
+        pane.current,
+        translationRows.current.nodes,
+        "data-translation-block",
       );
+      if (!anchor) return;
+      const block = live.current.blocksById.get(anchor.blockId);
       if (block) {
         if (
           live.current.mode === "translation" &&
@@ -678,15 +705,7 @@ export function EPUBReadingView({
             .catch((e) => toast.error(e.message));
         updateLocation({ ...block.location, blockId: block.id });
         driftAnchor(blockAnchor(block));
-        if (live.current.mode === "parallel" && node) {
-          const rect = node.getBoundingClientRect();
-          const anchor = {
-            blockId: block.id,
-            fraction: Math.max(
-              0,
-              Math.min(1, (top - rect.top) / (rect.height || 1)),
-            ),
-          };
+        if (live.current.mode === "parallel") {
           sync.current.following("source");
           void engine.current
             ?.followBlock?.(anchor)
@@ -927,6 +946,7 @@ export function EPUBReadingView({
               .catch((e) => toast.error((e as Error).message));
           }
         },
+        doubleClickAligns: () => doubleClickAligns,
         epubReadingAnchor: (id, fraction = 0.5) => {
           if (
             side.current !== "source" ||
@@ -942,7 +962,7 @@ export function EPUBReadingView({
           updateLocation({ ...block.location, blockId: block.id });
           driftAnchor(blockAnchor(block));
           if (live.current.mode === "parallel" && !live.current.reflow)
-            settled.follow(() => follow(id, fraction));
+            follow(id, fraction, true);
         },
         selection: (value) => {
           if (live.current.mode === "translation" && !live.current.reflow)
@@ -953,7 +973,6 @@ export function EPUBReadingView({
           selection.current = value;
           live.current.events.selection(value);
           if (value?.location.type === "epub") {
-            settled.cancel();
             const [block] = epubBlocksAt(value.location, live.current.blocks);
             if (block) {
               const location = { ...block.location, blockId: block.id };
@@ -983,7 +1002,8 @@ export function EPUBReadingView({
         (event.target as Element).closest(
           "a, button, input, textarea, select, [role=button], [contenteditable=true]",
         ) ||
-        window.getSelection()?.toString().trim() ||
+        (!(doubleClickAligns && event.detail === 2) &&
+          window.getSelection()?.toString().trim()) ||
         (event.detail > 0 &&
           (!pressed ||
             pressed.id !== blockId ||
@@ -992,10 +1012,14 @@ export function EPUBReadingView({
       )
         return;
       if (theme.blockFocus !== false)
-        deferredFocus.schedule(event.detail, () => {
-          if (!window.getSelection()?.toString().trim())
+        deferredFocus.schedule(
+          event.detail,
+          () => {
+            if (doubleClickAligns) clear();
             focusBlock(blockId, "translation");
-        });
+          },
+          doubleClickAligns,
+        );
     },
     keyDown: (event: ReactKeyboardEvent<HTMLElement>, blockId: string) => {
       if (
@@ -1033,7 +1057,6 @@ export function EPUBReadingView({
         }
         source={
           <div
-            ref={settled.source}
             className={`translation-source${reflow ? " epub-reflow" : ""}`}
             data-reflow-mode={reflow ? "parallel" : undefined}
             style={
@@ -1099,7 +1122,21 @@ export function EPUBReadingView({
               input("translation");
               dragging.current = true;
             }}
-            onPointerUp={capture}
+            onPointerUp={(event) => {
+              const pressed = pressedBlock.current;
+              if (
+                doubleClickAligns &&
+                pressed &&
+                Math.hypot(
+                  event.clientX - pressed.x,
+                  event.clientY - pressed.y,
+                ) <= 5
+              ) {
+                dragging.current = false;
+                return;
+              }
+              capture();
+            }}
             onKeyUp={capture}
             onWheel={() => input("translation")}
             onTouchStart={() => input("translation")}

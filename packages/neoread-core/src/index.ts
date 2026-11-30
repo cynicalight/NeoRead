@@ -53,6 +53,8 @@ export type TranslationRecoveryAnchor = {
   targetText?: string;
   recovered?: boolean;
   wholeSentence?: boolean;
+  /** An explicit whole-sentence annotation shared by source and translation. */
+  bilingual?: boolean;
   matchedQuote?: string;
 };
 export type TranslationLocation = TranslationRecoveryAnchor & {
@@ -458,6 +460,8 @@ export interface ReaderTheme {
   sourceReflow?: boolean;
   /** Clicking a paragraph centers and outlines it, with or without reflow. */
   blockFocus?: boolean;
+  /** Mouse gesture for aligning blocks in side-by-side reading. */
+  translationAlignment?: "single" | "double";
   translationFontWeight?: "normal" | "bold";
   /** The highlight palette, in order; the defaults apply when unset. */
   highlightColors?: HighlightColor[];
@@ -530,6 +534,7 @@ export const defaultTheme: ReaderTheme = {
   textReflow: false,
   sourceReflow: false,
   blockFocus: true,
+  translationAlignment: "single",
   epubFlow: "scroll",
   alwaysShowAnnotationCards: true,
   annotationCardOpacity: 0.9,
@@ -580,6 +585,8 @@ export interface ReaderEvents {
   epubBlockHover?: (blockId: string | null) => void;
   /** A click on an EPUB paragraph; the default centers it in the source. */
   epubBlockFocus?: (blockId: string) => void;
+  /** Whether a double click aligns the paired blocks in the current view. */
+  doubleClickAligns?: () => boolean;
   /**
    * The copy, ask-AI or preview button on a hovered EPUB paragraph.
    * `translation` quotes the paragraph's complete translation when the button
@@ -609,6 +616,8 @@ export interface ReaderEvents {
   ) => void;
   location: (location: DocumentLocation, percentage: number) => void;
   selection: (selection: ReaderSelection | null) => void;
+  /** Whole-sentence actions without changing the native text selection. */
+  sentenceHover?: (selection: ReaderSelection | null) => void;
 }
 export interface ReaderAdapter {
   open(document: Document): Promise<void>;
@@ -657,6 +666,10 @@ export interface ReaderAdapter {
     scroll?: boolean,
   ): Promise<void>;
   sentenceRanges?(passages: PDFPassage[]): Range[];
+  /** Paint linked source underlines over the PDF canvas and return their ranges. */
+  paintSentenceUnderlines?(
+    marks: { annotation: Annotation; range: Range }[],
+  ): ReadonlySet<Range>;
   /** Source marks the adapter draws itself, with their current ranges. */
   annotationRanges?(): { annotation: Annotation; range: Range }[];
   prepareAnnotation?(selection: ReaderSelection): Promise<ReaderSelection>;

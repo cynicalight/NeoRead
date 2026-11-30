@@ -2,7 +2,11 @@
 import { act, type ReactNode, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { defaultTheme, type Processing } from "@neoread/core";
+import {
+  defaultTheme,
+  type Processing,
+  type ReaderSelection,
+} from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import { api } from "@neoread/api";
 import { Workspace } from "./Workspace";
@@ -16,6 +20,7 @@ type GroupProps = ComponentProps<typeof ResizablePanelGroup>;
 const panels = vi.hoisted(() => ({
   props: undefined as GroupProps | undefined,
   reader: undefined as ComponentProps<typeof PDFReadingView> | undefined,
+  readerRenders: 0,
 }));
 
 vi.mock("@neoread/api", () => ({
@@ -27,6 +32,7 @@ vi.mock("@neoread/api", () => ({
     })),
     recoverAnnotations: vi.fn(async () => ({ checked: true })),
     annotations: vi.fn(async () => []),
+    annotate: vi.fn(),
     annotationStream: vi.fn(async (_id, signal, callback) => {
       callback("revision");
       await new Promise<void>((resolve) =>
@@ -51,7 +57,8 @@ vi.mock("./progress", () => ({
 vi.mock("./translation/PDFReadingView", () => ({
   PDFReadingView: (props: ComponentProps<typeof PDFReadingView>) => {
     panels.reader = props;
-    return null;
+    panels.readerRenders++;
+    return props.pageNavigation;
   },
 }));
 vi.mock("./translation/EPUBReadingView", () => ({
@@ -126,6 +133,10 @@ const button = (text: string) =>
 beforeEach(() => {
   vi.clearAllMocks();
   useReaderStore.setState({ theme: defaultTheme });
+  Object.defineProperty(Element.prototype, "getAnimations", {
+    configurable: true,
+    value: () => [],
+  });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("PointerEvent", MouseEvent);
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
@@ -223,6 +234,44 @@ it("saves one latest PDF paragraph across mode switches despite an old global re
   );
 });
 
+it("updates the outline and page input without re-rendering the reader across PDF pages", async () => {
+  vi.mocked(api.blocks).mockResolvedValueOnce(
+    [0.1, 0.7, 0.1].map((y, i) => ({
+      id: `heading-${i}`,
+      page: i < 2 ? 1 : 2,
+      label: "paragraph_title",
+      text: `Section ${i + 1}`,
+      bounds: { x: 0.1, y, width: 0.8, height: 0.05 },
+    })),
+  );
+  await act(async () => render(0));
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(api.annotations).toHaveBeenCalledWith(doc.id, expect.anything()),
+    );
+  });
+  const heading = (name: string) =>
+    host.querySelector<HTMLElement>(`[aria-label="目录：${name}"]`)!;
+  const pageInput = host.querySelector<HTMLInputElement>(
+    '[aria-label="跳转 PDF 页码"]',
+  )!;
+  const scroll = (page: number, y: number) =>
+    act(async () =>
+      panels.reader!.events.location({ type: "pdf", page, x: 0.1, y }, 0.5),
+    );
+  await scroll(1, 0.12);
+  expect(pageInput.value).toBe("1");
+  expect(heading("Section 1").classList.contains("selected")).toBe(true);
+  const renders = panels.readerRenders;
+  for (let i = 0; i < 30; i++) await scroll(1, 0.15 + i * 0.02);
+  expect(heading("Section 2").classList.contains("selected")).toBe(true);
+  expect(heading("Section 1").classList.contains("selected")).toBe(false);
+  await scroll(2, 0.12);
+  expect(pageInput.value).toBe("2");
+  expect(heading("Section 3").classList.contains("selected")).toBe(true);
+  expect(panels.readerRenders).toBe(renders);
+});
+
 it("restores user sidebar sizes and collapsed state without replacing expanded sizes with zero", async () => {
   function NeoRead() {
     const theme = useReaderStore((state) => state.theme);
@@ -285,6 +334,7 @@ afterEach(async () => {
   host.remove();
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  delete (Element.prototype as Partial<Element>).getAnimations;
 });
 
 it.each(["Close"])(
@@ -332,4 +382,62 @@ it("activates the independent note tab separately from annotations", async () =>
   expect(note()?.getAttribute("data-active")).toBe("true");
   await act(async () => tab("批注").click());
   expect(note()?.getAttribute("data-active")).toBe("false");
+});
+
+it("saves the hovered sentence through the selection toolbar even with right-click selection actions", async () => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  await act(async () =>
+    render(0, { ...defaultTheme, selectionToolbarOnContextMenu: true }),
+  );
+  const hovered: ReaderSelection = {
+    text: "译文。",
+    anchor: { x: 30, top: 20, bottom: 40 },
+    location: {
+      type: "pdf",
+      page: 1,
+      translation: {
+        blockId: "p1-b1",
+        sourceHash: "hash",
+        sentenceIndexes: [0],
+        start: 0,
+        end: 0,
+        bilingual: true,
+        wholeSentence: true,
+        sourceText: "Original sentence.",
+      },
+    },
+  };
+  vi.mocked(api.annotate).mockImplementation(async (id, mark) => ({
+    ...mark,
+    id: "shared-sentence",
+    documentId: id,
+    createdAt: "",
+  }));
+  await act(async () => panels.reader!.events.sentenceHover!(hovered));
+  expect(
+    host.querySelector('.selection-bar [aria-label="添加批注"]'),
+  ).not.toBeNull();
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>(
+        '.selection-bar [aria-label="黄色高亮"]',
+      )!
+      .click(),
+  );
+  expect(api.annotate).toHaveBeenCalledExactlyOnceWith(
+    doc.id,
+    expect.objectContaining({
+      kind: "highlight",
+      quote: hovered.text,
+      location: hovered.location,
+    }),
+  );
+  expect(host.querySelector(".selection-bar")).toBeNull();
+  expect(window.getSelection()?.isCollapsed).toBe(true);
 });

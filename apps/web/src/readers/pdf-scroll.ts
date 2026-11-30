@@ -1,4 +1,9 @@
 import { reducedMotion } from "../motion";
+
+export const blockFocusDuration = 480;
+export const blockFocusProgress = (progress: number) =>
+  progress * progress * (3 - 2 * progress);
+
 // Scroll the real PDF viewport so PDF.js rendering, selection and anchors stay aligned.
 export function animatePDFScroll(
   host: HTMLElement,
@@ -6,6 +11,7 @@ export function animatePDFScroll(
   top: number,
   cancelled: () => boolean,
   moved: () => void,
+  smooth: boolean | "focus" = true,
 ): Promise<void> {
   const fromLeft = host.scrollLeft;
   let fromTop = host.scrollTop;
@@ -21,7 +27,11 @@ export function animatePDFScroll(
     moved();
   };
   if (cancelled()) return Promise.resolve();
-  if (reducedMotion() || Math.hypot(left - fromLeft, top - fromTop) < 1) {
+  if (
+    !smooth ||
+    reducedMotion() ||
+    Math.hypot(left - fromLeft, top - fromTop) < 1
+  ) {
     apply(1);
     return Promise.resolve();
   }
@@ -33,6 +43,7 @@ export function animatePDFScroll(
     host.scrollTop = fromTop;
     moved();
   }
+  const duration = smooth === "focus" ? blockFocusDuration : 240;
   let started: number | undefined;
   return new Promise((resolve) => {
     const frame = (now: number) => {
@@ -41,8 +52,12 @@ export function animatePDFScroll(
         return;
       }
       started ??= now;
-      const progress = Math.min(1, (now - started) / 240);
-      apply(1 - (1 - progress) ** 3);
+      const progress = Math.min(1, (now - started) / duration);
+      apply(
+        smooth === "focus"
+          ? blockFocusProgress(progress)
+          : 1 - (1 - progress) ** 3,
+      );
       if (progress < 1) requestAnimationFrame(frame);
       else resolve();
     };
