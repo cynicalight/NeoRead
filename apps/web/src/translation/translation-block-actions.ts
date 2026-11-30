@@ -7,7 +7,7 @@ import type {
   ReaderSelection,
   TranslationBlock,
 } from "@neoread/core";
-import { BlockActions } from "../BlockActions";
+import { BlockActions, blockActionsHold } from "../BlockActions";
 import { copyText } from "../chat/clipboard";
 import { restoredSource, translatedText } from "./reflow";
 
@@ -20,6 +20,8 @@ type Block = PDFBlock | EPUBReadingBlock;
  * paragraph but renders in its own React root, so React reports a pointer
  * moving onto it as leaving the paragraph: leave handlers check
  * `movesOntoToolbar`, and the toolbar reports its own exits through `onLeave`.
+ * Leaving goes through `deferLeave`, so the toolbar stays clickable while the
+ * pointer crosses a gap to it.
  */
 export class TranslationHover<B extends Block> {
   private host = document.createElement("div");
@@ -27,18 +29,30 @@ export class TranslationHover<B extends Block> {
   private block?: B;
   private id?: string;
   private marked?: HTMLElement;
+  private leaving?: ReturnType<typeof setTimeout>;
 
   constructor(
     private onAction: (block: B, action: PDFBlockAction) => void,
     onLeave: () => void,
   ) {
     this.host.className = "translation-block-actions";
+    this.host.addEventListener("pointerover", () => this.stay());
     // Back into its own paragraph keeps the hover; anywhere else ends it, and
     // another paragraph's enter then marks that one.
     this.host.addEventListener("pointerout", (event) => {
       const to = event.relatedTarget as Node | null;
       if (!this.host.contains(to) && !this.marked?.contains(to)) onLeave();
     });
+  }
+
+  /** Ends the hover after the hold unless the pointer comes back first. */
+  deferLeave(leave: () => void) {
+    this.leaving ??= setTimeout(leave, blockActionsHold);
+  }
+
+  private stay() {
+    clearTimeout(this.leaving);
+    this.leaving = undefined;
   }
 
   /** Marks the paragraph of `blockId`; `actions` also shows the toolbar in it. */
@@ -48,6 +62,8 @@ export class TranslationHover<B extends Block> {
     blocks: readonly B[],
     actions: boolean,
   ) {
+    // Any new hover state, including an immediate clear, replaces a pending leave.
+    this.stay();
     // Pointer moves repeat the same paragraph; skip the lookup for them.
     const paragraph =
       blockId && blockId === this.id && this.marked?.isConnected

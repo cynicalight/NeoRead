@@ -1304,7 +1304,10 @@ export function PDFReadingView({
       if (!event.buttons && !selecting.current) hover("translation", blockId);
     },
     leave: (event?: { relatedTarget: EventTarget | null }) => {
-      if (!event || !movesOntoToolbar(event)) hover("translation");
+      if (event && movesOntoToolbar(event)) return;
+      const clear = () => hover("translation");
+      if (paragraphHover.current) paragraphHover.current.deferLeave(clear);
+      else clear();
     },
   });
   const paused =

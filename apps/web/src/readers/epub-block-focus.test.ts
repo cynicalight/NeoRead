@@ -3,6 +3,7 @@ import { useReaderStore } from "../store";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { EPUBReadingBlock } from "@neoread/core";
+import { blockActionsHold } from "../BlockActions";
 import {
   EPUBBlockOverlay,
   epubBlockId,
@@ -85,7 +86,11 @@ it("shows the hover box and reports the hovered block", () => {
   expect(box.dataset.blockId).toBe("m");
   expect(box.style.top).toBe("96px");
   expect(onHover).toHaveBeenLastCalledWith("m");
+  vi.useFakeTimers();
   container.dispatchEvent(new MouseEvent("pointerleave"));
+  expect(box.isConnected).toBe(true);
+  vi.advanceTimersByTime(blockActionsHold);
+  vi.useRealTimers();
   expect(container.querySelector(".neoread-block-hover")).toBeNull();
   expect(onHover).toHaveBeenLastCalledWith(null);
 });
@@ -210,8 +215,12 @@ it("keeps the toolbar reachable across the box margin above the block", () => {
   at(container.querySelector('[data-block-action="copy"]')!, 230, 590);
   expect(box()?.dataset.blockId).toBe("p");
   expect(onHover).not.toHaveBeenLastCalledWith(null);
-  // Outside the box the hover ends.
+  // Outside the box the hover ends after the hold.
+  vi.useFakeTimers();
   at(section, 230, 580);
+  expect(box()?.dataset.blockId).toBe("p");
+  vi.advanceTimersByTime(blockActionsHold);
+  vi.useRealTimers();
   expect(box()).toBeNull();
   expect(onHover).toHaveBeenLastCalledWith(null);
 });
