@@ -5588,6 +5588,472 @@
                 },
             },
         },
+      "/api/library/chat-sessions": {
+        "get": {
+          "summary": "List paper library conversations and their saved scopes",
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "array",
+                    "items": { "$ref": "#/components/schemas/LibraryChatSession" }
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Request rejected",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        },
+        "post": {
+          "summary": "Create a conversation with a paper scope",
+          "responses": {
+            "201": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/LibraryChatSession" }
+                }
+              }
+            },
+            "default": {
+              "description": "Request rejected",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "pattern": "^library-[0-9a-f]{32}$",
+                      "description": "Optional client-generated ID for a retry of the same scope."
+                    },
+                    "title": { "type": "string", "maxLength": 80 },
+                    "titleManual": { "type": "boolean" },
+                    "provider": {
+                      "type": "string",
+                      "enum": ["codex", "claude", "kimi", "api"]
+                    },
+                    "scope": { "$ref": "#/components/schemas/LibraryChatScope" }
+                  },
+                  "required": ["provider", "scope"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "patch": {
+          "summary": "Rename an idle conversation or change its provider",
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/LibraryChatSession" }
+                }
+              }
+            },
+            "default": {
+              "description": "Request rejected",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "title": { "type": "string", "maxLength": 80 },
+                    "provider": {
+                      "type": "string",
+                      "enum": ["codex", "claude", "kimi", "api"]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "delete": {
+          "summary": "Delete an idle conversation and its runs and messages",
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "ok": { "type": "boolean" }
+                    },
+                    "required": ["ok"]
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Request rejected",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/messages": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "get": {
+          "summary": "Read the messages in a paper library conversation",
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "array",
+                    "items": { "$ref": "#/components/schemas/Message" }
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Request rejected",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/chat": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "post": {
+          "summary": "Start a run that can read papers in the conversation scope",
+          "responses": {
+            "202": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/ChatRun" }
+                }
+              }
+            },
+            "default": {
+              "description": "Request rejected",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          },
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "enum": ["codex", "claude", "kimi", "api"]
+                    },
+                    "prompt": { "type": "string", "minLength": 1, "maxLength": 16000 },
+                    "context": { "type": "string", "maxLength": 256000 },
+                    "skill": { "type": "string" },
+                    "webSearch": { "type": "boolean" },
+                    "userMessageId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+                    "references": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": { "type": "string" },
+                          "location": { "$ref": "#/components/schemas/DocumentLocation" },
+                          "documentId": { "type": "string" },
+                          "kind": {
+                            "enum": ["selection", "section"]
+                          }
+                        },
+                        "required": ["text", "location"]
+                      }
+                    }
+                  },
+                  "required": ["provider", "prompt"]
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/runs/{run}/events": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "get": {
+          "summary": "Replay and subscribe to this paper library chat run",
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "text/event-stream": {
+                  "schema": { "type": "string" }
+                }
+              }
+            },
+            "default": {
+              "description": "Request rejected",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/runs/{run}/cancel": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "post": {
+          "summary": "Cancel a paper library chat run and wait for it to settle",
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "ok": { "type": "boolean" }
+                    },
+                    "required": ["ok"]
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Request rejected",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/runs/{run}/continue": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "post": {
+          "summary": "Continue a paper library chat run from its saved Pi checkpoint",
+          "responses": {
+            "202": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/ChatRun" }
+                }
+              }
+            },
+            "default": {
+              "description": "Request rejected",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/runs/{run}/read-sources/{attempt}/{source}": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "in": "path",
+            "name": "attempt",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "get": {
+          "summary": "Resolve a paper passage read by the current run attempt",
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/LibraryReadSource" }
+                }
+              }
+            },
+            "default": {
+              "description": "Request rejected",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/messages/{message}/sources/{source}": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "in": "path",
+            "name": "message",
+            "required": true,
+            "schema": { "type": "string" }
+          },
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": { "type": "string" }
+          }
+        ],
+        "get": {
+          "summary": "Validate a saved source against the paper and its original text",
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "valid": { "type": "boolean" },
+                      "documentId": { "type": "string" },
+                      "location": { "$ref": "#/components/schemas/DocumentLocation" }
+                    },
+                    "required": ["valid", "documentId", "location"]
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Request rejected",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/documents/{id}/chat-sessions":
         {
           "get":
@@ -7084,6 +7550,9 @@
                                   "$ref": "#/components/schemas/DocumentLocation",
                                 },
                               "sourceId": { "type": "string" },
+                              "documentId": { "type": "string" },
+                              "documentTitle": { "type": "string" },
+                              "documentRevision": { "type": "string" },
                               "blockId": { "type": "string" },
                               "pageImage":
                                 {
@@ -8333,6 +8802,52 @@
                   "finishedAt": { "type": "string" },
                 },
             },
+          "LibraryChatScope": {
+            "type": "object",
+            "properties": {
+              "category": { "type": "string", "maxLength": 256 },
+              "categoryKey": { "type": "string", "maxLength": 1024 },
+              "documentIds": {
+                "type": "array",
+                "items": { "type": "string" },
+                "minItems": 1,
+                "description": "Saved set of paper IDs in this conversation."
+              }
+            },
+            "required": ["category", "documentIds"]
+          },
+          "LibraryChatSession": {
+            "allOf": [
+              { "$ref": "#/components/schemas/DocumentChatSession" },
+              {
+                "type": "object",
+                "properties": {
+                  "scope": { "$ref": "#/components/schemas/LibraryChatScope" },
+                  "titleManual": { "type": "boolean" }
+                },
+                "required": ["scope"]
+              }
+            ]
+          },
+          "LibraryReadSource": {
+            "type": "object",
+            "properties": {
+              "sourceId": { "type": "string" },
+              "blockId": { "type": "string" },
+              "text": { "type": "string" },
+              "kind": {
+                "enum": ["section"]
+              },
+              "location": { "$ref": "#/components/schemas/DocumentLocation" },
+              "contentHash": { "type": "string" },
+              "corpusRevision": { "type": "string" },
+              "documentId": { "type": "string" },
+              "documentTitle": { "type": "string" },
+              "documentRevision": { "type": "string" },
+              "pageImage": { "$ref": "#/components/schemas/PageImageEvidence" }
+            },
+            "required": ["text", "location", "documentId"]
+          },
           "DocumentChatSession":
             {
               "type": "object",

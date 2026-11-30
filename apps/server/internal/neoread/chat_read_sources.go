@@ -3,6 +3,7 @@ package neoread
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -16,13 +17,15 @@ type chatReadSourceScope struct {
 }
 
 type chatReadSourceProof struct {
-	sourceID string
-	blockID  string
-	hash     string
+	sourceID         string
+	blockID          string
+	hash             string
+	documentID       string
+	documentRevision string
 }
 
 func (ev documentEvidence) readSourceProof() chatReadSourceProof {
-	return chatReadSourceProof{sourceID: ev.SourceID, blockID: ev.BlockID, hash: ev.Hash}
+	return chatReadSourceProof{sourceID: ev.SourceID, blockID: ev.BlockID, hash: ev.Hash, documentID: ev.DocumentID, documentRevision: ev.DocumentRevision}
 }
 
 type chatReadSources struct {
@@ -93,14 +96,16 @@ func (run *chatRun) readSource(attempt, source string) (chatReadSourceScope, cha
 func (s *Store) completedReadSource(ctx context.Context, doc, session, run, attempt, source string) (chatReadSourceScope, chatReadSourceProof, bool) {
 	scope := chatReadSourceScope{AttemptID: attempt}
 	var proof chatReadSourceProof
-	err := s.DB.QueryRowContext(ctx, `SELECT
+	runs, attempts := chatRunTable(session), chatTable(doc, "chat_agent_runs")
+	query := fmt.Sprintf(`SELECT
 		json_extract(r.body, '$.readSourceScope.revision'), json_extract(r.body, '$.readSourceScope.fingerprint'),
-		json_extract(ev.value, '$.sourceId'), json_extract(ev.value, '$.blockId'), json_extract(ev.value, '$.contentHash')
-		FROM chat_runs r
-		JOIN chat_agent_runs a ON a.id = ? AND a.document_id = ?
+		json_extract(ev.value, '$.sourceId'), json_extract(ev.value, '$.blockId'), json_extract(ev.value, '$.contentHash'),
+		COALESCE(json_extract(ev.value, '$.documentId'), ''), COALESCE(json_extract(ev.value, '$.documentRevision'), '')
+		FROM %s r
+		JOIN %s a ON a.id = ? AND a.document_id = ?
 		JOIN json_each(a.body, '$.evidence') ev
 		WHERE r.id = ? AND r.session_id = ?
-		AND r.id = (SELECT id FROM chat_runs WHERE session_id = ? ORDER BY rowid DESC LIMIT 1)
+		AND r.id = (SELECT id FROM %s WHERE session_id = ? ORDER BY rowid DESC LIMIT 1)
 		AND json_extract(r.body, '$.documentId') = a.document_id
 		AND json_extract(r.body, '$.status') = 'completed'
 		AND json_extract(r.body, '$.readSourceScope.attemptId') = a.id
@@ -108,8 +113,48 @@ func (s *Store) completedReadSource(ctx context.Context, doc, session, run, atte
 		AND json_extract(ev.value, '$.pageImage') IS NULL
 		AND json_extract(ev.value, '$.corpusRevision') = json_extract(r.body, '$.readSourceScope.revision')
 		AND (json_extract(ev.value, '$.sourceId') = ? OR json_extract(ev.value, '$.blockId') = ?)
-		LIMIT 1`, attempt, doc, run, session, session, source, source).Scan(&scope.Revision, &scope.Fingerprint, &proof.sourceID, &proof.blockID, &proof.hash)
+		LIMIT 1`, runs, attempts, runs)
+	err := s.DB.QueryRowContext(ctx, query, attempt, doc, run, session, session, source, source).Scan(&scope.Revision, &scope.Fingerprint, &proof.sourceID, &proof.blockID, &proof.hash, &proof.documentID, &proof.documentRevision)
 	return scope, proof, err == nil
+}
+
+func (s *Server) validateLibraryRunReadSource(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	ctx := r.Context()
+	session, runID := r.PathValue("session"), r.PathValue("run")
+	attempt, source := r.PathValue("attempt"), r.PathValue("source")
+	s.chatMu.Lock()
+	run := s.chatRuns[session]
+	s.chatMu.Unlock()
+	var scope chatReadSourceScope
+	var proof chatReadSourceProof
+	var ok bool
+	if run != nil {
+		if run.record.ID == runID && run.record.DocumentID == libraryChatOwner {
+			scope, proof, ok = run.readSource(attempt, source)
+		}
+	} else {
+		scope, proof, ok = s.Store.completedReadSource(ctx, libraryChatOwner, session, runID, attempt, source)
+	}
+	if !ok || proof.documentID == "" {
+		fail(w, 404, "本轮原文引用不存在或已失效")
+		return
+	}
+	ref, ok := s.libraryReference(ctx, session, documentEvidence{
+		SourceID: proof.sourceID, BlockID: proof.blockID, Hash: proof.hash, Revision: scope.Revision,
+		DocumentID: proof.documentID, DocumentRevision: proof.documentRevision,
+	})
+	if !ok {
+		fail(w, 409, "原文版本已更新")
+		return
+	}
+	if run != nil {
+		if currentScope, currentProof, valid := run.readSource(attempt, source); !valid || currentScope != scope || currentProof != proof {
+			fail(w, 404, "本轮原文引用已失效")
+			return
+		}
+	}
+	respond(w, 200, ref.reference(source))
 }
 
 func (s *Server) sessionRunReadSource(w http.ResponseWriter, r *http.Request) {

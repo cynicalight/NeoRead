@@ -44,6 +44,10 @@ export function SessionPicker({
   provider,
   onChange,
   onRefresh,
+  onCreate,
+  createDisabled = false,
+  onRename,
+  onDelete,
 }: {
   documentId: string;
   sessions: DocumentChatSession[];
@@ -51,6 +55,10 @@ export function SessionPicker({
   provider: string;
   onChange: (id: string) => void;
   onRefresh: () => Promise<void>;
+  onCreate?: () => void;
+  createDisabled?: boolean;
+  onRename?: (id: string, title: string) => Promise<void>;
+  onDelete?: (id: string) => Promise<void>;
 }) {
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState("");
@@ -64,7 +72,14 @@ export function SessionPicker({
   const create = async () => {
     setSaving(true);
     try {
-      await createDocumentChatSession(documentId, provider, onRefresh, onChange);
+      if (onCreate) onCreate();
+      else
+        await createDocumentChatSession(
+          documentId,
+          provider,
+          onRefresh,
+          onChange,
+        );
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -75,8 +90,11 @@ export function SessionPicker({
     if (!current) return;
     setSaving(true);
     try {
-      await api.updateChatSession(documentId, current.id, { title });
-      await onRefresh();
+      if (onRename) await onRename(current.id, title);
+      else {
+        await api.updateChatSession(documentId, current.id, { title });
+        await onRefresh();
+      }
       setRenaming(false);
     } catch (error) {
       toast.error((error as Error).message);
@@ -87,8 +105,11 @@ export function SessionPicker({
   const remove = async (session: DocumentChatSession) => {
     setSaving(true);
     try {
-      await api.deleteChatSession(documentId, session.id);
-      await onRefresh();
+      if (onDelete) await onDelete(session.id);
+      else {
+        await api.deleteChatSession(documentId, session.id);
+        await onRefresh();
+      }
       const next = sessions.find((s) => s.id !== session.id);
       if (session.id === current?.id && next) onChange(next.id);
       setDeleting(undefined);
@@ -186,7 +207,7 @@ export function SessionPicker({
           size="icon-xs"
           className="bg-background dark:hover:bg-muted disabled:text-muted-foreground disabled:opacity-100"
           aria-label="新建会话"
-          disabled={saving}
+          disabled={saving || createDisabled}
           onClick={() => void create()}
         >
           <Plus />

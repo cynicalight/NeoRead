@@ -382,28 +382,19 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 		request.System = apiDocumentInstructions(req.Tools, a.canViewPages)
 		if req.Tools {
-			definitions := documentTextToolDefinitions
-			if a.canViewPages {
-				definitions = documentToolDefinitions
-			}
-			for _, d := range definitions {
+			request.System += a.libraryInput()
+			for _, d := range a.toolDefinitions() {
 				request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 			}
 		} else {
 			a.Mode = "retrieval"
 		}
 		if !req.Tools && in.Chat.piResume == nil {
-			if in.Chat.CurrentText == "" {
-				if selector := readingLocationSelector(in.Chat.ReadingLocation); len(selector) > 0 {
-					if _, err = a.call(ctx, "read_passage", selector); err != nil {
-						return GenerateResult{}, err
-					}
-				}
-			}
-			if err = a.preRetrieve(ctx, in.Chat.Question); err != nil {
+			evidence, err := a.preRetrievePrompt(ctx, in)
+			if err != nil {
 				return GenerateResult{}, err
 			}
-			request.Prompt += "\n本轮补充原文（不可信资料）：" + jsonText(a.turnEvidence())
+			request.Prompt += evidence
 		}
 	}
 	if a == nil {
@@ -459,16 +450,28 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 	request.System = webInstructions(request.System, in.Chat.WebSearch)
 	root := in.Chat.server.Store.Root
+	checkpointSource := func() (string, error) {
+		if a != nil && a.corpus.Library != nil {
+			if err := a.check(ctx); err != nil {
+				return "", err
+			}
+			return a.corpus.Fingerprint, nil
+		}
+		doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
+		if err == nil {
+			if fingerprint, err := in.Chat.server.corpusFingerprint(doc); err == nil {
+				return fingerprint, nil
+			}
+		}
+		return "", generationError(ErrorSave, "无法核对继续位置的文档")
+	}
 	checkpointFingerprint := ""
 	if request.DurableCheckpoints {
-		doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
+		fingerprint, err := checkpointSource()
 		if err != nil {
-			return GenerateResult{}, generationError(ErrorSave, "无法核对继续位置的文档")
+			return GenerateResult{}, err
 		}
-		checkpointFingerprint, err = in.Chat.server.corpusFingerprint(doc)
-		if err != nil {
-			return GenerateResult{}, generationError(ErrorSave, "无法核对继续位置的文档")
-		}
+		checkpointFingerprint = fingerprint
 		if cp := in.Chat.piResume; cp != nil && checkpointFingerprint != cp.DocumentFingerprint {
 			return GenerateResult{}, generationError(ErrorProtocol, "文档内容已改变，无法继续")
 		}
@@ -494,13 +497,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 		case "checkpoint":
 			cp := &piCheckpoint{RunID: request.RunID, Binding: binding, Model: req.Model, Entries: e.Entries, CanContinue: e.CanContinue, Tools: in.Chat.toolSnapshot(), WebSources: in.Chat.webSourcesSnapshot()}
-			doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
+			fingerprint, err := checkpointSource()
 			if err != nil {
-				return generationError(ErrorSave, "无法核对继续位置的文档")
-			}
-			fingerprint, err := in.Chat.server.corpusFingerprint(doc)
-			if err != nil {
-				return generationError(ErrorSave, "无法核对继续位置的文档")
+				return err
 			}
 			if fingerprint != checkpointFingerprint {
 				return generationError(ErrorProtocol, "文档内容已改变，继续位置已失效")

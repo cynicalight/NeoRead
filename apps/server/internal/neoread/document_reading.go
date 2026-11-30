@@ -120,9 +120,13 @@ func (a *documentAgent) finishDocumentAnswer(ctx context.Context, result Generat
 }
 
 func (a *documentAgent) prepareReading(ctx context.Context, in AIInput) error {
-	overview, err := a.server.currentOverview(ctx, a.corpus)
-	if err != nil {
-		return err
+	var overview *documentOverview
+	if a.corpus.Library == nil {
+		var err error
+		overview, err = a.server.currentOverview(ctx, a.corpus)
+		if err != nil {
+			return err
+		}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()

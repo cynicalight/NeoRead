@@ -233,6 +233,8 @@ export interface PaperLibraryPreferences {
   columnWidths?: Partial<Record<"title" | PaperColumn, number>>;
   /** Width of the paper detail panel in CSS pixels. */
   detailWidth?: number;
+  /** Width of the paper library Agent panel in CSS pixels. */
+  agentWidth?: number;
   /** Look up metadata from the DOI or arXiv ID printed in imported PDFs. */
   autoLookup?: boolean;
   citationStyle?: "gb7714" | "apa" | "bibtex" | "ris" | "csl-json";
@@ -699,6 +701,10 @@ export interface Provider {
   status: string;
 }
 export interface SourceReference {
+  /** Origin of a source in a cross-paper conversation. */
+  documentId?: string;
+  documentTitle?: string;
+  documentRevision?: string;
   /** Rendered page evidence, separate from extracted text. */
   pageImage?: {
     page: number;
@@ -1073,4 +1079,15 @@ export interface DocumentChatSession {
   createdAt: string;
   updatedAt: string;
   latestRun?: ChatRun;
+}
+
+export interface LibraryChatScope {
+  category: string;
+  categoryKey?: string;
+  documentIds: string[];
+}
+
+export interface LibraryChatSession extends DocumentChatSession {
+  scope: LibraryChatScope;
+  titleManual?: boolean;
 }

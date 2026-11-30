@@ -41,6 +41,7 @@ New [stable GitHub releases](https://github.com/cynicalight/NeoRead/releases/lat
 **AI assistance**
 
 - **Questions and explanations**: translate or explain selections, quote multiple excerpts, summarize the current EPUB chapter or PDF page, revisit conversation history, and cancel generation. Questions include the paper title and abstract by default, with optional chapter text; questions about quoted excerpts include the surrounding chapter. Source references in answers jump back to the text and flash the source block.
+- **Library Agent**. Ask questions across all papers or the current category. Conversations retain their paper scope, and citations open the source passage in the corresponding paper.
 - **Account and API connections**. Sign in to a provider account or configure an API key in Settings. Question answering and translation can use separate models and reasoning levels.
 
 **Desktop app**
@@ -179,13 +180,13 @@ The domain model centers on `Document`. PDF positions use page numbers and coord
 
 ## Current limitations and next steps
 
-The current version primarily targets DRM-free, horizontal left-to-right reflowable EPUBs and PDFs with text. OCR, password entry for protected PDFs, PDF thumbnails, background PDF full-text indexing, cross-document AI retrieval, independent conversation management, Ollama, and reading statistics are not yet supported. Highlights are not created for complex PDF selections spanning multiple pages.
+The current version primarily targets DRM-free, horizontal left-to-right reflowable EPUBs and PDFs with text. OCR, password entry for protected PDFs, PDF thumbnails, background PDF full-text indexing, independent conversation management, Ollama, and reading statistics are not yet supported. Highlights are not created for complex PDF selections spanning multiple pages.
 
 Fixed-layout EPUBs, vertical text, RTL, complex footnotes, and large files need more testing with real documents. The desktop app handles macOS file-open events, but system file associations are not registered.
 
 Next up:
 
-- **Agent features**: let AI search across documents in your library, read the original text, and organize annotations and notes, with citations that jump to the source passages.
+- **Agent features**. Organize library annotations and notes with citations to their source passages.
 
 See the [roadmap](docs/roadmap.md) (Chinese) for longer-term plans.
 

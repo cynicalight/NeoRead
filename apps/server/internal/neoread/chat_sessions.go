@@ -11,13 +11,14 @@ import (
 )
 
 type ChatSession struct {
-	ID         string   `json:"id"`
-	DocumentID string   `json:"documentId"`
-	Title      string   `json:"title"`
-	Provider   string   `json:"provider"`
-	CreatedAt  string   `json:"createdAt"`
-	UpdatedAt  string   `json:"updatedAt"`
-	LatestRun  *ChatRun `json:"latestRun,omitempty"`
+	ID          string   `json:"id"`
+	DocumentID  string   `json:"documentId"`
+	Title       string   `json:"title"`
+	TitleManual bool     `json:"titleManual,omitempty"`
+	Provider    string   `json:"provider"`
+	CreatedAt   string   `json:"createdAt"`
+	UpdatedAt   string   `json:"updatedAt"`
+	LatestRun   *ChatRun `json:"latestRun,omitempty"`
 }
 
 // Migrate in a single transaction. IDs, evidence, reading positions and annotation
@@ -51,6 +52,10 @@ func (s *Store) ensureDefaultChatSession(documentID, provider string) (string, e
 }
 func (s *Store) chatSession(documentID, sessionID string) (ChatSession, error) {
 	var session ChatSession
+	if documentID == libraryChatOwner {
+		err := s.DB.QueryRow("SELECT id,document_id,title,provider,created_at,updated_at,title_manual FROM library_chat_sessions WHERE id=? AND document_id=?", sessionID, documentID).Scan(&session.ID, &session.DocumentID, &session.Title, &session.Provider, &session.CreatedAt, &session.UpdatedAt, &session.TitleManual)
+		return session, err
+	}
 	err := s.DB.QueryRow("SELECT id,document_id,title,provider,created_at,updated_at FROM chat_sessions WHERE id=? AND document_id=?", sessionID, documentID).Scan(&session.ID, &session.DocumentID, &session.Title, &session.Provider, &session.CreatedAt, &session.UpdatedAt)
 	return session, err
 }
@@ -167,7 +172,7 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	}
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
-	v, err := s.Store.chatSession(r.PathValue("id"), r.PathValue("session"))
+	v, err := s.Store.chatSession(chatRequestOwner(r), r.PathValue("session"))
 	if err != nil {
 		fail(w, 404, "会话不存在")
 		return
@@ -205,7 +210,7 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteChatSession(w http.ResponseWriter, r *http.Request) {
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
-	v, err := s.Store.chatSession(r.PathValue("id"), r.PathValue("session"))
+	v, err := s.Store.chatSession(chatRequestOwner(r), r.PathValue("session"))
 	if err != nil {
 		fail(w, 404, "会话不存在")
 		return
@@ -229,28 +234,34 @@ func (s *Store) deleteChatSession(documentID, sessionID string) error {
 		return err
 	}
 	defer tx.Rollback()
-	const sessionMessages = "SELECT id FROM messages WHERE document_id=? AND json_extract(body,'$.sessionId')=?"
-	for _, q := range []string{
-		"UPDATE annotations SET body=json_set(body,'$.answerId','') WHERE document_id=? AND json_extract(body,'$.answerId') IN (" + sessionMessages + ")",
-		"DELETE FROM chat_agent_runs WHERE document_id=? AND json_extract(body,'$.messageId') IN (" + sessionMessages + ")",
-	} {
-		if _, err = tx.Exec(q, documentID, documentID, sessionID); err != nil {
+	if documentID == libraryChatOwner {
+		if _, err = tx.Exec("DELETE FROM library_chat_agent_runs WHERE document_id=? AND json_extract(body,'$.sessionId')=?", documentID, sessionID); err != nil {
 			return err
 		}
+	} else {
+		const sessionMessages = "SELECT id FROM messages WHERE document_id=? AND json_extract(body,'$.sessionId')=?"
+		for _, q := range []string{
+			"UPDATE annotations SET body=json_set(body,'$.answerId','') WHERE document_id=? AND json_extract(body,'$.answerId') IN (" + sessionMessages + ")",
+			"DELETE FROM chat_agent_runs WHERE document_id=? AND json_extract(body,'$.messageId') IN (" + sessionMessages + ")",
+		} {
+			if _, err = tx.Exec(q, documentID, documentID, sessionID); err != nil {
+				return err
+			}
+		}
 	}
-	if _, err = tx.Exec("DELETE FROM messages WHERE document_id=? AND json_extract(body,'$.sessionId')=?", documentID, sessionID); err != nil {
+	if _, err = tx.Exec("DELETE FROM "+chatTable(documentID, "messages")+" WHERE document_id=? AND json_extract(body,'$.sessionId')=?", documentID, sessionID); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("DELETE FROM document_conversations WHERE document_id=? AND provider LIKE 'session:' || ? || ':%'", documentID, sessionID); err != nil {
+	if _, err = tx.Exec("DELETE FROM "+chatTable(documentID, "document_conversations")+" WHERE document_id=? AND provider LIKE 'session:' || ? || ':%'", documentID, sessionID); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("DELETE FROM chat_sessions WHERE id=? AND document_id=?", sessionID, documentID); err != nil {
+	if _, err = tx.Exec("DELETE FROM "+chatTable(documentID, "chat_sessions")+" WHERE id=? AND document_id=?", sessionID, documentID); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 func (s *Server) sessionMessages(w http.ResponseWriter, r *http.Request) {
-	v, err := s.Store.chatSession(r.PathValue("id"), r.PathValue("session"))
+	v, err := s.Store.chatSession(chatRequestOwner(r), r.PathValue("session"))
 	if err != nil {
 		fail(w, 404, "会话不存在")
 		return
@@ -298,7 +309,7 @@ func (s *Store) saveChatAnswer(ctx context.Context, chat *chatInput, text, reaso
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "INSERT INTO messages VALUES(?,?,?,?)", message.ID, message.DocumentID, jsonText(message), message.CreatedAt); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO "+chatTable(message.DocumentID, "messages")+" VALUES(?,?,?,?)", message.ID, message.DocumentID, jsonText(message), message.CreatedAt); err != nil {
 		return err
 	}
 	if chat.piConversation != nil {

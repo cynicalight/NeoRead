@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
-import type { Document, Processing } from "@neoread/core";
+import type { Document, LibraryChatScope, Processing } from "@neoread/core";
 import { updateLibraryPreferences, useReaderStore } from "../store";
 import { PaperLibrary } from "./PaperLibrary";
 import { deleteCategory, renameCategory } from "./actions";
@@ -52,6 +52,11 @@ vi.mock("@neoread/api", () => ({
 }));
 vi.mock("./AttachmentPreview", () => ({
   default: () => <div role="dialog">Attachment preview</div>,
+}));
+vi.mock("./LibraryAgentPanel", () => ({
+  LibraryAgentPanel: ({ scope }: { scope: LibraryChatScope }) => (
+    <div aria-label="书库 Agent 对话">{JSON.stringify(scope)}</div>
+  ),
 }));
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
@@ -139,6 +144,7 @@ beforeEach(async () => {
     query: "",
     tagFilter: { tags: [], match: "all" },
     selectedId: null,
+    libraryAgentOpen: false,
     picking: false,
     picked: new Set(),
     anchor: null,
@@ -218,6 +224,28 @@ const menuItem = (label: string) =>
   [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
     (item) => item.textContent === label,
   )!;
+
+it("opens the library Agent for all papers or the current category regardless of search", async () => {
+  await act(async () => {
+    usePaperUI.getState().setQuery("Graph Attention");
+    Array.from(host.querySelectorAll("button"))
+      .find((button) => button.textContent?.trim() === "Agent")!
+      .click();
+  });
+  const scope = () =>
+    JSON.parse(
+      host.querySelector('[aria-label="书库 Agent 对话"]')!.textContent!,
+    );
+  expect(scope()).toMatchObject({
+    categoryKey: "all",
+    documentIds: ["a", "b"],
+  });
+  await act(async () => usePaperUI.getState().setView("folder:ML"));
+  expect(scope()).toMatchObject({
+    categoryKey: "folder:ML",
+    documentIds: ["a"],
+  });
+});
 
 it("shows details on click and saves an edited field as manual metadata", async () => {
   await act(async () => row("Attention Is All You Need").click());
