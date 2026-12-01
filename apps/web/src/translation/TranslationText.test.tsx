@@ -336,12 +336,9 @@ it.each(["text", "display_formula"])(
     expect(host.querySelector('[role="status"]')?.textContent).toContain(
       "重译失败",
     );
-    const button =
-      label === "text"
-        ? host.querySelector<HTMLButtonElement>('[aria-label="重新翻译此段"]')
-        : [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-            (item) => item.textContent === "重试公式",
-          );
+    const button = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${label === "text" ? "重新翻译此段" : "重试公式"}"]`,
+    );
     expect(button).toBeTruthy();
     await act(async () => button!.click());
     expect(retry).toHaveBeenCalledOnce();
@@ -469,8 +466,10 @@ it.each([
       mismatch,
     );
     expect(host.textContent).not.toMatch(/正在翻译中|公式转换中/);
-    const button = host.querySelector("button")!;
-    expect(button.textContent).toBe(label);
+    // The action is an icon in the paragraph's capsule, named by its label.
+    const button = host.querySelector<HTMLButtonElement>("button")!;
+    expect(button.getAttribute("aria-label")).toBe(label);
+    expect(button.textContent).toBe("");
     await act(async () => button.click());
     expect(retry).toHaveBeenCalledOnce();
   },
@@ -541,8 +540,9 @@ it.each([
         />,
       ),
     );
-    expect(host.querySelector("button")?.textContent).toBe(label);
-    await act(async () => host.querySelector("button")?.click());
+    const button = host.querySelector("button");
+    expect(button?.getAttribute("aria-label") ?? undefined).toBe(label);
+    await act(async () => button?.click());
     expect(retry).toHaveBeenCalledTimes(paused ? 1 : 0);
   },
 );
@@ -608,8 +608,8 @@ it("keeps a captioned table's conversion status apart from its caption", async (
   expect(host.querySelector("img")).not.toBeNull();
   expect(host.textContent).toContain("表 2. 结果。");
   expect(host.textContent).toContain("表格识别失败");
-  const button = [...host.querySelectorAll("button")].find(
-    (b) => b.textContent === "重试表格",
+  const button = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="重试表格"]',
   );
   await act(async () => button?.click());
   expect(retry).toHaveBeenCalledOnce();
@@ -630,7 +630,10 @@ it.each([
     });
     expect(host.querySelector("img")).not.toBeNull();
     expect(host.querySelector(".translation-table-status")?.textContent).toBe(
-      text || button,
+      text || undefined,
+    );
+    expect(host.querySelector(`button[aria-label="转换表格"]`) !== null).toBe(
+      !!button,
     );
   },
 );
