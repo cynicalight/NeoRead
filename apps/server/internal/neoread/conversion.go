@@ -366,16 +366,7 @@ func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock
 		return
 	}
 	wakes := s.processingWakes.Load()
-	// A layout installed from the cloud has no crops beside it; they are
-	// rendered on demand, as for export and image chat.
-	var image []byte
-	layout, callErr := s.readLayout(documentID)
-	if callErr == nil {
-		var dir string
-		if dir, callErr = s.layoutAssets(ctx, documentID, layout, []PDFBlock{b}); callErr == nil {
-			image, callErr = os.ReadFile(filepath.Join(dir, b.Image))
-		}
-	}
+	image, callErr := os.ReadFile(filepath.Join(s.analysisDir(documentID), b.Image))
 	var markdown string
 	if callErr == nil {
 		service := s.generationService(s.aiConfig())

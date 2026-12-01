@@ -363,17 +363,14 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		BlockID string `json:"blockId"`
 		Force   bool   `json:"force"`
-		// Table redoes only a table's conversion, keeping its caption translation.
-		Table bool `json:"table"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	if (req.Force || req.Table) && strings.TrimSpace(req.BlockID) == "" {
+	if req.Force && strings.TrimSpace(req.BlockID) == "" {
 		fail(w, 400, "重新翻译需要指定段落")
 		return
 	}
-	req.Force = req.Force || req.Table
 	s.processingControlMu.Lock()
 	defer s.processingControlMu.Unlock()
 	if req.BlockID == "" && (d.Library == "books" || d.Type == "epub") {
@@ -411,13 +408,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 			fail(w, 404, "没有可翻译的段落")
 			return
 		}
-		// A captionless table's record is its conversion; requeue it whole.
-		tableOnly := false
-		if layout, ok := selected.(layoutManifest); ok && req.Table && len(layout.Blocks) == 1 {
-			b := layout.Blocks[0]
-			tableOnly = isTable(b) && translationSource(b) != "" && items[0].Table != nil
-		}
-		if err = s.queueTranslationBlock(p, items[0], tableOnly); err != nil {
+		if err = s.queueTranslationBlock(p, items[0]); err != nil {
 			s.diagnosticEvent(slog.LevelError, "translation.block_queue_failed", "documentId", d.ID, "blockId", req.BlockID, "errorCode", ErrorSave)
 			fail(w, 500, "无法保存翻译任务")
 			return

@@ -120,9 +120,8 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 
 // Callers hold processingMu. Snapshot and queue the replacement atomically so
 // readers and annotation reconciliation retain the last successful translation.
-// tableOnly queues just a captioned table's conversion and keeps its caption
-// translation, so no text request is made.
-func (s *Server) queueTranslationBlock(p Processing, item TranslationBlock, tableOnly bool) error {
+// Only the text row is redone: a table's conversion has its own row and queue.
+func (s *Server) queueTranslationBlock(p Processing, item TranslationBlock) error {
 	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
 	if active && (item.Status == "running" || item.Status == "pending") && (p.Enabled || slices.Contains(p.TranslationBlocks, item.BlockID)) {
 		return nil
@@ -137,25 +136,20 @@ func (s *Server) queueTranslationBlock(p Processing, item TranslationBlock, tabl
 	}
 	defer tx.Rollback()
 	visible := item
-	if tableOnly {
-		item.Table = &TableConversion{Source: item.Table.Source, Status: "pending"}
-		visible = item
-	} else {
-		if _, err = tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
+	if _, err = tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
 SELECT document_id,block_id,source_hash,body FROM translations
 WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete'
 ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash); err != nil {
-			return err
-		}
-		item.Status, item.Error, item.FormulaMarkdown = "pending", "", ""
-		item.Sentences = []TranslationSentence{}
-		// Requesting the block again also redoes its table conversion.
-		if item.Table != nil {
-			item.Table = &TableConversion{Source: item.Table.Source, Status: "pending"}
-		}
+		return err
 	}
+	item.Status, item.Error, item.FormulaMarkdown = "pending", "", ""
+	item.Sentences = []TranslationSentence{}
+	// item.Table is the composed view, never stored. Keep a result an earlier
+	// build nested in this row instead.
+	item.Table = nil
 	if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)
-ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
+ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=CASE WHEN json_type(translations.body,'$.table')='object'
+THEN json_set(excluded.body,'$.table',json(json_extract(translations.body,'$.table'))) ELSE excluded.body END`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
 		return err
 	}
 	if (!p.Enabled || len(p.TranslationBlocks) > 0 || !active) && !slices.Contains(p.TranslationBlocks, item.BlockID) {
@@ -170,7 +164,7 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.stat
 	if _, err = tx.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id=?", p.Phase, p.Status, jsonText(p), p.DocumentID); err != nil {
 		return err
 	}
-	if !tableOnly && visible.Status != "complete" {
+	if visible.Status != "complete" {
 		var previous string
 		err = tx.QueryRow("SELECT body FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", p.DocumentID, item.BlockID, item.SourceHash).Scan(&previous)
 		if err == nil {
