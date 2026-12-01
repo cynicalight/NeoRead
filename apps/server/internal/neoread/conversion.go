@@ -185,7 +185,9 @@ func (s *Server) conversionConcurrency() int {
 // worker looks, so the reader shows them as converting. The stored row decides:
 // a run admits only unrequested (idle) work; force redoes finished and failed
 // work too; an explicit request (priority > 0) also promotes queued work. A
-// running conversion is never reset.
+// conversion this queue is running is never reset. A row marked running
+// without its kind was left by a release whose translation stage ran
+// conversions: no worker here owns it, so it is admitted like a pending one.
 func (s *Server) queueConversions(documentID string, blocks []PDFBlock, force bool, priority int) error {
 	for _, b := range blocks {
 		stored, ok, err := s.conversionRow(documentID, b)
@@ -196,9 +198,9 @@ func (s *Server) queueConversions(documentID string, blocks []PDFBlock, force bo
 			continue
 		}
 		switch {
-		case stored.Status == "running":
+		case stored.Status == "running" && !stored.legacy:
 			continue
-		case force, stored.Status == "idle", stored.legacy && stored.Status == "pending":
+		case force, stored.Status == "idle", stored.legacy && (stored.Status == "pending" || stored.Status == "running"):
 		case priority > 0 && stored.Status == "pending" && stored.Priority < priority:
 		default:
 			continue

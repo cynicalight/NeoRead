@@ -334,3 +334,31 @@ func TestConversionRowsKeepSentenceArray(t *testing.T) {
 		}
 	}
 }
+
+// A release whose translation stage ran conversions left an interrupted
+// formula row running, without a kind. The next run covering it requeues it;
+// once this queue has claimed it, it is never reset again.
+func TestLegacyRunningFormulaIsRequeued(t *testing.T) {
+	s, p, m := formulaFixture(t)
+	formula := m.Blocks[0]
+	conv, _ := conversionItem(formula)
+	legacy := `{"blockId":"` + formula.ID + `","sourceHash":"` + conv.SourceHash + `","status":"running","sentences":[]}`
+	configureFormulaTest(t, s, "http://127.0.0.1:1", "http://127.0.0.1:1")
+	if _, err := s.Store.DB.Exec("INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES('doc',?,?,'running',?)", formula.ID, conv.SourceHash, legacy); err != nil {
+		t.Fatal(err)
+	}
+	s.recoverConversions()
+	if err := s.startConversions(&p, m); err != nil {
+		t.Fatal(err)
+	}
+	_, block, _, ok := s.claimConversion(t.Context())
+	if !ok || block.ID != formula.ID {
+		t.Fatalf("legacy running formula not requeued: %v %s", ok, block.ID)
+	}
+	if err := s.startConversions(&p, m); err != nil {
+		t.Fatal(err)
+	}
+	if row := conversionStatus(t, s, formula); row.Status != "running" || row.legacy {
+		t.Fatalf("claimed conversion reset: %+v", row)
+	}
+}
