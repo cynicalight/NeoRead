@@ -558,3 +558,42 @@ it("marks inline scripts for the model while block text keeps the layer order", 
     "where L^{(1)}_{i} ( ξ ) e_{4} both e_{5} ; w_{,x}",
   );
 });
+it("marks scripts in content blocks, which are split per line", () => {
+  const line = (
+    text: string,
+    x: number,
+    width: number,
+    y: number,
+    height = 0.02,
+  ) => ({ text, bounds: { x, y, width, height } });
+  const { blocks } = readingRegions(
+    [
+      {
+        label: "content",
+        confidence: 1,
+        order: 0,
+        bounds: { x: 0, y: 0.3, width: 1, height: 0.3 },
+      },
+    ],
+    [
+      line("the time interval is", 0.1, 0.2, 0.5),
+      line("t)", 0.31, 0.02, 0.5),
+      line("Δ", 0.33, 0.01, 0.5),
+      // Marker span of the Δ, offset to prove the estimate does not matter.
+      line("Δ", 0.331, 0.01, 0.5),
+      line("and", 0.35, 0.03, 0.5),
+      line("k", 0.39, 0.01, 0.5),
+      line("2", 0.401, 0.005, 0.495, 0.014),
+      line("is the order", 0.42, 0.1, 0.5),
+      line("next line", 0.1, 0.1, 0.56),
+    ],
+  );
+  expect(blocks.map((b) => b.text)).toEqual([
+    "the time interval is t) Δ Δ and k 2 is the order",
+    "next line",
+  ]);
+  expect(blocks[0].mathText).toBe(
+    "the time interval is t) Δ Δ and k^{2} is the order",
+  );
+  expect(blocks[1].mathText).toBeUndefined();
+});

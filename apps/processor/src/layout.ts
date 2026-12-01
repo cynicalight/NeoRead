@@ -699,13 +699,16 @@ export function readingRegions(
     if (region.label === "content") {
       const split = lines.length > 1;
       return lines.map((line) => {
+        const text = spanText(line);
         const block: ReadingRegion = {
           ...region,
           bounds: split
             ? union(line.map((span) => span.bounds))
             : region.bounds,
-          text: spanText(line),
+          text,
         };
+        const mathText = scriptText([line]);
+        if (mathText !== text) block.mathText = mathText;
         if (ocr) retainOcrLines(block, line, ocr);
         return block;
       });
