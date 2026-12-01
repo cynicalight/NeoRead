@@ -134,7 +134,10 @@ func (s *Server) confirmProposal(w http.ResponseWriter, r *http.Request, dismiss
 		return
 	}
 	kind = p.Kind
-	if p.Status == proposalApplied || p.Status == proposalDismissed || dismiss && p.Status != proposalPending {
+	hasRemaining := slices.ContainsFunc(p.Items, func(item ActionProposalItem) bool {
+		return item.Status == "" || item.Status == proposalItemPending || item.Status == proposalItemFailed
+	})
+	if p.Status == proposalApplied || p.Status == proposalDismissed || dismiss && p.Status == proposalPartial && !hasRemaining {
 		outcome = "status_conflict"
 		fail(w, 409, "提案已处理")
 		return
@@ -174,6 +177,13 @@ func (s *Server) confirmProposal(w http.ResponseWriter, r *http.Request, dismiss
 		return
 	}
 	result.Proposal = p.ActionProposal
+	if len(result.UpdatedAnnotations) > 0 {
+		s.annotationMu.Lock()
+		for _, doc := range result.UpdatedDocuments {
+			s.publishAnnotationChange(doc.ID)
+		}
+		s.annotationMu.Unlock()
+	}
 	respond(w, 200, result)
 }
 

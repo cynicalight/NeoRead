@@ -5543,7 +5543,7 @@
       "/api/chat/proposals/{proposalId}/dismiss": {
         "parameters": [{"name": "proposalId", "in": "path", "required": true, "schema": {"type": "string"}}],
         "post": {
-          "summary": "Dismiss a pending proposal",
+          "summary": "Dismiss a pending proposal or the remaining items of a partially applied proposal",
           "responses": {
             "200": {
               "description": "Dismissed proposal",

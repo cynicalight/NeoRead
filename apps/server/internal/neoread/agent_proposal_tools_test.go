@@ -136,6 +136,11 @@ func TestProposalSelectionsAndFolderConflict(t *testing.T) {
 	if len(result.UpdatedDocuments) != 0 || result.Proposal.Status != proposalPartial {
 		t.Fatal("skipped changes replayed", result)
 	}
+	dismissed := confirmPreview(t, s, p, "dismiss", "", 200).Proposal
+	if dismissed.Status != proposalDismissed || dismissed.Items[1].Status != proposalItemApplied || dismissed.AppliedAt != result.Proposal.AppliedAt {
+		t.Fatal(dismissed)
+	}
+	confirmPreview(t, s, p, "apply", "{}", 409)
 }
 
 func TestProposalRollsBackEveryItemForFailedDocument(t *testing.T) {
@@ -229,8 +234,9 @@ func TestProposalAnnotationEvidenceAndQuestionOwner(t *testing.T) {
 		t.Fatal(before)
 	}
 	savePreview(t, s, p)
+	revision := s.annotationRevision("doc")
 	result := confirmPreview(t, s, p, "apply", "{}", 200)
-	if len(result.UpdatedAnnotations) != 1 {
+	if len(result.UpdatedAnnotations) != 1 || s.annotationRevision("doc") == revision {
 		t.Fatal(result)
 	}
 	q := result.UpdatedAnnotations[0]

@@ -5182,7 +5182,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Dismiss a pending proposal */
+        /** Dismiss a pending proposal or the remaining items of a partially applied proposal */
         post: {
             parameters: {
                 query?: never;

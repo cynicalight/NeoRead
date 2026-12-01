@@ -1713,6 +1713,13 @@ export function Workspace({
                   key={currentSession?.id ?? doc.id}
                   session={session}
                   onRegenerate={() => void regenerate()}
+                  onAnnotationsUpdated={(annotations) => {
+                    const saved = annotations.filter(
+                      (item) => item.documentId === currentDocument.current,
+                    );
+                    if (saved.length)
+                      setAnnotations((items) => saved.reduce(applySavedAnnotation, items));
+                  }}
                   regenerateDisabled={aiModelSaving || sending}
                   renderAnswer={(message, content) => (
                     <SourceReferences

@@ -188,7 +188,7 @@ describe("chat request lifecycle", () => {
       content: "",
       proposals: [updated, second],
     });
-    const saved = [{ ...updated, status: "applied" as const }];
+    const saved = [updated, { ...second, id: "only-in-history" }];
     h.messages.mockResolvedValue([
       message(
         h.session.getSnapshot().pending!.input.userMessageId!,
@@ -210,6 +210,33 @@ describe("chat request lifecycle", () => {
       proposals: saved,
     });
     expect(h.session.getSnapshot().messages[1].proposals).toEqual(saved);
+    const before = h.session.getSnapshot();
+    const changed = { ...updated, status: "dismissed" as const };
+    h.session.updateProposal("answer", changed);
+    const after = h.session.getSnapshot();
+    expect(after.messages[1].proposals).toEqual([changed, saved[1]]);
+    expect(after.pending?.proposals).toBe(after.messages[1].proposals);
+    expect(after.messages[0]).toBe(before.messages[0]);
+    expect(after.messageKeys).toBe(before.messageKeys);
+    expect(before.messages[1].proposals).toEqual(saved);
+  });
+  it("keeps a confirmed proposal when a history read started before confirmation", async () => {
+    const pending: ActionProposal = {
+      id: "p", kind: "paper_edits", status: "pending", items: [], createdAt: "",
+    };
+    const applied: ActionProposal = { ...pending, status: "applied" };
+    const owner = { ...message("a", "assistant", ""), proposals: [pending] };
+    const stale = deferred<Message[]>();
+    const h = setup(vi.fn<ChatTransport["messages"]>()
+      .mockResolvedValueOnce([owner])
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValue([{ ...owner, proposals: [applied] }]));
+    await h.session.load();
+    const reload = h.session.load();
+    h.session.updateProposal(owner.id, applied);
+    stale.resolve([owner]);
+    await reload;
+    expect(h.session.getSnapshot().messages[0].proposals).toEqual([applied]);
   });
   it("reconciles live usage with the associated saved answer", async () => {
     const h = setup();

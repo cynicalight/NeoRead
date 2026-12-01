@@ -2,7 +2,8 @@ import { ToolActivities } from "./ToolActivities";
 import { lazy, Suspense, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
-import type { Message } from "@neoread/core";
+import type { ActionProposal, Annotation, Message } from "@neoread/core";
+import { api, RequestError } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
 import { ScrollArea } from "@neoread/ui/components/scroll-area";
@@ -19,6 +20,9 @@ import {
   type PendingAnswer,
 } from "./chat-session";
 import { AnswerActions } from "./AnswerActions";
+import { MentionChips } from "./MentionChips";
+import { ProposalCard } from "./ProposalCard";
+import { applyProposal } from "./proposal-actions";
 import { Thinking } from "./Thinking";
 const MessageMarkdown = lazy(() =>
   import("./MessageMarkdown").then((module) => ({
@@ -55,6 +59,7 @@ export function chatRows(state: ChatSnapshot): ChatRow[] {
           role: "user",
           content: pending.input.prompt,
           skill: pending.input.skill,
+          mentions: pending.input.mentions,
           context: pending.input.context,
           readingLocation: pending.input.readingLocation,
           references: pending.input.references,
@@ -72,6 +77,7 @@ export function AssistantPanel({
   extras,
   references,
   onRegenerate,
+  onAnnotationsUpdated,
   regenerateDisabled = false,
   renderAnswer = (_message, content) => content,
   renderPendingAnswer = (_answer, content) => content,
@@ -81,6 +87,7 @@ export function AssistantPanel({
   extras: (message: Message) => ReactNode;
   references: (message: Message) => ReactNode;
   onRegenerate: () => void;
+  onAnnotationsUpdated?: (annotations: Annotation[]) => void;
   regenerateDisabled?: boolean;
   renderAnswer?: (message: Message, content: ReactNode) => ReactNode;
   /**
@@ -97,6 +104,26 @@ export function AssistantPanel({
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
   const regenerable = retryAction === "regenerate";
+  async function confirm(
+    message: Message | undefined,
+    save: () => Promise<{
+      proposal: ActionProposal;
+      updatedAnnotations?: Annotation[];
+    }>,
+  ) {
+    if (!message) return;
+    try {
+      const result = await save();
+      session.updateProposal(message.id, result.proposal);
+      if (result.updatedAnnotations?.length)
+        onAnnotationsUpdated?.(result.updatedAnnotations);
+    } catch (error) {
+      // Another view (or a previous request with a lost response) may have confirmed first.
+      if (error instanceof RequestError && error.status === 409)
+        await session.load();
+      throw error;
+    }
+  }
   return (
     <div className="chat-thread">
       <ScrollArea className="chat-scroll" viewportRef={scroll.viewportRef}>
@@ -120,6 +147,7 @@ export function AssistantPanel({
               answer?.phase === "generating" &&
               !content &&
               (!reasoning || !!answer.activity);
+            const proposals = message ? message.proposals : answer?.proposals;
             const timestamp = message?.createdAt
               ? new Date(message.createdAt)
               : undefined;
@@ -192,6 +220,7 @@ export function AssistantPanel({
                 ) : (
                   <>
                     {message && references(message)}
+                    <MentionChips mentions={message?.mentions} />
                     {message?.skill && (
                       <Badge
                         variant="secondary"
@@ -203,6 +232,19 @@ export function AssistantPanel({
                     <div className="chat-question">{content}</div>
                   </>
                 )}
+                {assistant && proposals?.map((proposal) => (
+                  <ProposalCard
+                    key={proposal.id}
+                    proposal={proposal}
+                    streaming={!message}
+                    onApply={(request) =>
+                      confirm(message, () => applyProposal(proposal, request))
+                    }
+                    onDismiss={() =>
+                      confirm(message, () => api.dismissChatProposal(proposal.id))
+                    }
+                  />
+                ))}
                 {answer?.fallback && (
                   <p className="chat-status">{answer.fallback}</p>
                 )}
