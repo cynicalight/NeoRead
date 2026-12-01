@@ -7,6 +7,7 @@ function Slider({
   value,
   min = 0,
   max = 100,
+  thumbAlignment = "edge",
   thumbLabel,
   getAriaValueText,
   ...props
@@ -28,6 +29,9 @@ function Slider({
     <SliderPrimitive.Root
       className={cn(
         "data-[orientation=horizontal]:w-full data-[orientation=vertical]:h-full",
+        // A centered thumb overhangs the track ends by half its size; keep it inside the root.
+        thumbAlignment === "center" &&
+          "data-[orientation=horizontal]:px-1.5 data-[orientation=vertical]:py-1.5",
         className,
       )}
       data-slot="slider"
@@ -35,7 +39,7 @@ function Slider({
       value={value}
       min={min}
       max={max}
-      thumbAlignment="edge"
+      thumbAlignment={thumbAlignment}
       {...props}
     >
       <SliderPrimitive.Control className="relative flex w-full touch-none items-center select-none data-disabled:opacity-50 data-[orientation=vertical]:h-full data-[orientation=vertical]:min-h-40 data-[orientation=vertical]:w-auto data-[orientation=vertical]:flex-col">
