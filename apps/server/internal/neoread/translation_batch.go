@@ -325,6 +325,7 @@ func (a *translationAttempt) reason(blockID string) string {
 }
 
 func (s *Server) translateBatch(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) error {
+	service.timeout = translationBatchTimeout
 	first, err := s.translationAttempt(ctx, doc, m, batch, service, progress)
 	if err != nil {
 		return err
