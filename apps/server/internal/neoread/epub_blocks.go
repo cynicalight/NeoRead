@@ -60,7 +60,7 @@ func (m epubTranslationDocument) translationParagraphs() []translationParagraph 
 		if b.Image != "" || strings.TrimSpace(b.Text) == "" {
 			continue
 		}
-		out = append(out, translationParagraph{b.ID, translationHash(b.Text), b.Text})
+		out = append(out, translationParagraph{BlockID: b.ID, SourceHash: translationHash(b.Text), Source: b.Text})
 	}
 	return out
 }

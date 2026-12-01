@@ -26,8 +26,25 @@ type translationParagraph struct {
 	// The model returns only blockId; the server keeps the hash of the text it
 	// sent, so a miscopied hash can never fail a paragraph.
 	SourceHash string `json:"-"`
-	Source     string `json:"source"`
+	// Replies are checked and aligned against the extracted paragraph.
+	// MarshalJSON writes Prompt here when set.
+	Source string `json:"source"`
+	// What the model reads instead of Source, when set: the PDF paragraph with
+	// layout sub- and superscripts marked as _{…} and ^{…}.
+	Prompt string `json:"-"`
 }
+
+func (p translationParagraph) MarshalJSON() ([]byte, error) {
+	source := p.Source
+	if p.Prompt != "" {
+		source = p.Prompt
+	}
+	return json.Marshal(struct {
+		BlockID string `json:"blockId"`
+		Source  string `json:"source"`
+	}{p.BlockID, source})
+}
+
 type translationBatch struct {
 	Before     []translationParagraph `json:"contextBefore"`
 	Paragraphs []translationParagraph `json:"paragraphs"`
@@ -64,7 +81,7 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 }
 func translationPrompt(doc Document, m translationInput, batch translationBatch, instructions string) string {
 	frontMatter := m.translationFrontMatter()
-	sourceRule := `source 默认逐字保留原文，仅修正确定的 PDF 提取错误，如多余空格、断词和错位上下标；不确定时保持原样。行内数学是例外：source 与 target 中对应的数学须写成相同的 $...$ KaTeX，恢复可确定的上下标，公式以外不改写。`
+	sourceRule := `source 默认逐字保留原文，仅修正确定的 PDF 提取错误，如多余空格、断词和错位上下标；不确定时保持原样。行内数学是例外：source 与 target 中对应的数学须写成相同的 $...$ KaTeX，恢复可确定的上下标，公式以外不改写。输入段落中的 ^{…} 和 _{…} 标记 PDF 版面上的上标和下标，用于还原公式；公式以外的标记（如脚注或引用上标）在输出中按普通字符写出，不保留 ^{} 或 _{}。`
 	if doc.Type == "epub" {
 		sourceRule = "EPUB 的 sentences.source 必须逐字保留，禁止修正、改写、增删或重排；source 不写成 LaTeX。"
 	}

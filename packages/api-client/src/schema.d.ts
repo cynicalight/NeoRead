@@ -6148,6 +6148,8 @@ export interface components {
             label: string;
             bounds: components["schemas"]["PDFPageBounds"];
             text: string;
+            /** @description Text with layout sub- and superscripts marked as _{…} and ^{…}, read by the translation model. Absent when identical to text. */
+            mathText?: string;
             /** @enum {unknown} */
             kind?: "selection" | "section";
             image?: string;

@@ -19,7 +19,7 @@ func (m completedParagraph) translationParagraphs() []translationParagraph {
 	for _, sentence := range m.block.Sentences {
 		source.WriteString(recoverySentenceSource(sentence))
 	}
-	return []translationParagraph{{m.block.BlockID, m.block.SourceHash, source.String()}}
+	return []translationParagraph{{BlockID: m.block.BlockID, SourceHash: m.block.SourceHash, Source: source.String()}}
 }
 func (m completedParagraph) translationItems() []TranslationBlock { return []TranslationBlock{m.block} }
 func (m completedParagraph) translationFrontMatter() []string     { return nil }

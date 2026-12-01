@@ -98,6 +98,8 @@ const loading = getDocument({
   cMapPacked: true,
   standardFontDataUrl: join(assets, "standard_fonts") + "/",
   wasmUrl: join(assets, "wasm") + "/",
+  // Glyph names identify renumbered math-font codes.
+  fontExtraProperties: true,
 });
 interface Block extends ReadingRegion {
   id: string;

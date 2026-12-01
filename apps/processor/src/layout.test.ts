@@ -518,3 +518,43 @@ describe("equation numbers", () => {
     expect(blocks[1].bounds.x + blocks[1].bounds.width).toBeCloseTo(0.9288);
   });
 });
+it("marks inline scripts for the model while block text keeps the layer order", () => {
+  const line = (
+    text: string,
+    x: number,
+    width: number,
+    y = 0.5,
+    height = 0.02,
+  ) => ({ text, bounds: { x, y, width, height } });
+  const { blocks } = readingRegions(
+    [
+      {
+        label: "text",
+        confidence: 1,
+        order: 0,
+        bounds: { x: 0, y: 0.4, width: 1, height: 0.2 },
+      },
+    ],
+    [
+      line("where", 0.1, 0.05),
+      line("L", 0.16, 0.01),
+      line("(1)", 0.171, 0.012, 0.495, 0.014),
+      line("i", 0.171, 0.004, 0.512, 0.014),
+      // One math-font item holds both brackets around the next item.
+      { ...line("( )", 0.185, 0.03), math: true },
+      line("ξ", 0.19, 0.01),
+      line("e", 0.22, 0.01),
+      // PDF.js merged subscripts with the following prose.
+      line("4 both", 0.231, 0.04, 0.512, 0.014),
+      line("e", 0.28, 0.01),
+      line("5;", 0.291, 0.008, 0.512, 0.014),
+      // A leading comma is part of the script (derivative w,x).
+      line("w", 0.31, 0.01),
+      line(",x", 0.321, 0.008, 0.512, 0.014),
+    ],
+  );
+  expect(blocks[0].text).toBe("where L (1) i ( ξ ) e 4 both e 5; w ,x");
+  expect(blocks[0].mathText).toBe(
+    "where L^{(1)}_{i} ( ξ ) e_{4} both e_{5} ; w_{,x}",
+  );
+});
