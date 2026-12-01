@@ -362,3 +362,35 @@ func TestLegacyRunningFormulaIsRequeued(t *testing.T) {
 		t.Fatalf("claimed conversion reset: %+v", row)
 	}
 }
+
+// A full retranslation snapshots finished conversions into
+// translation_previous, and the reader prefers that snapshot while the row is
+// redone. Once the conversion completes again the new result is shown.
+func TestCompletedConversionReplacesPreviousSnapshot(t *testing.T) {
+	s, _, m := formulaFixture(t)
+	formula := m.Blocks[0]
+	conv, _ := conversionItem(formula)
+	conv.Status, conv.FormulaMarkdown = "complete", "$$old$$"
+	if err := s.saveConversionRow("doc", conv); err != nil {
+		t.Fatal(err)
+	}
+	// The copy retranslation.go makes before a full retranslation.
+	if _, err := s.Store.DB.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
+SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id='doc' AND status='complete'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.queueConversions("doc", []PDFBlock{formula}, true, 0); err != nil {
+		t.Fatal(err)
+	}
+	conv.FormulaMarkdown = "$$new$$"
+	if err := s.saveConversionRow("doc", conv); err != nil {
+		t.Fatal(err)
+	}
+	shown, err := s.visibleTranslations("doc", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shown[0].FormulaMarkdown != "$$new$$" {
+		t.Fatalf("reader still shows the snapshot: %q", shown[0].FormulaMarkdown)
+	}
+}

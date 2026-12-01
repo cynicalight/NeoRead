@@ -224,7 +224,9 @@ func (s *Server) requestConversion(documentID string, b PDFBlock, priority int) 
 }
 
 // saveConversionRow writes only this conversion row: text rows are never read
-// or rewritten, so no merge with the caption is needed.
+// or rewritten, so no merge with the caption is needed. A completed row
+// replaces the snapshot a retranslation kept, as saveTranslation does, or the
+// reader would go on showing the old result.
 func (s *Server) saveConversionRow(documentID string, t TranslationBlock) error {
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
@@ -234,8 +236,21 @@ func (s *Server) saveConversionRow(documentID string, t TranslationBlock) error 
 	if err != nil {
 		return err
 	}
-	if _, err = s.Store.DB.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body,priority) VALUES(?,?,?,?,?,?)
+	tx, err := s.Store.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body,priority) VALUES(?,?,?,?,?,?)
 ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body,priority=excluded.priority`, documentID, t.BlockID, t.SourceHash, t.Status, string(body), t.Priority); err != nil {
+		return err
+	}
+	if t.Status == "complete" {
+		if _, err = tx.Exec("DELETE FROM translation_previous WHERE document_id=? AND block_id=? AND source_hash=?", documentID, t.BlockID, t.SourceHash); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
 		return err
 	}
 	s.publishTranslation(documentID, t)
