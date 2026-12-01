@@ -590,18 +590,18 @@ export function App() {
               inert={!nav}
             >
               <div className="window-drag-handle" aria-hidden="true" />
-              <LibraryModeSwitcher mode={mode} onChange={switchMode} />
-              <Button
-                className="w-full justify-between rounded-full"
-                variant="outline"
-                onClick={() => setCommand(true)}
-              >
-                <span className="flex items-center gap-2">
-                  <Search className="size-3.5" />
-                  快速查找
-                </span>
-                <kbd>{isMac() ? "⌘ K" : "Ctrl + K"}</kbd>
-              </Button>
+              <div className="library-sidebar-header">
+                <LibraryModeSwitcher mode={mode} onChange={switchMode} />
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="快速查找"
+                  title={`快速查找（${isMac() ? "⌘ K" : "Ctrl + K"}）`}
+                  onClick={() => setCommand(true)}
+                >
+                  <Search className="size-4.5" />
+                </Button>
+              </div>
               {papers ? (
                 <PaperSidebar
                   documents={documents}
