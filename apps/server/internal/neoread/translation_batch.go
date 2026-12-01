@@ -150,6 +150,7 @@ type translationJSONL struct {
 	expected       map[string]translationParagraph
 	completed      map[string]bool
 	invalid        map[string]string
+	recoverable    map[string]error
 	emit           func(TranslationBlock) error
 }
 
@@ -197,7 +198,7 @@ func repairInvalidJSONEscapes(line string) (string, bool) {
 }
 
 func newTranslationJSONL(batch translationBatch, emit func(TranslationBlock) error) *translationJSONL {
-	d := &translationJSONL{expected: map[string]translationParagraph{}, completed: map[string]bool{}, invalid: map[string]string{}, emit: emit}
+	d := &translationJSONL{expected: map[string]translationParagraph{}, completed: map[string]bool{}, invalid: map[string]string{}, recoverable: map[string]error{}, emit: emit}
 	for _, p := range batch.Paragraphs {
 		d.expected[p.BlockID] = p
 	}
@@ -260,6 +261,10 @@ func (d *translationJSONL) line(line string) error {
 	sentences, err := parseTranslationSource(parsedLine, source.Source, !d.strictSource)
 	if err != nil {
 		d.invalid[row.BlockID] = err.Error()
+		delete(d.recoverable, row.BlockID)
+		if !d.strictSource && (errors.Is(err, errTranslationMath) || errors.Is(err, errTranslationSourceAlignment)) {
+			d.recoverable[row.BlockID] = err
+		}
 		return nil
 	}
 	t := TranslationBlock{BlockID: row.BlockID, SourceHash: source.SourceHash, Status: "complete", Sentences: sentences}
@@ -268,6 +273,7 @@ func (d *translationJSONL) line(line string) error {
 	}
 	d.completed[row.BlockID] = true
 	delete(d.invalid, row.BlockID)
+	delete(d.recoverable, row.BlockID)
 	return nil
 }
 
@@ -380,15 +386,17 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 		}
 		return out
 	}
-	// A rejected login, model permission or quota fails every batch the same
-	// way; keep the paragraphs pending and let the job wait for the user.
-	if agentBlocked(first.err) && ctx.Err() == nil {
+	waitForAgent := func(cause error) error {
 		for _, paragraph := range unfinished() {
 			if err := s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}, m); err != nil {
 				return err
 			}
 		}
-		return agentBlockedError{first.err}
+		return agentBlockedError{cause}
+	}
+	// Preserve pending work on an authentication, permission or quota rejection.
+	if agentBlocked(first.err) && ctx.Err() == nil {
+		return waitForAgent(first.err)
 	}
 	// A provider that ended normally but skipped or broke rows is asked once
 	// more for just those paragraphs. Provider errors are left to the user.
@@ -400,6 +408,35 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 		attempts = append(attempts, retry)
 	}
 	last := attempts[len(attempts)-1]
+	if layout, ok := m.(layoutManifest); ok && len(attempts) > 1 && last.err == nil {
+		for _, paragraph := range unfinished() {
+			if ctx.Err() != nil {
+				break
+			}
+			reason := last.decoder.recoverable[paragraph.BlockID]
+			if reason == nil {
+				reason = first.decoder.recoverable[paragraph.BlockID]
+			}
+			if reason == nil {
+				continue
+			}
+			_, recoveryErr := s.recoverTranslationMath(ctx, doc, layout, paragraph, service, errors.Is(reason, errTranslationSourceAlignment))
+			switch {
+			case recoveryErr == nil:
+				last.decoder.completed[paragraph.BlockID] = true
+				delete(last.decoder.invalid, paragraph.BlockID)
+				progress()
+			case errorKind(recoveryErr) == ErrorSave:
+				return recoveryErr
+			case agentBlocked(recoveryErr) && ctx.Err() == nil:
+				return waitForAgent(recoveryErr)
+			case errorKind(recoveryErr) == ErrorCapability:
+				last.decoder.invalid[paragraph.BlockID] = reason.Error() + "；请在设置中验证图片理解后重试截图补译"
+			case !errors.Is(recoveryErr, errTranslationMath) && ctx.Err() == nil:
+				last.decoder.invalid[paragraph.BlockID] = "截图补译未完成：" + recoveryErr.Error()
+			}
+		}
+	}
 	failed := []TranslationBlock{}
 	for _, paragraph := range unfinished() {
 		t := TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "failed", Sentences: []TranslationSentence{}, Error: last.reason(paragraph.BlockID)}
@@ -420,8 +457,10 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 				reason = "provider_error"
 			} else if message := last.decoder.invalid[t.BlockID]; message != "" {
 				reason = "invalid_output"
-				if strings.Contains(message, "原文句子未完整对应") {
+				if strings.Contains(message, errTranslationSourceAlignment.Error()) || errors.Is(last.decoder.recoverable[t.BlockID], errTranslationSourceAlignment) {
 					reason = "source_mismatch"
+				} else if errors.Is(last.decoder.recoverable[t.BlockID], errTranslationMath) {
+					reason = "math_mismatch"
 				}
 			}
 			s.diagnosticEvent(slog.LevelError, "translation.item_failed", "documentId", doc.ID, "blockId", t.BlockID, "phase", "text", "reasonCode", reason)

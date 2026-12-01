@@ -847,6 +847,8 @@ export interface TranslationSentence {
   target: string;
   /** Extracted text the sentence covers, when it differs from `source`. */
   anchor?: string;
+  /** Source text checked against the original PDF crop. */
+  sourceFromImage?: boolean;
 }
 /** Text used to find a sentence in the PDF text layer. */
 export function sentenceAnchor(sentence: TranslationSentence): string {

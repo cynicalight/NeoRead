@@ -123,6 +123,8 @@ ZIP 包含：
 
 原件检查记录 `original.integrity_changed`（`documentId`、`modified`），检查失败记录 `original.integrity_check_failed` / `original.integrity_scan_failed`；日志不写书名。
 
+PDF 正文截图补译记录 `translation.math_recovery.started / finished / skipped`。按 `documentId`、`blockId` 关联失败段落。终态包含阶段、是否进入整段视觉补译、耗时和错误类型，覆盖截图、公式转录、占位符补译、整段补译和保存。能力不足或段落已变化等跳过条件使用固定 `reasonCode`。截图、提取文字、原句和译文不写入日志。
+
 ## 故障时导出
 
 - React 渲染错误的备用界面保留「导出全部日志」按钮。

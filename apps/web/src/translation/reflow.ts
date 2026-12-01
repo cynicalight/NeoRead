@@ -24,6 +24,7 @@ const repairs = new WeakMap<TranslationSentence, boolean>();
 function showsRepair(sentence: TranslationSentence) {
   const { source, anchor } = sentence;
   if (!anchor || anchor === source) return false;
+  if (sentence.sourceFromImage) return true;
   if (katex.test(source) && !katex.test(anchor)) return true;
   let shown = repairs.get(sentence);
   if (shown === undefined) {

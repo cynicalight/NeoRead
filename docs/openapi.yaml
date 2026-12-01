@@ -7860,6 +7860,11 @@
                       "type": "string",
                       "description": "Extracted text this sentence covers when it differs from source; used to locate the sentence in the PDF text layer.",
                     },
+                  "sourceFromImage":
+                    {
+                      "type": "boolean",
+                      "description": "Source text checked against the original PDF crop.",
+                    },
                 },
             },
           "TranslationBlock":
