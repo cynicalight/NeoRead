@@ -1,5 +1,6 @@
 import { TriangleAlert } from "lucide-react";
 import { modifiedOriginalLabel } from "../original-integrity";
+import { launchLibraryAgent } from "../chat/useLibraryChat";
 import { usePaperColumns } from "./PaperColumns";
 import { setPaperDragImage } from "./paper-drag-image";
 import type { TableColumn } from "./columns";
@@ -1131,6 +1132,26 @@ export function PaperLibrary({
                 已选 {picked.size} 篇
               </span>
               <div className="ml-auto flex items-center gap-1">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!pickedDocs.length}
+                  onClick={() => {
+                    const ids = [...picked].filter((id) => pickedById.has(id));
+                    if (!ids.length) return;
+                    launchLibraryAgent({
+                      scope: {
+                        mode: "custom",
+                        documentIds: ids,
+                        label: `已选 ${ids.length} 篇论文`,
+                      },
+                    });
+                    ui.stopPicking();
+                  }}
+                >
+                  <MessageSquare />
+                  向 AI 提问
+                </Button>
                 {openDocuments && (
                   <Button
                     size="sm"

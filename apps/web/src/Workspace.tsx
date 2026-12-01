@@ -105,6 +105,13 @@ import { ChatSession } from "./chat/chat-session";
 import { getChatSession } from "./chat/session-registry";
 import { SessionPicker } from "./chat/SessionPicker";
 import { ChatCommandInput } from "./chat/ChatCommandInput";
+import { useMentionPicker } from "./chat/MentionPicker";
+import { launchLibraryAgent } from "./chat/useLibraryChat";
+import {
+  appendAnswerToPaperNote,
+  downloadAnswerMarkdown,
+  formatAnswerWithNeoReadLinks,
+} from "./chat/answer-export";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
 import { ImagePreview, imageLabel } from "./ImagePreview";
@@ -131,7 +138,10 @@ import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { EPUBReadingView } from "./translation/EPUBReadingView";
 import { PDFReadingView } from "./translation/PDFReadingView";
 import type { ReadingMode } from "./translation/reading-mode";
-import { useReaderStore } from "./store";
+import {
+  useReaderStore,
+  updateLibraryPreferences,
+} from "./store";
 import { scheduleProgress, flushProgress } from "./progress";
 import { pdfModeLocation, savePDFProgress } from "./pdf-progress";
 import { ReadingTextControls } from "./ReadingTextControls";
@@ -185,7 +195,13 @@ export function Workspace({
   onBack: () => void;
   onSettings: () => void;
 }) {
-  const { aiConfig, setAIConfig, aiModelSaving } = useReaderStore();
+  const {
+    aiConfig,
+    setAIConfig,
+    aiModelSaving,
+    documents: libraryDocuments,
+    libraryPreferences,
+  } = useReaderStore();
   const readingMode = useReaderStore(
     (state) => state.theme.documentReadingModes?.[doc.id] ?? "source",
   );
@@ -456,6 +472,9 @@ export function Workspace({
   }, [refreshSessions]);
   const [prompt, setPrompt] = useState("");
   const [skill, setSkill] = useState<string>();
+  const [mentions, setMentions] = useState<
+    import("@neoread/core").ChatMention[]
+  >([]);
   const [quotes, setQuotes] = useState<ReaderSelection[]>([]);
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [previewImage, setPreviewImage] = useState<ImageAttachment>();
@@ -467,6 +486,18 @@ export function Workspace({
     [previewImage, renderBlockImage],
   );
   const composeInput = useRef<HTMLTextAreaElement>(null);
+  const mentionProps = useMentionPicker({
+    inputRef: composeInput,
+    value: prompt,
+    onChange: setPrompt,
+    mentions,
+    onMentionsChange: setMentions,
+    documents: libraryDocuments,
+    preferences: libraryPreferences.papers,
+  });
+  const hasCrossPaperMention = mentions.some(
+    (item) => item.kind !== "document" || item.id !== doc.id,
+  );
   const composerDrafts = useRef(
     new Map<
       string,
@@ -475,11 +506,12 @@ export function Workspace({
         quotes: ReaderSelection[];
         images: ImageAttachment[];
         skill?: string;
+        mentions: import("@neoread/core").ChatMention[];
       }
     >(),
   );
-  const composerValue = useRef({ prompt, quotes, images, skill });
-  composerValue.current = { prompt, quotes, images, skill };
+  const composerValue = useRef({ prompt, quotes, images, skill, mentions });
+  composerValue.current = { prompt, quotes, images, skill, mentions };
   const composerKey = `${doc.id}:${currentSession?.id ?? ""}`;
   useEffect(() => {
     const saved = composerDrafts.current.get(composerKey);
@@ -487,6 +519,7 @@ export function Workspace({
     setQuotes(saved?.quotes ?? []);
     setImages(saved?.images ?? []);
     setSkill(saved?.skill);
+    setMentions(saved?.mentions ?? []);
     return () => {
       composerDrafts.current.set(composerKey, composerValue.current);
     };
@@ -949,6 +982,35 @@ export function Workspace({
       setSelection(null);
     }
   };
+  const escalateToLibrary = (autoSend: boolean, rawQuestion = prompt) => {
+    const quotePrefix = quotes.length
+      ? quotes.map((q) => `> ${q.text.trim()}`).join("\n\n") + "\n\n"
+      : "";
+    const combinedPrompt = `${quotePrefix}${rawQuestion.trim()}`.trim();
+    const effort =
+      aiConfig?.efforts?.[provider]?.[aiConfig.models[provider] ?? ""];
+    setPrompt("");
+    setMentions([]);
+    setQuotes([]);
+    setSkill(undefined);
+    if (libraryPreferences.mode !== "papers") {
+      void updateLibraryPreferences({ mode: "papers" }).catch(() => {});
+    }
+    void launchLibraryAgent({
+      scope: {
+        mode: "custom",
+        documentIds: [doc.id],
+        label: `来自《${doc.title}》的跨论文问答`,
+      },
+      prompt: combinedPrompt,
+      mentions,
+      skill,
+      ...(autoSend && combinedPrompt && provider
+        ? { autoSend: { provider, webSearch, effort } }
+        : {}),
+    }).catch((error) => toast.error((error as Error).message));
+    onBack();
+  };
   const send = async (
     question = prompt,
     selected = quotes,
@@ -957,6 +1019,16 @@ export function Workspace({
     directImage = false,
   ) => {
     if (abort.current || session.getSnapshot().busy || aiModelSaving) return;
+    if (!directImage && hasCrossPaperMention) {
+      if (!provider) {
+        toast.info("请先在设置中选择 Agent SDK");
+        onSettings();
+        return;
+      }
+      if (!question.trim()) return;
+      escalateToLibrary(true, question);
+      return;
+    }
     if (!provider) {
       toast.info("请先在设置中选择 Agent SDK");
       onSettings();
@@ -1734,6 +1806,42 @@ export function Workspace({
                   key={currentSession?.id ?? doc.id}
                   session={session}
                   onRegenerate={() => void regenerate()}
+                  onSaveToNote={async (message) => {
+                    try {
+                      const markdown = formatAnswerWithNeoReadLinks(
+                        message.content,
+                        {
+                          references: message.references,
+                          webSources: message.webSources,
+                          documents: libraryDocuments,
+                          fallbackDocumentId: doc.id,
+                        },
+                      );
+                      await appendAnswerToPaperNote(doc.id, markdown);
+                      toast.success("已追加到论文笔记");
+                    } catch (error) {
+                      toast.error((error as Error).message);
+                    }
+                  }}
+                  onExportMarkdown={async (message) => {
+                    try {
+                      const markdown = formatAnswerWithNeoReadLinks(
+                        message.content,
+                        {
+                          references: message.references,
+                          webSources: message.webSources,
+                          documents: libraryDocuments,
+                          fallbackDocumentId: doc.id,
+                        },
+                      );
+                      await downloadAnswerMarkdown(
+                        markdown,
+                        `${doc.title || "论文"}-AI回答`,
+                      );
+                    } catch (error) {
+                      toast.error((error as Error).message);
+                    }
+                  }}
                   onAnnotationsUpdated={(annotations) => {
                     const saved = annotations.filter(
                       (item) => item.documentId === currentDocument.current,
@@ -1870,7 +1978,20 @@ export function Workspace({
                     onSend={() => {
                       if (adapter && !sending) void send();
                     }}
+                    {...mentionProps}
                   />
+                  {hasCrossPaperMention && (
+                    <div className="flex items-center justify-between gap-2 px-1 pt-1 text-xs text-muted-foreground">
+                      <span>已提及跨论文对象，发送将转至书库 AI 会话</span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => escalateToLibrary(false)}
+                      >
+                        转书库 AI
+                      </Button>
+                    </div>
+                  )}
                   <div className="compose-footer">
                     <ModelSelector
                       key={provider}

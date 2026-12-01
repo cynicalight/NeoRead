@@ -15,6 +15,12 @@ import type {
 import { Button } from "@neoread/ui/components/button";
 import { toast } from "sonner";
 import { AssistantPanel } from "../chat/AssistantPanel";
+import {
+  answerNoteTargets,
+  appendAnswerToPaperNote,
+  downloadAnswerMarkdown,
+  formatAnswerWithNeoReadLinks,
+} from "../chat/answer-export";
 import { ChatCommandInput } from "../chat/ChatCommandInput";
 import { useMentionPicker } from "../chat/MentionPicker";
 import { SessionPicker } from "../chat/SessionPicker";
@@ -282,6 +288,43 @@ export default function LibraryAgentPanel({
           </LiveLibrarySources>
         )}
         onRegenerate={() => void session.regenerate(provider).catch(showError)}
+        onSaveToNote={async (message, documentId) => {
+          const targetId =
+            documentId ||
+            answerNoteTargets(message, documents, scope.documentIds)[0]?.id;
+          if (!targetId) {
+            toast.error("未找到可保存笔记的目标论文");
+            return;
+          }
+          try {
+            const markdown = formatAnswerWithNeoReadLinks(message.content, {
+              references: message.references,
+              webSources: message.webSources,
+              documents,
+            });
+            await appendAnswerToPaperNote(targetId, markdown);
+            const targetTitle =
+              documents.find((doc) => doc.id === targetId)?.title || targetId;
+            toast.success(`已追加到《${targetTitle}》笔记`);
+          } catch (error) {
+            showError(error as Error);
+          }
+        }}
+        noteTargetsForMessage={(message) =>
+          answerNoteTargets(message, documents, scope.documentIds)
+        }
+        onExportMarkdown={async (message) => {
+          try {
+            const markdown = formatAnswerWithNeoReadLinks(message.content, {
+              references: message.references,
+              webSources: message.webSources,
+              documents,
+            });
+            await downloadAnswerMarkdown(markdown, current.title || "书库AI回答");
+          } catch (error) {
+            showError(error as Error);
+          }
+        }}
         regenerateDisabled={disabled || !provider}
       />
       <div className="chat-compose">

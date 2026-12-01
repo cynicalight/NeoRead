@@ -78,6 +78,9 @@ export function AssistantPanel({
   references,
   onRegenerate,
   onAnnotationsUpdated,
+  onSaveToNote,
+  noteTargetsForMessage,
+  onExportMarkdown,
   regenerateDisabled = false,
   renderAnswer = (_message, content) => content,
   renderPendingAnswer = (_answer, content) => content,
@@ -88,6 +91,9 @@ export function AssistantPanel({
   references: (message: Message) => ReactNode;
   onRegenerate: () => void;
   onAnnotationsUpdated?: (annotations: Annotation[]) => void;
+  onSaveToNote?: (message: Message, documentId?: string) => Promise<void> | void;
+  noteTargetsForMessage?: (message: Message) => { id: string; title: string }[];
+  onExportMarkdown?: (message: Message) => Promise<void> | void;
   regenerateDisabled?: boolean;
   renderAnswer?: (message: Message, content: ReactNode) => ReactNode;
   /**
@@ -260,6 +266,21 @@ export function AssistantPanel({
                     usage={message?.usage ?? answer?.usage}
                     onRegenerate={answer && regenerable ? onRegenerate : undefined}
                     regenerateDisabled={state.busy || regenerateDisabled}
+                    onSaveToNote={
+                      message && onSaveToNote
+                        ? (documentId) => onSaveToNote(message, documentId)
+                        : undefined
+                    }
+                    noteTargets={
+                      message && noteTargetsForMessage
+                        ? noteTargetsForMessage(message)
+                        : undefined
+                    }
+                    onExportMarkdown={
+                      message && onExportMarkdown
+                        ? () => onExportMarkdown(message)
+                        : undefined
+                    }
                     status={answer && regenerable ? answer.notice : undefined}
                   />
                 )}

@@ -2,10 +2,12 @@ import { useEffect, useLayoutEffect } from "react";
 import { createStore, useStore } from "zustand";
 import { api } from "@neoread/api";
 import type {
+  ChatMention,
   LibraryChatRequest,
   LibraryChatScope,
   LibraryChatSession,
 } from "@neoread/core";
+import { useLibraryComposers, usePaperUI } from "../papers/state";
 import {
   LibraryChatDrafts,
   localLibraryDraft,
@@ -23,6 +25,7 @@ type Turn = Pick<
 
 export class LibraryChats {
   private sidebarScope: LibraryChatScope = { mode: "all" };
+  private draftScopePinned = false;
   private draft: LibraryChatSession | undefined = localLibraryDraft(
     this.sidebarScope,
   );
@@ -69,7 +72,7 @@ export class LibraryChats {
     )
       return;
     this.sidebarScope = scope;
-    if (this.draft) {
+    if (this.draft && !this.draftScopePinned) {
       this.draft = { ...this.draft, scope };
       this.publishCatalog();
     }
@@ -145,10 +148,57 @@ export class LibraryChats {
   };
 
   newDraft = () => {
+    this.draftScopePinned = false;
     this.draft ??= localLibraryDraft(this.sidebarScope);
-    if (this.store.getState().current.id === this.draft.id)
+    if (
+      !sameLibraryScope(this.draft.scope, this.sidebarScope) ||
+      this.draft.scope.label !== this.sidebarScope.label
+    ) {
+      this.draft = { ...this.draft, scope: this.sidebarScope };
+    }
+    if (this.store.getState().current.id === this.draft.id) {
       this.cancelCreation();
-    else this.activate(this.draft);
+      this.publishCatalog();
+    } else this.activate(this.draft);
+  };
+
+  launchDraft = (options: {
+    scope: LibraryChatScope;
+    prompt?: string;
+    mentions?: ChatMention[];
+    skill?: string;
+    autoSend?: {
+      provider: string;
+      webSearch?: boolean;
+      effort?: LibraryChatRequest["effort"];
+    };
+  }) => {
+    const draft = localLibraryDraft(options.scope);
+    this.draft = draft;
+    this.draftScopePinned = true;
+    this.activate(draft);
+    const { editComposer, clearComposer } = useLibraryComposers.getState();
+    editComposer(draft.id, {
+      prompt: options.prompt ?? "",
+      mentions: options.mentions ?? [],
+      skill: options.skill,
+    });
+    usePaperUI.getState().setAgentOpen(true);
+    if (options.autoSend && options.prompt?.trim()) {
+      const question = options.prompt.trim();
+      return this.send(
+        {
+          question,
+          mentions: options.mentions ?? [],
+          provider: options.autoSend.provider,
+          webSearch: options.autoSend.webSearch,
+          skill: options.skill,
+          effort: options.autoSend.effort,
+        },
+        () => clearComposer(draft.id),
+      );
+    }
+    return Promise.resolve();
   };
 
   private async promote(title?: string) {
@@ -204,6 +254,7 @@ export class LibraryChats {
     const { current, isDraft, creating } = this.store.getState();
     if (creating || this.scopeWrites.has(current.id)) return;
     if (isDraft) {
+      this.draftScopePinned = !sameLibraryScope(scope, this.sidebarScope);
       this.draft = { ...current, scope };
       this.publishCatalog();
       return;
@@ -274,8 +325,16 @@ export class LibraryChats {
 
 // Keep the active session and unsent draft while visiting a cited paper.
 let library: LibraryChats | undefined;
+export function getLibraryChats() {
+  return (library ??= new LibraryChats());
+}
+export function launchLibraryAgent(
+  options: Parameters<LibraryChats["launchDraft"]>[0],
+) {
+  return getLibraryChats().launchDraft(options);
+}
 export function useLibraryChat(scope: LibraryChatScope) {
-  const chats = (library ??= new LibraryChats());
+  const chats = getLibraryChats();
   const state = useStore(chats.store);
   useLayoutEffect(() => chats.setSidebarScope(scope), [chats, scope]);
   useEffect(chats.mount, [chats]);

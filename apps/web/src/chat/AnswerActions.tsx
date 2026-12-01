@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatTurnUsage } from "@neoread/core";
-import { Check, Copy, RotateCcw } from "lucide-react";
+import { Check, Copy, FileDown, NotebookPen, RotateCcw } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@neoread/ui/components/dropdown-menu";
 import { copyText } from "./clipboard";
 
 const messageTimeFormat = new Intl.DateTimeFormat("en", {
@@ -59,6 +65,9 @@ export function AnswerActions({
   usage,
   onRegenerate,
   regenerateDisabled = false,
+  onSaveToNote,
+  noteTargets,
+  onExportMarkdown,
   status,
 }: {
   content: string;
@@ -66,6 +75,9 @@ export function AnswerActions({
   usage?: ChatTurnUsage;
   onRegenerate?: () => void;
   regenerateDisabled?: boolean;
+  onSaveToNote?: (documentId?: string) => Promise<void> | void;
+  noteTargets?: { id: string; title: string }[];
+  onExportMarkdown?: () => Promise<void> | void;
   /** Failure or recovery text shown after the buttons; keeps the row visible. */
   status?: string;
 }) {
@@ -73,6 +85,26 @@ export function AnswerActions({
   // Counts copies so a repeated click restarts the hold and replays the check animation.
   const [copied, setCopied] = useState(0);
   const [dismissed, setDismissed] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const saveNote = async (documentId?: string) => {
+    if (!onSaveToNote || savingNote) return;
+    setSavingNote(true);
+    try {
+      await onSaveToNote(documentId);
+    } finally {
+      setSavingNote(false);
+    }
+  };
+  const exportMarkdown = async () => {
+    if (!onExportMarkdown || exporting) return;
+    setExporting(true);
+    try {
+      await onExportMarkdown();
+    } finally {
+      setExporting(false);
+    }
+  };
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => {
@@ -118,6 +150,58 @@ export function AnswerActions({
           ) : (
             <Copy aria-hidden="true" />
           )}
+        </Button>
+      )}
+      {content && onSaveToNote && (
+        noteTargets && noteTargets.length > 1 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="保存为论文笔记"
+                  title="保存为论文笔记"
+                  disabled={savingNote}
+                />
+              }
+            >
+              <NotebookPen aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="max-w-72">
+              {noteTargets.map((target) => (
+                <DropdownMenuItem
+                  key={target.id}
+                  onClick={() => void saveNote(target.id)}
+                >
+                  <span className="truncate">{target.title}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            aria-label="保存为论文笔记"
+            title="保存为论文笔记"
+            disabled={savingNote}
+            onClick={() => void saveNote(noteTargets?.[0]?.id)}
+          >
+            <NotebookPen aria-hidden="true" />
+          </Button>
+        )
+      )}
+      {content && onExportMarkdown && (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="导出带链接 Markdown"
+          title="导出带链接 Markdown"
+          disabled={exporting}
+          onClick={() => void exportMarkdown()}
+        >
+          <FileDown aria-hidden="true" />
         </Button>
       )}
       {onRegenerate && (

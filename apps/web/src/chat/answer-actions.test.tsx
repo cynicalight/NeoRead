@@ -105,3 +105,28 @@ it.each([
     expect(row().textContent).toBe("850 tokens" + suffix);
   },
 );
+
+it("invokes save-to-note and export-markdown callbacks", async () => {
+  const onSaveToNote = vi.fn();
+  const onExportMarkdown = vi.fn();
+  await act(async () =>
+    root.render(
+      <AnswerActions
+        content="answer"
+        onSaveToNote={onSaveToNote}
+        noteTargets={[{ id: "paper-1", title: "Paper 1" }]}
+        onExportMarkdown={onExportMarkdown}
+      />,
+    ),
+  );
+  const saveButton = row().querySelector<HTMLButtonElement>(
+    'button[aria-label="保存为论文笔记"]',
+  )!;
+  const exportButton = row().querySelector<HTMLButtonElement>(
+    'button[aria-label="导出带链接 Markdown"]',
+  )!;
+  await act(async () => saveButton.click());
+  await act(async () => exportButton.click());
+  expect(onSaveToNote).toHaveBeenCalledWith("paper-1");
+  expect(onExportMarkdown).toHaveBeenCalledTimes(1);
+});
