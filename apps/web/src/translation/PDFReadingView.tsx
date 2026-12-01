@@ -1588,6 +1588,7 @@ export function PDFReadingView({
                 renderImage={blockImages?.url}
                 imageTheme={imageKey}
                 retry={() => void translate(popup.block.id)}
+                convertTable={() => void translate(popup.block.id, true)}
                 paused={
                   processing?.enabled === false ||
                   processing?.status === "paused"
