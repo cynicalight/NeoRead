@@ -298,7 +298,17 @@ func proposePaperEdits(ctx context.Context, t agentToolContext, raw json.RawMess
 		if err = edit.normalize(); err != nil {
 			return nil, err
 		}
+		if t.allowDocument != nil {
+			for _, related := range slices.Concat(edit.AddRelatedIDs, edit.RemoveRelatedIDs) {
+				if !t.allowDocument(related) {
+					return nil, errUserDataDocument
+				}
+			}
+		}
 		next, err := edit.project(ctx, tx, doc)
+		if t.allowDocument != nil && errors.Is(err, proposalProblem("invalid_relation")) {
+			return nil, errUserDataDocument
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -335,7 +345,13 @@ func proposePaperEdits(ctx context.Context, t agentToolContext, raw json.RawMess
 			edit.SetFavorite = nil
 		}
 		if !slices.Equal(doc.Related, next.Related) {
-			change("related", "关联论文", doc.Related, next.Related)
+			beforeIDs, afterIDs := doc.Related, next.Related
+			if t.allowDocument != nil {
+				outside := func(id string) bool { return !t.allowDocument(id) }
+				beforeIDs = slices.DeleteFunc(slices.Clone(beforeIDs), outside)
+				afterIDs = slices.DeleteFunc(slices.Clone(afterIDs), outside)
+			}
+			change("related", "关联论文", beforeIDs, afterIDs)
 		}
 		if len(fields) == 0 {
 			return nil, noProposalChange

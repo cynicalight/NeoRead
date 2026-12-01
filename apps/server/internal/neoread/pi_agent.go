@@ -492,7 +492,8 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	availableTools := chatTools.selectTools(a != nil && a.canViewPages, groups...)
 	if library != nil && req.Tools {
 		// Stable tool prefix across turns. Web access is authorized at dispatch.
-		availableTools = append(libraryReadingTools.selectTools(req.Vision, toolGroupReading), webTools...)
+		availableTools = append(libraryReadingTools.selectTools(req.Vision, toolGroupReading),
+			chatTools.selectTools(req.Vision, toolGroupLibraryDiscovery, toolGroupUserDataRead, toolGroupProposal, toolGroupWeb)...)
 	}
 	for _, tool := range availableTools {
 		request.Tools = append(request.Tools, map[string]any{"name": tool.Name, "description": tool.Description, "schema": tool.Schema})
@@ -543,6 +544,10 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 	}
 	usageSink := in.Chat.turnUsageSink(req.Model, in.UsageSink)
+	resources := agentToolContext{chat: in.Chat, document: a}
+	if library != nil {
+		resources.allowDocument = library.containsDocument
+	}
 	workerCanContinue := false
 	complete, err := runPiWorker(ctx, root, request, func(e piEvent) error {
 		switch e.Type {
@@ -652,7 +657,6 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return []any{map[string]string{"type": "text", "text": `{"error":"tool_not_allowed","message":"This tool is unavailable. Use an available tool or answer with the evidence already obtained."}`}}, nil
 		}
 
-		resources := agentToolContext{chat: in.Chat, document: a}
 		if tool.Group != toolGroupReading {
 			if library != nil && tool.Group == toolGroupWeb && !in.Chat.WebSearch {
 				return []any{map[string]string{"type": "text", "text": `{"error":"web_not_authorized"}`}}, nil

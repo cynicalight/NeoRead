@@ -23,7 +23,7 @@ type LibraryChatScope struct {
 	Label           string   `json:"label,omitempty"`
 }
 
-type libraryPaper struct {
+type libraryPaperMetadata struct {
 	ID                string   `json:"documentId"`
 	Title             string   `json:"title"`
 	TranslatedTitle   string   `json:"translatedTitle"`
@@ -34,11 +34,15 @@ type libraryPaper struct {
 	Folders           []string `json:"folders"`
 	ReadingStatus     string   `json:"readingStatus"`
 	Remark            string   `json:"remark"`
-	Type              string   `json:"type"`
 	OverviewAvailable bool     `json:"overviewAvailable"`
-	CorpusReady       bool     `json:"corpusReady"`
-	Revision          string   `json:"corpusRevision"`
-	Fingerprint       string   `json:"fingerprint"`
+}
+
+type libraryPaper struct {
+	libraryPaperMetadata
+	Type        string `json:"type"`
+	CorpusReady bool   `json:"corpusReady"`
+	Revision    string `json:"corpusRevision"`
+	Fingerprint string `json:"fingerprint"`
 }
 
 type libraryNotice struct {
@@ -90,25 +94,14 @@ func (s *Server) newLibraryCorpus(ctx context.Context, scope LibraryChatScope, m
 			addSmart(mentionKey(m))
 		}
 	}
-	rows, err := s.Store.DB.QueryContext(ctx, `SELECT d.id,d.type,d.title,d.author,coalesce(d.metadata->>'$.translatedTitle',''),
- substr(coalesce(d.metadata->>'$.date',''),1,4),coalesce(d.metadata->>'$.venue',''),coalesce(d.metadata->>'$.remark',''),
- d.tags,d.folders,d.reading_status,coalesce(c.revision,''),coalesce(c.fingerprint,''),
- EXISTS(SELECT 1 FROM document_overviews o WHERE o.document_id=d.id AND o.body->>'$.corpusRevision'=c.revision AND o.body->>'$.compilerVersion'=? AND o.body->>'$.status' IN ('partial','complete') AND json_type(o.body,'$.content')='object')
- FROM documents d LEFT JOIN document_corpora c ON c.document_id=d.id WHERE d.deleted_at='' AND d.type IN ('pdf','epub') ORDER BY d.title COLLATE NOCASE,d.id`, overviewVersion)
+	rows, err := s.Store.DB.QueryContext(ctx, "SELECT "+libraryMetadataColumns+",d.type,coalesce(c.revision,''),coalesce(c.fingerprint,'')"+libraryMetadataFrom+libraryMetadataOrder, overviewVersion)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var p libraryPaper
-		var tags, folders string
-		if err = rows.Scan(&p.ID, &p.Type, &p.Title, &p.Author, &p.TranslatedTitle, &p.Year, &p.Venue, &p.Remark, &tags, &folders, &p.ReadingStatus, &p.Revision, &p.Fingerprint, &p.OverviewAvailable); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal([]byte(tags), &p.Tags); err != nil {
-			return nil, err
-		}
-		if err = json.Unmarshal([]byte(folders), &p.Folders); err != nil {
+		if err = p.scan(rows, &p.Type, &p.Revision, &p.Fingerprint); err != nil {
 			return nil, err
 		}
 		if !included[p.ID] && !p.inScope(scope, mentions, smart) {
@@ -122,6 +115,31 @@ func (s *Server) newLibraryCorpus(ctx context.Context, scope LibraryChatScope, m
 		}
 	}
 	return l, rows.Err()
+}
+
+const liveLibraryDocuments = "d.deleted_at='' AND d.type IN ('pdf','epub')"
+const libraryMetadataColumns = `d.id,d.title,coalesce(d.metadata->>'$.translatedTitle',''),d.author,
+ substr(coalesce(d.metadata->>'$.date',''),1,4),coalesce(d.metadata->>'$.venue',''),d.tags,d.folders,d.reading_status,
+ coalesce(d.metadata->>'$.remark',''),EXISTS(SELECT 1 FROM document_overviews o WHERE o.document_id=d.id
+ AND o.body->>'$.corpusRevision'=c.revision AND o.body->>'$.compilerVersion'=? AND o.body->>'$.status' IN ('partial','complete') AND json_type(o.body,'$.content')='object')`
+const libraryMetadataFrom = " FROM documents d LEFT JOIN document_corpora c ON c.document_id=d.id WHERE " + liveLibraryDocuments
+const libraryMetadataOrder = " ORDER BY d.title COLLATE NOCASE,d.id"
+
+func (p *libraryPaperMetadata) scan(row rowScanner, extra ...any) error {
+	var tags, folders []byte
+	fields := []any{&p.ID, &p.Title, &p.TranslatedTitle, &p.Author, &p.Year, &p.Venue, &tags, &folders, &p.ReadingStatus, &p.Remark, &p.OverviewAvailable}
+	if err := row.Scan(append(fields, extra...)...); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(tags, &p.Tags); err != nil {
+		return err
+	}
+	return json.Unmarshal(folders, &p.Folders)
+}
+
+func (l *libraryCorpus) containsDocument(id string) bool {
+	_, ok := l.byID[id]
+	return ok
 }
 
 func mentionKey(m ChatMention) string {
@@ -138,19 +156,8 @@ func mentionKey(m ChatMention) string {
 }
 
 func (p libraryPaper) inScope(s LibraryChatScope, mentions []ChatMention, smart map[string][]string) bool {
-	hasTags := func(tags []string) bool {
-		for _, tag := range tags {
-			if !slices.ContainsFunc(p.Tags, func(t string) bool { return strings.EqualFold(t, tag) }) {
-				return false
-			}
-		}
-		return true
-	}
-	folder := func(name string) bool {
-		return slices.ContainsFunc(p.Folders, func(f string) bool {
-			return strings.EqualFold(f, name) || strings.HasPrefix(strings.ToLower(f), strings.ToLower(name)+"/")
-		})
-	}
+	hasTags := func(tags []string) bool { return matchLibraryTags(p.Tags, tags, false) }
+	folder := func(name string) bool { return inLibraryFolder(p.Folders, name, true) }
 	category := func(key string) bool { return len(smart[key]) > 0 && hasTags(smart[key]) }
 	if s.Mode == "all" {
 		return true
@@ -489,6 +496,20 @@ func (l *libraryCorpus) record(doc string, ev documentEvidence) {
 	l.evidence[ev.SourceID] = libraryEvidence{ev, doc, l.byID[doc].Fingerprint, "section"}
 }
 
+// Search hits initially carry text and a hash. Take the locator only from the
+// current original passage once its identity and verbatim text both match.
+func (ev libraryEvidence) verifiedPassage(c *documentCorpus) (documentPassage, bool) {
+	if ev.PageImage != nil || ev.DocumentID != c.DocumentID || ev.Revision != c.Revision || ev.Fingerprint != c.Fingerprint {
+		return documentPassage{}, false
+	}
+	for _, p := range c.Passages {
+		if ev.SourceID == ev.DocumentID+"-"+p.ID && p.Text == ev.Text && sourceKey(p.Text) == ev.Hash {
+			return p, true
+		}
+	}
+	return documentPassage{}, false
+}
+
 func (l *libraryCorpus) verifiedReferences(ctx context.Context, text string) ([]libraryEvidence, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -500,7 +521,7 @@ func (l *libraryCorpus) verifiedReferences(ctx context.Context, text string) ([]
 	}
 	for _, key := range sources {
 		ev, ok := l.evidence[key]
-		if !ok || seen[key] {
+		if !ok || ev.SourceID != key || seen[key] {
 			continue
 		}
 		seen[key] = true
@@ -524,17 +545,10 @@ func (l *libraryCorpus) verifiedReferences(ctx context.Context, text string) ([]
 			}
 			continue
 		}
-		verified := false
-		for _, p := range c.Passages {
-			if ev.DocumentID+"-"+p.ID == key && p.Text == ev.Text && sourceKey(p.Text) == ev.Hash {
-				ev.Location = p.Location
-				ev.Precision = p.Precision
-				verified = true
-				refs = append(refs, ev)
-				break
-			}
-		}
-		if !verified {
+		if p, ok := ev.verifiedPassage(c); ok {
+			ev.Location, ev.Precision = p.Location, p.Precision
+			refs = append(refs, ev)
+		} else {
 			l.notice(ctx, ev.DocumentID, "paper_changed")
 		}
 	}

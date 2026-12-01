@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -25,6 +26,7 @@ var errUserDataArguments = errors.New("invalid user data arguments")
 var errUserDataDocument = errors.New("document outside chat scope")
 
 type userDataArguments struct {
+	allowRelated      func(string) bool
 	documentID        *string
 	kind              string
 	onlyOpenQuestions bool
@@ -106,6 +108,7 @@ func (t agentToolContext) readUserData(ctx context.Context, name string, raw jso
 	if err != nil {
 		return nil, err
 	}
+	args.allowRelated = t.allowDocument
 	result, err := read(ctx, s, docID, args)
 	if err != nil {
 		return nil, err
@@ -115,15 +118,21 @@ func (t agentToolContext) readUserData(ctx context.Context, name string, raw jso
 }
 
 func userDataTool(name, title, description, schema string, read userDataReader) agentToolSpec {
+	return readOnlyTool(toolGroupUserDataRead, name, title, description, schema, func(ctx context.Context, t agentToolContext, args json.RawMessage) (map[string]any, error) {
+		return t.readUserData(ctx, name, args, read)
+	})
+}
+
+func readOnlyTool(group agentToolGroup, name, title, description, schema string, read func(context.Context, agentToolContext, json.RawMessage) (map[string]any, error)) agentToolSpec {
 	return agentToolSpec{
 		Name: name, Description: description, Schema: json.RawMessage(schema),
-		Group: toolGroupUserDataRead, SupportsDocumentID: true, SideEffectFree: true,
+		Group: group, SupportsDocumentID: group == toolGroupUserDataRead, SideEffectFree: true,
 		execute: func(ctx context.Context, t agentToolContext, args json.RawMessage) (json.RawMessage, error) {
 			v := ToolActivity{ID: id(), Kind: "tool", Tool: name, Title: title, Status: "running"}
 			if err := t.chat.recordTool(v); err != nil {
 				return nil, err
 			}
-			result, err := t.readUserData(ctx, name, args, read)
+			result, err := read(ctx, t, args)
 			v.Status = "completed"
 			if err != nil {
 				v.Status = "failed"
@@ -168,7 +177,7 @@ func paperSummary(doc Document) map[string]any {
 	}
 }
 
-func getPaperMetadata(ctx context.Context, s *Server, docID string, _ userDataArguments) (map[string]any, error) {
+func getPaperMetadata(ctx context.Context, s *Server, docID string, q userDataArguments) (map[string]any, error) {
 	doc, err := s.Store.documentContext(ctx, docID)
 	if errors.Is(err, sql.ErrNoRows) || doc.DeletedAt != "" {
 		return nil, errUserDataDocument
@@ -181,6 +190,13 @@ func getPaperMetadata(ctx context.Context, s *Server, docID string, _ userDataAr
 	if err != nil {
 		return nil, err
 	}
+	var ids []string
+	if err = json.Unmarshal([]byte(related), &ids); err != nil {
+		return nil, err
+	}
+	if q.allowRelated != nil {
+		ids = slices.DeleteFunc(ids, func(id string) bool { return !q.allowRelated(id) })
+	}
 	overview, err := s.overviewForDocument(ctx, doc, false)
 	if err != nil {
 		return nil, err
@@ -188,7 +204,7 @@ func getPaperMetadata(ctx context.Context, s *Server, docID string, _ userDataAr
 	result := paperSummary(doc)
 	result["author"], result["doi"], result["arxiv"] = doc.Author, doc.Metadata.DOI, doc.Metadata.ArXiv
 	result["favorite"], result["rating"] = doc.Favorite, doc.Metadata.Rating
-	result["related"], result["overviewStatus"] = json.RawMessage(related), overview.Status
+	result["related"], result["overviewStatus"] = ids, overview.Status
 	return result, nil
 }
 
@@ -237,7 +253,7 @@ func listPaperAnnotations(ctx context.Context, s *Server, docID string, q userDa
 	return map[string]any{"total": total, "truncated": total > len(items), "items": items}, rows.Err()
 }
 
-func listRelatedPapers(ctx context.Context, s *Server, docID string, _ userDataArguments) (map[string]any, error) {
+func listRelatedPapers(ctx context.Context, s *Server, docID string, q userDataArguments) (map[string]any, error) {
 	rows, err := s.Store.DB.QueryContext(ctx, "SELECT id,title,metadata,tags,folders,reading_status"+liveRelatedPapers, docID)
 	if err != nil {
 		return nil, err
@@ -249,6 +265,9 @@ func listRelatedPapers(ctx context.Context, s *Server, docID string, _ userDataA
 		var metadata, tags, folders []byte
 		if err := rows.Scan(&d.ID, &d.Title, &metadata, &tags, &folders, &d.ReadingStatus); err != nil {
 			return nil, err
+		}
+		if q.allowRelated != nil && !q.allowRelated(d.ID) {
+			continue
 		}
 		if err := json.Unmarshal(metadata, &d.Metadata); err != nil {
 			return nil, err

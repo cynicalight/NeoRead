@@ -20,7 +20,7 @@ func TestRegistryToolSelection(t *testing.T) {
 		{true, []agentToolGroup{toolGroupWeb}, []string{"web_search", "web_fetch"}},
 		{true, []agentToolGroup{toolGroupReading, toolGroupWeb}, []string{"get_outline", "search_document", "read_passage", "read_pdf_pages", "web_search", "web_fetch"}},
 		{true, []agentToolGroup{toolGroupWeb, toolGroupReading, toolGroupReading}, []string{"get_outline", "search_document", "read_passage", "read_pdf_pages", "web_search", "web_fetch"}},
-		{true, []agentToolGroup{toolGroupProposal, toolGroupLibraryDiscovery}, []string{"propose_paper_edits", "propose_note_update", "propose_annotation"}},
+		{true, []agentToolGroup{toolGroupProposal, toolGroupLibraryDiscovery}, []string{"propose_paper_edits", "propose_note_update", "propose_annotation", "list_library_taxonomy", "filter_papers"}},
 		{true, nil, nil},
 	} {
 		selected := chatTools.selectTools(tc.vision, tc.groups...)

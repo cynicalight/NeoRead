@@ -23,6 +23,9 @@ type annotationProposalPayload struct {
 const unverifiedAnchor proposalProblem = "unverified_anchor"
 
 func (t agentToolContext) verifiedAnchor(ctx context.Context, doc Document, sourceID, blockID string) (documentEvidence, error) {
+	if library := t.chat.Library; library != nil {
+		return library.verifiedAnnotationAnchor(ctx, doc, sourceID, blockID)
+	}
 	a := t.document
 	if a == nil || a.corpus == nil || a.corpus.DocumentID != doc.ID || a.sessionID != t.chat.SessionID || sourceID == "" && blockID == "" {
 		return documentEvidence{}, unverifiedAnchor
@@ -67,6 +70,35 @@ func (t agentToolContext) verifiedAnchor(ctx context.Context, doc Document, sour
 	return documentEvidence{}, unverifiedAnchor
 }
 
+func (l *libraryCorpus) verifiedAnnotationAnchor(ctx context.Context, doc Document, sourceID, blockID string) (documentEvidence, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	key := sourceID
+	if key == "" {
+		key = blockID
+		if ev, ok := l.evidence[key]; !ok || ev.DocumentID != doc.ID {
+			key = doc.ID + "-" + blockID
+		}
+	}
+	ev, ok := l.evidence[key]
+	if !ok || ev.DocumentID != doc.ID || (blockID != "" && blockID != key && doc.ID+"-"+blockID != key) {
+		return documentEvidence{}, unverifiedAnchor
+	}
+	corpus, notice, err := l.load(ctx, doc.ID)
+	if err != nil {
+		return documentEvidence{}, err
+	}
+	if notice != nil {
+		return documentEvidence{}, unverifiedAnchor
+	}
+	p, ok := ev.verifiedPassage(corpus)
+	if !ok || ev.SourceID != key || p.Text == "" || !validLocation(p.Location, doc.Type) {
+		return documentEvidence{}, unverifiedAnchor
+	}
+	ev.BlockID, ev.Location, ev.Text = p.ID, p.Location, p.Text
+	return ev.documentEvidence, nil
+}
+
 func readQuestion(ctx context.Context, db proposalQuery, docID, annotationID string) (Annotation, error) {
 	var body []byte
 	err := db.QueryRowContext(ctx, "SELECT body FROM annotations WHERE id=? AND document_id=? AND json_extract(body,'$.kind')='question'", annotationID, docID).Scan(&body)
@@ -98,6 +130,19 @@ func proposeAnnotation(ctx context.Context, t agentToolContext, raw json.RawMess
 	req.Action = "create"
 	if decodeProposalArgs(raw, &req) != nil {
 		return nil, invalidProposalArgs
+	}
+	if l := t.chat.Library; l != nil && req.Action == "create" && req.DocumentID == nil {
+		key := req.SourceID
+		if key == "" {
+			key = req.BlockID
+		}
+		l.mu.Lock()
+		ev, ok := l.evidence[key]
+		l.mu.Unlock()
+		if !ok {
+			return nil, unverifiedAnchor
+		}
+		req.DocumentID = &ev.DocumentID
 	}
 	docID, err := t.resolveDocumentID(req.DocumentID)
 	if err != nil {

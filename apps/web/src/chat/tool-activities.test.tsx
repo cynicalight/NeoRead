@@ -68,6 +68,8 @@ it("labels document and proposal tools without exposing RPC names", async () => 
   document.body.append(host);
   const root = createRoot(host);
   const cases = [
+    ["list_library_taxonomy", "查看书库分类与标签", "folder-tree"],
+    ["filter_papers", "按条件筛选论文", "list-filter"],
     ["get_paper_metadata", "查看论文信息", "file-text"],
     ["get_paper_note", "读取论文笔记", "notebook-pen"],
     ["list_annotations", "查看论文批注", "highlighter"],
