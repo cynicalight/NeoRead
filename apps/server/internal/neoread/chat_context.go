@@ -32,6 +32,8 @@ type chatEntry struct {
 
 // Private request metadata: never accepted from HTTP clients or documents.
 type chatInput struct {
+	Library                *libraryCorpus
+	libraryEffort          string
 	Mentions               []ChatMention
 	proposals              []ActionProposal
 	proposalEvent          func(ActionProposal) error

@@ -163,6 +163,10 @@ Worker 只提取固定枚举和计数，Go 接收端再次白名单校验；未�
 
 `paper.title.ai` 记录 AI 标题识别结果，也记录同一次识别生成的译名保存失败。`paper.title_backfill.finish` 记录诊断页手动补译的结果与计数，按 `requestId` 关联模型调用；均不记录原标题或译名。
 
+## 书库聊天
+
+`library_chat.session_created`、`session_updated` 和 `session_deleted` 记录书库会话操作。`library_chat.run_started` 记录运行编号、范围内文档数和提及数。`library_chat.run_finished` 记录同一运行的终态。某篇原文失效时，`library_chat.paper_skipped` 按文档编号记录 `paper_changed` 或 `paper_unavailable`。这些事件仅使用编号、计数和受控状态，问题、标签、目录名称、译文和原文留在业务数据中。
+
 ## 聊天提案确认
 
 `chat.proposal.apply` 和 `chat.proposal.dismiss` 记录请求 ID、提案类型、处理结果及已应用、失败、跳过的项目数。分类和笔记版本冲突保存在对应提案项的 `error` 字段。诊断事件不采集预览、笔记、批注原文或修改理由。

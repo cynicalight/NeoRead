@@ -241,6 +241,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/messages", s.messages)
 	mux.HandleFunc("GET /api/documents/{id}/messages/{message}/sources/{source}", s.validateChatEvidence)
 	mux.HandleFunc("POST /api/documents/{id}/chat", s.chat)
+	mux.HandleFunc("GET /api/library/chat-sessions", s.listLibraryChats)
+	mux.HandleFunc("POST /api/library/chat-sessions", s.createLibraryChat)
+	mux.HandleFunc("PATCH /api/library/chat-sessions/{session}", s.updateLibraryChat)
+	mux.HandleFunc("DELETE /api/library/chat-sessions/{session}", s.deleteLibraryChat)
+	mux.HandleFunc("GET /api/library/chat-sessions/{session}/messages", s.libraryChatMessages)
+	mux.HandleFunc("POST /api/library/chat-sessions/{session}/chat", s.startLibraryChat)
+	mux.HandleFunc("POST /api/library/chat-sessions/{session}/chat/stop", s.stopLibraryChat)
+	mux.HandleFunc("GET /api/library/chat-runs/{run}/stream", s.libraryRunStream)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions", s.listChatSessions)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions", s.createChatSession)
 	mux.HandleFunc("PATCH /api/documents/{id}/chat-sessions/{session}", s.updateChatSession)
@@ -1148,6 +1156,18 @@ func (s *Server) Close() {
 	s.documentMu.Unlock()
 	for _, task := range tasks {
 		<-task.done
+	}
+	s.chatMu.Lock()
+	var libraries []*chatRun
+	for _, run := range s.chatRuns {
+		if run.library {
+			run.cancel()
+			libraries = append(libraries, run)
+		}
+	}
+	s.chatMu.Unlock()
+	for _, run := range libraries {
+		<-run.done
 	}
 	s.ocrDownload.close()
 }

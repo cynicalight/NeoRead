@@ -146,6 +146,12 @@ func OpenStore(root string) (*Store, error) {
  CREATE INDEX IF NOT EXISTS messages_session ON messages(document_id,json_extract(body,'$.sessionId'));
  CREATE TABLE IF NOT EXISTS chat_runs(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS chat_runs_session ON chat_runs(session_id);
+ CREATE TABLE IF NOT EXISTS library_chat_sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL,provider TEXT NOT NULL,scope_json TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS library_chat_messages(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES library_chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL,created_at TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS library_chat_messages_session ON library_chat_messages(session_id);
+ CREATE TABLE IF NOT EXISTS library_chat_runs(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES library_chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS library_chat_runs_session ON library_chat_runs(session_id);
+ CREATE TABLE IF NOT EXISTS library_chat_conversations(session_id TEXT NOT NULL REFERENCES library_chat_sessions(id) ON DELETE CASCADE,connection_key TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(session_id,connection_key));
  CREATE TABLE IF NOT EXISTS chat_agent_runs(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL);`)
 	if err != nil {
 		db.Close()
@@ -171,6 +177,13 @@ func OpenStore(root string) (*Store, error) {
 	// A process restart cannot resume an in-flight provider call. Preserve the
 	// transcript; the UI may explicitly retry the unanswered question.
 	if _, err = db.Exec(`UPDATE chat_runs SET body=json_set(body,'$.status',CASE WHEN EXISTS(SELECT 1 FROM messages m WHERE m.document_id=json_extract(chat_runs.body,'$.documentId') AND json_extract(m.body,'$.sessionId')=chat_runs.session_id AND m.rowid>(SELECT rowid FROM messages WHERE id=json_extract(chat_runs.body,'$.userMessageId')) AND json_extract(m.body,'$.role')='assistant') THEN 'completed' ELSE 'interrupted' END,'$.error','应用已重启，请同步会话记录') WHERE json_extract(body,'$.status')='running'`); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err = db.Exec(`UPDATE library_chat_runs AS r SET body=json_set(body,'$.status',CASE WHEN EXISTS(
+ SELECT 1 FROM library_chat_messages m JOIN library_chat_messages u ON u.id=r.body->>'$.userMessageId'
+ WHERE m.session_id=r.session_id AND u.session_id=m.session_id AND m.rowid>u.rowid AND m.body->>'$.role'='assistant')
+ THEN 'completed' ELSE 'interrupted' END,'$.error','应用已重启，请同步会话记录') WHERE body->>'$.status'='running'`); err != nil {
 		db.Close()
 		return nil, err
 	}

@@ -5617,6 +5617,341 @@
                 },
             },
         },
+      "/api/library/chat-sessions": {
+        "get": {
+          "operationId": "libraryChatSessions",
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/LibraryChatSession"
+                    }
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "post": {
+          "operationId": "createLibraryChatSession",
+          "requestBody": {
+            "required": false,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryChatPatch"
+                }
+              }
+            }
+          },
+          "responses": {
+            "201": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LibraryChatSession"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}": {
+        "patch": {
+          "operationId": "updateLibraryChatSession",
+          "parameters": [
+            {
+              "name": "session",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryChatPatch"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LibraryChatSession"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "delete": {
+          "operationId": "deleteLibraryChatSession",
+          "parameters": [
+            {
+              "name": "session",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "ok": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "ok"
+                    ]
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/messages": {
+        "get": {
+          "operationId": "libraryChatMessages",
+          "parameters": [
+            {
+              "name": "session",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/LibraryChatMessages"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/chat": {
+        "post": {
+          "operationId": "streamLibraryChat",
+          "parameters": [
+            {
+              "name": "session",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryChatRequest"
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Managed chat SSE. Reconnecting replays the run from the start.",
+              "content": {
+                "text/event-stream": {
+                  "schema": {
+                    "type": "string"
+                  },
+                  "x-event-schema": {
+                    "$ref": "#/components/schemas/ChatStreamEvent"
+                  }
+                }
+              },
+              "headers": {
+                "X-NeoRead-Run-ID": {
+                  "schema": {
+                    "type": "string"
+                  },
+                  "description": "Use this run ID for replay."
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/chat/stop": {
+        "post": {
+          "operationId": "stopLibraryChat",
+          "parameters": [
+            {
+              "name": "session",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Success",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "ok": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "ok"
+                    ]
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-runs/{run}/stream": {
+        "get": {
+          "operationId": "streamLibraryChatRun",
+          "parameters": [
+            {
+              "name": "run",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Managed chat SSE. Reconnecting replays the run from the start.",
+              "content": {
+                "text/event-stream": {
+                  "schema": {
+                    "type": "string"
+                  },
+                  "x-event-schema": {
+                    "$ref": "#/components/schemas/ChatStreamEvent"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/documents/{id}/chat-sessions":
         {
           "get":
@@ -7028,6 +7363,8 @@
                                   "$ref": "#/components/schemas/DocumentLocation",
                                 },
                               "sourceId": { "type": "string" },
+                              "documentId": { "type": "string" },
+                              "fingerprint": { "type": "string" },
                               "blockId": { "type": "string" },
                               "pageImage":
                                 {
@@ -7227,6 +7564,8 @@
                                   "$ref": "#/components/schemas/DocumentLocation",
                                 },
                               "sourceId": { "type": "string" },
+                              "documentId": { "type": "string" },
+                              "fingerprint": { "type": "string" },
                               "blockId": { "type": "string" },
                               "pageImage":
                                 {
@@ -8521,6 +8860,175 @@
                   "finishedAt": { "type": "string" },
                 },
             },
+          "LibraryChatScope": {
+            "type": "object",
+            "description": "Resolved for every new turn. all includes live PDF and EPUB documents, filtered intersects the selected folder and tags with the smart category, and custom starts from the explicit document IDs. Explicit IDs and turn mentions add documents.",
+            "properties": {
+              "mode": {
+                "enum": [
+                  "all",
+                  "filtered",
+                  "custom"
+                ]
+              },
+              "documentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "folder": {
+                "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "smartCategoryId": {
+                "type": "string"
+              },
+              "label": {
+                "description": "Display only. Never used to identify or list sessions.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "LibraryChatPatch": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "scope": {
+                "$ref": "#/components/schemas/LibraryChatScope"
+              }
+            }
+          },
+          "LibraryChatSession": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "provider": {
+                "type": "string"
+              },
+              "scope": {
+                "$ref": "#/components/schemas/LibraryChatScope"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string"
+              },
+              "latestRun": {
+                "$ref": "#/components/schemas/ChatRun"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "provider",
+              "scope",
+              "createdAt",
+              "updatedAt"
+            ]
+          },
+          "LibraryChatMessages": {
+            "type": "object",
+            "properties": {
+              "messages": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Message"
+                }
+              },
+              "latestRun": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ChatRun"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "messages",
+              "latestRun"
+            ]
+          },
+          "LibraryChatRequest": {
+            "type": "object",
+            "properties": {
+              "question": {
+                "type": "string",
+                "maxLength": 16000
+              },
+              "webSearch": {
+                "type": "boolean"
+              },
+              "skill": {
+                "type": "string"
+              },
+              "mentions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatMention"
+                },
+                "maxItems": 32
+              },
+              "effort": {
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              },
+              "regenerate": {
+                "type": "boolean"
+              },
+              "continueRunId": {
+                "type": "string"
+              }
+            },
+            "anyOf": [
+              {
+                "required": [
+                  "question"
+                ]
+              },
+              {
+                "required": [
+                  "regenerate"
+                ],
+                "properties": {
+                  "regenerate": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "required": [
+                  "continueRunId"
+                ]
+              }
+            ]
+          },
           "DocumentChatSession":
             {
               "type": "object",

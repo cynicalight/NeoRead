@@ -702,6 +702,9 @@ export interface Provider {
   status: string;
 }
 export interface SourceReference {
+  /** Owning paper and verified original-file fingerprint for library citations. */
+  documentId?: string;
+  fingerprint?: string;
   /** Rendered page evidence, separate from extracted text. */
   pageImage?: {
     page: number;
@@ -1166,4 +1169,40 @@ export interface DocumentChatSession {
   createdAt: string;
   updatedAt: string;
   latestRun?: ChatRun;
+}
+
+/** Evaluated for each new turn. Explicit document IDs and turn mentions add to the selected scope. */
+export interface LibraryChatScope {
+  mode: "all" | "filtered" | "custom";
+  documentIds?: string[];
+  folder?: string;
+  tags?: string[];
+  smartCategoryId?: string;
+  /** Display name only. Session identity is independent of category names. */
+  label?: string;
+}
+
+export interface LibraryChatSession extends Omit<
+  DocumentChatSession,
+  "documentId"
+> {
+  scope: LibraryChatScope;
+}
+
+export type LibraryChatRequest = (
+  | { question: string }
+  | { regenerate: true; question?: string }
+  | { continueRunId: string; question?: string }
+) & {
+  webSearch?: boolean;
+  skill?: string;
+  mentions?: ChatMention[];
+  effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+  regenerate?: boolean;
+  continueRunId?: string;
+};
+
+export interface LibraryChatMessages {
+  messages: Message[];
+  latestRun: ChatRun | null;
 }

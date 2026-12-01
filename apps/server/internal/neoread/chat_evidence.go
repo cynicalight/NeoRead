@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 )
 
 func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, text, provider string, reasoning ...string) error {
@@ -79,19 +80,24 @@ func (s *Server) validateChatEvidence(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "原文版本已更新，历史引用位置需要重新确认")
 		return
 	}
-	if e = s.Store.DB.QueryRowContext(r.Context(), "SELECT body FROM messages WHERE id=? AND document_id=?", r.PathValue("message"), d.ID).Scan(&body); e != nil {
+	var library bool
+	if e = s.Store.DB.QueryRowContext(r.Context(), `SELECT body,0 FROM messages WHERE id=?1 AND document_id=?2
+ UNION ALL SELECT m.body,1 FROM library_chat_messages m WHERE m.id=?1 AND EXISTS (
+ SELECT 1 FROM json_each(m.body,'$.references') j WHERE j.value->>'$.documentId'=?2) LIMIT 1`, r.PathValue("message"), d.ID).Scan(&body, &library); e != nil {
 		fail(w, 404, "引用不存在")
 		return
 	}
 	var message struct {
 		Role       string `json:"role"`
 		References []struct {
-			PageImage *documentPageImage `json:"pageImage"`
-			SourceID  string             `json:"sourceId"`
-			BlockID   string             `json:"blockId"`
-			Revision  string             `json:"corpusRevision"`
-			Hash      string             `json:"contentHash"`
-			Text      string             `json:"text"`
+			DocumentID  string             `json:"documentId"`
+			Fingerprint string             `json:"fingerprint"`
+			PageImage   *documentPageImage `json:"pageImage"`
+			SourceID    string             `json:"sourceId"`
+			BlockID     string             `json:"blockId"`
+			Revision    string             `json:"corpusRevision"`
+			Hash        string             `json:"contentHash"`
+			Text        string             `json:"text"`
 		} `json:"references"`
 	}
 	if json.Unmarshal([]byte(body), &message) != nil || message.Role != "assistant" {
@@ -108,6 +114,12 @@ func (s *Server) validateChatEvidence(w http.ResponseWriter, r *http.Request) {
 	for _, ref := range message.References {
 		if (ref.SourceID != key && (ref.BlockID == "" || ref.BlockID != key)) || ref.Revision != revision {
 			continue
+		}
+		if library {
+			if ref.DocumentID != d.ID || ref.Fingerprint != fingerprint || !strings.HasPrefix(ref.BlockID, d.ID+"-") {
+				continue
+			}
+			ref.BlockID = strings.TrimPrefix(ref.BlockID, d.ID+"-")
 		}
 		if ref.PageImage != nil {
 			_, image, err := s.cachedPageImage(d.ID, revision, ref.PageImage.Page)

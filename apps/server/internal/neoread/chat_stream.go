@@ -127,7 +127,7 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 		}
 	}
 	contextWarning := ""
-	if in.Chat != nil && (len(in.images()) == 0 || in.Chat.SessionID != "") {
+	if in.Chat != nil && in.Chat.Library == nil && (len(in.images()) == 0 || in.Chat.SessionID != "") {
 		d, docErr := s.Store.Document(documentID)
 		if docErr == nil {
 			if _, fileErr := os.Stat(s.Store.File(d)); fileErr == nil {
@@ -163,15 +163,18 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			}
 		}
 	}
-	if in.Chat != nil && in.Chat.Agent == nil {
+	if in.Chat != nil && in.Chat.Agent == nil && in.Chat.Library == nil {
 		in.Prompt = in.Chat.legacyPrompt() + readingLocationPrompt(in.Chat.ReadingLocation) + contextWarning
 	}
 	service := s.generationService(config)
 
-	if _, err := s.Store.DB.Exec("INSERT OR IGNORE INTO chat_usage_coverage(document_id,history_complete) VALUES(?,1)", documentID); err != nil {
-		finalErr = generationError(ErrorSave, "无法保存聊天统计")
-		_ = out.send("error", map[string]string{"error": finalErr.Error()})
-		return
+	library := in.Chat != nil && in.Chat.Library != nil
+	if !library {
+		if _, err := s.Store.DB.Exec("INSERT OR IGNORE INTO chat_usage_coverage(document_id,history_complete) VALUES(?,1)", documentID); err != nil {
+			finalErr = generationError(ErrorSave, "无法保存聊天统计")
+			_ = out.send("error", map[string]string{"error": finalErr.Error()})
+			return
+		}
 	}
 	usageTarget, usageStarted := requestID, started
 	if run, ok := w.(*chatRun); ok {
@@ -179,7 +182,7 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 		if stamp, err := time.Parse(time.RFC3339Nano, run.record.StartedAt); err == nil {
 			usageStarted = stamp
 		}
-		if in.Chat.piResume != nil {
+		if in.Chat.piResume != nil && !library {
 			if err := s.Store.restoreChatUsage(ctx, in.Chat); err != nil {
 				finalErr = generationError(ErrorSave, "无法读取本轮调用统计")
 				_ = out.send("error", map[string]string{"error": finalErr.Error()})
@@ -187,7 +190,9 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			}
 		}
 	}
-	service.usageSink = s.processingUsageSink(documentID, "chat", usageTarget)
+	if !library {
+		service.usageSink = s.processingUsageSink(documentID, "chat", usageTarget)
+	}
 	citations := &webCitationStream{normalize: func(text string) string { return in.Chat.normalizeWebCitations(text) }}
 	result, err := service.Generate(ctx, in, true, func(e ProviderEvent) error {
 		if e.Reasoning != "" {
@@ -203,6 +208,9 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			return out.send("fallback", map[string]string{"message": e.Fallback})
 		}
 
+		if library {
+			return nil
+		}
 		text := e.Text
 		if in.Chat != nil && in.Chat.WebSearch {
 			text = citations.feed(text)
@@ -236,7 +244,12 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 		in.Chat.finishUsage(usageStarted)
 	}
 	if err == nil {
-		if _, err = s.Store.Document(documentID); err != nil {
+		if library {
+			result.Text, err = s.saveLibraryAnswer(ctx, in.Chat, result.Text, result.Reasoning)
+			if err != nil {
+				err = generationError(ErrorSave, "无法保存书库回答与来源")
+			}
+		} else if _, err = s.Store.Document(documentID); err != nil {
 			err = generationError(ErrorCanceled, "文档已不可用")
 		} else if in.Chat != nil && in.Chat.Agent != nil {
 			err = s.saveDocumentAgentAnswer(ctx, in.Chat.Agent, result.Text, result.Provider, result.Reasoning)
@@ -253,6 +266,11 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			_ = out.send("error", map[string]string{"error": err.Error()})
 		}
 		return
+	}
+	if library {
+		if finalErr = out.send("delta", map[string]string{"text": result.Text}); finalErr != nil {
+			return
+		}
 	}
 	if usage := in.Chat.usageSnapshot(); usage != nil {
 		if finalErr = out.send("usage", usage); finalErr != nil {

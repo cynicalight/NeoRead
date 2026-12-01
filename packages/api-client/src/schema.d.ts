@@ -5294,6 +5294,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/library/chat-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["libraryChatSessions"];
+        put?: never;
+        post: operations["createLibraryChatSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/chat-sessions/{session}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteLibraryChatSession"];
+        options?: never;
+        head?: never;
+        patch: operations["updateLibraryChatSession"];
+        trace?: never;
+    };
+    "/api/library/chat-sessions/{session}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["libraryChatMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/chat-sessions/{session}/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["streamLibraryChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/chat-sessions/{session}/chat/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["stopLibraryChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/chat-runs/{run}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["streamLibraryChatRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/chat-sessions": {
         parameters: {
             query?: never;
@@ -6108,6 +6204,8 @@ export interface components {
                 kind?: "selection" | "section";
                 location: components["schemas"]["DocumentLocation"];
                 sourceId?: string;
+                documentId?: string;
+                fingerprint?: string;
                 blockId?: string;
                 pageImage?: components["schemas"]["PageImageEvidence"];
                 corpusRevision?: string;
@@ -6218,6 +6316,8 @@ export interface components {
                 kind?: "selection" | "section";
                 location: components["schemas"]["DocumentLocation"];
                 sourceId?: string;
+                documentId?: string;
+                fingerprint?: string;
                 blockId?: string;
                 pageImage?: components["schemas"]["PageImageEvidence"];
                 corpusRevision?: string;
@@ -6766,6 +6866,47 @@ export interface components {
             startedAt: string;
             finishedAt?: string;
         };
+        /** @description Resolved for every new turn. all includes live PDF and EPUB documents, filtered intersects the selected folder and tags with the smart category, and custom starts from the explicit document IDs. Explicit IDs and turn mentions add documents. */
+        LibraryChatScope: {
+            /** @enum {unknown} */
+            mode: "all" | "filtered" | "custom";
+            documentIds?: string[];
+            folder?: string;
+            tags?: string[];
+            smartCategoryId?: string;
+            /** @description Display only. Never used to identify or list sessions. */
+            label?: string;
+        };
+        LibraryChatPatch: {
+            title?: string;
+            scope?: components["schemas"]["LibraryChatScope"];
+        };
+        LibraryChatSession: {
+            id: string;
+            title: string;
+            provider: string;
+            scope: components["schemas"]["LibraryChatScope"];
+            createdAt: string;
+            updatedAt: string;
+            latestRun?: components["schemas"]["ChatRun"];
+        };
+        LibraryChatMessages: {
+            messages: components["schemas"]["Message"][];
+            latestRun: components["schemas"]["ChatRun"] | null;
+        };
+        LibraryChatRequest: {
+            question?: string;
+            webSearch?: boolean;
+            skill?: string;
+            mentions?: components["schemas"]["ChatMention"][];
+            /** @enum {unknown} */
+            effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+            regenerate?: boolean;
+            continueRunId?: string;
+        } | unknown | {
+            /** @constant */
+            regenerate: true;
+        } | unknown;
         DocumentChatSession: {
             id: string;
             documentId: string;
@@ -6810,4 +6951,267 @@ export interface components {
     pathItems: never;
 }
 export type $defs = Record<string, never>;
-export type operations = Record<string, never>;
+export interface operations {
+    libraryChatSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryChatSession"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createLibraryChatSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["LibraryChatPatch"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryChatSession"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteLibraryChatSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateLibraryChatSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryChatPatch"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryChatSession"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    libraryChatMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryChatMessages"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    streamLibraryChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Managed chat SSE. Reconnecting replays the run from the start. */
+            200: {
+                headers: {
+                    /** @description Use this run ID for replay. */
+                    "X-NeoRead-Run-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    stopLibraryChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    streamLibraryChatRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Managed chat SSE. Reconnecting replays the run from the start. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+}

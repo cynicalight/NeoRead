@@ -10,6 +10,8 @@ import (
 
 // piCheckpoint 只写本地运行记录，不作为回答或已接受的对话发布。
 type piCheckpoint struct {
+	LibraryEvidence     map[string]libraryEvidence  `json:"libraryEvidence,omitempty"`
+	LibraryUsage        *ChatTurnUsage              `json:"libraryUsage,omitempty"`
 	Proposals           []ActionProposal            `json:"proposals,omitempty"`
 	RunID               string                      `json:"runId"`
 	Binding             string                      `json:"binding"`
@@ -27,11 +29,14 @@ type piCheckpoint struct {
 	CanContinue         bool                        `json:"canContinue"`
 }
 type chatRunInput struct {
-	QuestionKey string   `json:"questionKey"`
-	Text        string   `json:"text"`
-	Images      [][]byte `json:"images,omitempty"`
-	Skill       string   `json:"skill,omitempty"`
-	ConfigKey   string   `json:"configKey"`
+	LibraryVersions map[string][2]string `json:"libraryVersions,omitempty"`
+	LibraryScope    *LibraryChatScope    `json:"libraryScope,omitempty"`
+	Effort          string               `json:"effort,omitempty"`
+	QuestionKey     string               `json:"questionKey"`
+	Text            string               `json:"text"`
+	Images          [][]byte             `json:"images,omitempty"`
+	Skill           string               `json:"skill,omitempty"`
+	ConfigKey       string               `json:"configKey"`
 }
 
 func chatRunQuestionKey(user Message) string {
@@ -62,7 +67,7 @@ func (s *Server) checkpointChat(run *chatRun, checkpoint *piCheckpoint) error {
 	next.Checkpoint = checkpoint
 	next.Resumable = checkpoint.CanContinue
 	next.Events = append([]chatRunEvent(nil), run.events...)
-	saved, err := s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(next), next.ID, next.SessionID)
+	saved, err := s.Store.DB.Exec("UPDATE "+run.table()+" SET body=? WHERE id=? AND session_id=?", jsonText(next), next.ID, next.SessionID)
 	if err != nil {
 		return generationError(ErrorSave, "无法保存继续位置，当前生成已停止")
 	}
@@ -84,7 +89,7 @@ func (s *Server) invalidateChatCheckpoint(run *chatRun) {
 	}
 	run.record.Resumable = false
 	// 主错误路径仍会保存终态；这里先撤销继续资格，避免旧检查点被误用。
-	_, _ = s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(run.record), run.record.ID, run.record.SessionID)
+	_, _ = s.Store.DB.Exec("UPDATE "+run.table()+" SET body=? WHERE id=? AND session_id=?", jsonText(run.record), run.record.ID, run.record.SessionID)
 }
 
 func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {

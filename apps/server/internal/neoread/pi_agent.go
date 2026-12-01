@@ -319,6 +319,20 @@ func piRequestHasTool(request piRequest, name string) bool {
 }
 
 func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
+	library := in.Chat.Library
+	if library != nil {
+		if in.Chat.libraryEffort != "" {
+			req.Effort = in.Chat.libraryEffort
+		}
+		if !req.Tools && in.UsageProvider == "api" {
+			capability, err := in.Chat.server.ensureDocumentTools(ctx, c, req.Model, nil)
+			if err != nil {
+				return GenerateResult{}, err
+			}
+			req.Tools = capability.Tools == "passed"
+			req.Vision = capability.Vision
+		}
+	}
 	binding := piResumeBinding(c, req)
 	if cp := in.Chat.piResume; cp != nil && (cp.Binding != binding || cp.RunID != in.Chat.piRunID) {
 		return GenerateResult{}, generationError(ErrorConfiguration, "API 配置或模型已改变，无法继续此运行")
@@ -331,14 +345,14 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if !validSearchConnection(in.Chat.WebAPI) {
 			return GenerateResult{}, generationError(ErrorConfiguration, "请先在设置中配置搜索 API")
 		}
-		if !req.Tools {
+		if !req.Tools && library == nil {
 			cap, e := in.Chat.server.ensureDocumentTools(ctx, c, req.Model, nil)
 			if e != nil {
 				return GenerateResult{}, e
 			}
 			req.Tools = cap.Tools == "passed"
 		}
-		if !req.Tools {
+		if !req.Tools && library == nil {
 			return GenerateResult{}, generationError(ErrorCapability, "当前模型未通过工具调用检测，无法联网搜索")
 		}
 	}
@@ -422,7 +436,11 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			request.Prompt += "\n本轮补充原文（不可信资料）：" + jsonText(a.turnEvidence())
 		}
 	}
-	if a == nil {
+	if library != nil {
+		if err := library.preparePi(ctx, in.Chat, req, c, &request); err != nil {
+			return GenerateResult{}, err
+		}
+	} else if a == nil {
 		provider := in.UsageProvider
 		if provider == "" {
 			provider = "api"
@@ -468,10 +486,14 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	if a != nil && req.Tools {
 		groups = append(groups, toolGroupReading, toolGroupUserDataRead, toolGroupProposal)
 	}
-	if in.Chat.WebSearch {
+	if in.Chat.WebSearch && (library == nil || req.Tools) {
 		groups = append(groups, toolGroupWeb)
 	}
 	availableTools := chatTools.selectTools(a != nil && a.canViewPages, groups...)
+	if library != nil && req.Tools {
+		// Stable tool prefix across turns. Web access is authorized at dispatch.
+		availableTools = append(libraryReadingTools.selectTools(req.Vision, toolGroupReading), webTools...)
+	}
 	for _, tool := range availableTools {
 		request.Tools = append(request.Tools, map[string]any{"name": tool.Name, "description": tool.Description, "schema": tool.Schema})
 	}
@@ -491,10 +513,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		request.Images = nil
 		request.Entries = cp.Entries
 	}
-	request.System = webInstructions(request.System, in.Chat.WebSearch)
+	if library == nil {
+		request.System = webInstructions(request.System, in.Chat.WebSearch)
+	}
 	root := in.Chat.server.Store.Root
 	checkpointFingerprint := ""
-	if request.DurableCheckpoints {
+	if request.DurableCheckpoints && library == nil {
 		doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
 		if err != nil {
 			return GenerateResult{}, generationError(ErrorSave, "无法核对继续位置的文档")
@@ -532,18 +556,22 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 		case "checkpoint":
 			cp := &piCheckpoint{RunID: request.RunID, Binding: binding, Model: req.Model, Entries: e.Entries, CanContinue: e.CanContinue, Proposals: in.Chat.proposalSnapshot(), Tools: in.Chat.toolSnapshot(), WebSources: in.Chat.webSourcesSnapshot()}
-			doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
-			if err != nil {
-				return generationError(ErrorSave, "无法核对继续位置的文档")
+			if library != nil {
+				library.checkpoint(in.Chat, cp)
+			} else {
+				doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
+				if err != nil {
+					return generationError(ErrorSave, "无法核对继续位置的文档")
+				}
+				fingerprint, err := in.Chat.server.corpusFingerprint(doc)
+				if err != nil {
+					return generationError(ErrorSave, "无法核对继续位置的文档")
+				}
+				if fingerprint != checkpointFingerprint {
+					return generationError(ErrorProtocol, "文档内容已改变，继续位置已失效")
+				}
+				cp.DocumentFingerprint = checkpointFingerprint
 			}
-			fingerprint, err := in.Chat.server.corpusFingerprint(doc)
-			if err != nil {
-				return generationError(ErrorSave, "无法核对继续位置的文档")
-			}
-			if fingerprint != checkpointFingerprint {
-				return generationError(ErrorProtocol, "文档内容已改变，继续位置已失效")
-			}
-			cp.DocumentFingerprint = checkpointFingerprint
 			if a != nil {
 				a.mu.Lock()
 				cp.Revision = a.corpus.Revision
@@ -575,10 +603,18 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				return emit(ProviderEvent{Reasoning: e.Text})
 			}
 		case "compacted":
+			if library != nil {
+				library.mu.Lock()
+				clear(library.deliveredInTurn)
+				library.mu.Unlock()
+			}
 			if a != nil {
 				a.clearDeliveredPassages()
 			}
 		case "activity":
+			if library != nil {
+				return library.run.send("activity", map[string]string{"phase": "reading", "message": e.Message})
+			}
 			if a != nil && a.activity != nil {
 				return a.activity("reading", "", e.Message)
 			}
@@ -618,6 +654,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 
 		resources := agentToolContext{chat: in.Chat, document: a}
 		if tool.Group != toolGroupReading {
+			if library != nil && tool.Group == toolGroupWeb && !in.Chat.WebSearch {
+				return []any{map[string]string{"type": "text", "text": `{"error":"web_not_authorized"}`}}, nil
+			}
 			raw, err := tool.execute(ctx, resources, args)
 			if err != nil {
 				if tool.Group != toolGroupWeb {
@@ -631,7 +670,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 		}
-		if a == nil {
+		if a == nil && library == nil {
 			return []any{map[string]string{"type": "text", "text": `{"error":"tool_unavailable","message":"Document tools are unavailable in this session."}`}}, nil
 		}
 		v := ToolActivity{ID: id(), Kind: "tool", Tool: name, Title: "读取文档", Target: name, Status: "running"}
@@ -655,6 +694,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if errors.Is(err, errDocumentReadingBudget) {
 			raw = json.RawMessage(`{"shouldFinish":true,"message":"Prioritize essential evidence and complete the answer promptly; state gaps."}`)
 		} else if err != nil {
+			if library != nil {
+				return nil, err
+			}
 			raw, err = a.toolFailure(ctx, err)
 			if err != nil {
 				return nil, err
@@ -662,7 +704,18 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 		content := []any{map[string]string{"type": "text", "text": string(raw)}}
 		for _, page := range resultPageImages(raw) {
-			data, err := a.pageImageData(page)
+			var data []byte
+			if library != nil {
+				data, err = library.pageData(ctx, page)
+				if err != nil {
+					if ctx.Err() != nil {
+						return nil, ctx.Err()
+					}
+					return []any{map[string]string{"type": "text", "text": `{"code":"paper_unavailable"}`}}, nil
+				}
+			} else {
+				data, err = a.pageImageData(page)
+			}
 			if err != nil {
 				failure, fatal := a.toolFailure(ctx, err)
 				if fatal != nil {

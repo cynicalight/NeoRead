@@ -32,6 +32,10 @@ import type {
   ChatMention,
   ChatRun,
   DocumentChatSession,
+  LibraryChatScope,
+  LibraryChatRequest,
+  LibraryChatSession,
+  LibraryChatMessages,
   Document,
   DocumentOverview,
   OverviewJob,
@@ -891,6 +895,40 @@ export const api = {
       `/api/chat/proposals/${encodeURIComponent(id)}/dismiss`,
       { method: "POST" },
     ),
+  libraryChatSessions: (signal?: AbortSignal) =>
+    request<LibraryChatSession[]>("/api/library/chat-sessions", { signal }),
+  createLibraryChatSession: (
+    input: { title?: string; scope?: LibraryChatScope } = {},
+    signal?: AbortSignal,
+  ) =>
+    request<LibraryChatSession>("/api/library/chat-sessions", {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+        : AbortSignal.timeout(30_000),
+    }),
+  updateLibraryChatSession: (
+    session: string,
+    patch: { title?: string; scope?: LibraryChatScope },
+  ) =>
+    request<LibraryChatSession>(librarySessionPath(session), {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteLibraryChatSession: (session: string) =>
+    request<{ ok: boolean }>(librarySessionPath(session), { method: "DELETE" }),
+  libraryChatMessages: (session: string, signal?: AbortSignal) =>
+    request<LibraryChatMessages>(librarySessionPath(session) + "/messages", {
+      signal,
+    }),
+  stopLibraryChat: (session: string, signal?: AbortSignal) =>
+    request<{ ok: boolean }>(librarySessionPath(session) + "/chat/stop", {
+      method: "POST",
+      signal,
+    }),
+  streamLibraryChat,
+  streamLibraryChatRun,
   chatSessions: (id: string, signal?: AbortSignal) =>
     request<DocumentChatSession[]>(`/api/documents/${id}/chat-sessions`, {
       signal,
@@ -1219,10 +1257,59 @@ export async function watchChatRun(
   signal: AbortSignal,
   emit: (event: ChatStreamEvent) => void,
 ) {
-  const response = await diagnosticFetch(
+  return consumeRunEvents(
     `/api/documents/${id}/chat-sessions/${sessionId}/runs/${runId}/events`,
-    { headers: { Authorization: `Bearer ${sessionToken}` }, signal },
+    {},
+    signal,
+    emit,
   );
+}
+
+function librarySessionPath(id: string) {
+  return "/api/library/chat-sessions/" + encodeURIComponent(id);
+}
+
+export function streamLibraryChat(
+  session: string,
+  input: LibraryChatRequest,
+  signal: AbortSignal,
+  emit: (event: ChatStreamEvent) => void,
+) {
+  return consumeRunEvents(
+    librarySessionPath(session) + "/chat",
+    { method: "POST", body: JSON.stringify(input) },
+    signal,
+    emit,
+  );
+}
+
+export function streamLibraryChatRun(
+  run: string,
+  signal: AbortSignal,
+  emit: (event: ChatStreamEvent) => void,
+) {
+  return consumeRunEvents(
+    "/api/library/chat-runs/" + encodeURIComponent(run) + "/stream",
+    {},
+    signal,
+    emit,
+  );
+}
+
+async function consumeRunEvents(
+  path: string,
+  init: RequestInit,
+  signal: AbortSignal,
+  emit: (event: ChatStreamEvent) => void,
+) {
+  const response = await diagnosticFetch(path, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${sessionToken}`,
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+    },
+    signal,
+  });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     const message = data.error || `读取运行失败 (${response.status})`;

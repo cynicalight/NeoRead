@@ -22,19 +22,33 @@ func (s *Store) installChatProposalIndex() error {
 		return err
 	}
 	defer tx.Rollback()
-	var installed bool
-	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_proposals')").Scan(&installed); err != nil || installed {
+	var installed, upgraded bool
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='chat_proposals'), EXISTS(SELECT 1 FROM pragma_table_info('chat_proposals') WHERE name='library_message_id')").Scan(&installed, &upgraded); err != nil || upgraded {
 		return err
 	}
-	_, err = tx.Exec(`CREATE TABLE chat_proposals(id TEXT PRIMARY KEY, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, document_id TEXT NOT NULL, created_at TEXT NOT NULL);
-	CREATE INDEX chat_proposals_message ON chat_proposals(message_id);
-	-- A legacy duplicate has no unambiguous owner. Never bind it to an arbitrary message.
-	INSERT INTO chat_proposals SELECT p.value->>'$.id',m.id,m.document_id,p.value->>'$.createdAt'
-	FROM messages m,json_each(m.body,'$.proposals') p
-	WHERE m.body->>'$.role'='assistant' AND p.type='object' AND (p.value->>'$.id')<>'' AND (p.value->>'$.createdAt')<>''
-	GROUP BY p.value->>'$.id' HAVING count(*)=1;
-	CREATE TRIGGER index_assistant_proposals AFTER INSERT ON messages WHEN NEW.body->>'$.role'='assistant' AND json_type(NEW.body,'$.proposals')='array'
-	BEGIN INSERT INTO chat_proposals SELECT value->>'$.id',NEW.id,NEW.document_id,value->>'$.createdAt' FROM json_each(NEW.body,'$.proposals'); END;`)
+	if installed {
+		if _, err = tx.Exec(`DROP TRIGGER index_assistant_proposals; ALTER TABLE chat_proposals RENAME TO old_chat_proposals; DROP INDEX chat_proposals_message;`); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`CREATE TABLE chat_proposals(id TEXT PRIMARY KEY,message_id TEXT REFERENCES messages(id) ON DELETE CASCADE,library_message_id TEXT REFERENCES library_chat_messages(id) ON DELETE CASCADE,document_id TEXT,created_at TEXT NOT NULL,CHECK((message_id IS NULL) <> (library_message_id IS NULL)));
+ CREATE INDEX chat_proposals_message ON chat_proposals(message_id);
+ CREATE INDEX chat_proposals_library_message ON chat_proposals(library_message_id);`)
+	if err != nil {
+		return err
+	}
+	if installed {
+		_, err = tx.Exec(`INSERT INTO chat_proposals(id,message_id,document_id,created_at) SELECT id,message_id,document_id,created_at FROM old_chat_proposals; DROP TABLE old_chat_proposals`)
+	} else {
+		_, err = tx.Exec(`INSERT INTO chat_proposals(id,message_id,document_id,created_at) SELECT p.value->>'$.id',m.id,m.document_id,p.value->>'$.createdAt' FROM messages m,json_each(m.body,'$.proposals') p WHERE m.body->>'$.role'='assistant' AND p.type='object' AND (p.value->>'$.id')<>'' AND (p.value->>'$.createdAt')<>'' GROUP BY p.value->>'$.id' HAVING count(*)=1`)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`CREATE TRIGGER index_assistant_proposals AFTER INSERT ON messages WHEN NEW.body->>'$.role'='assistant' AND json_type(NEW.body,'$.proposals')='array'
+ BEGIN INSERT INTO chat_proposals(id,message_id,document_id,created_at) SELECT value->>'$.id',NEW.id,NEW.document_id,value->>'$.createdAt' FROM json_each(NEW.body,'$.proposals'); END;
+ CREATE TRIGGER IF NOT EXISTS index_library_proposals AFTER INSERT ON library_chat_messages WHEN NEW.body->>'$.role'='assistant' AND json_type(NEW.body,'$.proposals')='array'
+ BEGIN INSERT INTO chat_proposals(id,library_message_id,created_at) SELECT value->>'$.id',NEW.id,value->>'$.createdAt' FROM json_each(NEW.body,'$.proposals'); END;`)
 	if err != nil {
 		return err
 	}
@@ -43,6 +57,7 @@ func (s *Store) installChatProposalIndex() error {
 
 type savedProposal struct {
 	ActionProposal
+	library   bool
 	messageID string
 	index     int
 }
@@ -50,8 +65,9 @@ type savedProposal struct {
 func loadChatProposal(ctx context.Context, tx *sql.Tx, proposalID string) (savedProposal, error) {
 	var p savedProposal
 	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT m.id,j.key,j.value FROM chat_proposals cp JOIN messages m ON m.id=cp.message_id, json_each(m.body,'$.proposals') j
-	WHERE cp.id=? AND m.body->>'$.role'='assistant' AND j.value->>'$.id'=cp.id`, proposalID).Scan(&p.messageID, &p.index, &raw)
+	err := tx.QueryRowContext(ctx, `SELECT cp.library_message_id IS NOT NULL,coalesce(m.id,l.id),j.key,j.value FROM chat_proposals cp
+ LEFT JOIN messages m ON m.id=cp.message_id LEFT JOIN library_chat_messages l ON l.id=cp.library_message_id,
+ json_each(coalesce(m.body,l.body),'$.proposals') j WHERE cp.id=? AND coalesce(m.body,l.body)->>'$.role'='assistant' AND j.value->>'$.id'=cp.id`, proposalID).Scan(&p.library, &p.messageID, &p.index, &raw)
 	if err == nil {
 		err = json.Unmarshal(raw, &p.ActionProposal)
 	}
@@ -62,7 +78,11 @@ func loadChatProposal(ctx context.Context, tx *sql.Tx, proposalID string) (saved
 }
 
 func (p *savedProposal) save(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, "UPDATE messages SET body=json_set(body,?,json(?)) WHERE id=?", fmt.Sprintf("$.proposals[%d]", p.index), jsonText(p.ActionProposal), p.messageID)
+	table := "messages"
+	if p.library {
+		table = "library_chat_messages"
+	}
+	_, err := tx.ExecContext(ctx, "UPDATE "+table+" SET body=json_set(body,?,json(?)) WHERE id=?", fmt.Sprintf("$.proposals[%d]", p.index), jsonText(p.ActionProposal), p.messageID)
 	return err
 }
 
