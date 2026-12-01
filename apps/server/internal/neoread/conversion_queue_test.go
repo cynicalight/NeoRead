@@ -491,3 +491,22 @@ func TestPauseCancelsAutomaticConversion(t *testing.T) {
 		t.Fatal("paused document's automatic conversion claimed again")
 	}
 }
+
+// A captioned table converted before its caption is translated still reaches
+// the command line text and the Markdown export.
+func TestConvertedTableOutputBeforeCaption(t *testing.T) {
+	s, _, m := formulaFixture(t)
+	conv, _ := conversionItem(m.Blocks[1])
+	conv.Status, conv.TableMarkdown = "complete", tableResult
+	if err := s.saveConversionRow("doc", conv); err != nil {
+		t.Fatal(err)
+	}
+	w := request(t, s, "GET", "/api/documents/doc/text?side=translation", nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `| A |`) {
+		t.Fatalf("text: %d %s", w.Code, w.Body.String())
+	}
+	w = request(t, s, "GET", "/api/documents/doc/translations/export", nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "| A |") {
+		t.Fatalf("export: %d %s", w.Code, w.Body.String())
+	}
+}

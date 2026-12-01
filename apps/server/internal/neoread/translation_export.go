@@ -50,7 +50,8 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 	complete := 0
 	for _, item := range items {
 		translations[item.BlockID] = item
-		if item.Status == "complete" && (item.FormulaMarkdown != "" || len(item.Sentences) > 0 || item.Table != nil && item.Table.Markdown != "") {
+		// A converted table counts on its own, whatever its caption's status.
+		if item.Status == "complete" && (item.FormulaMarkdown != "" || len(item.Sentences) > 0) || item.Table != nil && item.Table.Markdown != "" {
 			complete++
 		}
 	}
