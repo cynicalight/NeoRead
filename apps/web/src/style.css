@@ -3309,6 +3309,10 @@ kbd {
   gap: 4px;
   overflow: hidden;
 }
+/* Widths are fitted to the pane in PaperLibrary; never scroll sideways. */
+.paper-table [data-slot="table-container"] {
+  overflow-x: hidden;
+}
 .paper-table table {
   table-layout: fixed;
 }

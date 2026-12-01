@@ -149,6 +149,7 @@ import { PAPER_DRAG_TYPE } from "./PaperSidebar";
 import { JournalRankBadges } from "./JournalRankBadges";
 import {
   dragHorizontally,
+  fitColumnWidths,
   resizeBoundary,
   columnMinimums,
   resizeStep,
@@ -400,6 +401,7 @@ export function PaperLibrary({
   const [minimumWidths, setMinimumWidths] = useState<
     Partial<Record<TableColumn, number>>
   >({});
+  const [tableSpace, setTableSpace] = useState(0);
   const visibleColumnKey = columnControls.visible.join(",");
   useLayoutEffect(() => {
     const root = listRef.current;
@@ -411,27 +413,41 @@ export function PaperLibrary({
           ? previous
           : measured,
       );
+      setTableSpace(root.clientWidth);
     };
     measure();
     const observer = new ResizeObserver(measure);
+    observer.observe(root);
     root
       .querySelectorAll(".paper-column-heading")
       .forEach((heading) => observer.observe(heading));
     return () => observer.disconnect();
   }, [loading, table, visibleColumnKey]);
-  const columnWidths = {
+  const savedWidths: Partial<Record<TableColumn, number>> = {
     ...defaultColumnWidths,
     ...prefs.columnWidths,
     ...draftWidths,
   };
   for (const column of columnControls.visible) {
-    const width = columnWidths[column];
+    const width = savedWidths[column];
     if (width !== undefined)
-      columnWidths[column] = Math.max(width, minimumWidths[column] ?? 0);
+      savedWidths[column] = Math.max(width, minimumWidths[column] ?? 0);
   }
-  const tableWidth = columnControls.visible.reduce(
-    (sum, c) => sum + (columnWidths[c] ?? Math.max(160, minimumWidths[c] ?? 0)),
-    32 + (picking ? 32 : 0),
+  // The table never exceeds the pane: adding columns or a narrower window
+  // squeezes saved widths instead of scrolling horizontally. The trailing
+  // menu column and the batch checkbox column are 32px each.
+  const columnWidths = fitColumnWidths(
+    savedWidths,
+    columnControls.visible,
+    tableSpace - 32 - (picking ? 32 : 0),
+    minimumWidths,
+  );
+  // Columns squeezed by fitting are saved at their displayed width alongside a
+  // resize, so releasing the drag does not refit the columns that just moved.
+  const fittedWidths = Object.fromEntries(
+    columnControls.visible
+      .filter((c) => columnWidths[c] !== savedWidths[c])
+      .map((c) => [c, columnWidths[c]]),
   );
   // Once the title has an explicit width, spare space belongs to a blank
   // column so resizing any boundary (including the last) stays under the pointer.
@@ -483,10 +499,11 @@ export function PaperLibrary({
         spareWidth = result.spareWidth;
         current = { ...current, ...result.widths };
         changedWidths = { ...changedWidths, ...result.widths };
-        setDraftWidths(changedWidths);
+        setDraftWidths({ ...fittedWidths, ...changedWidths });
       },
       () => {
-        if (Object.keys(changedWidths).length) saveColumnWidths(changedWidths);
+        if (Object.keys(changedWidths).length)
+          saveColumnWidths({ ...fittedWidths, ...changedWidths });
         setDraftWidths(undefined);
       },
     );
@@ -499,16 +516,18 @@ export function PaperLibrary({
     const dx = { ArrowLeft: -resizeStep, ArrowRight: resizeStep }[e.key];
     if (!dx) return;
     e.preventDefault();
-    saveColumnWidths(
-      resizeBoundary(
-        headerWidths(e.currentTarget),
+    const current = headerWidths(e.currentTarget);
+    saveColumnWidths({
+      ...fittedWidths,
+      ...resizeBoundary(
+        current,
         left,
         right,
         dx,
         columnMinimums(e.currentTarget.closest("tr")!),
         spareTableWidth(e.currentTarget),
       ).widths,
-    );
+    });
   };
   const saveDetailWidth = (width: number) =>
     void savePaperPreferences((p) => ({ ...p, detailWidth: width }));
@@ -951,13 +970,7 @@ export function PaperLibrary({
                 </div>
               ) : table ? (
                 <div className="paper-list paper-table" ref={listRef}>
-                  <Table
-                    {...columnControls.target()}
-                    style={{
-                      width: "100%",
-                      minWidth: tableWidth,
-                    }}
-                  >
+                  <Table {...columnControls.target()} style={{ width: "100%" }}>
                     <caption className="sr-only">论文库</caption>
                     <TableHeader>
                       <TableRow>

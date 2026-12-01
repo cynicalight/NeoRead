@@ -1720,10 +1720,6 @@ it.each([
       expect(
         host.querySelector<HTMLTableElement>(".paper-table table")!.style.width,
       ).toBe("100%");
-      expect(
-        host.querySelector<HTMLTableElement>(".paper-table table")!.style
-          .minWidth,
-      ).toBe(columnOrder[2] === "title" ? "672px" : "656px");
       expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
       await press(edge!, "pointerup", 416);
       expect(prefs().columnWidths).toHaveProperty("title", 416);
@@ -1839,10 +1835,6 @@ it("stops the final metadata boundary when there is no spare space", async () =>
     expect(
       host.querySelector<HTMLTableElement>(".paper-table table")!.style.width,
     ).toBe("100%");
-    expect(
-      host.querySelector<HTMLTableElement>(".paper-table table")!.style
-        .minWidth,
-    ).toBe("656px");
     expect(
       host.querySelector<HTMLElement>('th[data-column="title"]')!.style.width,
     ).toBe("400px");
@@ -2186,7 +2178,6 @@ it("keeps resizing after hiding the last column and persists the expanded width"
         table.querySelector<HTMLElement>('th[data-column="authors"]')!.style
           .width,
       ).toBe(`${authors}px`);
-      expect(table.style.minWidth).toBe(`${title + authors + 32}px`);
       expect(table.style.width).toBe("100%");
     }
     expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
@@ -2233,12 +2224,6 @@ it("compresses visible columns in order when dragging the second boundary", asyn
       [500, 48, 48, 48],
     ]) {
       await press(edge, "pointermove", 560 + dx);
-      expect(
-        Number.parseFloat(
-          host.querySelector<HTMLTableElement>(".paper-table table")!.style
-            .minWidth,
-        ),
-      ).toBeLessThanOrEqual(958);
       for (const [column, width] of Object.entries({
         title: 400,
         authors: 160 + Math.min(dx, 222),
@@ -2349,10 +2334,6 @@ it("compresses columns to the left in nearest-first order and stops at their min
             .width,
         ).toBe(`${width}px`);
       }
-      expect(
-        host.querySelector<HTMLTableElement>(".paper-table table")!.style
-          .minWidth,
-      ).toBe("520px");
     }
     expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
     await press(edge, "pointerup", -591);
@@ -2445,12 +2426,6 @@ it("accounts for consumed and released spare space across repeated drag reversal
         host.querySelector<HTMLElement>('th[data-column="authors"]')!.style
           .width,
       ).toBe(`${width}px`);
-      expect(
-        Number.parseFloat(
-          host.querySelector<HTMLTableElement>(".paper-table table")!.style
-            .minWidth,
-        ),
-      ).toBeLessThanOrEqual(672);
     }
     await press(edge, "pointerup", 760);
     expect(prefs().columnWidths).toEqual({ title: 400, authors: 240 });
