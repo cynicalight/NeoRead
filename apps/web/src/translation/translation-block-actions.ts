@@ -7,7 +7,11 @@ import type {
   ReaderSelection,
   TranslationBlock,
 } from "@neoread/core";
-import { BlockActions, blockActionsHold } from "../BlockActions";
+import {
+  BlockActions,
+  blockActionsHold,
+  type BlockTool,
+} from "../BlockActions";
 import { copyText } from "../chat/clipboard";
 import { restoredSource, translatedText } from "./reflow";
 
@@ -30,10 +34,13 @@ export class TranslationHover<B extends Block> {
   private id?: string;
   private marked?: HTMLElement;
   private leaving?: ReturnType<typeof setTimeout>;
+  /** The tool labels last rendered, so a state change re-renders only when needed. */
+  private toolKey = "";
 
   constructor(
     private onAction: (block: B, action: PDFBlockAction) => void,
     onLeave: () => void,
+    private tools: (block: B) => BlockTool[] = () => [],
   ) {
     this.host.className = "translation-block-actions";
     this.host.addEventListener("pointerover", () => this.stay());
@@ -89,13 +96,24 @@ export class TranslationHover<B extends Block> {
       this.hideActions();
       return;
     }
-    if (this.block !== block) {
-      this.block = block;
-      this.root.render(
-        createElement(BlockActions<B>, { block, onAction: this.onAction }),
-      );
-    }
+    this.render(block);
     paragraph.append(this.host);
+  }
+
+  private render(block: B) {
+    const tools = this.tools(block);
+    const key = tools.map((tool) => tool.label).join("\0");
+    if (this.block === block && this.toolKey === key) return;
+    this.block = block;
+    this.toolKey = key;
+    this.root.render(
+      createElement(BlockActions<B>, { block, onAction: this.onAction, tools }),
+    );
+  }
+
+  /** Re-renders a shown toolbar after its paragraph's translation changed. */
+  refresh() {
+    if (this.block && this.host.isConnected) this.render(this.block);
   }
 
   clear() {

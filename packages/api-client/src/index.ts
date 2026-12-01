@@ -522,11 +522,16 @@ export const api = {
     notesMarkdown: string,
     signal?: AbortSignal,
   ) => fetchMarkdownExport(id, "zip", signal, { sources, notesMarkdown }),
-  /** `table` redoes only a table's conversion, keeping its caption translation. */
-  translate: (id: string, blockId = "", force = false, table = false) =>
+  translate: (id: string, blockId = "", force = false) =>
     request<{ queued: boolean }>(`/api/documents/${id}/translations`, {
       method: "POST",
-      body: JSON.stringify({ blockId, force, table }),
+      body: JSON.stringify({ blockId, force }),
+    }),
+  /** Converts one block's image now, leaving any text translation untouched. */
+  convert: (id: string, blockId: string) =>
+    request<{ queued: boolean }>(`/api/documents/${id}/conversions`, {
+      method: "POST",
+      body: JSON.stringify({ blockId }),
     }),
   /** Queues the entire page range through the shared translation workers. */
   translateRange: (

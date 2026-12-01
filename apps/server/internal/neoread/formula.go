@@ -5,11 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -107,30 +104,9 @@ func generateConversion(ctx context.Context, service *GenerationService, input A
 }
 
 // Failed formulas wait for an explicit retry instead of repeating automatically.
-func needsFormulaConversion(b PDFBlock, t TranslationBlock) bool {
-	return isFormula(b) && b.Image != "" && t.Status != "complete" && t.Status != "idle" && t.Status != "failed"
-}
-
-func needsImageConversion(b PDFBlock, t TranslationBlock) bool {
-	return needsFormulaConversion(b, t) || needsTableConversion(b, t)
-}
-
-func hasPendingConversions(m layoutManifest, items []TranslationBlock) bool {
-	saved := make(map[string]TranslationBlock, len(items))
-	for _, t := range items {
-		saved[t.BlockID] = t
-	}
-	for _, b := range m.Blocks {
-		if needsImageConversion(b, saved[b.ID]) {
-			return true
-		}
-	}
-	return false
-}
-
-// Formula and table workers come from the reading settings; 0 turns conversion off.
 const (
-	defaultFormulaConcurrency = 2
+	defaultFormulaConcurrency = 4
+	minFormulaConcurrency     = 1
 	maxFormulaConcurrency     = 5
 )
 
@@ -142,151 +118,21 @@ func (s *Server) formulaConcurrency() int {
 	if s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&body) == nil {
 		_ = json.Unmarshal([]byte(body), &settings)
 	}
-	if v := settings.FormulaConcurrency; v != nil && *v >= 0 && *v <= maxFormulaConcurrency {
+	switch v := settings.FormulaConcurrency; {
+	case v == nil || *v > maxFormulaConcurrency:
+		return defaultFormulaConcurrency
+	case *v < minFormulaConcurrency:
+		// Releases before the image queue saved 0 to turn conversion off.
+		// That setting no longer exists; such libraries run the slowest pace.
+		return minFormulaConcurrency
+	default:
 		return *v
 	}
-	return defaultFormulaConcurrency
 }
 
 // With conversion off, unconverted formulas and tables become idle: they show
 // the original image (or a retained earlier result), leave progress, and are
 // not requeued.
-func (s *Server) skipImageConversions(documentID string, m layoutManifest) error {
-	items, err := s.translations(documentID, m)
-	if err != nil {
-		return err
-	}
-	saved := make(map[string]TranslationBlock, len(items))
-	for _, t := range items {
-		saved[t.BlockID] = t
-	}
-	for _, b := range m.Blocks {
-		t := saved[b.ID]
-		if needsTableConversion(b, t) {
-			err = s.saveTableConversion(documentID, b, "idle", "", "")
-		} else if needsFormulaConversion(b, t) {
-			t.Status, t.Error, t.FormulaMarkdown = "idle", "", ""
-			err = s.saveTranslation(documentID, t)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// Bounded image workers run independently of text batches. Only complete
-// provider responses are saved; each save publishes through the translation SSE.
-func (s *Server) convertImageBlocks(ctx context.Context, documentID string, m layoutManifest, workers int) error {
-	items, err := s.translations(documentID, m)
-	if err != nil {
-		return err
-	}
-	saved := map[string]TranslationBlock{}
-	for _, t := range items {
-		saved[t.BlockID] = t
-	}
-	var blocks []PDFBlock
-	for _, b := range m.Blocks {
-		if needsImageConversion(b, saved[b.ID]) {
-			blocks = append(blocks, b)
-		}
-	}
-	if len(blocks) == 0 || workers < 1 {
-		return nil
-	}
-	jobs := make(chan PDFBlock)
-	failures := make(chan error, workers)
-	work, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var wg sync.WaitGroup
-	for range min(workers, len(blocks)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for b := range jobs {
-				convert := func() error { return s.convertFormula(work, documentID, b, saved[b.ID]) }
-				if isTable(b) {
-					convert = func() error { return s.convertTable(work, documentID, b) }
-				}
-				if err := convert(); err != nil {
-					failures <- err
-					cancel()
-					return
-				}
-			}
-		}()
-	}
-send:
-	for _, b := range blocks {
-		select {
-		case jobs <- b:
-		case <-work.Done():
-			break send
-		}
-	}
-	close(jobs)
-	wg.Wait()
-	close(failures)
-	// The first failure cancelled its siblings; report it rather than their ctx errors.
-	if err := <-failures; err != nil {
-		return err
-	}
-	return ctx.Err()
-}
-
-func (s *Server) convertFormula(ctx context.Context, documentID string, b PDFBlock, t TranslationBlock) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	t.Status = "running"
-	t.Error = ""
-	t.FormulaMarkdown = ""
-	if err := s.saveTranslation(documentID, t); err != nil {
-		return err
-	}
-	image, callErr := os.ReadFile(filepath.Join(s.analysisDir(documentID), b.Image))
-	if callErr == nil {
-		service := s.generationService(s.aiConfig())
-		service.usageSink = s.processingUsageSink(documentID, "translating", b.ID)
-		service.timeout = 15 * time.Minute
-		t.FormulaMarkdown, callErr = generateFormula(ctx, service, AIInput{Prompt: formulaPrompt + b.Text, Image: image})
-	}
-	if agentBlocked(callErr) && ctx.Err() == nil {
-		t.Status, t.Error, t.FormulaMarkdown = "pending", "", ""
-		if err := s.saveTranslation(documentID, t); err != nil {
-			return err
-		}
-		return agentBlockedError{callErr}
-	}
-	t.Status = "complete"
-	if callErr != nil {
-		t.Status = "failed"
-		t.Error = callErr.Error()
-	}
-	if ctx.Err() != nil {
-		t.Status = "pending"
-		t.Error = ""
-		t.FormulaMarkdown = ""
-	}
-	if err := s.saveTranslation(documentID, t); err != nil {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if t.Status == "failed" {
-		reason := "provider_error"
-		if strings.Contains(callErr.Error(), "公式转换未返回完整的") {
-			reason = "invalid_formula"
-		} else if errors.Is(callErr, os.ErrNotExist) {
-			reason = "image_missing"
-		}
-		s.diagnosticEvent(slog.LevelError, "translation.item_failed", "documentId", documentID, "blockId", b.ID, "phase", "formula", "reasonCode", reason)
-	}
-	return nil
-}
-
 func (s *Server) translateContent(ctx context.Context, p *Processing, input translationInput) error {
 	finish, err := s.startUsageStage(p.DocumentID, "translating")
 	if err != nil {
@@ -294,65 +140,73 @@ func (s *Server) translateContent(ctx context.Context, p *Processing, input tran
 	}
 	defer finish()
 	wakes := s.processingWakes.Load()
+	p.Phase = "translating"
+	p.Detail = "正在翻译正文"
 	m, ok := input.(layoutManifest)
 	if !ok {
-		// EPUB paragraphs have no formula images to convert.
-		p.Phase = "translating"
-		p.Detail = "正在翻译正文"
+		// EPUB paragraphs have no image conversions.
 		if err = s.Store.saveProcessing(*p); err != nil {
 			return err
 		}
 		textErr := s.settleTranslations(ctx, p, input)
 		return errors.Join(s.waitIfBlocked(p, wakes, textErr), s.refreshTranslationCounts(p, input))
 	}
-	workers := s.formulaConcurrency()
-	if workers == 0 && len(p.TranslationBlocks) > 0 {
-		// An explicit block or range request converts its formulas and tables
-		// even when automatic conversion is off.
-		workers = 1
-	}
-	p.Phase = "translating"
-	p.Detail = "正在翻译正文并转换公式与表格"
-	if workers == 0 {
-		p.Detail = "正在翻译正文"
-		if err = s.skipImageConversions(p.DocumentID, m); err != nil {
-			return err
-		}
-	}
+	// Image conversions queue beside the text, not inside it: the same start
+	// admits both, and neither waits for the other.
+	conversionErr := s.startConversions(p, m)
 	if err = s.Store.saveProcessing(*p); err != nil {
 		return err
 	}
-	items, err := s.translations(p.DocumentID, m)
-	if err == nil && workers > 0 {
-		if err = s.queueTables(p.DocumentID, m, items); err == nil {
-			items, err = s.translations(p.DocumentID, m)
-		}
-	}
-	if err != nil {
-		return err
-	}
-	// Without a vision-capable route every image would be saved as failed and
-	// never retried; text still translates and the stage then waits instead.
-	imagesWaiting := workers > 0 && hasPendingConversions(m, items) && !s.formulaAgentReady(s.aiConfig())
-	result := make(chan error, 1)
-	if imagesWaiting {
-		result <- nil
-	} else {
-		go func() { result <- s.convertImageBlocks(ctx, p.DocumentID, m, workers) }()
-	}
 	textErr := s.settleTranslations(ctx, p, m)
-	if textErr == nil && p.Status != "waiting" {
-		if imagesWaiting {
-			_, _, textErr = s.agentConfigOrWait(p, nil, s.formulaAgentReady, "vision_capability", "公式与表格转换需要能识别图片的模型，完成图片能力测试后继续")
-		} else if workers > 0 {
-			p.Detail = "正文翻译已完成，正在完成公式与表格转换"
-			textErr = s.Store.saveProcessing(*p)
-		}
-	}
-	formulaErr := <-result
 	items, readErr := s.translations(p.DocumentID, m)
 	p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
-	return s.waitIfBlocked(p, wakes, textErr, formulaErr, readErr)
+	return s.waitIfBlocked(p, wakes, textErr, conversionErr, readErr)
+}
+
+// startConversions admits this input's images to the image queue, or records
+// why they must wait. Text translation runs regardless. A run over explicitly
+// requested blocks queues them as explicit requests.
+func (s *Server) startConversions(p *Processing, m layoutManifest) error {
+	var blocks []PDFBlock
+	for _, b := range m.Blocks {
+		if _, _, ok := conversionWork(b); ok {
+			blocks = append(blocks, b)
+		}
+	}
+	if len(blocks) == 0 {
+		return nil
+	}
+	priority := 0
+	if len(p.TranslationBlocks) > 0 {
+		priority = 1
+	}
+	if !s.formulaAgentReady(s.aiConfig()) {
+		// Decide and record the wait under configMu, as agentConfigOrWait does:
+		// a connection change either precedes the second check or wakes the
+		// saved wait.
+		s.configMu.Lock()
+		if !s.formulaAgentReady(s.readAIConfig()) {
+			defer s.configMu.Unlock()
+			// Save the wait first so no worker claims the rows queued next;
+			// the wake then only lifts the wait.
+			p.Converting = &ProcessingStage{Status: "waiting", Detail: "公式与表格转换需要能识别图片的模型，完成图片能力测试后继续"}
+			saved := *p
+			saved.convertingUpdate = true
+			if err := s.Store.saveProcessing(saved); err != nil {
+				return err
+			}
+			return s.queueConversions(p.DocumentID, blocks, false, priority)
+		}
+		s.configMu.Unlock()
+	}
+	if err := s.queueConversions(p.DocumentID, blocks, false, priority); err != nil {
+		return err
+	}
+	s.refreshConversions(p.DocumentID, m, true)
+	if latest, err := s.Store.processing(p.DocumentID); err == nil {
+		p.Converting, p.ConversionsDone, p.ConversionsTotal = latest.Converting, latest.ConversionsDone, latest.ConversionsTotal
+	}
+	return nil
 }
 
 // waitIfBlocked saves the job as waiting when any error is a provider

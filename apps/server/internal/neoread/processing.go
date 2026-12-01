@@ -31,8 +31,16 @@ type Processing struct {
 	TranslationBlocks    []string `json:"translationBlocks,omitempty"`
 	TranslationScopeKind string   `json:"translationScopeKind,omitempty"`
 	// Chapter is a book chapter waiting for its pages to be parsed.
-	Chapter           *PageRange       `json:"chapter,omitempty"`
-	Translating       *ProcessingStage `json:"translating,omitempty"`
+	Chapter     *PageRange       `json:"chapter,omitempty"`
+	Translating *ProcessingStage `json:"translating,omitempty"`
+	// Converting is the image queue's stage: formulas and tables, independent
+	// of text translation.
+	Converting       *ProcessingStage `json:"converting,omitempty"`
+	ConversionsDone  int              `json:"conversionsDone,omitempty"`
+	ConversionsTotal int              `json:"conversionsTotal,omitempty"`
+	// convertingUpdate marks a save from the image queue: only these replace
+	// the conversion stage, so text lane saves never overwrite its progress.
+	convertingUpdate bool
 	lane              string
 	resetStages       bool
 	wakeStages        bool
@@ -126,7 +134,7 @@ func (s *Store) processing(id string) (Processing, error) {
 func (s *Store) saveProcessing(p Processing) error {
 	s.processingWriteMu.Lock()
 	defer s.processingWriteMu.Unlock()
-	if p.lane != "" || p.resetStages || p.wakeStages || p.recoverStages || p.queueTranslation || p.enable {
+	if p.lane != "" || p.resetStages || p.wakeStages || p.recoverStages || p.queueTranslation || p.enable || p.convertingUpdate {
 		current, err := s.processing(p.DocumentID)
 		if err != nil {
 			return err
@@ -404,6 +412,8 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	}
 	var workers sync.WaitGroup
 	workers.Add(1)
+	go func() { defer workers.Done(); s.conversionWorker(ctx) }()
+	workers.Add(1)
 	go func() { defer workers.Done(); s.originalIntegrityWorker(ctx) }()
 	workers.Add(1)
 	go func() {
@@ -421,6 +431,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	if _, e := s.Store.DB.Exec("UPDATE document_corpus_jobs SET status='queued' WHERE status='running'"); e != nil {
 		log.Printf("cannot recover document indexing: %v", e)
 	}
+	s.recoverConversions()
 	if _, e := s.Store.DB.Exec(`INSERT OR IGNORE INTO document_corpus_jobs(document_id,status)
  SELECT d.id,'queued' FROM documents d LEFT JOIN document_corpora c ON c.document_id=d.id
  WHERE c.document_id IS NULL AND d.deleted_at=''`); e != nil {
@@ -552,10 +563,19 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	go func() { defer workers.Done(); s.paperRefreshWorker(ctx) }()
 	return func() { cancel(); workers.Wait() }
 }
+
+// wakeProcessing resumes work that waited for a connection. Callers may hold
+// configMu (a config save wakes under it), so nothing here takes configMu.
 func (s *Server) wakeProcessing() {
 	if _, err := s.Store.DB.Exec("UPDATE document_overview_jobs SET status='queued',error='' WHERE status='waiting'"); err != nil {
 		log.Printf("cannot wake overview jobs: %v", err)
 	}
+	s.wakeTranslations()
+	// After processingMu is released: admitting conversions takes it again.
+	s.queueWaitingConversions()
+}
+
+func (s *Server) wakeTranslations() {
 	s.processingMu.Lock()
 	defer s.processingMu.Unlock()
 	s.processingWakes.Add(1)
@@ -582,6 +602,32 @@ func (s *Server) wakeProcessing() {
 		p.WaitReason = ""
 		p.wakeStages = true
 		_ = s.Store.saveProcessing(p)
+	}
+}
+
+// queueWaitingConversions lifts the conversion wait of documents whose image
+// work waited for a usable vision route; their rows were queued when they
+// started waiting, so the image queue picks them up on its next pass.
+func (s *Server) queueWaitingConversions() {
+	if !s.formulaAgentReady(s.readAIConfig()) {
+		return
+	}
+	rows, err := s.Store.DB.Query("SELECT document_id FROM document_processing WHERE json_extract(body,'$.converting.status')='waiting'")
+	if err != nil {
+		return
+	}
+	var docs []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			docs = append(docs, id)
+		}
+	}
+	rows.Close()
+	for _, id := range docs {
+		if m, err := s.readLayout(id); err == nil {
+			s.refreshConversions(id, m, true)
+		}
 	}
 }
 func (s *Server) learnPDF(ctx context.Context, p *Processing) error {

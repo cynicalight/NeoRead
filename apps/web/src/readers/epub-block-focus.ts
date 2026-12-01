@@ -3,7 +3,11 @@ import { DeferredBlockFocus } from "./deferred-block-focus";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { EPUBReadingBlock, PDFBlockAction } from "@neoread/core";
-import { BlockActions, blockActionsHold } from "../BlockActions";
+import {
+  BlockActions,
+  blockActionsHold,
+  type BlockTool,
+} from "../BlockActions";
 
 // EPUB paragraphs are already DOM blocks: hover, counterpart and focus boxes
 // follow the rendered element (or the text runs of a mixed container) instead
@@ -80,6 +84,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
     private onFocus: (id: string) => void,
     private blocks: () => Block[] = () => [],
     private onAction: (block: Block, action: PDFBlockAction) => void = () => {},
+    private tools: (block: Block) => BlockTool[] = () => [],
   ) {
     this.actions = createRoot(this.hover);
     this.focusBox.addEventListener("animationend", () => {
@@ -188,17 +193,25 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
   };
 
   private showActions(id: string) {
-    if (this.actionsFor === id) return;
     const block = this.blocks().find((b) => b.id === id);
-    this.actionsFor = block?.id;
+    const tools = block ? this.tools(block) : [];
+    const key = `${block?.id}\0${tools.map((tool) => tool.label).join("\0")}`;
+    if (this.actionsFor === key) return;
+    this.actionsFor = key;
     this.actions.render(
       block
         ? createElement(BlockActions<Block>, {
             block,
             onAction: this.onAction,
+            tools,
           })
         : null,
     );
+  }
+
+  /** Re-renders the shown actions after the hovered block's state changed. */
+  refresh() {
+    if (this.hovered && this.hover.isConnected) this.showActions(this.hovered);
   }
 
   // Fade out like the PDF hover box; scrolling removes it at once.

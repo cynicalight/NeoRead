@@ -27,8 +27,17 @@ type TranslationBlock struct {
 	Status          string                `json:"status"`
 	Sentences       []TranslationSentence `json:"sentences"`
 	FormulaMarkdown string                `json:"formulaMarkdown,omitempty"`
-	Table           *TableConversion      `json:"table,omitempty"`
-	Error           string                `json:"error,omitempty"`
+	// TableMarkdown is a table conversion row's result.
+	TableMarkdown string `json:"tableMarkdown,omitempty"`
+	// Table is the reader's view of the block's conversion, never stored.
+	Table *TableConversion `json:"table,omitempty"`
+	// Conversion marks a row as image work; text rows leave it empty.
+	Conversion string `json:"conversion,omitempty"`
+	// Priority above zero marks an explicit conversion request.
+	Priority int `json:"priority,omitempty"`
+	// legacy marks a conversion row stored without its kind.
+	legacy bool
+	Error  string `json:"error,omitempty"`
 }
 
 func translationSource(b PDFBlock) string {
@@ -48,29 +57,18 @@ func translationHash(source string) string {
 	sum := sha256.Sum256([]byte("zh-CN:v1:" + source))
 	return hex.EncodeToString(sum[:])
 }
-func needsTranslation(b PDFBlock) bool {
-	return translationSource(b) != "" || (isFormula(b) && b.Image != "") || isTable(b)
-}
+func needsTranslation(b PDFBlock) bool { return translationSource(b) != "" }
+
+// newTranslation is a block's primary row: its prose or caption, or the
+// conversion row when the block has no text of its own.
 func newTranslation(b PDFBlock) TranslationBlock {
-	source := translationSource(b)
-	if isFormula(b) {
-		source = "formula-image:v1:" + b.Image + ":" + b.Text
+	if source := translationSource(b); source != "" {
+		return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "pending", Sentences: []TranslationSentence{}}
 	}
-	// A captioned table keeps its caption hash so existing caption
-	// translations stay valid; the conversion tracks its image separately.
-	if isTable(b) && source == "" {
-		source = "table-image:v1:" + b.Image + ":" + b.Text
+	if item, ok := conversionItem(b); ok {
+		return item
 	}
-	t := TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: "pending", Sentences: []TranslationSentence{}}
-	if isTable(b) {
-		t.Table = &TableConversion{Source: tableSource(b)}
-		// Older documents had no record for a captionless table. It stays out
-		// of progress until a translation run covering it queues it.
-		if translationSource(b) == "" {
-			t.Status = "idle"
-		}
-	}
-	return t
+	return TranslationBlock{BlockID: b.ID, SourceHash: translationHash(""), Status: "pending", Sentences: []TranslationSentence{}}
 }
 
 // Book paragraphs stay idle until requested; PDF papers translate in full.
@@ -146,11 +144,17 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 			rows.Close()
 			return nil, errors.New("译文记录损坏")
 		}
+		// Conversion rows were briefly stored with null sentences.
+		if t.Sentences == nil {
+			t.Sentences = []TranslationSentence{}
+		}
 		if current || visible {
 			saved[t.BlockID+":"+t.SourceHash] = t
 		}
 		// Equal prose under another block ID may be an untouched duplicate.
-		if successful && projectHistory {
+		// Only prose counts as translated; a conversion row's success says
+		// nothing about the block's text.
+		if successful && projectHistory && t.Conversion == "" {
 			translated[t.BlockID] = true
 		}
 	}
@@ -169,24 +173,68 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 			replaced = readErr == nil && len(raw["retranslationRun"]) > 0
 		}
 	}
+	idle := replaced || d.Library == "books" || d.Type == "epub"
+	if layout, ok := m.(layoutManifest); ok {
+		return composeRows(layout.Blocks, saved, translated, replaced, idle), nil
+	}
 	result := []TranslationBlock{}
 	for _, t := range m.translationItems() {
-		table := t.Table
 		if value, ok := saved[t.BlockID+":"+t.SourceHash]; ok {
 			t = value
-			// A reparsed table image invalidates its conversion even when the
-			// caption, and so the record, is unchanged.
-			if table == nil || t.Table == nil || t.Table.Source != table.Source {
-				t.Table = table
-			}
 		} else if replaced && translated[t.BlockID] {
 			t.Status, t.Error = "failed", "重新解析后匹配错误，需要重新翻译"
-		} else if replaced || d.Library == "books" || d.Type == "epub" {
+		} else if idle {
 			t.Status = "idle"
 		}
 		result = append(result, t)
 	}
 	return result, nil
+}
+
+// composeRows joins each block's text row and conversion row into the single
+// entry the reader consumes. A stored row always wins over a computed default;
+// a conversion with no stored row is unrequested, so opening an older document
+// never starts a model call.
+func composeRows(blocks []PDFBlock, saved map[string]TranslationBlock, translated map[string]bool, replaced, idle bool) []TranslationBlock {
+	out := make([]TranslationBlock, 0, len(blocks))
+	for _, b := range blocks {
+		text := translationSource(b) != ""
+		item := TranslationBlock{BlockID: b.ID, Status: "pending", Sentences: []TranslationSentence{}}
+		if text {
+			item = newTranslation(b)
+		}
+		rows := map[string]TranslationBlock{}
+		if text {
+			if value, ok := saved[b.ID+":"+item.SourceHash]; ok {
+				item = value
+			} else if replaced && translated[b.ID] {
+				item.Status, item.Error = "failed", "重新解析后匹配错误，需要重新翻译"
+			} else if idle {
+				item.Status = "idle"
+			}
+		}
+		conv, hasConv := conversionItem(b)
+		if hasConv {
+			if value, found := saved[b.ID+":"+conv.SourceHash]; found {
+				// Released formula rows carry no kind; the layout supplies it.
+				value.Conversion = conv.Conversion
+				conv = value
+			} else if text {
+				conv, _ = nestedConversion(item, conv)
+			}
+			rows[conv.SourceHash] = conv
+			// The caption row's nested copy is read above; the composed view
+			// is rebuilt from the conversion row.
+			item.Table = nil
+			if !text {
+				item = conv
+			}
+		} else if !text {
+			continue
+		}
+		out = append(out, composeBlock(b, item, rows))
+	}
+	return out
 }
 
 func (s *Server) retryFailedTranslations(documentID string) error {
@@ -317,17 +365,14 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		BlockID string `json:"blockId"`
 		Force   bool   `json:"force"`
-		// Table redoes only a table's conversion, keeping its caption translation.
-		Table bool `json:"table"`
 	}
 	if !decode(w, r, &req) {
 		return
 	}
-	if (req.Force || req.Table) && strings.TrimSpace(req.BlockID) == "" {
+	if req.Force && strings.TrimSpace(req.BlockID) == "" {
 		fail(w, 400, "重新翻译需要指定段落")
 		return
 	}
-	req.Force = req.Force || req.Table
 	s.processingControlMu.Lock()
 	defer s.processingControlMu.Unlock()
 	if req.BlockID == "" && (d.Library == "books" || d.Type == "epub") {
@@ -365,13 +410,7 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 			fail(w, 404, "没有可翻译的段落")
 			return
 		}
-		// A captionless table's record is its conversion; requeue it whole.
-		tableOnly := false
-		if layout, ok := selected.(layoutManifest); ok && req.Table && len(layout.Blocks) == 1 {
-			b := layout.Blocks[0]
-			tableOnly = isTable(b) && translationSource(b) != "" && items[0].Table != nil
-		}
-		if err = s.queueTranslationBlock(p, items[0], tableOnly); err != nil {
+		if err = s.queueTranslationBlock(p, items[0]); err != nil {
 			s.diagnosticEvent(slog.LevelError, "translation.block_queue_failed", "documentId", d.ID, "blockId", req.BlockID, "errorCode", ErrorSave)
 			fail(w, 500, "无法保存翻译任务")
 			return

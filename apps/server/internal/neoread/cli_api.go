@@ -107,22 +107,25 @@ func (s *Server) readDocumentText(d Document, translations bool) (documentText, 
 	}
 	targets := map[string]string{}
 	for _, t := range items {
-		if t.Status != "complete" {
-			continue
-		}
+		// A captioned table's status is its caption's; the converted table
+		// has its own and counts once it has Markdown.
 		parts := []string{}
-		for _, sentence := range t.Sentences {
-			parts = append(parts, sentence.Target)
-		}
-		if t.FormulaMarkdown != "" {
-			parts = append(parts, t.FormulaMarkdown)
+		if t.Status == "complete" {
+			for _, sentence := range t.Sentences {
+				parts = append(parts, sentence.Target)
+			}
+			if t.FormulaMarkdown != "" {
+				parts = append(parts, t.FormulaMarkdown)
+			}
 		}
 		target := strings.TrimSpace(strings.Join(parts, " "))
 		// A Markdown table must start on its own line to stay a table.
 		if t.Table != nil && t.Table.Markdown != "" {
 			target = strings.TrimSpace(target + "\n\n" + t.Table.Markdown)
 		}
-		targets[t.BlockID] = target
+		if target != "" {
+			targets[t.BlockID] = target
+		}
 	}
 	blocks := out.Blocks[:0]
 	for _, b := range out.Blocks {

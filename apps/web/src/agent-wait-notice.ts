@@ -58,8 +58,12 @@ export function useAgentWaitNotice(
   const shown = useRef(false);
   const open = useRef(openSettings);
   open.current = openSettings;
+  // Image conversions wait on their own stage while text may be finished.
   const waiting = jobs.filter(
-    (job) => job.status === "waiting" || job.translating?.status === "waiting",
+    (job) =>
+      job.status === "waiting" ||
+      job.translating?.status === "waiting" ||
+      job.converting?.status === "waiting",
   );
   const key = waiting.map((job) => job.documentId).join("\n");
   const reason = waiting.find((job) => job.waitReason)?.waitReason;

@@ -56,6 +56,7 @@ import {
   TranslationHover,
   translationBlockAction,
 } from "./translation-block-actions";
+import { paragraphTools } from "./paragraph-tools";
 import { useStableHandlers } from "./useStableHandlers";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
 
@@ -209,6 +210,18 @@ export function EPUBReadingView({
             live.current.events.epubBlockAction?.(b, a, translation),
         ),
       () => rowEvents.leave(),
+      // Retranslating lives in the paragraph's hover capsule.
+      (block) => {
+        const { translations, processing } = live.current;
+        return paragraphTools(
+          block,
+          translations.find((t) => t.blockId === block.id),
+          {
+            paused:
+              processing?.enabled === false || processing?.status === "paused",
+          },
+        ).map((tool) => ({ ...tool, run: () => rowEvents.retry(block.id) }));
+      },
     );
     paragraphHover.current = value;
     return () => {
@@ -216,6 +229,9 @@ export function EPUBReadingView({
       value.destroy();
     };
   }, [reflow, doc.id]);
+  useEffect(() => {
+    paragraphHover.current?.refresh();
+  }, [translations, processing?.enabled, processing?.status]);
   const pressedBlock = useRef<{ id: string; x: number; y: number }>(undefined);
   // An explicit block focus owns both panes until its motion settles.
   const focusMotion = useRef({ operation: 0, moving: false });
@@ -247,6 +263,7 @@ export function EPUBReadingView({
     annotations,
     chapter,
     reflow,
+    processing,
   });
   live.current = {
     mode,
@@ -256,6 +273,7 @@ export function EPUBReadingView({
     annotations,
     chapter,
     reflow,
+    processing,
   };
   useSentenceMarks(
     root,
@@ -1245,6 +1263,7 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
           translation={translation}
           paused={paused}
           retry={retry}
+          inlineTools={false}
         />
       </div>
     </section>

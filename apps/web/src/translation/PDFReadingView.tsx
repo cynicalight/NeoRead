@@ -84,6 +84,8 @@ import {
   TranslationHover,
   translationBlockAction,
 } from "./translation-block-actions";
+import { paragraphTools } from "./paragraph-tools";
+import type { BlockTool } from "../BlockActions";
 import { useStableHandlers } from "./useStableHandlers";
 
 import type { ReadingMode } from "./reading-mode";
@@ -291,8 +293,45 @@ export function PDFReadingView({
       cancelTranslationMotion();
     };
   }, [mode, doc.id, active, reflow]);
-  const state = useRef({ mode, blocks, translations, events, theme, reflow });
-  state.current = { mode, blocks, translations, events, theme, reflow };
+  const state = useRef({
+    mode,
+    blocks,
+    translations,
+    events,
+    theme,
+    reflow,
+    processing,
+    sourceOnly,
+  });
+  state.current = {
+    mode,
+    blocks,
+    translations,
+    events,
+    theme,
+    reflow,
+    processing,
+    sourceOnly,
+  };
+  // Converting and retranslating live in the paragraph's hover capsule.
+  const paragraphToolsFor = (block: PDFBlock): BlockTool[] => {
+    const { translations, processing, sourceOnly } = state.current;
+    return paragraphTools(
+      block,
+      translations.find((t) => t.blockId === block.id),
+      {
+        paused:
+          processing?.enabled === false || processing?.status === "paused",
+        showTranslation: !sourceOnly,
+      },
+    ).map((tool) => ({
+      ...tool,
+      run: () =>
+        tool.action === "convert"
+          ? rowEvents.convertTable(block.id)
+          : rowEvents.retry(block.id),
+    }));
+  };
   useSentenceMarks(
     root,
     engine,
@@ -367,9 +406,10 @@ export function PDFReadingView({
   useEffect(() => {
     if (pane.current) return installTranslationSelectionHighlight(pane.current);
   }, [mode, doc.id]);
-  const translate = async (blockId: string, table = false) => {
+  const translate = async (blockId: string, convert = false) => {
     try {
-      await api.translate(doc.id, blockId, true, table);
+      if (convert) await api.convert(doc.id, blockId);
+      else await api.translate(doc.id, blockId, true);
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -645,6 +685,7 @@ export function PDFReadingView({
         }
         state.current.events.blockAction?.(block, action);
       },
+      paragraphToolsFor,
     );
     overlay.current = value;
     return () => {
@@ -665,6 +706,7 @@ export function PDFReadingView({
             state.current.events.blockAction?.(b, a, translation),
         ),
       () => rowEvents.leave(),
+      paragraphToolsFor,
     );
     paragraphHover.current = value;
     return () => {
@@ -672,6 +714,10 @@ export function PDFReadingView({
       value.destroy();
     };
   }, [reflow, doc.id]);
+  useEffect(() => {
+    paragraphHover.current?.refresh();
+    overlay.current?.refresh();
+  }, [translations, processing?.enabled, processing?.status, sourceOnly]);
   const visitCitation = async (blockId: string, label: string) => {
     try {
       if (label.startsWith("figure:")) {
@@ -1587,6 +1633,7 @@ export function PDFReadingView({
                 renderImage={blockImages?.url}
                 imageTheme={imageKey}
                 retry={() => void translate(popup.block.id)}
+                convertTable={() => void translate(popup.block.id, true)}
                 paused={
                   processing?.enabled === false ||
                   processing?.status === "paused"
@@ -1671,6 +1718,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       convertTable={convertTable}
       paused={paused}
       showTranslation={showTranslation}
+      inlineTools={false}
     />
   );
   const indicator = annotated && (

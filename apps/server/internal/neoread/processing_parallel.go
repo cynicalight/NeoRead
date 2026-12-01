@@ -15,7 +15,9 @@ func mergeProcessing(current, update Processing) Processing {
 	}
 	if update.lane != "" {
 		current.Translating = &ProcessingStage{Status: update.Status, Detail: update.Detail, Warning: update.Warning}
-		current.WaitReason = update.WaitReason
+		if update.WaitReason != "" || current.Converting == nil || current.Converting.Status != "waiting" {
+			current.WaitReason = update.WaitReason
+		}
 		current.TranslationsDone, current.TranslationsTotal = update.TranslationsDone, update.TranslationsTotal
 		if update.LayoutRevision != "" {
 			current.LayoutRevision = update.LayoutRevision
@@ -54,7 +56,17 @@ func mergeProcessing(current, update Processing) Processing {
 			current.Status, current.Detail, current.WaitReason = update.Status, update.Detail, update.WaitReason
 		}
 	}
-	if current.Translating != nil {
+	if update.convertingUpdate {
+		current.Converting = update.Converting
+		current.ConversionsDone, current.ConversionsTotal = update.ConversionsDone, update.ConversionsTotal
+		// Judge against the current text stage: the update was read earlier.
+		if update.Converting != nil && update.Converting.Status == "waiting" {
+			current.WaitReason = update.WaitReason
+		} else if current.Translating == nil || current.Translating.Status != "waiting" {
+			current.WaitReason = ""
+		}
+	}
+	if current.Translating != nil || current.Converting != nil {
 		aggregateProcessing(&current)
 	}
 	return current
@@ -125,7 +137,9 @@ func (s *Server) processTranslation(ctx context.Context, p *Processing) error {
 		items, readErr := s.translations(work.DocumentID, m)
 		if readErr == nil {
 			for _, item := range items {
-				if item.Status == "pending" || item.Status == "running" {
+				// Image conversions run in their own queue and never hold a
+				// translation run open.
+				if item.Conversion == "" && (item.Status == "pending" || item.Status == "running") {
 					work.Status, work.Detail = "queued", "等待继续翻译"
 					break
 				}
@@ -141,6 +155,9 @@ func (s *Server) processTranslation(ctx context.Context, p *Processing) error {
 			work.TranslationsDone, work.TranslationsTotal = translationCounts(items)
 			stage := &ProcessingStage{Status: "complete", Detail: "已完成"}
 			for _, item := range items {
+				if item.Conversion != "" {
+					continue
+				}
 				switch item.Status {
 				case "failed":
 					stage.Status, stage.Detail = "failed", "部分段落翻译失败"
