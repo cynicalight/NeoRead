@@ -65,6 +65,12 @@ import { usePaperUI } from "./papers/state";
 import { ImportPaperDialog } from "./papers/ImportPaperDialog";
 import { LibraryModeSwitcher, libraryModes } from "./LibraryModeSwitcher";
 import { Settings } from "./Settings";
+import {
+  sectionTarget,
+  searchSettingsDestinations,
+  settingsTabLabels,
+  type SettingsTarget,
+} from "./settings-destinations";
 import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
 import { flushProgress } from "./progress";
 import { useProcessing } from "./ProcessingStatus";
@@ -128,13 +134,15 @@ export function App() {
     [jobs],
   );
   const [settings, setSettings] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<"ocr">();
+  const [settingsTarget, setSettingsTarget] = useState<SettingsTarget>();
+  const openSettings = (target?: SettingsTarget) => {
+    setSettingsTarget(target);
+    setSettings(true);
+  };
   useAgentWaitNotice(jobs, () => setSettings(true));
   const ocrSettingsRequest = useOCRStore((s) => s.settingsRequest);
   useEffect(() => {
-    if (!ocrSettingsRequest) return;
-    setSettingsSection("ocr");
-    setSettings(true);
+    if (ocrSettingsRequest) openSettings(sectionTarget("ocr"));
   }, [ocrSettingsRequest]);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [about, setAbout] = useState(false);
@@ -490,6 +498,10 @@ export function App() {
     "all",
     commandQuery,
     initialFilters,
+  );
+  const settingsResults = useMemo(
+    () => searchSettingsDestinations(commandQuery),
+    [commandQuery],
   );
   const awaitingClassification = documents.some(
     (d) =>
@@ -993,10 +1005,10 @@ export function App() {
         />
         <Settings
           open={settings}
-          section={settingsSection}
+          target={settingsTarget}
           onOpenChange={(open) => {
             setSettings(open);
-            if (!open) setSettingsSection(undefined);
+            if (!open) setSettingsTarget(undefined);
           }}
         />
         <OCRHost />
@@ -1068,12 +1080,14 @@ export function App() {
                 <Command size={18} />
                 快速查找
               </DialogTitle>
-              <DialogDescription>搜索书库，或打开常用操作。</DialogDescription>
+              <DialogDescription>
+                搜索书库与设置，或打开常用操作。
+              </DialogDescription>
             </DialogHeader>
             <SearchInput
               autoFocus
               aria-label="快速查找"
-              placeholder="搜索标题、作者、标签…"
+              placeholder="搜索标题、作者、标签、设置…"
               value={commandQuery}
               onChange={(e) => setCommandQuery(e.target.value)}
               onClear={() => setCommandQuery("")}
@@ -1096,17 +1110,45 @@ export function App() {
                   </span>
                 </Button>
               ))}
-              <Button
-                variant="ghost"
-                className="w-full justify-start"
-                onClick={() => {
-                  setCommand(false);
-                  setSettings(true);
-                }}
-              >
-                <Settings2 />
-                打开设置
-              </Button>
+              {settingsResults.length > 0 && (
+                <p className="pt-2 text-xs text-muted-foreground">设置</p>
+              )}
+              {settingsResults.map((destination) => (
+                <Button
+                  key={destination.id}
+                  variant="ghost"
+                  className="min-w-0 w-full justify-start"
+                  title={`${settingsTabLabels[destination.tab]} › ${destination.title}`}
+                  onClick={() => {
+                    setCommand(false);
+                    openSettings({
+                      tab: destination.tab,
+                      anchor: destination.id,
+                    });
+                  }}
+                >
+                  <Settings2 />
+                  <span className="min-w-0 flex-1 truncate text-left">
+                    {destination.title}
+                  </span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {settingsTabLabels[destination.tab]}
+                  </span>
+                </Button>
+              ))}
+              {!settingsResults.length && (
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start"
+                  onClick={() => {
+                    setCommand(false);
+                    openSettings();
+                  }}
+                >
+                  <Settings2 />
+                  打开设置
+                </Button>
+              )}
             </div>
           </DialogContent>
         </Dialog>

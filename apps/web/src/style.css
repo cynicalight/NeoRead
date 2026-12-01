@@ -4406,6 +4406,11 @@ textarea.citation-preview {
 .settings-panel::-webkit-scrollbar {
   display: none;
 }
+/* Anchored blocks land below the sticky tab strip instead of behind it. */
+.settings-panel [data-settings-block] {
+  scroll-margin-top: 46px;
+  outline: none;
+}
 .highlight-color-row {
   position: relative;
   display: flex;

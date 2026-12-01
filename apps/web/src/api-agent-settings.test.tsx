@@ -6,6 +6,7 @@ import type { AIConfig, AgentModel, ProxySettingsState } from "@neoread/core";
 import { api, type PaperRefreshProgress } from "@neoread/api";
 import { toast } from "sonner";
 import { Settings } from "./Settings";
+import { sectionTarget } from "./settings-destinations";
 import { useReaderStore } from "./store";
 import { readEmptyOCRStatus } from "./ocr-test-fixture";
 
@@ -227,6 +228,44 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("opens the requested settings destination while the dialog is open", async () => {
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = scrolled;
+  const activeTab = () =>
+    host.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+  await act(async () =>
+    root.render(
+      <Settings
+        open
+        target={{ tab: "reading", anchor: "settings-ocr" }}
+        onOpenChange={() => {}}
+      />,
+    ),
+  );
+  expect(activeTab()).toBe("阅读");
+  await vi.waitFor(() => expect(scrolled).toHaveBeenCalled());
+  await act(async () =>
+    root.render(
+      <Settings open target={{ tab: "diagnostics" }} onOpenChange={() => {}} />,
+    ),
+  );
+  expect(activeTab()).toBe("诊断");
+});
+
+it("reveals the block quick search names", async () => {
+  const scrolled = vi.fn();
+  Element.prototype.scrollIntoView = scrolled;
+  await act(async () =>
+    root.render(
+      <Settings
+        open
+        target={{ tab: "agent", anchor: "settings-web-search" }}
+        onOpenChange={() => {}}
+      />,
+    ),
+  );
+  await vi.waitFor(() => expect(scrolled).toHaveBeenCalled());
+});
 it("groups proxy settings and log export under diagnostics without a network tab", async () => {
   const exportLogs = vi.fn(async () => true);
   window.neoreadDesktop = {
