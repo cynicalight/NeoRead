@@ -21,6 +21,7 @@ import {
   downloadAnswerMarkdown,
   formatAnswerWithNeoReadLinks,
 } from "../chat/answer-export";
+import { contextWindowSummary, formatCompactTokens } from "../chat/context-meter";
 import { ChatCommandInput } from "../chat/ChatCommandInput";
 import { useMentionPicker } from "../chat/MentionPicker";
 import { SessionPicker } from "../chat/SessionPicker";
@@ -145,6 +146,15 @@ export default function LibraryAgentPanel({
   const loaded = useSyncExternalStore(
     session.subscribe,
     () => session.getSnapshot().loaded,
+  );
+  const messages = useSyncExternalStore(
+    session.subscribe,
+    () => session.getSnapshot().messages,
+  );
+  const contextLimit = useReaderStore((s) => s.theme.documentContextTokens);
+  const contextMeter = useMemo(
+    () => contextWindowSummary(messages, contextLimit),
+    [messages, contextLimit],
   );
   const busy = library.creating || streaming;
   const disabled = busy || modelSaving || library.updatingScope;
@@ -361,6 +371,38 @@ export default function LibraryAgentPanel({
             showError(error as Error);
           }
         }}
+        onForkMessage={async (message) => {
+          try {
+            const forked = await library.fork(message.id);
+            if (forked) toast.success(`已创建分支会话：${forked.title}`);
+          } catch (error) {
+            showError(error as Error);
+          }
+        }}
+        onEditAndRerun={async (message, nextContent) => {
+          if (!provider) {
+            toast.info("请先在设置中选择 Agent SDK");
+            onSettings?.();
+            return;
+          }
+          try {
+            const forked = await library.fork(message.id, {
+              excludeMessage: true,
+            });
+            if (!forked) return;
+            await library.send({
+              question: nextContent,
+              mentions: message.mentions ?? [],
+              provider,
+              skill: message.skill,
+              webSearch: available && search,
+              effort:
+                config?.efforts?.[provider]?.[config.models[provider] ?? ""],
+            });
+          } catch (error) {
+            showError(error as Error);
+          }
+        }}
         regenerateDisabled={disabled || !provider}
       />
       <div className="chat-compose">
@@ -373,17 +415,45 @@ export default function LibraryAgentPanel({
           skill={skill}
           onSkillChange={(skill) => editComposer(composerKey, { skill })}
           onNew={library.newDraft}
+          onCompact={
+            !library.isDraft && !busy
+              ? () =>
+                  void library
+                    .compact()
+                    .then((res) => {
+                      if (!res) return;
+                      toast.success(
+                        `已压缩上下文：${formatCompactTokens(res.beforeTokens)} → ${formatCompactTokens(res.afterTokens)} tokens`,
+                      );
+                    })
+                    .catch(showError)
+              : undefined
+          }
           onExit={() => setAgentOpen(false)}
           onSend={streaming ? steer : send}
           {...mentionProps}
         />
         <div className="compose-footer">
-          <ModelSelector
-            key={provider}
-            sessionProvider={sessionProvider}
-            disabled={busy}
-            onSettings={() => onSettings?.()}
-          />
+          <div className="flex min-w-0 items-center gap-1.5">
+            <ModelSelector
+              key={provider}
+              sessionProvider={sessionProvider}
+              disabled={busy}
+              onSettings={() => onSettings?.()}
+            />
+            {contextMeter && (
+              <span
+                className={`shrink-0 text-[11px] ${
+                  contextMeter.high
+                    ? "text-amber-600 dark:text-amber-400"
+                    : "text-muted-foreground"
+                }`}
+                title={`最近一轮输入 ${formatCompactTokens(contextMeter.usedTokens)} / ${formatCompactTokens(contextMeter.limitTokens)} tokens（可用 /compact 压缩）`}
+              >
+                上下文 {contextMeter.percent}%
+              </span>
+            )}
+          </div>
           <div className="flex shrink-0 items-center gap-1">
             <Button
               variant={available && search ? "secondary" : "ghost"}

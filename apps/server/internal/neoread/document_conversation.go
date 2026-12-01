@@ -25,8 +25,9 @@ type documentConversation struct {
 	SearchedBlocks  []string                `json:"searchedBlocks,omitempty"`
 	ReadPages       []documentPageImage     `json:"readPages,omitempty"`
 	OverviewVersion string                  `json:"overviewVersion,omitempty"`
-	Messages        []toolCompletionMessage `json:"messages,omitempty"`
-	Compactions     int                     `json:"compactions"`
+	Messages         []toolCompletionMessage `json:"messages,omitempty"`
+	CompactedSummary string                  `json:"compactedSummary,omitempty"`
+	Compactions      int                     `json:"compactions"`
 }
 
 // Recognize pre-upgrade keys only for this same connection, model and tool mode.

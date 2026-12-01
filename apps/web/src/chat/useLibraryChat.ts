@@ -250,6 +250,29 @@ export class LibraryChats {
     } else this.publishCatalog();
   };
 
+  fork = async (
+    upToMessageId?: string,
+    options?: { excludeMessage?: boolean; title?: string },
+  ) => {
+    const { current, isDraft } = this.store.getState();
+    if (isDraft) return undefined;
+    const forked = await api.forkLibraryChatSession(current.id, {
+      upToMessageId,
+      excludeMessage: options?.excludeMessage,
+      title: options?.title,
+    });
+    this.upsert(forked);
+    this.activate(forked);
+    await this.store.getState().session.load();
+    return forked;
+  };
+
+  compact = async () => {
+    const { current, isDraft } = this.store.getState();
+    if (isDraft) return undefined;
+    return api.compactLibraryChatSession(current.id);
+  };
+
   updateScope = async (scope: LibraryChatScope) => {
     const { current, isDraft, creating } = this.store.getState();
     if (creating || this.scopeWrites.has(current.id)) return;
@@ -345,6 +368,8 @@ export function useLibraryChat(scope: LibraryChatScope) {
     newDraft: chats.newDraft,
     rename: chats.rename,
     remove: chats.remove,
+    fork: chats.fork,
+    compact: chats.compact,
     updateScope: chats.updateScope,
     send: chats.send,
     stop: chats.stop,

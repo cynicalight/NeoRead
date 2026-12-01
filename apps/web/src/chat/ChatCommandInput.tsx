@@ -17,6 +17,7 @@ import { useCustomPrompts } from "./custom-prompts";
 
 const commands = [
   { name: "new", description: "新建会话" },
+  { name: "compact", description: "压缩当前会话上下文" },
   { name: "exit", description: "收起面板" },
   { name: "prompt", description: "插入常用 prompt" },
   { name: "import", description: "导入本地 PDF 或 EPUB" },
@@ -40,6 +41,7 @@ export function ChatCommandInput({
   skill,
   onSkillChange,
   onNew,
+  onCompact,
   onExit,
   onSend,
   mentions,
@@ -57,6 +59,7 @@ export function ChatCommandInput({
   skill?: string;
   onSkillChange: (name: string | undefined) => void;
   onNew: () => void;
+  onCompact?: () => void;
   onExit: () => void;
   onSend: () => void;
   mentions?: ChatMention[];
@@ -109,6 +112,7 @@ export function ChatCommandInput({
     }
   } else if (commandMode) {
     for (const command of commands) {
+      if (command.name === "compact" && !onCompact) continue;
       if (command.name.startsWith(query)) options.push({ kind: "command", command });
     }
     if (createRequest === undefined) {
@@ -178,6 +182,7 @@ export function ChatCommandInput({
     onChange("");
     if (option.kind === "skill") onSkillChange(option.skill.name);
     else if (option.command.name === "new") onNew();
+    else if (option.command.name === "compact") onCompact?.();
     else onExit();
   };
 

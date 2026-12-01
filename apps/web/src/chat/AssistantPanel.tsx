@@ -1,6 +1,6 @@
 import { ToolActivities } from "./ToolActivities";
 import { lazy, Suspense, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
+import { ArrowDown, BookOpen, GitFork, LoaderCircle, Pencil } from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
 import type { ActionProposal, Annotation, Message } from "@neoread/core";
 import { api, RequestError } from "@neoread/api";
@@ -82,6 +82,8 @@ export function AssistantPanel({
   onSaveToNote,
   noteTargetsForMessage,
   onExportMarkdown,
+  onForkMessage,
+  onEditAndRerun,
   regenerateDisabled = false,
   renderAnswer = (_message, content) => content,
   renderPendingAnswer = (_answer, content) => content,
@@ -95,6 +97,8 @@ export function AssistantPanel({
   onSaveToNote?: (message: Message, documentId?: string) => Promise<void> | void;
   noteTargetsForMessage?: (message: Message) => { id: string; title: string }[];
   onExportMarkdown?: (message: Message) => Promise<void> | void;
+  onForkMessage?: (message: Message) => Promise<void> | void;
+  onEditAndRerun?: (message: Message, nextContent: string) => Promise<void> | void;
   regenerateDisabled?: boolean;
   renderAnswer?: (message: Message, content: ReactNode) => ReactNode;
   /**
@@ -113,6 +117,8 @@ export function AssistantPanel({
   const regenerable = retryAction === "regenerate";
   const [rephrasing, setRephrasing] = useState(false);
   const [resumeText, setResumeText] = useState("");
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
   async function confirm(
     message: Message | undefined,
     save: () => Promise<{
@@ -238,7 +244,82 @@ export function AssistantPanel({
                         <span className="truncate">/{message.skill}</span>
                       </Badge>
                     )}
-                    <div className="chat-question">{content}</div>
+                    {editingMessageId && editingMessageId === message?.id ? (
+                      <form
+                        className="mt-1 space-y-1.5"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const trimmed = editingText.trim();
+                          if (!trimmed || !message || !onEditAndRerun) return;
+                          setEditingMessageId(null);
+                          setEditingText("");
+                          void onEditAndRerun(message, trimmed);
+                        }}
+                      >
+                        <Input
+                          aria-label="编辑历史提问"
+                          value={editingText}
+                          onChange={(e) => setEditingText(e.target.value)}
+                          className="h-8 bg-background text-sm"
+                        />
+                        <div className="flex items-center gap-1">
+                          <Button
+                            type="submit"
+                            size="xs"
+                            disabled={state.busy || !editingText.trim()}
+                          >
+                            分支重发
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => {
+                              setEditingMessageId(null);
+                              setEditingText("");
+                            }}
+                          >
+                            取消
+                          </Button>
+                        </div>
+                      </form>
+                    ) : (
+                      <>
+                        <div className="chat-question">{content}</div>
+                        {message &&
+                          !state.busy &&
+                          message.createdAt &&
+                          (onEditAndRerun || onForkMessage) && (
+                            <div className="mt-1 flex items-center gap-0.5 text-muted-foreground">
+                              {onEditAndRerun && (
+                                <Button
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  aria-label="编辑并分支重发"
+                                  title="编辑并分支重发"
+                                  onClick={() => {
+                                    setEditingMessageId(message.id);
+                                    setEditingText(message.content);
+                                  }}
+                                >
+                                  <Pencil className="size-3" aria-hidden="true" />
+                                </Button>
+                              )}
+                              {onForkMessage && (
+                                <Button
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  aria-label="从此分支新会话"
+                                  title="从此分支新会话"
+                                  onClick={() => void onForkMessage(message)}
+                                >
+                                  <GitFork className="size-3" aria-hidden="true" />
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                      </>
+                    )}
                   </>
                 )}
                 {assistant && proposals?.map((proposal) => (
@@ -282,6 +363,11 @@ export function AssistantPanel({
                     onExportMarkdown={
                       message && onExportMarkdown
                         ? () => onExportMarkdown(message)
+                        : undefined
+                    }
+                    onFork={
+                      message && onForkMessage && !state.busy
+                        ? () => void onForkMessage(message)
                         : undefined
                     }
                     status={answer && regenerable ? answer.notice : undefined}

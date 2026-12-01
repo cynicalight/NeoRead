@@ -37,6 +37,8 @@ import type {
   LibraryChatSession,
   ActiveChatRun,
   ActiveChatRunsResponse,
+  CompactSessionResult,
+  ForkSessionRequest,
   LibraryChatMessages,
   Document,
   DocumentOverview,
@@ -953,6 +955,21 @@ export const api = {
       method: "POST",
       signal,
     }),
+  forkLibraryChatSession: (
+    session: string,
+    input?: ForkSessionRequest,
+    signal?: AbortSignal,
+  ) =>
+    request<LibraryChatSession>(librarySessionPath(session) + "/fork", {
+      method: "POST",
+      ...(input ? { body: JSON.stringify(input) } : {}),
+      signal,
+    }),
+  compactLibraryChatSession: (session: string, signal?: AbortSignal) =>
+    request<CompactSessionResult>(librarySessionPath(session) + "/compact", {
+      method: "POST",
+      signal,
+    }),
   streamLibraryChat,
   streamLibraryChatRun,
   chatSessions: (id: string, signal?: AbortSignal) =>
@@ -977,6 +994,23 @@ export const api = {
     request<{ ok: boolean }>(
       `/api/documents/${id}/chat-sessions/${sessionId}`,
       { method: "DELETE" },
+    ),
+  forkChatSession: (
+    id: string,
+    sessionId: string,
+    input?: ForkSessionRequest,
+  ) =>
+    request<DocumentChatSession>(
+      `/api/documents/${id}/chat-sessions/${sessionId}/fork`,
+      {
+        method: "POST",
+        ...(input ? { body: JSON.stringify(input) } : {}),
+      },
+    ),
+  compactChatSession: (id: string, sessionId: string) =>
+    request<CompactSessionResult>(
+      `/api/documents/${id}/chat-sessions/${sessionId}/compact`,
+      { method: "POST" },
     ),
   sessionMessages: (id: string, sessionId: string, signal?: AbortSignal) =>
     request<Message[]>(

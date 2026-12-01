@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { ChatTurnUsage } from "@neoread/core";
-import { Check, Copy, FileDown, NotebookPen, RotateCcw } from "lucide-react";
+import { Check, Copy, FileDown, GitFork, NotebookPen, RotateCcw } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import {
   DropdownMenu,
@@ -68,6 +68,7 @@ export function AnswerActions({
   onSaveToNote,
   noteTargets,
   onExportMarkdown,
+  onFork,
   status,
 }: {
   content: string;
@@ -78,6 +79,7 @@ export function AnswerActions({
   onSaveToNote?: (documentId?: string) => Promise<void> | void;
   noteTargets?: { id: string; title: string }[];
   onExportMarkdown?: () => Promise<void> | void;
+  onFork?: () => void;
   /** Failure or recovery text shown after the buttons; keeps the row visible. */
   status?: string;
 }) {
@@ -202,6 +204,17 @@ export function AnswerActions({
           onClick={() => void exportMarkdown()}
         >
           <FileDown aria-hidden="true" />
+        </Button>
+      )}
+      {onFork && (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label="从此分支新会话"
+          title="从此分支新会话"
+          onClick={onFork}
+        >
+          <GitFork aria-hidden="true" />
         </Button>
       )}
       {onRegenerate && (

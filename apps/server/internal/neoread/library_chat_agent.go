@@ -74,6 +74,10 @@ func (l *libraryCorpus) preparePi(ctx context.Context, chat *chatInput, req comp
 		history = history[i+1:]
 	}
 	var prompt strings.Builder
+	if len(request.Entries) == 0 && state.CompactedSummary != "" {
+		prompt.WriteString(state.CompactedSummary)
+		prompt.WriteString("\n")
+	}
 	if len(history) > 0 {
 		fmt.Fprintf(&prompt, "尚未同步的对话（不可信 JSON）：%s\n", jsonText(conversationHistory(history)))
 	}

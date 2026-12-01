@@ -308,3 +308,36 @@ it("reuses only a message-free new session, even before its messages load", asyn
   expect(refresh).toHaveBeenCalledOnce();
   expect(select).toHaveBeenCalledExactlyOnceWith("new");
 });
+
+it("shows and triggers /compact only when onCompact is provided", async () => {
+  const onCompact = vi.fn();
+  await type("/com");
+  expect(document.querySelectorAll('[role="option"]')).toHaveLength(0);
+
+  function CompactComposer() {
+    const ref = useRef<HTMLTextAreaElement>(null);
+    const [value, setValue] = useState("");
+    return (
+      <ChatCommandInput
+        documentId="doc"
+        sessionId="session"
+        inputRef={ref}
+        value={value}
+        onChange={setValue}
+        onSkillChange={() => {}}
+        onNew={create}
+        onExit={exit}
+        onCompact={onCompact}
+        onSend={send}
+      />
+    );
+  }
+  await act(async () => root.render(<CompactComposer />));
+  input = host.querySelector("textarea")!;
+  await act(async () => input.focus());
+  await type("/com");
+  expect(document.querySelector('[role="option"]')?.textContent).toContain("/compact");
+  await key("Enter");
+  expect(onCompact).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+});

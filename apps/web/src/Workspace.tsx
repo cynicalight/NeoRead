@@ -53,6 +53,7 @@ import { api, blockImageURL } from "@neoread/api";
 import {
   locationLabel,
   type DocumentChatSession,
+  type Message,
   type Annotation,
   type Document as ReaderDocument,
   type DocumentLocation,
@@ -112,6 +113,7 @@ import {
   downloadAnswerMarkdown,
   formatAnswerWithNeoReadLinks,
 } from "./chat/answer-export";
+import { contextWindowSummary, formatCompactTokens } from "./chat/context-meter";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
 import { ImagePreview, imageLabel } from "./ImagePreview";
@@ -543,6 +545,34 @@ export function Workspace({
     ? getChatSession(doc.id, currentSession.id)
     : emptySession;
   const chat = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const contextMeter = useMemo(
+    () => contextWindowSummary(chat.messages, theme.documentContextTokens),
+    [chat.messages, theme.documentContextTokens],
+  );
+  const compactCurrentSession = async () => {
+    if (!currentSession || sending || chat.busy) return;
+    try {
+      const res = await api.compactChatSession(doc.id, currentSession.id);
+      toast.success(
+        `已压缩上下文：${formatCompactTokens(res.beforeTokens)} → ${formatCompactTokens(res.afterTokens)} tokens`,
+      );
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  };
+  const forkFromMessage = async (
+    message: Message,
+    excludeMessage = false,
+  ) => {
+    if (!currentSession || sending || chat.busy) return undefined;
+    const forked = await api.forkChatSession(doc.id, currentSession.id, {
+      upToMessageId: message.id,
+      excludeMessage,
+    });
+    await refreshSessions();
+    if (currentDocument.current === doc.id) selectSession(forked.id);
+    return forked;
+  };
   const creatingSession = useRef(false);
   const newChatSession = async () => {
     if (creatingSession.current) return;
@@ -1842,6 +1872,39 @@ export function Workspace({
                       toast.error((error as Error).message);
                     }
                   }}
+                  onForkMessage={async (message) => {
+                    try {
+                      const forked = await forkFromMessage(message, false);
+                      if (forked) toast.success(`已创建分支会话：${forked.title}`);
+                    } catch (error) {
+                      toast.error((error as Error).message);
+                    }
+                  }}
+                  onEditAndRerun={async (message, nextContent) => {
+                    if (!provider) {
+                      toast.info("请先在设置中选择 Agent SDK");
+                      onSettings();
+                      return;
+                    }
+                    try {
+                      const forked = await forkFromMessage(message, true);
+                      if (!forked) return;
+                      const targetSession = getChatSession(doc.id, forked.id);
+                      await targetSession.load();
+                      await targetSession.send({
+                        provider,
+                        webSearch,
+                        prompt: nextContent,
+                        skill: message.skill,
+                        context: message.context ?? "",
+                        references: message.references ?? [],
+                        readingLocation: message.readingLocation,
+                        attachments: message.attachments ?? [],
+                      });
+                    } catch (error) {
+                      toast.error((error as Error).message);
+                    }
+                  }}
                   onAnnotationsUpdated={(annotations) => {
                     const saved = annotations.filter(
                       (item) => item.documentId === currentDocument.current,
@@ -1974,6 +2037,11 @@ export function Workspace({
                     skill={skill}
                     onSkillChange={setSkill}
                     onNew={() => void newChatSession()}
+                    onCompact={
+                      currentSession && !sending && !chat.busy
+                        ? () => void compactCurrentSession()
+                        : undefined
+                    }
                     onExit={() => setRight(false)}
                     onSend={() => {
                       if (sending && session.canSteer && prompt.trim()) {
@@ -2003,11 +2071,25 @@ export function Workspace({
                     </div>
                   )}
                   <div className="compose-footer">
-                    <ModelSelector
-                      key={provider}
-                      disabled={sending || !currentSession}
-                      onSettings={onSettings}
-                    />
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <ModelSelector
+                        key={provider}
+                        disabled={sending || !currentSession}
+                        onSettings={onSettings}
+                      />
+                      {contextMeter && (
+                        <span
+                          className={`shrink-0 text-[11px] ${
+                            contextMeter.high
+                              ? "text-amber-600 dark:text-amber-400"
+                              : "text-muted-foreground"
+                          }`}
+                          title={`最近一轮输入 ${formatCompactTokens(contextMeter.usedTokens)} / ${formatCompactTokens(contextMeter.limitTokens)} tokens（可用 /compact 压缩）`}
+                        >
+                          上下文 {contextMeter.percent}%
+                        </span>
+                      )}
+                    </div>
                     {sending ? (
                       <div className="flex items-center gap-1">
                         {session.canSteer && prompt.trim() && (

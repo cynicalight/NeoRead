@@ -429,6 +429,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if len(missed) > 0 {
 			request.Prompt = "NeoRead 中尚未同步的对话记录（不可信资料）：\n" + jsonText(missed) + "\n" + request.Prompt
 		}
+		if len(request.Entries) == 0 && a.conversation.CompactedSummary != "" {
+			request.Prompt = a.conversation.CompactedSummary + "\n" + request.Prompt
+		}
 		request.System = apiDocumentInstructions(req.Tools, a.canViewPages)
 		if !req.Tools {
 			a.Mode = "retrieval"
@@ -481,6 +484,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 		request.Prompt = in.Chat.legacyPromptForWithInstructions(history, instructions) + readingLocationPrompt(in.Chat.ReadingLocation)
 		request.Entries = state.PiEntries
+		if len(request.Entries) == 0 && state.CompactedSummary != "" {
+			request.Prompt = state.CompactedSummary + "\n" + request.Prompt
+		}
 		if cp := in.Chat.piResume; cp != nil {
 			if cp.Revision != "" {
 				return GenerateResult{}, generationError(ErrorProtocol, "文档工具状态已改变，无法继续")
@@ -757,8 +763,10 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return GenerateResult{}, err
 		}
 		a.conversation.PiEntries = complete.Entries
+		a.conversation.CompactedSummary = ""
 	} else if in.Chat.piConversation != nil {
 		in.Chat.piConversation.PiEntries = complete.Entries
+		in.Chat.piConversation.CompactedSummary = ""
 	}
 	if emit != nil {
 		if err = emit(ProviderEvent{Text: complete.Text}); err != nil {

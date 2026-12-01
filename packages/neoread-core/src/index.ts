@@ -1225,3 +1225,17 @@ export interface ActiveChatRunsResponse {
   maxConcurrency: number;
   runs: ActiveChatRun[];
 }
+
+export interface ForkSessionRequest {
+  upToMessageId?: string;
+  title?: string;
+  excludeMessage?: boolean;
+}
+
+export interface CompactSessionResult {
+  ok: boolean;
+  beforeTokens: number;
+  afterTokens: number;
+  savedTokens: number;
+  compactedTurns: number;
+}
