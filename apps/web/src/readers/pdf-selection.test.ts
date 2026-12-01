@@ -4,7 +4,7 @@ vi.mock("pdfjs-dist", () => ({
   GlobalWorkerOptions: {},
   AnnotationMode: { ENABLE: 1 },
   getDocument: () => ({
-    promise: Promise.resolve({ numPages: 1 }),
+    promise: Promise.resolve({ numPages: 1, getPage: async () => ({}) }),
     destroy: async () => {},
   }),
 }));

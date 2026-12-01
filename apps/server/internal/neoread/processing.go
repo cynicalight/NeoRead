@@ -78,15 +78,18 @@ type pdfOCRLine struct {
 }
 
 type PDFBlock struct {
-	ID       string        `json:"id"`
-	Page     int           `json:"page"`
-	Label    string        `json:"label"`
-	Bounds   pdfPageBounds `json:"bounds"`
-	Text     string        `json:"text"`
-	Image    string        `json:"image,omitempty"`
-	Caption  string        `json:"caption,omitempty"`
-	OCR      bool          `json:"ocr,omitempty"`
-	OCRLines []pdfOCRLine  `json:"ocrLines,omitempty"`
+	ID     string        `json:"id"`
+	Page   int           `json:"page"`
+	Label  string        `json:"label"`
+	Bounds pdfPageBounds `json:"bounds"`
+	Text   string        `json:"text"`
+	// Text with layout sub- and superscripts marked, sent to the translation
+	// model; absent when identical to Text.
+	MathText string       `json:"mathText,omitempty"`
+	Image    string       `json:"image,omitempty"`
+	Caption  string       `json:"caption,omitempty"`
+	OCR      bool         `json:"ocr,omitempty"`
+	OCRLines []pdfOCRLine `json:"ocrLines,omitempty"`
 }
 type layoutManifest struct {
 	// PDF document information (Title, Author, …) as read by PDF.js.

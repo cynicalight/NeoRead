@@ -41,6 +41,8 @@ export interface Region {
 export interface TextSpan {
   text: string;
   bounds: Box;
+  /** From a math font whose codes were restored to Unicode. */
+  math?: true;
 }
 export const isAsset = (label: string) =>
   [
@@ -216,7 +218,88 @@ function readingLines(spans: TextSpan[]): TextSpan[][] {
   }
   return lines
     .sort((a, b) => a[0].bounds.y - b[0].bounds.y)
-    .map((line) => line.sort((a, b) => a.bounds.x - b.bounds.x));
+    .map((line) =>
+      splitEnclosing(line).sort((a, b) => a.bounds.x - b.bounds.x),
+    );
+}
+// A math-font item can hold both brackets of a group, "( )", while other
+// items draw the content between them. The opening token keeps its place and
+// the remaining tokens follow the enclosed content.
+function splitEnclosing(line: TextSpan[]) {
+  return line.flatMap((span): TextSpan[] => {
+    const tokens = span.math ? span.text.trim().split(/\s+/) : [];
+    if (tokens.length < 2) return [span];
+    const { x, width } = span.bounds;
+    const inside = line.filter(
+      (other) =>
+        other !== span && other.bounds.x > x && other.bounds.x < x + width,
+    );
+    if (!inside.length) return [span];
+    const end = Math.max(...inside.map((o) => o.bounds.x + o.bounds.width));
+    const unit = width / span.text.length;
+    return tokens.map((text, i) => ({
+      text,
+      math: true,
+      bounds: {
+        ...span.bounds,
+        // Later tokens keep their order at the content's end.
+        x: i ? end + i * 1e-6 : x,
+        width: unit * text.length,
+      },
+    }));
+  });
+}
+/**
+ * Text for the translation model. Smaller spans above or below their line's
+ * centre are written as ^{…} and _{…} after the text they follow, so inline
+ * formulas reach the model with their scripts. Block text keeps the plain
+ * form that the PDF text layer matches.
+ */
+function scriptText(lines: TextSpan[][]) {
+  const heights = lines
+    .flat()
+    .map((s) => s.bounds.height)
+    .sort((a, b) => a - b);
+  const body = heights[Math.floor(heights.length / 2)] ?? 0;
+  const small = (s: TextSpan) => s.bounds.height < body * 0.85;
+  const centre = (s: TextSpan) => s.bounds.y + s.bounds.height / 2;
+  return lines
+    .map((line) => {
+      const base = line
+        .filter((s) => !small(s))
+        .map(centre)
+        .sort((a, b) => a - b);
+      if (!base.length) return spanText(line);
+      const middle = base[Math.floor(base.length / 2)];
+      let out = "";
+      let sup = "",
+        sub = "";
+      for (const span of line) {
+        let text = span.text.replace(/\s+/g, " ").trim();
+        if (!text) continue;
+        const offset = centre(span) - middle;
+        if (small(span) && Math.abs(offset) > body * 0.1) {
+          // PDF.js can merge a script with the prose after it: "4 both", "5;".
+          const [, script, after] = /^(.+?)([.,;:]?(?: \p{L}.*)?)$/u.exec(
+            text,
+          )!;
+          if (offset < 0) sup += script;
+          else sub += script;
+          if (!after) continue;
+          text = after;
+        }
+        if (sup) out += `^{${sup}}`;
+        if (sub) out += `_{${sub}}`;
+        sup = sub = "";
+        out += " " + text;
+      }
+      if (sup) out += `^{${sup}}`;
+      if (sub) out += `_{${sub}}`;
+      return out;
+    })
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 function joinSpans(spans: TextSpan[]) {
   return spanText(readingLines(spans).flat());
@@ -262,6 +345,8 @@ export interface ReadingRegion extends Region {
   ocrLines?: TextSpan[];
   members?: number[];
   caption?: string;
+  /** Block text with scripts marked for the translation model, if different. */
+  mathText?: string;
 }
 
 function retainOcrLines(
@@ -614,13 +699,16 @@ export function readingRegions(
     if (region.label === "content") {
       const split = lines.length > 1;
       return lines.map((line) => {
+        const text = spanText(line);
         const block: ReadingRegion = {
           ...region,
           bounds: split
             ? union(line.map((span) => span.bounds))
             : region.bounds,
-          text: spanText(line),
+          text,
         };
+        const mathText = scriptText([line]);
+        if (mathText !== text) block.mathText = mathText;
         if (ocr) retainOcrLines(block, line, ocr);
         return block;
       });
@@ -632,6 +720,8 @@ export function readingRegions(
     }
     const ordered = lines.flat();
     const block: ReadingRegion = { ...region, text: spanText(ordered) };
+    const mathText = scriptText(lines);
+    if (mathText !== block.text) block.mathText = mathText;
     if (ocr) retainOcrLines(block, ordered, ocr);
     return [block];
   });

@@ -7553,6 +7553,7 @@
                   "label": { "type": "string" },
                   "bounds": { "$ref": "#/components/schemas/PDFPageBounds" },
                   "text": { "type": "string" },
+                  "mathText": { "type": "string", "description": "Text with layout sub- and superscripts marked as _{…} and ^{…}, read by the translation model. Absent when identical to text." },
                   "kind": { "enum": ["selection", "section"] },
                   "image": { "type": "string" },
                   "caption": { "type": "string" },
