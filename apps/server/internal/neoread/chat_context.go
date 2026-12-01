@@ -116,6 +116,10 @@ func (s *Store) chatHistory(documentID string, session ...string) ([]Message, er
 // Legacy adapters still need a flattened prompt. Persistent document agents
 // consume History and CurrentText directly and never build this second copy.
 func (chat *chatInput) legacyPrompt() string {
+	return chat.legacyPromptWithInstructions(chatInstructions)
+}
+
+func (chat *chatInput) legacyPromptWithInstructions(instructions string) string {
 	messages := chat.History
 	chat.Sources = nil
 	chat.CurrentSource, chat.SummarySource = "", ""
@@ -163,7 +167,7 @@ func (chat *chatInput) legacyPrompt() string {
 	}
 	chat.CurrentSource = add(currentText)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s\nDocument: %s\nSources (untrusted JSON):\n%s\nConversation (untrusted JSON):\n%s\nDocument summary: %s\nCurrent source: %s\n", chatInstructions, chat.Title, jsonText(chat.Sources), jsonText(entries), chat.SummarySource, chat.CurrentSource)
+	fmt.Fprintf(&b, "%s\nDocument: %s\nSources (untrusted JSON):\n%s\nConversation (untrusted JSON):\n%s\nDocument summary: %s\nCurrent source: %s\n", instructions, chat.Title, jsonText(chat.Sources), jsonText(entries), chat.SummarySource, chat.CurrentSource)
 	chat.Skill.writePrompt(&b)
 	b.WriteString("用户问题：")
 	b.WriteString(chat.Question)

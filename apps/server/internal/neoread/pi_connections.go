@@ -432,8 +432,13 @@ func (a piAPIAdapter) Stream(ctx context.Context, req GenerateRequest, emit func
 		return GenerateResult{}, err
 	}
 	if chat := req.Input.Chat; chat != nil {
-		if agent := chat.Agent; agent != nil {
-			capability, err := agent.server.ensureDocumentTools(ctx, a.conn, completion.Model, agent.activity)
+		if chat.Agent != nil || chat.SessionID != "" {
+			server := chat.server
+			var activity func(string, string, string) error
+			if agent := chat.Agent; agent != nil {
+				server, activity = agent.server, agent.activity
+			}
+			capability, err := server.ensureDocumentTools(ctx, a.conn, completion.Model, activity)
 			if err != nil {
 				return GenerateResult{}, err
 			}

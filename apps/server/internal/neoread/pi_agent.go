@@ -204,7 +204,7 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 				return piEvent{}, reject("invalid_tool", "pi 返回了无效的工具请求")
 			}
 			seen[e.ID] = true
-			if len(e.Args) > 4096 {
+			if _, libraryTool := libraryToolTitles[e.Name]; len(e.Args) > 4096 && !libraryTool {
 				content := []any{map[string]string{"type": "text", "text": `{"error":"invalid_arguments","message":"Tool arguments exceed the size limit. Use shorter arguments or available evidence."}`}}
 				if err = send("toolResult", map[string]any{"type": "toolResult", "runId": runID, "id": e.ID, "content": content}); err != nil {
 					return piEvent{}, err
@@ -273,6 +273,14 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 			if err := event(e); err != nil {
 				return piEvent{}, err
 			}
+		case "tool_rejected":
+			if _, known := libraryToolTitles[e.Name]; !known || e.ID == "" || seen[e.ID] || event == nil {
+				continue
+			}
+			seen[e.ID] = true
+			if err = event(e); err != nil {
+				return piEvent{}, err
+			}
 		case "draft", "reasoning", "activity", "usage":
 			if (e.Type == "draft" || e.Type == "reasoning") && e.Text != "" {
 				partialOutput = true
@@ -300,6 +308,15 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 	return complete, nil
 }
 
+func piRequestHasTool(request piRequest, name string) bool {
+	for _, tool := range request.Tools {
+		if tool["name"] == name {
+			return true
+		}
+	}
+	return false
+}
+
 func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
 	binding := piResumeBinding(c, req)
 	if cp := in.Chat.piResume; cp != nil && (cp.Binding != binding || cp.RunID != in.Chat.piRunID) {
@@ -323,6 +340,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if !req.Tools {
 			return GenerateResult{}, generationError(ErrorCapability, "当前模型未通过工具调用检测，无法联网搜索")
 		}
+	}
+
+	useLibrary := req.Tools && in.Chat.SessionID != ""
+	var imports *libraryImportRequest
+	if useLibrary {
+		imports = requestedLibraryImport(in.Chat.Question)
 	}
 
 	endpoint := resolveAPIEndpoint(c)
@@ -432,7 +455,11 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 		current := *in.Chat
 		current.History = history
-		request.Prompt = current.legacyPrompt() + readingLocationPrompt(current.ReadingLocation)
+		instructions := chatInstructions
+		if useLibrary {
+			instructions = strings.ReplaceAll(instructions, "不使用工具、读取文件或运行命令。", "仅调用本轮提供的工具。")
+		}
+		request.Prompt = current.legacyPromptWithInstructions(instructions) + readingLocationPrompt(current.ReadingLocation)
 		request.Entries = state.PiEntries
 		if cp := in.Chat.piResume; cp != nil {
 			if cp.Revision != "" {
@@ -450,6 +477,16 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		for _, d := range webToolDefinitions {
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		}
+	}
+	if useLibrary {
+		for _, d := range libraryToolDefinitions {
+			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
+		}
+		if imports != nil {
+			d := libraryImportDefinition
+			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
+		}
+		request.System = libraryInstructions(request.System, imports)
 	}
 	if cp := in.Chat.piResume; cp != nil {
 		request.Mode = "continue"
@@ -487,6 +524,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	workerCanContinue := false
 	complete, err := runPiWorker(ctx, root, request, func(e piEvent) error {
 		switch e.Type {
+		case "tool_rejected":
+			_, err := in.Chat.logRejectedLibraryTool(ctx, e.Name, request.RunID+":"+e.ID, piRequestHasTool(request, e.Name))
+			return err
 		case "error":
 			workerCanContinue = e.CanContinue
 			if !e.CanContinue && in.Chat.piInvalidateCheckpoint != nil {
@@ -554,13 +594,14 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 		return nil
 	}, func(name string, args json.RawMessage) ([]any, error) {
-		allowed := false
-		for _, d := range request.Tools {
-			if d["name"] == name {
-				allowed = true
+		if !piRequestHasTool(request, name) {
+			if _, known := libraryToolTitles[name]; known {
+				raw, err := in.Chat.logRejectedLibraryTool(ctx, name, id(), false)
+				if err != nil {
+					return nil, err
+				}
+				return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 			}
-		}
-		if !allowed {
 			return []any{map[string]string{"type": "text", "text": `{"error":"tool_not_allowed","message":"This tool is unavailable. Use an available tool or answer with the evidence already obtained."}`}}, nil
 		}
 
@@ -572,6 +613,13 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				}
 				slog.WarnContext(ctx, "web.tool.failed", "requestId", requestID(ctx), "errorCode", errorKind(err))
 				raw = json.RawMessage(`{"error":"web_tool_failed","message":"Web tool failed. Try another approach or answer with available evidence, and disclose gaps."}`)
+			}
+			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
+		}
+		if _, ok := libraryToolTitles[name]; ok {
+			raw, err := in.Chat.callLibraryTool(ctx, name, args, id(), imports)
+			if err != nil {
+				return nil, err
 			}
 			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 		}

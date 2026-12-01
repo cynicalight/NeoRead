@@ -145,6 +145,12 @@ ZIP 包含：
 
 自动测试覆盖脱敏、跨会话/级别导出、旧翻译诊断、ZIP CRC、轮转和过期清理、符号链接边界、IPC frame 校验、离线桌面导出、React 错误界面以及 HTTP ResponseController Flush 兼容。全项目检查仍要求 `pnpm typecheck`、`pnpm test`、`pnpm build`。视觉验收采用人工检查。
 
+## 书库工具诊断
+
+- `chat.library_tool.start` 和 `chat.library_tool.finish` 使用同一个 `taskId`，同时记录 `requestId`、`runId` 和工具名。终态有阶段、原因码和耗时。参数校验、工具未授权、数据读取失败、部分结果、超时和主动取消可以区分。
+- `chat.library_import.file.start` 和 `chat.library_import.file.finish` 还带批内文件序号、格式和目标书库。失败原因可以定位到打开源文件、暂存、格式校验、写入原件、数据库事务和处理任务入队。批次终态汇总已导入、已存在、失败和取消数。
+- 筛选和正文工具记录受控范围、分页、结果数或是否有译文。搜索会报告因未解析或读取失败而未完整检索的文档数。聊天执行记录显示简短结果和失败提示，诊断事件仅保存受控字段，不采集原始路径、标题、搜索词、筛选文本、正文、工具结果或底层错误文本。
+
 ## Pi 模型失败诊断
 
 `pi.worker.failed` 记录一次 Pi 生成 worker 的失败或取消，覆盖聊天和非聊天生成；登录、模型目录和额度继续使用各自已有事件。它通过 `attemptId` 关联 `generation.start / finish`，通过 `runId` 关联 worker，并保留可用的 HTTP `requestId`。后台聊天及继续请求只传递起源请求 ID，仍独立于 HTTP 连接取消。

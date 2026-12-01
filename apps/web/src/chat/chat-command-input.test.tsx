@@ -116,6 +116,17 @@ it("opens saved prompts and inserts the selected text without sending", async ()
   expect(send).not.toHaveBeenCalled();
 });
 
+it("inserts the import command and sends the explicit path from the composer", async () => {
+  await type("/im");
+  await key("Enter");
+  expect(input.value).toBe("/import ");
+  expect(send).not.toHaveBeenCalled();
+  const prompt = '/import "/tmp/my paper.pdf"';
+  await type(prompt);
+  await key("Enter");
+  expect(send).toHaveBeenCalledExactlyOnceWith({ prompt, skill: undefined });
+});
+
 it("sends unmatched and dismissed commands as plain text, without intercepting IME", async () => {
   await type("/xyz");
   await key("Enter");
