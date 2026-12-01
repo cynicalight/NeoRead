@@ -357,7 +357,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 	}
 
-	useLibrary := req.Tools && in.Chat.SessionID != ""
+	useLibrary := req.Tools && in.Chat.SessionID != "" && library == nil
 	var imports *libraryImportRequest
 	if useLibrary {
 		imports = requestedLibraryImport(in.Chat.Question)

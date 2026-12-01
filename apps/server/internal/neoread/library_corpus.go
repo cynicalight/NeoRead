@@ -292,7 +292,7 @@ func (l *libraryCorpus) toolResult(ctx context.Context, tool string, args json.R
 		}
 		doc, cursor = a.DocumentID, a.Cursor
 		if doc == "" {
-			start, end, err := libraryPage(cursor, len(l.papers))
+			start, end, err := libraryCorpusPage(cursor, len(l.papers))
 			if err != nil {
 				return nil, err
 			}
@@ -377,7 +377,7 @@ func (l *libraryCorpus) toolResult(ctx context.Context, tool string, args json.R
 				seen[p.Section] = true
 			}
 		}
-		start, end, err := libraryPage(cursor, len(sections))
+		start, end, err := libraryCorpusPage(cursor, len(sections))
 		if err != nil {
 			return nil, err
 		}
@@ -460,7 +460,7 @@ func (l *libraryCorpus) toolResult(ctx context.Context, tool string, args json.R
 	}
 }
 
-func libraryPage(cursor string, n int) (int, int, error) {
+func libraryCorpusPage(cursor string, n int) (int, int, error) {
 	start := 0
 	if cursor != "" {
 		v, err := strconv.Atoi(cursor)
