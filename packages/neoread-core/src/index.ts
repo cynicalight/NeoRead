@@ -1209,3 +1209,19 @@ export interface LibraryChatMessages {
   messages: Message[];
   latestRun: ChatRun | null;
 }
+
+export interface ActiveChatRun {
+  id: string;
+  sessionId: string;
+  kind: "document" | "library";
+  documentId?: string;
+  documentTitle?: string;
+  sessionTitle: string;
+  provider: string;
+  startedAt: string;
+}
+
+export interface ActiveChatRunsResponse {
+  maxConcurrency: number;
+  runs: ActiveChatRun[];
+}

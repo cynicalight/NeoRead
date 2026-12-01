@@ -5,7 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Globe, ListFilter, Send, Square, X } from "lucide-react";
+import { Globe, History, ListFilter, Send, Square, X } from "lucide-react";
 import type {
   Document,
   LibraryChatScope,
@@ -32,6 +32,7 @@ import { ModelSelector } from "../ModelSelector";
 import { refreshAIConfig, useReaderStore } from "../store";
 import { savePaperPreferences } from "./actions";
 import { LibrarySources, LiveLibrarySources } from "./LibrarySources";
+import { LibrarySessionManagerDialog } from "./LibrarySessionManagerDialog";
 import type { PaperView } from "./model";
 import { emptyLibraryComposer, useLibraryComposers, usePaperUI } from "./state";
 
@@ -172,6 +173,7 @@ export default function LibraryAgentPanel({
   });
   const available = webSearchEnabled(provider, config?.webSearch);
   const [search, setSearch] = useState(true);
+  const [managerOpen, setManagerOpen] = useState(false);
   const send = () => {
     if (!canSend) return;
     void library
@@ -216,12 +218,32 @@ export default function LibraryAgentPanel({
         <Button
           variant="ghost"
           size="icon-xs"
+          aria-label="管理全部书库会话"
+          title="管理全部书库会话"
+          onClick={() => setManagerOpen(true)}
+        >
+          <History />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
           aria-label="关闭 AI 助手"
           onClick={() => setAgentOpen(false)}
         >
           <X />
         </Button>
       </div>
+      <LibrarySessionManagerDialog
+        open={managerOpen}
+        onOpenChange={setManagerOpen}
+        sessions={library.sessions}
+        currentId={current.id}
+        documents={documents}
+        onSelect={library.select}
+        onDeleteMany={async (ids) => {
+          for (const id of ids) await library.remove(id);
+        }}
+      />
       <div
         className="flex min-w-0 items-center gap-1 px-3 py-1.5 text-xs text-muted-foreground"
         aria-label="对话范围"

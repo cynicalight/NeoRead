@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -390,4 +392,102 @@ func (s *Server) cancelSessionRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	respond(w, 200, map[string]bool{"ok": true})
+}
+
+type ActiveChatRun struct {
+	ID            string `json:"id"`
+	SessionID     string `json:"sessionId"`
+	Kind          string `json:"kind"`
+	DocumentID    string `json:"documentId,omitempty"`
+	DocumentTitle string `json:"documentTitle,omitempty"`
+	SessionTitle  string `json:"sessionTitle"`
+	Provider      string `json:"provider"`
+	StartedAt     string `json:"startedAt"`
+}
+
+func (s *Server) activeChatRuns(w http.ResponseWriter, r *http.Request) {
+	type snapshot struct {
+		id, sessionID, documentID, provider, startedAt string
+		library                                        bool
+	}
+	s.chatMu.Lock()
+	items := make([]snapshot, 0, len(s.chatRuns))
+	for _, run := range s.chatRuns {
+		if run == nil {
+			continue
+		}
+		run.mu.Lock()
+		rec := run.record
+		lib := run.library
+		run.mu.Unlock()
+		items = append(items, snapshot{
+			id:         rec.ID,
+			sessionID:  rec.SessionID,
+			documentID: rec.DocumentID,
+			provider:   rec.Provider,
+			startedAt:  rec.StartedAt,
+			library:    lib,
+		})
+	}
+	s.chatMu.Unlock()
+
+	runs := make([]ActiveChatRun, 0, len(items))
+	for _, item := range items {
+		active := ActiveChatRun{
+			ID:        item.id,
+			SessionID: item.sessionID,
+			Kind:      "document",
+			Provider:  item.provider,
+			StartedAt: item.startedAt,
+		}
+		if item.library {
+			active.Kind = "library"
+			_ = s.Store.DB.QueryRowContext(r.Context(), "SELECT title FROM library_chat_sessions WHERE id=?", item.sessionID).Scan(&active.SessionTitle)
+		} else {
+			active.DocumentID = item.documentID
+			_ = s.Store.DB.QueryRowContext(r.Context(), "SELECT title FROM chat_sessions WHERE id=?", item.sessionID).Scan(&active.SessionTitle)
+			_ = s.Store.DB.QueryRowContext(r.Context(), "SELECT title FROM documents WHERE id=?", item.documentID).Scan(&active.DocumentTitle)
+		}
+		runs = append(runs, active)
+	}
+	slices.SortFunc(runs, func(a, b ActiveChatRun) int {
+		if cmp := strings.Compare(a.StartedAt, b.StartedAt); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	respond(w, 200, map[string]any{
+		"maxConcurrency": maxConcurrentChats,
+		"runs":           runs,
+	})
+}
+
+func (s *Server) stopActiveChatRun(w http.ResponseWriter, r *http.Request) {
+	targetID := r.PathValue("run")
+	s.chatMu.Lock()
+	var target *chatRun
+	for _, run := range s.chatRuns {
+		if run == nil {
+			continue
+		}
+		run.mu.Lock()
+		match := run.record.ID == targetID
+		run.mu.Unlock()
+		if match {
+			target = run
+			break
+		}
+	}
+	s.chatMu.Unlock()
+	if target == nil {
+		respond(w, 200, map[string]bool{"ok": true, "stopped": false})
+		return
+	}
+	target.cancel()
+	select {
+	case <-target.done:
+	case <-r.Context().Done():
+		return
+	}
+	respond(w, 200, map[string]bool{"ok": true, "stopped": true})
 }

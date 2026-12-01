@@ -35,6 +35,8 @@ import type {
   LibraryChatScope,
   LibraryChatRequest,
   LibraryChatSession,
+  ActiveChatRun,
+  ActiveChatRunsResponse,
   LibraryChatMessages,
   Document,
   DocumentOverview,
@@ -894,6 +896,13 @@ export const api = {
     request<DismissChatProposalResult>(
       `/api/chat/proposals/${encodeURIComponent(id)}/dismiss`,
       { method: "POST" },
+    ),
+  activeChatRuns: (signal?: AbortSignal) =>
+    request<ActiveChatRunsResponse>("/api/chat-runs/active", { signal }),
+  stopActiveChatRun: (runId: string, signal?: AbortSignal) =>
+    request<{ ok: boolean; stopped: boolean }>(
+      `/api/chat-runs/${encodeURIComponent(runId)}/stop`,
+      { method: "POST", signal },
     ),
   libraryChatSessions: (signal?: AbortSignal) =>
     request<LibraryChatSession[]>("/api/library/chat-sessions", { signal }),

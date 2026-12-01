@@ -93,6 +93,8 @@ import { GuideHost } from "./guide/GuideHost";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
 import { useModifiedOriginalNotice } from "./original-integrity";
+import { ActiveRunsIndicator } from "./chat/ActiveRunsIndicator";
+import { getLibraryChats } from "./chat/useLibraryChat";
 // Scan detection may finish without changing processing rows, so every poll
 // re-reads OCR notices; refreshOCR coalesces the requests.
 const pollOCR = () => void refreshOCR();
@@ -1164,6 +1166,21 @@ export function App() {
         />
         {!window.neoreadDesktop?.setCitationVisible && <CiteHost />}
         <NoteImagePreviewHost />
+        <ActiveRunsIndicator
+          onOpenRun={(run) => {
+            if (run.kind === "library") {
+              openLibrary("papers");
+              usePaperUI.getState().setAgentOpen(true);
+              const chats = getLibraryChats();
+              void chats.refresh().then(() => chats.select(run.sessionId));
+              return;
+            }
+            if (run.documentId) {
+              const target = allDocuments.find((d) => d.id === run.documentId);
+              if (target) openDocument(target);
+            }
+          }}
+        />
         <Toaster
           richColors
           position="bottom-right"
