@@ -5873,6 +5873,129 @@
           }
         }
       },
+      "/api/chat-runs/active": {
+        "get": {
+          "operationId": "activeChatRuns",
+          "summary": "List globally active AI chat runs and current concurrency slot usage",
+          "responses": {
+            "200": {
+              "description": "Active chat runs",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["maxConcurrency", "runs"],
+                    "properties": {
+                      "maxConcurrency": { "type": "integer" },
+                      "runs": {
+                        "type": "array",
+                        "items": { "$ref": "#/components/schemas/ActiveChatRun" }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/chat-runs/{run}/stop": {
+        "post": {
+          "operationId": "stopActiveChatRun",
+          "summary": "Stop one active document or library chat run by run ID",
+          "parameters": [
+            {
+              "name": "run",
+              "in": "path",
+              "required": true,
+              "schema": { "type": "string" }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Stop acknowledgement",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["ok", "stopped"],
+                    "properties": {
+                      "ok": { "type": "boolean" },
+                      "stopped": { "type": "boolean" }
+                    }
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/chat-runs/{run}/steer": {
+        "post": {
+          "operationId": "steerActiveChatRun",
+          "summary": "Inject a mid-run steering instruction into an active Pi chat run",
+          "parameters": [
+            {
+              "name": "run",
+              "in": "path",
+              "required": true,
+              "schema": { "type": "string" }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["text"],
+                  "properties": {
+                    "text": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Steer queued",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": ["ok"],
+                    "properties": { "ok": { "type": "boolean" } }
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Run finished, unsupported, or invalid text",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/library/chat-sessions/{session}/chat/stop": {
         "post": {
           "operationId": "stopLibraryChat",
@@ -5912,6 +6035,78 @@
                   "schema": {
                     "$ref": "#/components/schemas/Error"
                   }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/fork": {
+        "post": {
+          "operationId": "forkLibraryChatSession",
+          "summary": "Fork a library chat session up to an optional historical message",
+          "parameters": [
+            {
+              "name": "session",
+              "in": "path",
+              "required": true,
+              "schema": { "type": "string" }
+            }
+          ],
+          "requestBody": {
+            "required": false,
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ForkSessionRequest" }
+              }
+            }
+          },
+          "responses": {
+            "201": {
+              "description": "Forked library session",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/LibraryChatSession" }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/library/chat-sessions/{session}/compact": {
+        "post": {
+          "operationId": "compactLibraryChatSession",
+          "summary": "Compact stored conversation context for an idle library chat session",
+          "parameters": [
+            {
+              "name": "session",
+              "in": "path",
+              "required": true,
+              "schema": { "type": "string" }
+            }
+          ],
+          "responses": {
+            "200": {
+              "description": "Compaction summary",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/CompactSessionResult" }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
                 }
               }
             }
@@ -6317,9 +6512,73 @@
               "summary": "Start a server-owned run; one active run per session, at most four globally",
             },
         },
+      "/api/documents/{id}/chat-sessions/{session}/fork": {
+        "post": {
+          "operationId": "forkDocumentChatSession",
+          "summary": "Fork a document chat session up to an optional historical message",
+          "parameters": [
+            { "in": "path", "name": "id", "required": true, "schema": { "type": "string" } },
+            { "in": "path", "name": "session", "required": true, "schema": { "type": "string" } }
+          ],
+          "requestBody": {
+            "required": false,
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ForkSessionRequest" }
+              }
+            }
+          },
+          "responses": {
+            "201": {
+              "description": "Forked document session",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/DocumentChatSession" }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
+      "/api/documents/{id}/chat-sessions/{session}/compact": {
+        "post": {
+          "operationId": "compactDocumentChatSession",
+          "summary": "Compact stored conversation context for an idle document chat session",
+          "parameters": [
+            { "in": "path", "name": "id", "required": true, "schema": { "type": "string" } },
+            { "in": "path", "name": "session", "required": true, "schema": { "type": "string" } }
+          ],
+          "responses": {
+            "200": {
+              "description": "Compaction summary",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/CompactSessionResult" }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": { "$ref": "#/components/schemas/Error" }
+                }
+              }
+            }
+          }
+        }
+      },
       "/api/documents/{id}/chat-sessions/{session}/runs/{run}/continue": {
         "post": {
-          "summary": "Continue this run from its persisted Pi checkpoint without repeating the user message",
+          "summary": "Continue this run from its persisted Pi checkpoint, optionally adding a follow-up prompt or switching to the active model",
           "parameters": [
             {
               "in": "path",
@@ -6346,6 +6605,20 @@
               }
             }
           ],
+          "requestBody": {
+            "required": false,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "prompt": { "type": "string" },
+                    "allowProviderSwitch": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
           "responses": {
             "202": {
               "description": "Continuation accepted; same logical run identity",
@@ -9107,6 +9380,45 @@
                   "retrievedAt": { "type": "string" },
                   "publishedAt": { "type": "string" },
                   "truncated": { "type": "boolean" },
+                },
+            },
+          "ActiveChatRun":
+            {
+              "type": "object",
+              "required": ["id", "sessionId", "kind", "provider", "startedAt"],
+              "properties":
+                {
+                  "id": { "type": "string" },
+                  "sessionId": { "type": "string" },
+                  "sessionTitle": { "type": "string" },
+                  "kind": { "enum": ["document", "library"] },
+                  "documentId": { "type": "string" },
+                  "documentTitle": { "type": "string" },
+                  "provider": { "type": "string" },
+                  "startedAt": { "type": "string" },
+                },
+            },
+          "ForkSessionRequest":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "upToMessageId": { "type": "string" },
+                  "title": { "type": "string" },
+                  "excludeMessage": { "type": "boolean" },
+                },
+            },
+          "CompactSessionResult":
+            {
+              "type": "object",
+              "required": ["ok", "beforeTokens", "afterTokens", "savedTokens", "compactedTurns"],
+              "properties":
+                {
+                  "ok": { "type": "boolean" },
+                  "beforeTokens": { "type": "integer" },
+                  "afterTokens": { "type": "integer" },
+                  "savedTokens": { "type": "integer" },
+                  "compactedTurns": { "type": "integer" },
                 },
             },
         },
