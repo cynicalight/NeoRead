@@ -39,7 +39,7 @@ type toolCompletionResult struct {
 
 func documentAPITools(vision ...bool) []any {
 	var tools []any
-	for _, d := range chatTools.selectTools(len(vision) > 0 && vision[0], toolGroupReading) {
+	for _, d := range chatTools.selectTools(len(vision) > 0 && vision[0], toolGroupReading, toolGroupUserDataRead) {
 		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": d.Name, "description": d.Description, "parameters": d.Schema}})
 	}
 	return tools
@@ -402,6 +402,11 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 				budget := a.readingBudget()
 				a.mu.Unlock()
 				raw = json.RawMessage(jsonText(map[string]any{"error": "invalid_arguments", "message": "Tool arguments were invalid or exceeded the size limit. Correct or shorten them, or use available evidence.", "budget": budget}))
+			} else if tool, ok := userDataReadTools.lookup(call.Function.Name); ok {
+				raw, err = tool.execute(ctx, agentToolContext{chat: in.Chat, document: a}, json.RawMessage(call.Function.Arguments))
+				if err != nil {
+					return GenerateResult{}, err
+				}
 			} else {
 				raw, e = a.call(ctx, call.Function.Name, json.RawMessage(call.Function.Arguments))
 			}

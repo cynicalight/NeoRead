@@ -24,8 +24,9 @@ type documentToolDefinition struct {
 }
 
 type agentToolContext struct {
-	chat     *chatInput
-	document *documentAgent
+	chat          *chatInput
+	document      *documentAgent
+	allowDocument func(string) bool // nil restricts tools to the current document
 }
 
 type agentToolSpec struct {
@@ -43,7 +44,7 @@ type agentToolSpec struct {
 // groups are selected. Never enumerate a map to build the prompt prefix.
 type agentToolRegistry []agentToolSpec
 
-var chatTools = slices.Concat(readingTools, webTools)
+var chatTools = slices.Concat(readingTools, userDataReadTools, webTools)
 var errUnknownAgentTool = errors.New("unknown agent tool")
 
 func (r agentToolRegistry) selectTools(vision bool, groups ...agentToolGroup) agentToolRegistry {

@@ -466,7 +466,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 
 	var groups []agentToolGroup
 	if a != nil && req.Tools {
-		groups = append(groups, toolGroupReading)
+		groups = append(groups, toolGroupReading, toolGroupUserDataRead)
 	}
 	if in.Chat.WebSearch {
 		groups = append(groups, toolGroupWeb)

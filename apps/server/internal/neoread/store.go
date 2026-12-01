@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	_ "modernc.org/sqlite"
@@ -221,7 +222,10 @@ func (s *Store) Documents() ([]Document, error) {
 	return docs, rows.Err()
 }
 func (s *Store) Document(id string) (Document, error) {
-	return scanDocument(s.DB.QueryRow(`SELECT `+documentColumns+` FROM documents WHERE id=?`, id))
+	return s.documentContext(context.Background(), id)
+}
+func (s *Store) documentContext(ctx context.Context, id string) (Document, error) {
+	return scanDocument(s.DB.QueryRowContext(ctx, `SELECT `+documentColumns+` FROM documents WHERE id=?`, id))
 }
 func (s *Store) File(d Document) string {
 	dir := "books"
