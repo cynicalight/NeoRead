@@ -1976,6 +1976,16 @@ export function Workspace({
                     onNew={() => void newChatSession()}
                     onExit={() => setRight(false)}
                     onSend={() => {
+                      if (sending && session.canSteer && prompt.trim()) {
+                        void session
+                          .steer(prompt.trim())
+                          .then(() => {
+                            setPrompt("");
+                            toast.success("已注入纠偏指令");
+                          })
+                          .catch((e) => toast.error((e as Error).message));
+                        return;
+                      }
                       if (adapter && !sending) void send();
                     }}
                     {...mentionProps}
@@ -1999,17 +2009,38 @@ export function Workspace({
                       onSettings={onSettings}
                     />
                     {sending ? (
-                      <Button
-                        size="icon-sm"
-                        variant="secondary"
-                        aria-label="停止回答"
-                        onClick={() => {
-                          abort.current?.abort();
-                          session.cancel();
-                        }}
-                      >
-                        <Square className="size-3" />
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        {session.canSteer && prompt.trim() && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            aria-label="中途纠偏"
+                            title="向当前运行注入纠偏指令"
+                            onClick={() =>
+                              void session
+                                .steer(prompt.trim())
+                                .then(() => {
+                                  setPrompt("");
+                                  toast.success("已注入纠偏指令");
+                                })
+                                .catch((e) => toast.error((e as Error).message))
+                            }
+                          >
+                            纠偏
+                          </Button>
+                        )}
+                        <Button
+                          size="icon-sm"
+                          variant="secondary"
+                          aria-label="停止回答"
+                          onClick={() => {
+                            abort.current?.abort();
+                            session.cancel();
+                          }}
+                        >
+                          <Square className="size-3" />
+                        </Button>
+                      </div>
                     ) : (
                       <Button
                         size="icon-sm"

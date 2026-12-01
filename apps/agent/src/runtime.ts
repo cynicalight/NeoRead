@@ -142,6 +142,7 @@ export async function runAgent(
   signal: AbortSignal,
   saveCheckpoint?: (checkpoint: AgentCheckpoint) => Promise<void>,
   diagnostics = new RunDiagnostics(),
+  registerSteer?: (handler: ((text: string) => void) | undefined) => void,
 ) {
   if (
     input.version !== 1 ||
@@ -445,13 +446,25 @@ export async function runAgent(
     if (event.type === "compaction_start")
       emit({ type: "activity", message: "正在整理对话上下文" });
   });
+  registerSteer?.((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || signal.aborted) return;
+    session.agent.steer({
+      role: "user",
+      content: [{ type: "text", text: trimmed }],
+      timestamp: Date.now(),
+    });
+    emit({ type: "activity", message: "已注入纠偏指令，正在调整回答方向" });
+  });
   try {
     signal.throwIfAborted();
     if (input.mode === "continue") {
       await session.sendCustomMessage(
         {
           customType: "neoread_resume",
-          content: "继续完成上一条尚未完成的请求，沿用已有工具结果。",
+          content:
+            input.prompt?.trim() ||
+            "继续完成上一条尚未完成的请求，沿用已有工具结果。",
           display: false,
         },
         { triggerTurn: true },
@@ -516,6 +529,7 @@ export async function runAgent(
       canContinue && !checkpointFailure && !signal.aborted,
     );
   } finally {
+    registerSteer?.(undefined);
     signal.removeEventListener("abort", stop);
     unsubscribe();
     session.dispose();

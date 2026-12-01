@@ -67,6 +67,7 @@ const close = () => {
 process.on("SIGINT", close);
 process.on("SIGTERM", close);
 lines.on("close", close);
+let activeSteer: ((text: string) => void) | undefined;
 lines.on("line", (line) => {
   try {
     const message = JSON.parse(line);
@@ -293,6 +294,9 @@ lines.on("line", (line) => {
             }
           : undefined,
         diagnostics,
+        (handler) => {
+          activeSteer = handler;
+        },
       )
         .then((result) => {
           send({ type: "complete", ...result });
@@ -326,6 +330,12 @@ lines.on("line", (line) => {
       if (!entry) throw new Error("工具结果编号不匹配");
       pending.delete(message.id);
       entry.resolve({ content: message.content, details: undefined });
+    } else if (
+      message.type === "steer" &&
+      message.runId === runId &&
+      typeof message.text === "string"
+    ) {
+      activeSteer?.(message.text);
     } else if (message.type === "cancel" && message.runId === runId) close();
     else throw new Error("不兼容的 Agent 消息");
   } catch {

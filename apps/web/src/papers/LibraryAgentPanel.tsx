@@ -5,7 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Globe, History, ListFilter, Send, Square, X } from "lucide-react";
+import { CornerDownLeft, Globe, History, ListFilter, Send, Square, X } from "lucide-react";
 import type {
   Document,
   LibraryChatScope,
@@ -174,6 +174,20 @@ export default function LibraryAgentPanel({
   const available = webSearchEnabled(provider, config?.webSearch);
   const [search, setSearch] = useState(true);
   const [managerOpen, setManagerOpen] = useState(false);
+  const [steering, setSteering] = useState(false);
+  const steer = () => {
+    const trimmed = prompt.trim();
+    if (!streaming || !trimmed || steering || !session.canSteer) return;
+    setSteering(true);
+    void session
+      .steer(trimmed)
+      .then(() => {
+        setPrompt("");
+        toast.success("已注入纠偏指令");
+      })
+      .catch(showError)
+      .finally(() => setSteering(false));
+  };
   const send = () => {
     if (!canSend) return;
     void library
@@ -360,7 +374,7 @@ export default function LibraryAgentPanel({
           onSkillChange={(skill) => editComposer(composerKey, { skill })}
           onNew={library.newDraft}
           onExit={() => setAgentOpen(false)}
-          onSend={send}
+          onSend={streaming ? steer : send}
           {...mentionProps}
         />
         <div className="compose-footer">
@@ -383,14 +397,29 @@ export default function LibraryAgentPanel({
               <Globe />
             </Button>
             {busy ? (
-              <Button
-                size="icon-sm"
-                variant="secondary"
-                aria-label="停止回答"
-                onClick={library.stop}
-              >
-                <Square />
-              </Button>
+              <>
+                {streaming && session.canSteer && prompt.trim() && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label="中途纠偏"
+                    title="向当前运行注入纠偏指令"
+                    disabled={steering}
+                    onClick={steer}
+                  >
+                    <CornerDownLeft className="size-3.5" />
+                    纠偏
+                  </Button>
+                )}
+                <Button
+                  size="icon-sm"
+                  variant="secondary"
+                  aria-label="停止回答"
+                  onClick={library.stop}
+                >
+                  <Square />
+                </Button>
+              </>
             ) : (
               <Button
                 size="icon-sm"

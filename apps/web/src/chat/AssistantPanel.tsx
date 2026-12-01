@@ -1,11 +1,12 @@
 import { ToolActivities } from "./ToolActivities";
-import { lazy, Suspense, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
 import type { ActionProposal, Annotation, Message } from "@neoread/core";
 import { api, RequestError } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
+import { Input } from "@neoread/ui/components/input";
 import { ScrollArea } from "@neoread/ui/components/scroll-area";
 import {
   Trace,
@@ -110,6 +111,8 @@ export function AssistantPanel({
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
   const regenerable = retryAction === "regenerate";
+  const [rephrasing, setRephrasing] = useState(false);
+  const [resumeText, setResumeText] = useState("");
   async function confirm(
     message: Message | undefined,
     save: () => Promise<{
@@ -289,25 +292,90 @@ export function AssistantPanel({
             );
           })}
           {retryAction && retryAction !== "regenerate" && (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={state.busy}
-              onClick={() => {
-                if (retryAction === "continue") void session.continueRun();
-                else if (retryAction === "reconnect") void session.reconnect();
-                else void session.retrySync();
-              }}
-            >
-              {
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={state.busy}
+                onClick={() => {
+                  if (retryAction === "continue") void session.continueRun();
+                  else if (retryAction === "reconnect")
+                    void session.reconnect();
+                  else void session.retrySync();
+                }}
+              >
                 {
-                  reload: "重新加载",
-                  sync: "恢复回答",
-                  continue: "继续",
-                  reconnect: "重新连接",
-                }[retryAction]
-              }
-            </Button>
+                  {
+                    reload: "重新加载",
+                    sync: "恢复回答",
+                    continue: "继续",
+                    reconnect: "重新连接",
+                  }[retryAction]
+                }
+              </Button>
+              {retryAction === "continue" && !rephrasing && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={state.busy}
+                  onClick={() => setRephrasing(true)}
+                >
+                  基于已读换个问法继续
+                </Button>
+              )}
+              {retryAction === "continue" && rephrasing && (
+                <form
+                  className="flex w-full items-center gap-1.5 pt-1"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = resumeText.trim();
+                    if (!trimmed || state.busy) return;
+                    setRephrasing(false);
+                    setResumeText("");
+                    void session.continueRun({ prompt: trimmed });
+                  }}
+                >
+                  <Input
+                    aria-label="补充或调整问题"
+                    placeholder="基于已读资料，输入新的追问或方向…"
+                    value={resumeText}
+                    onChange={(e) => setResumeText(e.target.value)}
+                    className="h-8 text-xs"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={state.busy || !resumeText.trim()}
+                  >
+                    继续
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setRephrasing(false);
+                      setResumeText("");
+                    }}
+                  >
+                    取消
+                  </Button>
+                </form>
+              )}
+            </div>
+          )}
+          {pending?.configSwitchAvailable && !state.busy && (
+            <div className="flex items-center gap-1.5 pt-1">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void session.continueRun({ allowProviderSwitch: true })
+                }
+              >
+                用当前模型继续
+              </Button>
+            </div>
           )}
         </div>
       </ScrollArea>

@@ -3,9 +3,12 @@ package neoread
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // piCheckpoint 只写本地运行记录，不作为回答或已接受的对话发布。
@@ -93,6 +96,28 @@ func (s *Server) invalidateChatCheckpoint(run *chatRun) {
 }
 
 func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
+	var options struct {
+		Prompt              string `json:"prompt"`
+		AllowProviderSwitch bool   `json:"allowProviderSwitch"`
+	}
+	if r.Body != nil {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil {
+			fail(w, 400, "续跑参数无效")
+			return
+		}
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			if json.Unmarshal(raw, &options) != nil {
+				fail(w, 400, "续跑参数无效")
+				return
+			}
+		}
+	}
+	resumePrompt := strings.TrimSpace(options.Prompt)
+	if utf8.RuneCountInString(resumePrompt) > 4000 {
+		fail(w, 400, "补充问题最多 4000 个字符")
+		return
+	}
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
 	document, err := s.Store.Document(r.PathValue("id"))
@@ -124,9 +149,14 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	config := s.aiConfig()
-	config.Primary = record.Provider
-	if session.Provider != record.Provider || chatRunConfigKey(config) != record.Input.ConfigKey {
-		fail(w, 409, "API 配置或模型已改变，无法继续此运行")
+	if !options.AllowProviderSwitch {
+		config.Primary = record.Provider
+		if session.Provider != record.Provider || chatRunConfigKey(config) != record.Input.ConfigKey {
+			fail(w, 409, "API 配置或模型已改变，无法继续此运行")
+			return
+		}
+	} else if config.Primary == "" {
+		fail(w, 400, "请先选择可用的备用模型或连接")
 		return
 	}
 	history, err := s.Store.chatHistory(document.ID, session.ID)
@@ -159,16 +189,21 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if config.Models == nil {
-		config.Models = map[string]string{}
-	}
-	if len(record.Input.Images) > 0 && record.Provider == "api" {
-		if config.VisionModels == nil {
-			config.VisionModels = map[string]string{}
+	if !options.AllowProviderSwitch {
+		if config.Models == nil {
+			config.Models = map[string]string{}
 		}
-		config.VisionModels[record.Provider] = record.Checkpoint.Model
+		if len(record.Input.Images) > 0 && record.Provider == "api" {
+			if config.VisionModels == nil {
+				config.VisionModels = map[string]string{}
+			}
+			config.VisionModels[record.Provider] = record.Checkpoint.Model
+		} else {
+			config.Models[record.Provider] = record.Checkpoint.Model
+		}
 	} else {
-		config.Models[record.Provider] = record.Checkpoint.Model
+		record.Provider = config.Primary
+		record.Input.ConfigKey = chatRunConfigKey(config)
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context())), time.Hour)
 	ctx, finish, err := s.beginDocumentTask(ctx, document.ID)
@@ -194,7 +229,8 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	}
 	s.chatRuns[session.ID] = run
 	// Continuation reuses the original prompt from the checkpoint.
-	chat := &chatInput{proposals: slices.Clone(checkpoint.Proposals), Mentions: user.Mentions, WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
+	chat := &chatInput{proposals: slices.Clone(checkpoint.Proposals), Mentions: user.Mentions, WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint, piResumePrompt: resumePrompt, piAllowProviderSwitch: options.AllowProviderSwitch}
+	chat.piBindSteer = run.setSteer
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }
 	go func() {

@@ -243,6 +243,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/chat", s.chat)
 	mux.HandleFunc("GET /api/chat-runs/active", s.activeChatRuns)
 	mux.HandleFunc("POST /api/chat-runs/{run}/stop", s.stopActiveChatRun)
+	mux.HandleFunc("POST /api/chat-runs/{run}/steer", s.steerActiveChatRun)
 	mux.HandleFunc("GET /api/library/chat-sessions", s.listLibraryChats)
 	mux.HandleFunc("POST /api/library/chat-sessions", s.createLibraryChat)
 	mux.HandleFunc("PATCH /api/library/chat-sessions/{session}", s.updateLibraryChat)

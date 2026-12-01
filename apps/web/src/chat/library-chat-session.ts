@@ -54,8 +54,22 @@ export function libraryChatSession(
           api.streamLibraryChatRun(active.id, abort, receive),
         () => latestRun(signal),
       ),
-    continueRun: (run, signal, emit) =>
-      post(id, { continueRunId: run.id }, signal, emit),
+    continueRun: (run, signal, emit, options) =>
+      post(
+        id,
+        {
+          continueRunId: run.id,
+          ...(options?.prompt ? { question: options.prompt } : {}),
+        },
+        signal,
+        emit,
+      ),
+    steer: async (text) => {
+      const active = await latestRun();
+      if (!active || active.status !== "running")
+        throw new Error("当前没有运行中的回答");
+      await api.steerChatRun(active.id, text);
+    },
     cancel: () => api.stopLibraryChat(id, AbortSignal.timeout(15_000)),
   };
   // Library messages and runs carry an empty documentId and their real sessionId.

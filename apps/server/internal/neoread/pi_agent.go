@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -72,15 +73,15 @@ func piImage(data []byte) map[string]string {
 	return map[string]string{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(data)}
 }
 
-func runPiWorker(ctx context.Context, root string, request piRequest, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error)) (piEvent, error) {
-	return runPiOperation(ctx, root, "start", request.RunID, request, request.DurableCheckpoints, event, tool)
+func runPiWorker(ctx context.Context, root string, request piRequest, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error), bindSteer ...func(func(string) error)) (piEvent, error) {
+	return runPiOperation(ctx, root, "start", request.RunID, request, request.DurableCheckpoints, event, tool, bindSteer...)
 }
 
 var piRuntimePaths = func() (node, worker string, err error) {
 	return os.Getenv("NEOREAD_NODE"), os.Getenv("NEOREAD_AGENT"), nil
 }
 
-func runPiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error)) (result piEvent, err error) {
+func runPiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error), bindSteer ...func(func(string) error)) (result piEvent, err error) {
 	started := time.Now()
 	failure := piFailureDiagnostics{Phase: "worker_start", ReasonCode: "worker_failed"}
 	partialOutput, canContinue := false, false
@@ -157,11 +158,14 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 			_ = cmd.Wait()
 		}
 	}()
+	var sendMu sync.Mutex
 	encoder := json.NewEncoder(input)
 	send := func(kind string, value any) error {
 		started := time.Now()
 		slog.InfoContext(ctx, "pi.worker.send", "runId", runID, "operation", operation, "kind", kind, "phase", "start")
+		sendMu.Lock()
 		err := encoder.Encode(value)
+		sendMu.Unlock()
 		level := slog.LevelInfo
 		errorCode := ErrorKind("")
 		if err != nil {
@@ -180,6 +184,13 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 	}
 	if err = send(operation, map[string]any{"type": operation, "input": request}); err != nil {
 		return piEvent{}, err
+	}
+	if operation == "start" && len(bindSteer) > 0 && bindSteer[0] != nil {
+		bind := bindSteer[0]
+		bind(func(text string) error {
+			return send("steer", map[string]any{"type": "steer", "runId": runID, "text": text})
+		})
+		defer bind(nil)
 	}
 	var complete piEvent
 	seen := map[string]bool{}
@@ -334,7 +345,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 	}
 	binding := piResumeBinding(c, req)
-	if cp := in.Chat.piResume; cp != nil && (cp.Binding != binding || cp.RunID != in.Chat.piRunID) {
+	if cp := in.Chat.piResume; cp != nil && ((cp.Binding != binding && !in.Chat.piAllowProviderSwitch) || cp.RunID != in.Chat.piRunID) {
 		return GenerateResult{}, generationError(ErrorConfiguration, "API 配置或模型已改变，无法继续此运行")
 	}
 	a := in.Chat.Agent
@@ -510,7 +521,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 	if cp := in.Chat.piResume; cp != nil {
 		request.Mode = "continue"
-		request.Prompt = ""
+		request.Prompt = in.Chat.piResumePrompt
 		request.Images = nil
 		request.Entries = cp.Entries
 	}
@@ -556,7 +567,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return err
 		case "error":
 			workerCanContinue = e.CanContinue
-			if !e.CanContinue && in.Chat.piInvalidateCheckpoint != nil {
+			if !e.CanContinue && ctx.Err() == nil && in.Chat.piInvalidateCheckpoint != nil {
 				in.Chat.piInvalidateCheckpoint()
 			}
 		case "checkpoint":
@@ -730,7 +741,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			content = append(content, piImage(data))
 		}
 		return content, nil
-	})
+	}, in.Chat.piBindSteer)
 	if err != nil {
 		fatalKind := errorKind(err)
 		if in.Chat.piInvalidateCheckpoint != nil && (fatalKind == ErrorAuthentication || fatalKind == ErrorBilling || fatalKind == ErrorPermission || fatalKind == ErrorConfiguration || fatalKind == ErrorSave || fatalKind == ErrorProtocol && !workerCanContinue) {

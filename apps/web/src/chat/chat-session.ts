@@ -35,6 +35,10 @@ export type LiveReadSources = {
   attemptId: string;
   keys: readonly string[];
 };
+export type ContinueRunOptions = {
+  prompt?: string;
+  allowProviderSwitch?: boolean;
+};
 export type PendingAnswer = {
   proposals?: ActionProposal[];
   usage?: ChatTurnUsage;
@@ -62,6 +66,7 @@ export type PendingAnswer = {
   reconnectable?: boolean;
   runStatusUnconfirmed?: boolean;
   continuationRejected?: boolean;
+  configSwitchAvailable?: boolean;
   readSources?: LiveReadSources;
   controller: AbortController;
 };
@@ -84,7 +89,9 @@ export interface ChatTransport {
     run: ChatRun,
     signal: AbortSignal,
     emit: (event: ChatStreamEvent) => void,
+    options?: ContinueRunOptions,
   ) => Promise<void>;
+  steer?: (text: string) => Promise<void>;
   resume?: (
     run: ChatRun,
     signal: AbortSignal,
@@ -310,6 +317,7 @@ export class ChatSession {
     replacing?: PendingAnswer,
     resumeRun?: ChatRun,
     continuing = false,
+    continueOptions?: ContinueRunOptions,
   ) {
     const serial = ++this.serial;
     const controller = new AbortController();
@@ -449,7 +457,12 @@ export class ChatSession {
     };
     try {
       if (continuing && resumeRun && this.io.continueRun)
-        await this.io.continueRun(resumeRun, controller.signal, emit);
+        await this.io.continueRun(
+          resumeRun,
+          controller.signal,
+          emit,
+          continueOptions,
+        );
       else if (resumeRun && this.io.resume)
         await this.io.resume(resumeRun, controller.signal, emit);
       else
@@ -480,6 +493,9 @@ export class ChatSession {
         if (pending.continuationRejected) {
           pending.resumable = false;
           pending.readSources = undefined;
+          pending.configSwitchAvailable = (error as Error).message.includes(
+            "API 配置或模型已改变",
+          );
         }
         pending.phase = pending.continuationRejected
           ? "incomplete"
@@ -646,10 +662,24 @@ export class ChatSession {
         pending.runStatusUnconfirmed = true;
     }
   }
-  continueRun = () => this.resumePending(true);
+  get canSteer() {
+    return !!this.io.steer;
+  }
+  steer = async (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || !this.state.busy || !this.io.steer) return;
+    await this.io.steer(trimmed);
+  };
+  continueRun = (options?: ContinueRunOptions) =>
+    this.resumePending(true, options);
   reconnect = () => this.resumePending(false);
-  private async resumePending(continueFromCheckpoint: boolean) {
+  private async resumePending(
+    continueFromCheckpoint: boolean,
+    continueOptions?: ContinueRunOptions,
+  ) {
     const pending = this.active;
+    const allowRejectedSwitch =
+      !!continueOptions?.allowProviderSwitch && !!pending?.configSwitchAvailable;
     if (
       !this.alive ||
       this.state.busy ||
@@ -658,9 +688,14 @@ export class ChatSession {
       !pending.run ||
       (!continueFromCheckpoint && !this.io.resume) ||
       (continueFromCheckpoint &&
-        (!this.io.continueRun || pending.continuationRejected))
+        (!this.io.continueRun ||
+          (pending.continuationRejected && !allowRejectedSwitch)))
     )
       return;
+    if (allowRejectedSwitch) {
+      pending.continuationRejected = false;
+      pending.configSwitchAvailable = false;
+    }
     const originalRun = pending.run;
     const serial = ++this.serial;
     this.regeneration = serial;
@@ -696,6 +731,7 @@ export class ChatSession {
           pending,
           run,
           true,
+          continueOptions,
         );
       } else {
         pending.resumable = false;

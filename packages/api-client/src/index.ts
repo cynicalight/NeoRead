@@ -904,6 +904,11 @@ export const api = {
       `/api/chat-runs/${encodeURIComponent(runId)}/stop`,
       { method: "POST", signal },
     ),
+  steerChatRun: (runId: string, text: string, signal?: AbortSignal) =>
+    request<{ ok: boolean }>(
+      `/api/chat-runs/${encodeURIComponent(runId)}/steer`,
+      { method: "POST", body: JSON.stringify({ text }), signal },
+    ),
   libraryChatSessions: (signal?: AbortSignal) =>
     request<LibraryChatSession[]>("/api/library/chat-sessions", { signal }),
   createLibraryChatSession: (
@@ -993,11 +998,13 @@ export const api = {
     sessionId: string,
     runId: string,
     signal?: AbortSignal,
+    options?: { prompt?: string; allowProviderSwitch?: boolean },
   ) =>
     request<ChatRun>(
       `/api/documents/${id}/chat-sessions/${sessionId}/runs/${runId}/continue`,
       {
         method: "POST",
+        ...(options ? { body: JSON.stringify(options) } : {}),
         signal: signal
           ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
           : AbortSignal.timeout(30_000),

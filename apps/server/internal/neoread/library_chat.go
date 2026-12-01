@@ -482,6 +482,7 @@ func (s *Server) admitLibraryChat(w http.ResponseWriter, r *http.Request, req li
 			chat.usage = *cp.LibraryUsage
 		}
 	}
+	chat.piBindSteer = run.setSteer
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }
 	s.logSkillAttachment(ctx, skill)

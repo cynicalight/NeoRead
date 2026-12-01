@@ -40,8 +40,11 @@ type chatInput struct {
 	usageMu                sync.Mutex
 	usage                  ChatTurnUsage
 	piInvalidateCheckpoint func()
+	piBindSteer            func(func(string) error)
 	piRunID                string
 	piResume               *piCheckpoint
+	piResumePrompt         string
+	piAllowProviderSwitch  bool
 	piCheckpoint           func(*piCheckpoint) error
 	webCalls               int
 	webTransport           http.RoundTripper

@@ -49,8 +49,26 @@ type chatRun struct {
 	settled     bool
 	terminal    *chatRunEvent
 	cancel      context.CancelFunc
+	steerFn     func(string) error
 	header      http.Header
 	readSources *chatReadSources
+}
+
+func (r *chatRun) setSteer(fn func(string) error) {
+	r.mu.Lock()
+	r.steerFn = fn
+	r.mu.Unlock()
+}
+
+func (r *chatRun) steer(text string) error {
+	r.mu.Lock()
+	fn := r.steerFn
+	settled := r.settled
+	r.mu.Unlock()
+	if settled || fn == nil {
+		return generationError(ErrorProtocol, "当前运行不支持中途纠偏或已结束")
+	}
+	return fn(text)
 }
 
 func (r *chatRun) Header() http.Header { return r.header }
@@ -186,6 +204,7 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 	s.logSkillAttachment(ctx, skill)
 	chat := &chatInput{Mentions: user.Mentions, WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
 	chat.piRunID = record.ID
+	chat.piBindSteer = run.setSteer
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }
 	go func() {
@@ -490,4 +509,43 @@ func (s *Server) stopActiveChatRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 200, map[string]bool{"ok": true, "stopped": true})
+}
+
+func (s *Server) steerActiveChatRun(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Text string `json:"text"`
+	}
+	if !decode(w, r, &body) {
+		return
+	}
+	text := strings.TrimSpace(body.Text)
+	if text == "" || len([]rune(text)) > 4000 {
+		fail(w, 400, "纠偏指令不能为空且最多 4000 个字符")
+		return
+	}
+	targetID := r.PathValue("run")
+	s.chatMu.Lock()
+	var target *chatRun
+	for _, run := range s.chatRuns {
+		if run == nil {
+			continue
+		}
+		run.mu.Lock()
+		match := run.record.ID == targetID
+		run.mu.Unlock()
+		if match {
+			target = run
+			break
+		}
+	}
+	s.chatMu.Unlock()
+	if target == nil {
+		fail(w, 409, "运行已结束或不存在")
+		return
+	}
+	if err := target.steer(text); err != nil {
+		fail(w, 409, err.Error())
+		return
+	}
+	respond(w, 200, map[string]bool{"ok": true})
 }
