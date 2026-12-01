@@ -14,7 +14,7 @@ func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, 
 	if e != nil {
 		return e
 	}
-	message := Message{Usage: a.chat.usageSnapshot(), SessionID: a.sessionID, ID: id(), DocumentID: a.corpus.DocumentID, Role: "assistant", Content: text, References: refs, CreatedAt: now(), Tools: a.chat.toolSnapshot(), WebSources: a.chat.webSourcesSnapshot()}
+	message := Message{Proposals: a.chat.proposalSnapshot(), Usage: a.chat.usageSnapshot(), SessionID: a.sessionID, ID: id(), DocumentID: a.corpus.DocumentID, Role: "assistant", Content: text, References: refs, CreatedAt: now(), Tools: a.chat.toolSnapshot(), WebSources: a.chat.webSourcesSnapshot()}
 	if len(reasoning) > 0 {
 		message.Reasoning = visibleReasoning(reasoning[0])
 	}

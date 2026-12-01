@@ -24,6 +24,8 @@ export type { CiteEvent } from "./cite-events";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
 import type {
+  ChatRequest,
+  ChatMention,
   ChatRun,
   DocumentChatSession,
   Document,
@@ -902,17 +904,7 @@ export const api = {
   startChatRun: (
     id: string,
     sessionId: string,
-    input: {
-      provider: string;
-      prompt: string;
-      skill?: string;
-      context: string;
-      userMessageId?: string;
-      webSearch?: boolean;
-      references: SourceReference[];
-      attachments: string[];
-      readingLocation?: DocumentLocation;
-    },
+    input: ChatRequest,
   ) =>
     request<ChatRun>(`/api/documents/${id}/chat-sessions/${sessionId}/chat`, {
       method: "POST",
@@ -1152,6 +1144,7 @@ export async function chat(
   userMessageId?: string,
   webSearch?: boolean,
   skill?: string,
+  mentions?: ChatMention[],
 ) {
   const response = await diagnosticFetch(`/api/documents/${id}/chat`, {
     method: "POST",
@@ -1167,6 +1160,7 @@ export async function chat(
       readingLocation,
       attachments,
       userMessageId,
+      mentions,
       webSearch,
       skill,
     }),

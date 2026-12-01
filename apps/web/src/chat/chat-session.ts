@@ -1,5 +1,7 @@
 import { api, chat, RequestError, type ChatStreamEvent } from "@neoread/api";
 import type {
+  ActionProposal,
+  ChatMention,
   ChatRun,
   ChatTurnUsage,
   ToolActivity,
@@ -10,6 +12,7 @@ import type {
 } from "@neoread/core";
 import { refreshAIConfig } from "../store";
 export type ChatInput = {
+  mentions?: ChatMention[];
   webSearch?: boolean;
   skill?: string;
   /** Stable identity of the question across explicit regeneration attempts. */
@@ -31,6 +34,7 @@ export type LiveReadSources = {
   keys: readonly string[];
 };
 export type PendingAnswer = {
+  proposals?: ActionProposal[];
   usage?: ChatTurnUsage;
   tools?: ToolActivity[];
   reasoning?: string;
@@ -108,6 +112,7 @@ const transport: ChatTransport = {
         input.userMessageId,
         input.webSearch,
         input.skill,
+        input.mentions,
       );
     } finally {
       // The server records failed primary attempts even when a fallback succeeds.
@@ -115,6 +120,21 @@ const transport: ChatTransport = {
     }
   },
 };
+function sameMentions(left: ChatMention[] = [], right: ChatMention[] = []) {
+  return (
+    left.length === right.length &&
+    left.every((mention, i) => {
+      const other = right[i];
+      return (
+        mention.kind === other.kind &&
+        mention.label === other.label &&
+        (mention.id ?? "") === (other.id ?? "") &&
+        (mention.value ?? "") === (other.value ?? "")
+      );
+    })
+  );
+}
+
 /** A per-document store keeps delta renders inside AssistantPanel, outside Workspace. */
 export class ChatSession {
   private state: ChatSnapshot = {
@@ -193,6 +213,7 @@ export class ChatSession {
               readingLocation: last.readingLocation,
               webSearch: last.webSearch,
               skill: last.skill,
+              mentions: last.mentions,
             },
             controller: new AbortController(),
           };
@@ -223,6 +244,7 @@ export class ChatSession {
                 readingLocation: question.readingLocation,
                 webSearch: question.webSearch,
                 skill: question.skill,
+                mentions: question.mentions,
               },
               this.active,
               run,
@@ -306,6 +328,15 @@ export class ChatSession {
           pending.readSources = { runId, attemptId, keys: [...merged] };
         } else
           pending.readSources = { runId, attemptId, keys: [...new Set(keys)] };
+        this.flush();
+        return;
+      }
+      if (event.event === "proposal") {
+        const proposals = [...(pending.proposals ?? [])];
+        const index = proposals.findIndex((p) => p.id === event.data.id);
+        if (index < 0) proposals.push(event.data);
+        else proposals[index] = event.data;
+        pending.proposals = proposals;
         this.flush();
         return;
       }
@@ -429,6 +460,7 @@ export class ChatSession {
           pending.draft = replacing.draft;
           pending.reasoning = replacing.reasoning;
           pending.readSources = replacing.readSources;
+          pending.proposals = replacing.proposals;
         }
         this.flush();
         // Refresh checkpoint availability only after this attempt has ended.
@@ -666,7 +698,8 @@ export class ChatSession {
       const sameUser =
         !!user &&
         user.content === pending.input.prompt &&
-        user.skill === pending.input.skill;
+        user.skill === pending.input.skill &&
+        sameMentions(user.mentions, pending.input.mentions);
       const associated =
         sameUser &&
         assistants.length === 1 &&
@@ -688,6 +721,7 @@ export class ChatSession {
         pending.reasoning = assistant.reasoning;
         pending.tools = assistant.tools;
         pending.usage = assistant.usage;
+        pending.proposals = assistant.proposals;
         pending.draft = "";
         pending.phase = "saved";
         pending.notice = "";

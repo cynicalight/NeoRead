@@ -2589,38 +2589,11 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": {
-                        /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
-                        attachments?: string[];
-                        /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
-                        userMessageId?: string;
-                        prompt: string;
-                        /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
-                        skill?: string;
-                        context: string;
-                        /** @description Reading position captured when sending the question. Navigation context only; does not attach page text or establish evidence. */
-                        readingLocation?: components["schemas"]["DocumentLocation"];
-                        references?: {
-                            text: string;
-                            /** @enum {unknown} */
-                            kind?: "selection" | "section";
-                            location: components["schemas"]["DocumentLocation"];
-                            sourceId?: string;
-                            blockId?: string;
-                            pageImage?: components["schemas"]["PageImageEvidence"];
-                            corpusRevision?: string;
-                            contentHash?: string;
-                            /** @enum {string} */
-                            precision?: "page" | "block" | "paragraph";
-                        }[];
-                        /** @description Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration. */
-                        webSearch?: boolean;
-                    };
+                    "application/json": components["schemas"]["ChatRequest"];
                 };
             };
             responses: {
-                /** @description SSE v1: status, delta, fallback, optional usage, error, done. See ChatStreamEvent. done is sent once only after confirmed upstream completion and successful assistant persistence. Fallback is allowed only before the first text delta. Disconnect cancels upstream; missing done requires checking messages, never automatic POST replay. */
+                /** @description SSE v1: status, delta, fallback, optional proposal and usage events, error, done. See ChatStreamEvent. done is sent once only after confirmed upstream completion and successful assistant persistence. Fallback is allowed only before the first text delta. Disconnect cancels upstream; missing done requires checking messages, never automatic POST replay. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -5424,34 +5397,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": {
-                        /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
-                        attachments?: string[];
-                        /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
-                        userMessageId?: string;
-                        prompt: string;
-                        /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
-                        skill?: string;
-                        context: string;
-                        /** @description Reading position captured when sending the question. Navigation context only; does not attach page text or establish evidence. */
-                        readingLocation?: components["schemas"]["DocumentLocation"];
-                        references?: {
-                            text: string;
-                            /** @enum {unknown} */
-                            kind?: "selection" | "section";
-                            location: components["schemas"]["DocumentLocation"];
-                            sourceId?: string;
-                            blockId?: string;
-                            pageImage?: components["schemas"]["PageImageEvidence"];
-                            corpusRevision?: string;
-                            contentHash?: string;
-                            /** @enum {string} */
-                            precision?: "page" | "block" | "paragraph";
-                        }[];
-                        /** @description Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration. */
-                        webSearch?: boolean;
-                    };
+                    "application/json": components["schemas"]["ChatRequest"];
                 };
             };
             responses: {
@@ -5986,6 +5932,76 @@ export interface components {
             /** @description True only after the user confirms replacing the existing file. */
             overwrite: boolean;
         };
+        ChatRequest: {
+            mentions?: components["schemas"]["ChatMention"][];
+            /** @enum {unknown} */
+            provider: "codex" | "claude" | "kimi" | "api";
+            attachments?: string[];
+            /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, mentions, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
+            userMessageId?: string;
+            prompt: string;
+            /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
+            skill?: string;
+            context: string;
+            /** @description Reading position captured when sending the question. Navigation context only; does not attach page text or establish evidence. */
+            readingLocation?: components["schemas"]["DocumentLocation"];
+            references?: {
+                text: string;
+                /** @enum {unknown} */
+                kind?: "selection" | "section";
+                location: components["schemas"]["DocumentLocation"];
+                sourceId?: string;
+                blockId?: string;
+                pageImage?: components["schemas"]["PageImageEvidence"];
+                corpusRevision?: string;
+                contentHash?: string;
+                /** @enum {string} */
+                precision?: "page" | "block" | "paragraph";
+            }[];
+            /** @description Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration. */
+            webSearch?: boolean;
+        };
+        /** @description A user-selected reference. Text fields exclude control characters. Limits count Unicode code points. */
+        ChatMention: {
+            /** @enum {string} */
+            kind: "document" | "folder" | "tag" | "smart_category";
+            id?: string;
+            value?: string;
+            label: string;
+        };
+        /** @enum {string} */
+        ActionProposalKind: "paper_edits" | "note_update" | "annotation";
+        /** @enum {string} */
+        ActionProposalStatus: "pending" | "applied" | "partial" | "dismissed";
+        ActionProposalItem: {
+            id: string;
+            documentId: string;
+            kind: components["schemas"]["ActionProposalKind"];
+            /** @enum {string} */
+            status?: "pending" | "applied" | "skipped" | "failed";
+            summary: string;
+            reason?: string;
+            payload: {
+                [key: string]: unknown;
+            };
+            before?: {
+                [key: string]: unknown;
+            };
+            after?: {
+                [key: string]: unknown;
+            };
+            error?: string;
+        };
+        ActionProposal: {
+            id: string;
+            kind: components["schemas"]["ActionProposalKind"];
+            status: components["schemas"]["ActionProposalStatus"];
+            title?: string;
+            items: components["schemas"]["ActionProposalItem"][];
+            createdAt: string;
+            appliedAt?: string;
+            error?: string;
+        };
         ChatTurnUsage: {
             model?: string;
             /** @description Includes cache reads and writes. */
@@ -6002,6 +6018,8 @@ export interface components {
             documentId: string;
             /** @enum {unknown} */
             role: "user" | "assistant";
+            mentions?: components["schemas"]["ChatMention"][];
+            proposals?: components["schemas"]["ActionProposal"][];
             usage?: components["schemas"]["ChatTurnUsage"];
             content: string;
             /** @description Name of the local skill explicitly selected for this user question. */
@@ -6072,6 +6090,10 @@ export interface components {
         };
         /** @description Decoded SSE event union for documentation and generated types only. Wire uses event: NAME and data: JSON lines; no envelope is transmitted. Append delta text verbatim. Only done confirms successful persistence. EOF is not completion. After error/done ignore late data. No automatic POST replay. */
         ChatStreamEvent: {
+            /** @constant */
+            event: "proposal";
+            data: components["schemas"]["ActionProposal"];
+        } | {
             /** @constant */
             event: "usage";
             data: components["schemas"]["ChatTurnUsage"];

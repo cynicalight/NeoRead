@@ -116,7 +116,7 @@ func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key s
 	}
 	a.turnRead = map[string]bool{}
 	a.continuous = true
-	a.reservedTokens = estimateDocumentTokens(in.Chat.Question+in.Chat.CurrentText) + estimateDocumentTokens(jsonText(a.overviewContext())) + 2048
+	a.reservedTokens = estimateDocumentTokens(in.Chat.Question+in.Chat.CurrentText+in.Chat.mentionPrompt()) + estimateDocumentTokens(jsonText(a.overviewContext())) + 2048
 	a.sourceTokens = max(0, documentSourceBudget(a.contextTokens)-a.reservedTokens)
 	// Reconcile mirror messages not yet present in this provider's conversation,
 	// including intervening exchanges with another provider. No fixed tail cut.
@@ -277,6 +277,7 @@ func (a *documentAgent) conversationInput(in AIInput, initial bool) string {
 	if question == "" {
 		question = in.Prompt
 	}
+	b.WriteString(in.Chat.mentionPrompt())
 	in.Chat.Skill.writePrompt(&b)
 	b.WriteString("用户问题：" + question)
 	return b.String()

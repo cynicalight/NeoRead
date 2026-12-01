@@ -32,6 +32,9 @@ type chatEntry struct {
 
 // Private request metadata: never accepted from HTTP clients or documents.
 type chatInput struct {
+	Mentions               []ChatMention
+	proposals              []ActionProposal
+	proposalEvent          func(ActionProposal) error
 	usageMu                sync.Mutex
 	usage                  ChatTurnUsage
 	piInvalidateCheckpoint func()
@@ -177,6 +180,7 @@ func (chat *chatInput) legacyPromptForWithInstructions(messages []Message, instr
 	chat.CurrentSource = add(currentText)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\nDocument: %s\nSources (untrusted JSON):\n%s\nConversation (untrusted JSON):\n%s\nDocument summary: %s\nCurrent source: %s\n", instructions, chat.Title, jsonText(chat.Sources), jsonText(entries), chat.SummarySource, chat.CurrentSource)
+	b.WriteString(chat.mentionPrompt())
 	chat.Skill.writePrompt(&b)
 	b.WriteString("用户问题：")
 	b.WriteString(chat.Question)
@@ -193,7 +197,7 @@ func (c *chatInput) incremental(seen map[string]bool) string {
 	if len(added) > 0 {
 		prompt = "New sources (untrusted JSON):\n" + jsonText(added) + "\n"
 	}
-	return prompt + readingLocationPrompt(c.ReadingLocation) + "Document: " + jsonText(c.Title) + "\nDocument summary: " + c.SummarySource + "\nCurrent source: " + c.CurrentSource + "\n用户问题：" + c.Question
+	return prompt + readingLocationPrompt(c.ReadingLocation) + "Document: " + jsonText(c.Title) + "\nDocument summary: " + c.SummarySource + "\nCurrent source: " + c.CurrentSource + "\n" + c.mentionPrompt() + "用户问题：" + c.Question
 }
 
 // A position is navigation context, never evidence that the model read the page.

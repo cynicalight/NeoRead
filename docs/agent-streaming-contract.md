@@ -12,6 +12,20 @@
 
 API Key 模型的后台能力检测与当前 Agent 选择分离。仅当实时选中的 Agent 是 API Key 时，才弹出“全部模型均未通过图片理解检测”的全局警告；检测结束前切换到 Claude、Codex 等连接时保持静默。主动切换到 API Key 时也检查已缓存的检测结果，不能因后台检测已完成而漏掉提示。其他连接通过检测的状态不受 API Key 检测失败影响。
 
+### 结构化提及与提案
+
+文档聊天和会话聊天的 POST 请求均接受可选的 `mentions: ChatMention[]`。每项含 `kind`（`document`、`folder`、`tag` 或 `smart_category`）和非空白的 `label`，可附 `id` 与 `value`。每轮最多 32 项，`label` 和 `id` 各最多 256 个 Unicode 码点，`value` 最多 512 个，均排除控制字符。服务端将提及保存到用户消息。显式重新生成时复用原提及和顺序。提及只作为本轮用户输入中的对象标识，文档工具仍按当前会话的文档范围执行。
+
+`event: proposal` 的 `data` 是一个完整的 `ActionProposal`。客户端在当前助手回合内按提案 ID 更新，保留首次出现的顺序。重连重放同一帧不会增加副本。下面是一条笔记更新提案。
+
+```text
+event: proposal
+data: {"id":"p1","kind":"note_update","status":"pending","items":[{"id":"i1","documentId":"d1","kind":"note_update","summary":"补充实验条件","payload":{"text":"实验采用室温条件"}}],"createdAt":"2026-12-01T08:00:00Z"}
+
+```
+
+接收该帧只更新待确认提案。完成的助手消息通过可选的 `proposals` 返回提案快照，`done` 仍在回答保存后发送。继续运行会重放已保存检查点中的提案。完整字段及状态枚举见 [OpenAPI 契约](./openapi.yaml)。
+
 以下早期版本记录描述了外部 CLI 和旧 API 的协议演进。当前运行时以本节为准。
 
 ## Claude Code 文档工具 · 2026-11-03
@@ -107,9 +121,10 @@ Content-Type: application/json
 ```
 
 ```ts
-import type { SourceReference } from "@neoread/core";
+import type { ChatMention, SourceReference } from "@neoread/core";
 
 type ChatRequest = {
+  mentions?: ChatMention[];
   provider: "codex" | "claude" | "kimi" | "api";
   prompt: string;
   context: string;

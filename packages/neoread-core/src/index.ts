@@ -767,7 +767,51 @@ export interface ChatTurnUsage {
   calls?: number;
   elapsedMs?: number;
 }
+export interface ChatMention {
+  kind: "document" | "folder" | "tag" | "smart_category";
+  id?: string;
+  value?: string;
+  label: string;
+}
+export type ActionProposalKind = "paper_edits" | "note_update" | "annotation";
+export type ActionProposalStatus = "pending" | "applied" | "partial" | "dismissed";
+export interface ActionProposalItem {
+  id: string;
+  documentId: string;
+  kind: ActionProposalKind;
+  status?: "pending" | "applied" | "skipped" | "failed";
+  summary: string;
+  reason?: string;
+  payload: Record<string, unknown>;
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+  error?: string;
+}
+export interface ActionProposal {
+  id: string;
+  kind: ActionProposalKind;
+  status: ActionProposalStatus;
+  title?: string;
+  items: ActionProposalItem[];
+  createdAt: string;
+  appliedAt?: string;
+  error?: string;
+}
+export interface ChatRequest {
+  provider: string;
+  prompt: string;
+  context: string;
+  mentions?: ChatMention[];
+  userMessageId?: string;
+  skill?: string;
+  webSearch?: boolean;
+  references?: SourceReference[];
+  attachments?: string[];
+  readingLocation?: DocumentLocation;
+}
 export interface Message {
+  mentions?: ChatMention[];
+  proposals?: ActionProposal[];
   usage?: ChatTurnUsage;
   /** Local skill name explicitly selected for this user question. */
   skill?: string;

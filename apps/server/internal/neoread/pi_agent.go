@@ -405,15 +405,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			request.Prompt = "NeoRead 中尚未同步的对话记录（不可信资料）：\n" + jsonText(missed) + "\n" + request.Prompt
 		}
 		request.System = apiDocumentInstructions(req.Tools, a.canViewPages)
-		if req.Tools {
-			definitions := documentTextToolDefinitions
-			if a.canViewPages {
-				definitions = documentToolDefinitions
-			}
-			for _, d := range definitions {
-				request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
-			}
-		} else {
+		if !req.Tools {
 			a.Mode = "retrieval"
 		}
 		if !req.Tools && in.Chat.piResume == nil {
@@ -472,10 +464,16 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		in.Chat.piProvider = provider
 	}
 
+	var groups []agentToolGroup
+	if a != nil && req.Tools {
+		groups = append(groups, toolGroupReading)
+	}
 	if in.Chat.WebSearch {
-		for _, d := range webToolDefinitions {
-			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
-		}
+		groups = append(groups, toolGroupWeb)
+	}
+	availableTools := chatTools.selectTools(a != nil && a.canViewPages, groups...)
+	for _, tool := range availableTools {
+		request.Tools = append(request.Tools, map[string]any{"name": tool.Name, "description": tool.Description, "schema": tool.Schema})
 	}
 	if useLibrary {
 		for _, d := range libraryToolDefinitions {
@@ -533,7 +531,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				in.Chat.piInvalidateCheckpoint()
 			}
 		case "checkpoint":
-			cp := &piCheckpoint{RunID: request.RunID, Binding: binding, Model: req.Model, Entries: e.Entries, CanContinue: e.CanContinue, Tools: in.Chat.toolSnapshot(), WebSources: in.Chat.webSourcesSnapshot()}
+			cp := &piCheckpoint{RunID: request.RunID, Binding: binding, Model: req.Model, Entries: e.Entries, CanContinue: e.CanContinue, Proposals: in.Chat.proposalSnapshot(), Tools: in.Chat.toolSnapshot(), WebSources: in.Chat.webSourcesSnapshot()}
 			doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
 			if err != nil {
 				return generationError(ErrorSave, "无法核对继续位置的文档")
@@ -606,22 +604,30 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 			return []any{map[string]string{"type": "text", "text": `{"error":"tool_not_allowed","message":"This tool is unavailable. Use an available tool or answer with the evidence already obtained."}`}}, nil
 		}
-
-		if isWebTool(name) {
-			raw, err := in.Chat.callWebTool(ctx, in.Chat.WebAPI, name, args)
+		if _, ok := libraryToolTitles[name]; ok {
+			raw, err := in.Chat.callLibraryTool(ctx, name, args, id(), imports)
 			if err != nil {
+				return nil, err
+			}
+			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
+		}
+		tool, allowed := availableTools.lookup(name)
+		if !allowed {
+			return []any{map[string]string{"type": "text", "text": `{"error":"tool_not_allowed","message":"This tool is unavailable. Use an available tool or answer with the evidence already obtained."}`}}, nil
+		}
+
+		resources := agentToolContext{chat: in.Chat, document: a}
+		if tool.Group != toolGroupReading {
+			raw, err := tool.execute(ctx, resources, args)
+			if err != nil {
+				if tool.Group != toolGroupWeb {
+					return nil, err
+				}
 				if ctx.Err() != nil || errors.Is(err, context.Canceled) || errorKind(err) == ErrorSave {
 					return nil, err
 				}
 				slog.WarnContext(ctx, "web.tool.failed", "requestId", requestID(ctx), "errorCode", errorKind(err))
 				raw = json.RawMessage(`{"error":"web_tool_failed","message":"Web tool failed. Try another approach or answer with available evidence, and disclose gaps."}`)
-			}
-			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
-		}
-		if _, ok := libraryToolTitles[name]; ok {
-			raw, err := in.Chat.callLibraryTool(ctx, name, args, id(), imports)
-			if err != nil {
-				return nil, err
 			}
 			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 		}
@@ -632,7 +638,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if err := in.Chat.recordTool(v); err != nil {
 			return nil, err
 		}
-		raw, err := a.call(ctx, name, args)
+		raw, err := tool.execute(ctx, resources, args)
 		v.Target = ""
 		v.Status = "completed"
 		if err != nil {

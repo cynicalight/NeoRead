@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"time"
 )
 
 // piCheckpoint 只写本地运行记录，不作为回答或已接受的对话发布。
 type piCheckpoint struct {
+	Proposals           []ActionProposal            `json:"proposals,omitempty"`
 	RunID               string                      `json:"runId"`
 	Binding             string                      `json:"binding"`
 	Model               string                      `json:"model"`
@@ -187,7 +189,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	}
 	s.chatRuns[session.ID] = run
 	// Continuation reuses the original prompt from the checkpoint.
-	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
+	chat := &chatInput{proposals: slices.Clone(checkpoint.Proposals), Mentions: user.Mentions, WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }
 	go func() {

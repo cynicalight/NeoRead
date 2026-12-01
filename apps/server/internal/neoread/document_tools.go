@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strconv"
@@ -12,20 +13,29 @@ import (
 	"unicode"
 )
 
-type documentToolDefinition struct {
-	Name, Description string
-	Schema            json.RawMessage
+type readingToolHandler func(*documentToolCall, context.Context, json.RawMessage) error
+
+func readingTool(name, description, schema string, vision bool, handler readingToolHandler) agentToolSpec {
+	return agentToolSpec{
+		Name: name, Description: description, Schema: json.RawMessage(schema),
+		Group: toolGroupReading, SideEffectFree: true, requiresVision: vision,
+		execute: func(ctx context.Context, resources agentToolContext, args json.RawMessage) (json.RawMessage, error) {
+			if resources.document == nil {
+				return json.RawMessage(`{"error":"tool_unavailable","message":"Document tools are unavailable in this session."}`), nil
+			}
+			return resources.document.executeReadingTool(ctx, name, args, handler)
+		},
+	}
 }
 
-var documentTextToolDefinitions = []documentToolDefinition{
-	{"get_outline", "Read the current document overview, original terms, sections, and coverage. Overview is derived navigation, not a verbatim source. Use sectionId or firstBlockId to inspect original text when needed.", json.RawMessage(`{"type":"object","properties":{"cursor":{"type":"string"}},"additionalProperties":false}`)},
-	{"search_document", "Search all extracted original text in the current document. Use short keywords; try alternate terms or languages when necessary. Returned excerpts are original evidence and may be cited directly as [blockId]; use read_passage only when more context or neighboring conditions are needed. Do not invent S labels. Omit limit for all matches or set it to the number you need.", json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":512},"limit":{"type":"integer","minimum":1}},"required":["query"],"additionalProperties":false}`)},
-	{"read_passage", "Read original text by exactly one selector: blockId (with neighbors), sectionId, PDF fromPage/toPage, or full=true. Ranges are returned in full source order; cursor can resume an explicitly selected range. Cite returned sourceId only. A short paper can be read in one call; a range may span many paragraphs.", json.RawMessage(`{"type":"object","properties":{"blockId":{"type":"string"},"before":{"type":"integer","minimum":0,"maximum":3},"after":{"type":"integer","minimum":0,"maximum":3},"sectionId":{"type":"string"},"fromPage":{"type":"integer","minimum":1},"toPage":{"type":"integer","minimum":1},"full":{"type":"boolean"},"cursor":{"type":"string"}},"additionalProperties":false}`)},
+var readingTools = agentToolRegistry{
+	readingTool("get_outline", "Read the current document overview, original terms, sections, and coverage. Overview is derived navigation, not a verbatim source. Use sectionId or firstBlockId to inspect original text when needed.", `{"type":"object","properties":{"cursor":{"type":"string"}},"additionalProperties":false}`, false, (*documentToolCall).getOutline),
+	readingTool("search_document", "Search all extracted original text in the current document. Use short keywords; try alternate terms or languages when necessary. Returned excerpts are original evidence and may be cited directly as [blockId]; use read_passage only when more context or neighboring conditions are needed. Do not invent S labels. Omit limit for all matches or set it to the number you need.", `{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":512},"limit":{"type":"integer","minimum":1}},"required":["query"],"additionalProperties":false}`, false, (*documentToolCall).searchDocument),
+	readingTool("read_passage", "Read original text by exactly one selector: blockId (with neighbors), sectionId, PDF fromPage/toPage, or full=true. Ranges are returned in full source order; cursor can resume an explicitly selected range. Cite returned sourceId only. A short paper can be read in one call; a range may span many paragraphs.", `{"type":"object","properties":{"blockId":{"type":"string"},"before":{"type":"integer","minimum":0,"maximum":3},"after":{"type":"integer","minimum":0,"maximum":3},"sectionId":{"type":"string"},"fromPage":{"type":"integer","minimum":1},"toPage":{"type":"integer","minimum":1},"full":{"type":"boolean"},"cursor":{"type":"string"}},"additionalProperties":false}`, false, (*documentToolCall).readPassage),
+	readingTool("read_pdf_pages", "View original PDF pages as images to inspect figures, tables, formulas, scans and layout. Request one or several 1-based page numbers in pages. Images have page labels and source IDs. If remainingPages is nonempty, request those next. Use text tools for ordinary prose; never guess unread visual details.", `{"type":"object","properties":{"pages":{"type":"array","items":{"type":"integer","minimum":1},"minItems":1}},"required":["pages"],"additionalProperties":false}`, true, (*documentToolCall).readPDFPages),
 }
 
-var documentToolDefinitions = append(append([]documentToolDefinition(nil), documentTextToolDefinitions...), documentToolDefinition{
-	"read_pdf_pages", "View original PDF pages as images to inspect figures, tables, formulas, scans and layout. Request one or several 1-based page numbers in pages. Images have page labels and source IDs. If remainingPages is nonempty, request those next. Use text tools for ordinary prose; never guess unread visual details.", json.RawMessage(`{"type":"object","properties":{"pages":{"type":"array","items":{"type":"integer","minimum":1},"minItems":1}},"required":["pages"],"additionalProperties":false}`),
-})
+var documentTextToolDefinitions = readingTools.selectTools(false, toolGroupReading).definitions()
 
 // The optional vision tool does not invalidate existing text-tool capability probes.
 var documentToolSchemaVersion = sourceKey("chat-completions-v1\n" + jsonText(documentTextToolDefinitions))
@@ -172,7 +182,39 @@ func strictToolArguments(raw json.RawMessage, v any) error {
 	}
 	return nil
 }
+
+type documentToolCall struct {
+	agent     *documentAgent
+	tool      string
+	result    map[string]any
+	items     []any
+	read      []chatReadSourceProof
+	delivered []string
+}
+
+func (call *documentToolCall) activity(message string) error {
+	a := call.agent
+	if a.activity != nil {
+		if err := a.activity("reading", call.tool, message); err != nil {
+			a.fatal = err
+			return err
+		}
+	}
+	return nil
+}
+
+var errInvalidReadingArguments = errors.New("invalid reading tool arguments")
+
 func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMessage) (json.RawMessage, error) {
+	raw, err := readingTools.dispatch(ctx, agentToolContext{document: a, chat: a.chat}, tool, args)
+	if err == errUnknownAgentTool {
+		// Unknown names still pass the document revision check and enter the trace.
+		return a.executeReadingTool(ctx, tool, args, nil)
+	}
+	return raw, err
+}
+
+func (a *documentAgent) executeReadingTool(ctx context.Context, tool string, args json.RawMessage, handler readingToolHandler) (json.RawMessage, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.fatal != nil {
@@ -193,214 +235,222 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		a.lastCall = key
 		a.repeatedCalls = 1
 	}
-	invalid := func() (json.RawMessage, error) {
-		r := json.RawMessage(`{"error":"invalid_arguments","message":"Check the tool schema; no paths or document IDs are accepted."}`)
-		a.Traces = append(a.Traces, documentToolTrace{tool, append(json.RawMessage(nil), args...), r})
-		return r, nil
+	var rejection json.RawMessage
+	call := documentToolCall{
+		agent: a, tool: tool, items: []any{},
+		result: map[string]any{"corpusRevision": a.corpus.Revision, "coverage": a.toolCoverage(), "truncated": false},
 	}
-	items := []any{}
-	var read []chatReadSourceProof
-	var delivered []string
-	result := map[string]any{"corpusRevision": a.corpus.Revision, "coverage": a.toolCoverage(), "budget": a.readingBudget(), "items": []any{}, "truncated": false}
-	activity := func(message string) error {
-		if a.activity != nil {
-			if err := a.activity("reading", tool, message); err != nil {
-				a.fatal = err
-				return err
-			}
-		}
-		return nil
+	if handler == nil {
+		rejection = json.RawMessage(`{"error":"unknown_tool"}`)
+	} else if err := handler(&call, ctx, args); err == errInvalidReadingArguments {
+		rejection = json.RawMessage(`{"error":"invalid_arguments","message":"Check the tool schema; no paths or document IDs are accepted."}`)
+	} else if err != nil {
+		return nil, err
 	}
-	switch tool {
-	case "read_pdf_pages":
-		visual, err := a.readPDFPages(ctx, args)
-		if err != nil {
-			return nil, err
-		}
-		for k, v := range visual {
-			result[k] = v
-		}
-	case "get_outline":
-		var q struct {
-			Cursor string `json:"cursor"`
-		}
-		if strictToolArguments(args, &q) != nil {
-			return invalid()
-		}
-		start := 0
-		if q.Cursor != "" {
-			var e error
-			start, e = strconv.Atoi(q.Cursor)
-			if e != nil || start < 0 || start >= len(a.corpus.Passages) {
-				return invalid()
-			}
-		}
-		if q.Cursor == "" && a.overview != nil {
-			result["overview"] = a.overviewContext()
-		}
-		if err := activity("正在查看文档目录 · 定位相关章节"); err != nil {
-			return nil, err
-		}
-		seen := map[string]bool{}
-		for i := start; i < len(a.corpus.Passages); i++ {
-			p := a.corpus.Passages[i]
-			if seen[p.Section] {
-				continue
-			}
-			candidate := append(items, map[string]any{"sectionId": p.Section, "title": p.Label, "firstBlockId": p.ID, "location": compactDocumentLocation(p.Location)})
-			seen[p.Section] = true
-			items = candidate
-		}
-	case "search_document":
-		var q struct {
-			Query string `json:"query"`
-			Limit int    `json:"limit"`
-		}
-		if strictToolArguments(args, &q) != nil || len(q.Query) > 512 || strings.TrimSpace(q.Query) == "" || q.Limit < 0 {
-			return invalid()
-		}
-		if q.Limit == 0 {
-			q.Limit = len(a.corpus.Passages)
-		}
-		query := strings.TrimSpace(q.Query)
-		if err := activity("正在检索“" + documentActivityLabel(query) + "” · 查找相关原文"); err != nil {
-			return nil, err
-		}
-		terms := strings.Fields(query)
-		if len(terms) > 8 {
-			terms = terms[:8]
-		}
-		for i, t := range terms {
-			terms[i] = `"` + strings.ReplaceAll(t, `"`, `""`) + `"`
-		}
-		rows, e := a.server.Store.DB.QueryContext(ctx, "SELECT block_id FROM document_passages_fts WHERE document_id=? AND revision=? AND document_passages_fts MATCH ? ORDER BY bm25(document_passages_fts),rowid LIMIT ?", a.corpus.DocumentID, a.corpus.Revision, strings.Join(terms, " OR "), q.Limit)
-		if e != nil {
-			return nil, e
-		}
-		var ids []string
-		for rows.Next() {
-			var v string
-			if e = rows.Scan(&v); e != nil {
-				rows.Close()
-				return nil, e
-			}
-			ids = append(ids, v)
-		}
-		e = rows.Err()
-		rows.Close()
-		if e != nil {
-			return nil, e
-		}
-		// Literal matches have precedence and cover short CJK queries.
-		matches := []documentPassage{}
-		seen := map[string]bool{}
-		for _, p := range a.corpus.Passages {
-			if strings.Contains(strings.ToLower(p.Text), strings.ToLower(query)) {
-				matches = append(matches, p)
-				seen[p.ID] = true
-				if len(matches) >= q.Limit {
-					break
-				}
-			}
-		}
-		for _, v := range ids {
-			if !seen[v] && len(matches) < q.Limit {
-				for _, p := range a.corpus.Passages {
-					if p.ID == v {
-						matches = append(matches, p)
-						seen[v] = true
-						break
-					}
-				}
-			}
-		}
-		for _, p := range matches {
-			if a.Searched == nil {
-				a.Searched = map[string]documentEvidence{}
-			}
-			a.Searched[p.ID] = documentEvidence{BlockID: p.ID, Text: p.Text, Location: p.Location, Revision: a.corpus.Revision, Hash: sourceKey(p.Text), Precision: p.Precision}
-			items = append(items, map[string]any{"blockId": p.ID, "sectionId": p.Section, "excerpt": p.Text, "location": compactDocumentLocation(p.Location)})
-		}
-	case "read_passage":
-		var q documentReadRequest
-		if strictToolArguments(args, &q) != nil {
-			return invalid()
-		}
-		indices, valid := documentReadIndices(a.corpus, q)
-		if !valid {
-			return invalid()
-		}
-		index := indices[0]
-		result["requestedPassages"] = len(indices)
-
-		start, returned := index, index+1
-		for _, i := range indices {
-			ev := a.passageEvidence(i)
-			exists := false
-			for _, old := range a.Evidence {
-				if old.SourceID == ev.SourceID {
-					exists = true
-					break
-				}
-			}
-			item := modelDocumentEvidence(ev)
-			if !exists {
-				a.bytes += len(ev.Text)
-				a.evidenceTokens += estimateDocumentTokens(jsonText(item))
-				a.Evidence = append(a.Evidence, ev)
-			}
-			if a.run != nil && !a.turnRead[ev.SourceID] {
-				read = append(read, ev.readSourceProof())
-			}
-			if a.turnRead != nil {
-				a.turnRead[ev.SourceID] = true
-			}
-			if a.deliveredInTurn[ev.SourceID] {
-				delete(item, "text")
-				item["alreadyRead"] = true
-				item["note"] = "This passage was already returned verbatim earlier in this turn; reuse the text above and cite [" + ev.SourceID + "]."
-			} else {
-				delivered = append(delivered, ev.SourceID)
-			}
-			items = append(items, item)
-			start = min(start, i)
-			returned = max(returned, i+1)
-		}
-		if len(items) > 0 {
-			if err := activity(documentReadActivity(a.corpus, q, indices[:len(items)])); err != nil {
-				return nil, err
-			}
-		}
-		if start > 0 {
-			result["prevBlockId"] = a.corpus.Passages[start-1].ID
-		}
-		if returned < len(a.corpus.Passages) {
-			result["nextBlockId"] = a.corpus.Passages[returned].ID
-		}
-	default:
-		raw := json.RawMessage(`{"error":"unknown_tool"}`)
-		a.Traces = append(a.Traces, documentToolTrace{tool, append(json.RawMessage(nil), args...), raw})
-		return raw, nil
+	if rejection != nil {
+		a.Traces = append(a.Traces, documentToolTrace{tool, append(json.RawMessage(nil), args...), rejection})
+		return rejection, nil
 	}
-	result["items"] = items
-	result["budget"] = a.readingBudget()
-	raw, err := json.Marshal(result)
+	call.result["items"] = call.items
+	call.result["budget"] = a.readingBudget()
+	raw, err := json.Marshal(call.result)
 	if err != nil {
 		return nil, err
 	}
 	a.Traces = append(a.Traces, documentToolTrace{tool, append(json.RawMessage(nil), args...), raw})
-	if len(delivered) > 0 {
+	if len(call.delivered) > 0 {
 		if a.deliveredInTurn == nil {
 			a.deliveredInTurn = make(map[string]bool)
 		}
-		for _, sourceID := range delivered {
+		for _, sourceID := range call.delivered {
 			a.deliveredInTurn[sourceID] = true
 		}
 	}
-	if len(read) > 0 {
-		a.run.publishReadSources(a.ID, read)
+	if len(call.read) > 0 {
+		a.run.publishReadSources(a.ID, call.read)
 	}
 	return raw, nil
+}
+
+func (call *documentToolCall) getOutline(_ context.Context, args json.RawMessage) error {
+	a := call.agent
+	var q struct {
+		Cursor string `json:"cursor"`
+	}
+	if strictToolArguments(args, &q) != nil {
+		return errInvalidReadingArguments
+	}
+	start := 0
+	if q.Cursor != "" {
+		var e error
+		start, e = strconv.Atoi(q.Cursor)
+		if e != nil || start < 0 || start >= len(a.corpus.Passages) {
+			return errInvalidReadingArguments
+		}
+	}
+	if q.Cursor == "" && a.overview != nil {
+		call.result["overview"] = a.overviewContext()
+	}
+	if err := call.activity("正在查看文档目录 · 定位相关章节"); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for i := start; i < len(a.corpus.Passages); i++ {
+		p := a.corpus.Passages[i]
+		if seen[p.Section] {
+			continue
+		}
+		candidate := append(call.items, map[string]any{"sectionId": p.Section, "title": p.Label, "firstBlockId": p.ID, "location": compactDocumentLocation(p.Location)})
+		seen[p.Section] = true
+		call.items = candidate
+	}
+	return nil
+}
+
+func (call *documentToolCall) searchDocument(ctx context.Context, args json.RawMessage) error {
+	a := call.agent
+	var q struct {
+		Query string `json:"query"`
+		Limit int    `json:"limit"`
+	}
+	if strictToolArguments(args, &q) != nil || len(q.Query) > 512 || strings.TrimSpace(q.Query) == "" || q.Limit < 0 {
+		return errInvalidReadingArguments
+	}
+	if q.Limit == 0 {
+		q.Limit = len(a.corpus.Passages)
+	}
+	query := strings.TrimSpace(q.Query)
+	if err := call.activity("正在检索“" + documentActivityLabel(query) + "” · 查找相关原文"); err != nil {
+		return err
+	}
+	terms := strings.Fields(query)
+	if len(terms) > 8 {
+		terms = terms[:8]
+	}
+	for i, t := range terms {
+		terms[i] = `"` + strings.ReplaceAll(t, `"`, `""`) + `"`
+	}
+	rows, e := a.server.Store.DB.QueryContext(ctx, "SELECT block_id FROM document_passages_fts WHERE document_id=? AND revision=? AND document_passages_fts MATCH ? ORDER BY bm25(document_passages_fts),rowid LIMIT ?", a.corpus.DocumentID, a.corpus.Revision, strings.Join(terms, " OR "), q.Limit)
+	if e != nil {
+		return e
+	}
+	var ids []string
+	for rows.Next() {
+		var v string
+		if e = rows.Scan(&v); e != nil {
+			rows.Close()
+			return e
+		}
+		ids = append(ids, v)
+	}
+	e = rows.Err()
+	rows.Close()
+	if e != nil {
+		return e
+	}
+	// Literal matches have precedence and cover short CJK queries.
+	matches := []documentPassage{}
+	seen := map[string]bool{}
+	for _, p := range a.corpus.Passages {
+		if strings.Contains(strings.ToLower(p.Text), strings.ToLower(query)) {
+			matches = append(matches, p)
+			seen[p.ID] = true
+			if len(matches) >= q.Limit {
+				break
+			}
+		}
+	}
+	for _, v := range ids {
+		if !seen[v] && len(matches) < q.Limit {
+			for _, p := range a.corpus.Passages {
+				if p.ID == v {
+					matches = append(matches, p)
+					seen[v] = true
+					break
+				}
+			}
+		}
+	}
+	for _, p := range matches {
+		if a.Searched == nil {
+			a.Searched = map[string]documentEvidence{}
+		}
+		a.Searched[p.ID] = documentEvidence{BlockID: p.ID, Text: p.Text, Location: p.Location, Revision: a.corpus.Revision, Hash: sourceKey(p.Text), Precision: p.Precision}
+		call.items = append(call.items, map[string]any{"blockId": p.ID, "sectionId": p.Section, "excerpt": p.Text, "location": compactDocumentLocation(p.Location)})
+	}
+	return nil
+}
+
+func (call *documentToolCall) readPassage(_ context.Context, args json.RawMessage) error {
+	a := call.agent
+	var q documentReadRequest
+	if strictToolArguments(args, &q) != nil {
+		return errInvalidReadingArguments
+	}
+	indices, valid := documentReadIndices(a.corpus, q)
+	if !valid {
+		return errInvalidReadingArguments
+	}
+	index := indices[0]
+	call.result["requestedPassages"] = len(indices)
+
+	start, returned := index, index+1
+	for _, i := range indices {
+		ev := a.passageEvidence(i)
+		exists := false
+		for _, old := range a.Evidence {
+			if old.SourceID == ev.SourceID {
+				exists = true
+				break
+			}
+		}
+		item := modelDocumentEvidence(ev)
+		if !exists {
+			a.bytes += len(ev.Text)
+			a.evidenceTokens += estimateDocumentTokens(jsonText(item))
+			a.Evidence = append(a.Evidence, ev)
+		}
+		if a.run != nil && !a.turnRead[ev.SourceID] {
+			call.read = append(call.read, ev.readSourceProof())
+		}
+		if a.turnRead != nil {
+			a.turnRead[ev.SourceID] = true
+		}
+		if a.deliveredInTurn[ev.SourceID] {
+			delete(item, "text")
+			item["alreadyRead"] = true
+			item["note"] = "This passage was already returned verbatim earlier in this turn; reuse the text above and cite [" + ev.SourceID + "]."
+		} else {
+			call.delivered = append(call.delivered, ev.SourceID)
+		}
+		call.items = append(call.items, item)
+		start = min(start, i)
+		returned = max(returned, i+1)
+	}
+	if len(call.items) > 0 {
+		if err := call.activity(documentReadActivity(a.corpus, q, indices[:len(call.items)])); err != nil {
+			return err
+		}
+	}
+	if start > 0 {
+		call.result["prevBlockId"] = a.corpus.Passages[start-1].ID
+	}
+	if returned < len(a.corpus.Passages) {
+		call.result["nextBlockId"] = a.corpus.Passages[returned].ID
+	}
+	return nil
+}
+
+func (call *documentToolCall) readPDFPages(ctx context.Context, args json.RawMessage) error {
+	a := call.agent
+	visual, err := a.readPDFPages(ctx, args)
+	if err != nil {
+		return err
+	}
+	for k, v := range visual {
+		call.result[k] = v
+	}
+	return nil
 }
 
 func documentActivityLabel(text string) string {

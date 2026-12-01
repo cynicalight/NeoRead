@@ -39,11 +39,7 @@ type toolCompletionResult struct {
 
 func documentAPITools(vision ...bool) []any {
 	var tools []any
-	definitions := documentTextToolDefinitions
-	if len(vision) > 0 && vision[0] {
-		definitions = documentToolDefinitions
-	}
-	for _, d := range definitions {
+	for _, d := range chatTools.selectTools(len(vision) > 0 && vision[0], toolGroupReading) {
 		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": d.Name, "description": d.Description, "parameters": d.Schema}})
 	}
 	return tools

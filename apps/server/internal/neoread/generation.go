@@ -271,7 +271,7 @@ func (g *GenerationService) generate(ctx context.Context, in AIInput, interactiv
 	if adapter, ok := primary.Adapter.(piProviderAdapter); ok && adapter.config.piConnections[g.primary].pi != nil {
 		return AIResult{}, err
 	}
-	if visible || in.Chat != nil && in.Chat.WebSearch {
+	if visible || in.Chat != nil && (in.Chat.WebSearch || len(in.Chat.proposalSnapshot()) > 0) {
 		return AIResult{}, err
 	}
 	target := "text-api"

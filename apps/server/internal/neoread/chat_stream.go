@@ -20,6 +20,10 @@ type chatStreamWriter struct {
 	firstFlush time.Time
 }
 
+func (s *chatStreamWriter) proposal(p ActionProposal) error {
+	return s.send("proposal", p)
+}
+
 func (s *chatStreamWriter) send(event string, value any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -79,6 +83,7 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 	var finalErr error
 	out := &chatStreamWriter{w: w, cancel: cancel}
 	if in.Chat != nil {
+		in.Chat.proposalEvent = out.proposal
 		in.Chat.toolEvent = func(v ToolActivity) error { return out.send("tool", v) }
 		defer func() {
 			status := "failed"
@@ -114,6 +119,12 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 	}
 	if finalErr = out.send("status", map[string]string{"status": status}); finalErr != nil {
 		return
+	}
+	// A continued run starts a fresh replay log at its saved checkpoint.
+	for _, proposal := range in.Chat.proposalSnapshot() {
+		if finalErr = out.proposal(proposal); finalErr != nil {
+			return
+		}
 	}
 	contextWarning := ""
 	if in.Chat != nil && (len(in.images()) == 0 || in.Chat.SessionID != "") {

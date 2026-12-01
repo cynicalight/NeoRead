@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatRun, Message } from "@neoread/core";
+import type { ActionProposal, ChatRun, Message } from "@neoread/core";
 import type { ChatStreamEvent } from "@neoread/api";
 import {
   ChatSession,
@@ -74,6 +74,7 @@ describe("chat request lifecycle", () => {
           {
             ...message(request.userMessageId!, "user", request.prompt),
             skill: request.skill,
+            mentions: request.mentions,
           },
         ];
         if (requests.length === 1) {
@@ -102,6 +103,7 @@ describe("chat request lifecycle", () => {
       ...input,
       context: "original selection",
       skill: "review",
+      mentions: [{ kind: "document", id: "doc", label: "Paper" }],
       readingLocation: { type: "pdf", page: 4 },
       attachments: [
         { id: "p4-b1", page: 4, label: "Figure", caption: "original" },
@@ -157,6 +159,57 @@ describe("chat request lifecycle", () => {
       phase: "saved",
     });
     expect(h.session.getSnapshot().messages[1].reasoning).toBe(saved.reasoning);
+  });
+  it("upserts proposal snapshots in order and reconciles with the saved assistant turn", async () => {
+    const h = setup();
+    await h.session.load();
+    const send = h.session.send(input);
+    const first: ActionProposal = {
+      id: "p1",
+      kind: "note_update",
+      status: "pending",
+      createdAt: "now",
+      items: [
+        {
+          id: "i1",
+          kind: "note_update",
+          documentId: "doc",
+          summary: "Note",
+          payload: { text: "x" },
+        },
+      ],
+    };
+    const second = { ...first, id: "p2" };
+    const updated = { ...first, title: "Revised" };
+    for (const data of [first, second, first, updated])
+      h.emit({ event: "proposal", data });
+    expect(h.session.getSnapshot().pending).toMatchObject({
+      phase: "generating",
+      content: "",
+      proposals: [updated, second],
+    });
+    const saved = [{ ...updated, status: "applied" as const }];
+    h.messages.mockResolvedValue([
+      message(
+        h.session.getSnapshot().pending!.input.userMessageId!,
+        "user",
+        input.prompt,
+      ),
+      { ...message("answer", "assistant", "Answer"), proposals: saved },
+    ]);
+    h.emit({ event: "done", data: { ok: true } });
+    h.emit({ event: "proposal", data: { ...first, id: "late" } });
+    expect(h.session.getSnapshot().pending?.proposals).toEqual([
+      updated,
+      second,
+    ]);
+    h.wait.resolve();
+    await send;
+    expect(h.session.getSnapshot().pending).toMatchObject({
+      phase: "saved",
+      proposals: saved,
+    });
+    expect(h.session.getSnapshot().messages[1].proposals).toEqual(saved);
   });
   it("reconciles live usage with the associated saved answer", async () => {
     const h = setup();
@@ -437,15 +490,14 @@ describe("independent session lifecycle", () => {
         emit({ event: "done", data: { ok: true } });
       });
     const io: ChatTransport = {
-      messages: vi
-        .fn()
-        .mockResolvedValue([
-          {
-            ...message("q", "user", "old question"),
-            sessionId: "a",
-            skill: "review",
-          },
-        ]),
+      messages: vi.fn().mockResolvedValue([
+        {
+          ...message("q", "user", "old question"),
+          sessionId: "a",
+          skill: "review",
+          mentions: [{ kind: "tag", value: "math", label: "Math" }],
+        },
+      ]),
       latestRun: vi.fn().mockResolvedValue(run),
       stream,
       resume,
@@ -456,6 +508,9 @@ describe("independent session lifecycle", () => {
     expect(stream).not.toHaveBeenCalled();
     expect(resume).toHaveBeenCalledOnce();
     expect(session.getSnapshot().pending?.input.skill).toBe("review");
+    expect(session.getSnapshot().pending?.input.mentions).toEqual([
+      { kind: "tag", value: "math", label: "Math" },
+    ]);
     expect(session.getSnapshot().busy).toBe(true);
     await vi.waitFor(() =>
       expect(session.getSnapshot().pending?.draft).toBe("restored"),
