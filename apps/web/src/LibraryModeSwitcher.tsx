@@ -9,12 +9,12 @@ export const libraryModes: Record<
   papers: {
     label: "论文库",
     description: "论文、论文信息与引用",
-    short: "文章",
+    short: "文库",
   },
   books: {
     label: "图书库",
     description: "EPUB 与 PDF 书籍、文章",
-    short: "书籍",
+    short: "书库",
   },
 };
 

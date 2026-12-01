@@ -324,18 +324,18 @@ kbd {
   display: flex;
   align-self: flex-start;
   align-items: center;
-  gap: 2px;
-  margin: -6px 0 -10px 0;
+  gap: 4px;
+  margin: -8px 0 -12px 0;
 }
 .library-mode-logo {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
 }
 .library-mode-trigger {
-  height: 36px;
+  height: 40px;
   padding-inline: 8px;
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
