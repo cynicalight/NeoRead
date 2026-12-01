@@ -226,7 +226,8 @@ func (s *Server) requestConversion(documentID string, b PDFBlock, priority int) 
 func (s *Server) saveConversionRow(documentID string, t TranslationBlock) error {
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()
-	t.Sentences, t.Table = nil, nil
+	// The reader reads an entry's sentences unguarded: keep them an array.
+	t.Sentences, t.Table = []TranslationSentence{}, nil
 	body, err := json.Marshal(t)
 	if err != nil {
 		return err

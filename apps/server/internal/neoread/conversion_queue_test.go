@@ -295,3 +295,42 @@ func TestConversionConcurrencyNeverZero(t *testing.T) {
 		t.Fatalf("stored 0 read as %d", n)
 	}
 }
+
+// The reader reads an entry's sentences without a null check, so a conversion
+// row always carries an array: rows saved now, and rows an earlier build of
+// this branch stored as null.
+func TestConversionRowsKeepSentenceArray(t *testing.T) {
+	s, _, m := formulaFixture(t)
+	formula := m.Blocks[0]
+	if err := s.requestConversion("doc", formula, 1); err != nil {
+		t.Fatal(err)
+	}
+	conv, _ := conversionItem(formula)
+	var body string
+	if err := s.Store.DB.QueryRow("SELECT body FROM translations WHERE document_id='doc' AND block_id=? AND source_hash=?", formula.ID, conv.SourceHash).Scan(&body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, `"sentences":[]`) {
+		t.Fatalf("stored row: %s", body)
+	}
+	captionless := m.Blocks[1]
+	captionless.ID, captionless.Caption, captionless.Image = "p1-b3", "", "assets/p1-b3.png"
+	m.Blocks = append(m.Blocks, captionless)
+	old, _ := conversionItem(captionless)
+	stored := `{"blockId":"p1-b3","sourceHash":"` + old.SourceHash + `","status":"failed","sentences":null,"conversion":"table","error":"boom"}`
+	if _, err := s.Store.DB.Exec("INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES('doc','p1-b3',?,'failed',?)", old.SourceHash, stored); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.translations("doc", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 3 {
+		t.Fatalf("entries: %+v", items)
+	}
+	for _, item := range items {
+		if item.Sentences == nil {
+			t.Fatalf("entry without a sentence array: %+v", item)
+		}
+	}
+}

@@ -144,6 +144,10 @@ SELECT 1 FROM translations t WHERE t.document_id=previous.document_id AND t.bloc
 			rows.Close()
 			return nil, errors.New("译文记录损坏")
 		}
+		// Conversion rows were briefly stored with null sentences.
+		if t.Sentences == nil {
+			t.Sentences = []TranslationSentence{}
+		}
 		if current || visible {
 			saved[t.BlockID+":"+t.SourceHash] = t
 		}
