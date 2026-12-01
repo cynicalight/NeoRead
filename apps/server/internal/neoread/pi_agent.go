@@ -325,6 +325,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 	}
 
+	useLibrary := req.Tools && in.Chat.SessionID != ""
+	var imports *libraryImportRequest
+	if useLibrary {
+		imports = requestedLibraryImport(in.Chat.Question)
+	}
+
 	endpoint := resolveAPIEndpoint(c)
 	if a != nil {
 		if override := a.server.documentContextOverride(); override > 0 {
@@ -432,7 +438,11 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 		current := *in.Chat
 		current.History = history
-		request.Prompt = current.legacyPrompt() + readingLocationPrompt(current.ReadingLocation)
+		instructions := chatInstructions
+		if useLibrary {
+			instructions = strings.ReplaceAll(instructions, "不使用工具、读取文件或运行命令。", "仅调用本轮提供的工具。")
+		}
+		request.Prompt = current.legacyPromptWithInstructions(instructions) + readingLocationPrompt(current.ReadingLocation)
 		request.Entries = state.PiEntries
 		if cp := in.Chat.piResume; cp != nil {
 			if cp.Revision != "" {
@@ -450,6 +460,16 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		for _, d := range webToolDefinitions {
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		}
+	}
+	if useLibrary {
+		for _, d := range libraryToolDefinitions {
+			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
+		}
+		if imports != nil {
+			d := libraryImportDefinition
+			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
+		}
+		request.System = libraryInstructions(request.System, imports)
 	}
 	if cp := in.Chat.piResume; cp != nil {
 		request.Mode = "continue"
@@ -572,6 +592,13 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				}
 				slog.WarnContext(ctx, "web.tool.failed", "requestId", requestID(ctx), "errorCode", errorKind(err))
 				raw = json.RawMessage(`{"error":"web_tool_failed","message":"Web tool failed. Try another approach or answer with available evidence, and disclose gaps."}`)
+			}
+			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
+		}
+		if _, ok := libraryToolTitles[name]; ok {
+			raw, err := in.Chat.callLibraryTool(ctx, name, args, id(), imports)
+			if err != nil {
+				return nil, err
 			}
 			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 		}

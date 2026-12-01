@@ -148,20 +148,24 @@ func (s *Server) documentText(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法读取正文")
 		return
 	}
-	blocks := []textBlock{}
-	for _, b := range text.Blocks {
+	text.Blocks = documentTextRange(text.Blocks, from, to, side)
+	respond(w, 200, text)
+}
+
+func documentTextRange(blocks []textBlock, from, to int, side string) []textBlock {
+	selected := []textBlock{}
+	for _, b := range blocks {
 		if b.Unit < from || (to != 0 && b.Unit > to) {
 			continue
 		}
 		if side == "translation" {
 			b.Text = ""
-		} else if side == "source" {
+		} else if side == "" || side == "source" {
 			b.Translation = ""
 		}
-		blocks = append(blocks, b)
+		selected = append(selected, b)
 	}
-	text.Blocks = blocks
-	respond(w, 200, text)
+	return selected
 }
 
 type searchHit struct {
@@ -215,7 +219,7 @@ func searchExcerpt(text, term string) string {
 
 // searchLibrary scans the text of every document in reading order. Documents
 // are scanned on demand; there is no index for PDF layout text yet.
-func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []string, limit int) ([]searchHit, error) {
+func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []string, offset, limit int) ([]searchHit, error) {
 	hits := []searchHit{}
 	for _, d := range docs {
 		if err := ctx.Err(); err != nil {
@@ -230,6 +234,10 @@ func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []str
 			for _, side := range []struct{ name, text string }{{"source", b.Text}, {"translation", b.Translation}} {
 				if side.text == "" || !matchesAll(side.text, terms) {
 					continue
+				}
+				if offset > 0 {
+					offset--
+					break
 				}
 				hits = append(hits, searchHit{DocumentID: d.ID, Title: d.Title, Type: d.Type, Unit: b.Unit, Href: b.Href, BlockID: b.ID, Side: side.name, Excerpt: searchExcerpt(side.text, terms[0])})
 				if len(hits) == limit {
@@ -283,7 +291,7 @@ func (s *Server) librarySearch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	hits, err := s.searchLibrary(r.Context(), docs, terms, limit)
+	hits, err := s.searchLibrary(r.Context(), docs, terms, 0, limit)
 	if err != nil {
 		return
 	}

@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -76,10 +77,18 @@ type documentNote struct {
 }
 
 // The paper note is one free-form note per document, beside its annotations.
-func (s *Server) documentNote(w http.ResponseWriter, r *http.Request) {
+func (s *Store) readDocumentNote(ctx context.Context, documentID string) (documentNote, error) {
 	var note documentNote
-	err := s.Store.DB.QueryRow("SELECT body,updated_at FROM document_notes WHERE document_id=?", r.PathValue("id")).Scan(&note.Body, &note.UpdatedAt)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	err := s.DB.QueryRowContext(ctx, "SELECT body,updated_at FROM document_notes WHERE document_id=?", documentID).Scan(&note.Body, &note.UpdatedAt)
+	if err == sql.ErrNoRows {
+		err = nil
+	}
+	return note, err
+}
+
+func (s *Server) documentNote(w http.ResponseWriter, r *http.Request) {
+	note, err := s.Store.readDocumentNote(r.Context(), r.PathValue("id"))
+	if err != nil {
 		fail(w, 500, "无法读取笔记")
 		return
 	}

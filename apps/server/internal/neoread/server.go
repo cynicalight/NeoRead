@@ -844,23 +844,31 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, d)
 }
 func (s *Server) annotations(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Store.DB.Query("SELECT body FROM annotations WHERE document_id=? ORDER BY rowid", r.PathValue("id"))
+	items, err := s.Store.documentAnnotations(r.Context(), r.PathValue("id"))
 	if err != nil {
 		fail(w, 500, "无法读取批注")
 		return
+	}
+	respond(w, 200, items)
+}
+
+func (s *Store) documentAnnotations(ctx context.Context, documentID string) ([]json.RawMessage, error) {
+	rows, err := s.DB.QueryContext(ctx, "SELECT body FROM annotations WHERE document_id=? ORDER BY rowid", documentID)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 	items := []json.RawMessage{}
 	for rows.Next() {
 		var b string
 		if err = rows.Scan(&b); err != nil {
-			fail(w, 500, "无法读取批注")
-			return
+			return nil, err
 		}
 		items = append(items, json.RawMessage(b))
 	}
-	respond(w, 200, items)
+	return items, rows.Err()
 }
+
 func (s *Server) saveAnnotation(w http.ResponseWriter, r *http.Request) {
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil {

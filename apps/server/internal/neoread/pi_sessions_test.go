@@ -261,7 +261,7 @@ func TestPiReadingToolsAndAcceptedContinuation(t *testing.T) {
 			return
 		}
 		requests++
-		if len(payload.Tools) != 3 {
+		if len(payload.Tools) != len(documentTextToolDefinitions)+len(libraryToolDefinitions) {
 			t.Errorf("unexpected tools: %s", jsonText(payload.Tools))
 		}
 		if requests == 1 {

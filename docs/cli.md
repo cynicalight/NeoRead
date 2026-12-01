@@ -64,3 +64,16 @@ NeoRead 启动本地服务后，在书库目录写入 `server.json`（服务地�
 3. 在 Claude Code 中让它用 `neoread search` 找一篇论文并引用页码。
 4. 退出 NeoRead 后运行 `neoread list`，应提示 NeoRead 没有运行（退出码 3）。
 5. 卸载后 `/usr/local/bin/neoread` 不存在；Windows 新终端中 `neoread` 不再可用。
+
+## 在应用的 Agent 中使用
+
+打开文档的 Agent 面板，选择支持工具调用的聊天模型，即可询问本地书库里的内容。例如“在论文库搜索长事务，读一下命中页的原文和已有译文”，或“找出这篇论文的批注和论文笔记”。Agent 可以查看书库文档数、筛选文档、读取元数据和摘要。跨文档读取会注明文档标题、PDF 页码或 EPUB 章节，当前文档仍使用阅读器的原文引用。
+
+在输入框选择 `/import`，填入本次要导入的文件绝对路径。路径含空格时用引号包裹，可以一次指定多份本地文件。
+
+```text
+/import "/Users/me/Downloads/My Paper.pdf" --library papers
+/import "/Users/me/Downloads/My Book.epub" --library books
+```
+
+省略书库时，PDF 导入论文库，EPUB 导入图书库。需要将长且大的 PDF 导入论文库时，可以在请求中加 `--allow-large`。Agent 只导入本轮请求中明确指定的文件，逐份报告已导入、已存在或失败。PDF 论文入库后在后台解析，正文自动翻译遵循「设置 → 论文库 → 自动翻译」的页数上限。

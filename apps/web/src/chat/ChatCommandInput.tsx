@@ -14,6 +14,7 @@ const commands = [
   { name: "new", description: "新建会话" },
   { name: "exit", description: "收起面板" },
   { name: "prompt", description: "插入常用 prompt" },
+  { name: "import", description: "导入本地 PDF 或 EPUB" },
   { name: "create-skill", description: "创建技能" },
 ] as const;
 const promptPrefix = "/prompt ";
@@ -148,6 +149,11 @@ export function ChatCommandInput({
     }
     if (option.kind === "command" && option.command.name === "create-skill") {
       void createSkill();
+      return;
+    }
+    if (option.kind === "command" && option.command.name === "import") {
+      onChange("/import ");
+      inputRef.current?.focus();
       return;
     }
     onChange("");
