@@ -18,6 +18,7 @@ import (
 // Each run has an isolated worker. Only a successful, settled result is returned
 // for the caller's message + continuation transaction.
 type piRequest struct {
+	CacheRetention     string              `json:"cacheRetention,omitempty"`
 	DisableRetry       bool                `json:"disableRetry,omitempty"`
 	Connection         *piConnection       `json:"connection,omitempty"`
 	Mode               string              `json:"mode,omitempty"`
@@ -281,7 +282,7 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 			if err = event(e); err != nil {
 				return piEvent{}, err
 			}
-		case "draft", "reasoning", "activity", "usage":
+		case "draft", "reasoning", "activity", "usage", "compacted":
 			if (e.Type == "draft" || e.Type == "reasoning") && e.Text != "" {
 				partialOutput = true
 			}
@@ -380,8 +381,8 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return GenerateResult{}, err
 		}
 		a.updateContextWindow(window, 0, "pi_model")
-		key := sourceKey("pi-v1\n" + endpoint.Protocol + "\n" + piConnectionIdentity(c) + "\n" + req.Model + "\n" + req.Effort)
-		missed, err := a.beginConversation(ctx, in, key)
+		key, legacy := documentConversationKeys("pi-v1\n"+endpoint.Protocol+"\n"+piConnectionIdentity(c)+"\n"+req.Model, "")
+		missed, err := a.beginConversation(ctx, in, key, legacy...)
 		if err != nil {
 			return GenerateResult{}, err
 		}
@@ -434,8 +435,8 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if provider == "" {
 			provider = "api"
 		}
-		key := sourceKey("pi-text-v1\n" + endpoint.Protocol + "\n" + piConnectionIdentity(c) + "\n" + req.Model + "\n" + req.Effort)
-		state, err := in.Chat.server.Store.documentConversation(ctx, in.Chat.DocumentID, conversationProvider(in.Chat.SessionID, provider), key)
+		key, legacy := documentConversationKeys("pi-text-v1\n"+endpoint.Protocol+"\n"+piConnectionIdentity(c)+"\n"+req.Model, "")
+		state, err := in.Chat.server.Store.documentConversation(ctx, in.Chat.DocumentID, conversationProvider(in.Chat.SessionID, provider), key, legacy...)
 		if err != nil {
 			return GenerateResult{}, err
 		}
@@ -453,13 +454,11 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				return GenerateResult{}, generationError(ErrorProtocol, "会话记录不一致，历史已保留")
 			}
 		}
-		current := *in.Chat
-		current.History = history
 		instructions := chatInstructions
 		if useLibrary {
 			instructions = strings.ReplaceAll(instructions, "不使用工具、读取文件或运行命令。", "仅调用本轮提供的工具。")
 		}
-		request.Prompt = current.legacyPromptWithInstructions(instructions) + readingLocationPrompt(current.ReadingLocation)
+		request.Prompt = in.Chat.legacyPromptForWithInstructions(history, instructions) + readingLocationPrompt(in.Chat.ReadingLocation)
 		request.Entries = state.PiEntries
 		if cp := in.Chat.piResume; cp != nil {
 			if cp.Revision != "" {
@@ -521,6 +520,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			a.run.publishReadSources(a.ID, reads)
 		}
 	}
+	usageSink := in.Chat.turnUsageSink(req.Model, in.UsageSink)
 	workerCanContinue := false
 	complete, err := runPiWorker(ctx, root, request, func(e piEvent) error {
 		switch e.Type {
@@ -576,20 +576,22 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			if emit != nil {
 				return emit(ProviderEvent{Reasoning: e.Text})
 			}
+		case "compacted":
+			if a != nil {
+				a.clearDeliveredPassages()
+			}
 		case "activity":
 			if a != nil && a.activity != nil {
 				return a.activity("reading", "", e.Message)
 			}
 		case "usage":
-			if in.UsageSink != nil {
-				u := e.Usage
-				tokens := &TokenCounts{InputTokens: u.Input + u.CacheRead + u.CacheWrite, OutputTokens: u.Output, TotalTokens: u.Input + u.CacheRead + u.CacheWrite + u.Output, CachedInputTokens: tokenCount(u.CacheRead), CacheWriteInputTokens: tokenCount(u.CacheWrite)}
-				if tokens.TotalTokens == 0 {
-					tokens = nil
-				}
-				if err := in.UsageSink(UsageCall{ID: id(), Provider: in.UsageProvider, StartedAt: now(), FinishedAt: now(), Status: piUsageStatus(e.Status), Models: []ModelTokens{{Model: e.Model, Tokens: tokens}}}); err != nil {
-					return generationError(ErrorSave, "无法保存调用统计")
-				}
+			u := e.Usage
+			tokens := &TokenCounts{InputTokens: u.Input + u.CacheRead + u.CacheWrite, OutputTokens: u.Output, TotalTokens: u.Input + u.CacheRead + u.CacheWrite + u.Output, CachedInputTokens: tokenCount(u.CacheRead), CacheWriteInputTokens: tokenCount(u.CacheWrite)}
+			if tokens.TotalTokens == 0 {
+				tokens = nil
+			}
+			if err := usageSink(UsageCall{ID: id(), Provider: in.UsageProvider, StartedAt: now(), FinishedAt: now(), Status: piUsageStatus(e.Status), Models: []ModelTokens{{Model: e.Model, Tokens: tokens}}}); err != nil {
+				return generationError(ErrorSave, "无法保存调用统计")
 			}
 		}
 		return nil
@@ -764,6 +766,11 @@ func newPiRequest(c APIConnection, req completionRequest) (piRequest, string, in
 		payload["n"] = 1
 	}
 	request := piRequest{Connection: c.pi, Version: 1, RunID: id(), Key: c.Key, Effort: "off", Payload: payload, Endpoint: endpoint.Base + path, Tools: []map[string]any{}}
+	anthropic := endpoint.Protocol == "anthropic" && (endpoint.Vendor == "anthropic" || c.pi != nil && c.pi.Provider == "anthropic")
+	openAIKey := c.pi == nil && endpoint.Vendor == "openai" && (endpoint.Protocol == "responses" || endpoint.Protocol == "openai")
+	if anthropic || openAIKey {
+		request.CacheRetention = "long"
+	}
 	request.Model = map[string]any{"id": req.Model, "name": req.Model, "api": api, "provider": "neoread-api", "baseUrl": endpoint.Base, "reasoning": false, "input": []string{"text", "image"}, "contextWindow": window, "maxTokens": min(8192, window/4), "cost": map[string]int{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "compat": map[string]any{"supportsStore": false, "supportsDeveloperRole": false, "supportsReasoningEffort": false, "maxTokensField": "max_tokens"}}
 	if c.pi != nil {
 		request.Model["provider"] = c.pi.Provider

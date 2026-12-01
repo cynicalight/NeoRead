@@ -164,6 +164,7 @@ type ChatStreamEvent =
       };
     }
   | { event: "delta"; data: { text: string } }
+  | { event: "usage"; data: ChatTurnUsage }
   | { event: "fallback"; data: { message: string } }
   | { event: "error"; data: { error: string } }
   | { event: "done"; data: { ok: true } };
@@ -176,9 +177,12 @@ type ChatStreamEvent =
 | `delta`    | 回答的新增文本片段。                                        | 按到达顺序追加到本次请求的临时回答，不能替换已有全文。 |
 | `fallback` | 主 Agent 未输出文字便失败，已切换到通过能力测试的备用 API。 | 可以显示提示；不要将提示写入回答正文。                 |
 | `error`    | 本次请求失败。流建立后 HTTP 仍然为 200。                    | 结束生成状态，显示错误；不要继续等待 `done`。          |
+| `usage`    | 回答已保存，附带本轮模型调用的汇总用量。                    | 更新回答底部用量，继续等待 `done`。                   |
 | `done`     | 完整回答已经成功保存到后端数据库。                          | 将本次请求标记完成，读取消息列表与已保存记录对齐。     |
 
-`delta.text` 是原始回答文本，可能包含 Markdown。它不是累计全文，不保证是一个 token、一个字、一句话或完整的 Markdown 节点。后台不会把推理内容、工具输出、CLI 日志或重复的最终全文放入 `delta`。目前没有 message ID、序号、usage、心跳或断点续传事件。
+`delta.text` 是原始回答文本，可能包含 Markdown。它不是累计全文，不保证是一个 token、一个字、一句话或完整的 Markdown 节点。后台不会把推理内容、工具输出、CLI 日志或重复的最终全文放入 `delta`。目前没有 message ID、序号、心跳或断点续传事件。
+
+当模型报告的 `totalTokens > 0` 时，服务端将 `usage` 与助手消息一同保存，随后在 `done` 前发送一次 `event: usage`。必填的 `inputTokens`、`outputTokens`、`totalTokens` 汇总本轮所有已报告的用量。输入已包含缓存读取与写入。可选字段包括 `model`、`cachedInputTokens`、`cacheWriteInputTokens`、`calls` 和 `elapsedMs`。缓存命中率按总缓存读取量除以总输入量计算。重连后以已保存助手消息的 `usage` 为准；旧消息和上游未报告用量的回答可省略该字段。
 
 一次成功响应示例：
 
@@ -204,7 +208,7 @@ data: {"ok":true}
 
 ## 3. 完成、失败、取消与保存
 
-正常顺序是 `status → delta… → done → 连接结束`。发生自动切换时为 `status → fallback → delta… → done`。失败可能发生在首个 `delta` 前，也可能发生在若干片段后；`error` 后没有 `done`。
+正常顺序是 `status → delta… → [usage] → done → 连接结束`。发生自动切换时为 `status → fallback → delta… → [usage] → done`。失败可能发生在首个 `delta` 前，也可能发生在若干片段后；`error` 后没有 `done`。
 
 用户消息在开始生成前保存。生成中的助手文字只存在于临时输出中；后端确认 Agent 成功完成后，才保存一条完整的助手消息，再发送 `done`。前端不要为每个 `delta` 创建一条持久化消息。
 
@@ -277,7 +281,7 @@ NEOREAD_TEST_STREAM_PROVIDER=kimi go test ./internal/neoread -run '^TestLiveAgen
 
 ## 本轮类型与回放证据
 
-[OpenAPI](./openapi.yaml) 的 `ChatStreamEvent` 描述原有五事件与可选 `activity` 扩展；`text/event-stream` 实际仍是 SSE 文本，没有 JSON envelope。生成类型位于 `packages/api-client/src/schema.d.ts`。可共用 [v1 fixtures](./fixtures/agent-streaming-v1.json)，覆盖成功、文档工具状态、备用、部分失败和无终态断流。`TestFrozenStreamFixtures` 通过实际 writer 回放，检查事件形状、正文追加及终态后拒绝事件；前端使用相同文档工具 fixture 验证状态不混入正文。
+[OpenAPI](./openapi.yaml) 的 `ChatStreamEvent` 描述原有五事件及 `activity`、`usage` 等扩展；`text/event-stream` 实际仍是 SSE 文本，没有 JSON envelope。生成类型位于 `packages/api-client/src/schema.d.ts`。可共用 [v1 fixtures](./fixtures/agent-streaming-v1.json)，覆盖成功、文档工具状态、备用、部分失败和无终态断流。`TestFrozenStreamFixtures` 通过实际 writer 回放，检查事件形状、正文追加及终态后拒绝事件；前端使用相同文档工具 fixture 验证状态不混入正文。
 
 本轮真实 CLI 的版本、文字/合成图片首段与完成时间、取消结果及未验证项，以 [后端进度](./implementation/backend-streaming-progress.md) 为准。上文原有历史实测仅描述先前基线。Claude 未登录、商业备用 API 实测、合并前端后的真实人工验收仍待完成；模拟协议和 HTTP gated 测试不替代这些验收。
 

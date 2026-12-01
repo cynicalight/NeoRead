@@ -54,6 +54,7 @@ type documentAgent struct {
 	checkpoints           []string
 	continuous            bool
 	turnRead              map[string]bool
+	deliveredInTurn       map[string]bool
 	historicalEvidence    map[string]documentEvidence
 	mu                    sync.Mutex
 	server                *Server
@@ -122,12 +123,19 @@ func (a *documentAgent) resetAttempt(provider string) {
 	a.checkpoints = nil
 	a.continuous = false
 	a.turnRead = nil
+	a.deliveredInTurn = nil
 	a.documentChanged = false
 	a.needsCompaction = false
 	if a.run != nil {
 		a.run.beginReadSources(a.ID, a.corpus)
 	}
 }
+func (a *documentAgent) clearDeliveredPassages() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	clear(a.deliveredInTurn)
+}
+
 func (a *documentAgent) check(ctx context.Context) error {
 	if a.ctx.Err() != nil {
 		return a.ctx.Err()
@@ -192,6 +200,7 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 	}
 	items := []any{}
 	var read []chatReadSourceProof
+	var delivered []string
 	result := map[string]any{"corpusRevision": a.corpus.Revision, "coverage": a.toolCoverage(), "budget": a.readingBudget(), "items": []any{}, "truncated": false}
 	activity := func(message string) error {
 		if a.activity != nil {
@@ -334,10 +343,10 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 					break
 				}
 			}
-			candidate := append(items, modelDocumentEvidence(ev))
+			item := modelDocumentEvidence(ev)
 			if !exists {
 				a.bytes += len(ev.Text)
-				a.evidenceTokens += estimateDocumentTokens(jsonText(modelDocumentEvidence(ev)))
+				a.evidenceTokens += estimateDocumentTokens(jsonText(item))
 				a.Evidence = append(a.Evidence, ev)
 			}
 			if a.run != nil && !a.turnRead[ev.SourceID] {
@@ -346,7 +355,14 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 			if a.turnRead != nil {
 				a.turnRead[ev.SourceID] = true
 			}
-			items = candidate
+			if a.deliveredInTurn[ev.SourceID] {
+				delete(item, "text")
+				item["alreadyRead"] = true
+				item["note"] = "This passage was already returned verbatim earlier in this turn; reuse the text above and cite [" + ev.SourceID + "]."
+			} else {
+				delivered = append(delivered, ev.SourceID)
+			}
+			items = append(items, item)
 			start = min(start, i)
 			returned = max(returned, i+1)
 		}
@@ -373,6 +389,14 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 		return nil, err
 	}
 	a.Traces = append(a.Traces, documentToolTrace{tool, append(json.RawMessage(nil), args...), raw})
+	if len(delivered) > 0 {
+		if a.deliveredInTurn == nil {
+			a.deliveredInTurn = make(map[string]bool)
+		}
+		for _, sourceID := range delivered {
+			a.deliveredInTurn[sourceID] = true
+		}
+	}
 	if len(read) > 0 {
 		a.run.publishReadSources(a.ID, read)
 	}
@@ -488,7 +512,7 @@ func documentExcerpt(text string, limit int) string {
 	}
 	return strings.TrimSuffix(truncateChatText(text, limit), "…（历史回答已截短）") + "…"
 }
-func modelDocumentEvidence(ev documentEvidence) any {
+func modelDocumentEvidence(ev documentEvidence) map[string]any {
 	return map[string]any{"sourceId": ev.SourceID, "blockId": ev.BlockID, "text": ev.Text, "location": compactDocumentLocation(ev.Location), "corpusRevision": ev.Revision, "contentHash": ev.Hash, "precision": ev.Precision}
 }
 func compactDocumentLocation(raw json.RawMessage) any {

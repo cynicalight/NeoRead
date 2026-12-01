@@ -1,6 +1,7 @@
 import { api, chat, RequestError, type ChatStreamEvent } from "@neoread/api";
 import type {
   ChatRun,
+  ChatTurnUsage,
   ToolActivity,
   DocumentLocation,
   ImageAttachment,
@@ -30,6 +31,7 @@ export type LiveReadSources = {
   keys: readonly string[];
 };
 export type PendingAnswer = {
+  usage?: ChatTurnUsage;
   tools?: ToolActivity[];
   reasoning?: string;
   draft?: string;
@@ -304,6 +306,11 @@ export class ChatSession {
           pending.readSources = { runId, attemptId, keys: [...merged] };
         } else
           pending.readSources = { runId, attemptId, keys: [...new Set(keys)] };
+        this.flush();
+        return;
+      }
+      if (event.event === "usage") {
+        pending.usage = event.data;
         this.flush();
         return;
       }
@@ -680,6 +687,7 @@ export class ChatSession {
         pending.content = assistant.content;
         pending.reasoning = assistant.reasoning;
         pending.tools = assistant.tools;
+        pending.usage = assistant.usage;
         pending.draft = "";
         pending.phase = "saved";
         pending.notice = "";

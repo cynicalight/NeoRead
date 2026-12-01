@@ -162,7 +162,21 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 		_ = out.send("error", map[string]string{"error": finalErr.Error()})
 		return
 	}
-	service.usageSink = s.processingUsageSink(documentID, "chat", requestID)
+	usageTarget, usageStarted := requestID, started
+	if run, ok := w.(*chatRun); ok {
+		usageTarget = in.Chat.piRunID
+		if stamp, err := time.Parse(time.RFC3339Nano, run.record.StartedAt); err == nil {
+			usageStarted = stamp
+		}
+		if in.Chat.piResume != nil {
+			if err := s.Store.restoreChatUsage(ctx, in.Chat); err != nil {
+				finalErr = generationError(ErrorSave, "无法读取本轮调用统计")
+				_ = out.send("error", map[string]string{"error": finalErr.Error()})
+				return
+			}
+		}
+	}
+	service.usageSink = s.processingUsageSink(documentID, "chat", usageTarget)
 	citations := &webCitationStream{normalize: func(text string) string { return in.Chat.normalizeWebCitations(text) }}
 	result, err := service.Generate(ctx, in, true, func(e ProviderEvent) error {
 		if e.Reasoning != "" {
@@ -208,6 +222,7 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			status = "cancelled"
 		}
 		in.Chat.settleTools(status)
+		in.Chat.finishUsage(usageStarted)
 	}
 	if err == nil {
 		if _, err = s.Store.Document(documentID); err != nil {
@@ -227,6 +242,11 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			_ = out.send("error", map[string]string{"error": err.Error()})
 		}
 		return
+	}
+	if usage := in.Chat.usageSnapshot(); usage != nil {
+		if finalErr = out.send("usage", usage); finalErr != nil {
+			return
+		}
 	}
 	finalErr = out.send("done", map[string]bool{"ok": true})
 }

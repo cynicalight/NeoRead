@@ -1,6 +1,7 @@
-import type { ToolActivity } from "@neoread/core";
+import type { ChatTurnUsage, ToolActivity } from "@neoread/core";
 /** Decoded frozen wire contract. No provider-native events enter the renderer. */
 export type ChatStreamEvent =
+  | { event: "usage"; data: ChatTurnUsage }
   | { event: "tool"; data: ToolActivity }
   | {
       event: "read_sources";
@@ -31,6 +32,7 @@ export class ChatStreamError extends Error {
 }
 const known = new Set([
   "status",
+  "usage",
   "activity",
   "tool",
   "read_sources",
@@ -41,6 +43,28 @@ const known = new Set([
   "error",
   "done",
 ]);
+function isTurnUsage(
+  data: Record<string, unknown>,
+): data is Record<string, unknown> & ChatTurnUsage {
+  const count = (value: unknown) =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  const required = ["inputTokens", "outputTokens", "totalTokens"];
+  const optional = [
+    "cachedInputTokens",
+    "cacheWriteInputTokens",
+    "calls",
+    "elapsedMs",
+  ];
+  return (
+    required.every((key) => count(data[key])) &&
+    Object.entries(data).every(([key, value]) =>
+      key === "model"
+        ? typeof value === "string"
+        : required.includes(key) || (optional.includes(key) && count(value)),
+    )
+  );
+}
+
 export function decodeFrame(frame: string): ChatStreamEvent | undefined {
   let event = "message";
   const data: string[] = [];
@@ -75,6 +99,11 @@ export function decodeFrame(frame: string): ChatStreamEvent | undefined {
     )
       throw new ChatStreamError("原文来源事件字段无效", "protocol");
     return { event, data: { runId, attemptId, keys } };
+  }
+  if (event === "usage") {
+    if (!isTurnUsage(parsed))
+      throw new ChatStreamError("本轮用量事件字段无效", "protocol");
+    return { event, data: parsed };
   }
   const valid =
     event === "tool"

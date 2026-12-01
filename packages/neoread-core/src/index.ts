@@ -757,7 +757,18 @@ export interface WebSource {
   publishedAt?: string;
   truncated?: boolean;
 }
+export interface ChatTurnUsage {
+  model?: string;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
+  calls?: number;
+  elapsedMs?: number;
+}
 export interface Message {
+  usage?: ChatTurnUsage;
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
   webSearch?: boolean;

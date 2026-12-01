@@ -215,6 +215,7 @@ export function AssistantPanel({
                   <AnswerActions
                     content={content}
                     timestamp={timestamp}
+                    usage={message?.usage ?? answer?.usage}
                     onRegenerate={answer && regenerable ? onRegenerate : undefined}
                     regenerateDisabled={state.busy || regenerateDisabled}
                     status={answer && regenerable ? answer.notice : undefined}

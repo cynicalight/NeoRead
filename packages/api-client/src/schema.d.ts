@@ -2620,7 +2620,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description SSE v1: status, delta, fallback, error, done. See ChatStreamEvent. done is sent once only after confirmed upstream completion and successful assistant persistence. Fallback is allowed only before the first text delta. Disconnect cancels upstream; missing done requires checking messages, never automatic POST replay. */
+                /** @description SSE v1: status, delta, fallback, optional usage, error, done. See ChatStreamEvent. done is sent once only after confirmed upstream completion and successful assistant persistence. Fallback is allowed only before the first text delta. Disconnect cancels upstream; missing done requires checking messages, never automatic POST replay. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -5986,11 +5986,23 @@ export interface components {
             /** @description True only after the user confirms replacing the existing file. */
             overwrite: boolean;
         };
+        ChatTurnUsage: {
+            model?: string;
+            /** @description Includes cache reads and writes. */
+            inputTokens: number;
+            outputTokens: number;
+            totalTokens: number;
+            cachedInputTokens?: number;
+            cacheWriteInputTokens?: number;
+            calls?: number;
+            elapsedMs?: number;
+        };
         Message: {
             id: string;
             documentId: string;
             /** @enum {unknown} */
             role: "user" | "assistant";
+            usage?: components["schemas"]["ChatTurnUsage"];
             content: string;
             /** @description Name of the local skill explicitly selected for this user question. */
             skill?: string;
@@ -6060,6 +6072,10 @@ export interface components {
         };
         /** @description Decoded SSE event union for documentation and generated types only. Wire uses event: NAME and data: JSON lines; no envelope is transmitted. Append delta text verbatim. Only done confirms successful persistence. EOF is not completion. After error/done ignore late data. No automatic POST replay. */
         ChatStreamEvent: {
+            /** @constant */
+            event: "usage";
+            data: components["schemas"]["ChatTurnUsage"];
+        } | {
             /** @constant */
             event: "read_sources";
             data: {

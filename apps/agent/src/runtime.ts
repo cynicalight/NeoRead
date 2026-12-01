@@ -34,6 +34,7 @@ export interface AgentRequest {
   mode?: "prompt" | "continue";
   durableCheckpoints?: boolean;
   disableRetry?: boolean;
+  cacheRetention?: "none" | "short" | "long";
   system: string;
   model: Model<Api>;
   key: string;
@@ -181,6 +182,8 @@ export async function runAgent(
   // SDK 在自己的重试/压缩循环中发起下一次请求；只在请求边界等待宿主持久化。
   const withCheckpoint = <T extends StreamOptions>(options?: T) => ({
     ...options,
+    // The SDK otherwise reads PI_CACHE_RETENTION from the parent environment.
+    cacheRetention: input.cacheRetention ?? options?.cacheRetention ?? "short",
     onProviderStreamEvent: async (event: unknown, currentModel: Model<Api>) => {
       if (model.api !== "openai-responses") diagnostics.provider(event);
       await options?.onProviderStreamEvent?.(event, currentModel);
@@ -434,8 +437,10 @@ export async function runAgent(
       if (m.content.some((part) => part.type === "toolCall"))
         emit({ type: "draft", reset: true, text: "" });
     }
-    if (event.type === "compaction_end" && event.result?.usage) {
-      emit({ type: "usage", model: model.id, usage: event.result.usage });
+    if (event.type === "compaction_end" && event.result) {
+      emit({ type: "compacted" });
+      if (event.result.usage)
+        emit({ type: "usage", model: model.id, usage: event.result.usage });
     }
     if (event.type === "compaction_start")
       emit({ type: "activity", message: "正在整理对话上下文" });

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -28,7 +29,17 @@ type documentConversation struct {
 	Compactions     int                     `json:"compactions"`
 }
 
-func (s *Store) documentConversation(ctx context.Context, documentID, provider, key string) (documentConversation, error) {
+// Recognize pre-upgrade keys only for this same connection, model and tool mode.
+// The canonical key is written with the next successfully saved answer.
+func documentConversationKeys(base, suffix string) (string, []string) {
+	var legacy []string
+	for _, effort := range []string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max"} {
+		legacy = append(legacy, sourceKey(base+"\n"+effort+suffix))
+	}
+	return sourceKey(base + suffix), legacy
+}
+
+func (s *Store) documentConversation(ctx context.Context, documentID, provider, key string, legacyKeys ...string) (documentConversation, error) {
 	var c documentConversation
 	var raw string
 	err := s.DB.QueryRowContext(ctx, "SELECT body FROM document_conversations WHERE document_id=? AND provider=?", documentID, provider).Scan(&raw)
@@ -39,6 +50,9 @@ func (s *Store) documentConversation(ctx context.Context, documentID, provider, 
 		if err = json.Unmarshal([]byte(raw), &c); err != nil {
 			return c, err
 		}
+	}
+	if slices.Contains(legacyKeys, c.ConnectionKey) {
+		c.ConnectionKey = key
 	}
 	if c.ID == "" || c.ConnectionKey != key {
 		c = documentConversation{ID: id(), ConnectionKey: key}
@@ -55,8 +69,8 @@ func saveDocumentConversation(ctx context.Context, db interface {
 	_, err = db.ExecContext(ctx, "INSERT INTO document_conversations(document_id,provider,body) VALUES(?,?,?) ON CONFLICT(document_id,provider) DO UPDATE SET body=excluded.body", documentID, provider, string(raw))
 	return err
 }
-func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key string) ([]toolCompletionMessage, error) {
-	c, err := a.server.Store.documentConversation(ctx, a.corpus.DocumentID, a.conversationProvider(), key)
+func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key string, legacyKeys ...string) ([]toolCompletionMessage, error) {
+	c, err := a.server.Store.documentConversation(ctx, a.corpus.DocumentID, a.conversationProvider(), key, legacyKeys...)
 	if err != nil {
 		return nil, err
 	}

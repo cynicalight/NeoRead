@@ -158,6 +158,36 @@ describe("chat request lifecycle", () => {
     });
     expect(h.session.getSnapshot().messages[1].reasoning).toBe(saved.reasoning);
   });
+  it("reconciles live usage with the associated saved answer", async () => {
+    const h = setup();
+    await h.session.load();
+    const send = h.session.send(input);
+    const usage = {
+      inputTokens: 400,
+      cachedInputTokens: 300,
+      outputTokens: 30,
+      totalTokens: 430,
+    };
+    h.emit({ event: "usage", data: usage });
+    expect(h.session.getSnapshot().pending?.usage).toEqual(usage);
+    const saved = { ...usage, elapsedMs: 1000 };
+    h.messages.mockResolvedValue([
+      message(
+        h.session.getSnapshot().pending!.input.userMessageId!,
+        "user",
+        input.prompt,
+      ),
+      { ...message("answer", "assistant", "答案"), usage: saved },
+    ]);
+    h.emit({ event: "done", data: { ok: true } });
+    h.wait.resolve();
+    await send;
+    expect(h.session.getSnapshot().pending).toMatchObject({
+      phase: "saved",
+      usage: saved,
+    });
+    expect(h.session.getSnapshot().messages[1].usage).toEqual(saved);
+  });
   it("retains partial thinking after cancellation and ignores late fragments", async () => {
     const h = setup();
     await h.session.load();

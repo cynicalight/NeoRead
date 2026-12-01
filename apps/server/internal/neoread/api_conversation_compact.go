@@ -177,6 +177,7 @@ func compactAPIConversation(ctx context.Context, c APIConnection, req completion
 	if conversationTokens(next) >= limit {
 		return nil, generationError(ErrorLimit, "压缩后仍超过模型窗口，历史已保留")
 	}
+	a.clearDeliveredPassages()
 	a.needsCompaction = false
 	a.conversation.SeenSources = map[string]bool{}
 	a.conversation.Compactions++

@@ -236,8 +236,8 @@ func TestPiSaveFailureKeepsAcceptedState(t *testing.T) {
 		t.Fatal("partial assistant committed", messages)
 	}
 	for _, e := range failed.Events {
-		if e.Event == "done" {
-			t.Fatal("reported persisted success on save failure")
+		if e.Event == "done" || e.Event == "usage" {
+			t.Fatal("reported persisted success on save failure", e.Event)
 		}
 	}
 }

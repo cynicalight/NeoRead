@@ -268,6 +268,7 @@ func toolCompletion(ctx context.Context, c APIConnection, req completionRequest,
 }
 func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
 	a := in.Chat.Agent
+	a.chat = in.Chat
 	provider := in.UsageProvider
 	if provider == "" {
 		provider = "api"
@@ -276,16 +277,18 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 	a.canViewPages = req.Vision && req.Tools
 	req.PageImageData = a.pageImageData
 	a.Mode = "agent"
-	a.usageSink = in.UsageSink
+	a.usageSink = in.Chat.turnUsageSink(req.Model, in.UsageSink)
 	if err := a.prepareReading(ctx, in); err != nil {
 		return GenerateResult{}, err
 	}
 	a.updateContextWindow(req.ContextWindow, 0, "api_models")
-	key := "document-api-v3\n" + resolveAPIEndpoint(c).Protocol + "\n" + c.URL + "\n" + c.Key + "\n" + req.Model + "\n" + req.Effort
+	base := "document-api-v3\n" + resolveAPIEndpoint(c).Protocol + "\n" + piConnectionIdentity(c) + "\n" + req.Model
+	suffix := ""
 	if req.Vision {
-		key += "\nvision"
+		suffix = "\nvision"
 	}
-	missed, err := a.beginConversation(ctx, in, sourceKey(key))
+	key, legacy := documentConversationKeys(base, suffix)
+	missed, err := a.beginConversation(ctx, in, key, legacy...)
 	if err != nil {
 		return GenerateResult{}, err
 	}
@@ -344,7 +347,7 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 		}
 		var response toolCompletionResult
 		roundReasoning := false
-		_, err = trackModelUsage(UsageCall{Provider: provider}, in.UsageSink, nil, func(send func(ProviderEvent) error) (GenerateResult, error) {
+		_, err = trackModelUsage(UsageCall{Provider: provider}, a.usageSink, nil, func(send func(ProviderEvent) error) (GenerateResult, error) {
 			var e error
 			response, e = toolCompletion(ctx, c, req, messages, tools, toolStreamCallbacks{Draft: func(text string, reset bool) error {
 				if emit == nil {

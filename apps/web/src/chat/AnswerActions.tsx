@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { ChatTurnUsage } from "@neoread/core";
 import { Check, Copy, RotateCcw } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import { copyText } from "./clipboard";
@@ -10,16 +11,59 @@ const messageTimeFormat = new Intl.DateTimeFormat("en", {
 });
 export const COPIED_HOLD_MS = 3000;
 
+const compactTokens = new Intl.NumberFormat("en", {
+  notation: "compact",
+  maximumFractionDigits: 1,
+});
+const detailNumber = new Intl.NumberFormat("zh-CN", {
+  maximumFractionDigits: 1,
+});
+
+function AnswerUsage({ usage }: { usage: ChatTurnUsage }) {
+  const {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    cachedInputTokens,
+    cacheWriteInputTokens,
+  } = usage;
+  const percent =
+    cachedInputTokens !== undefined && cachedInputTokens > 0 && inputTokens > 0
+      ? Math.min(
+          100,
+          Math.max(0, Math.round((100 * cachedInputTokens) / inputTokens)),
+        )
+      : undefined;
+  const details = [
+    usage.model && `模型 ${usage.model}`,
+    `输入 ${detailNumber.format(inputTokens)} tokens`,
+    `输出 ${detailNumber.format(outputTokens)} tokens`,
+    cachedInputTokens !== undefined &&
+      `缓存读取 ${detailNumber.format(cachedInputTokens)} tokens`,
+    cacheWriteInputTokens !== undefined &&
+      `缓存写入 ${detailNumber.format(cacheWriteInputTokens)} tokens`,
+    usage.elapsedMs && `耗时 ${detailNumber.format(usage.elapsedMs / 1000)} 秒`,
+  ];
+  return (
+    <span title={details.filter(Boolean).join("\n")}>
+      {compactTokens.format(totalTokens).toLowerCase()} tokens
+      {percent !== undefined && ` · 缓存 ${percent}%`}
+    </span>
+  );
+}
+
 /** Copy, optional regenerate and time row under an answer. After a copy it stays up for 3s, then hides until the pointer leaves the answer. */
 export function AnswerActions({
   content,
   timestamp,
+  usage,
   onRegenerate,
   regenerateDisabled = false,
   status,
 }: {
   content: string;
   timestamp?: Date;
+  usage?: ChatTurnUsage;
   onRegenerate?: () => void;
   regenerateDisabled?: boolean;
   /** Failure or recovery text shown after the buttons; keeps the row visible. */
@@ -101,6 +145,7 @@ export function AnswerActions({
           {messageTimeFormat.format(timestamp)}
         </time>
       )}
+      {usage && <AnswerUsage usage={usage} />}
     </div>
   );
 }

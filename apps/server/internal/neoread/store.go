@@ -57,6 +57,7 @@ type Annotation struct {
 	Tags []string `json:"tags,omitempty"`
 }
 type Message struct {
+	Usage           *ChatTurnUsage    `json:"usage,omitempty"`
 	WebSearch       bool              `json:"webSearch,omitempty"`
 	Skill           string            `json:"skill,omitempty"`
 	Tools           []ToolActivity    `json:"tools,omitempty"`

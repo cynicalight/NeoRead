@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { consumeChatStream, type ChatStreamEvent } from "./chat-stream";
+import {
+  decodeFrame,
+  consumeChatStream,
+  type ChatStreamEvent,
+} from "./chat-stream";
 import fixtures from "../../../docs/fixtures/agent-streaming-v1.json";
 const encode = (text: string) => new TextEncoder().encode(text);
 function stream(chunks: Uint8Array[]) {
@@ -13,6 +17,43 @@ function stream(chunks: Uint8Array[]) {
 const fixture =
   ': comment\r\nevent:status\r\ndata: {"status":"reading"}\r\n\r\nevent: delta\r\ndata: {"text":\r\ndata: "中文 👩🏽‍💻 é\\n"}\r\n\r\nevent:done\r\ndata:{"ok":true}\r\n\r\n';
 describe("frozen SSE consumption", () => {
+  it("decodes per-turn usage with and without optional fields", () => {
+    const totals = { inputTokens: 9, outputTokens: 2, totalTokens: 11 };
+    for (const data of [
+      totals,
+      {
+        ...totals,
+        model: "m",
+        cachedInputTokens: 4,
+        cacheWriteInputTokens: 0,
+        elapsedMs: 150,
+        calls: 2,
+      },
+    ])
+      expect(
+        decodeFrame("event: usage\ndata: " + JSON.stringify(data)),
+      ).toEqual({ event: "usage", data });
+  });
+  it.each([
+    { totalTokens: undefined },
+    { outputTokens: -1 },
+    { inputTokens: "1" },
+    { calls: 1.5 },
+    { cachedInputTokens: -2 },
+    { cacheWriteInputTokens: null },
+    { model: 3 },
+    { elapsedMs: Number.MAX_SAFE_INTEGER + 1 },
+  ])("rejects malformed usage %j", (change) => {
+    const data = {
+      inputTokens: 9,
+      outputTokens: 2,
+      totalTokens: 11,
+      ...change,
+    };
+    expect(() =>
+      decodeFrame("event: usage\ndata: " + JSON.stringify(data)),
+    ).toThrow();
+  });
   it("keeps document tool activity separate from final text", async () => {
     const fixture = fixtures.find(
       (value) => value.name === "document-activity",
