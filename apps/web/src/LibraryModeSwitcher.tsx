@@ -1,21 +1,24 @@
-import { Check, ChevronDown } from "lucide-react";
 import type { LibraryMode } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from "@neoread/ui/components/dropdown-menu";
+import neoreadLogo from "./assets/neoread-logo.png";
 
 export const libraryModes: Record<
   LibraryMode,
-  { label: string; description: string }
+  { label: string; description: string; short: string }
 > = {
-  papers: { label: "论文库", description: "论文、论文信息与引用" },
-  books: { label: "图书库", description: "EPUB 与 PDF 书籍、文章" },
+  papers: {
+    label: "论文库",
+    description: "论文、论文信息与引用",
+    short: "文章",
+  },
+  books: {
+    label: "图书库",
+    description: "EPUB 与 PDF 书籍、文章",
+    short: "书籍",
+  },
 };
 
+/** Sidebar header: clicking the current library name switches to the other one. */
 export function LibraryModeSwitcher({
   mode,
   onChange,
@@ -23,37 +26,26 @@ export function LibraryModeSwitcher({
   mode: LibraryMode;
   onChange: (mode: LibraryMode) => void;
 }) {
+  const next: LibraryMode = mode === "papers" ? "books" : "papers";
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            className="library-mode-trigger"
-            aria-label={`切换书库，当前为${libraryModes[mode].label}`}
-          />
-        }
+    <div className="library-mode-switcher">
+      <img
+        src={neoreadLogo}
+        alt=""
+        className="library-mode-logo"
+        draggable={false}
+      />
+      <Button
+        variant="ghost"
+        className="library-mode-trigger"
+        aria-label={`切换到${libraryModes[next].short}，当前为${libraryModes[mode].short}`}
+        onClick={() => onChange(next)}
       >
-        {libraryModes[mode].label}
-        <ChevronDown className="size-4 text-muted-foreground" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-60">
-        {(Object.keys(libraryModes) as LibraryMode[]).map((key) => (
-          <DropdownMenuItem
-            key={key}
-            className="library-mode-item"
-            onClick={() => onChange(key)}
-          >
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm">{libraryModes[key].label}</span>
-              <span className="block text-xs text-muted-foreground">
-                {libraryModes[key].description}
-              </span>
-            </span>
-            {key === mode && <Check className="size-4" />}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+        {/* Remounts on each switch so the new name plays the scale-in. */}
+        <span key={mode} className="library-mode-label">
+          {libraryModes[mode].short}
+        </span>
+      </Button>
+    </div>
   );
 }

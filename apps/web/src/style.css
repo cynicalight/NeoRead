@@ -320,20 +320,39 @@ kbd {
 .library-sidebar-resizer:is(:hover, :focus-visible)::after {
   background: var(--border);
 }
-.library-mode-trigger {
+.library-mode-switcher {
+  display: flex;
   align-self: flex-start;
+  align-items: center;
+  gap: 2px;
+  margin: -6px 0 -10px 0;
+}
+.library-mode-logo {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+.library-mode-trigger {
   height: 36px;
-  margin: -6px 0 -10px -4px;
   padding-inline: 8px;
-  gap: 6px;
   font-size: 17px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.library-mode-item {
-  align-items: center;
-  gap: 12px;
-  padding-block: 8px;
+.library-mode-label {
+  display: inline-block;
+  animation: library-mode-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes library-mode-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-mode-label {
+    animation: none;
+  }
 }
 .nav-item {
   width: 100%;
