@@ -294,6 +294,33 @@ func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T)
 		t.Fatal("resume failed")
 	}
 }
+func TestTranslateBatchUsesBatchDeadline(t *testing.T) {
+	s, _, m := translationFixture(t)
+	batch := translationBatch{Paragraphs: m.translationParagraphs()}
+	service := s.taskGenerationService(AIConfig{Primary: "codex"}, taskTranslation)
+	var observed time.Duration
+	service.connections["codex"] = generationConnection{VerifiedText: true, Adapter: adapterFunc(func(ctx context.Context, _ GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+		if deadline, ok := ctx.Deadline(); ok {
+			observed = time.Until(deadline)
+		}
+		var text strings.Builder
+		for _, paragraph := range batch.Paragraphs {
+			line := translationParagraphLine(paragraph)
+			text.WriteString(line)
+			if err := emit(ProviderEvent{Text: line}); err != nil {
+				return GenerateResult{}, err
+			}
+		}
+		return GenerateResult{Text: text.String(), FinishReason: "stop"}, nil
+	})}
+	if err := s.translateBatch(t.Context(), Document{ID: "doc"}, m, batch, service, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if observed < translationBatchTimeout-time.Second || observed > translationBatchTimeout {
+		t.Fatalf("provider deadline in %v, want %v", observed, translationBatchTimeout)
+	}
+}
+
 func TestTranslationDeadlineDoesNotChangeChatDeadline(t *testing.T) {
 	for _, timeout := range []time.Duration{0, translationBatchTimeout} {
 		service := &GenerationService{primary: "codex", timeout: timeout, connections: map[string]generationConnection{}}
