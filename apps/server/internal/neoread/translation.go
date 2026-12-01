@@ -219,10 +219,12 @@ func composeRows(blocks []PDFBlock, saved map[string]TranslationBlock, translate
 				// Released formula rows carry no kind; the layout supplies it.
 				value.Conversion = conv.Conversion
 				conv = value
+			} else if text {
+				conv, _ = nestedConversion(item, conv)
 			}
 			rows[conv.SourceHash] = conv
-			// Rows written before conversions had their own row kept the result
-			// nested; the caption row's copy is the stale one.
+			// The caption row's nested copy is read above; the composed view
+			// is rebuilt from the conversion row.
 			item.Table = nil
 			if !text {
 				item = conv

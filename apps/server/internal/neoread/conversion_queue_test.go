@@ -394,3 +394,52 @@ SELECT document_id,block_id,source_hash,body FROM translations WHERE document_id
 		t.Fatalf("reader still shows the snapshot: %q", shown[0].FormulaMarkdown)
 	}
 }
+
+// The earlier table build saved a captioned table's result inside its caption
+// row. After upgrading, the table still shows, a run does not convert it
+// again, and retranslating the caption keeps it.
+func TestNestedTableResultFromEarlierBuild(t *testing.T) {
+	s, p, m := formulaFixture(t)
+	configureFormulaTest(t, s, "http://127.0.0.1:1", "http://127.0.0.1:1")
+	table := m.Blocks[1]
+	conv, _ := conversionItem(table)
+	caption := newTranslation(table)
+	caption.Status = "complete"
+	caption.Sentences = []TranslationSentence{{Source: table.Caption, Target: "表 5. 结果。"}}
+	caption.Table = &TableConversion{Source: conv.SourceHash, Status: "complete", Markdown: tableResult}
+	if _, err := s.Store.DB.Exec("INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES('doc',?,?,'complete',?)", table.ID, caption.SourceHash, jsonText(caption)); err != nil {
+		t.Fatal(err)
+	}
+	shown := func() *TableConversion {
+		t.Helper()
+		items, err := s.visibleTranslations("doc", m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items[1].Table
+	}
+	if got := shown(); got == nil || got.Status != "complete" || got.Markdown != tableResult {
+		t.Fatalf("nested result not shown: %+v", got)
+	}
+	if err := s.startConversions(&p, m); err != nil {
+		t.Fatal(err)
+	}
+	if row := conversionStatus(t, s, table); row.Status != "complete" {
+		t.Fatalf("nested result queued again: %+v", row)
+	}
+	p.Phase, p.Status, p.Enabled = "ready", "complete", true
+	if _, err := s.Store.DB.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id='doc'", p.Phase, p.Status, jsonText(p)); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, s, "POST", "/api/documents/doc/translations", strings.NewReader(`{"blockId":"p1-b2","force":true}`)); w.Code != 202 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	// The current rows, not the snapshot the reader shows while it retranslates.
+	items, err := s.translations("doc", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := items[1].Table; items[1].Status != "pending" || got == nil || got.Markdown != tableResult {
+		t.Fatalf("caption retry dropped the nested result: %s %+v", items[1].Status, got)
+	}
+}

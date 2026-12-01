@@ -57,6 +57,18 @@ func conversionMarkdown(t TranslationBlock) string {
 	return ""
 }
 
+// nestedConversion is a captioned table's finished conversion that the
+// earlier table build saved inside the caption row, before conversions had a
+// row of their own. It stands for the missing row so the paid result shows
+// and is not converted again; nothing is written until the table is redone.
+func nestedConversion(caption, conv TranslationBlock) (TranslationBlock, bool) {
+	if caption.Table == nil || caption.Table.Source != conv.SourceHash || caption.Table.Markdown == "" {
+		return conv, false
+	}
+	conv.Status, conv.Error, conv.TableMarkdown = "complete", "", caption.Table.Markdown
+	return conv, true
+}
+
 // composeBlock returns the reader's view of one block: its text or formula row
 // with any table conversion attached. Rows are keyed by source hash, so a
 // captioned table's caption and conversion never collide.
@@ -513,6 +525,16 @@ func (s *Server) conversionRow(documentID string, b PDFBlock) (TranslationBlock,
 	var body string
 	err := s.Store.DB.QueryRow("SELECT body FROM translations WHERE document_id=? AND block_id=? AND source_hash=?", documentID, item.BlockID, item.SourceHash).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
+		if source := translationSource(b); source != "" {
+			var caption string
+			err = s.Store.DB.QueryRow("SELECT body FROM translations WHERE document_id=? AND block_id=? AND source_hash=?", documentID, b.ID, translationHash(source)).Scan(&caption)
+			var t TranslationBlock
+			if err == nil && json.Unmarshal([]byte(caption), &t) == nil {
+				item, _ = nestedConversion(t, item)
+			} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return TranslationBlock{}, false, err
+			}
+		}
 		return item, true, nil
 	}
 	if err != nil {
