@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const tableResult = "| A |\n| --- |\n| 1 |\n"
@@ -441,5 +442,52 @@ func TestNestedTableResultFromEarlierBuild(t *testing.T) {
 	}
 	if got := items[1].Table; items[1].Status != "pending" || got == nil || got.Markdown != tableResult {
 		t.Fatalf("caption retry dropped the nested result: %s %+v", items[1].Status, got)
+	}
+}
+
+// Pausing a document stops its automatic conversions already in flight: the
+// provider call is cancelled and the row waits in the queue for resume.
+func TestPauseCancelsAutomaticConversion(t *testing.T) {
+	s, p, m := formulaFixture(t)
+	started := make(chan struct{}, 1)
+	stop := make(chan struct{})
+	images := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		select {
+		case <-r.Context().Done():
+		case <-stop:
+		}
+	}))
+	defer images.Close()
+	// Runs first: a failing test must not leave the handler blocking Close.
+	defer close(stop)
+	configureFormulaTest(t, s, images.URL, images.URL)
+	p.Phase, p.Status, p.Enabled = "translating", "running", true
+	if _, err := s.Store.DB.Exec("UPDATE document_processing SET phase=?,status=?,body=? WHERE document_id='doc'", p.Phase, p.Status, jsonText(p)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.requestConversion("doc", m.Blocks[0], 0); err != nil {
+		t.Fatal(err)
+	}
+	doc, block, row, ok := s.claimConversion(t.Context())
+	if !ok {
+		t.Fatal("not claimed")
+	}
+	finished := make(chan struct{})
+	go func() { s.convertImage(t.Context(), doc, block, row); close(finished) }()
+	waitFormulaSignal(t, started)
+	if w := request(t, s, "POST", "/api/documents/doc/assistance", strings.NewReader(`{"action":"pause"}`)); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("pause left the conversion running")
+	}
+	if row := conversionStatus(t, s, m.Blocks[0]); row.Status != "pending" {
+		t.Fatalf("cancelled conversion not returned to the queue: %+v", row)
+	}
+	if _, _, _, ok := s.claimConversion(t.Context()); ok {
+		t.Fatal("paused document's automatic conversion claimed again")
 	}
 }

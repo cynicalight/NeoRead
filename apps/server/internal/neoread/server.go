@@ -66,6 +66,9 @@ type Server struct {
 	piLogins               sync.Map
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
+	// conversionMu guards conversionRuns, the image conversions in flight.
+	conversionMu           sync.Mutex
+	conversionRuns         map[string]map[*conversionRun]struct{}
 	processingMu           sync.Mutex
 	// processingWakes counts wakeProcessing runs, so work that hit a provider
 	// rejection can tell whether the user changed a connection meanwhile.

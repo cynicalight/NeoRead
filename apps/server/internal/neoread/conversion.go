@@ -370,10 +370,56 @@ func (s *Server) conversionWorker(ctx context.Context) {
 	}
 }
 
+// conversionRun is one conversion in flight. Pausing its document cancels it
+// unless it is an explicit request, which a paused document still runs.
+type conversionRun struct {
+	explicit bool
+	cancel   context.CancelFunc
+}
+
+// trackConversion registers a conversion in flight until done is called.
+func (s *Server) trackConversion(ctx context.Context, documentID string, explicit bool) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	run := &conversionRun{explicit: explicit, cancel: cancel}
+	s.conversionMu.Lock()
+	if s.conversionRuns == nil {
+		s.conversionRuns = map[string]map[*conversionRun]struct{}{}
+	}
+	if s.conversionRuns[documentID] == nil {
+		s.conversionRuns[documentID] = map[*conversionRun]struct{}{}
+	}
+	s.conversionRuns[documentID][run] = struct{}{}
+	s.conversionMu.Unlock()
+	return ctx, func() {
+		s.conversionMu.Lock()
+		delete(s.conversionRuns[documentID], run)
+		if len(s.conversionRuns[documentID]) == 0 {
+			delete(s.conversionRuns, documentID)
+		}
+		s.conversionMu.Unlock()
+		cancel()
+	}
+}
+
+// cancelAutomaticConversions stops a paused document's automatic conversions
+// in flight. Each saves its row pending, and the disabled document keeps the
+// queue from claiming it again until translation resumes.
+func (s *Server) cancelAutomaticConversions(documentID string) {
+	s.conversionMu.Lock()
+	defer s.conversionMu.Unlock()
+	for run := range s.conversionRuns[documentID] {
+		if !run.explicit {
+			run.cancel()
+		}
+	}
+}
+
 // convertImage runs one claimed conversion and saves only a complete, validated
 // answer. A provider rejection the user must resolve returns the row to the
 // queue and makes the document wait until a connection change wakes it.
 func (s *Server) convertImage(ctx context.Context, documentID string, b PDFBlock, row TranslationBlock) {
+	ctx, done := s.trackConversion(ctx, documentID, row.Priority > 0)
+	defer done()
 	if err := ctx.Err(); err != nil {
 		return
 	}
