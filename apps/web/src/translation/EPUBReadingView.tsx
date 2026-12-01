@@ -1,4 +1,5 @@
 import { sourceEPUBSelection } from "../readers/epub-web-location";
+import { flashParagraphReference } from "./reflow-reference";
 import { reflowBlockText } from "./reflow";
 import { copyText } from "../chat/clipboard";
 import { texText } from "../chat/tex-text";
@@ -836,6 +837,22 @@ export function EPUBReadingView({
         }
         const overrides: Partial<ReaderAdapter> = {
           goTo: go,
+          flashReference: (location, text) => {
+            if (location.type !== "epub") return;
+            if (live.current.mode !== "translation" || live.current.reflow) {
+              adapter.flashReference?.(location, text);
+              return;
+            }
+            // A chapter change mounts its translated paragraphs after goTo.
+            requestAnimationFrame(() => {
+              if (pane.current && location.blockId)
+                flashParagraphReference(
+                  pane.current,
+                  location.blockId,
+                  location.quote || text,
+                );
+            });
+          },
           next: () => step(1),
           previous: () => step(-1),
           clearSelection: clear,

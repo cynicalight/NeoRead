@@ -37,26 +37,52 @@ const statusLabels = {
   cancelled: "已停止",
   interrupted: "已中断",
 };
-export function SessionPicker({
-  documentId,
-  sessions,
-  current,
-  provider,
-  onChange,
-  onRefresh,
-}: {
+type SessionOption = Pick<DocumentChatSession, "id" | "title" | "latestRun">;
+type SessionActions = {
+  onCreate: () => void | Promise<void>;
+  onRename: (id: string, title: string) => Promise<void>;
+  onDelete: (id: string) => Promise<void>;
+};
+type DocumentActions = {
   documentId: string;
-  sessions: DocumentChatSession[];
-  current?: DocumentChatSession;
   provider: string;
-  onChange: (id: string) => void;
   onRefresh: () => Promise<void>;
-}) {
+};
+type SessionPickerProps = {
+  sessions: SessionOption[];
+  current?: SessionOption;
+  onChange: (id: string) => void;
+} & (DocumentActions | SessionActions);
+
+export function SessionPicker(props: SessionPickerProps) {
+  const { sessions, current, onChange } = props;
+  const actions: SessionActions =
+    "onCreate" in props
+      ? props
+      : {
+          onCreate: () =>
+            createDocumentChatSession(
+              props.documentId,
+              props.provider,
+              props.onRefresh,
+              onChange,
+            ),
+          onRename: async (id, title) => {
+            await api.updateChatSession(props.documentId, id, { title });
+            await props.onRefresh();
+          },
+          onDelete: async (id) => {
+            await api.deleteChatSession(props.documentId, id);
+            await props.onRefresh();
+            const next = sessions.find((s) => s.id !== id);
+            if (id === current?.id && next) onChange(next.id);
+          },
+        };
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState("");
   const [saving, setSaving] = useState(false);
   const [open, setOpen] = useState(false);
-  const [deleting, setDeleting] = useState<DocumentChatSession>();
+  const [deleting, setDeleting] = useState<SessionOption>();
   useEffect(() => {
     setRenaming(false);
     setSaving(false);
@@ -64,7 +90,7 @@ export function SessionPicker({
   const create = async () => {
     setSaving(true);
     try {
-      await createDocumentChatSession(documentId, provider, onRefresh, onChange);
+      await actions.onCreate();
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -75,8 +101,7 @@ export function SessionPicker({
     if (!current) return;
     setSaving(true);
     try {
-      await api.updateChatSession(documentId, current.id, { title });
-      await onRefresh();
+      await actions.onRename(current.id, title);
       setRenaming(false);
     } catch (error) {
       toast.error((error as Error).message);
@@ -84,13 +109,10 @@ export function SessionPicker({
       setSaving(false);
     }
   };
-  const remove = async (session: DocumentChatSession) => {
+  const remove = async (session: SessionOption) => {
     setSaving(true);
     try {
-      await api.deleteChatSession(documentId, session.id);
-      await onRefresh();
-      const next = sessions.find((s) => s.id !== session.id);
-      if (session.id === current?.id && next) onChange(next.id);
+      await actions.onDelete(session.id);
       setDeleting(undefined);
     } catch (error) {
       toast.error((error as Error).message);
@@ -102,7 +124,13 @@ export function SessionPicker({
   const stop = (event: { stopPropagation: () => void }) =>
     event.stopPropagation();
   return (
-    <div className="pointer-events-none absolute inset-x-3 top-2 z-10 min-w-0">
+    <div
+      className={
+        "documentId" in props
+          ? "pointer-events-none absolute inset-x-3 top-2 z-10 min-w-0"
+          : "min-w-0 flex-1"
+      }
+    >
       <div className="flex min-w-0 items-center gap-1 [&>button]:pointer-events-auto">
         <Select
           open={open}

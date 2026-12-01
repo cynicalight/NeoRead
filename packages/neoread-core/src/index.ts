@@ -234,6 +234,8 @@ export interface PaperLibraryPreferences {
   columnWidths?: Partial<Record<"title" | PaperColumn, number>>;
   /** Width of the paper detail panel in CSS pixels. */
   detailWidth?: number;
+  /** Width of the library assistant panel in CSS pixels. */
+  agentWidth?: number;
   /** Look up metadata from the DOI or arXiv ID printed in imported PDFs. */
   autoLookup?: boolean;
   citationStyle?: "gb7714" | "apa" | "bibtex" | "ris" | "csl-json";
@@ -1194,6 +1196,7 @@ export type LibraryChatRequest = (
   | { regenerate: true; question?: string }
   | { continueRunId: string; question?: string }
 ) & {
+  userMessageId?: string;
   webSearch?: boolean;
   skill?: string;
   mentions?: ChatMention[];

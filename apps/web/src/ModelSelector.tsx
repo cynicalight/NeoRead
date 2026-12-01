@@ -65,8 +65,11 @@ export function selectedAgentModel(
 export function ModelSelector({
   disabled,
   onSettings,
+  sessionProvider,
 }: {
   disabled: boolean;
+  /** Library sessions retain the provider they were created with. */
+  sessionProvider?: string;
   onSettings: () => void;
 }) {
   const {
@@ -75,8 +78,8 @@ export function ModelSelector({
     aiModelSaving: saving,
     setAIModelSaving,
   } = useReaderStore();
-  const provider = config?.primary ?? "";
-  const revision = catalogRevision(config);
+  const provider = sessionProvider ?? config?.primary ?? "";
+  const revision = catalogRevision(config, provider);
   const [catalog, setCatalog] = useState<{
     provider: string;
     models: AgentModel[];
@@ -172,7 +175,7 @@ export function ModelSelector({
     setAIModelSaving(true);
     try {
       const latest = await api.aiConfig();
-      if (latest.primary !== provider) {
+      if (!sessionProvider && latest.primary !== provider) {
         setAIConfig(latest);
         throw new Error("Agent SDK 已改变，请重新选择模型");
       }
@@ -205,7 +208,7 @@ export function ModelSelector({
         effortQueue.current = null;
         const latest = await api.aiConfig();
         if (
-          latest.primary !== provider ||
+          (!sessionProvider && latest.primary !== provider) ||
           (latest.models[provider] ?? "") !== configuredModel
         ) {
           setAIConfig(latest);
@@ -388,8 +391,8 @@ export function ModelSelector({
 
 /** The API agent's catalog carries per-model check results; reload it after
  * the address, the added models or any model check changes. */
-export function catalogRevision(config: AIConfig | null | undefined) {
-  if (config?.primary !== "api") return "";
+export function catalogRevision(config: AIConfig | null | undefined, provider = config?.primary) {
+  if (!config || provider !== "api") return "";
   const checks = Object.entries(config.capabilities)
     .filter(([key]) => key.startsWith("api:"))
     .map(([key, value]) => `${key}@${value.checkedAt}`)

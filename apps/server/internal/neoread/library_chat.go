@@ -107,7 +107,11 @@ func (p libraryChatPatch) apply(s *LibraryChatSession) bool {
 	return true
 }
 func (s *Server) createLibraryChat(w http.ResponseWriter, r *http.Request) {
-	var patch libraryChatPatch
+	var patch struct {
+		libraryChatPatch
+		ID            string `json:"id"`
+		CreationToken string `json:"creationToken"`
+	}
 	if r.ContentLength != 0 && !decode(w, r, &patch) {
 		return
 	}
@@ -116,11 +120,36 @@ func (s *Server) createLibraryChat(w http.ResponseWriter, r *http.Request) {
 	if !validAgent(v.Provider) {
 		v.Provider = "api"
 	}
+	if patch.ID != "" || patch.CreationToken != "" {
+		if !chatMessageIDPattern.MatchString(patch.ID) || !chatMessageIDPattern.MatchString(patch.CreationToken) {
+			fail(w, 400, "会话创建标识无效")
+			return
+		}
+		v.ID = patch.ID
+	}
 	if !patch.apply(&v) {
 		fail(w, 400, "书库会话名称或范围无效")
 		return
 	}
-	_, err := s.Store.DB.ExecContext(r.Context(), "INSERT INTO library_chat_sessions(id,title,provider,scope_json,created_at,updated_at) VALUES(?,?,?,?,?,?)", v.ID, v.Title, v.Provider, jsonText(v.Scope), stamp, stamp)
+	tx, err := s.Store.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		fail(w, 500, "无法保存书库会话")
+		return
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec("INSERT INTO library_chat_sessions(id,title,provider,scope_json,created_at,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING", v.ID, v.Title, v.Provider, jsonText(v.Scope), stamp, stamp)
+	if err == nil {
+		if n, _ := result.RowsAffected(); n == 0 {
+			fail(w, 409, "会话创建标识已存在")
+			return
+		}
+		if patch.CreationToken != "" {
+			_, err = tx.Exec("INSERT INTO library_chat_creations(session_id,token) VALUES(?,?)", v.ID, patch.CreationToken)
+		}
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	if err != nil {
 		fail(w, 500, "无法保存书库会话")
 		return
@@ -163,7 +192,22 @@ func (s *Server) deleteLibraryChat(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "请先停止当前运行")
 		return
 	}
-	if _, err := s.Store.DB.ExecContext(r.Context(), "DELETE FROM library_chat_sessions WHERE id=?", v.ID); err != nil {
+	// An abandoned POST can commit even if its response was lost. Only its
+	// creator may discard the still-empty, unmodified session.
+	if token := r.Header.Get("X-NeoRead-Discard-Creation"); token != "" {
+		result, err := s.Store.DB.ExecContext(r.Context(), `DELETE FROM library_chat_sessions
+          WHERE id=? AND updated_at=created_at
+            AND EXISTS(SELECT 1 FROM library_chat_creations WHERE session_id=? AND token=?)
+            AND NOT EXISTS(SELECT 1 FROM library_chat_messages WHERE session_id=?)`, v.ID, v.ID, token, v.ID)
+		if err != nil {
+			fail(w, 500, "无法清理未使用的会话")
+			return
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			fail(w, 409, "无法清理此会话")
+			return
+		}
+	} else if _, err := s.Store.DB.ExecContext(r.Context(), "DELETE FROM library_chat_sessions WHERE id=?", v.ID); err != nil {
 		fail(w, 500, "无法删除书库会话")
 		return
 	}
@@ -248,6 +292,7 @@ func (s *Server) stopLibraryChat(w http.ResponseWriter, r *http.Request) {
 }
 
 type libraryChatRequest struct {
+	UserMessageID string        `json:"userMessageId,omitempty"`
 	Question      string        `json:"question"`
 	WebSearch     *bool         `json:"webSearch,omitempty"`
 	Skill         string        `json:"skill,omitempty"`
@@ -262,7 +307,7 @@ func (s *Server) startLibraryChat(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	if len(req.Question) > 16000 || !validChatMentions(req.Mentions) || !slices.Contains([]string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max"}, req.Effort) || req.Regenerate && req.ContinueRunID != "" {
+	if (req.UserMessageID != "" && !chatMessageIDPattern.MatchString(req.UserMessageID)) || len(req.Question) > 16000 || !validChatMentions(req.Mentions) || !slices.Contains([]string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max"}, req.Effort) || req.Regenerate && req.ContinueRunID != "" {
 		fail(w, 400, "书库提问参数无效")
 		return
 	}
@@ -315,6 +360,9 @@ func (s *Server) admitLibraryChat(w http.ResponseWriter, r *http.Request, req li
 	}
 	stamp := now()
 	user := Message{ID: id(), SessionID: v.ID, CreatedAt: stamp, Role: "user", Content: req.Question, WebSearch: req.WebSearch != nil && *req.WebSearch, Mentions: req.Mentions, Skill: req.Skill}
+	if req.UserMessageID != "" {
+		user.ID = req.UserMessageID
+	}
 	record := chatRunRecord{ChatRun: ChatRun{ID: id(), SessionID: v.ID, Provider: cfg.Primary, Status: "running", StartedAt: stamp}}
 	reuse := req.Regenerate || req.ContinueRunID != ""
 	if reuse {
@@ -322,7 +370,7 @@ func (s *Server) admitLibraryChat(w http.ResponseWriter, r *http.Request, req li
 			return reject(409, "仅可重试最后一个未回答的问题")
 		}
 		tail := history[len(history)-1]
-		if req.Question != "" && req.Question != tail.Content || req.WebSearch != nil && *req.WebSearch != tail.WebSearch || req.Mentions != nil && !slices.Equal(req.Mentions, tail.Mentions) || req.Skill != "" && req.Skill != tail.Skill {
+		if req.UserMessageID != "" && req.UserMessageID != tail.ID || req.Question != "" && req.Question != tail.Content || req.WebSearch != nil && *req.WebSearch != tail.WebSearch || req.Mentions != nil && !slices.Equal(req.Mentions, tail.Mentions) || req.Skill != "" && req.Skill != tail.Skill {
 			return reject(409, "原问题已改变")
 		}
 		user = tail
@@ -394,7 +442,13 @@ func (s *Server) admitLibraryChat(w http.ResponseWriter, r *http.Request, req li
 	}
 	defer tx.Rollback()
 	if !reuse {
-		_, err = tx.Exec("INSERT INTO library_chat_messages VALUES(?,?,?,?)", user.ID, v.ID, jsonText(user), stamp)
+		var result sql.Result
+		result, err = tx.Exec("INSERT INTO library_chat_messages VALUES(?,?,?,?) ON CONFLICT(id) DO NOTHING", user.ID, v.ID, jsonText(user), stamp)
+		if err == nil {
+			if n, _ := result.RowsAffected(); n == 0 {
+				return reject(409, "问题标识已存在")
+			}
+		}
 	}
 	if err == nil {
 		if req.ContinueRunID != "" {

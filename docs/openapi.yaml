@@ -5653,7 +5653,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/LibraryChatPatch"
+                  "$ref": "#/components/schemas/LibraryChatCreate"
                 }
               }
             }
@@ -5731,6 +5731,12 @@
         "delete": {
           "operationId": "deleteLibraryChatSession",
           "parameters": [
+            {
+              "name": "X-NeoRead-Discard-Creation",
+              "in": "header",
+              "description": "Discard only the unmodified empty session owned by this creation token.",
+              "schema": { "type": "string" }
+            },
             {
               "name": "session",
               "in": "path",
@@ -8909,6 +8915,20 @@
               }
             }
           },
+          "LibraryChatCreate": {
+            "allOf": [
+              { "$ref": "#/components/schemas/LibraryChatPatch" },
+              {
+                "type": "object",
+                "description": "Supply id and creationToken together to allow safe cleanup if the POST response is lost.",
+                "properties": {
+                  "id": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
+                  "creationToken": { "type": "string", "pattern": "^[a-f0-9]{32}$" }
+                },
+                "dependentRequired": { "id": ["creationToken"], "creationToken": ["id"] }
+              }
+            ]
+          },
           "LibraryChatSession": {
             "type": "object",
             "properties": {
@@ -8971,6 +8991,7 @@
           "LibraryChatRequest": {
             "type": "object",
             "properties": {
+              "userMessageId": { "type": "string", "pattern": "^[a-f0-9]{32}$" },
               "question": {
                 "type": "string",
                 "maxLength": 16000

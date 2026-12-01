@@ -3245,6 +3245,7 @@ kbd {
   border-bottom: none;
 }
 .paper-library .library-content {
+  min-width: 0;
   /* Flex column parent: auto block margins would center short lists vertically. */
   flex: 1;
   min-height: 0;
@@ -3256,6 +3257,7 @@ kbd {
   width: min(280px, 32vw);
 }
 .paper-library-body {
+  min-width: 0;
   display: flex;
   flex: 1;
   min-height: 0;
@@ -4898,4 +4900,19 @@ textarea.paper-note-editor-input {
 .paper-note-rich [data-note-math]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+.library-agent-panel {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  min-width: 0;
+  max-width: min(100%, max(280px, 62%));
+  border-left: 1px solid var(--border);
+  background: var(--background);
+}
+.library-agent-panel > .paper-detail-resizer {
+  position: absolute;
+  inset: 0 auto 0 0;
 }

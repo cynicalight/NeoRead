@@ -4,6 +4,7 @@ import type {
   ChatMention,
   ChatRun,
   ChatTurnUsage,
+  LibraryChatRequest,
   ToolActivity,
   DocumentLocation,
   ImageAttachment,
@@ -12,6 +13,7 @@ import type {
 } from "@neoread/core";
 import { refreshAIConfig } from "../store";
 export type ChatInput = {
+  effort?: LibraryChatRequest["effort"];
   mentions?: ChatMention[];
   webSearch?: boolean;
   skill?: string;
@@ -74,6 +76,9 @@ export type ChatSnapshot = {
 };
 export interface ChatTransport {
   messages: typeof api.messages;
+  history?: (
+    signal: AbortSignal,
+  ) => Promise<{ messages: Message[]; latestRun: ChatRun | null }>;
   latestRun?: (signal?: AbortSignal) => Promise<ChatRun | undefined>;
   continueRun?: (
     run: ChatRun,
@@ -91,6 +96,7 @@ export interface ChatTransport {
     input: ChatInput,
     signal: AbortSignal,
     emit: (event: ChatStreamEvent) => void,
+    regenerate?: boolean,
   ) => Promise<void>;
 }
 const transport: ChatTransport = {
@@ -157,7 +163,10 @@ export class ChatSession {
     readonly documentId: string,
     private io = transport,
     readonly sessionId?: string,
-  ) {}
+    initiallyEmpty = false,
+  ) {
+    this.state.loaded = initiallyEmpty;
+  }
   getSnapshot = () => this.state;
   updateProposal(messageId: string, proposal: ActionProposal) {
     const owner = this.state.messages.find((message) => message.id === messageId);
@@ -205,10 +214,13 @@ export class ChatSession {
     const serial = ++this.serial;
     const proposalRevision = this.proposalRevision;
     try {
-      const [messages, run] = await Promise.all([
-        this.io.messages(this.documentId, this.querySignal()),
-        this.io.latestRun?.(),
-      ]);
+      const signal = this.querySignal();
+      const { messages, latestRun: run } = this.io.history
+        ? await this.io.history(signal)
+        : await Promise.all([
+            this.io.messages(this.documentId, signal),
+            this.io.latestRun?.(signal),
+          ]).then(([messages, latestRun]) => ({ messages, latestRun }));
       if (this.alive && serial === this.serial) {
         if (proposalRevision !== this.proposalRevision) return this.load();
         const last = messages.at(-1);
@@ -441,7 +453,14 @@ export class ChatSession {
       else if (resumeRun && this.io.resume)
         await this.io.resume(resumeRun, controller.signal, emit);
       else
-        await this.io.stream(this.documentId, input, controller.signal, emit);
+        await this.io.stream(
+          this.documentId,
+          input,
+          controller.signal,
+          emit,
+          !!replacing &&
+            this.state.messages.some((m) => m.id === input.userMessageId),
+        );
       if (!this.current(serial)) return;
       if (!terminal && !controller.signal.aborted) {
         pending.tools = pending.tools?.map((t) =>

@@ -7,10 +7,14 @@ import {
   type LibraryMode,
   type LibraryPreferences,
   type NeoReadLinkTarget,
+  type SourceReference,
 } from "@neoread/core";
 import { api } from "@neoread/api";
 import { readingSession } from "./reading-session";
 import { forgetProgress } from "./progress";
+type ReaderLinkTarget = NeoReadLinkTarget & {
+  reference?: Pick<SourceReference, "location" | "text" | "pageImage">;
+};
 let openRevision = 0;
 type ClosedTabGroup = {
   tabs: { id: string; index: number }[];
@@ -66,9 +70,9 @@ export const useReaderStore = create<{
   libraryPreferences: LibraryPreferences;
   trash: Document[];
   setTrash: (trash: Document[]) => void;
-  /** A neoread:// target waiting for its document to open. */
-  linkTarget: NeoReadLinkTarget | null;
-  setLinkTarget: (target: NeoReadLinkTarget | null) => void;
+  /** A deep link or verified chat citation waiting for its reader. */
+  linkTarget: ReaderLinkTarget | null;
+  setLinkTarget: (target: ReaderLinkTarget | null) => void;
   setLibraryPreferences: (preferences: LibraryPreferences) => void;
   setAIConfig: (config: AIConfig) => void;
   setAIModelSaving: (saving: boolean) => void;
@@ -361,22 +365,50 @@ export async function refreshTrash() {
 /** Check the persisted parsing stage before entering a paper reader. */
 export async function openLibraryDocument(
   doc: Document,
-  target?: NeoReadLinkTarget,
+  target?: ReaderLinkTarget,
+  signal?: AbortSignal,
 ) {
   const revision = ++openRevision;
   if (doc.library === "papers") {
-    const jobs = await api.processing();
-    if (revision !== openRevision) return false;
+    const jobs = await api.processing(signal);
+    if (revision !== openRevision || signal?.aborted) return false;
     const job = jobs.find((job) => job.documentId === doc.id);
     if (!job || job.phase === "learning" || job.incomplete)
       throw new Error("论文飞速解析中，请稍等");
   }
   const state = useReaderStore.getState();
+  if (target?.reference) {
+    const current = state.documents.find(
+      (item) => item.id === doc.id && !item.deletedAt,
+    );
+    if (!current) throw new Error("引用的论文已不可用");
+    doc = current;
+  }
   if (target && libraryMode(state.libraryPreferences) !== doc.library)
     void updateLibraryPreferences({ mode: doc.library }).catch(() => {});
   state.setLinkTarget(target ?? null);
   state.open(doc);
   return true;
+}
+
+/** Verify against the owning paper before opening. A newer click or leaving
+ * the answer supersedes both verification and the subsequent parsing check. */
+export async function openLibraryReference(
+  doc: Document,
+  resolve: () => Promise<SourceReference>,
+  signal: AbortSignal,
+) {
+  const revision = ++openRevision;
+  const reference = await resolve();
+  if (revision !== openRevision || signal.aborted) return false;
+  if (reference.documentId !== doc.id || reference.location?.type !== doc.type)
+    throw new Error("原文引用位置已失效");
+  const { location, text, pageImage } = reference;
+  return openLibraryDocument(
+    doc,
+    { id: doc.id, reference: { location, text, ...(pageImage && { pageImage }) } },
+    signal,
+  );
 }
 
 /** Open the document a neoread:// link points to, in its own library. */

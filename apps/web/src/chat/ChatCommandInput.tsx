@@ -46,9 +46,11 @@ export function ChatCommandInput({
   onRemoveMention,
   mentionPopover,
   onMentionKeyDown,
+  onMentionCaretChange,
+  mentionListbox,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
-  documentId: string;
+  documentId?: string;
   sessionId?: string;
   value: string;
   onChange: (value: string) => void;
@@ -63,6 +65,8 @@ export function ChatCommandInput({
   mentionPopover?: ReactNode;
   /** Prevent the default to consume a picker key without sending the question. */
   onMentionKeyDown?: KeyboardEventHandler<HTMLTextAreaElement>;
+  onMentionCaretChange?: (input: HTMLTextAreaElement | null) => void;
+  mentionListbox?: { id: string; activeDescendant?: string };
 }) {
   const listId = useId();
   const [mode, setMode] = useState<"commands" | "prompts" | null>(null);
@@ -121,9 +125,9 @@ export function ChatCommandInput({
   const createSkill = async () => {
     if (draftRequest.current) return;
     const request = createRequest?.trim();
-    if (!request) {
+    if (!request || !documentId) {
       onChange("");
-      setSkillDraft({ name: "", description: "", body: "" });
+      setSkillDraft({ name: "", description: request ?? "", body: "" });
       return;
     }
     const controller = new AbortController();
@@ -177,6 +181,8 @@ export function ChatCommandInput({
     else onExit();
   };
 
+  const mentionList = !commandMode && !promptMode ? mentionListbox : undefined;
+  const controls = open ? listId : mentionList?.id;
   return (
     <Popover
       open={open}
@@ -210,25 +216,31 @@ export function ChatCommandInput({
         </div>
       )}
       <div
-        role={mode ? "combobox" : undefined}
-        aria-label={mode ? "命令选择" : undefined}
-        aria-expanded={mode ? open : undefined}
-        aria-controls={open ? listId : undefined}
+        role={mode || mentionList ? "combobox" : undefined}
+        aria-label={mode ? "命令选择" : mentionList ? "选择提及" : undefined}
+        aria-expanded={mode ? open : mentionList ? true : undefined}
+        aria-controls={controls}
       >
         <Textarea
           ref={inputRef}
           aria-label="向 AI 提问"
           placeholder="问一个问题，或引用选中的文字…"
-          aria-autocomplete={mode ? "list" : undefined}
-          aria-haspopup={open ? "listbox" : undefined}
-          aria-controls={open ? listId : undefined}
-          aria-activedescendant={selected >= 0 ? optionId(selected) : undefined}
+          aria-autocomplete={mode || mentionList ? "list" : undefined}
+          aria-haspopup={controls ? "listbox" : undefined}
+          aria-controls={controls}
+          aria-activedescendant={selected >= 0 ? optionId(selected) : mentionList?.activeDescendant}
           value={value}
           aria-busy={drafting || undefined}
-          onBlur={close}
+          onFocus={(event) => onMentionCaretChange?.(event.currentTarget)}
+          onSelect={(event) => onMentionCaretChange?.(event.currentTarget)}
+          onBlur={() => {
+            close();
+            onMentionCaretChange?.(null);
+          }}
           onChange={(event) => {
             const next = event.currentTarget.value;
             onChange(next);
+            onMentionCaretChange?.(event.currentTarget);
             setActive(0);
             if (promptMode && next.startsWith(promptPrefix) && !next.includes("\n"))
               return;
@@ -238,7 +250,7 @@ export function ChatCommandInput({
           onKeyDown={(event) => {
             const { key, shiftKey, altKey } = event;
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
-              if (mode && key === "Escape") event.stopPropagation();
+              if ((mode || mentionPopover) && key === "Escape") event.stopPropagation();
               return;
             }
             const enter = key === "Enter" && !shiftKey && !altKey;

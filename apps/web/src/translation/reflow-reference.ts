@@ -37,29 +37,35 @@ export function quoteRange(element: Element, quote: string) {
 let clearCurrent: (() => void) | undefined;
 
 /**
- * Briefly marks a followed chat reference in reflowed text, matching the PDF
+ * Briefly marks a followed chat reference in the visible paragraph, matching the PDF
  * pane's transient navigation highlight: the quoted text when found, otherwise
  * the whole source paragraph.
  */
-export function flashReflowReference(
+export function flashParagraphReference(
   host: HTMLElement,
   blockId: string,
   quote: string,
 ) {
-  clearCurrent?.();
-  const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
-  if (!registry || typeof Highlight === "undefined") return;
+  if (typeof CSS === "undefined" || !CSS.highlights) return;
   const id = CSS.escape(blockId);
   const element =
     host.querySelector(`[data-reflow-source="${id}"]`) ??
-    host.querySelector(`[data-reflow-block="${id}"]`);
+    host.querySelector(`[data-reflow-block="${id}"]`) ??
+    host.querySelector(`[data-translation-block="${id}"]`);
   if (!element) return;
   let range = quoteRange(element, quote);
   if (!range) {
     range = element.ownerDocument.createRange();
     range.selectNodeContents(element);
   }
-  const highlight = new Highlight(range);
+  flashReferenceRanges([range]);
+}
+
+export function flashReferenceRanges(ranges: Range[]) {
+  clearCurrent?.();
+  const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
+  if (!ranges.length || !registry || typeof Highlight === "undefined") return;
+  const highlight = new Highlight(...ranges);
   registry.set(name, highlight);
   const clear = () => {
     clearTimeout(timer);

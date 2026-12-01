@@ -53,32 +53,13 @@ export function useClickIntent(current: string | null | undefined) {
   return { pending, defer, cancel };
 }
 
-/**
- * Library details float over the list in a non-modal sheet: opening one never
- * reflows the list, and rows stay clickable to switch the item shown.
- */
-export function DetailSheet({
-  open,
-  onClose,
-  container,
-  label,
-  width,
-  saveWidth,
-  children,
-}: {
-  open: boolean;
-  onClose: () => void;
-  /** The library body the sheet floats over. */
-  container: HTMLElement | null;
-  label: string;
-  width?: number;
-  saveWidth: (width: number) => void;
-  children: ReactNode;
-}) {
+/** Right-aligned library panels share drag and keyboard resizing. */
+export function useLibraryPanelWidth(
+  width: number | undefined,
+  saveWidth: (width: number) => void,
+  label: string,
+) {
   const [draft, setDraft] = useState<number>();
-  // The closing animation keeps showing the item that was open.
-  const shown = useRef<ReactNode>(null);
-  if (open) shown.current = children;
   const current = draft ?? width;
   const resize = (e: ReactPointerEvent<HTMLElement>) => {
     const start =
@@ -102,6 +83,55 @@ export function DetailSheet({
       e.currentTarget.parentElement?.getBoundingClientRect().width ?? 0;
     saveWidth(clampDetailWidth(start + dx));
   };
+  return {
+    width: current,
+    handle: (
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={`调整${label}宽度`}
+        aria-valuemin={detailWidthRange.min}
+        aria-valuemax={detailWidthRange.max}
+        aria-valuenow={current}
+        tabIndex={0}
+        className="paper-detail-resizer"
+        onPointerDown={resize}
+        onKeyDown={nudge}
+      />
+    ),
+  };
+}
+
+/**
+ * Library details float over the list in a non-modal sheet: opening one never
+ * reflows the list, and rows stay clickable to switch the item shown.
+ */
+export function DetailSheet({
+  open,
+  onClose,
+  container,
+  label,
+  width,
+  saveWidth,
+  children,
+}: {
+  open: boolean;
+  onClose: () => void;
+  /** The library body the sheet floats over. */
+  container: HTMLElement | null;
+  label: string;
+  width?: number;
+  saveWidth: (width: number) => void;
+  children: ReactNode;
+}) {
+  const { width: current, handle } = useLibraryPanelWidth(
+    width,
+    saveWidth,
+    label,
+  );
+  // The closing animation keeps showing the item that was open.
+  const shown = useRef<ReactNode>(null);
+  if (open) shown.current = children;
   if (!container) return null;
   return (
     <Sheet
@@ -127,18 +157,7 @@ export function DetailSheet({
             : undefined
         }
       >
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={`调整${label}宽度`}
-          aria-valuemin={detailWidthRange.min}
-          aria-valuemax={detailWidthRange.max}
-          aria-valuenow={current}
-          tabIndex={0}
-          className="paper-detail-resizer"
-          onPointerDown={resize}
-          onKeyDown={nudge}
-        />
+        {handle}
         {shown.current}
       </SheetContent>
     </Sheet>

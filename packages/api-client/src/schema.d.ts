@@ -6881,6 +6881,10 @@ export interface components {
             title?: string;
             scope?: components["schemas"]["LibraryChatScope"];
         };
+        LibraryChatCreate: components["schemas"]["LibraryChatPatch"] & {
+            id?: string;
+            creationToken?: string;
+        };
         LibraryChatSession: {
             id: string;
             title: string;
@@ -6895,6 +6899,7 @@ export interface components {
             latestRun: components["schemas"]["ChatRun"] | null;
         };
         LibraryChatRequest: {
+            userMessageId?: string;
             question?: string;
             webSearch?: boolean;
             skill?: string;
@@ -6990,7 +6995,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["LibraryChatPatch"];
+                "application/json": components["schemas"]["LibraryChatCreate"];
             };
         };
         responses: {
@@ -7017,7 +7022,10 @@ export interface operations {
     deleteLibraryChatSession: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Discard only the unmodified empty session owned by this creation token. */
+                "X-NeoRead-Discard-Creation"?: string;
+            };
             path: {
                 session: string;
             };

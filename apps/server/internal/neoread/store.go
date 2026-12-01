@@ -147,6 +147,7 @@ func OpenStore(root string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS chat_runs(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS chat_runs_session ON chat_runs(session_id);
  CREATE TABLE IF NOT EXISTS library_chat_sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL,provider TEXT NOT NULL,scope_json TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS library_chat_creations(session_id TEXT PRIMARY KEY REFERENCES library_chat_sessions(id) ON DELETE CASCADE,token TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS library_chat_messages(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES library_chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL,created_at TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS library_chat_messages_session ON library_chat_messages(session_id);
  CREATE TABLE IF NOT EXISTS library_chat_runs(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES library_chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL);

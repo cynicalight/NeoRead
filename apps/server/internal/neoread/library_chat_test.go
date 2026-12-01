@@ -86,6 +86,42 @@ func TestLibraryChatSessionCRUDAndRecovery(t *testing.T) {
 	}
 }
 
+func TestLibraryChatDraftIdentityAndConditionalDiscard(t *testing.T) {
+	s, _, _ := libraryFixture(t)
+	sessionID, token := id(), id()
+	payload := func(token string) string { return jsonText(map[string]string{"id": sessionID, "creationToken": token}) }
+	session := createLibraryTest(t, s, payload(token))
+	if session.ID != sessionID {
+		t.Fatal(session)
+	}
+	if out := request(t, s, "POST", librarySessionsPath, strings.NewReader(payload(id()))); out.Code != 409 {
+		t.Fatal(out.Code)
+	}
+	path := librarySessionsPath + "/" + sessionID
+	discard := func(key string) int {
+		r := httptest.NewRequest("DELETE", "http://127.0.0.1:17840"+path, nil)
+		r.Header.Set("Authorization", "Bearer "+s.Token)
+		r.Header.Set("X-NeoRead-Discard-Creation", key)
+		out := httptest.NewRecorder()
+		s.Handler().ServeHTTP(out, r)
+		return out.Code
+	}
+	if status := discard(id()); status != 409 {
+		t.Fatal(status)
+	}
+	if status := discard(token); status != 200 {
+		t.Fatal(status)
+	}
+	session = createLibraryTest(t, s, payload(token))
+	userDataExec(t, s, "INSERT INTO library_chat_messages VALUES(?,?,?,?)", id(), session.ID, "{}", now())
+	if status := discard(token); status != 409 {
+		t.Fatal(status)
+	}
+	if out := request(t, s, "POST", path+"/chat", strings.NewReader(`{"userMessageId":"not-an-id","question":"Hello"}`)); out.Code != 400 {
+		t.Fatal(out.Code)
+	}
+}
+
 func TestLibraryProposalOwnership(t *testing.T) {
 	s, r := userDataFixture(t)
 	session := createLibraryTest(t, s, "{}")
@@ -169,7 +205,8 @@ func TestLibraryChatSSEUsageMentionsReplayAndStop(t *testing.T) {
 	configureContinueTestAPI(t, s, upstream.URL)
 	session := createLibraryTest(t, s, `{"scope":{"mode":"custom","documentIds":["doc"]}}`)
 	path := librarySessionsPath + "/" + session.ID
-	stream := request(t, s, "POST", path+"/chat", strings.NewReader(`{"question":"Compare","mentions":[{"kind":"document","id":"pdf-one","label":"mention-pdf"}]}`))
+	questionID := id()
+	stream := request(t, s, "POST", path+"/chat", strings.NewReader(fmt.Sprintf(`{"userMessageId":"%s","question":"Compare","mentions":[{"kind":"document","id":"pdf-one","label":"mention-pdf"}]}`, questionID)))
 	for _, event := range []string{"status", "activity", "tool", "read_sources", "delta", "usage", "done"} {
 		if !strings.Contains(stream.Body.String(), "event: "+event+"\n") {
 			t.Fatal(event, stream.Code, stream.Body.String())
@@ -181,7 +218,7 @@ func TestLibraryChatSSEUsageMentionsReplayAndStop(t *testing.T) {
 		t.Fatal("replay diverged", replay.Body.String())
 	}
 	history, err := s.Store.libraryHistory(t.Context(), session.ID)
-	if err != nil || len(history) != 2 || len(history[0].Mentions) != 1 || history[1].Usage == nil || history[1].Usage.TotalTokens <= 0 || !strings.Contains(string(history[1].References), key) {
+	if err != nil || len(history) != 2 || history[0].ID != questionID || len(history[0].Mentions) != 1 || history[1].Usage == nil || history[1].Usage.TotalTokens <= 0 || !strings.Contains(string(history[1].References), key) {
 		t.Fatal(history, err)
 	}
 	failed := make(chan *httptest.ResponseRecorder, 1)
@@ -209,7 +246,7 @@ func TestLibraryChatSSEUsageMentionsReplayAndStop(t *testing.T) {
 		t.Fatal(a.Body.String(), b.Body.String())
 	}
 	hist, _ := s.Store.libraryHistory(t.Context(), session.ID)
-	if len(hist) != 3 || hist[2].Role != "user" {
+	if len(hist) != 3 || hist[2].Role != "user" || !chatMessageIDPattern.MatchString(hist[2].ID) {
 		t.Fatal(hist)
 	}
 	out = request(t, s, "POST", path+"/chat", strings.NewReader(`{"regenerate":true}`))

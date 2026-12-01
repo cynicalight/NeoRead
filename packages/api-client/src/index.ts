@@ -898,7 +898,12 @@ export const api = {
   libraryChatSessions: (signal?: AbortSignal) =>
     request<LibraryChatSession[]>("/api/library/chat-sessions", { signal }),
   createLibraryChatSession: (
-    input: { title?: string; scope?: LibraryChatScope } = {},
+    input: {
+      title?: string;
+      scope?: LibraryChatScope;
+      id?: string;
+      creationToken?: string;
+    } = {},
     signal?: AbortSignal,
   ) =>
     request<LibraryChatSession>("/api/library/chat-sessions", {
@@ -915,9 +920,16 @@ export const api = {
     request<LibraryChatSession>(librarySessionPath(session), {
       method: "PATCH",
       body: JSON.stringify(patch),
+      signal: AbortSignal.timeout(15_000),
     }),
-  deleteLibraryChatSession: (session: string) =>
-    request<{ ok: boolean }>(librarySessionPath(session), { method: "DELETE" }),
+  deleteLibraryChatSession: (session: string, creationToken?: string) =>
+    request<{ ok: boolean }>(librarySessionPath(session), {
+      method: "DELETE",
+      headers: creationToken
+        ? { "X-NeoRead-Discard-Creation": creationToken }
+        : undefined,
+      signal: AbortSignal.timeout(15_000),
+    }),
   libraryChatMessages: (session: string, signal?: AbortSignal) =>
     request<LibraryChatMessages>(librarySessionPath(session) + "/messages", {
       signal,
@@ -999,9 +1011,15 @@ export const api = {
       `/api/documents/${encodeURIComponent(id)}/chat-sessions/${encodeURIComponent(session)}/runs/${encodeURIComponent(run)}/read-sources/${encodeURIComponent(attempt)}/${encodeURIComponent(source)}`,
       { signal },
     ),
-  validateEvidence: (id: string, message: string, source: string) =>
+  validateEvidence: (
+    id: string,
+    message: string,
+    source: string,
+    signal?: AbortSignal,
+  ) =>
     request<{ valid: boolean }>(
       `/api/documents/${encodeURIComponent(id)}/messages/${encodeURIComponent(message)}/sources/${encodeURIComponent(source)}`,
+      { signal },
     ),
   providers: () => request<Provider[]>("/api/providers"),
   disconnectPiProvider: (provider: string) =>
