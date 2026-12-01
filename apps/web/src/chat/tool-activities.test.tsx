@@ -62,7 +62,7 @@ it("shows the same concise document reading record for API and Codex", async () 
     vi.unstubAllGlobals();
   }
 });
-it("labels user data tools without exposing RPC names", async () => {
+it("labels document and proposal tools without exposing RPC names", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   document.body.append(host);
@@ -71,6 +71,9 @@ it("labels user data tools without exposing RPC names", async () => {
     ["get_paper_metadata", "查看论文信息", "file-text"],
     ["get_paper_note", "读取论文笔记", "notebook-pen"],
     ["list_annotations", "查看论文批注", "highlighter"],
+    ["propose_paper_edits", "生成论文修改提案", "file-text"],
+    ["propose_note_update", "生成笔记更新提案", "notebook-pen"],
+    ["propose_annotation", "生成批注提案", "highlighter"],
     ["list_related_papers", "查看关联论文", "link-2"],
   ];
   try {

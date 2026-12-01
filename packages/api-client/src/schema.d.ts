@@ -5047,6 +5047,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         body: string;
+                        /** @description Last observed note timestamp, or an empty string if no note exists yet. */
+                        expectedUpdatedAt?: string;
                     };
                 };
             };
@@ -5063,6 +5065,23 @@ export interface paths {
                         };
                     };
                 };
+                /** @description The note changed since the supplied timestamp */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            /** @constant */
+                            code: "note_conflict";
+                            note: {
+                                body: string;
+                                updatedAt: string;
+                            };
+                        };
+                    };
+                };
                 /** @description Error */
                 default: {
                     headers: {
@@ -5075,6 +5094,144 @@ export interface paths {
             };
         };
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/proposals/{proposalId}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply selected proposal items */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    proposalId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ApplyChatProposalRequest"];
+                };
+            };
+            responses: {
+                /** @description Confirmation result. Item conflicts are recorded in the proposal. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApplyChatProposalResult"];
+                    };
+                };
+                /** @description Unknown proposal */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Proposal already processed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/proposals/{proposalId}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss a pending proposal */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    proposalId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Dismissed proposal */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DismissChatProposalResult"];
+                    };
+                };
+                /** @description Unknown proposal */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Proposal already processed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -5968,6 +6125,25 @@ export interface components {
             id?: string;
             value?: string;
             label: string;
+        };
+        ApplyChatProposalRequest: {
+            /** @description Omit to confirm pending items. Explicitly select a skipped or failed item to retry it. */
+            selectedItemIds?: string[];
+            /** @description Explicitly overwrite a concurrently changed note using the reviewed body. */
+            forceNoteOverwrite?: boolean;
+        };
+        ApplyChatProposalResult: {
+            proposal: components["schemas"]["ActionProposal"];
+            updatedDocuments: components["schemas"]["Document"][];
+            updatedNotes: {
+                documentId: string;
+                body: string;
+                updatedAt: string;
+            }[];
+            updatedAnnotations: components["schemas"]["Annotation"][];
+        };
+        DismissChatProposalResult: {
+            proposal: components["schemas"]["ActionProposal"];
         };
         /** @enum {string} */
         ActionProposalKind: "paper_edits" | "note_update" | "annotation";

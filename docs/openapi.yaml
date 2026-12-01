@@ -5450,6 +5450,7 @@
                                 {
                                   "body":
                                     { "type": "string", "maxLength": 100000 },
+                                  "expectedUpdatedAt": { "type": "string", "description": "Last observed note timestamp, or an empty string if no note exists yet." },
                                 },
                               "required": ["body"],
                             },
@@ -5482,6 +5483,26 @@
                             },
                         },
                     },
+                  "409": {
+                    "description": "The note changed since the supplied timestamp",
+                    "content": {
+                      "application/json": {
+                        "schema": {
+                          "type": "object",
+                          "required": ["error", "code", "note"],
+                          "properties": {
+                            "error": { "type": "string" },
+                            "code": { "const": "note_conflict" },
+                            "note": {
+                              "type": "object",
+                              "required": ["body", "updatedAt"],
+                              "properties": { "body": { "type": "string" }, "updatedAt": { "type": "string" } }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
                   "default":
                     {
                       "description": "Error",
@@ -5497,6 +5518,49 @@
                 },
             },
         },
+      "/api/chat/proposals/{proposalId}/apply": {
+        "parameters": [{"name": "proposalId", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "post": {
+          "summary": "Apply selected proposal items",
+          "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApplyChatProposalRequest"}}}},
+          "responses": {
+            "200": {
+              "description": "Confirmation result. Item conflicts are recorded in the proposal.",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApplyChatProposalResult"}}}
+            },
+            "404": {
+              "description": "Unknown proposal",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+            },
+            "409": {
+              "description": "Proposal already processed",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+            },
+            "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          }
+        }
+      },
+      "/api/chat/proposals/{proposalId}/dismiss": {
+        "parameters": [{"name": "proposalId", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "post": {
+          "summary": "Dismiss a pending proposal",
+          "responses": {
+            "200": {
+              "description": "Dismissed proposal",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DismissChatProposalResult"}}}
+            },
+            "404": {
+              "description": "Unknown proposal",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+            },
+            "409": {
+              "description": "Proposal already processed",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+            },
+            "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          }
+        }
+      },
       "/api/documents/{id}/messages/{message}/sources/{source}":
         {
           "get":
@@ -7006,6 +7070,51 @@
               "value": { "type": "string", "maxLength": 512 },
               "label": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" }
             }
+          },
+          "ApplyChatProposalRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "selectedItemIds": {
+                "type": "array",
+                "items": {"type": "string"},
+                "uniqueItems": true,
+                "description": "Omit to confirm pending items. Explicitly select a skipped or failed item to retry it."
+              },
+              "forceNoteOverwrite": {
+                "type": "boolean",
+                "description": "Explicitly overwrite a concurrently changed note using the reviewed body."
+              }
+            }
+          },
+          "ApplyChatProposalResult": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["proposal", "updatedDocuments", "updatedNotes", "updatedAnnotations"],
+            "properties": {
+              "proposal": {"$ref": "#/components/schemas/ActionProposal"},
+              "updatedDocuments": {"type": "array", "items": {"$ref": "#/components/schemas/Document"}},
+              "updatedNotes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["documentId", "body", "updatedAt"],
+                  "properties": {
+                    "documentId": {"type": "string"},
+                    "body": {"type": "string", "maxLength": 100000},
+                    "updatedAt": {"type": "string"}
+                  }
+                }
+              },
+              "updatedAnnotations": {"type": "array", "items": {"$ref": "#/components/schemas/Annotation"}}
+            }
+          },
+          "DismissChatProposalResult": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["proposal"],
+            "properties": {"proposal": {"$ref": "#/components/schemas/ActionProposal"}}
           },
           "ActionProposalKind": { "type": "string", "enum": ["paper_edits", "note_update", "annotation"] },
           "ActionProposalStatus": { "type": "string", "enum": ["pending", "applied", "partial", "dismissed"] },

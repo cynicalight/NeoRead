@@ -797,6 +797,23 @@ export interface ActionProposal {
   appliedAt?: string;
   error?: string;
 }
+export interface PaperNote {
+  body: string;
+  updatedAt?: string;
+}
+export interface ApplyChatProposalRequest {
+  selectedItemIds?: string[];
+  forceNoteOverwrite?: boolean;
+}
+export interface ApplyChatProposalResult {
+  proposal: ActionProposal;
+  updatedDocuments: Document[];
+  updatedNotes: { documentId: string; body: string; updatedAt: string }[];
+  updatedAnnotations: Annotation[];
+}
+export interface DismissChatProposalResult {
+  proposal: ActionProposal;
+}
 export interface ChatRequest {
   provider: string;
   prompt: string;

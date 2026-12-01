@@ -219,6 +219,7 @@ func TestUserDataProviderDispatch(t *testing.T) {
 				{"get_paper_metadata", "{}", "查看论文信息", "completed", "overviewStatus"},
 				{"list_annotations", "{}", "查看论文批注", "completed", "truncated"},
 				{"list_related_papers", "{}", "查看关联论文", "completed", "items"},
+				{"propose_note_update", `{"content":"preview"}`, "生成笔记更新提案", "completed", "pending"},
 			}
 			var calls int
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -234,7 +235,7 @@ func TestUserDataProviderDispatch(t *testing.T) {
 				for _, tool := range request.Tools {
 					names = append(names, tool.Function.Name)
 				}
-				if !slices.Equal(names, []string{"get_outline", "search_document", "read_passage", "get_paper_metadata", "get_paper_note", "list_annotations", "list_related_papers"}) {
+				if !slices.Equal(names, []string{"get_outline", "search_document", "read_passage", "get_paper_metadata", "get_paper_note", "list_annotations", "list_related_papers", "propose_paper_edits", "propose_note_update", "propose_annotation"}) {
 					t.Errorf("tools: %v", names)
 				}
 				if calls > len(steps) {

@@ -39,7 +39,7 @@ type toolCompletionResult struct {
 
 func documentAPITools(vision ...bool) []any {
 	var tools []any
-	for _, d := range chatTools.selectTools(len(vision) > 0 && vision[0], toolGroupReading, toolGroupUserDataRead) {
+	for _, d := range chatTools.selectTools(len(vision) > 0 && vision[0], toolGroupReading, toolGroupUserDataRead, toolGroupProposal) {
 		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": d.Name, "description": d.Description, "parameters": d.Schema}})
 	}
 	return tools
@@ -188,7 +188,7 @@ func readToolCompletionWithConnection(ctx context.Context, r io.Reader, c APICon
 				}
 				if !c.InvalidArguments {
 					c.Function.Arguments += part.Function.Arguments
-					if len(c.Function.Arguments) > 4096 {
+					if len(c.Function.Arguments) > toolArgumentLimit(c.Function.Name) {
 						c.InvalidArguments = true
 						c.Function.Arguments = "{}"
 					}
@@ -402,7 +402,7 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 				budget := a.readingBudget()
 				a.mu.Unlock()
 				raw = json.RawMessage(jsonText(map[string]any{"error": "invalid_arguments", "message": "Tool arguments were invalid or exceeded the size limit. Correct or shorten them, or use available evidence.", "budget": budget}))
-			} else if tool, ok := userDataReadTools.lookup(call.Function.Name); ok {
+			} else if tool, ok := chatTools.lookup(call.Function.Name); ok && (tool.Group == toolGroupUserDataRead || tool.Group == toolGroupProposal) {
 				raw, err = tool.execute(ctx, agentToolContext{chat: in.Chat, document: a}, json.RawMessage(call.Function.Arguments))
 				if err != nil {
 					return GenerateResult{}, err

@@ -193,9 +193,8 @@ func getPaperMetadata(ctx context.Context, s *Server, docID string, _ userDataAr
 }
 
 func getPaperNote(ctx context.Context, s *Server, docID string, _ userDataArguments) (map[string]any, error) {
-	var note documentNote
-	err := s.Store.DB.QueryRowContext(ctx, "SELECT body,updated_at FROM document_notes WHERE document_id=?", docID).Scan(&note.Body, &note.UpdatedAt)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	note, err := readDocumentNote(ctx, s.Store.DB, docID)
+	if err != nil {
 		return nil, err
 	}
 	return map[string]any{"body": note.Body, "updatedAt": note.UpdatedAt, "charCount": utf8.RuneCountInString(note.Body)}, nil

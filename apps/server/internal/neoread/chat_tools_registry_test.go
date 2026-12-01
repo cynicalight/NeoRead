@@ -20,7 +20,7 @@ func TestRegistryToolSelection(t *testing.T) {
 		{true, []agentToolGroup{toolGroupWeb}, []string{"web_search", "web_fetch"}},
 		{true, []agentToolGroup{toolGroupReading, toolGroupWeb}, []string{"get_outline", "search_document", "read_passage", "read_pdf_pages", "web_search", "web_fetch"}},
 		{true, []agentToolGroup{toolGroupWeb, toolGroupReading, toolGroupReading}, []string{"get_outline", "search_document", "read_passage", "read_pdf_pages", "web_search", "web_fetch"}},
-		{true, []agentToolGroup{toolGroupProposal, toolGroupLibraryDiscovery}, nil},
+		{true, []agentToolGroup{toolGroupProposal, toolGroupLibraryDiscovery}, []string{"propose_paper_edits", "propose_note_update", "propose_annotation"}},
 		{true, nil, nil},
 	} {
 		selected := chatTools.selectTools(tc.vision, tc.groups...)
@@ -28,7 +28,7 @@ func TestRegistryToolSelection(t *testing.T) {
 		for _, d := range selected.definitions() {
 			names = append(names, d.Name)
 			spec, ok := selected.lookup(d.Name)
-			if !ok || spec.SupportsDocumentID || !spec.SideEffectFree || spec.execute == nil {
+			if !ok || spec.SupportsDocumentID != (spec.Group == toolGroupProposal) || !spec.SideEffectFree || spec.execute == nil {
 				t.Fatalf("wrong capabilities for %s", d.Name)
 			}
 		}
@@ -129,7 +129,6 @@ func TestChatProposalAndMentionsSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat := &chatInput{DocumentID: "doc", Mentions: mentions}
-	agent.chat = chat
 	proposal := testChatProposal()
 	if err := chat.recordProposal(proposal); err != nil {
 		t.Fatal(err)
@@ -143,7 +142,10 @@ func TestChatProposalAndMentionsSQLite(t *testing.T) {
 	if chat.proposalSnapshot()[0].Items[0].Status != proposalItemPending {
 		t.Fatal("the producer mutated an already published snapshot")
 	}
-	if err := chat.recordProposal(proposal); err != nil {
+	// A second saved answer owns its own proposal ID.
+	proposal.ID = "p2"
+	agent.chat = &chatInput{DocumentID: "doc"}
+	if err := agent.chat.recordProposal(proposal); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.saveDocumentAgentAnswer(t.Context(), agent, "document answer", "api"); err != nil {

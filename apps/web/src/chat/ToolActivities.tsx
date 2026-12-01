@@ -45,6 +45,9 @@ const documentTools = new Map([
   ["get_paper_metadata", { title: "查看论文信息", Icon: FileText }],
   ["get_paper_note", { title: "读取论文笔记", Icon: NotebookPen }],
   ["list_annotations", { title: "查看论文批注", Icon: Highlighter }],
+  ["propose_paper_edits", { title: "生成论文修改提案", Icon: FileText }],
+  ["propose_note_update", { title: "生成笔记更新提案", Icon: NotebookPen }],
+  ["propose_annotation", { title: "生成批注提案", Icon: Highlighter }],
   ["list_related_papers", { title: "查看关联论文", Icon: Link2 }],
 ]);
 function documentTool(tool: ToolActivity) {

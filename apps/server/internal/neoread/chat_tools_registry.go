@@ -44,7 +44,7 @@ type agentToolSpec struct {
 // groups are selected. Never enumerate a map to build the prompt prefix.
 type agentToolRegistry []agentToolSpec
 
-var chatTools = slices.Concat(readingTools, userDataReadTools, webTools)
+var chatTools = slices.Concat(readingTools, userDataReadTools, proposalTools, webTools)
 var errUnknownAgentTool = errors.New("unknown agent tool")
 
 func (r agentToolRegistry) selectTools(vision bool, groups ...agentToolGroup) agentToolRegistry {

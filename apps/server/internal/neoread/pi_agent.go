@@ -205,7 +205,7 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 				return piEvent{}, reject("invalid_tool", "pi 返回了无效的工具请求")
 			}
 			seen[e.ID] = true
-			if _, libraryTool := libraryToolTitles[e.Name]; len(e.Args) > 4096 && !libraryTool {
+			if _, libraryTool := libraryToolTitles[e.Name]; !libraryTool && len(e.Args) > toolArgumentLimit(e.Name) {
 				content := []any{map[string]string{"type": "text", "text": `{"error":"invalid_arguments","message":"Tool arguments exceed the size limit. Use shorter arguments or available evidence."}`}}
 				if err = send("toolResult", map[string]any{"type": "toolResult", "runId": runID, "id": e.ID, "content": content}); err != nil {
 					return piEvent{}, err
@@ -466,7 +466,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 
 	var groups []agentToolGroup
 	if a != nil && req.Tools {
-		groups = append(groups, toolGroupReading, toolGroupUserDataRead)
+		groups = append(groups, toolGroupReading, toolGroupUserDataRead, toolGroupProposal)
 	}
 	if in.Chat.WebSearch {
 		groups = append(groups, toolGroupWeb)
