@@ -202,6 +202,15 @@ func TestPiChatImportOnlyRegistersForExplicitCurrentRequest(t *testing.T) {
 	if s.connectorRevision.Load() != 2 {
 		t.Fatal("successful import did not notify the library")
 	}
+	history, err := s.Store.chatHistory("doc", session.ID)
+	if err != nil || len(history) != 4 {
+		t.Fatalf("chat history: %d messages, %v", len(history), err)
+	}
+	tools := history[3].Tools
+	if len(tools) != 2 || tools[0].Status != "failed" || !strings.Contains(tools[0].Detail, "参数") ||
+		tools[1].Status != "failed" || !strings.Contains(tools[1].Detail, "找不到指定的文件") {
+		t.Fatalf("SDK validation or partial import diagnostics were lost: %+v", tools)
+	}
 }
 
 func TestLibraryImportRequestRequiresOnlyExplicitLocalFiles(t *testing.T) {
@@ -253,7 +262,7 @@ func TestLibraryReadPaginatesLargeBlockWithoutLosingText(t *testing.T) {
 
 func TestLibrarySearchPagesThroughMatchingBlocks(t *testing.T) {
 	chat := chatInput{server: textFixture(t), DocumentID: "doc"}
-	first, err := chat.librarySearch(t.Context(), json.RawMessage(`{"query":"e","limit":2}`))
+	first, err := chat.librarySearch(t.Context(), json.RawMessage(`{"query":"e","limit":2}`), &libraryToolReport{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +274,7 @@ func TestLibrarySearchPagesThroughMatchingBlocks(t *testing.T) {
 	if len(result.Items) != 2 || result.Items[0].BlockID != "p1-b2" || result.Items[1].BlockID != "p2-b1" || result.NextOffset != 2 {
 		t.Fatalf("unexpected first page: %+v", result)
 	}
-	second, err := chat.librarySearch(t.Context(), json.RawMessage(`{"query":"e","limit":2,"offset":2}`))
+	second, err := chat.librarySearch(t.Context(), json.RawMessage(`{"query":"e","limit":2,"offset":2}`), &libraryToolReport{})
 	if err != nil {
 		t.Fatal(err)
 	}

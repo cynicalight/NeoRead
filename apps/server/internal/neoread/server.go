@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -467,6 +468,15 @@ type importError struct {
 
 func (e importError) Error() string { return e.message }
 
+// Keep the HTTP import error contract while exposing a safe failure boundary to
+// callers that do not go through the HTTP handler.
+type documentImportFailure struct {
+	importError
+	phase, reason string
+}
+
+func (e documentImportFailure) Unwrap() error { return e.importError }
+
 // importFile moves a completed temporary file into the library. An identical
 // file returns the existing document, whichever library holds it.
 // A long paper is imported only after the reader confirms (allowLarge).
@@ -478,62 +488,70 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
 	kind := strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
-	failure := func(status int, message string) (Document, int, error) {
-		return Document{}, status, importError{status: status, message: message}
+	failure := func(status int, phase, reason, message string) (Document, int, error) {
+		return Document{}, status, documentImportFailure{importError{status: status, message: message}, phase, reason}
+	}
+	if err := ctx.Err(); err != nil {
+		return Document{}, http.StatusRequestTimeout, err
 	}
 	tags, categoryErr := s.importCategoryTags(library, folder, smartCategory)
 	if categoryErr != nil {
-		return failure(400, categoryErr.Error())
+		return failure(400, "validate", "invalid_category", categoryErr.Error())
 	}
 	f, err := os.Open(temp)
 	if err != nil {
-		return failure(500, "无法验证文件")
+		return failure(500, "validate", "staged_open_failed", "无法验证文件")
 	}
 	info, err := f.Stat()
 	if err != nil {
 		f.Close()
-		return failure(500, "无法验证文件大小")
+		return failure(500, "validate", "staged_stat_failed", "无法验证文件大小")
 	}
 	if info.Size() > maxImportBytes {
 		f.Close()
-		return failure(400, "文件超过 512 MB")
+		return failure(400, "validate", "file_too_large", "文件超过 512 MB")
 	}
 	hash := sha256.New()
 	size, err := io.Copy(hash, f)
 	f.Close()
 	if err != nil {
-		return failure(500, "无法验证文件")
+		return failure(500, "validate", "staged_hash_read_failed", "无法验证文件")
 	}
 	docID := hex.EncodeToString(hash.Sum(nil))[:32]
 	if d, e := s.Store.Document(docID); e == nil {
 		// Importing a file again brings it back from the trash.
 		if d, err = s.restore(docID); err != nil {
-			return failure(500, "无法恢复回收站中的文档")
+			return failure(500, "restore", "document_restore_failed", "无法恢复回收站中的文档")
 		}
 		if err = s.Store.enqueueDocument(d); err != nil {
-			return failure(500, "无法创建解析任务")
+			return failure(500, "restore", "existing_job_queue_failed", "无法创建解析任务")
 		}
 		return d, 200, nil
+	} else if !errors.Is(e, sql.ErrNoRows) {
+		return failure(500, "lookup", "existing_document_lookup_failed", "无法核对书库中的已有文档")
 	}
 	if kind == "pdf" {
 		f, e := os.Open(temp)
 		if e != nil {
-			return failure(500, "无法验证文件")
+			return failure(500, "validate", "staged_open_failed", "无法验证文件")
 		}
 		head := make([]byte, 5)
 		_, e = io.ReadFull(f, head)
 		f.Close()
 		if e != nil || string(head) != "%PDF-" {
-			return failure(400, "文件不是有效的 PDF")
+			return failure(400, "validate", "invalid_pdf", "文件不是有效的 PDF")
 		}
 	}
 	if library == "papers" {
 		if reason := paperLimit(kind, size, temp); reason != "" {
-			return failure(400, reason)
+			return failure(400, "validate", "unsupported_library_type", reason)
 		}
 		pages, _ := pdfPageCount(temp)
 		if largePaper(pages, size) && !allowLarge {
-			return Document{}, 409, importError{409, "检测到 PDF 过大，请确认是否是论文？如果是图书类，请导入图书库。", "large-paper", pages}
+			return Document{}, 409, documentImportFailure{
+				importError{409, "检测到 PDF 过大，请确认是否是论文？如果是图书类，请导入图书库。", "large-paper", pages},
+				"validate", "large_paper_confirmation_required",
+			}
 		}
 	}
 	d := Document{ID: docID, Type: kind, Title: strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)), Size: size, CreatedAt: now(), LastOpenedAt: "", Library: library}
@@ -568,7 +586,16 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	if kind == "epub" {
 		m, t, e := prepareEPUB(ctx, temp, cache)
 		if e != nil {
-			return failure(400, "EPUB 无法导入："+e.Error())
+			reason := "invalid_epub"
+			var fileError *os.PathError
+			if errors.As(e, &fileError) {
+				if relative, relErr := filepath.Rel(cache, fileError.Path); relErr == nil && filepath.IsLocal(relative) {
+					reason = "epub_cache_write_failed"
+				} else {
+					reason = "epub_source_read_failed"
+				}
+			}
+			return failure(400, "prepare_epub", reason, "EPUB 无法导入："+e.Error())
 		}
 		texts = t
 		book := PaperMetadata{}
@@ -597,18 +624,20 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	}
 	dest := s.Store.File(d)
 	if err = os.Rename(temp, dest); err != nil {
-		return failure(500, "无法保存原文件")
+		return failure(500, "save_original", "original_rename_failed", "无法保存原文件")
 	}
 	tx, err := s.Store.DB.Begin()
 	if err != nil {
 		_ = os.Remove(dest)
-		return failure(500, "无法写入书库")
+		return failure(500, "persist", "transaction_begin_failed", "无法写入书库")
 	}
 	defer tx.Rollback()
 	folders, _ := json.Marshal(d.Folders)
 	tagJSON, _ := json.Marshal(d.Tags)
+	persistReason := "document_insert_failed"
 	_, err = tx.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,category,category_source,classification_status,library,metadata,folders,tags) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", d.ID, d.Type, d.Title, d.Author, d.Size, d.CreatedAt, d.LastOpenedAt, d.Category, d.CategorySource, d.ClassificationStatus, d.Library, metadata, string(folders), string(tagJSON))
 	if err == nil {
+		persistReason = "epub_index_write_failed"
 		for href, text := range texts {
 			_, err = tx.Exec("INSERT INTO search_index(document_id,href,content) VALUES(?,?,?)", d.ID, href, text)
 			if err != nil {
@@ -617,24 +646,28 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 		}
 	}
 	if err == nil {
+		persistReason = "processing_job_write_failed"
 		var settings string
 		_ = tx.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&settings)
 		p := initialDocumentProcessing(d, settings)
 		b, _ := json.Marshal(p)
 		_, err = tx.Exec("INSERT INTO document_processing(document_id,phase,status,body) VALUES(?,?,?,?)", d.ID, p.Phase, p.Status, b)
 		if err == nil {
+			persistReason = "overview_job_write_failed"
 			err = queueImportedOverview(tx, d.ID, settings)
 		}
 	}
 	if err == nil {
+		persistReason = "corpus_job_write_failed"
 		_, err = tx.Exec("INSERT INTO document_corpus_jobs(document_id,status) VALUES(?,'queued')", d.ID)
 	}
 	if err == nil {
+		persistReason = "transaction_commit_failed"
 		err = tx.Commit()
 	}
 	if err != nil {
 		_ = os.Remove(dest)
-		return failure(500, "书库保存失败")
+		return failure(500, "persist", persistReason, "书库保存失败")
 	}
 	success = true
 	s.sealOriginal(dest)
