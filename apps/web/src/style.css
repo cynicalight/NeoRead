@@ -320,20 +320,10 @@ kbd {
 .library-sidebar-resizer:is(:hover, :focus-visible)::after {
   background: var(--border);
 }
-.library-mode-switcher {
-  display: flex;
-  align-self: flex-start;
-  align-items: center;
-  gap: 4px;
-  margin: -8px 0 -12px 0;
-}
-.library-mode-logo {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-}
 .library-mode-trigger {
+  align-self: flex-start;
   height: 40px;
+  margin: -8px 0 -12px -4px;
   padding-inline: 8px;
   font-size: 20px;
   font-weight: 600;

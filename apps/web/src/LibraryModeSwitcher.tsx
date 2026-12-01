@@ -1,6 +1,5 @@
 import type { LibraryMode } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import neoreadLogo from "./assets/neoread-logo.png";
 
 export const libraryModes: Record<
   LibraryMode,
@@ -28,24 +27,16 @@ export function LibraryModeSwitcher({
 }) {
   const next: LibraryMode = mode === "papers" ? "books" : "papers";
   return (
-    <div className="library-mode-switcher">
-      <img
-        src={neoreadLogo}
-        alt=""
-        className="library-mode-logo"
-        draggable={false}
-      />
-      <Button
-        variant="ghost"
-        className="library-mode-trigger"
-        aria-label={`切换到${libraryModes[next].short}，当前为${libraryModes[mode].short}`}
-        onClick={() => onChange(next)}
-      >
-        {/* Remounts on each switch so the new name plays the scale-in. */}
-        <span key={mode} className="library-mode-label">
-          {libraryModes[mode].short}
-        </span>
-      </Button>
-    </div>
+    <Button
+      variant="ghost"
+      className="library-mode-trigger"
+      aria-label={`切换到${libraryModes[next].short}，当前为${libraryModes[mode].short}`}
+      onClick={() => onChange(next)}
+    >
+      {/* Remounts on each switch so the new name plays the scale-in. */}
+      <span key={mode} className="library-mode-label">
+        {libraryModes[mode].short}
+      </span>
+    </Button>
   );
 }
