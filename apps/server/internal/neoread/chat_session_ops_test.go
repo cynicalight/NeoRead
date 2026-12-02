@@ -118,7 +118,7 @@ func TestForkAndCompactLibraryChatSession(t *testing.T) {
 	if err := json.Unmarshal(compactResp.Body.Bytes(), &compacted); err != nil {
 		t.Fatal(err)
 	}
-	if !compacted.OK || compacted.CompactedTurns != 2 {
+	if !compacted.OK || compacted.CompactedTurns != 0 || compacted.SavedTokens != 0 {
 		t.Fatalf("unexpected library compact result: %+v", compacted)
 	}
 }
@@ -195,5 +195,38 @@ func TestCompactedFullForkReplaysHistoryToProvider(t *testing.T) {
 				send(fork.ID, turn.probe)
 			}
 		})
+	}
+}
+
+func TestLibraryCompactionKeepsOnlyCurrentScopeHistory(t *testing.T) {
+	s, _, _ := libraryFixture(t)
+	lib := createLibraryTest(t, s, "{}")
+	for i, text := range []string{"REMOVED_FROM_SCOPE", "old answer", "Current first", "Current answer", "Current latest", "Latest answer"} {
+		scope := "current"
+		if i < 2 {
+			scope = "old"
+		}
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		m := Message{ID: id(), SessionID: lib.ID, Role: role, LibraryScopeKey: scope, Content: text, CreatedAt: now()}
+		userDataExec(t, s, "INSERT INTO library_chat_messages VALUES(?,?,?,?)", m.ID, lib.ID, jsonText(m), m.CreatedAt)
+	}
+	c := documentConversation{ID: id(), ConnectionKey: "conn", LibraryScopeKey: "current", PiEntries: json.RawMessage(`[{"type":"message"}]`)}
+	userDataExec(t, s, "INSERT INTO library_chat_conversations VALUES(?,?,?)", lib.ID, "conn", jsonText(c))
+	out := request(t, s, "POST", librarySessionsPath+"/"+lib.ID+"/compact", nil)
+	if out.Code != http.StatusOK {
+		t.Fatal(out.Code, out.Body.String())
+	}
+	var raw string
+	if err := s.Store.DB.QueryRow("SELECT body FROM library_chat_conversations WHERE session_id=? AND connection_key='conn'", lib.ID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(c.CompactedSummary, "REMOVED_FROM_SCOPE") || !strings.Contains(c.CompactedSummary, "Current first") {
+		t.Fatal(c.CompactedSummary)
 	}
 }

@@ -232,6 +232,7 @@ func (s *Server) applySelectedItems(ctx context.Context, tx *sql.Tx, p *savedPro
 		} else if item.Status != "" && item.Status != proposalItemPending && !(req.ForceNoteOverwrite && item.Kind == proposalNoteUpdate && item.Error == "note_conflict") {
 			continue
 		}
+		item.Current = nil
 		if groups[item.DocumentID] == nil {
 			order = append(order, item.DocumentID)
 		}
@@ -250,7 +251,7 @@ func (s *Server) applySelectedItems(ctx context.Context, tx *sql.Tx, p *savedPro
 		var touched []string
 		if err == nil {
 			for _, i := range groups[docID] {
-				item := p.Items[i]
+				item := &p.Items[i]
 				if item.Kind != p.Kind {
 					err = invalidProposalArgs
 					break
@@ -324,17 +325,25 @@ func (s *Server) applySelectedItems(ctx context.Context, tx *sql.Tx, p *savedPro
 	return nil
 }
 
-func (s *Server) applyProposalItem(ctx context.Context, tx *sql.Tx, base Document, messageID string, item ActionProposalItem, force bool, changes *proposalChanges) ([]string, error) {
+func (s *Server) applyProposalItem(ctx context.Context, tx *sql.Tx, base Document, messageID string, item *ActionProposalItem, force bool, changes *proposalChanges) ([]string, error) {
 	switch item.Kind {
 	case proposalPaperEdits:
 		var edit paperEditPayload
 		if json.Unmarshal(item.Payload, &edit) != nil || edit.ExpectedFolders == nil {
 			return nil, invalidProposalArgs
 		}
-		if !slices.Equal(base.Folders, edit.ExpectedFolders) {
-			return nil, proposalProblem("folders_conflict")
+		// All items for one document saw the same state when previewed. Compare
+		// against the group's initial document, then project on its latest state.
+		item.Current = edit.scalarConflicts(item.Before, base)
+		if (len(edit.AddFolders) > 0 || len(edit.RemoveFolders) > 0) && !slices.Equal(base.Folders, edit.ExpectedFolders) {
+			item.Current["folders"] = base.Folders
+			if len(item.Current) == 1 {
+				return nil, proposalProblem("folders_conflict")
+			}
 		}
-		// A document can have several selected operations in this savepoint.
+		if len(item.Current) > 0 {
+			return nil, proposalProblem("paper_conflict")
+		}
 		doc, err := liveProposalDocument(ctx, tx, base.ID)
 		if err != nil {
 			return nil, err
@@ -391,7 +400,7 @@ func (s *Server) applyProposalItem(ctx context.Context, tx *sql.Tx, base Documen
 		if json.Unmarshal(item.Payload, &payload) != nil {
 			return nil, invalidProposalArgs
 		}
-		a, err := s.applyProposalAnnotation(ctx, tx, base, payload, messageID)
+		a, err := s.applyProposalAnnotation(ctx, tx, base, payload, item, messageID)
 		if err != nil {
 			return nil, err
 		}
@@ -401,7 +410,7 @@ func (s *Server) applyProposalItem(ctx context.Context, tx *sql.Tx, base Documen
 	return nil, invalidProposalArgs
 }
 
-func (s *Server) applyProposalAnnotation(ctx context.Context, tx *sql.Tx, doc Document, p annotationProposalPayload, messageID string) (Annotation, error) {
+func (s *Server) applyProposalAnnotation(ctx context.Context, tx *sql.Tx, doc Document, p annotationProposalPayload, item *ActionProposalItem, messageID string) (Annotation, error) {
 	switch p.Action {
 	case "create":
 		a := p.Annotation
@@ -429,10 +438,32 @@ func (s *Server) applyProposalAnnotation(ctx context.Context, tx *sql.Tx, doc Do
 		if err != nil {
 			return a, err
 		}
-		if p.Note != nil {
+		var before Annotation
+		if json.Unmarshal(item.Before, &before) != nil || before.Kind != "question" || before.ID != p.AnnotationID {
+			return a, proposalProblem("question_conflict")
+		}
+		// A saved preview can explicitly include an unchanged note or resolution.
+		// Leave those fields alone when applying the actual previewed changes.
+		changeNote := p.Note != nil && *p.Note != before.Note
+		changeResolved := p.Resolved != nil && *p.Resolved != before.Resolved
+		current := map[string]any{}
+		if changeNote && a.Note != before.Note {
+			current["note"] = a.Note
+		}
+		if changeResolved && a.Resolved != before.Resolved {
+			current["resolved"] = a.Resolved
+		}
+		if p.BindAnswer && a.AnswerID != before.AnswerID {
+			current["answerId"] = a.AnswerID
+		}
+		if len(current) > 0 {
+			item.Current = current
+			return a, proposalProblem("question_conflict")
+		}
+		if changeNote {
 			a.Note = *p.Note
 		}
-		if p.Resolved != nil {
+		if changeResolved {
 			a.Resolved = *p.Resolved
 		}
 		if p.BindAnswer {

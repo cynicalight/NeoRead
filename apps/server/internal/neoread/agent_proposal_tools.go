@@ -151,6 +151,34 @@ type paperEditPayload struct {
 	ExpectedFolders []string `json:"expectedFolders"`
 }
 
+func recordScalarConflict[T comparable](conflicts map[string]any, key string, change, before *T, current T) {
+	if change != nil && (before == nil || *before != current) {
+		conflicts[key] = current
+	}
+}
+
+func (c paperChanges) scalarConflicts(snapshot json.RawMessage, doc Document) map[string]any {
+	conflicts := map[string]any{}
+	if c.SetRemark == nil && c.SetRating == nil && c.SetFavorite == nil && c.SetReadingStatus == nil {
+		return conflicts
+	}
+	type scalarSnapshot struct {
+		Remark        *string `json:"remark"`
+		Rating        *int    `json:"rating"`
+		Favorite      *bool   `json:"favorite"`
+		ReadingStatus *string `json:"readingStatus"`
+	}
+	var before scalarSnapshot
+	if json.Unmarshal(snapshot, &before) != nil {
+		before = scalarSnapshot{}
+	}
+	recordScalarConflict(conflicts, "remark", c.SetRemark, before.Remark, doc.Metadata.Remark)
+	recordScalarConflict(conflicts, "rating", c.SetRating, before.Rating, doc.Metadata.Rating)
+	recordScalarConflict(conflicts, "favorite", c.SetFavorite, before.Favorite, doc.Favorite)
+	recordScalarConflict(conflicts, "readingStatus", c.SetReadingStatus, before.ReadingStatus, doc.ReadingStatus)
+	return conflicts
+}
+
 // Preserve display order and spelling while comparing tags and folder names case-insensitively.
 func editMembership(current, add, remove []string, labels bool) ([]string, error) {
 	key := func(s string) string {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 )
 
@@ -20,7 +21,7 @@ func (l *libraryCorpus) preparePi(ctx context.Context, chat *chatInput, req comp
 	clear(l.deliveredInTurn)
 	l.run.beginReadSourceScope(chatReadSourceScope{AttemptID: l.attempt})
 	key := sourceKey("library-pi-v1\n" + resolveAPIEndpoint(conn).Protocol + "\n" + piConnectionIdentity(conn) + "\n" + req.Model + fmt.Sprintf("\n%t/%t", req.Tools, req.Vision))
-	state := documentConversation{ID: id(), ConnectionKey: key}
+	var state documentConversation
 	var raw string
 	err := l.server.Store.DB.QueryRowContext(ctx, "SELECT body FROM library_chat_conversations WHERE session_id=? AND connection_key=?", chat.SessionID, key).Scan(&raw)
 	if err == nil {
@@ -29,6 +30,16 @@ func (l *libraryCorpus) preparePi(ctx context.Context, chat *chatInput, req comp
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return err
+	}
+	history := chat.History
+	// Pi entries (including compaction summaries and tool outputs) are opaque.
+	// If membership changed or another provider crossed a scope boundary,
+	// rebuild from this scope's visible transcript instead of replaying them.
+	last := slices.IndexFunc(history, func(m Message) bool { return m.ID == state.LastMessageID })
+	if state.LibraryScopeKey != l.scopeKey || state.LastMessageID != "" && last < 0 {
+		state = documentConversation{ID: id(), ConnectionKey: key, LibraryScopeKey: l.scopeKey}
+	} else if last >= 0 {
+		history = history[last+1:]
 	}
 	for _, m := range chat.History {
 		var refs []libraryEvidence
@@ -61,17 +72,6 @@ func (l *libraryCorpus) preparePi(ctx context.Context, chat *chatInput, req comp
 	request.Entries = state.PiEntries
 	if chat.piResume != nil {
 		return nil
-	}
-	history := chat.History
-	if state.LastMessageID != "" {
-		i := 0
-		for i < len(history) && history[i].ID != state.LastMessageID {
-			i++
-		}
-		if i == len(history) {
-			return generationError(ErrorProtocol, "会话记录与本地历史不一致")
-		}
-		history = history[i+1:]
 	}
 	var prompt strings.Builder
 	if len(request.Entries) == 0 && state.CompactedSummary != "" {
@@ -214,7 +214,7 @@ func (s *Server) saveLibraryAnswer(ctx context.Context, chat *chatInput, text, r
 		text += "\n\n来源覆盖说明：" + strings.Join(gaps, "、") + "。"
 	}
 	stamp := now()
-	m := Message{ID: id(), SessionID: chat.SessionID, Role: "assistant", Content: text, Reasoning: visibleReasoning(reasoning), CreatedAt: stamp, References: json.RawMessage(jsonText(valid)), Tools: chat.toolSnapshot(), WebSources: chat.webSourcesSnapshot(), Proposals: chat.proposalSnapshot(), Usage: chat.usageSnapshot()}
+	m := Message{LibraryScopeKey: l.scopeKey, ID: id(), SessionID: chat.SessionID, Role: "assistant", Content: text, Reasoning: visibleReasoning(reasoning), CreatedAt: stamp, References: json.RawMessage(jsonText(valid)), Tools: chat.toolSnapshot(), WebSources: chat.webSourcesSnapshot(), Proposals: chat.proposalSnapshot(), Usage: chat.usageSnapshot()}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO library_chat_messages VALUES(?,?,?,?)", m.ID, m.SessionID, jsonText(m), stamp); err != nil {
 		return "", err
 	}

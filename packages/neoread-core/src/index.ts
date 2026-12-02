@@ -792,6 +792,7 @@ export interface ActionProposalItem {
   payload: Record<string, unknown>;
   before?: Record<string, unknown>;
   after?: Record<string, unknown>;
+  current?: Record<string, unknown>;
   error?: string;
 }
 export interface ActionProposal {

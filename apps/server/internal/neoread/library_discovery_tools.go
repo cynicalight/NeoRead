@@ -20,7 +20,7 @@ const filterPapersSchema = `{"type":"object","additionalProperties":false,"prope
  "limit":{"type":"integer","default":50,"minimum":1,"maximum":200}}}`
 
 var libraryDiscoveryTools = agentToolRegistry{
-	readOnlyTool(toolGroupLibraryDiscovery, "list_library_taxonomy", "查看书库分类与标签", "List library-wide folder, smart category, tag and reading-status counts. Folder counts include descendants.", `{"type":"object","properties":{},"additionalProperties":false}`, listLibraryTaxonomy),
+	readOnlyTool(toolGroupLibraryDiscovery, "list_library_taxonomy", "查看书库分类与标签", "List folder, smart category, tag and reading-status counts across the paper library. Folder counts include descendants.", `{"type":"object","properties":{},"additionalProperties":false}`, listLibraryTaxonomy),
 	readOnlyTool(toolGroupLibraryDiscovery, "filter_papers", "按条件筛选论文", "Filter live papers within this chat's scope by metadata. Use the returned documentIds for reading and proposals.", filterPapersSchema, filterPapers),
 }
 
@@ -126,7 +126,7 @@ func listLibraryTaxonomy(ctx context.Context, t agentToolContext, args json.RawM
 	folders, tags := libraryLabelCounts{}, libraryLabelCounts{}
 	folders.add(prefs.Categories, true, 0)
 	statusCounts := map[string]int{"unread": 0, "reading": 0, "done": 0}
-	rows, err := tx.QueryContext(ctx, "SELECT d.folders,d.tags,d.reading_status FROM documents d WHERE "+liveLibraryDocuments+libraryMetadataOrder)
+	rows, err := tx.QueryContext(ctx, "SELECT d.folders,d.tags,d.reading_status FROM documents d WHERE "+liveLibraryPapers+libraryMetadataOrder)
 	if err != nil {
 		return nil, err
 	}

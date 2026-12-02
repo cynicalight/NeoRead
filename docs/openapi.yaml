@@ -2251,6 +2251,20 @@
                 },
             },
         },
+      "/api/documents/{id}/annotations/{annotation}/answer": {
+        "get": {
+          "operationId": "annotationAnswer",
+          "summary": "Read the assistant answer bound to this question in document or library chat",
+          "parameters": [
+            {"in": "path", "name": "id", "required": true, "schema": {"type": "string"}},
+            {"in": "path", "name": "annotation", "required": true, "schema": {"type": "string"}}
+          ],
+          "responses": {
+            "200": {"description": "Linked answer", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Message"}}}},
+            "404": {"description": "Question or linked answer unavailable", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          }
+        }
+      },
       "/api/documents/{id}/annotations/{annotation}":
         {
           "patch":
@@ -7748,6 +7762,7 @@
               "payload": { "type": "object", "additionalProperties": true },
               "before": { "type": "object", "additionalProperties": true },
               "after": { "type": "object", "additionalProperties": true },
+              "current": { "type": "object", "additionalProperties": true, "description": "Values of conflicting fields at the last confirmation attempt." },
               "error": { "type": "string" }
             }
           },

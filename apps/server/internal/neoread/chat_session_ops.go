@@ -495,25 +495,24 @@ func (s *Server) compactLibraryChatSession(w http.ResponseWriter, r *http.Reques
 		rows.Close()
 	}
 	beforeTotal, afterTotal, compactedTurns := 0, 0, 0
-	if len(convs) == 0 {
-		var tmp documentConversation
-		beforeTotal, afterTotal, compactedTurns = compactStoredConversation(&tmp, history)
-	} else {
-		for _, row := range convs {
-			var parsed documentConversation
-			if json.Unmarshal([]byte(row.body), &parsed) != nil {
-				continue
-			}
-			b, a, t := compactStoredConversation(&parsed, history)
-			beforeTotal += b
-			afterTotal += a
-			if t > compactedTurns {
-				compactedTurns = t
-			}
-			if _, err = tx.ExecContext(r.Context(), "UPDATE library_chat_conversations SET body=? WHERE session_id=? AND connection_key=?", jsonText(parsed), sessionID, row.key); err != nil {
-				fail(w, 500, "无法保存压缩后的书库上下文")
-				return
-			}
+	for _, row := range convs {
+		var parsed documentConversation
+		if json.Unmarshal([]byte(row.body), &parsed) != nil {
+			continue
+		}
+		visible := scopedLibraryHistory(history, parsed.LibraryScopeKey)
+		if len(visible) == 0 {
+			continue
+		}
+		b, a, t := compactStoredConversation(&parsed, visible)
+		beforeTotal += b
+		afterTotal += a
+		if t > compactedTurns {
+			compactedTurns = t
+		}
+		if _, err = tx.ExecContext(r.Context(), "UPDATE library_chat_conversations SET body=? WHERE session_id=? AND connection_key=?", jsonText(parsed), sessionID, row.key); err != nil {
+			fail(w, 500, "无法保存压缩后的书库上下文")
+			return
 		}
 	}
 	if err = tx.Commit(); err != nil {

@@ -73,6 +73,7 @@ type ActionProposalItem struct {
 	Payload    json.RawMessage          `json:"payload"`
 	Before     json.RawMessage          `json:"before,omitempty"`
 	After      json.RawMessage          `json:"after,omitempty"`
+	Current    map[string]any           `json:"current,omitempty"`
 	Error      string                   `json:"error,omitempty"`
 }
 

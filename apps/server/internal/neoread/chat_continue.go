@@ -44,6 +44,7 @@ type chatRunInput struct {
 
 func chatRunQuestionKey(user Message) string {
 	user.CreatedAt = ""
+	user.LibraryScopeKey = ""
 	return sourceKey(jsonText(user))
 }
 func chatRunConfigKey(config AIConfig) string {

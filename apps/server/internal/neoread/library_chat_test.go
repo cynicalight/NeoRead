@@ -147,6 +147,45 @@ func TestLibraryProposalOwnership(t *testing.T) {
 	}
 }
 
+func TestLibraryQuestionAnswerBinding(t *testing.T) {
+	s, _, _ := libraryFixture(t)
+	session := createLibraryTest(t, s, "{}")
+	r := discoveryContext(t, s, session.Scope)
+	a := Annotation{ID: "q", DocumentID: "doc", Kind: "question", Note: "A question", Location: json.RawMessage(`{"type":"epub","href":"a.xhtml"}`)}
+	userDataExec(t, s, "INSERT INTO annotations VALUES(?,?,?)", a.ID, a.DocumentID, jsonText(a))
+	p := previewProposal(t, r, "propose_annotation", `{"action":"answer_question","documentId":"doc","annotationId":"q"}`)
+	m := Message{ID: id(), SessionID: session.ID, Role: "assistant", Content: "Bound library answer", Proposals: []ActionProposal{p}, LibraryScopeKey: "internal"}
+	userDataExec(t, s, "INSERT INTO library_chat_messages VALUES(?,?,?,?)", m.ID, session.ID, jsonText(m), now())
+	path := "/api/documents/doc/annotations/q/answer"
+	if out := request(t, s, "GET", path, nil); out.Code != 404 {
+		t.Fatal("unconfirmed answer available", out.Code)
+	}
+	out := request(t, s, "POST", "/api/chat/proposals/"+p.ID+"/apply", strings.NewReader("{}"))
+	if out.Code != 200 || !strings.Contains(out.Body.String(), m.ID) {
+		t.Fatal(out.Code, out.Body.String())
+	}
+	out = request(t, s, "GET", path, nil)
+	var linked Message
+	if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &linked) != nil || linked.ID != m.ID || linked.Content != m.Content || linked.LibraryScopeKey != "" {
+		t.Fatal("bound library answer unavailable", out.Code, out.Body.String())
+	}
+	for _, wrong := range []string{"/api/documents/pdf-one/annotations/q/answer", "/api/documents/doc/annotations/unknown/answer"} {
+		if out := request(t, s, "GET", wrong, nil); out.Code != 404 {
+			t.Fatal(wrong, out.Code)
+		}
+	}
+	if out := request(t, s, "DELETE", librarySessionsPath+"/"+session.ID, nil); out.Code != 200 {
+		t.Fatal(out.Code)
+	}
+	question, err := readQuestion(t.Context(), s.Store.DB, "doc", "q")
+	if err != nil || question.AnswerID != "" || question.Note != a.Note {
+		t.Fatal("session deletion left a dangling link", question, err)
+	}
+	if out := request(t, s, "GET", path, nil); out.Code != 404 {
+		t.Fatal("deleted answer still accessible", out.Code)
+	}
+}
+
 func TestLibraryChatSSEUsageMentionsReplayAndStop(t *testing.T) {
 	piTestRuntime(t)
 	s, _, pdf := libraryFixture(t)
@@ -162,7 +201,8 @@ func TestLibraryChatSSEUsageMentionsReplayAndStop(t *testing.T) {
 			Messages []toolCompletionMessage
 			Tools    []any
 		}
-		if json.NewDecoder(r.Body).Decode(&payload) != nil {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || json.Unmarshal(raw, &payload) != nil {
 			t.Error("bad provider request")
 			return
 		}
@@ -191,6 +231,9 @@ func TestLibraryChatSSEUsageMentionsReplayAndStop(t *testing.T) {
 			data := map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{"content": "Result [" + key + "]"}, "finish_reason": "stop"}}, "usage": map[string]int{"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11}}
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", jsonText(data))
 		case 3:
+			if strings.Contains(string(raw), "spectral adaptation") || strings.Contains(string(raw), "mention-pdf") || strings.Contains(string(raw), key) {
+				t.Error("a previous turn's mentioned paper reached the provider")
+			}
 			close(started)
 			select {
 			case <-release:
@@ -285,15 +328,22 @@ func TestLibraryToollessChatCachePrefixAndScope(t *testing.T) {
 				user = jsonText(m.Content)
 			}
 		}
-		if calls.Add(1) == 1 {
+		call := calls.Add(1)
+		if call == 1 {
 			firstSystem = system
 			if !strings.Contains(user, "spectral adaptation") || !strings.Contains(user, "COBALT-19") {
 				t.Error("round robin omitted matching paper")
 			}
-		} else if system != firstSystem || strings.Contains(user, "spectral adaptation") {
-			t.Error("dynamic scope in prefix or old scope in new retrieval")
+			writeConversationReply(w, "Prior answer discusses the private sample", "")
+			return
 		}
-		writeConversationReply(w, "saved", "")
+		if system != firstSystem || !strings.Contains(user, "COBALT-19") || strings.Contains(string(raw), "spectral adaptation") || strings.Contains(string(raw), "private sample") {
+			t.Error("provider received an out-of-scope question, passage or answer, or lost scoped retrieval")
+		}
+		if call > 2 && !strings.Contains(string(raw), "Current scope answer") {
+			t.Error("provider lost prior answer under unchanged scope")
+		}
+		writeConversationReply(w, "Current scope answer", "")
 	}))
 	defer up.Close()
 	cfg := configureContinueTestAPI(t, s, up.URL)
@@ -305,17 +355,29 @@ func TestLibraryToollessChatCachePrefixAndScope(t *testing.T) {
 	}
 	session := createLibraryTest(t, s, "{}")
 	path := librarySessionsPath + "/" + session.ID
-	for _, effort := range []string{"low", "high"} {
-		if effort == "high" {
+	for turn, effort := range []string{"low", "high", "high", "low"} {
+		question := "cobalt"
+		if turn == 0 {
+			question = "cobalt private sample"
+		}
+		if turn == 2 {
+			// A new provider or missing cache rebuilds from the scoped transcript.
+			userDataExec(t, s, "DELETE FROM library_chat_conversations WHERE session_id=?", session.ID)
+		}
+		if turn == 1 {
 			out := request(t, s, "PATCH", path, strings.NewReader(`{"scope":{"mode":"custom","documentIds":["doc"]}}`))
 			if out.Code != 200 {
 				t.Fatal(out.Code)
 			}
 		}
-		out := request(t, s, "POST", path+"/chat", strings.NewReader(jsonText(map[string]string{"question": "cobalt", "effort": effort})))
+		out := request(t, s, "POST", path+"/chat", strings.NewReader(jsonText(map[string]string{"question": question, "effort": effort})))
 		if !strings.Contains(out.Body.String(), "event: done") {
 			t.Fatal(out.Body.String())
 		}
+	}
+	visible := request(t, s, "GET", path+"/messages", nil)
+	if visible.Code != 200 || !strings.Contains(visible.Body.String(), "Prior answer discusses the private sample") || strings.Contains(visible.Body.String(), "libraryScopeKey") {
+		t.Fatal("scope change altered visible history or exposed internal context keys")
 	}
 	var count int
 	if err := s.Store.DB.QueryRow("SELECT count(*) FROM library_chat_conversations WHERE session_id=?", session.ID).Scan(&count); err != nil || count != 1 {
@@ -331,11 +393,13 @@ func TestLibraryCheckpointContinuesWithChangedPaper(t *testing.T) {
 	good := ep.DocumentID + "-" + ep.Passages[0].ID
 	var reads atomic.Int32
 	var resume atomic.Bool
+	var calls atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if continueTestModels(w, r) {
 			return
 		}
 		raw, _ := io.ReadAll(r.Body)
+		calls.Add(1)
 		if !strings.Contains(string(raw), pdf.Passages[0].Text) {
 			reads.Add(1)
 			writeToolReply(w, "read_passage", jsonText(map[string]string{"blockId": bad}))
@@ -387,7 +451,25 @@ func TestLibraryCheckpointContinuesWithChangedPaper(t *testing.T) {
 			t.Fatalf("expected %d, got %d %s", tc.status, rejected.Code, rejected.Body.String())
 		}
 	}
-	out := request(t, next, "POST", path, strings.NewReader(jsonText(map[string]string{"continueRunId": run, "continuationPrompt": followUp})))
+	before := calls.Load()
+	continueRun := func() *httptest.ResponseRecorder {
+		return request(t, next, "POST", path, strings.NewReader(jsonText(map[string]string{"continueRunId": run, "continuationPrompt": followUp})))
+	}
+	userDataExec(t, next, "UPDATE documents SET library='books' WHERE id=?", pdf.DocumentID)
+	if out := continueRun(); out.Code != 409 || calls.Load() != before {
+		t.Fatal("checkpoint replayed a paper moved to books", out.Code)
+	}
+	userDataExec(t, next, "UPDATE documents SET library='papers' WHERE id=?", pdf.DocumentID)
+	var checkpointKey string
+	if err := store.DB.QueryRow("SELECT body->>'$.piCheckpoint.conversation.libraryScopeKey' FROM library_chat_runs WHERE id=?", run).Scan(&checkpointKey); err != nil {
+		t.Fatal(err)
+	}
+	userDataExec(t, next, "UPDATE library_chat_runs SET body=json_remove(body,'$.piCheckpoint.conversation.libraryScopeKey') WHERE id=?", run)
+	if out := continueRun(); out.Code != 409 || calls.Load() != before {
+		t.Fatal("checkpoint without scope provenance was replayed", out.Code)
+	}
+	userDataExec(t, next, "UPDATE library_chat_runs SET body=json_set(body,'$.piCheckpoint.conversation.libraryScopeKey',?) WHERE id=?", checkpointKey, run)
+	out := continueRun()
 	if out.Header().Get("X-NeoRead-Run-ID") != run || !strings.Contains(out.Body.String(), "event: done") || reads.Load() != 2 {
 		t.Fatal(out.Code, out.Body.String())
 	}

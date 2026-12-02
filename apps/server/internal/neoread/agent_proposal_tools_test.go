@@ -143,6 +143,74 @@ func TestProposalSelectionsAndFolderConflict(t *testing.T) {
 	confirmPreview(t, s, p, "apply", "{}", 409)
 }
 
+func TestProposalRejectsStalePaperScalarsAsOneDocumentGroup(t *testing.T) {
+	for _, tc := range []struct {
+		field, edit, manual string
+		current             any
+	}{
+		{"remark", `{"setRemark":"AI remark"}`, `metadata='{"remark":"my remark"}'`, "my remark"},
+		{"rating", `{"setRating":4}`, `metadata='{"rating":2}'`, float64(2)},
+		{"readingStatus", `{"setReadingStatus":"done"}`, `reading_status='reading'`, "reading"},
+		{"favorite", `{"setFavorite":true}`, `favorite=1`, true},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			s, r := userDataFixture(t)
+			r.allowDocument = func(string) bool { return true }
+			p := previewProposal(t, r, "propose_paper_edits", `{"edits":[{"addTags":["AI"]},`+tc.edit+`,{"documentId":"a","setRating":3}]}`)
+			savePreview(t, s, p)
+			userDataExec(t, s, "UPDATE documents SET "+tc.manual+" WHERE id='doc'")
+			manual, err := s.Store.Document("doc")
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := confirmPreview(t, s, p, "apply", `{"forceNoteOverwrite":true}`, 200)
+			after, err := s.Store.Document("doc")
+			items := result.Proposal.Items
+			if err != nil || !reflect.DeepEqual(after, manual) || result.Proposal.Status != proposalPartial ||
+				items[0].Error != "paper_conflict" || items[1].Error != "paper_conflict" || items[2].Status != proposalItemApplied ||
+				len(items[0].Current) != 0 || !reflect.DeepEqual(items[1].Current, map[string]any{tc.field: tc.current}) || len(items[2].Current) != 0 ||
+				len(result.UpdatedDocuments) != 1 || result.UpdatedDocuments[0].ID != "a" {
+				t.Fatalf("paper after apply: %+v, result: %+v, error: %v", after, result, err)
+			}
+		})
+	}
+}
+
+func TestProposalRefreshesComparisonOnRetry(t *testing.T) {
+	s, r := userDataFixture(t)
+	p := previewProposal(t, r, "propose_paper_edits", `{"edits":[{"setRating":5,"setRemark":"AI","addFolders":["Review"]}]}`)
+	savePreview(t, s, p)
+	selected := jsonText(map[string]any{"selectedItemIds": []string{p.Items[0].ID}})
+	for _, tc := range []struct {
+		meta, folders string
+		want          map[string]any
+	}{
+		{`{"rating":2,"remark":"mine","venue":"private"}`, `["Manual"]`, map[string]any{"rating": float64(2), "remark": "mine", "folders": []any{"Manual"}}},
+		{`{"rating":3,"venue":"private"}`, `[]`, map[string]any{"rating": float64(3)}},
+		{`{"venue":"private"}`, `[]`, nil},
+	} {
+		userDataExec(t, s, "UPDATE documents SET metadata=?, folders=? WHERE id='doc'", tc.meta, tc.folders)
+		result := confirmPreview(t, s, p, "apply", selected, 200)
+		item := result.Proposal.Items[0]
+		if !reflect.DeepEqual(item.Current, tc.want) || (tc.want == nil) != (item.Status == proposalItemApplied) {
+			t.Fatal(item)
+		}
+	}
+}
+
+func TestProposalPreservesUnrelatedPaperChanges(t *testing.T) {
+	s, r := userDataFixture(t)
+	p := previewProposal(t, r, "propose_paper_edits", `{"edits":[{"setRating":4},{"setRating":5}]}`)
+	savePreview(t, s, p)
+	userDataExec(t, s, `UPDATE documents SET metadata='{"remark":"my remark"}', folders='["Manual"]', reading_status='reading', favorite=1 WHERE id='doc'`)
+	result := confirmPreview(t, s, p, "apply", "{}", 200)
+	d, err := s.Store.Document("doc")
+	if err != nil || result.Proposal.Status != proposalApplied || d.Metadata.Rating != 5 || d.Metadata.Remark != "my remark" ||
+		!slices.Equal(d.Folders, []string{"Manual"}) || d.ReadingStatus != "reading" || !d.Favorite {
+		t.Fatal(result, d, err)
+	}
+}
+
 func TestProposalRollsBackEveryItemForFailedDocument(t *testing.T) {
 	s, r := userDataFixture(t)
 	r.allowDocument = func(string) bool { return true }
@@ -257,6 +325,57 @@ func TestProposalAnnotationEvidenceAndQuestionOwner(t *testing.T) {
 	result = confirmPreview(t, s, historical, "apply", "{}", 200)
 	if len(result.UpdatedAnnotations) != 0 || result.Proposal.Items[0].Error != "unverified_anchor" {
 		t.Fatal(result)
+	}
+}
+
+func TestProposalQuestionChecksOnlyPreviewedChanges(t *testing.T) {
+	const initial = `{"id":"q","documentId":"doc","kind":"question","note":"question"}`
+	for _, tc := range []struct {
+		name, fields, manual string
+		current              map[string]any
+	}{
+		{"note changed", `"note":"answer","bindAnswer":false`, `'$.note','my note'`, map[string]any{"note": "my note"}},
+		{"resolution changed", `"resolved":true,"bindAnswer":false`, `'$.resolved',json('true')`, map[string]any{"resolved": true}},
+		{"answer rebound", `"note":"answer"`, `'$.answerId','my answer'`, map[string]any{"answerId": "my answer"}},
+		{"note and binding", `"note":"answer"`, `'$.note','mine','$.answerId','my answer','$.color','red'`, map[string]any{"note": "mine", "answerId": "my answer"}},
+		{"unrelated note and binding", `"resolved":true,"bindAnswer":false`, `'$.note','my note','$.answerId','my answer'`, nil},
+		{"unchanged fields in old preview", `"note":"question","resolved":false`, `'$.note','my note','$.resolved',json('true')`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, r := userDataFixture(t)
+			userDataExec(t, s, "INSERT INTO annotations VALUES('q','doc',?)", initial)
+			p := previewProposal(t, r, "propose_annotation", `{"action":"answer_question","annotationId":"q",`+tc.fields+`}`)
+			owner := savePreview(t, s, p)
+			userDataExec(t, s, "UPDATE annotations SET body=json_set(body,"+tc.manual+") WHERE id='q'")
+			before, err := readQuestion(t.Context(), s.Store.DB, "doc", "q")
+			if err != nil {
+				t.Fatal(err)
+			}
+			revision := s.annotationRevision("doc")
+			result := confirmPreview(t, s, p, "apply", `{"forceNoteOverwrite":true}`, 200)
+			after, err := readQuestion(t.Context(), s.Store.DB, "doc", "q")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(result.Proposal.Items[0].Current, tc.current) {
+				t.Fatal(result.Proposal.Items[0].Current)
+			}
+			if tc.current != nil {
+				if result.Proposal.Items[0].Error != "question_conflict" || result.Proposal.Status != proposalPending ||
+					len(result.UpdatedAnnotations) != 0 || s.annotationRevision("doc") != revision || !reflect.DeepEqual(after, before) {
+					t.Fatal(result, after)
+				}
+				return
+			}
+			wantBinding := before.AnswerID
+			if wantBinding == "" {
+				wantBinding = owner
+			}
+			if result.Proposal.Status != proposalApplied || len(result.UpdatedAnnotations) != 1 ||
+				after.Note != "my note" || !after.Resolved || after.AnswerID != wantBinding {
+				t.Fatal(result, after)
+			}
+		})
 	}
 }
 

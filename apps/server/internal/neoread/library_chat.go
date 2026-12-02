@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -234,6 +235,20 @@ func (s *Store) libraryHistory(ctx context.Context, session string) ([]Message, 
 	}
 	return out, rows.Err()
 }
+
+// References cannot identify every document in free-form questions, answers or
+// model summaries. Replay only the contiguous history under this membership.
+func scopedLibraryHistory(history []Message, scopeKey string) []Message {
+	if scopeKey == "" {
+		return nil
+	}
+	start := len(history)
+	for start > 0 && history[start-1].LibraryScopeKey == scopeKey {
+		start--
+	}
+	return history[start:]
+}
+
 func (s *Server) libraryChatMessages(w http.ResponseWriter, r *http.Request) {
 	v, ok := s.librarySession(w, r)
 	if !ok {
@@ -243,6 +258,9 @@ func (s *Server) libraryChatMessages(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, 500, "无法读取书库对话")
 		return
+	}
+	for i := range history {
+		history[i].LibraryScopeKey = ""
 	}
 	respond(w, 200, map[string]any{"messages": history, "latestRun": v.LatestRun})
 }
@@ -436,12 +454,15 @@ func (s *Server) admitLibraryChat(w http.ResponseWriter, r *http.Request, req li
 			}
 			return false
 		})
-		for doc := range snapshot {
-			if _, ok := corpus.byID[doc]; !ok {
-				corpus.notices[doc] = "paper_unavailable"
-			}
-		}
 	}
+	// Checkpoints may include passages, tool outputs and summaries from any
+	// original member. A lost member requires a fresh generation.
+	corpus.scopeKey = sourceKey(jsonText(slices.Sorted(maps.Keys(corpus.byID))))
+	if record.Checkpoint != nil && record.Checkpoint.Conversation.LibraryScopeKey != corpus.scopeKey {
+		return reject(409, "论文范围已改变或旧检查点缺少范围记录，请重新生成")
+	}
+	user.LibraryScopeKey = corpus.scopeKey
+	history = scopedLibraryHistory(history, corpus.scopeKey)
 	tx, err := s.Store.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		return reject(500, "无法开始书库对话")
@@ -455,6 +476,8 @@ func (s *Server) admitLibraryChat(w http.ResponseWriter, r *http.Request, req li
 				return reject(409, "问题标识已存在")
 			}
 		}
+	} else if req.Regenerate {
+		_, err = tx.Exec("UPDATE library_chat_messages SET body=json_set(body,'$.libraryScopeKey',?) WHERE id=? AND session_id=?", corpus.scopeKey, user.ID, v.ID)
 	}
 	if err == nil {
 		if req.ContinueRunID != "" {

@@ -62,6 +62,7 @@ type libraryEvidence struct {
 type libraryCorpus struct {
 	server          *Server
 	scope           LibraryChatScope
+	scopeKey        string
 	papers          []libraryPaper
 	byID            map[string]libraryPaper
 	mu              sync.Mutex
@@ -117,12 +118,12 @@ func (s *Server) newLibraryCorpus(ctx context.Context, scope LibraryChatScope, m
 	return l, rows.Err()
 }
 
-const liveLibraryDocuments = "d.deleted_at='' AND d.type IN ('pdf','epub')"
+const liveLibraryPapers = "d.deleted_at='' AND d.library='papers' AND d.type IN ('pdf','epub')"
 const libraryMetadataColumns = `d.id,d.title,coalesce(d.metadata->>'$.translatedTitle',''),d.author,
  substr(coalesce(d.metadata->>'$.date',''),1,4),coalesce(d.metadata->>'$.venue',''),d.tags,d.folders,d.reading_status,
  coalesce(d.metadata->>'$.remark',''),EXISTS(SELECT 1 FROM document_overviews o WHERE o.document_id=d.id
  AND o.body->>'$.corpusRevision'=c.revision AND o.body->>'$.compilerVersion'=? AND o.body->>'$.status' IN ('partial','complete') AND json_type(o.body,'$.content')='object')`
-const libraryMetadataFrom = " FROM documents d LEFT JOIN document_corpora c ON c.document_id=d.id WHERE " + liveLibraryDocuments
+const libraryMetadataFrom = " FROM documents d LEFT JOIN document_corpora c ON c.document_id=d.id WHERE " + liveLibraryPapers
 const libraryMetadataOrder = " ORDER BY d.title COLLATE NOCASE,d.id"
 
 func (p *libraryPaperMetadata) scan(row rowScanner, extra ...any) error {
@@ -212,7 +213,7 @@ func (l *libraryCorpus) load(ctx context.Context, doc string) (*documentCorpus, 
 		return reject("paper_unavailable")
 	}
 	var rev, fp string
-	err := l.server.Store.DB.QueryRowContext(ctx, `SELECT coalesce(c.revision,''),coalesce(c.fingerprint,'') FROM documents d LEFT JOIN document_corpora c ON c.document_id=d.id WHERE d.id=? AND d.deleted_at=''`, doc).Scan(&rev, &fp)
+	err := l.server.Store.DB.QueryRowContext(ctx, `SELECT coalesce(c.revision,''),coalesce(c.fingerprint,'') FROM documents d LEFT JOIN document_corpora c ON c.document_id=d.id WHERE d.id=? AND `+liveLibraryPapers, doc).Scan(&rev, &fp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return reject("paper_unavailable")
 	}
