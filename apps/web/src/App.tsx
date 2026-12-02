@@ -92,7 +92,6 @@ import { filterDocuments, initialFilters } from "./library";
 import { GuideHost } from "./guide/GuideHost";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
-import { useModifiedOriginalNotice } from "./original-integrity";
 import { ActiveRunsIndicator } from "./chat/ActiveRunsIndicator";
 import { getLibraryChats } from "./chat/useLibraryChat";
 // Scan detection may finish without changing processing rows, so every poll
@@ -130,7 +129,6 @@ export function App() {
   const { jobs, error: processingError } = useProcessing(pollOCR);
   useEffect(() => observeReparsedLayouts(jobs), [jobs]);
   useUpdateProgress();
-  useModifiedOriginalNotice(allDocuments);
   const jobsById = useMemo(
     () => new Map(jobs.map((job) => [job.documentId, job])),
     [jobs],
@@ -1081,6 +1079,9 @@ export function App() {
               <DialogTitle className="flex items-center gap-2">
                 <Command size={18} />
                 快速查找
+                <kbd className="rounded border border-border bg-muted px-1.5 font-sans text-xs font-normal text-muted-foreground">
+                  {isMac() ? "⌘ K" : "Ctrl K"}
+                </kbd>
               </DialogTitle>
               <DialogDescription>
                 搜索书库与设置，或打开常用操作。

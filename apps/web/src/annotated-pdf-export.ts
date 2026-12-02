@@ -1,28 +1,21 @@
 import { readPDFOutline } from "./readers/pdf-outline";
 import { buildNavigation } from "./navigation-model";
-import type { Annotation, Document } from "@neoread/core";
+import type { Document } from "@neoread/core";
 import { api, publicationURL } from "@neoread/api";
 import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { toast } from "sonner";
-import { downloadBlob, fileTitle } from "./download";
 import { annotatedPDF } from "./readers/pdf-export";
 
-/** Saves a copy of the PDF with NeoRead's annotations written into it. */
-export async function exportAnnotatedPDF(
-  doc: Document,
-  kinds?: Annotation["kind"][],
-) {
+/** A copy of the PDF with NeoRead's annotations and navigation written into it. */
+export async function annotatedPDFBlob(doc: Document, signal: AbortSignal) {
   const [annotations, messages, navigation, blocks] = await Promise.all([
-    api.annotations(doc.id),
-    api.messages(doc.id),
+    api.annotations(doc.id, signal),
+    api.messages(doc.id, signal),
     api.navigation(doc.id),
-    api.blocks(doc.id),
+    api.blocks(doc.id, signal),
   ]);
+  signal.throwIfAborted();
   const marks = annotations.filter(
-    (a) =>
-      a.kind !== "bookmark" &&
-      a.location.type === "pdf" &&
-      (!kinds || kinds.includes(a.kind)),
+    (a) => a.kind !== "bookmark" && a.location.type === "pdf",
   );
 
   // Loaded on demand so the library does not carry the PDF engine.
@@ -49,32 +42,8 @@ export async function exportAnnotatedPDF(
         ).filter((item) => !item.id.startsWith("page-")),
     },
   );
-  downloadBlob(
-    new Blob([result.bytes as Uint8Array<ArrayBuffer>], {
-      type: "application/pdf",
-    }),
-    `${fileTitle(doc.title)}-${result.exported ? "批注" : result.navigationExported ? "目录" : "原文"}.pdf`,
-  );
-  return result;
-}
-
-/** Runs the export with progress and result toasts. */
-export function exportAnnotatedPDFWithToast(
-  doc: Document,
-  kinds?: Annotation["kind"][],
-) {
-  const id = toast.loading("正在导出 PDF…");
-  return exportAnnotatedPDF(doc, kinds).then(
-    ({ exported, skipped, navigationExported }) =>
-      toast.success(
-        `已导出 ${exported} 条批注${navigationExported ? `、${navigationExported} 个导航条目` : ""}`,
-        {
-          id,
-          description: skipped
-            ? `${skipped} 条为译文批注或无法定位，未写入`
-            : undefined,
-        },
-      ),
-    (error: Error) => toast.error(error.message, { id }),
-  );
+  signal.throwIfAborted();
+  return new Blob([result.bytes as Uint8Array<ArrayBuffer>], {
+    type: "application/pdf",
+  });
 }

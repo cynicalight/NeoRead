@@ -279,8 +279,6 @@ export interface TagBoard {
   match: "all" | "any";
 }
 export interface Document {
-  /** The stored original was edited after import and must be imported again. */
-  originalModified?: boolean;
   category: DocumentCategory;
   categorySource: "default" | "ai" | "manual";
   classificationStatus: "idle" | "pending" | "running" | "failed" | "done";
@@ -461,6 +459,10 @@ export interface ReaderTheme {
   textReflow?: boolean;
   /** Show only reflowed source text in PDF original mode. */
   sourceReflow?: boolean;
+  /** Translation panes show formula images instead of their conversion. */
+  formulaOriginal?: boolean;
+  /** Translation panes show table images instead of their conversion; on unless false. */
+  tableOriginal?: boolean;
   /** Clicking a paragraph centers and outlines it, with or without reflow. */
   blockFocus?: boolean;
   translationFontWeight?: "normal" | "bold";
@@ -508,7 +510,7 @@ export interface HighlightColor {
   label: string;
 }
 export const defaultTheme: ReaderTheme = {
-  documentTabs: false,
+  documentTabs: true,
   reducedMotion: false,
   autoCopySelection: false,
   autoTranslatePDF: true,
@@ -534,6 +536,8 @@ export const defaultTheme: ReaderTheme = {
   linkTranslationAnnotations: true,
   textReflow: false,
   sourceReflow: false,
+  formulaOriginal: false,
+  tableOriginal: true,
   blockFocus: true,
   epubFlow: "scroll",
   alwaysShowAnnotationCards: true,

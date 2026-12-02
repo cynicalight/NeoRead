@@ -198,14 +198,16 @@ export function DocumentOverviewDialog({
                         key={block}
                         variant="ghost"
                         size="xs"
-                        className="ml-1"
+                        className="ml-1 max-w-full align-middle"
                         onClick={() => void navigate(source.location)}
                         aria-label={`查看${title}的原文`}
                       >
                         <BookOpen className="size-3" />
-                        {source.location.type === "pdf"
-                          ? `第 ${source.location.page} 页`
-                          : source.label || "原文"}
+                        <span className="truncate">
+                          {source.location.type === "pdf"
+                            ? `第 ${source.location.page} 页`
+                            : source.label || "原文"}
+                        </span>
                       </Button>
                     )
                   );
@@ -222,7 +224,7 @@ export function DocumentOverviewDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-h-[85vh] grid-cols-1 overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[85vh] grid-cols-1 overflow-y-auto wrap-anywhere sm:max-w-2xl">
         <DialogHeader className="min-w-0 pr-8">
           <DialogTitle className="flex items-center gap-2">
             <BookOpen className="size-5" />

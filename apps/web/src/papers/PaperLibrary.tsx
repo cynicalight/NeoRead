@@ -1,5 +1,3 @@
-import { TriangleAlert } from "lucide-react";
-import { modifiedOriginalLabel } from "../original-integrity";
 import { launchLibraryAgent } from "../chat/useLibraryChat";
 import { usePaperColumns } from "./PaperColumns";
 import { setPaperDragImage } from "./paper-drag-image";
@@ -199,8 +197,8 @@ export function PaperLibrary({
   onSettings,
 }: PaperLibraryProps) {
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
-  // Default to import order, newest first, so new papers appear at the top.
-  const sort: PaperSort = prefs.sort || "added";
+  // Default to recent activity, newest first; an import counts as the first open.
+  const sort: PaperSort = prefs.sort || "opened";
   const reverse = !!prefs.sortReverse;
   const columnControls = usePaperColumns(prefs);
   const ui = usePaperUI();
@@ -255,7 +253,6 @@ export function PaperLibrary({
   const [tagging, setTagging] = useState<string[] | null>(null);
   const [journalRankConfig, setJournalRankConfig] =
     useState<JournalRankConfig | null>(null);
-  const [journalRankRefresh, setJournalRankRefresh] = useState(0);
   useEffect(() => {
     let mounted = true;
     const load = () =>
@@ -265,14 +262,11 @@ export function PaperLibrary({
           if (mounted) setJournalRankConfig(value);
         })
         .catch(() => {});
-    const refresh = () => setJournalRankRefresh((value) => value + 1);
     load();
     window.addEventListener("neoread:journal-rank-config", load);
-    window.addEventListener("neoread:journal-rank-refresh", refresh);
     return () => {
       mounted = false;
       window.removeEventListener("neoread:journal-rank-config", load);
-      window.removeEventListener("neoread:journal-rank-refresh", refresh);
     };
   }, []);
   const tags = paperTags(documents);
@@ -295,7 +289,7 @@ export function PaperLibrary({
     void savePaperPreferences((p) => ({
       ...p,
       sort: next,
-      sortReverse: (p.sort || "added") === next ? !p.sortReverse : false,
+      sortReverse: (p.sort || "opened") === next ? !p.sortReverse : false,
     }));
   const groups = useMemo(() => {
     if (view !== "duplicates") return [];
@@ -709,7 +703,6 @@ export function PaperLibrary({
         picked={picked.has(doc.id)}
         colors={paperColors(doc, prefs.colorCategories)}
         journalRankConfig={journalRankConfig}
-        journalRankRefresh={journalRankRefresh}
         dragIds={() => (picked.has(doc.id) ? [...picked] : [doc.id])}
         onActivate={(e) => {
           if (picking || e.metaKey || e.ctrlKey || e.shiftKey)
@@ -1555,7 +1548,6 @@ function PaperRow({
   picked,
   colors,
   journalRankConfig,
-  journalRankRefresh,
   columns,
   card,
   showAuthors,
@@ -1578,7 +1570,6 @@ function PaperRow({
   picked: boolean;
   colors: { name: string; color: string }[];
   journalRankConfig: JournalRankConfig | null;
-  journalRankRefresh: number;
   /** Table columns; the row renders as a list row without them. */
   columns?: TableColumn[];
   /** Render as a cover card in the paper grid. */
@@ -1656,14 +1647,6 @@ function PaperRow({
         )}
         {doc.favorite && (
           <Star className="mr-1 inline size-3 fill-current text-amber-500" />
-        )}
-        {doc.originalModified && (
-          <span
-            aria-label={modifiedOriginalLabel}
-            title={modifiedOriginalLabel}
-          >
-            <TriangleAlert className="mr-1 inline size-3.5 text-destructive" />
-          </span>
         )}
         {doc.title}
       </span>
@@ -1891,7 +1874,6 @@ function PaperRow({
                       venue={doc.metadata.venue || ""}
                       venueShort={doc.metadata.venueShort}
                       config={journalRankConfig}
-                      refreshRevision={journalRankRefresh}
                     />
                   </div>
                 </TableCell>
@@ -1988,7 +1970,6 @@ function PaperRow({
                 venue={doc.metadata.venue || ""}
                 venueShort={doc.metadata.venueShort}
                 config={journalRankConfig}
-                refreshRevision={journalRankRefresh}
               />
             </div>
             <div className="paper-row-meta">

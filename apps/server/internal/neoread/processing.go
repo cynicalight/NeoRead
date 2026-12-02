@@ -417,7 +417,7 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	workers.Add(1)
 	go func() { defer workers.Done(); s.conversionWorker(ctx) }()
 	workers.Add(1)
-	go func() { defer workers.Done(); s.originalIntegrityWorker(ctx) }()
+	go func() { defer workers.Done(); s.sealOriginals(ctx) }()
 	workers.Add(1)
 	go func() {
 		defer workers.Done()

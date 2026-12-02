@@ -335,7 +335,9 @@ kbd {
   letter-spacing: -0.01em;
 }
 .library-mode-label {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   animation: library-mode-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 @keyframes library-mode-in {
@@ -950,6 +952,7 @@ kbd {
   }
 }
 .navigation-row {
+  position: relative;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -976,16 +979,107 @@ kbd {
   cursor: not-allowed;
   outline: 1px dashed var(--muted-foreground);
 }
-.navigation-toggle,
-.navigation-toggle-space {
-  width: 20px;
-  height: 24px;
-  flex: 0 0 20px;
+.navigation-row.drag-source {
+  opacity: 0.4;
+}
+/* Multi-entry drag image: a titled card over up to two offset layers. */
+.navigation-drag-stack {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 10000;
+  display: grid;
+  width: min(240px, 80vw);
+  padding: 0 8px 8px 0;
+  pointer-events: none;
+  contain: layout paint;
+  font-size: 12px;
+  line-height: 18px;
+}
+.navigation-drag-card,
+.navigation-drag-layer {
+  grid-area: 1 / 1;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--popover);
+}
+.navigation-drag-layer {
+  transform: translate(
+    calc(var(--depth) * 4px),
+    calc(var(--depth) * 4px)
+  );
+}
+.navigation-drag-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 10px;
+  color: var(--popover-foreground);
+  box-shadow: 0 3px 12px #0002;
+}
+.navigation-drag-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.navigation-drag-count {
+  flex: none;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+/* Copies of the dragged rows flying into the stack under the pointer. */
+.navigation-drag-gather {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  pointer-events: none;
+}
+.navigation-drag-gather > .navigation-row {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  transform-origin: 0 0;
+  background: var(--popover);
+  box-shadow: 0 3px 12px #0002;
+}
+/* Branches swap the trailing page number for the toggle on hover. */
+.navigation-toggle.navigation-toggle {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity 150ms ease,
+    transform 150ms ease;
+}
+.navigation-row:is(:hover, :focus-visible, :has(:focus-visible))
+  > .navigation-toggle {
+  opacity: 1;
+  transform: none;
+}
+.navigation-row:is(:hover, :focus-visible, :has(:focus-visible)):has(
+    > .navigation-toggle
+  )
+  .navigation-page {
+  opacity: 0;
+  transform: scale(0.8);
+}
+/* Labels stay put: rows without a page number reserve the toggle's slot. */
+.navigation-row:has(> .navigation-toggle):not(:has(.navigation-page))
+  .navigation-link {
+  padding-right: 28px;
 }
 .navigation-chevron {
   width: 12px;
   height: 12px;
-  transition: transform 160ms ease;
+  transition: transform 150ms ease;
 }
 .navigation-toggle[aria-expanded="true"] .navigation-chevron {
   transform: rotate(90deg);
@@ -998,7 +1092,7 @@ kbd {
   min-width: 0;
   height: auto;
   min-height: 28px;
-  padding: 4px 10px 4px 4px;
+  padding: 4px 10px 4px 8px;
   gap: 6px;
   font-size: 11px;
   line-height: 1.6;
@@ -1013,11 +1107,16 @@ kbd {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.navigation-link small {
+.navigation-page {
   flex-shrink: 0;
+  min-width: 16px;
   font-size: 10px;
+  text-align: right;
   opacity: 0.6;
   margin-left: auto;
+  transition:
+    opacity 150ms ease,
+    transform 150ms ease;
 }
 .navigation-rename {
   min-width: 0;
@@ -1037,6 +1136,8 @@ kbd {
   opacity: 0;
 }
 :root[data-reduced-motion="true"] {
+  .navigation-toggle.navigation-toggle,
+  .navigation-page,
   .navigation-chevron,
   .navigation-children {
     transition: none;
@@ -3483,17 +3584,6 @@ body[data-resizing] * {
   font-size: 10px;
   color: var(--destructive);
 }
-.journal-rank-refresh {
-  position: absolute;
-  top: 0;
-  right: 0;
-  background: var(--background);
-  opacity: 0;
-}
-.journal-rank-badges:hover .journal-rank-refresh,
-.journal-rank-refresh:focus-visible {
-  opacity: 1;
-}
 .dark .journal-rank-badge[data-tone="high"] {
   color: #e6afea;
 }
@@ -4087,7 +4177,6 @@ textarea.paper-title-input {
   border-radius: 6px;
 }
 .attachment-pdf-container {
-  --viewer-container-height: 100%;
   scrollbar-gutter: stable;
 }
 .attachment-preview-dialog .pdfViewer {

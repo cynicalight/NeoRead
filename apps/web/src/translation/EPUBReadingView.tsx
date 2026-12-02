@@ -57,7 +57,7 @@ import {
   TranslationHover,
   translationBlockAction,
 } from "./translation-block-actions";
-import { paragraphTools } from "./paragraph-tools";
+import { originalAssets, paragraphTools } from "./paragraph-tools";
 import { useStableHandlers } from "./useStableHandlers";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
 
@@ -96,6 +96,7 @@ export function EPUBReadingView({
 }) {
   const mode = readingMode === "reflow" ? "parallel" : readingMode;
   const reflow = theme.textReflow === true;
+  const assets = originalAssets(theme);
   const [companions, setCompanions] = useState<Map<string, HTMLElement>>(
     () => new Map(),
   );
@@ -213,13 +214,14 @@ export function EPUBReadingView({
       () => rowEvents.leave(),
       // Retranslating lives in the paragraph's hover capsule.
       (block) => {
-        const { translations, processing } = live.current;
+        const { translations, processing, assets } = live.current;
         return paragraphTools(
           block,
           translations.find((t) => t.blockId === block.id),
           {
             paused:
               processing?.enabled === false || processing?.status === "paused",
+            ...assets,
           },
         ).map((tool) => ({ ...tool, run: () => rowEvents.retry(block.id) }));
       },
@@ -265,6 +267,7 @@ export function EPUBReadingView({
     chapter,
     reflow,
     processing,
+    assets,
   });
   live.current = {
     mode,
@@ -275,6 +278,7 @@ export function EPUBReadingView({
     chapter,
     reflow,
     processing,
+    assets,
   };
   useSentenceMarks(
     root,
@@ -1111,6 +1115,7 @@ export function EPUBReadingView({
                       processing?.enabled === false ||
                       processing?.status === "paused"
                     }
+                    {...assets}
                     retry={() => retry(id)}
                   />,
                   node,
@@ -1215,6 +1220,8 @@ export function EPUBReadingView({
                   focused={focusedBlock === block.id}
                   documentId={doc.id}
                   paused={paused}
+                  formulaOriginal={assets.formulaOriginal}
+                  tableOriginal={assets.tableOriginal}
                   events={rowEvents}
                 />
               ))}
@@ -1244,6 +1251,8 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
   focused,
   documentId,
   paused,
+  formulaOriginal,
+  tableOriginal,
   events,
 }: {
   block: EPUBReadingBlock;
@@ -1251,6 +1260,8 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
   focused: boolean;
   documentId: string;
   paused: boolean;
+  formulaOriginal: boolean;
+  tableOriginal: boolean;
   events: EPUBRowEvents;
 }) {
   const retry = useCallback(() => events.retry(block.id), [events, block.id]);
@@ -1279,6 +1290,8 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
           documentId={documentId}
           translation={translation}
           paused={paused}
+          formulaOriginal={formulaOriginal}
+          tableOriginal={tableOriginal}
           retry={retry}
           inlineTools={false}
         />
