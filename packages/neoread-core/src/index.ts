@@ -508,7 +508,7 @@ export interface HighlightColor {
   label: string;
 }
 export const defaultTheme: ReaderTheme = {
-  documentTabs: false,
+  documentTabs: true,
   reducedMotion: false,
   autoCopySelection: false,
   autoTranslatePDF: true,
