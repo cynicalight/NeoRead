@@ -88,6 +88,8 @@ export class SentenceHover {
       to: 0,
       start: 0,
     };
+    // Below saved marks (priority 1), so their colors stay on top.
+    layer.highlight.priority = 0;
     this.setRanges(layer, visible);
     this.current = layer;
     this.fade(layer, 1);
