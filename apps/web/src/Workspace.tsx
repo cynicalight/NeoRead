@@ -1539,7 +1539,6 @@ export function Workspace({
               <div className="reader-edge-nav">
                 <IconButton
                   label="目录与搜索"
-                  active={left}
                   expanded={left}
                   onClick={() => setLeft(!left)}
                 >
