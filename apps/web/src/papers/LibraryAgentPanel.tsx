@@ -151,10 +151,9 @@ export default function LibraryAgentPanel({
     session.subscribe,
     () => session.getSnapshot().messages,
   );
-  const contextLimit = useReaderStore((s) => s.theme.documentContextTokens);
   const contextMeter = useMemo(
-    () => contextWindowSummary(messages, contextLimit),
-    [messages, contextLimit],
+    () => contextWindowSummary(messages),
+    [messages],
   );
   const busy = library.creating || streaming;
   const disabled = busy || modelSaving || library.updatingScope;
@@ -448,7 +447,7 @@ export default function LibraryAgentPanel({
                     ? "text-amber-600 dark:text-amber-400"
                     : "text-muted-foreground"
                 }`}
-                title={`最近一轮输入 ${formatCompactTokens(contextMeter.usedTokens)} / ${formatCompactTokens(contextMeter.limitTokens)} tokens（可用 /compact 压缩）`}
+                title={`上次模型调用的输入 ${formatCompactTokens(contextMeter.usedTokens)} / ${formatCompactTokens(contextMeter.limitTokens)} tokens（可用 /compact 压缩）`}
               >
                 上下文 {contextMeter.percent}%
               </span>

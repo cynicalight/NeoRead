@@ -111,7 +111,7 @@ func TestPiEffortKeepsSessionAndModelChangeStartsNewHistory(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if u := history[len(history)-1].Usage; u == nil || u.TotalTokens != 8 || u.Calls != 1 {
+				if u := history[len(history)-1].Usage; u == nil || u.TotalTokens != 8 || u.Calls != 1 || u.LastInputTokens != 6 || u.ContextWindow != defaultDocumentContextTokens {
 					t.Fatalf("missing saved turn usage: %+v", u)
 				}
 				var entries []struct{ ID, Type string }
@@ -249,5 +249,20 @@ for await (const line of lines) {
 				original = item
 			}
 		}
+	}
+}
+
+func TestTurnUsageTracksLastRequestAlongsideCumulativeTokens(t *testing.T) {
+	chat := &chatInput{}
+	sink := chat.turnUsageSink("model", 128000, nil)
+	for _, input := range []int64{24000, 32000} {
+		err := sink(UsageCall{Status: "complete", Models: []ModelTokens{{Model: "model", Tokens: &TokenCounts{InputTokens: input, OutputTokens: 100, TotalTokens: input + 100}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	usage := chat.usageSnapshot()
+	if usage == nil || usage.InputTokens != 56000 || usage.LastInputTokens != 32000 || usage.ContextWindow != 128000 {
+		t.Fatal(usage)
 	}
 }

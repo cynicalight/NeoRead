@@ -54,12 +54,13 @@ const known = new Set([
 function isTurnUsage(
   data: Record<string, unknown>,
 ): data is Record<string, unknown> & ChatTurnUsage {
-  const count = (value: unknown) =>
+  const count = (value: unknown): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   const required = ["inputTokens", "outputTokens", "totalTokens"];
   const optional = [
     "cachedInputTokens",
     "cacheWriteInputTokens",
+    "lastInputTokens",
     "calls",
     "elapsedMs",
   ];
@@ -68,7 +69,9 @@ function isTurnUsage(
     Object.entries(data).every(([key, value]) =>
       key === "model"
         ? typeof value === "string"
-        : required.includes(key) || (optional.includes(key) && count(value)),
+        : key === "contextWindow"
+          ? count(value) && value > 0
+          : required.includes(key) || (optional.includes(key) && count(value)),
     )
   );
 }

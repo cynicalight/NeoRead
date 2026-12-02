@@ -6406,6 +6406,10 @@ export interface components {
             model?: string;
             /** @description Includes cache reads and writes. */
             inputTokens: number;
+            /** @description Input tokens including cache reads and writes in the last model call. */
+            lastInputTokens?: number;
+            /** @description Effective context window of the last model call, in tokens. */
+            contextWindow?: number;
             outputTokens: number;
             totalTokens: number;
             cachedInputTokens?: number;

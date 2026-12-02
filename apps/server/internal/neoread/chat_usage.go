@@ -8,6 +8,8 @@ import (
 
 type ChatTurnUsage struct {
 	Model                 string `json:"model,omitempty"`
+	LastInputTokens       int64  `json:"lastInputTokens,omitempty"`
+	ContextWindow         int    `json:"contextWindow,omitempty"`
 	InputTokens           int64  `json:"inputTokens"`
 	OutputTokens          int64  `json:"outputTokens"`
 	TotalTokens           int64  `json:"totalTokens"`
@@ -17,7 +19,7 @@ type ChatTurnUsage struct {
 	ElapsedMs             int64  `json:"elapsedMs,omitempty"`
 }
 
-func (c *chatInput) turnUsageSink(model string, persist func(UsageCall) error) func(UsageCall) error {
+func (c *chatInput) turnUsageSink(model string, window int, persist func(UsageCall) error) func(UsageCall) error {
 	return func(call UsageCall) error {
 		if persist != nil {
 			if err := persist(call); err != nil {
@@ -27,13 +29,13 @@ func (c *chatInput) turnUsageSink(model string, persist func(UsageCall) error) f
 		// API streaming updates the same ledger row as metrics arrive. Only its
 		// terminal snapshot counts as a call. Pi sends one terminal event per call.
 		if call.Status != "running" {
-			c.addUsage(call, model)
+			c.addUsage(call, model, window)
 		}
 		return nil
 	}
 }
 
-func (c *chatInput) addUsage(call UsageCall, model string) {
+func (c *chatInput) addUsage(call UsageCall, model string, window int) {
 	c.usageMu.Lock()
 	defer c.usageMu.Unlock()
 	u := &c.usage
@@ -47,6 +49,8 @@ func (c *chatInput) addUsage(call UsageCall, model string) {
 			model = m.Model
 		}
 		u.Model = model
+		u.LastInputTokens = t.InputTokens
+		u.ContextWindow = window
 		u.InputTokens += t.InputTokens
 		u.OutputTokens += t.OutputTokens
 		u.TotalTokens += t.TotalTokens
@@ -98,7 +102,7 @@ func (s *Store) restoreChatUsage(ctx context.Context, c *chatInput) error {
 		if err := json.Unmarshal([]byte(raw), &call); err != nil {
 			return err
 		}
-		c.addUsage(call, c.piResume.Model)
+		c.addUsage(call, c.piResume.Model, 0)
 	}
 	return rows.Err()
 }

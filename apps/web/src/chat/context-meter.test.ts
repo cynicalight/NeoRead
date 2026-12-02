@@ -16,7 +16,7 @@ describe("context-meter", () => {
     expect(contextWindowSummary(messages)).toBeUndefined();
   });
 
-  it("uses the latest assistant inputTokens against configured context limit", () => {
+  it("uses one model request and its effective window even after several tool calls", () => {
     const messages: Message[] = [
       {
         id: "m1",
@@ -32,10 +32,11 @@ describe("context-meter", () => {
         role: "assistant",
         content: "newer",
         createdAt: "2026-12-01T00:01:00Z",
-        usage: { inputTokens: 85_000, outputTokens: 800, totalTokens: 85_800 },
+        usage: { lastInputTokens: 85_000, contextWindow: 100_000, calls: 4, inputTokens: 300_000, outputTokens: 800, totalTokens: 300_800 },
       },
     ];
-    const meter = contextWindowSummary(messages, 100_000)!;
+    expect(contextWindowSummary(messages.slice(0, 1))).toBeUndefined();
+    const meter = contextWindowSummary(messages)!;
     expect(meter.usedTokens).toBe(85_000);
     expect(meter.limitTokens).toBe(100_000);
     expect(meter.percent).toBe(85);

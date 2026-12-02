@@ -764,6 +764,8 @@ export interface WebSource {
 }
 export interface ChatTurnUsage {
   model?: string;
+  lastInputTokens?: number;
+  contextWindow?: number;
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;

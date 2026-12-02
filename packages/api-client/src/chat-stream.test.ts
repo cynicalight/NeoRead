@@ -109,6 +109,8 @@ describe("frozen SSE consumption", () => {
         cacheWriteInputTokens: 0,
         elapsedMs: 150,
         calls: 2,
+        contextWindow: 64000,
+        lastInputTokens: 5,
       },
     ])
       expect(
@@ -120,6 +122,8 @@ describe("frozen SSE consumption", () => {
     { outputTokens: -1 },
     { inputTokens: "1" },
     { calls: 1.5 },
+    { contextWindow: 0 },
+    { lastInputTokens: -1 },
     { cachedInputTokens: -2 },
     { cacheWriteInputTokens: null },
     { model: 3 },

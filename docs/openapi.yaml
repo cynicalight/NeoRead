@@ -7775,6 +7775,8 @@
                 {
                   "model": { "type": "string" },
                   "inputTokens": { "type": "integer", "minimum": 0, "description": "Includes cache reads and writes." },
+                  "lastInputTokens": { "type": "integer", "minimum": 0, "description": "Input tokens including cache reads and writes in the last model call." },
+                  "contextWindow": { "type": "integer", "minimum": 1, "description": "Effective context window of the last model call, in tokens." },
                   "outputTokens": { "type": "integer", "minimum": 0 },
                   "totalTokens": { "type": "integer", "minimum": 0 },
                   "cachedInputTokens": { "type": "integer", "minimum": 0 },

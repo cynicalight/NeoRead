@@ -375,10 +375,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 
 	endpoint := resolveAPIEndpoint(c)
-	if a != nil {
-		if override := a.server.documentContextOverride(); override > 0 {
-			req.ContextWindow = override
-		}
+	server := in.Chat.server
+	if server == nil && a != nil {
+		server = a.server
+	}
+	if server != nil {
+		req.ContextWindow, _ = resolveDocumentContext(req.ContextWindow, server.documentContextOverride(), "model")
 	}
 	request, _, window := newPiRequest(c, req)
 	request.Prompt, request.System = in.Prompt, chatInstructions
@@ -560,7 +562,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			a.run.publishReadSources(a.ID, reads)
 		}
 	}
-	usageSink := in.Chat.turnUsageSink(req.Model, in.UsageSink)
+	usageSink := in.Chat.turnUsageSink(req.Model, window, in.UsageSink)
 	resources := agentToolContext{chat: in.Chat, document: a}
 	if library != nil {
 		resources.allowDocument = library.containsDocument

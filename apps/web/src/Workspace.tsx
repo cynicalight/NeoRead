@@ -546,8 +546,8 @@ export function Workspace({
     : emptySession;
   const chat = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const contextMeter = useMemo(
-    () => contextWindowSummary(chat.messages, theme.documentContextTokens),
-    [chat.messages, theme.documentContextTokens],
+    () => contextWindowSummary(chat.messages),
+    [chat.messages],
   );
   const compactCurrentSession = async () => {
     if (!currentSession || sending || chat.busy) return;
@@ -2084,7 +2084,7 @@ export function Workspace({
                               ? "text-amber-600 dark:text-amber-400"
                               : "text-muted-foreground"
                           }`}
-                          title={`最近一轮输入 ${formatCompactTokens(contextMeter.usedTokens)} / ${formatCompactTokens(contextMeter.limitTokens)} tokens（可用 /compact 压缩）`}
+                          title={`上次模型调用的输入 ${formatCompactTokens(contextMeter.usedTokens)} / ${formatCompactTokens(contextMeter.limitTokens)} tokens（可用 /compact 压缩）`}
                         >
                           上下文 {contextMeter.percent}%
                         </span>
