@@ -162,7 +162,8 @@ func TestLibraryChatSSEUsageMentionsReplayAndStop(t *testing.T) {
 			Messages []toolCompletionMessage
 			Tools    []any
 		}
-		if json.NewDecoder(r.Body).Decode(&payload) != nil {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil || json.Unmarshal(raw, &payload) != nil {
 			t.Error("bad provider request")
 			return
 		}
@@ -191,6 +192,9 @@ func TestLibraryChatSSEUsageMentionsReplayAndStop(t *testing.T) {
 			data := map[string]any{"choices": []any{map[string]any{"index": 0, "delta": map[string]string{"content": "Result [" + key + "]"}, "finish_reason": "stop"}}, "usage": map[string]int{"prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11}}
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", jsonText(data))
 		case 3:
+			if strings.Contains(string(raw), "spectral adaptation") || strings.Contains(string(raw), "mention-pdf") || strings.Contains(string(raw), key) {
+				t.Error("a previous turn's mentioned paper reached the provider")
+			}
 			close(started)
 			select {
 			case <-release:
@@ -285,15 +289,22 @@ func TestLibraryToollessChatCachePrefixAndScope(t *testing.T) {
 				user = jsonText(m.Content)
 			}
 		}
-		if calls.Add(1) == 1 {
+		call := calls.Add(1)
+		if call == 1 {
 			firstSystem = system
 			if !strings.Contains(user, "spectral adaptation") || !strings.Contains(user, "COBALT-19") {
 				t.Error("round robin omitted matching paper")
 			}
-		} else if system != firstSystem || strings.Contains(user, "spectral adaptation") {
-			t.Error("dynamic scope in prefix or old scope in new retrieval")
+			writeConversationReply(w, "Prior answer discusses the private sample", "")
+			return
 		}
-		writeConversationReply(w, "saved", "")
+		if system != firstSystem || !strings.Contains(user, "COBALT-19") || strings.Contains(string(raw), "spectral adaptation") || strings.Contains(string(raw), "private sample") {
+			t.Error("provider received an out-of-scope question, passage or answer, or lost scoped retrieval")
+		}
+		if call > 2 && !strings.Contains(string(raw), "Current scope answer") {
+			t.Error("provider lost prior answer under unchanged scope")
+		}
+		writeConversationReply(w, "Current scope answer", "")
 	}))
 	defer up.Close()
 	cfg := configureContinueTestAPI(t, s, up.URL)
@@ -305,17 +316,29 @@ func TestLibraryToollessChatCachePrefixAndScope(t *testing.T) {
 	}
 	session := createLibraryTest(t, s, "{}")
 	path := librarySessionsPath + "/" + session.ID
-	for _, effort := range []string{"low", "high"} {
-		if effort == "high" {
+	for turn, effort := range []string{"low", "high", "high", "low"} {
+		question := "cobalt"
+		if turn == 0 {
+			question = "cobalt private sample"
+		}
+		if turn == 2 {
+			// A new provider or missing cache rebuilds from the scoped transcript.
+			userDataExec(t, s, "DELETE FROM library_chat_conversations WHERE session_id=?", session.ID)
+		}
+		if turn == 1 {
 			out := request(t, s, "PATCH", path, strings.NewReader(`{"scope":{"mode":"custom","documentIds":["doc"]}}`))
 			if out.Code != 200 {
 				t.Fatal(out.Code)
 			}
 		}
-		out := request(t, s, "POST", path+"/chat", strings.NewReader(jsonText(map[string]string{"question": "cobalt", "effort": effort})))
+		out := request(t, s, "POST", path+"/chat", strings.NewReader(jsonText(map[string]string{"question": question, "effort": effort})))
 		if !strings.Contains(out.Body.String(), "event: done") {
 			t.Fatal(out.Body.String())
 		}
+	}
+	visible := request(t, s, "GET", path+"/messages", nil)
+	if visible.Code != 200 || !strings.Contains(visible.Body.String(), "Prior answer discusses the private sample") || strings.Contains(visible.Body.String(), "libraryScopeKey") {
+		t.Fatal("scope change altered visible history or exposed internal context keys")
 	}
 	var count int
 	if err := s.Store.DB.QueryRow("SELECT count(*) FROM library_chat_conversations WHERE session_id=?", session.ID).Scan(&count); err != nil || count != 1 {
@@ -330,11 +353,13 @@ func TestLibraryCheckpointContinuesWithChangedPaper(t *testing.T) {
 	good := ep.DocumentID + "-" + ep.Passages[0].ID
 	var reads atomic.Int32
 	var resume atomic.Bool
+	var calls atomic.Int32
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if continueTestModels(w, r) {
 			return
 		}
 		raw, _ := io.ReadAll(r.Body)
+		calls.Add(1)
 		if !strings.Contains(string(raw), pdf.Passages[0].Text) {
 			reads.Add(1)
 			writeToolReply(w, "read_passage", jsonText(map[string]string{"blockId": bad}))
@@ -371,7 +396,25 @@ func TestLibraryCheckpointContinuesWithChangedPaper(t *testing.T) {
 	next := NewServer(store, "test-secret", "")
 	defer next.Close()
 	resume.Store(true)
-	out := request(t, next, "POST", path, strings.NewReader(jsonText(map[string]string{"continueRunId": run})))
+	before := calls.Load()
+	continueRun := func() *httptest.ResponseRecorder {
+		return request(t, next, "POST", path, strings.NewReader(jsonText(map[string]string{"continueRunId": run})))
+	}
+	userDataExec(t, next, "UPDATE documents SET library='books' WHERE id=?", pdf.DocumentID)
+	if out := continueRun(); out.Code != 409 || calls.Load() != before {
+		t.Fatal("checkpoint replayed a paper moved to books", out.Code)
+	}
+	userDataExec(t, next, "UPDATE documents SET library='papers' WHERE id=?", pdf.DocumentID)
+	var checkpointKey string
+	if err := store.DB.QueryRow("SELECT body->>'$.piCheckpoint.conversation.libraryScopeKey' FROM library_chat_runs WHERE id=?", run).Scan(&checkpointKey); err != nil {
+		t.Fatal(err)
+	}
+	userDataExec(t, next, "UPDATE library_chat_runs SET body=json_remove(body,'$.piCheckpoint.conversation.libraryScopeKey') WHERE id=?", run)
+	if out := continueRun(); out.Code != 409 || calls.Load() != before {
+		t.Fatal("checkpoint without scope provenance was replayed", out.Code)
+	}
+	userDataExec(t, next, "UPDATE library_chat_runs SET body=json_set(body,'$.piCheckpoint.conversation.libraryScopeKey',?) WHERE id=?", checkpointKey, run)
+	out := continueRun()
 	if out.Header().Get("X-NeoRead-Run-ID") != run || !strings.Contains(out.Body.String(), "event: done") || reads.Load() != 2 {
 		t.Fatal(out.Code, out.Body.String())
 	}

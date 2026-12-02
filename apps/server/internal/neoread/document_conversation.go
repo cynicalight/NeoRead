@@ -13,6 +13,7 @@ import (
 // One logical conversation per document and provider. Pi entries hold the continuation.
 // The UI transcript and per-turn protocol events remain in messages/agent_runs.
 type documentConversation struct {
+	LibraryScopeKey string                  `json:"libraryScopeKey,omitempty"`
 	PiEntries       json.RawMessage         `json:"piEntries,omitempty"`
 	SeenSources     map[string]bool         `json:"seenSources,omitempty"`
 	ID              string                  `json:"id"`

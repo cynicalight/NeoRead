@@ -18,7 +18,7 @@ type libraryHit struct {
 
 // The version map binds every FTS hit to the catalog snapshot without a
 // variable-length IN list (large libraries can exceed SQLite's binding limit).
-const scopedPassages = ` FROM document_passages_fts f JOIN documents d ON d.id=f.document_id AND d.deleted_at=''
+const scopedPassages = ` FROM document_passages_fts f JOIN documents d ON d.id=f.document_id AND ` + liveLibraryPapers + `
  JOIN document_corpora c ON c.document_id=d.id AND c.revision=f.revision
  JOIN json_each(?1) s ON s.key=f.document_id AND s.value->>0=f.revision AND s.value->>1=c.fingerprint `
 
@@ -38,9 +38,9 @@ func (l *libraryCorpus) checkVersions(ctx context.Context, db interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, doc string) error {
 	snapshot := l.versions(doc)
-	rows, err := db.QueryContext(ctx, `SELECT s.key,CASE WHEN d.id IS NULL OR d.deleted_at<>'' THEN 'paper_unavailable' ELSE 'paper_changed' END
- FROM json_each(?) s LEFT JOIN documents d ON d.id=s.key LEFT JOIN document_corpora c ON c.document_id=d.id
- WHERE d.id IS NULL OR d.deleted_at<>'' OR c.revision IS NULL OR c.revision<>s.value->>0 OR c.fingerprint<>s.value->>1`, jsonText(snapshot))
+	rows, err := db.QueryContext(ctx, `SELECT s.key,CASE WHEN d.id IS NULL THEN 'paper_unavailable' ELSE 'paper_changed' END
+ FROM json_each(?) s LEFT JOIN documents d ON d.id=s.key AND `+liveLibraryPapers+` LEFT JOIN document_corpora c ON c.document_id=d.id
+ WHERE d.id IS NULL OR c.revision IS NULL OR c.revision<>s.value->>0 OR c.fingerprint<>s.value->>1`, jsonText(snapshot))
 	if err != nil {
 		return err
 	}

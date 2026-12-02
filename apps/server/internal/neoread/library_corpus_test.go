@@ -13,7 +13,7 @@ import (
 func libraryFixture(t *testing.T) (*Server, *documentCorpus, *documentCorpus) {
 	t.Helper()
 	s, a := originalDocumentFixture(t)
-	userDataExec(t, s, `UPDATE documents SET tags='["Science","English"]',folders='["Research/Books"]' WHERE id='doc'`)
+	userDataExec(t, s, `UPDATE documents SET library='papers',tags='["Science","English"]',folders='["Research/Books"]' WHERE id='doc'`)
 	userDataExec(t, s, `INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,tags,folders,metadata)
  VALUES ('pdf-one','pdf','Example PDF','Author',12,?,?,'papers','["Science"]','["Research/Methods"]','{"date":"2024-01","venue":"Venue","remark":"note","translatedTitle":"示例"}')`, now(), now())
 	d, _ := s.Store.Document("pdf-one")
@@ -229,5 +229,25 @@ func TestLibraryPDFTranslationAndPageImage(t *testing.T) {
 	refs, err := l.verifiedReferences(t.Context(), "["+images[0].SourceID+"]")
 	if err != nil || len(refs) != 1 || refs[0].PageImage == nil || refs[0].DocumentID != pdf.DocumentID {
 		t.Fatal(refs, err)
+	}
+}
+
+func TestLibraryChatExcludesBooksInEveryScope(t *testing.T) {
+	s, _, _ := libraryFixture(t)
+	userDataExec(t, s, `INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,tags) VALUES
+	('private-pdf','pdf','Private PDF','',1,'','','books','["Private","Science"]'),
+	('private-epub','epub','Private EPUB','',1,'','','books','["Private","Science"]')`)
+	for _, scope := range []LibraryChatScope{{Mode: "all"}, {Mode: "filtered", Tags: []string{"Science"}}, {Mode: "custom", DocumentIDs: []string{"doc", "pdf-one", "private-pdf"}}} {
+		resources := discoveryContext(t, s, scope, ChatMention{Kind: "document", ID: "private-epub"})
+		l := resources.chat.Library
+		if len(l.papers) != 2 || l.containsDocument("private-pdf") || l.containsDocument("private-epub") {
+			t.Errorf("%s: unexpected catalog: %v", scope.Mode, l.byID)
+		}
+		for _, tool := range []string{"list_library_taxonomy", "filter_papers"} {
+			out := userDataResult(t, resources, tool, "{}")
+			if strings.Contains(strings.ToLower(jsonText(out)), "private") {
+				t.Errorf("%s: book metadata leaked in %s", scope.Mode, tool)
+			}
+		}
 	}
 }

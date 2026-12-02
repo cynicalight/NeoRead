@@ -58,6 +58,7 @@ type Annotation struct {
 	Tags []string `json:"tags,omitempty"`
 }
 type Message struct {
+	LibraryScopeKey string            `json:"libraryScopeKey,omitempty"`
 	Mentions        []ChatMention     `json:"mentions,omitempty"`
 	Proposals       []ActionProposal  `json:"proposals,omitempty"`
 	Usage           *ChatTurnUsage    `json:"usage,omitempty"`
