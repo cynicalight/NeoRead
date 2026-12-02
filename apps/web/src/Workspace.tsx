@@ -24,6 +24,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   Languages,
   ArrowLeft,
@@ -131,7 +132,7 @@ import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { EPUBReadingView } from "./translation/EPUBReadingView";
 import { PDFReadingView } from "./translation/PDFReadingView";
 import type { ReadingMode } from "./translation/reading-mode";
-import { useReaderStore } from "./store";
+import { documentTabsShown, useReaderStore } from "./store";
 import { scheduleProgress, flushProgress } from "./progress";
 import { pdfModeLocation, savePDFProgress } from "./pdf-progress";
 import { ReadingTextControls } from "./ReadingTextControls";
@@ -1251,95 +1252,139 @@ export function Workspace({
     setAnnotationTarget(null);
     void flushProgress().catch((e) => toast.error(e.message));
   }, [active, adapter]);
+  const tabsShown = useReaderStore(documentTabsShown);
+  // With document tabs, the active reader's controls live in the tab bar.
+  const [tabHosts, setTabHosts] = useState<{
+    actions: HTMLElement;
+    tab: HTMLElement;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const actions =
+      active && tabsShown
+        ? document.getElementById("document-tabbar-actions")
+        : null;
+    const tab = actions
+      ? document.getElementById(`document-tab-tools-${doc.id}`)
+      : null;
+    setTabHosts(actions && tab ? { actions, tab } : null);
+  }, [active, tabsShown, doc.id]);
+  const back = () => {
+    void flushProgress()
+      .then(onBack)
+      .catch((e) => toast.error(e.message));
+  };
+  const overviewLabel = "文档概要";
+  const actions = (
+    <div className="toolbar-actions">
+      {returnLocation && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={referenceBusy}
+          title={`返回阅读位置（${label(bindings.returnLocation)}）`}
+          onClick={() => void returnFromReference()}
+        >
+          <ArrowLeft className="size-3" />
+          返回阅读位置
+        </Button>
+      )}
+      <div ref={setReadingToolbar} data-tour="reading-modes" />
+      <span className="toolbar-divider" />
+      <IconButton label="添加书签" onClick={() => void annotate("bookmark")}>
+        <BookmarkPlus />
+      </IconButton>
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button size="icon-sm" variant="ghost" aria-label="阅读外观" />
+          }
+        >
+          <Type />
+        </PopoverTrigger>
+        <PopoverContent className="w-80">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-medium">阅读外观</h3>
+            <div ref={setSourceAutoCenterToolbar} />
+          </div>
+          <div className="space-y-4">
+            <AppearancePicker theme={theme} setTheme={setTheme} />
+            <ReadingTextControls
+              theme={theme}
+              setTheme={setTheme}
+              docType={doc.type}
+              readingMode={readingMode}
+            />
+          </div>
+        </PopoverContent>
+      </Popover>
+      <IconButton
+        label="Agent 与批注"
+        active={right}
+        expanded={right}
+        onClick={() => setRight(!right)}
+      >
+        <Sparkles />
+      </IconButton>
+      <IconButton label="设置" onClick={onSettings}>
+        <Settings2 />
+      </IconButton>
+    </div>
+  );
   return (
     <div className="workspace">
-      <header className="neoread-toolbar">
-        <div className="neoread-title-group">
-          <IconButton
-            label="返回书库"
-            onClick={() => {
-              void flushProgress()
-                .then(onBack)
-                .catch((e) => toast.error(e.message));
-            }}
-          >
-            <ArrowLeft />
-          </IconButton>
-          <IconButton
-            label="目录与搜索"
-            active={left}
-            expanded={left}
-            onClick={() => setLeft(!left)}
-          >
-            <PanelLeft />
-          </IconButton>
-          <IconButton label="文档概要" onClick={() => setOverviewOpen(true)}>
-            <BookOpen />
-          </IconButton>
-          <span className="toolbar-divider" />
-          <span className="neoread-title" title={doc.title}>
-            {doc.title}
-          </span>
-          <Badge variant="secondary">{doc.type.toUpperCase()}</Badge>
-        </div>
-        <div className="toolbar-actions">
-          {returnLocation && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={referenceBusy}
-              title={`返回阅读位置（${label(bindings.returnLocation)}）`}
-              onClick={() => void returnFromReference()}
-            >
-              <ArrowLeft className="size-3" />
-              返回阅读位置
-            </Button>
+      {tabsShown ? (
+        <>
+          {/* Background readers keep their controls mounted but out of layout,
+              so the reading views keep a toolbar host. */}
+          {tabHosts ? (
+            createPortal(actions, tabHosts.actions)
+          ) : (
+            <div hidden>{actions}</div>
           )}
-          <div ref={setReadingToolbar} data-tour="reading-modes" />
-          <span className="toolbar-divider" />
-          <IconButton
-            label="添加书签"
-            onClick={() => void annotate("bookmark")}
-          >
-            <BookmarkPlus />
-          </IconButton>
-          <Popover>
-            <PopoverTrigger
-              render={
-                <Button size="icon-sm" variant="ghost" aria-label="阅读外观" />
-              }
+          {tabHosts &&
+            createPortal(
+              <Button
+                className="document-tab-tool"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={overviewLabel}
+                title={overviewLabel}
+                onClick={() => setOverviewOpen(true)}
+              >
+                <BookOpen className="size-3" />
+              </Button>,
+              tabHosts.tab,
+            )}
+        </>
+      ) : (
+        <header className="neoread-toolbar">
+          <div className="neoread-title-group">
+            <IconButton label="返回书库" onClick={back}>
+              <ArrowLeft />
+            </IconButton>
+            <IconButton
+              label="目录与搜索"
+              active={left}
+              expanded={left}
+              onClick={() => setLeft(!left)}
             >
-              <Type />
-            </PopoverTrigger>
-            <PopoverContent className="w-80">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-medium">阅读外观</h3>
-                <div ref={setSourceAutoCenterToolbar} />
-              </div>
-              <div className="space-y-4">
-                <AppearancePicker theme={theme} setTheme={setTheme} />
-                <ReadingTextControls
-                  theme={theme}
-                  setTheme={setTheme}
-                  docType={doc.type}
-                  readingMode={readingMode}
-                />
-              </div>
-            </PopoverContent>
-          </Popover>
-          <IconButton
-            label="Agent 与批注"
-            active={right}
-            expanded={right}
-            onClick={() => setRight(!right)}
-          >
-            <Sparkles />
-          </IconButton>
-          <IconButton label="设置" onClick={onSettings}>
-            <Settings2 />
-          </IconButton>
-        </div>
-      </header>
+              <PanelLeft />
+            </IconButton>
+            <IconButton
+              label={overviewLabel}
+              onClick={() => setOverviewOpen(true)}
+            >
+              <BookOpen />
+            </IconButton>
+            <span className="toolbar-divider" />
+            <span className="neoread-title" title={doc.title}>
+              {doc.title}
+            </span>
+            <Badge variant="secondary">{doc.type.toUpperCase()}</Badge>
+          </div>
+          {actions}
+        </header>
+      )}
       <ResizablePanelGroup
         orientation="horizontal"
         className="neoread-panels"
@@ -1490,6 +1535,18 @@ export function Workspace({
               });
             }}
           >
+            {tabsShown && (
+              <div className="reader-edge-nav">
+                <IconButton
+                  label="目录与搜索"
+                  active={left}
+                  expanded={left}
+                  onClick={() => setLeft(!left)}
+                >
+                  <PanelLeft />
+                </IconButton>
+              </div>
+            )}
             {(() => {
               const ReadingView =
                 doc.type === "pdf" ? PDFReadingView : EPUBReadingView;

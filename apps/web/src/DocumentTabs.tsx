@@ -231,19 +231,13 @@ export function DocumentTabs({
   useEffect(() => {
     for (const id of tabIds) known.current!.add(id);
   });
-  // Fade the strip edges only where tabs are scrolled out of view.
+  // Fade the strip's start edge only where tabs are scrolled out of view.
   const hasTabs = documentTabsShown({ theme, tabIds, closedTabGroups });
   useEffect(() => {
     const element = strip.current;
     if (!element) return;
-    const update = () => {
-      const end = element.scrollWidth - element.clientWidth;
+    const update = () =>
       element.toggleAttribute("data-overflow-start", element.scrollLeft > 1);
-      element.toggleAttribute(
-        "data-overflow-end",
-        element.scrollLeft < end - 1,
-      );
-    };
     update();
     element.addEventListener("scroll", update, { passive: true });
     const observer =
@@ -347,6 +341,12 @@ export function DocumentTabs({
                     <LibraryIcon library={doc.library} />
                     <span>{doc.title}</span>
                   </TabsTrigger>
+                  {active?.id === doc.id && (
+                    <span
+                      id={`document-tab-tools-${doc.id}`}
+                      className="document-tab-tools"
+                    />
+                  )}
                   <Button
                     className="document-tab-close"
                     variant="ghost"
@@ -406,68 +406,74 @@ export function DocumentTabs({
                 </ContextMenuContent>
               </ContextMenu>
             ))}
-            <Button
-              className="document-tab-new"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="打开其他文档"
-              title="打开其他文档"
-              onClick={onNew}
-            >
-              <Plus />
-            </Button>
-          </div>
-        </TabsList>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
+            <div className="document-tab-new">
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="标签页列表"
-                title={`已打开 ${tabs.length} 份文档`}
-              />
-            }
-          >
-            <ChevronDown />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="w-auto max-w-64 min-w-44"
-          >
-            {tabs.map((doc) => (
-              <DropdownMenuItem
-                key={doc.id}
-                onClick={() => onSelect(doc)}
-                title={doc.title}
-                aria-current={active?.id === doc.id ? "page" : undefined}
+                aria-label="打开其他文档"
+                title="打开其他文档"
+                onClick={onNew}
               >
-                <LibraryIcon
-                  library={doc.library}
-                  className="size-3.5 text-muted-foreground"
-                />
-                <span className="min-w-0 flex-1 truncate">{doc.title}</span>
-                {active?.id === doc.id && <Check className="size-3.5" />}
-              </DropdownMenuItem>
-            ))}
-            {!!tabs.length && <DropdownMenuSeparator />}
-            <DropdownMenuItem
-              disabled={closing || !closedTabGroups.length}
-              onClick={reopen}
-            >
-              <RotateCcw className="size-3.5" />
-              重新打开关闭的标签页
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              variant="destructive"
-              disabled={closing || !tabs.length}
-              onClick={() => requestClose(tabIds)}
-            >
-              <X className="size-3.5" />
-              关闭所有标签页
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+                <Plus />
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="标签页列表"
+                      title={`已打开 ${tabs.length} 份文档`}
+                    />
+                  }
+                >
+                  <ChevronDown />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-auto max-w-64 min-w-44"
+                >
+                  {tabs.map((doc) => (
+                    <DropdownMenuItem
+                      key={doc.id}
+                      onClick={() => onSelect(doc)}
+                      title={doc.title}
+                      aria-current={active?.id === doc.id ? "page" : undefined}
+                    >
+                      <LibraryIcon
+                        library={doc.library}
+                        className="size-3.5 text-muted-foreground"
+                      />
+                      <span className="min-w-0 flex-1 truncate">{doc.title}</span>
+                      {active?.id === doc.id && <Check className="size-3.5" />}
+                    </DropdownMenuItem>
+                  ))}
+                  {!!tabs.length && <DropdownMenuSeparator />}
+                  <DropdownMenuItem
+                    disabled={closing || !closedTabGroups.length}
+                    onClick={reopen}
+                  >
+                    <RotateCcw className="size-3.5" />
+                    重新打开关闭的标签页
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={closing || !tabs.length}
+                    onClick={() => requestClose(tabIds)}
+                  >
+                    <X className="size-3.5" />
+                    关闭所有标签页
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </div>
+        </TabsList>
+        {/* The active reader portals its controls here. */}
+        <div
+          id="document-tabbar-actions"
+          className="document-tabbar-actions"
+        />
         <div className="document-tabs-drag" aria-hidden="true" />
       </Tabs>
       <AlertDialog

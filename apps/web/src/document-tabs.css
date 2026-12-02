@@ -32,19 +32,9 @@
 .document-tabs-scroll::-webkit-scrollbar {
   display: none;
 }
+/* The sticky new-tab group fades the end edge itself and stays opaque. */
 .document-tabs-scroll[data-overflow-start] {
   mask-image: linear-gradient(to right, transparent, #000 24px);
-}
-.document-tabs-scroll[data-overflow-end] {
-  mask-image: linear-gradient(to left, transparent 0 28px, #000 56px);
-}
-.document-tabs-scroll[data-overflow-start][data-overflow-end] {
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 24px calc(100% - 56px),
-    transparent calc(100% - 28px)
-  );
 }
 .document-tabs-list {
   height: 30px;
@@ -159,6 +149,70 @@
   color: var(--foreground);
   background: color-mix(in oklab, var(--foreground) 10%, transparent);
 }
+.document-tab-tools {
+  display: flex;
+  flex: none;
+}
+.document-tab-tool {
+  border-radius: 50%;
+  color: var(--muted-foreground);
+}
+.document-tab-tool:hover {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+/* The active reader's controls float in the tab bar as one capsule. */
+.document-tabbar-actions {
+  -webkit-app-region: no-drag;
+  flex: none;
+  height: 32px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--background);
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 6%),
+    0 1px 3px rgb(0 0 0 / 8%);
+}
+.document-tabbar-actions:empty {
+  display: none;
+}
+.document-tabbar-actions .toolbar-actions {
+  height: 100%;
+  gap: 2px;
+}
+.document-tabbar-actions [data-slot="tabs-list"] {
+  height: 26px;
+  border-radius: 999px;
+}
+.document-tabbar-actions [data-slot="tabs-trigger"] {
+  border-radius: 999px;
+}
+.document-tabbar-actions button[data-slot="button"] {
+  border-radius: 999px;
+}
+.document-tabbar-actions .toolbar-divider {
+  height: 16px;
+}
+/* The contents toggle floats as a half-disc on the reading pane's left edge,
+   which is the contents sidebar's right edge while it is open. */
+.reader-edge-nav {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 4px 4px 2px;
+  border: 1px solid var(--border);
+  border-left: none;
+  border-radius: 0 999px 999px 0;
+  background: var(--background);
+  box-shadow: 1px 1px 4px rgb(0 0 0 / 8%);
+}
+.reader-edge-nav button[data-slot="button"] {
+  border-radius: 999px;
+}
 /* Narrow resting tabs give their room to the title, then to the icon. */
 @container document-tab (width < 84px) {
   .document-tab-close {
@@ -184,10 +238,14 @@
 .document-tab-new {
   position: sticky;
   right: 0;
+  display: flex;
   flex: none;
+  align-items: center;
   margin-left: 2px;
-  border-radius: 50%;
   background: var(--muted);
+}
+.document-tab-new > button {
+  border-radius: 50%;
 }
 .document-tab-new::before {
   content: "";
@@ -273,7 +331,6 @@
   :is(.window-top-drag, .window-drag-handle) {
   display: none;
 }
-.app[data-platform="darwin"][data-has-tabs] .neoread-toolbar,
 .app[data-platform="darwin"][data-has-tabs]
   .library-sidebar.collapsed
   + .library-main
