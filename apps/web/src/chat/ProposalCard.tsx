@@ -39,7 +39,7 @@ const annotationKinds = new Map([
 ]);
 const errorLabels = new Map([
   ["note_conflict", "笔记已在提案生成后修改"],
-  ["folders_conflict", "论文分类已变更"],
+  ["folders_conflict", "论文分类已变更。请让 AI 根据当前分类重新生成提案。"],
   [
     "paper_conflict",
     "待修改的论文信息已变更。请让 AI 根据当前信息重新生成提案。",
@@ -78,6 +78,76 @@ function scalarText(field: string, value: unknown) {
   if (typeof value === "boolean") return value ? "已收藏" : "未收藏";
   if (typeof value === "number") return value === 0 ? "未评分" : `${value} / 5`;
   return stringValue(value) || "无";
+}
+
+function ConflictComparison({ item }: { item: ActionProposalItem }) {
+  if (!item.current || item.status !== "failed") return null;
+  const rows: [string, string, string][] = [];
+  const { current, after, payload } = item;
+  if (item.kind === "paper_edits") {
+    for (const [field, change, label] of scalarFields) {
+      if (field in current)
+        rows.push([
+          label,
+          scalarText(field, current[field]),
+          scalarText(field, after?.[field] ?? payload[change]),
+        ]);
+    }
+    if ("folders" in current)
+      rows.push([
+        "分类",
+        stringList(current.folders).join("、") || "无",
+        stringList(after?.folders).join("、") || "无",
+      ]);
+  } else if (item.kind === "annotation") {
+    if ("note" in current)
+      rows.push([
+        "批注内容",
+        stringValue(current.note) || "（空白）",
+        stringValue(payload.note) || "（空白）",
+      ]);
+    if ("resolved" in current)
+      rows.push([
+        "问题状态",
+        current.resolved ? "已解决" : "未解决",
+        payload.resolved ? "已解决" : "未解决",
+      ]);
+    if ("answerId" in current)
+      rows.push([
+        "关联回答",
+        stringValue(current.answerId) || "未关联",
+        "本条 AI 回复",
+      ]);
+  }
+  if (!rows.length) return null;
+  return (
+    <table className="w-full table-fixed text-left">
+      <caption className="sr-only">冲突字段对比</caption>
+      <thead className="text-muted-foreground">
+        <tr>
+          <th scope="col" className="w-16">
+            字段
+          </th>
+          <th scope="col">确认时的值</th>
+          <th scope="col">提案值</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(([label, actual, proposed]) => (
+          <tr key={label} className="align-top">
+            <th scope="row" className="font-medium">
+              {label}
+            </th>
+            {[actual, proposed].map((value, i) => (
+              <td key={i} className="whitespace-pre-wrap break-words pr-2">
+                {value}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
 }
 
 function PaperEdits({ item }: { item: ActionProposalItem }) {
@@ -352,9 +422,12 @@ export function ProposalCard({
                   <p className="text-muted-foreground">{item.reason}</p>
                 )}
                 {item.error && (
-                  <p className="text-destructive">
-                    {errorLabels.get(item.error) ?? item.error}
-                  </p>
+                  <>
+                    <p className="text-destructive">
+                      {errorLabels.get(item.error) ?? item.error}
+                    </p>
+                    <ConflictComparison item={item} />
+                  </>
                 )}
                 {selectable && dirtyNotes.includes(item.id) && (
                   <p role="alert" className="text-destructive">

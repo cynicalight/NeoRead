@@ -6166,6 +6166,10 @@ export interface components {
             after?: {
                 [key: string]: unknown;
             };
+            /** @description Values of conflicting fields at the last confirmation attempt. */
+            current?: {
+                [key: string]: unknown;
+            };
             error?: string;
         };
         ActionProposal: {

@@ -151,28 +151,32 @@ type paperEditPayload struct {
 	ExpectedFolders []string `json:"expectedFolders"`
 }
 
-func scalarSnapshotConflict[T comparable](change, before *T, current T) bool {
-	return change != nil && (before == nil || *before != current)
+func recordScalarConflict[T comparable](conflicts map[string]any, key string, change, before *T, current T) {
+	if change != nil && (before == nil || *before != current) {
+		conflicts[key] = current
+	}
 }
 
-func (c paperChanges) checkScalarSnapshot(snapshot json.RawMessage, doc Document) error {
+func (c paperChanges) scalarConflicts(snapshot json.RawMessage, doc Document) map[string]any {
+	conflicts := map[string]any{}
 	if c.SetRemark == nil && c.SetRating == nil && c.SetFavorite == nil && c.SetReadingStatus == nil {
-		return nil
+		return conflicts
 	}
-	var before struct {
+	type scalarSnapshot struct {
 		Remark        *string `json:"remark"`
 		Rating        *int    `json:"rating"`
 		Favorite      *bool   `json:"favorite"`
 		ReadingStatus *string `json:"readingStatus"`
 	}
-	if json.Unmarshal(snapshot, &before) != nil ||
-		scalarSnapshotConflict(c.SetRemark, before.Remark, doc.Metadata.Remark) ||
-		scalarSnapshotConflict(c.SetRating, before.Rating, doc.Metadata.Rating) ||
-		scalarSnapshotConflict(c.SetFavorite, before.Favorite, doc.Favorite) ||
-		scalarSnapshotConflict(c.SetReadingStatus, before.ReadingStatus, doc.ReadingStatus) {
-		return proposalProblem("paper_conflict")
+	var before scalarSnapshot
+	if json.Unmarshal(snapshot, &before) != nil {
+		before = scalarSnapshot{}
 	}
-	return nil
+	recordScalarConflict(conflicts, "remark", c.SetRemark, before.Remark, doc.Metadata.Remark)
+	recordScalarConflict(conflicts, "rating", c.SetRating, before.Rating, doc.Metadata.Rating)
+	recordScalarConflict(conflicts, "favorite", c.SetFavorite, before.Favorite, doc.Favorite)
+	recordScalarConflict(conflicts, "readingStatus", c.SetReadingStatus, before.ReadingStatus, doc.ReadingStatus)
+	return conflicts
 }
 
 // Preserve display order and spelling while comparing tags and folder names case-insensitively.

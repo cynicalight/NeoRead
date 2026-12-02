@@ -103,6 +103,7 @@ function isProposalItem(item: unknown): item is ActionProposalItem {
     payload,
     before,
     after,
+    current,
     error,
     ...extra
   } = item;
@@ -121,7 +122,8 @@ function isProposalItem(item: unknown): item is ActionProposalItem {
     optionalString(error) &&
     isRecord(payload) &&
     (before === undefined || isRecord(before)) &&
-    (after === undefined || isRecord(after))
+    (after === undefined || isRecord(after)) &&
+    (current === undefined || isRecord(current))
   );
 }
 
