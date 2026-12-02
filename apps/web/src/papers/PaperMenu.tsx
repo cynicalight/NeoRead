@@ -47,7 +47,6 @@ import {
   toggleTagFor,
 } from "./actions";
 import { paperLink } from "./format";
-import { exportAnnotatedPDFWithToast } from "../annotated-pdf-export";
 import { reparseDocument } from "../reparse-document";
 import { CitationMenuItems } from "./CitationMenu";
 import {
@@ -280,18 +279,10 @@ export function PaperMenuItems({
                 : "在文件夹中显示"}
             </K.Item>
           )}
-          {kind === "context" && (
-            <K.Item onClick={() => actions.export(one)}>
-              <FileDown />
-              导出…
-            </K.Item>
-          )}
-          {kind === "dropdown" && one.type === "pdf" && (
-            <K.Item onClick={() => void exportAnnotatedPDFWithToast(one)}>
-              <FileDown />
-              导出带批注的 PDF
-            </K.Item>
-          )}
+          <K.Item onClick={() => actions.export(one)}>
+            <FileDown />
+            导出…
+          </K.Item>
           <K.Item onClick={() => actions.move(one)}>
             <ArrowRightLeft />
             移到图书库

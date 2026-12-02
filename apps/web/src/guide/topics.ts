@@ -185,7 +185,7 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "export-pdf",
         title: "导出带批注的 PDF",
-        body: "在图书库中右键 PDF，或在图书、论文的详情中打开更多操作，选择「导出带批注的 PDF」把批注写入副本。若要导出独立的批注或 Agent 对话，请在书库菜单选择「导出…」，或从阅读器笔记栏打开导出。",
+        body: "在图书库中右键 PDF，或在图书、论文的详情中打开更多操作，选择「导出…」，勾选「原文」和 PDF，高亮、划线、笔记和书签会写入原文副本。也可在同一弹窗导出独立的批注或 Agent 对话。",
         scene: "exportPdf",
       },
     ],
