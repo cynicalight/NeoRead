@@ -450,18 +450,6 @@ export function NavigationTree({
                 endDrag();
               }}
             >
-              {hasChildren ? (
-                <CollapsibleTrigger
-                  disabled={disabled}
-                  render={<Button variant="ghost" size="icon-xs" />}
-                  className="navigation-toggle"
-                  aria-label={`${item.collapsed ? "展开" : "折叠"} ${item.label}`}
-                >
-                  <ChevronRight className="navigation-chevron" />
-                </CollapsibleTrigger>
-              ) : (
-                <span className="navigation-toggle-space" />
-              )}
               {renaming === item.id ? (
                 <Input
                   ref={renameInput}
@@ -509,9 +497,26 @@ export function NavigationTree({
                   )}
                   <span className="navigation-label">{item.label}</span>
                   {item.location.type === "pdf" && (
-                    <small>{item.location.page}</small>
+                    <small className="navigation-page">
+                      {item.location.page}
+                    </small>
                   )}
                 </Button>
+              )}
+              {hasChildren && renaming !== item.id && (
+                // Takes the page number's place on hover; rows without a
+                // page number keep it visible so collapsed branches show.
+                <CollapsibleTrigger
+                  disabled={disabled}
+                  render={<Button variant="ghost" size="icon-xs" />}
+                  className="navigation-toggle"
+                  data-persistent={
+                    item.location.type === "pdf" ? undefined : true
+                  }
+                  aria-label={`${item.collapsed ? "展开" : "折叠"} ${item.label}`}
+                >
+                  <ChevronRight className="navigation-chevron" />
+                </CollapsibleTrigger>
               )}
             </ContextMenuTrigger>
             <ContextMenuContent finalFocus={() => renameInput.current ?? true}>

@@ -952,6 +952,7 @@ kbd {
   }
 }
 .navigation-row {
+  position: relative;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -1043,16 +1044,41 @@ kbd {
   background: var(--popover);
   box-shadow: 0 3px 12px #0002;
 }
-.navigation-toggle,
-.navigation-toggle-space {
-  width: 20px;
-  height: 24px;
-  flex: 0 0 20px;
+/* Branches swap the trailing page number for the toggle on hover. */
+.navigation-toggle.navigation-toggle {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity 150ms ease,
+    transform 150ms ease;
+}
+.navigation-toggle[data-persistent],
+.navigation-row:is(:hover, :focus-visible, :has(:focus-visible))
+  > .navigation-toggle {
+  opacity: 1;
+  transform: none;
+}
+.navigation-row:is(:hover, :focus-visible, :has(:focus-visible)):has(
+    > .navigation-toggle
+  )
+  .navigation-page {
+  opacity: 0;
+  transform: scale(0.8);
+}
+.navigation-row:has(> .navigation-toggle[data-persistent]) .navigation-link {
+  padding-right: 28px;
 }
 .navigation-chevron {
   width: 12px;
   height: 12px;
-  transition: transform 160ms ease;
+  transition: transform 150ms ease;
 }
 .navigation-toggle[aria-expanded="true"] .navigation-chevron {
   transform: rotate(90deg);
@@ -1065,7 +1091,7 @@ kbd {
   min-width: 0;
   height: auto;
   min-height: 28px;
-  padding: 4px 10px 4px 4px;
+  padding: 4px 10px 4px 8px;
   gap: 6px;
   font-size: 11px;
   line-height: 1.6;
@@ -1080,11 +1106,16 @@ kbd {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.navigation-link small {
+.navigation-page {
   flex-shrink: 0;
+  min-width: 16px;
   font-size: 10px;
+  text-align: right;
   opacity: 0.6;
   margin-left: auto;
+  transition:
+    opacity 150ms ease,
+    transform 150ms ease;
 }
 .navigation-rename {
   min-width: 0;
@@ -1104,6 +1135,8 @@ kbd {
   opacity: 0;
 }
 :root[data-reduced-motion="true"] {
+  .navigation-toggle.navigation-toggle,
+  .navigation-page,
   .navigation-chevron,
   .navigation-children {
     transition: none;
