@@ -1,7 +1,6 @@
 import { reducedMotion } from "./motion";
 import { useEffect, useRef, useState } from "react";
 import {
-  BookOpen,
   BookText,
   FileText,
   Plus,
@@ -38,11 +37,17 @@ import {
   ContextMenuSeparator,
 } from "@neoread/ui/components/context-menu";
 import { toast } from "sonner";
-import { useReaderStore, refreshLibrary, documentTabsShown } from "./store";
+import {
+  useReaderStore,
+  refreshLibrary,
+  documentTabsShown,
+  libraryMode,
+} from "./store";
 import { flushProgress } from "./progress";
 import { tabCloseWarning } from "./document-tab-guards";
 import { Workspace } from "./Workspace";
 import { useTabReorder } from "./useTabReorder";
+import { libraryModes } from "./LibraryModeSwitcher";
 import "./document-tabs.css";
 
 const closeDuration = 150;
@@ -66,7 +71,10 @@ export function DocumentTabs({
     closedTabGroups,
     theme,
     setTheme,
+    libraryPreferences,
   } = useReaderStore();
+  const library = libraryModes[libraryMode(libraryPreferences)];
+  const LibraryIcon = library.icon;
   const enabled = theme.documentTabs === true;
   const [confirming, setConfirming] = useState<string[] | null>(null);
   const [closing, setClosing] = useState(false);
@@ -295,10 +303,10 @@ export function DocumentTabs({
             value="library"
             aria-controls="reader-library-panel"
             className="document-library-tab"
-            aria-label="返回书库"
+            aria-label={`返回${library.short}`}
+            title={`返回${library.short}`}
           >
-            <BookOpen className="size-3.5" />
-            书库
+            <LibraryIcon className="size-3.5" />
           </TabsTrigger>
           <div
             className="document-tabs-scroll"

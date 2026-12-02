@@ -19,7 +19,6 @@ import {
   Bot,
   CircleCheck,
   Highlighter,
-  Library,
   LoaderCircle,
   Monitor,
   Pencil,
@@ -308,6 +307,7 @@ export function Settings({
     documents,
   } = useReaderStore();
   const currentLibrary = libraryMode(libraryPreferences);
+  const LibraryIcon = libraryModes[currentLibrary].icon;
   const paperPreferences =
     useReaderStore((s) => s.libraryPreferences.papers) || {};
   // Run the text check, then the vision check, for an agent or an API model
@@ -882,7 +882,7 @@ export function Settings({
               诊断
             </TabsTrigger>
             <TabsTrigger value="papers">
-              <Library />
+              <LibraryIcon />
               {libraryModes[currentLibrary].label}
             </TabsTrigger>
           </TabsList>

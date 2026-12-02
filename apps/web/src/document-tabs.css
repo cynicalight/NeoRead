@@ -136,9 +136,10 @@
 }
 .document-library-tab {
   flex: none;
+  justify-content: center;
+  width: 30px;
   height: 30px;
-  padding-inline: 10px;
-  font-size: 12px;
+  padding-inline: 0;
 }
 .document-library-tab[data-active] {
   background: var(--background);

@@ -82,6 +82,7 @@ beforeEach(async () => {
     closedTabGroups: [],
     sessionReady: true,
     theme: { ...defaultTheme, documentTabs: true, reducedMotion: true },
+    libraryPreferences: { mode: "papers" },
   });
   useReaderStore.getState().openMany(docs);
   host = document.createElement("div");
@@ -117,10 +118,23 @@ it("loads restored tabs lazily and keeps drafts/readers alive when switching or 
   expect(fixture.unmounts).toEqual([]);
   await click("Alpha");
   expect(input.value).toBe("unfinished");
-  await click("返回书库");
+  await click("返回文库");
   expect(useReaderStore.getState().active).toBeNull();
   expect(useReaderStore.getState().tabIds).toHaveLength(3);
   expect(fixture.unmounts).toEqual([]);
+});
+
+it("shows only the current library's icon on the library tab", async () => {
+  const tab = () => host.querySelector<HTMLElement>("#reader-library-tab")!;
+  expect(tab().textContent).toBe("");
+  expect(tab().getAttribute("aria-label")).toBe("返回文库");
+  expect(tab().querySelector("svg.lucide-square-text")).not.toBeNull();
+  await act(async () => {
+    useReaderStore.setState({ libraryPreferences: { mode: "books" } });
+  });
+  expect(tab().getAttribute("aria-label")).toBe("返回书库");
+  expect(tab().querySelector("svg.lucide-book")).not.toBeNull();
+  expect(tab().querySelector("svg.lucide-square-text")).toBeNull();
 });
 it("warns before discarding a background draft and disposes only the explicitly closed tab", async () => {
   const input = host.querySelector<HTMLInputElement>("input")!;
