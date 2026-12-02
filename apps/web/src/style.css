@@ -1059,7 +1059,6 @@ kbd {
     opacity 150ms ease,
     transform 150ms ease;
 }
-.navigation-toggle[data-persistent],
 .navigation-row:is(:hover, :focus-visible, :has(:focus-visible))
   > .navigation-toggle {
   opacity: 1;
@@ -1072,7 +1071,9 @@ kbd {
   opacity: 0;
   transform: scale(0.8);
 }
-.navigation-row:has(> .navigation-toggle[data-persistent]) .navigation-link {
+/* Labels stay put: rows without a page number reserve the toggle's slot. */
+.navigation-row:has(> .navigation-toggle):not(:has(.navigation-page))
+  .navigation-link {
   padding-right: 28px;
 }
 .navigation-chevron {

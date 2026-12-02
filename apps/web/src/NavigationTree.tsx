@@ -504,15 +504,11 @@ export function NavigationTree({
                 </Button>
               )}
               {hasChildren && renaming !== item.id && (
-                // Takes the page number's place on hover; rows without a
-                // page number keep it visible so collapsed branches show.
+                // Takes the page number's place on hover or keyboard focus.
                 <CollapsibleTrigger
                   disabled={disabled}
                   render={<Button variant="ghost" size="icon-xs" />}
                   className="navigation-toggle"
-                  data-persistent={
-                    item.location.type === "pdf" ? undefined : true
-                  }
                   aria-label={`${item.collapsed ? "展开" : "折叠"} ${item.label}`}
                 >
                   <ChevronRight className="navigation-chevron" />
