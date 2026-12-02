@@ -29,16 +29,8 @@ export default function FormulaFragment({
     return <FormulaRow number={number}>{fallback}</FormulaRow>;
   }
   return (
-    <div className="translation-formula">
-      <FormulaRow number={number}>
-        <MessageMarkdown content={content} />
-      </FormulaRow>
-      {fallback && (
-        <details className="translation-formula-source">
-          <summary>查看原公式</summary>
-          {fallback}
-        </details>
-      )}
-    </div>
+    <FormulaRow number={number}>
+      <MessageMarkdown content={content} />
+    </FormulaRow>
   );
 }
