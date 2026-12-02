@@ -262,7 +262,7 @@
   :is(.window-top-drag, .window-drag-handle) {
   display: none;
 }
-.app[data-platform="darwin"][data-has-tabs] .reader-toolbar,
+.app[data-platform="darwin"][data-has-tabs] .neoread-toolbar,
 .app[data-platform="darwin"][data-has-tabs]
   .library-sidebar.collapsed
   + .library-main
