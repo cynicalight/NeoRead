@@ -194,8 +194,8 @@ export function PaperLibrary({
   onSettings,
 }: PaperLibraryProps) {
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
-  // Default to import order, newest first, so new papers appear at the top.
-  const sort: PaperSort = prefs.sort || "added";
+  // Default to recent activity, newest first; an import counts as the first open.
+  const sort: PaperSort = prefs.sort || "opened";
   const reverse = !!prefs.sortReverse;
   const columnControls = usePaperColumns(prefs);
   const ui = usePaperUI();
@@ -286,7 +286,7 @@ export function PaperLibrary({
     void savePaperPreferences((p) => ({
       ...p,
       sort: next,
-      sortReverse: (p.sort || "added") === next ? !p.sortReverse : false,
+      sortReverse: (p.sort || "opened") === next ? !p.sortReverse : false,
     }));
   const groups = useMemo(() => {
     if (view !== "duplicates") return [];
