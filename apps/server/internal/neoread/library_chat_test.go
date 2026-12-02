@@ -147,6 +147,45 @@ func TestLibraryProposalOwnership(t *testing.T) {
 	}
 }
 
+func TestLibraryQuestionAnswerBinding(t *testing.T) {
+	s, _, _ := libraryFixture(t)
+	session := createLibraryTest(t, s, "{}")
+	r := discoveryContext(t, s, session.Scope)
+	a := Annotation{ID: "q", DocumentID: "doc", Kind: "question", Note: "A question", Location: json.RawMessage(`{"type":"epub","href":"a.xhtml"}`)}
+	userDataExec(t, s, "INSERT INTO annotations VALUES(?,?,?)", a.ID, a.DocumentID, jsonText(a))
+	p := previewProposal(t, r, "propose_annotation", `{"action":"answer_question","documentId":"doc","annotationId":"q"}`)
+	m := Message{ID: id(), SessionID: session.ID, Role: "assistant", Content: "Bound library answer", Proposals: []ActionProposal{p}, LibraryScopeKey: "internal"}
+	userDataExec(t, s, "INSERT INTO library_chat_messages VALUES(?,?,?,?)", m.ID, session.ID, jsonText(m), now())
+	path := "/api/documents/doc/annotations/q/answer"
+	if out := request(t, s, "GET", path, nil); out.Code != 404 {
+		t.Fatal("unconfirmed answer available", out.Code)
+	}
+	out := request(t, s, "POST", "/api/chat/proposals/"+p.ID+"/apply", strings.NewReader("{}"))
+	if out.Code != 200 || !strings.Contains(out.Body.String(), m.ID) {
+		t.Fatal(out.Code, out.Body.String())
+	}
+	out = request(t, s, "GET", path, nil)
+	var linked Message
+	if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &linked) != nil || linked.ID != m.ID || linked.Content != m.Content || linked.LibraryScopeKey != "" {
+		t.Fatal("bound library answer unavailable", out.Code, out.Body.String())
+	}
+	for _, wrong := range []string{"/api/documents/pdf-one/annotations/q/answer", "/api/documents/doc/annotations/unknown/answer"} {
+		if out := request(t, s, "GET", wrong, nil); out.Code != 404 {
+			t.Fatal(wrong, out.Code)
+		}
+	}
+	if out := request(t, s, "DELETE", librarySessionsPath+"/"+session.ID, nil); out.Code != 200 {
+		t.Fatal(out.Code)
+	}
+	question, err := readQuestion(t.Context(), s.Store.DB, "doc", "q")
+	if err != nil || question.AnswerID != "" || question.Note != a.Note {
+		t.Fatal("session deletion left a dangling link", question, err)
+	}
+	if out := request(t, s, "GET", path, nil); out.Code != 404 {
+		t.Fatal("deleted answer still accessible", out.Code)
+	}
+}
+
 func TestLibraryChatSSEUsageMentionsReplayAndStop(t *testing.T) {
 	piTestRuntime(t)
 	s, _, pdf := libraryFixture(t)

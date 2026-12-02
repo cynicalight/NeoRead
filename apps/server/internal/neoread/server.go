@@ -219,6 +219,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/classification", s.retryClassification)
 	mux.HandleFunc("POST /api/documents/{id}/annotations/undo", s.undoAnnotation)
 	mux.HandleFunc("GET /api/documents/{id}/annotations", s.annotations)
+	mux.HandleFunc("GET /api/documents/{id}/annotations/{annotation}/answer", s.annotationAnswer)
 	mux.HandleFunc("GET /api/documents/{id}/annotations/stream", s.streamAnnotationChanges)
 	mux.HandleFunc("POST /api/documents/{id}/annotations/recover", s.recoverAnnotations)
 	mux.HandleFunc("POST /api/annotations/migrate-legacy", s.migrateLegacyAnnotations)

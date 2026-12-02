@@ -12,6 +12,34 @@ import (
 
 var colorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
+// A question owns its binding. Reading it must not let a caller choose an
+// arbitrary message from a different document or library conversation.
+func (s *Store) annotationAnswer(ctx context.Context, documentID, annotationID string) (Message, error) {
+	var answer Message
+	var raw string
+	err := s.DB.QueryRowContext(ctx, `SELECT coalesce(m.body,l.body) FROM annotations a
+ LEFT JOIN messages m ON m.id=a.body->>'$.answerId' AND m.document_id=a.document_id AND m.body->>'$.role'='assistant'
+ LEFT JOIN library_chat_messages l ON l.id=a.body->>'$.answerId' AND l.body->>'$.role'='assistant'
+ WHERE a.document_id=? AND a.id=? AND a.body->>'$.kind'='question' AND (m.id IS NOT NULL OR l.id IS NOT NULL)`, documentID, annotationID).Scan(&raw)
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &answer)
+		answer.LibraryScopeKey = ""
+	}
+	return answer, err
+}
+
+func (s *Server) annotationAnswer(w http.ResponseWriter, r *http.Request) {
+	answer, err := s.Store.annotationAnswer(r.Context(), r.PathValue("id"), r.PathValue("annotation"))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		fail(w, 404, "此批注的关联回答已不可用")
+	case err != nil:
+		fail(w, 500, "无法读取批注关联的回答")
+	default:
+		respond(w, 200, answer)
+	}
+}
+
 func (s *Server) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
 	var patch struct {
 		Note     *string         `json:"note"`

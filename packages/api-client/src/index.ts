@@ -807,6 +807,11 @@ export const api = {
     }),
   annotations: (id: string, signal?: AbortSignal) =>
     request<Annotation[]>(`/api/documents/${id}/annotations`, { signal }),
+  annotationAnswer: (id: string, annotation: string, signal?: AbortSignal) =>
+    request<Message>(
+      `/api/documents/${encodeURIComponent(id)}/annotations/${encodeURIComponent(annotation)}/answer`,
+      { signal },
+    ),
   annotate: (
     id: string,
     annotation: Pick<
