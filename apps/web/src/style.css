@@ -3481,17 +3481,6 @@ body[data-resizing] * {
   font-size: 10px;
   color: var(--destructive);
 }
-.journal-rank-refresh {
-  position: absolute;
-  top: 0;
-  right: 0;
-  background: var(--background);
-  opacity: 0;
-}
-.journal-rank-badges:hover .journal-rank-refresh,
-.journal-rank-refresh:focus-visible {
-  opacity: 1;
-}
 .dark .journal-rank-badge[data-tone="high"] {
   color: #e6afea;
 }

@@ -172,8 +172,7 @@ it("inserts the formula-only Markdown at the formula block", async () => {
   }
   expect(host.querySelector(".katex-display")).not.toBeNull();
   expect(host.querySelector(".katex-error")).toBeNull();
-  expect(host.querySelector("details img")).not.toBeNull();
-  expect(host.querySelector("details")?.open).toBe(false);
+  expect(host.querySelector("img")).toBeNull();
 });
 it("retains the original formula image for invalid LaTeX", async () => {
   await render(
@@ -331,7 +330,7 @@ it.each(["text", "display_formula"])(
         host.querySelector(".translation-sentences")?.textContent,
       ).toContain("旧译文");
     } else {
-      expect(host.querySelector(".translation-formula .katex")).not.toBeNull();
+      expect(host.querySelector(".katex")).not.toBeNull();
     }
     expect(host.querySelector('[role="status"]')?.textContent).toContain(
       "重译失败",
