@@ -5,6 +5,7 @@ import {
   emptyNavigation,
   flattenTOC,
   moveNavigation,
+  topmostNavigation,
 } from "./navigation-model";
 const heading = (id: string, page: number, y = 0): TOCItem => ({
   id,
@@ -57,11 +58,41 @@ it("rejects cycles, backwards parents and crossing subtree intervals", () => {
     [],
     emptyNavigation(),
   );
-  expect(moveNavigation(tree, "a", "b")).toBeTruthy();
-  expect(moveNavigation(tree, "b", "d")).toBeTruthy();
-  expect(moveNavigation(tree, "d", "a")).toBeTruthy(); // c would be after d in preorder
-  expect(moveNavigation(tree, "c", "a")).toBeNull();
-  expect(moveNavigation(tree, "b", null)).toBeNull();
+  expect(moveNavigation(tree, ["a"], "b")).toBeTruthy();
+  expect(moveNavigation(tree, ["b"], "d")).toBeTruthy();
+  expect(moveNavigation(tree, ["d"], "a")).toBeTruthy(); // c would be after d in preorder
+  expect(moveNavigation(tree, ["c"], "a")).toBeNull();
+  expect(moveNavigation(tree, ["b"], null)).toBeNull();
+});
+it("validates a multi-entry move as one batch", () => {
+  const tree = buildNavigation(
+    [heading("a", 1), heading("b", 2), heading("c", 3), heading("d", 4)],
+    [],
+    [],
+    emptyNavigation(),
+  );
+  expect(moveNavigation(tree, ["b", "c"], "a")).toBeNull();
+  // c would stay outside a and fall after d in preorder.
+  expect(moveNavigation(tree, ["b", "d"], "a")).toBeTruthy();
+  expect(moveNavigation(tree, ["b", "c"], "c")).toBeTruthy();
+  expect(moveNavigation(tree, ["a", "b"], "c")).toBeTruthy();
+  expect(moveNavigation(tree, [], "a")).toBeTruthy();
+});
+it("moves a selected parent without its selected descendants", () => {
+  const a = heading("a", 1);
+  a.children = [heading("b", 2)];
+  const tree = buildNavigation(
+    [a, heading("c", 3)],
+    [],
+    [],
+    emptyNavigation(),
+  );
+  expect(topmostNavigation(tree, new Set(["c", "b", "a"]))).toEqual([
+    "a",
+    "c",
+  ]);
+  // Moving b along with its parent a under a would form a cycle.
+  expect(moveNavigation(tree, ["a", "b"], "c")).toBeTruthy();
 });
 it("inserts bookmarks beside the preceding section and keeps their kind", () => {
   const a = heading("a", 1);
@@ -136,9 +167,9 @@ it("preserves original order for headings with the exact same destination", () =
     },
   ];
   const tree = buildNavigation([a, b, c], blocks, [], emptyNavigation());
-  expect(moveNavigation(tree, "a", "c")).toBeTruthy();
-  expect(moveNavigation(tree, "c", "a")).toBeTruthy();
-  expect(moveNavigation(tree, "b", "a")).toBeNull();
+  expect(moveNavigation(tree, ["a"], "c")).toBeTruthy();
+  expect(moveNavigation(tree, ["c"], "a")).toBeTruthy();
+  expect(moveNavigation(tree, ["b"], "a")).toBeNull();
 });
 it("deletes only selected entries and promotes surviving descendants in source order", () => {
   const a = heading("a", 1),

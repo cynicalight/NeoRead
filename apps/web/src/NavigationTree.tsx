@@ -38,11 +38,13 @@ import {
   emptyNavigation,
   flattenTOC,
   moveNavigation,
+  topmostNavigation,
   pdfOrder,
   compareOrder,
   type NavigationItem,
 } from "./navigation-model";
 import { epubNavigationOrders } from "./epub-navigation-order";
+import { startNavigationStackDrag } from "./navigation-drag-image";
 
 export function NavigationTree({
   documentId,
@@ -87,7 +89,12 @@ export function NavigationTree({
   const [renaming, setRenaming] = useState<string>();
   const renameInput = useRef<HTMLInputElement>(null);
   const [label, setLabel] = useState("");
-  const [dragging, setDragging] = useState<string>();
+  // Entries that move on drop: the grabbed row, or every topmost checked row.
+  const [dragging, setDragging] = useState<string[]>();
+  // Dim sources only after the native drag snapshot is taken.
+  const [lifted, setLifted] = useState(false);
+  const liftFrame = useRef(0);
+  const dragCleanup = useRef<() => void>(undefined);
   const [dropTarget, setDropTarget] = useState<string>();
   const [selecting, setSelecting] = useState(false);
   const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -98,6 +105,8 @@ export function NavigationTree({
     alive.current = true;
     return () => {
       alive.current = false;
+      cancelAnimationFrame(liftFrame.current);
+      dragCleanup.current?.();
     };
   }, []);
   const load = () => {
@@ -306,7 +315,15 @@ export function NavigationTree({
       entries[item.id] = { ...entries[item.id], deleted: true };
     if (await save({ ...state, entries })) exitSelection();
   }
-  async function move(id: string, parentId: string | null) {
+  function endDrag() {
+    cancelAnimationFrame(liftFrame.current);
+    dragCleanup.current?.();
+    dragCleanup.current = undefined;
+    setLifted(false);
+    setDragging(undefined);
+    setDropTarget(undefined);
+  }
+  async function move(ids: readonly string[], parentId: string | null) {
     if (resolving) return;
     setResolving(true);
     const signal = orderAbort.current?.signal;
@@ -323,14 +340,19 @@ export function NavigationTree({
         state,
         exact,
       );
-      const error = moveNavigation(preciseTree, id, parentId);
+      const error = moveNavigation(preciseTree, ids, parentId);
       if (error) {
         toast.error(error);
         return;
       }
       ordersExact.current = true;
       setOrders(exact);
-      await change(id, { parentId });
+      await save(
+        ids.reduce(
+          (next, id) => editNavigation(next, id, { parentId }),
+          state,
+        ),
+      );
     } catch (e) {
       if (!signal?.aborted && alive.current) setError((e as Error).message);
     } finally {
@@ -358,7 +380,8 @@ export function NavigationTree({
             <ContextMenuTrigger
               render={<div />}
               ref={item.id === followTarget ? followRow : undefined}
-              className={`navigation-row ${selecting ? (checked.has(item.id) ? "multi-selected" : "") : active === item.id ? "selected" : ""} ${dropTarget === item.id ? (moveError ? "drop-invalid" : "drop-valid") : ""}`}
+              data-navigation-id={item.id}
+              className={`navigation-row ${selecting ? (checked.has(item.id) ? "multi-selected" : "") : active === item.id ? "selected" : ""} ${dropTarget === item.id ? (moveError ? "drop-invalid" : "drop-valid") : ""} ${lifted && dragging?.includes(item.id) ? "drag-source" : ""}`}
               style={{ paddingLeft: 8 + Math.min(depth, 12) * 14 }}
               tabIndex={0}
               aria-label={`${item.kind === "bookmark" ? "书签" : "目录"}：${item.label}`}
@@ -369,19 +392,44 @@ export function NavigationTree({
                   setRenaming(item.id);
                 }
               }}
-              draggable={!selecting && !readOnly && renaming !== item.id}
+              draggable={!readOnly && renaming !== item.id}
               onDragStart={(event) => {
-                setDragging(item.id);
+                const ids =
+                  selecting && checked.has(item.id)
+                    ? topmostNavigation(tree, checked)
+                    : [item.id];
+                setDragging(ids);
                 event.dataTransfer.effectAllowed = "move";
                 event.dataTransfer.setData(
                   "application/x-reader-navigation",
-                  item.id,
+                  ids.join("\n"),
+                );
+                if (ids.length > 1 && viewport.current) {
+                  const moving = new Set(ids);
+                  const grabbed = event.currentTarget;
+                  const others = [
+                    ...viewport.current.querySelectorAll<HTMLElement>(
+                      "[data-navigation-id]",
+                    ),
+                  ].filter(
+                    (row) =>
+                      row !== grabbed &&
+                      moving.has(row.dataset.navigationId!),
+                  );
+                  dragCleanup.current = startNavigationStackDrag(
+                    event.dataTransfer,
+                    { x: event.clientX, y: event.clientY },
+                    item.label,
+                    ids.length,
+                    [grabbed, ...others],
+                    viewport.current,
+                  );
+                }
+                liftFrame.current = requestAnimationFrame(() =>
+                  setLifted(true),
                 );
               }}
-              onDragEnd={() => {
-                setDragging(undefined);
-                setDropTarget(undefined);
-              }}
+              onDragEnd={endDrag}
               onDragOver={(event) => {
                 if (!dragging || disabled) return;
                 event.preventDefault();
@@ -398,9 +446,8 @@ export function NavigationTree({
               onDrop={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                if (dragging && !disabled) move(dragging, item.id);
-                setDragging(undefined);
-                setDropTarget(undefined);
+                if (dragging && !disabled) void move(dragging, item.id);
+                endDrag();
               }}
             >
               {hasChildren ? (
@@ -497,7 +544,7 @@ export function NavigationTree({
               </ContextMenuItem>
               <ContextMenuItem
                 disabled={readOnly || !item.parentId}
-                onClick={() => move(item.id, promoteTo)}
+                onClick={() => void move([item.id], promoteTo)}
               >
                 提升一级
               </ContextMenuItem>
@@ -510,9 +557,9 @@ export function NavigationTree({
                     .find(
                       (n) =>
                         n.id !== item.parentId &&
-                        !moveNavigation(tree, item.id, n.id),
+                        !moveNavigation(tree, [item.id], n.id),
                     );
-                  if (previous) move(item.id, previous.id);
+                  if (previous) void move([item.id], previous.id);
                   else toast.info("没有符合原文顺序的上级目录");
                 }}
               >

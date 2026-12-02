@@ -978,6 +978,71 @@ kbd {
   cursor: not-allowed;
   outline: 1px dashed var(--muted-foreground);
 }
+.navigation-row.drag-source {
+  opacity: 0.4;
+}
+/* Multi-entry drag image: a titled card over up to two offset layers. */
+.navigation-drag-stack {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 10000;
+  display: grid;
+  width: min(240px, 80vw);
+  padding: 0 8px 8px 0;
+  pointer-events: none;
+  contain: layout paint;
+  font-size: 12px;
+  line-height: 18px;
+}
+.navigation-drag-card,
+.navigation-drag-layer {
+  grid-area: 1 / 1;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--popover);
+}
+.navigation-drag-layer {
+  transform: translate(
+    calc(var(--depth) * 4px),
+    calc(var(--depth) * 4px)
+  );
+}
+.navigation-drag-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 10px;
+  color: var(--popover-foreground);
+  box-shadow: 0 3px 12px #0002;
+}
+.navigation-drag-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.navigation-drag-count {
+  flex: none;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+/* Copies of the dragged rows flying into the stack under the pointer. */
+.navigation-drag-gather {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  pointer-events: none;
+}
+.navigation-drag-gather > .navigation-row {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  transform-origin: 0 0;
+  background: var(--popover);
+  box-shadow: 0 3px 12px #0002;
+}
 .navigation-toggle,
 .navigation-toggle-space {
   width: 20px;
