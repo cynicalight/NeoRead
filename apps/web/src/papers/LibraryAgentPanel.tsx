@@ -191,8 +191,9 @@ export default function LibraryAgentPanel({
     void session
       .steer(trimmed)
       .then(() => {
-        setPrompt("");
-        toast.success("已注入纠偏指令");
+        if (useLibraryComposers.getState().composers[composerKey]?.prompt === prompt)
+          setPrompt("");
+        toast.success("纠偏指令已接收");
       })
       .catch(showError)
       .finally(() => setSteering(false));

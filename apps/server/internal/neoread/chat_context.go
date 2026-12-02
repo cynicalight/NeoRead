@@ -40,7 +40,7 @@ type chatInput struct {
 	usageMu                sync.Mutex
 	usage                  ChatTurnUsage
 	piInvalidateCheckpoint func()
-	piBindSteer            func(func(string) error)
+	piBindSteer            func(steerHandler)
 	piRunID                string
 	piResume               *piCheckpoint
 	piResumePrompt         string

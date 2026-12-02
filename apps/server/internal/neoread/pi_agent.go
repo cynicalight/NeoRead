@@ -53,6 +53,7 @@ type piEvent struct {
 	Code           string                                               `json:"code"`
 	URL            string                                               `json:"url"`
 	Models         []piCatalogModel                                     `json:"models"`
+	Accepted       bool                                                 `json:"accepted"`
 	CanContinue    bool                                                 `json:"canContinue"`
 	Version        int                                                  `json:"version"`
 	RunID          string                                               `json:"runId"`
@@ -73,7 +74,7 @@ func piImage(data []byte) map[string]string {
 	return map[string]string{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(data)}
 }
 
-func runPiWorker(ctx context.Context, root string, request piRequest, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error), bindSteer ...func(func(string) error)) (piEvent, error) {
+func runPiWorker(ctx context.Context, root string, request piRequest, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error), bindSteer ...func(steerHandler)) (piEvent, error) {
 	return runPiOperation(ctx, root, "start", request.RunID, request, request.DurableCheckpoints, event, tool, bindSteer...)
 }
 
@@ -81,7 +82,7 @@ var piRuntimePaths = func() (node, worker string, err error) {
 	return os.Getenv("NEOREAD_NODE"), os.Getenv("NEOREAD_AGENT"), nil
 }
 
-func runPiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error), bindSteer ...func(func(string) error)) (result piEvent, err error) {
+func runPiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error), bindSteer ...func(steerHandler)) (result piEvent, err error) {
 	started := time.Now()
 	failure := piFailureDiagnostics{Phase: "worker_start", ReasonCode: "worker_failed"}
 	partialOutput, canContinue := false, false
@@ -185,10 +186,38 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 	if err = send(operation, map[string]any{"type": operation, "input": request}); err != nil {
 		return piEvent{}, err
 	}
+	// A successful write to stdin does not mean the SDK accepted the instruction.
+	var steerAcks sync.Map // request ID -> chan bool
+	workerDone := make(chan struct{})
+	defer close(workerDone)
 	if operation == "start" && len(bindSteer) > 0 && bindSteer[0] != nil {
 		bind := bindSteer[0]
-		bind(func(text string) error {
-			return send("steer", map[string]any{"type": "steer", "runId": runID, "text": text})
+		bind(func(requestCtx context.Context, text string) error {
+			requestID := id()
+			ack := make(chan bool, 1)
+			steerAcks.Store(requestID, ack)
+			defer steerAcks.Delete(requestID)
+			if err := send("steer", map[string]any{"type": "steer", "runId": runID, "id": requestID, "text": text}); err != nil {
+				return err
+			}
+			select {
+			case accepted := <-ack:
+				if accepted {
+					return nil
+				}
+				return errors.New("运行尚未准备好或已结束，纠偏指令未接收")
+			case <-requestCtx.Done():
+				return requestCtx.Err()
+			case <-workerDone:
+				select {
+				case accepted := <-ack:
+					if accepted {
+						return nil
+					}
+				default:
+				}
+				return errors.New("运行已结束，纠偏指令未确认")
+			}
 		})
 		defer bind(nil)
 	}
@@ -211,6 +240,10 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 			return piEvent{}, reject("invalid_event", "pi 返回了无效的运行事件")
 		}
 		switch e.Type {
+		case "steerAck":
+			if ack, ok := steerAcks.LoadAndDelete(e.ID); ok {
+				ack.(chan bool) <- e.Accepted
+			}
 		case "tool":
 			if e.ID == "" || seen[e.ID] || tool == nil {
 				return piEvent{}, reject("invalid_tool", "pi 返回了无效的工具请求")

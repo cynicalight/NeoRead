@@ -38,6 +38,8 @@ type chatRunRecord struct {
 	Input           *chatRunInput        `json:"input,omitempty"`
 	ReadSourceScope *chatReadSourceScope `json:"readSourceScope,omitempty"`
 }
+type steerHandler func(context.Context, string) error
+
 type chatRun struct {
 	library     bool
 	ctx         context.Context
@@ -49,18 +51,18 @@ type chatRun struct {
 	settled     bool
 	terminal    *chatRunEvent
 	cancel      context.CancelFunc
-	steerFn     func(string) error
+	steerFn     steerHandler
 	header      http.Header
 	readSources *chatReadSources
 }
 
-func (r *chatRun) setSteer(fn func(string) error) {
+func (r *chatRun) setSteer(fn steerHandler) {
 	r.mu.Lock()
 	r.steerFn = fn
 	r.mu.Unlock()
 }
 
-func (r *chatRun) steer(text string) error {
+func (r *chatRun) steer(ctx context.Context, text string) error {
 	r.mu.Lock()
 	fn := r.steerFn
 	settled := r.settled
@@ -68,7 +70,7 @@ func (r *chatRun) steer(text string) error {
 	if settled || fn == nil {
 		return generationError(ErrorProtocol, "当前运行不支持中途纠偏或已结束")
 	}
-	return fn(text)
+	return fn(ctx, text)
 }
 
 func (r *chatRun) Header() http.Header { return r.header }
@@ -543,7 +545,7 @@ func (s *Server) steerActiveChatRun(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "运行已结束或不存在")
 		return
 	}
-	if err := target.steer(text); err != nil {
+	if err := target.steer(r.Context(), text); err != nil {
 		fail(w, 409, err.Error())
 		return
 	}

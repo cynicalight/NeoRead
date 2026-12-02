@@ -333,9 +333,15 @@ lines.on("line", (line) => {
     } else if (
       message.type === "steer" &&
       message.runId === runId &&
+      typeof message.id === "string" &&
       typeof message.text === "string"
     ) {
-      activeSteer?.(message.text);
+      let accepted = false;
+      if (activeSteer && !controller.signal.aborted) {
+        activeSteer(message.text);
+        accepted = true;
+      }
+      send({ type: "steerAck", id: message.id, accepted });
     } else if (message.type === "cancel" && message.runId === runId) close();
     else throw new Error("不兼容的 Agent 消息");
   } catch {

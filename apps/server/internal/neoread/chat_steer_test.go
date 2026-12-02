@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSteerActiveChatRun(t *testing.T) {
@@ -33,7 +37,7 @@ func TestSteerActiveChatRun(t *testing.T) {
 		},
 	}
 	var received string
-	run.setSteer(func(text string) error {
+	run.setSteer(func(_ context.Context, text string) error {
 		received = text
 		return nil
 	})
@@ -66,5 +70,69 @@ func TestSteerActiveChatRun(t *testing.T) {
 	gone := request(t, s, "POST", "/api/chat-runs/run-steer-1/steer", strings.NewReader(`{"text":"再补一句"}`))
 	if gone.Code != http.StatusConflict {
 		t.Fatalf("expected 409, got %d", gone.Code)
+	}
+}
+
+func TestSteerWaitsForWorkerAcknowledgement(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "ai-work"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	worker := filepath.Join(root, "worker.mjs")
+	const script = `
+import {createInterface} from "node:readline";
+const lines = createInterface({input: process.stdin});
+let runId;
+const send = data => process.stdout.write(JSON.stringify({version:1,runId,...data})+"\n");
+lines.on("line", line => {
+  const m = JSON.parse(line);
+  if (m.type === "start") runId = m.input.runId;
+  if (m.type === "steer") {
+    const accepted = m.text === "ready";
+    send({type:"steerAck",id:m.id,accepted});
+    if (accepted) {
+      send({type:"complete",text:"ok",entries:[]});
+      lines.close();
+      process.stdin.destroy();
+    }
+  }
+});
+`
+	if err := os.WriteFile(worker, []byte(script), 0600); err != nil {
+		t.Fatal(err)
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NEOREAD_NODE", node)
+	t.Setenv("NEOREAD_AGENT", worker)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	hooked := make(chan steerHandler, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := runPiWorker(ctx, root, piRequest{Version: 1, RunID: "steer-test"}, nil, nil, func(handler steerHandler) {
+			if handler != nil {
+				hooked <- handler
+			}
+		})
+		done <- err
+	}()
+	var steer steerHandler
+	select {
+	case steer = <-hooked:
+	case err := <-done:
+		t.Fatalf("worker startup: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	first := steer(ctx, "too early")
+	second := steer(ctx, "ready")
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if first == nil || second != nil {
+		t.Fatalf("steer before ready: %v, accepted: %v", first, second)
 	}
 }

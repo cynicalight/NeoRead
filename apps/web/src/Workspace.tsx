@@ -611,6 +611,23 @@ export function Workspace({
   const sendSerial = useRef(0);
   const [preparing, setSending] = useState(false);
   const sending = preparing || chat.busy;
+  const [steering, setSteering] = useState(false);
+  const activeComposer = useRef(composerKey);
+  activeComposer.current = composerKey;
+  const steer = async () => {
+    if (steering || !chat.busy || !session.canSteer || !prompt.trim()) return;
+    setSteering(true);
+    try {
+      await session.steer(prompt.trim());
+      if (activeComposer.current === composerKey)
+        setPrompt((value) => value === prompt ? "" : value);
+      toast.success("纠偏指令已接收");
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setSteering(false);
+    }
+  };
   const [pageInput, setPageInput] = useState("");
   useEffect(() => {
     if (doc.type !== "pdf") return;
@@ -2054,17 +2071,11 @@ export function Workspace({
                     }
                     onExit={() => setRight(false)}
                     onSend={() => {
-                      if (sending && session.canSteer && prompt.trim()) {
-                        void session
-                          .steer(prompt.trim())
-                          .then(() => {
-                            setPrompt("");
-                            toast.success("已注入纠偏指令");
-                          })
-                          .catch((e) => toast.error((e as Error).message));
+                      if (sending) {
+                        void steer();
                         return;
                       }
-                      if (adapter && !sending) void send();
+                      if (adapter) void send();
                     }}
                     {...mentionProps}
                   />
@@ -2108,15 +2119,8 @@ export function Workspace({
                             variant="outline"
                             aria-label="中途纠偏"
                             title="向当前运行注入纠偏指令"
-                            onClick={() =>
-                              void session
-                                .steer(prompt.trim())
-                                .then(() => {
-                                  setPrompt("");
-                                  toast.success("已注入纠偏指令");
-                                })
-                                .catch((e) => toast.error((e as Error).message))
-                            }
+                            disabled={steering || !chat.busy}
+                            onClick={() => void steer()}
                           >
                             纠偏
                           </Button>
