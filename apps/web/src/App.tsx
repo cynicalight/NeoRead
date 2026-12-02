@@ -1077,6 +1077,9 @@ export function App() {
               <DialogTitle className="flex items-center gap-2">
                 <Command size={18} />
                 快速查找
+                <kbd className="rounded border border-border bg-muted px-1.5 font-sans text-xs font-normal text-muted-foreground">
+                  {isMac() ? "⌘ K" : "Ctrl K"}
+                </kbd>
               </DialogTitle>
               <DialogDescription>
                 搜索书库与设置，或打开常用操作。
