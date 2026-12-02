@@ -2,7 +2,9 @@ package neoread
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -118,5 +120,80 @@ func TestForkAndCompactLibraryChatSession(t *testing.T) {
 	}
 	if !compacted.OK || compacted.CompactedTurns != 2 {
 		t.Fatalf("unexpected library compact result: %+v", compacted)
+	}
+}
+
+func TestCompactedFullForkReplaysHistoryToProvider(t *testing.T) {
+	piTestRuntime(t)
+	for _, kind := range []string{"document", "library"} {
+		t.Run(kind, func(t *testing.T) {
+			s, _, _ := libraryFixture(t)
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if continueTestModels(w, r) {
+					return
+				}
+				raw, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				payload := string(raw)
+				if strings.Contains(payload, "BRANCH-PROBE") {
+					expected := []string{"SOURCE-FIRST", "ANSWER-FIRST"}
+					if strings.Contains(payload, "BRANCH-PROBE-TWO") {
+						expected = append(expected, "早期对话摘要", "SOURCE-SECOND", "ANSWER-SECOND")
+					}
+					for _, text := range expected {
+						if count := strings.Count(payload, text); count != 1 {
+							t.Errorf("expected %q once in branch provider input, found %d", text, count)
+						}
+					}
+				}
+				answer := "ANSWER-FIRST"
+				if strings.Contains(payload, "SOURCE-SECOND") {
+					answer = "ANSWER-SECOND"
+				}
+				writeConversationReply(w, answer, "")
+			}))
+			defer upstream.Close()
+			configureContinueTestAPI(t, s, upstream.URL)
+			path := "/api/documents/doc/chat-sessions/"
+			var source string
+			if kind == "library" {
+				path = librarySessionsPath + "/"
+				source = createLibraryTest(t, s, "{}").ID
+			} else {
+				source = createSessionTest(t, s).ID
+			}
+			send := func(sessionID, prompt string) {
+				t.Helper()
+				if kind == "document" {
+					result := awaitRunTest(t, s, startSessionTest(t, s, ChatSession{ID: sessionID}, prompt))
+					if result.Status != "completed" {
+						t.Fatal(result.Error)
+					}
+					return
+				}
+				out := request(t, s, "POST", path+sessionID+"/chat", strings.NewReader(jsonText(map[string]string{"question": prompt})))
+				if !strings.Contains(out.Body.String(), "event: done") {
+					t.Fatal(out.Code, out.Body.String())
+				}
+			}
+			for _, turn := range []struct{ question, probe string }{
+				{"SOURCE-FIRST", "BRANCH-PROBE-ONE"},
+				{"SOURCE-SECOND", "BRANCH-PROBE-TWO"},
+			} {
+				send(source, turn.question)
+				compacted := request(t, s, "POST", path+source+"/compact", nil)
+				if compacted.Code != http.StatusOK {
+					t.Fatal(compacted.Code, compacted.Body.String())
+				}
+				forked := request(t, s, "POST", path+source+"/fork", nil)
+				var fork struct{ ID string }
+				if forked.Code != http.StatusCreated || json.Unmarshal(forked.Body.Bytes(), &fork) != nil || fork.ID == "" {
+					t.Fatal(forked.Code, forked.Body.String())
+				}
+				send(fork.ID, turn.probe)
+			}
+		})
 	}
 }

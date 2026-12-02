@@ -95,6 +95,24 @@ func cloneMessageForFork(m Message, newSessionID string) Message {
 	return m
 }
 
+// Each provider may have synchronized a different prefix of the visible history.
+// A state whose cursor is unavailable must be rebuilt from the fork's transcript.
+func forkConversation(body string, messageIDs map[string]string) (documentConversation, bool) {
+	var state documentConversation
+	if json.Unmarshal([]byte(body), &state) != nil {
+		return state, false
+	}
+	if state.LastMessageID != "" {
+		mapped, ok := messageIDs[state.LastMessageID]
+		if !ok {
+			return state, false
+		}
+		state.LastMessageID = mapped
+	}
+	state.ID = id()
+	return state, true
+}
+
 func (s *Server) forkChatSession(w http.ResponseWriter, r *http.Request) {
 	var req forkSessionRequest
 	if !decodeOptionalJSON(w, r, &req) {
@@ -135,16 +153,16 @@ func (s *Server) forkChatSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法创建分支会话")
 		return
 	}
-	var lastNewID string
+	messageIDs := make(map[string]string, len(sliced))
 	for _, m := range sliced {
 		cloned := cloneMessageForFork(m, newID)
-		lastNewID = cloned.ID
+		messageIDs[m.ID] = cloned.ID
 		if _, err = tx.ExecContext(r.Context(), "INSERT INTO messages VALUES(?,?,?,?)", cloned.ID, doc.ID, jsonText(cloned), cloned.CreatedAt); err != nil {
 			fail(w, 500, "无法复制会话消息")
 			return
 		}
 	}
-	if isFullFork && lastNewID != "" {
+	if isFullFork && len(sliced) > 0 {
 		rows, qErr := tx.QueryContext(r.Context(), "SELECT provider,body FROM document_conversations WHERE document_id=? AND provider LIKE ?", doc.ID, "session:"+sourceID+":%")
 		if qErr == nil {
 			type convRow struct {
@@ -162,12 +180,10 @@ func (s *Server) forkChatSession(w http.ResponseWriter, r *http.Request) {
 			prefix := "session:" + sourceID + ":"
 			newPrefix := "session:" + newID + ":"
 			for _, c := range convs {
-				var parsed documentConversation
-				if json.Unmarshal([]byte(c.body), &parsed) != nil {
+				parsed, ok := forkConversation(c.body, messageIDs)
+				if !ok {
 					continue
 				}
-				parsed.ID = id()
-				parsed.LastMessageID = lastNewID
 				newProvider := newPrefix + strings.TrimPrefix(c.provider, prefix)
 				if err = saveDocumentConversation(r.Context(), tx, doc.ID, newProvider, parsed); err != nil {
 					fail(w, 500, "无法复制会话状态")
@@ -224,16 +240,16 @@ func (s *Server) forkLibraryChatSession(w http.ResponseWriter, r *http.Request) 
 		fail(w, 500, "无法创建分支会话")
 		return
 	}
-	var lastNewID string
+	messageIDs := make(map[string]string, len(sliced))
 	for _, m := range sliced {
 		cloned := cloneMessageForFork(m, newID)
-		lastNewID = cloned.ID
+		messageIDs[m.ID] = cloned.ID
 		if _, err = tx.ExecContext(r.Context(), "INSERT INTO library_chat_messages VALUES(?,?,?,?)", cloned.ID, newID, jsonText(cloned), cloned.CreatedAt); err != nil {
 			fail(w, 500, "无法复制书库会话消息")
 			return
 		}
 	}
-	if isFullFork && lastNewID != "" {
+	if isFullFork && len(sliced) > 0 {
 		rows, qErr := tx.QueryContext(r.Context(), "SELECT connection_key,body FROM library_chat_conversations WHERE session_id=?", sourceID)
 		if qErr == nil {
 			type convRow struct {
@@ -249,12 +265,10 @@ func (s *Server) forkLibraryChatSession(w http.ResponseWriter, r *http.Request) 
 			}
 			rows.Close()
 			for _, c := range convs {
-				var parsed documentConversation
-				if json.Unmarshal([]byte(c.body), &parsed) != nil {
+				parsed, ok := forkConversation(c.body, messageIDs)
+				if !ok {
 					continue
 				}
-				parsed.ID = id()
-				parsed.LastMessageID = lastNewID
 				if _, err = tx.ExecContext(r.Context(), "INSERT INTO library_chat_conversations(session_id,connection_key,body) VALUES(?,?,?)", newID, c.key, jsonText(parsed)); err != nil {
 					fail(w, 500, "无法复制书库会话状态")
 					return
