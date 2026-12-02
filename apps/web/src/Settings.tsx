@@ -1382,21 +1382,6 @@ export function Settings({
                           </label>
                         ))}
                       </div>
-                      {journalRank.hasKey && (
-                        <Button
-                          className="mt-4"
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            window.dispatchEvent(
-                              new Event("neoread:journal-rank-refresh"),
-                            )
-                          }
-                        >
-                          <RefreshCw />
-                          刷新当前列表的期刊指标
-                        </Button>
-                      )}
                     </>
                   )}
                 </section>

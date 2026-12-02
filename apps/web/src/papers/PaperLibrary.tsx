@@ -252,7 +252,6 @@ export function PaperLibrary({
   const [tagging, setTagging] = useState<string[] | null>(null);
   const [journalRankConfig, setJournalRankConfig] =
     useState<JournalRankConfig | null>(null);
-  const [journalRankRefresh, setJournalRankRefresh] = useState(0);
   useEffect(() => {
     let mounted = true;
     const load = () =>
@@ -262,14 +261,11 @@ export function PaperLibrary({
           if (mounted) setJournalRankConfig(value);
         })
         .catch(() => {});
-    const refresh = () => setJournalRankRefresh((value) => value + 1);
     load();
     window.addEventListener("neoread:journal-rank-config", load);
-    window.addEventListener("neoread:journal-rank-refresh", refresh);
     return () => {
       mounted = false;
       window.removeEventListener("neoread:journal-rank-config", load);
-      window.removeEventListener("neoread:journal-rank-refresh", refresh);
     };
   }, []);
   const tags = paperTags(documents);
@@ -706,7 +702,6 @@ export function PaperLibrary({
         picked={picked.has(doc.id)}
         colors={paperColors(doc, prefs.colorCategories)}
         journalRankConfig={journalRankConfig}
-        journalRankRefresh={journalRankRefresh}
         dragIds={() => (picked.has(doc.id) ? [...picked] : [doc.id])}
         onActivate={(e) => {
           if (picking || e.metaKey || e.ctrlKey || e.shiftKey)
@@ -1509,7 +1504,6 @@ function PaperRow({
   picked,
   colors,
   journalRankConfig,
-  journalRankRefresh,
   columns,
   card,
   showAuthors,
@@ -1532,7 +1526,6 @@ function PaperRow({
   picked: boolean;
   colors: { name: string; color: string }[];
   journalRankConfig: JournalRankConfig | null;
-  journalRankRefresh: number;
   /** Table columns; the row renders as a list row without them. */
   columns?: TableColumn[];
   /** Render as a cover card in the paper grid. */
@@ -1845,7 +1838,6 @@ function PaperRow({
                       venue={doc.metadata.venue || ""}
                       venueShort={doc.metadata.venueShort}
                       config={journalRankConfig}
-                      refreshRevision={journalRankRefresh}
                     />
                   </div>
                 </TableCell>
@@ -1942,7 +1934,6 @@ function PaperRow({
                 venue={doc.metadata.venue || ""}
                 venueShort={doc.metadata.venueShort}
                 config={journalRankConfig}
-                refreshRevision={journalRankRefresh}
               />
             </div>
             <div className="paper-row-meta">
