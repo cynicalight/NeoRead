@@ -161,17 +161,11 @@
   color: var(--foreground);
   background: color-mix(in oklab, var(--foreground) 10%, transparent);
 }
-/* The active reader's controls float in the tab bar as one capsule. */
+/* The active reader's controls sit at the tab bar's trailing edge. */
 .document-tabbar-actions {
   -webkit-app-region: no-drag;
   flex: none;
   height: 32px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: var(--background);
-  box-shadow:
-    0 0 0 0.5px rgb(0 0 0 / 6%),
-    0 1px 3px rgb(0 0 0 / 8%);
 }
 .document-tabbar-actions:empty {
   display: none;
@@ -299,11 +293,6 @@
 }
 .document-tabbar button {
   -webkit-app-region: no-drag;
-}
-.document-tabs-drag {
-  width: 20px;
-  flex: none;
-  align-self: stretch;
 }
 .reader-tab-panel {
   flex: 1;

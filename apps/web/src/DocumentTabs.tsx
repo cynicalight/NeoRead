@@ -474,7 +474,6 @@ export function DocumentTabs({
           id="document-tabbar-actions"
           className="document-tabbar-actions"
         />
-        <div className="document-tabs-drag" aria-hidden="true" />
       </Tabs>
       <AlertDialog
         open={!!confirming}
