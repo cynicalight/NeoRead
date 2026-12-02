@@ -836,3 +836,34 @@ it("keeps continuation available after an ambiguous network failure", async () =
   expect(chatRetryAction(session.getSnapshot())).toBe("continue");
   session.dispose();
 });
+
+it("reports when a steering instruction cannot reach the run", async () => {
+  const done = deferred<void>();
+  const steer = vi.fn(async (_text: string) => {});
+  const transport: ChatTransport = {
+    messages: async () => [],
+    stream: () => done.promise,
+  };
+  const supported = new ChatSession(
+    "doc",
+    { ...transport, steer },
+    undefined,
+    true,
+  );
+  const unsupported = new ChatSession("doc", transport, undefined, true);
+  const first = supported.send(input);
+  const second = unsupported.send(input);
+  try {
+    await expect(supported.steer(" ")).rejects.toThrow("不能为空");
+    await supported.steer("  调整阅读方向  ");
+    expect(steer).toHaveBeenCalledWith("调整阅读方向");
+    await expect(unsupported.steer("调整阅读方向")).rejects.toThrow("不支持");
+  } finally {
+    done.resolve();
+    await Promise.all([first, second]);
+  }
+  await expect(supported.steer("追加说明")).rejects.toThrow(
+    "当前没有运行中的回答",
+  );
+  expect(steer).toHaveBeenCalledOnce();
+});

@@ -668,7 +668,9 @@ export class ChatSession {
   }
   steer = async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || !this.state.busy || !this.io.steer) return;
+    if (!this.state.busy) throw new Error("当前没有运行中的回答");
+    if (!this.io.steer) throw new Error("当前会话不支持纠偏指令");
+    if (!trimmed) throw new Error("纠偏指令不能为空");
     await this.io.steer(trimmed);
   };
   continueRun = (options?: ContinueRunOptions) =>
