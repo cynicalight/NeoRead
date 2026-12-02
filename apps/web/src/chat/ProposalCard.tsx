@@ -40,6 +40,11 @@ const annotationKinds = new Map([
 const errorLabels = new Map([
   ["note_conflict", "笔记已在提案生成后修改"],
   ["folders_conflict", "论文分类已变更"],
+  [
+    "paper_conflict",
+    "待修改的论文信息已变更。请让 AI 根据当前信息重新生成提案。",
+  ],
+  ["question_conflict", "提问批注已变更。请让 AI 根据当前批注重新生成提案。"],
   ["invalid_document", "论文已不可用"],
   ["invalid_relation", "关联论文已不可用"],
   ["invalid_question", "批注问题已不可用"],

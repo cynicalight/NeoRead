@@ -311,10 +311,14 @@ func (s *Server) applyProposalItem(ctx context.Context, tx *sql.Tx, base Documen
 		if json.Unmarshal(item.Payload, &edit) != nil || edit.ExpectedFolders == nil {
 			return nil, invalidProposalArgs
 		}
-		if !slices.Equal(base.Folders, edit.ExpectedFolders) {
+		if (len(edit.AddFolders) > 0 || len(edit.RemoveFolders) > 0) && !slices.Equal(base.Folders, edit.ExpectedFolders) {
 			return nil, proposalProblem("folders_conflict")
 		}
-		// A document can have several selected operations in this savepoint.
+		// All items for one document saw the same state when previewed. Compare
+		// against the group's initial document, then project on its latest state.
+		if err := edit.checkScalarSnapshot(item.Before, base); err != nil {
+			return nil, err
+		}
 		doc, err := liveProposalDocument(ctx, tx, base.ID)
 		if err != nil {
 			return nil, err
@@ -371,7 +375,7 @@ func (s *Server) applyProposalItem(ctx context.Context, tx *sql.Tx, base Documen
 		if json.Unmarshal(item.Payload, &payload) != nil {
 			return nil, invalidProposalArgs
 		}
-		a, err := s.applyProposalAnnotation(ctx, tx, base, payload, messageID)
+		a, err := s.applyProposalAnnotation(ctx, tx, base, payload, item.Before, messageID)
 		if err != nil {
 			return nil, err
 		}
@@ -381,7 +385,7 @@ func (s *Server) applyProposalItem(ctx context.Context, tx *sql.Tx, base Documen
 	return nil, invalidProposalArgs
 }
 
-func (s *Server) applyProposalAnnotation(ctx context.Context, tx *sql.Tx, doc Document, p annotationProposalPayload, messageID string) (Annotation, error) {
+func (s *Server) applyProposalAnnotation(ctx context.Context, tx *sql.Tx, doc Document, p annotationProposalPayload, snapshot json.RawMessage, messageID string) (Annotation, error) {
 	switch p.Action {
 	case "create":
 		a := p.Annotation
@@ -409,13 +413,28 @@ func (s *Server) applyProposalAnnotation(ctx context.Context, tx *sql.Tx, doc Do
 		if err != nil {
 			return a, err
 		}
-		if p.Note != nil {
+		var before Annotation
+		if json.Unmarshal(snapshot, &before) != nil || before.Kind != "question" || before.ID != p.AnnotationID {
+			return a, proposalProblem("question_conflict")
+		}
+		// A saved preview can explicitly include an unchanged note or resolution.
+		// Leave those fields alone when applying the actual previewed changes.
+		if p.Note != nil && *p.Note != before.Note {
+			if a.Note != before.Note {
+				return a, proposalProblem("question_conflict")
+			}
 			a.Note = *p.Note
 		}
-		if p.Resolved != nil {
+		if p.Resolved != nil && *p.Resolved != before.Resolved {
+			if a.Resolved != before.Resolved {
+				return a, proposalProblem("question_conflict")
+			}
 			a.Resolved = *p.Resolved
 		}
 		if p.BindAnswer {
+			if a.AnswerID != before.AnswerID {
+				return a, proposalProblem("question_conflict")
+			}
 			a.AnswerID = messageID
 		}
 		_, err = tx.ExecContext(ctx, "UPDATE annotations SET body=json_set(body,'$.note',?,'$.resolved',json(?),'$.answerId',?) WHERE id=? AND document_id=?", a.Note, jsonText(a.Resolved), a.AnswerID, p.AnnotationID, doc.ID)

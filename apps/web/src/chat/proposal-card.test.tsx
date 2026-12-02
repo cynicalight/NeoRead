@@ -191,6 +191,21 @@ it("retries a failed item and can dismiss the remainder", async () => {
 });
 
 it.each([
+  ["paper_edits", "paper_conflict", "待修改的论文信息已变更"],
+  ["annotation", "question_conflict", "提问批注已变更"],
+] as const)(
+  "explains how to renew a stale %s preview",
+  async (kind, error, reason) => {
+    await render(proposal(item(kind, { status: "failed", error })));
+    expect(host.textContent).toContain(reason);
+    expect(host.textContent).toContain("重新生成提案");
+    expect(button("强制覆盖笔记")).toBeUndefined();
+    await click(button("忽略")!);
+    expect(dismiss).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
   ["append", "追加笔记"],
   ["replace_section", "替换章节"],
   ["replace_all", "替换全文"],
