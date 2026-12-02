@@ -267,25 +267,25 @@ export function Workspace({
       ? pdfModeLocation(doc.progress, theme.textReflow === true)
       : doc.progress,
   );
-  const lastReadingLocation = useRef(doc.progress);
   const pdfProgress = useRef(
     doc.progress?.type === "pdf" ? doc.progress : undefined,
   );
-  const resumeReading = useRef(false);
+  // Background tabs keep their scroll position; only a PDF reflow switch made
+  // in another tab moves this reader to the other view's saved position.
+  const hiddenReflow = useRef<boolean | null>(null);
   useEffect(() => {
+    const reflow = theme.textReflow === true;
     if (!active) {
-      resumeReading.current = true;
+      hiddenReflow.current ??= reflow;
       return;
     }
-    const position =
-      doc.type === "pdf"
-        ? pdfModeLocation(pdfProgress.current, theme.textReflow === true)
-        : lastReadingLocation.current;
-    if (resumeReading.current && adapter) {
-      resumeReading.current = false;
-      if (position)
-        void adapter.goTo(position).catch((e) => toast.error(e.message));
-    }
+    const changed =
+      hiddenReflow.current !== null && hiddenReflow.current !== reflow;
+    hiddenReflow.current = null;
+    if (!changed || doc.type !== "pdf" || !adapter) return;
+    const position = pdfModeLocation(pdfProgress.current, reflow);
+    if (position)
+      void adapter.goTo(position).catch((e) => toast.error(e.message));
   }, [active, adapter, doc.type, theme.textReflow]);
   const [translationSelection, setTranslationSelection] =
     useState<ReaderSelection | null>(null);
@@ -658,7 +658,6 @@ export function Workspace({
   }, [linkTarget, adapter, annotationsLoaded, annotations, doc.id, doc.type]);
   const saveLocation = (next: DocumentLocation, percent: number) => {
     if (!active) return;
-    lastReadingLocation.current = next;
     setTranslationSelection(null);
     setLocation(next);
     if (navigationRef.current?.settle()) setReturnLocation(undefined);
