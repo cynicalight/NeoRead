@@ -141,6 +141,9 @@ it("lists open documents with their library icon and a destructive close-all ite
   const items = [...document.querySelectorAll('[role="menuitem"]')];
   const alpha = items.find((item) => item.textContent === "Alpha")!;
   expect(alpha.querySelector("svg.lucide-square-text")).not.toBeNull();
+  expect(
+    document.querySelector("#document-tab-a svg.lucide-square-text"),
+  ).not.toBeNull();
   const closeAll = items.find((item) => item.textContent === "关闭所有标签页")!;
   expect(closeAll.getAttribute("data-variant")).toBe("destructive");
   expect(closeAll.querySelector("svg.lucide-x")).not.toBeNull();

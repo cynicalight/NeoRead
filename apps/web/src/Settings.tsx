@@ -78,7 +78,7 @@ import {
   updateLibraryPreferences,
   useReaderStore,
 } from "./store";
-import { libraryModes } from "./LibraryModeSwitcher";
+import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
 import { Checkbox } from "@neoread/ui/components/checkbox";
 import { toast } from "sonner";
 import { savePaperPreferences } from "./papers/actions";
@@ -307,7 +307,6 @@ export function Settings({
     documents,
   } = useReaderStore();
   const currentLibrary = libraryMode(libraryPreferences);
-  const LibraryIcon = libraryModes[currentLibrary].icon;
   const paperPreferences =
     useReaderStore((s) => s.libraryPreferences.papers) || {};
   // Run the text check, then the vision check, for an agent or an API model
@@ -882,7 +881,7 @@ export function Settings({
               诊断
             </TabsTrigger>
             <TabsTrigger value="papers">
-              <LibraryIcon />
+              <LibraryIcon library={currentLibrary} />
               {libraryModes[currentLibrary].label}
             </TabsTrigger>
           </TabsList>

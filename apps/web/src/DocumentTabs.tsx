@@ -1,8 +1,6 @@
 import { reducedMotion } from "./motion";
 import { useEffect, useRef, useState } from "react";
 import {
-  BookText,
-  FileText,
   Plus,
   RotateCcw,
   X,
@@ -48,7 +46,7 @@ import { flushProgress } from "./progress";
 import { tabCloseWarning } from "./document-tab-guards";
 import { Workspace } from "./Workspace";
 import { useTabReorder } from "./useTabReorder";
-import { libraryModes } from "./LibraryModeSwitcher";
+import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
 import "./document-tabs.css";
 
 const closeDuration = 150;
@@ -74,8 +72,8 @@ export function DocumentTabs({
     setTheme,
     libraryPreferences,
   } = useReaderStore();
-  const library = libraryModes[libraryMode(libraryPreferences)];
-  const LibraryIcon = library.icon;
+  const mode = libraryMode(libraryPreferences);
+  const library = libraryModes[mode];
   const enabled = theme.documentTabs === true;
   const [confirming, setConfirming] = useState<string[] | null>(null);
   const [closing, setClosing] = useState(false);
@@ -307,7 +305,7 @@ export function DocumentTabs({
             aria-label={`返回${library.short}`}
             title={`返回${library.short}`}
           >
-            <LibraryIcon className="size-3.5" />
+            <LibraryIcon library={mode} className="size-3.5" />
           </TabsTrigger>
           <div
             className="document-tabs-scroll"
@@ -346,7 +344,7 @@ export function DocumentTabs({
                     className="document-tab-trigger"
                     title={doc.title}
                   >
-                    {doc.type === "epub" ? <BookText /> : <FileText />}
+                    <LibraryIcon library={doc.library} />
                     <span>{doc.title}</span>
                   </TabsTrigger>
                   <Button
@@ -437,21 +435,21 @@ export function DocumentTabs({
             align="end"
             className="w-auto max-w-64 min-w-44"
           >
-            {tabs.map((doc) => {
-              const Icon = libraryModes[doc.library].icon;
-              return (
-                <DropdownMenuItem
-                  key={doc.id}
-                  onClick={() => onSelect(doc)}
-                  title={doc.title}
-                  aria-current={active?.id === doc.id ? "page" : undefined}
-                >
-                  <Icon className="size-3.5 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate">{doc.title}</span>
-                  {active?.id === doc.id && <Check className="size-3.5" />}
-                </DropdownMenuItem>
-              );
-            })}
+            {tabs.map((doc) => (
+              <DropdownMenuItem
+                key={doc.id}
+                onClick={() => onSelect(doc)}
+                title={doc.title}
+                aria-current={active?.id === doc.id ? "page" : undefined}
+              >
+                <LibraryIcon
+                  library={doc.library}
+                  className="size-3.5 text-muted-foreground"
+                />
+                <span className="min-w-0 flex-1 truncate">{doc.title}</span>
+                {active?.id === doc.id && <Check className="size-3.5" />}
+              </DropdownMenuItem>
+            ))}
             {!!tabs.length && <DropdownMenuSeparator />}
             <DropdownMenuItem
               disabled={closing || !closedTabGroups.length}
