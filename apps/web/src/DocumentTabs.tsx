@@ -4,6 +4,7 @@ import {
   BookText,
   FileText,
   Plus,
+  RotateCcw,
   X,
   Check,
   ChevronDown,
@@ -434,34 +435,37 @@ export function DocumentTabs({
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"
-            className="w-72 max-w-[calc(100vw-24px)]"
+            className="w-auto max-w-64 min-w-44"
           >
-            {tabs.map((doc) => (
-              <DropdownMenuItem
-                key={doc.id}
-                onClick={() => onSelect(doc)}
-                title={doc.title}
-                aria-current={active?.id === doc.id ? "page" : undefined}
-              >
-                {active?.id === doc.id ? (
-                  <Check className="size-3.5" />
-                ) : (
-                  <span className="size-3.5 shrink-0" />
-                )}
-                <span className="truncate">{doc.title}</span>
-              </DropdownMenuItem>
-            ))}
+            {tabs.map((doc) => {
+              const Icon = libraryModes[doc.library].icon;
+              return (
+                <DropdownMenuItem
+                  key={doc.id}
+                  onClick={() => onSelect(doc)}
+                  title={doc.title}
+                  aria-current={active?.id === doc.id ? "page" : undefined}
+                >
+                  <Icon className="size-3.5 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">{doc.title}</span>
+                  {active?.id === doc.id && <Check className="size-3.5" />}
+                </DropdownMenuItem>
+              );
+            })}
             {!!tabs.length && <DropdownMenuSeparator />}
             <DropdownMenuItem
               disabled={closing || !closedTabGroups.length}
               onClick={reopen}
             >
+              <RotateCcw className="size-3.5" />
               重新打开关闭的标签页
             </DropdownMenuItem>
             <DropdownMenuItem
+              variant="destructive"
               disabled={closing || !tabs.length}
               onClick={() => requestClose(tabIds)}
             >
+              <X className="size-3.5" />
               关闭所有标签页
             </DropdownMenuItem>
           </DropdownMenuContent>

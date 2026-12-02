@@ -136,6 +136,15 @@ it("shows only the current library's icon on the library tab", async () => {
   expect(tab().querySelector("svg.lucide-book")).not.toBeNull();
   expect(tab().querySelector("svg.lucide-square-text")).toBeNull();
 });
+it("lists open documents with their library icon and a destructive close-all item", async () => {
+  await click("标签页列表");
+  const items = [...document.querySelectorAll('[role="menuitem"]')];
+  const alpha = items.find((item) => item.textContent === "Alpha")!;
+  expect(alpha.querySelector("svg.lucide-square-text")).not.toBeNull();
+  const closeAll = items.find((item) => item.textContent === "关闭所有标签页")!;
+  expect(closeAll.getAttribute("data-variant")).toBe("destructive");
+  expect(closeAll.querySelector("svg.lucide-x")).not.toBeNull();
+});
 it("warns before discarding a background draft and disposes only the explicitly closed tab", async () => {
   const input = host.querySelector<HTMLInputElement>("input")!;
   await act(async () => {
