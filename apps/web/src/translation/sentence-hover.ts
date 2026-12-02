@@ -61,7 +61,10 @@ export class SentenceHover {
         range.startContainer.nodeType === Node.TEXT_NODE
           ? range.startContainer.parentElement
           : (range.startContainer as Element);
-      return this.host.contains(element) && !element?.closest("[inert]");
+      return (
+        this.host.contains(element) &&
+        !element?.closest("[inert], [data-background]")
+      );
     });
     if (!visible.length) {
       this.clear();

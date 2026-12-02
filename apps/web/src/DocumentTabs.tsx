@@ -542,8 +542,11 @@ export function ReadingWorkspaces({
         role="tabpanel"
         aria-labelledby={`document-tab-${id}`}
         className="reader-tab-panel"
-        hidden={!selected}
-        inert={!selected}
+        // Not `hidden`/`inert`: toggling either restyles every node of a large
+        // document (seconds for a parsed PDF). content-visibility:hidden on
+        // [data-background] removes the panel from focus, hit testing and the
+        // accessibility tree at the cost of one element's style.
+        data-background={selected ? undefined : ""}
       >
         {visitedTabs.includes(id) && (
           <Workspace

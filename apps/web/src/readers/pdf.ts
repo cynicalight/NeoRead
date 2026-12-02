@@ -247,7 +247,12 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.resize = new PDFResizeObserver(
       container,
       () => {
-        if (this.disposed || !this.pdf || container.closest("[inert]")) return;
+        if (
+          this.disposed ||
+          !this.pdf ||
+          container.closest("[inert], [data-background]")
+        )
+          return;
         viewer.style.paddingBottom = `${container.clientHeight / 2}px`;
         this.resizingViewport = true;
         let result;
@@ -494,7 +499,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       !this.pdf ||
       this.disposed ||
       !this.container.isConnected ||
-      this.container.closest("[inert]")
+      this.container.closest("[inert], [data-background]")
     )
       return false;
     if (

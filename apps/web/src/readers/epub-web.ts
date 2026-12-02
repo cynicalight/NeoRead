@@ -296,7 +296,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     if (typeof ResizeObserver !== "undefined") {
       this.width = this.container.clientWidth;
       this.resize = new ResizeObserver(() => {
-        if (this.container.closest("[inert]")) return;
+        if (this.container.closest("[inert], [data-background]")) return;
         // Restore the scroll position before writing note markers so the
         // anchor read does not force a second layout.
         this.preserveAnchor();

@@ -254,14 +254,16 @@
 }
 /* Background readers keep their layout, scroll position and rendered pages:
    display:none would discard them and re-render on every switch. They stay
-   the size of the visible pane so switching back fires no resize. */
-.reader-tab-panel[hidden] {
-  display: block;
+   the size of the visible pane so switching back fires no resize. Only this
+   element's non-inherited properties change; `hidden`, inert, visibility or
+   pointer-events would restyle the whole document on every switch. */
+.reader-tab-panel[data-background] {
   position: absolute;
   inset: 0;
+  z-index: -1;
   content-visibility: hidden;
 }
-.app[data-has-tabs] .reader-tab-panel[hidden] {
+.app[data-has-tabs] .reader-tab-panel[data-background] {
   top: 44px;
 }
 .app[data-platform="darwin"][data-has-tabs] .document-tabbar {

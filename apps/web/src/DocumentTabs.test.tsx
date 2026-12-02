@@ -114,7 +114,9 @@ it("loads restored tabs lazily and keeps drafts/readers alive when switching or 
   });
   await click("Beta");
   expect(fixture.mounts).toEqual(["a", "b"]);
-  expect(input.closest<HTMLElement>('[role="tabpanel"]')!.hidden).toBe(true);
+  expect(
+    input.closest<HTMLElement>('[role="tabpanel"]')!.dataset.background,
+  ).toBe("");
   expect(fixture.unmounts).toEqual([]);
   await click("Alpha");
   expect(input.value).toBe("unfinished");
