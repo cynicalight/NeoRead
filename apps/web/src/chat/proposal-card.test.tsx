@@ -191,6 +191,70 @@ it("retries a failed item and can dismiss the remainder", async () => {
 });
 
 it.each([
+  ["paper_edits", "paper_conflict", "待修改的论文信息已变更"],
+  ["annotation", "question_conflict", "提问批注已变更"],
+] as const)(
+  "explains how to renew a stale %s preview",
+  async (kind, error, reason) => {
+    await render(proposal(item(kind, { status: "failed", error })));
+    expect(host.textContent).toContain(reason);
+    expect(host.textContent).toContain("重新生成提案");
+    expect(button("强制覆盖笔记")).toBeUndefined();
+    await click(button("忽略")!);
+    expect(dismiss).toHaveBeenCalledOnce();
+  },
+);
+
+it("compares current and proposed values for conflicting fields on the affected item", async () => {
+  const rows = () =>
+    [...host.querySelectorAll("tbody tr")].map((row) =>
+      [...row.children].map((cell) => cell.textContent),
+    );
+  await render(
+    proposal(
+      item("paper_edits", {
+        status: "failed",
+        error: "paper_conflict",
+        before: { remark: "预览时的备注", rating: 0 },
+        after: { remark: "拟写备注", rating: 4 },
+        current: { remark: "手动编辑", rating: 2 },
+      }),
+      item("paper_edits", {
+        id: "rolled-back",
+        status: "failed",
+        error: "paper_conflict",
+      }),
+    ),
+  );
+  expect(host.querySelectorAll("table")).toHaveLength(1);
+  expect(rows()).toEqual([
+    ["备注", "手动编辑", "拟写备注"],
+    ["评分", "2 / 5", "4 / 5"],
+  ]);
+  await render(
+    proposal(
+      item("annotation", {
+        status: "failed",
+        error: "question_conflict",
+        payload: {
+          action: "answer_question",
+          note: "拟写批注",
+          resolved: true,
+          bindAnswer: true,
+        },
+        current: { note: "我写的批注", resolved: false, answerId: "my-answer" },
+      }),
+    ),
+  );
+  expect(rows()).toEqual([
+    ["批注内容", "我写的批注", "拟写批注"],
+    ["问题状态", "未解决", "已解决"],
+    ["关联回答", "my-answer", "本条 AI 回复"],
+  ]);
+  expect(button("强制覆盖笔记")).toBeUndefined();
+});
+
+it.each([
   ["append", "追加笔记"],
   ["replace_section", "替换章节"],
   ["replace_all", "替换全文"],

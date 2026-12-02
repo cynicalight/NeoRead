@@ -7489,6 +7489,7 @@
               "payload": { "type": "object", "additionalProperties": true },
               "before": { "type": "object", "additionalProperties": true },
               "after": { "type": "object", "additionalProperties": true },
+              "current": { "type": "object", "additionalProperties": true, "description": "Values of conflicting fields at the last confirmation attempt." },
               "error": { "type": "string" }
             }
           },
