@@ -59,7 +59,7 @@ export function libraryChatSession(
         id,
         {
           continueRunId: run.id,
-          ...(options?.prompt ? { question: options.prompt } : {}),
+          ...(options?.prompt ? { continuationPrompt: options.prompt } : {}),
         },
         signal,
         emit,

@@ -7034,6 +7034,8 @@ export interface components {
             effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
             regenerate?: boolean;
             continueRunId?: string;
+            /** @description Additional user instruction to send with the saved checkpoint on continuation. */
+            continuationPrompt?: string;
         } | unknown | {
             /** @constant */
             regenerate: true;

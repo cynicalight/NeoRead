@@ -51,6 +51,57 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("sends a checkpoint follow-up separately and keeps provider switching unavailable in the library", async () => {
+  const chats = new LibraryChats();
+  vi.mocked(api.libraryChatSessions).mockResolvedValue([saved("s")]);
+  vi.mocked(api.libraryChatMessages).mockResolvedValue({
+    messages: [
+      {
+        id: "q",
+        documentId: "",
+        sessionId: "s",
+        role: "user",
+        content: "Original question",
+        createdAt: "",
+      },
+    ],
+    latestRun: {
+      id: "run",
+      documentId: "",
+      sessionId: "s",
+      userMessageId: "q",
+      provider: "api",
+      status: "failed",
+      startedAt: "",
+      resumable: true,
+    },
+  });
+  vi.spyOn(api, "streamLibraryChatRun").mockImplementation(
+    async (_id, _signal, emit) => {
+      emit({ event: "error", data: { error: "Interrupted" } });
+    },
+  );
+  const post = vi
+    .spyOn(api, "streamLibraryChat")
+    .mockRejectedValue(
+      new RequestError("API 配置或模型已改变", undefined, undefined, 409),
+    );
+  await chats.refresh();
+  chats.select("s");
+  const session = chats.store.getState().session;
+  await vi.waitFor(() =>
+    expect(session.getSnapshot().pending?.resumable).toBe(true),
+  );
+  await session.continueRun({ prompt: "Use the saved evidence" });
+  expect(post.mock.calls[0][1]).toEqual({
+    continueRunId: "run",
+    continuationPrompt: "Use the saved evidence",
+  });
+  expect(session.getSnapshot().pending?.configSwitchAvailable).toBeFalsy();
+  await session.continueRun({ allowProviderSwitch: true });
+  expect(post).toHaveBeenCalledOnce();
+});
+
 it("keeps one local composer as sidebar filters change, and lists all persisted sessions", async () => {
   const chats = new LibraryChats();
   vi.mocked(api.libraryChatSessions).mockResolvedValue([

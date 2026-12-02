@@ -1194,7 +1194,7 @@ export interface LibraryChatSession extends Omit<
 export type LibraryChatRequest = (
   | { question: string }
   | { regenerate: true; question?: string }
-  | { continueRunId: string; question?: string }
+  | { continueRunId: string; question?: string; continuationPrompt?: string }
 ) & {
   userMessageId?: string;
   webSearch?: boolean;

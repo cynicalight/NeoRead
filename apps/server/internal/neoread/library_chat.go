@@ -292,14 +292,15 @@ func (s *Server) stopLibraryChat(w http.ResponseWriter, r *http.Request) {
 }
 
 type libraryChatRequest struct {
-	UserMessageID string        `json:"userMessageId,omitempty"`
-	Question      string        `json:"question"`
-	WebSearch     *bool         `json:"webSearch,omitempty"`
-	Skill         string        `json:"skill,omitempty"`
-	Mentions      []ChatMention `json:"mentions,omitempty"`
-	Effort        string        `json:"effort,omitempty"`
-	Regenerate    bool          `json:"regenerate,omitempty"`
-	ContinueRunID string        `json:"continueRunId,omitempty"`
+	UserMessageID      string        `json:"userMessageId,omitempty"`
+	Question           string        `json:"question"`
+	WebSearch          *bool         `json:"webSearch,omitempty"`
+	Skill              string        `json:"skill,omitempty"`
+	Mentions           []ChatMention `json:"mentions,omitempty"`
+	Effort             string        `json:"effort,omitempty"`
+	Regenerate         bool          `json:"regenerate,omitempty"`
+	ContinueRunID      string        `json:"continueRunId,omitempty"`
+	ContinuationPrompt string        `json:"continuationPrompt,omitempty"`
 }
 
 func (s *Server) startLibraryChat(w http.ResponseWriter, r *http.Request) {
@@ -309,6 +310,11 @@ func (s *Server) startLibraryChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if (req.UserMessageID != "" && !chatMessageIDPattern.MatchString(req.UserMessageID)) || len(req.Question) > 16000 || !validChatMentions(req.Mentions) || !slices.Contains([]string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max"}, req.Effort) || req.Regenerate && req.ContinueRunID != "" {
 		fail(w, 400, "书库提问参数无效")
+		return
+	}
+	req.ContinuationPrompt = strings.TrimSpace(req.ContinuationPrompt)
+	if req.ContinuationPrompt != "" && (req.ContinueRunID == "" || utf8.RuneCountInString(req.ContinuationPrompt) > 4000) {
+		fail(w, 400, "补充问题仅可用于继续运行，最多 4000 个字符")
 		return
 	}
 	s.chatMu.Lock()
@@ -473,7 +479,7 @@ func (s *Server) admitLibraryChat(w http.ResponseWriter, r *http.Request, req li
 		s.chatRuns = map[string]*chatRun{}
 	}
 	s.chatRuns[v.ID] = run
-	chat := &chatInput{Library: corpus, libraryEffort: req.Effort, SessionID: v.ID, server: s, History: history, Question: user.Content, Mentions: user.Mentions, WebSearch: user.WebSearch, WebAPI: searchAPIConnection(cfg), Skill: skill, piRunID: record.ID, piResume: record.Checkpoint}
+	chat := &chatInput{Library: corpus, libraryEffort: req.Effort, SessionID: v.ID, server: s, History: history, Question: user.Content, Mentions: user.Mentions, WebSearch: user.WebSearch, WebAPI: searchAPIConnection(cfg), Skill: skill, piRunID: record.ID, piResume: record.Checkpoint, piResumePrompt: req.ContinuationPrompt}
 	if cp := record.Checkpoint; cp != nil {
 		chat.proposals = cp.Proposals
 		chat.Tools = cp.Tools

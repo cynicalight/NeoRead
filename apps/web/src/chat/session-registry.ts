@@ -34,6 +34,7 @@ export function getChatSession(
       () => latestRun(signal),
     );
   const io: ChatTransport = {
+    supportsProviderSwitch: true,
     messages: (_id, signal) =>
       api.sessionMessages(documentId, sessionId, signal),
     latestRun,

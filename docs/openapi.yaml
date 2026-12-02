@@ -9298,8 +9298,14 @@
               },
               "continueRunId": {
                 "type": "string"
+              },
+              "continuationPrompt": {
+                "type": "string",
+                "maxLength": 4000,
+                "description": "Additional user instruction to send with the saved checkpoint on continuation."
               }
             },
+            "dependentRequired": { "continuationPrompt": ["continueRunId"] },
             "anyOf": [
               {
                 "required": [

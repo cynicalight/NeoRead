@@ -324,6 +324,7 @@ func TestLibraryToollessChatCachePrefixAndScope(t *testing.T) {
 }
 
 func TestLibraryCheckpointContinuesWithChangedPaper(t *testing.T) {
+	const followUp = "Compare only the evidence already read."
 	piTestRuntime(t)
 	s, ep, pdf := libraryFixture(t)
 	bad := pdf.DocumentID + "-" + pdf.Passages[0].ID
@@ -349,6 +350,9 @@ func TestLibraryCheckpointContinuesWithChangedPaper(t *testing.T) {
 			w.WriteHeader(502)
 			return
 		}
+		if strings.Count(string(raw), followUp) != 1 {
+			t.Error("provider did not receive the follow-up with the saved tool results")
+		}
 		writeAPIReply(w, "Evidence ["+bad+", "+good+"]")
 	}))
 	defer up.Close()
@@ -371,12 +375,24 @@ func TestLibraryCheckpointContinuesWithChangedPaper(t *testing.T) {
 	next := NewServer(store, "test-secret", "")
 	defer next.Close()
 	resume.Store(true)
-	out := request(t, next, "POST", path, strings.NewReader(jsonText(map[string]string{"continueRunId": run})))
+	for _, tc := range []struct {
+		request map[string]string
+		status  int
+	}{
+		{map[string]string{"continueRunId": run, "question": "another question", "continuationPrompt": followUp}, 409},
+		{map[string]string{"continueRunId": run, "continuationPrompt": strings.Repeat("续", 4001)}, 400},
+		{map[string]string{"question": "new question", "continuationPrompt": followUp}, 400},
+	} {
+		if rejected := request(t, next, "POST", path, strings.NewReader(jsonText(tc.request))); rejected.Code != tc.status {
+			t.Fatalf("expected %d, got %d %s", tc.status, rejected.Code, rejected.Body.String())
+		}
+	}
+	out := request(t, next, "POST", path, strings.NewReader(jsonText(map[string]string{"continueRunId": run, "continuationPrompt": followUp})))
 	if out.Header().Get("X-NeoRead-Run-ID") != run || !strings.Contains(out.Body.String(), "event: done") || reads.Load() != 2 {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	history, err := store.libraryHistory(t.Context(), session.ID)
-	if err != nil || len(history) != 2 {
+	if err != nil || len(history) != 2 || history[0].Content != "question" {
 		t.Fatal(history, err)
 	}
 	answer := history[1]

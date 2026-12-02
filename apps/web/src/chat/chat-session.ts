@@ -85,6 +85,7 @@ export interface ChatTransport {
     signal: AbortSignal,
   ) => Promise<{ messages: Message[]; latestRun: ChatRun | null }>;
   latestRun?: (signal?: AbortSignal) => Promise<ChatRun | undefined>;
+  supportsProviderSwitch?: boolean;
   continueRun?: (
     run: ChatRun,
     signal: AbortSignal,
@@ -493,9 +494,9 @@ export class ChatSession {
         if (pending.continuationRejected) {
           pending.resumable = false;
           pending.readSources = undefined;
-          pending.configSwitchAvailable = (error as Error).message.includes(
-            "API 配置或模型已改变",
-          );
+          pending.configSwitchAvailable =
+            !!this.io.supportsProviderSwitch &&
+            (error as Error).message.includes("API 配置或模型已改变");
         }
         pending.phase = pending.continuationRejected
           ? "incomplete"
@@ -681,6 +682,7 @@ export class ChatSession {
     const allowRejectedSwitch =
       !!continueOptions?.allowProviderSwitch && !!pending?.configSwitchAvailable;
     if (
+      (continueOptions?.allowProviderSwitch && !this.io.supportsProviderSwitch) ||
       !this.alive ||
       this.state.busy ||
       !this.state.loaded ||
