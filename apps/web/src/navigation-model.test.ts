@@ -167,3 +167,35 @@ it("deletes only selected entries and promotes surviving descendants in source o
     }),
   ).toEqual([]);
 });
+it("keeps a nav heading without a target in front of its own first link", () => {
+  const span: TOCItem = {
+    id: "6.4",
+    label: "6.4 Raft 算法",
+    location: { type: "epub", href: "" },
+    children: [
+      {
+        id: "6.4.1",
+        label: "6.4.1 领导者选举",
+        location: { type: "epub", href: "ch072.xhtml" },
+        children: [],
+      },
+    ],
+  };
+  const tree = buildNavigation(
+    [
+      {
+        id: "6.3.2",
+        label: "6.3.2 Paxos 算法",
+        location: { type: "epub", href: "ch071.xhtml" },
+        children: [],
+      },
+      span,
+    ],
+    [],
+    [],
+    emptyNavigation(),
+    { "6.3.2": [70, 412], "6.4": [72, 0], "6.4.1": [72, 0] },
+  );
+  expect(flattenTOC(tree).map((n) => n.id)).toEqual(["6.3.2", "6.4", "6.4.1"]);
+  expect(tree[1].children[0].parentId).toBe("6.4");
+});
