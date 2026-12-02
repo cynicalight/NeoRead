@@ -138,7 +138,7 @@ export const settingsDestinations: SettingsDestination[] = [
     id: "settings-formula",
     tab: "reading",
     title: "公式与表格转换",
-    keywords: "formula 公式 表格 table 并发 concurrency",
+    keywords: "formula 公式 表格 table 并发 concurrency 原图 image",
   },
   {
     id: "settings-highlight-colors",

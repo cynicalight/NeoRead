@@ -84,7 +84,7 @@ import {
   TranslationHover,
   translationBlockAction,
 } from "./translation-block-actions";
-import { paragraphTools } from "./paragraph-tools";
+import { originalAssets, paragraphTools } from "./paragraph-tools";
 import type { BlockTool } from "../BlockActions";
 import { useStableHandlers } from "./useStableHandlers";
 
@@ -313,9 +313,10 @@ export function PDFReadingView({
     processing,
     sourceOnly,
   };
+  const assets = originalAssets(theme);
   // Converting and retranslating live in the paragraph's hover capsule.
   const paragraphToolsFor = (block: PDFBlock): BlockTool[] => {
-    const { translations, processing, sourceOnly } = state.current;
+    const { translations, processing, sourceOnly, theme } = state.current;
     return paragraphTools(
       block,
       translations.find((t) => t.blockId === block.id),
@@ -323,6 +324,7 @@ export function PDFReadingView({
         paused:
           processing?.enabled === false || processing?.status === "paused",
         showTranslation: !sourceOnly,
+        ...originalAssets(theme),
       },
     ).map((tool) => ({
       ...tool,
@@ -1599,6 +1601,8 @@ export function PDFReadingView({
                   renderImage={blockImages?.url}
                   imageTheme={imageKey}
                   paused={paused}
+                  formulaOriginal={assets.formulaOriginal}
+                  tableOriginal={assets.tableOriginal}
                   events={rowEvents}
                 />
               ))}
@@ -1632,6 +1636,7 @@ export function PDFReadingView({
                 documentId={doc.id}
                 renderImage={blockImages?.url}
                 imageTheme={imageKey}
+                {...assets}
                 retry={() => void translate(popup.block.id)}
                 convertTable={() => void translate(popup.block.id, true)}
                 paused={
@@ -1684,6 +1689,8 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   renderImage,
   imageTheme,
   paused,
+  formulaOriginal,
+  tableOriginal,
   events,
 }: {
   block: PDFBlock;
@@ -1698,6 +1705,8 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   renderImage: ComponentProps<typeof TranslationText>["renderImage"];
   imageTheme: string;
   paused: boolean;
+  formulaOriginal: boolean;
+  tableOriginal: boolean;
   events: PDFRowEvents;
 }) {
   const retry = useCallback(() => events.retry(block.id), [events, block.id]);
@@ -1718,6 +1727,8 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       convertTable={convertTable}
       paused={paused}
       showTranslation={showTranslation}
+      formulaOriginal={formulaOriginal}
+      tableOriginal={tableOriginal}
       inlineTools={false}
     />
   );

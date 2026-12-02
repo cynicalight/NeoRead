@@ -457,6 +457,10 @@ export interface ReaderTheme {
   textReflow?: boolean;
   /** Show only reflowed source text in PDF original mode. */
   sourceReflow?: boolean;
+  /** Translation panes show formula images instead of their conversion. */
+  formulaOriginal?: boolean;
+  /** Translation panes show table images instead of their conversion; on unless false. */
+  tableOriginal?: boolean;
   /** Clicking a paragraph centers and outlines it, with or without reflow. */
   blockFocus?: boolean;
   translationFontWeight?: "normal" | "bold";
@@ -530,6 +534,8 @@ export const defaultTheme: ReaderTheme = {
   linkTranslationAnnotations: true,
   textReflow: false,
   sourceReflow: false,
+  formulaOriginal: false,
+  tableOriginal: true,
   blockFocus: true,
   epubFlow: "scroll",
   alwaysShowAnnotationCards: true,
