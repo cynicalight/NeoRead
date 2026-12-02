@@ -173,7 +173,15 @@ export class LibraryChats {
       effort?: LibraryChatRequest["effort"];
     };
   }) => {
-    const draft = localLibraryDraft(options.scope);
+    const scope = options.scope;
+    const mentionedPapers = (options.mentions ?? []).flatMap((mention) =>
+      mention.kind === "document" && mention.id ? [mention.id] : [],
+    );
+    const draft = localLibraryDraft(
+      scope.mode === "custom" && mentionedPapers.length
+        ? { ...scope, documentIds: [...new Set([...(scope.documentIds ?? []), ...mentionedPapers])] }
+        : scope,
+    );
     this.draft = draft;
     this.draftScopePinned = true;
     this.activate(draft);

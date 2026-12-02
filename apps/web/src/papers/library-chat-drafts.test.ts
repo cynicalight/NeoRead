@@ -360,3 +360,18 @@ it("reattaches the current run on selection and stops it via the library endpoin
   expect(stop).toHaveBeenCalledWith("s", expect.any(AbortSignal));
   expect(replay.mock.calls[0][1].aborted).toBe(true);
 });
+
+it("keeps explicitly mentioned papers in the scope of subsequent questions after escalation", async () => {
+  const chats = new LibraryChats();
+  await chats.launchDraft({
+    scope: { mode: "custom", documentIds: ["a"] },
+    mentions: ["a", "b"].map((id) => ({ kind: "document", id, label: id })),
+  });
+  const draft = chats.store.getState().current;
+  await chats.rename(draft.id, "Comparison");
+  expect(chats.store.getState().current.scope.documentIds).toEqual(["a", "b"]);
+  expect(api.createLibraryChatSession).toHaveBeenCalledWith(
+    expect.objectContaining({ scope: { mode: "custom", documentIds: ["a", "b"] } }),
+    expect.anything(),
+  );
+});

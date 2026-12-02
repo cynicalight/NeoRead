@@ -139,6 +139,17 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
+it("opens the requested AI session even before the document renderer is ready", async () => {
+  await act(async () => render(0));
+  await act(async () =>
+    useReaderStore.getState().setLinkTarget({ id: doc.id, chatSessionId: "second-session" }),
+  );
+  expect(localStorage.setItem).toHaveBeenCalledWith(
+    `neoread.chat-session.${doc.id}`, "second-session",
+  );
+  expect(useReaderStore.getState().linkTarget).toBeNull();
+});
+
 it.each<DocumentLocation>([
   { type: "pdf", page: 4, x: 0.2, y: 0.6 },
   { type: "epub", href: "chapter.xhtml", blockId: "p2", start: 3, end: 9 },

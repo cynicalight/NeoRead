@@ -467,8 +467,8 @@ export function App() {
       toast.error((e as Error).message);
     }
   };
-  const openDocument = (doc: Document) => {
-    void openLibraryDocument(doc)
+  const openDocument = (doc: Document, chatSessionId?: string) => {
+    void openLibraryDocument(doc, chatSessionId ? { id: doc.id, chatSessionId } : undefined)
       .then(async (opened) => {
         if (!opened) return;
         setEditingLibrary(false);
@@ -1177,7 +1177,7 @@ export function App() {
             }
             if (run.documentId) {
               const target = allDocuments.find((d) => d.id === run.documentId);
-              if (target) openDocument(target);
+              if (target) openDocument(target, run.sessionId);
             }
           }}
         />

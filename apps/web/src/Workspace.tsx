@@ -448,12 +448,12 @@ export function Workspace({
       setSessionError("");
     }
   }, [doc.id]);
-  const selectSession = (id: string) => {
+  const selectSession = useCallback((id: string) => {
     setSelectedSession({ documentId: doc.id, id });
     try {
       localStorage.setItem(`neoread.chat-session.${doc.id}`, id);
     } catch {}
-  };
+  }, [doc.id]);
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -705,7 +705,16 @@ export function Workspace({
   };
   useEffect(() => {
     // The active reader consumes its deep link or citation once it is ready.
-    if (!active || linkTarget?.id !== doc.id || !adapter) return;
+    if (!active || linkTarget?.id !== doc.id) return;
+    if (linkTarget.chatSessionId) {
+      if (useReaderStore.getState().linkTarget !== linkTarget) return;
+      useReaderStore.getState().setLinkTarget(null);
+      selectSession(linkTarget.chatSessionId);
+      setRight(true);
+      setRightTab("ai");
+      return;
+    }
+    if (!adapter) return;
     if (linkTarget.annotation && !annotationsLoaded) return;
     if (useReaderStore.getState().linkTarget !== linkTarget) return;
     useReaderStore.getState().setLinkTarget(null);
@@ -734,6 +743,7 @@ export function Workspace({
   }, [
     active,
     linkTarget,
+    selectSession,
     adapter,
     annotationsLoaded,
     annotations,

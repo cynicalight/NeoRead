@@ -13,6 +13,7 @@ import { api } from "@neoread/api";
 import { readingSession } from "./reading-session";
 import { forgetProgress } from "./progress";
 type ReaderLinkTarget = NeoReadLinkTarget & {
+  chatSessionId?: string;
   reference?: Pick<SourceReference, "location" | "text" | "pageImage">;
 };
 let openRevision = 0;
