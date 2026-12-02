@@ -607,7 +607,9 @@ it("continues a checkpoint with the same question and completed tools without re
   await session.load();
   await session.send(input);
   expect(chatRetryAction(session.getSnapshot())).toBe("continue");
-  expect(session.getSnapshot().pending?.notice).not.toContain("502");
+  expect(session.getSnapshot().pending?.notice).toBe(
+    "upstream 502。回答已暂停，可从已保存的进度继续。",
+  );
   await session.continueRun();
   expect(stream).toHaveBeenCalledOnce();
   expect(continueRun).toHaveBeenCalledOnce();

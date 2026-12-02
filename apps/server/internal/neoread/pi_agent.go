@@ -272,13 +272,16 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			case ErrorAuthentication, ErrorPermission:
 				return piEvent{}, generationError(e.ErrorCode, "模型授权失效，请检查连接后重试")
 			case ErrorBilling, ErrorLimit:
+				if e.ErrorCode == ErrorLimit && failure.UpstreamStatus == 429 {
+					return piEvent{}, generationError(e.ErrorCode, "模型服务繁忙或请求过于频繁（HTTP 429），请稍后重试")
+				}
 				return piEvent{}, generationError(e.ErrorCode, "模型额度或请求频率达到上限")
 			case ErrorTimeout:
 				return piEvent{}, generationError(ErrorTimeout, "模型请求超时")
 			case ErrorNetwork:
 				return piEvent{}, generationError(ErrorNetwork, "无法连接模型服务")
 			case ErrorUpstream:
-				return piEvent{}, generationError(ErrorUpstream, "模型服务请求失败")
+				return piEvent{}, generationError(ErrorUpstream, piUpstreamMessage(failure.UpstreamStatus))
 			default:
 				return piEvent{}, generationError(ErrorProtocol, "pi 模型调用失败或未正常结束，请检查模型配置后重试")
 			}

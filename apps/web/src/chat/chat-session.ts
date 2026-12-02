@@ -756,6 +756,8 @@ export class ChatSession {
         pending.phase = "saved";
         pending.notice = "";
       } else {
+        // Keep the failure cause visible next to the continue affordance.
+        const reason = pending.error || pending.run?.error;
         pending.notice = pending.regenerationBlocked
           ? "这轮问题已有后续记录，无法重新生成。"
           : pending.continuationRejected
@@ -767,7 +769,7 @@ export class ChatSession {
                 : pending.reconnectable
                   ? "连接暂时断开，回答还在生成中，点击重连即可继续查看。"
                   : pending.resumable
-                    ? "回答已暂停，可从已保存的进度继续。"
+                    ? `${reason ? `${reason}。` : ""}回答已暂停，可从已保存的进度继续。`
                     : pending.phase === "cancelled"
                       ? "已停止生成。"
                       : pending.error
