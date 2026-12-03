@@ -12,7 +12,8 @@ import { overlap } from "./pdf-reading";
 /**
  * Notes on image blocks (figures, tables, display formulas) are ordinary
  * annotations: a PDF note stores the block bounds as its only rectangle, an
- * EPUB note the block ID without a text range. Older clients and other devices
+ * EPUB note the empty range at the start of the image block (the server
+ * requires a range with a block ID). Older clients and other devices
  * read them like any other note. The current layout identifies the figure, so
  * a reparsed block ID is never persisted.
  */
@@ -41,6 +42,8 @@ export function figureSelection(block: Block): ReaderSelection {
             href: block.location.href,
             order: block.location.order,
             blockId: block.id,
+            start: 0,
+            end: 0,
           },
   };
 }
@@ -83,14 +86,14 @@ export function figureBlock<B extends Block>(
   );
 }
 
-/** A whole-block EPUB note: its block ID without a text range. */
+/** A whole-block EPUB note: the empty range at the start of its block. */
 function epubFigureId({ kind, location }: Annotation) {
   if (
     kind !== "bookmark" &&
     location.type === "epub" &&
     !location.unresolved &&
-    location.start === undefined &&
-    location.end === undefined &&
+    location.start === 0 &&
+    location.end === 0 &&
     !location.endBlockId &&
     !location.translation
   )

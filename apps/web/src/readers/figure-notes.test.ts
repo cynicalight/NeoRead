@@ -74,7 +74,7 @@ it("does not attach a note to a different or split figure", () => {
   ).toBeUndefined();
 });
 
-it("identifies EPUB figure notes by a block ID without a text range", () => {
+it("identifies EPUB figure notes by the empty range at the start of an image block", () => {
   const block: EPUBReadingBlock = {
     id: "img-7",
     label: "image",
@@ -94,6 +94,8 @@ it("identifies EPUB figure notes by a block ID without a text range", () => {
       href: "OEBPS/ch02.html",
       order: { chapter: 2, block: 7 },
       blockId: "img-7",
+      start: 0,
+      end: 0,
     },
   });
   const annotation = note(selection.location);
