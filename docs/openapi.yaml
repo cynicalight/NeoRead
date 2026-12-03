@@ -5639,6 +5639,57 @@
                 },
             },
         },
+      "/api/chat-workspaces":
+        {
+          "get":
+            {
+              "summary": "List local Work directories",
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Registered workspaces",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "array",
+                                  "items": { "$ref": "#/components/schemas/ChatWorkspace" },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/api/chat-workspaces/choose-directory":
+        {
+          "post":
+            {
+              "summary": "Open the local host’s native folder chooser",
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Selected directory, or an empty string when cancelled",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "object",
+                                  "required": ["directory"],
+                                  "properties": { "directory": { "type": "string" } },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
       "/api/documents/{id}/chat-sessions":
         {
           "get":
@@ -8399,6 +8450,18 @@
                   "finishedAt": { "type": "string" },
                 },
             },
+          "ChatWorkspace":
+            {
+              "type": "object",
+              "required": ["id", "directory", "name", "isDefault"],
+              "properties":
+                {
+                  "id": { "type": "string" },
+                  "directory": { "type": "string" },
+                  "name": { "type": "string" },
+                  "isDefault": { "type": "boolean" },
+                },
+            },
           "UpdateDocumentChatSession":
             {
               "type": "object",
@@ -8408,10 +8471,15 @@
                   "title": { "type": "string", "maxLength": 80 },
                   "provider": { "enum": ["api", "codex", "claude", "kimi"] },
                   "mode": { "enum": ["chat", "work"] },
+                  "workspaceId":
+                    {
+                      "type": "string",
+                      "description": "Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default.",
+                    },
                   "workDirectory":
                     {
                       "type": "string",
-                      "description": "Required when selecting Work. Must be an existing absolute local directory.",
+                      "description": "An existing absolute directory selected by a native picker. Registers and selects it in Work mode.",
                     },
                 },
             },

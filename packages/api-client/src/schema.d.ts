@@ -5164,6 +5164,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat-workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List local Work directories */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Registered workspaces */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatWorkspace"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-workspaces/choose-directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open the local host’s native folder chooser */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Selected directory, or an empty string when cancelled */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            directory: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/chat-sessions": {
         parameters: {
             query?: never;
@@ -6547,13 +6621,21 @@ export interface components {
             startedAt: string;
             finishedAt?: string;
         };
+        ChatWorkspace: {
+            id: string;
+            directory: string;
+            name: string;
+            isDefault: boolean;
+        };
         UpdateDocumentChatSession: {
             title?: string;
             /** @enum {unknown} */
             provider?: "api" | "codex" | "claude" | "kimi";
             /** @enum {unknown} */
             mode?: "chat" | "work";
-            /** @description Required when selecting Work. Must be an existing absolute local directory. */
+            /** @description Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default. */
+            workspaceId?: string;
+            /** @description An existing absolute directory selected by a native picker. Registers and selects it in Work mode. */
             workDirectory?: string;
         };
         DocumentChatSession: {

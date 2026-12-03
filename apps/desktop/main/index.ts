@@ -200,6 +200,12 @@ async function startServer() {
     : join(root, "web", "dist");
   const citePlugins = citePluginsDirectory();
   if (quitting) throw new Error("Startup cancelled");
+  let documentsDirectory: string | undefined;
+  try {
+    documentsDirectory = app.getPath("documents");
+  } catch {
+    // The server can try its system lookup when Work is first opened.
+  }
   child = spawn(
     binary,
     [
@@ -223,6 +229,7 @@ async function startServer() {
       env: {
         ...childEnv,
         NEOREAD_TOKEN: serverToken,
+        NEOREAD_DOCUMENTS_DIRECTORY: documentsDirectory,
         NEOREAD_NODE: process.execPath,
         NEOREAD_AGENT: app.isPackaged
           ? join(process.resourcesPath, "agent.asar", "dist", "main.mjs")
@@ -1497,7 +1504,7 @@ app
         throw new Error("Invalid sender");
       const selected = await dialog.showOpenDialog(window, {
         title: "选择 Pi 工作区目录",
-        properties: ["openDirectory"],
+        properties: ["openDirectory", "createDirectory"],
       });
       return selected.canceled ? null : selected.filePaths[0] || null;
     });

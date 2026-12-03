@@ -194,6 +194,7 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 		Title         *string `json:"title"`
 		Provider      *string `json:"provider"`
 		Mode          *string `json:"mode"`
+		WorkspaceID   *string `json:"workspaceId"`
 		WorkDirectory *string `json:"workDirectory"`
 	}
 	if !decode(w, r, &req) {
@@ -226,8 +227,13 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 		v.Provider = *req.Provider
 	}
 	oldDirectory := v.WorkDirectory
-	if req.WorkDirectory != nil && (req.Mode == nil || *req.Mode != "work") {
+	var registerDefault bool
+	if (req.WorkspaceID != nil || req.WorkDirectory != nil) && (req.Mode == nil || *req.Mode != "work") {
 		fail(w, 400, "工作区目录仅用于 Work 模式")
+		return
+	}
+	if req.WorkspaceID != nil && req.WorkDirectory != nil {
+		fail(w, 400, "请选择一个工作区")
 		return
 	}
 	if req.Mode != nil {
@@ -239,23 +245,20 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 		case "chat":
 			v.Mode, v.WorkDirectory = "chat", ""
 		case "work":
-			if req.WorkDirectory == nil {
-				fail(w, 400, "请选择工作区目录")
-				return
-			}
-			directory, err := resolveChatWorkDirectory(*req.WorkDirectory)
+			directory, status, err := s.selectChatWorkspace(r.Context(), req.WorkspaceID, req.WorkDirectory)
 			if err != nil {
-				fail(w, 400, err.Error())
+				fail(w, status, err.Error())
 				return
 			}
 			v.Mode, v.WorkDirectory = "work", directory
+			registerDefault = req.WorkspaceID == nil && req.WorkDirectory == nil
 		default:
 			fail(w, 400, "会话模式无效")
 			return
 		}
 	}
 	v.UpdatedAt = now()
-	if err = s.Store.updateChatSession(v, oldDirectory != v.WorkDirectory); err != nil {
+	if err = s.Store.updateChatSession(v, oldDirectory != v.WorkDirectory, registerDefault); err != nil {
 		fail(w, 500, "无法保存会话")
 		return
 	}
@@ -265,7 +268,7 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, v)
 }
 
-func (s *Store) updateChatSession(v ChatSession, workspaceChanged bool) error {
+func (s *Store) updateChatSession(v ChatSession, workspaceChanged, registerDefault bool) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -273,6 +276,13 @@ func (s *Store) updateChatSession(v ChatSession, workspaceChanged bool) error {
 	defer tx.Rollback()
 	if _, err = tx.Exec("UPDATE chat_sessions SET title=?,provider=?,updated_at=? WHERE id=?", v.Title, v.Provider, v.UpdatedAt, v.ID); err != nil {
 		return err
+	}
+	if v.WorkDirectory != "" && (workspaceChanged || registerDefault) {
+		_, err = tx.Exec(`INSERT INTO chat_workspace_registry(id,directory,is_default) VALUES(?,?,?)
+			ON CONFLICT(directory) DO UPDATE SET is_default=MAX(is_default,excluded.is_default)`, id(), v.WorkDirectory, registerDefault)
+		if err != nil {
+			return err
+		}
 	}
 	if workspaceChanged {
 		if v.WorkDirectory == "" {

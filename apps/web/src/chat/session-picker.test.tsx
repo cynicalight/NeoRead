@@ -9,12 +9,16 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   update: vi.fn(),
   remove: vi.fn(),
+  workspaces: vi.fn(),
+  chooseDirectory: vi.fn(),
 }));
 vi.mock("@neoread/api", () => ({
   api: {
     createChatSession: mocks.create,
     updateChatSession: mocks.update,
     deleteChatSession: mocks.remove,
+    chatWorkspaces: mocks.workspaces,
+    chooseChatWorkDirectory: mocks.chooseDirectory,
   },
 }));
 let root: Root, host: HTMLDivElement;
@@ -132,42 +136,94 @@ const buttonWithText = (text: string) =>
     (b) => b.textContent === text,
   ) as HTMLButtonElement;
 
-it("opens Work for the selected session and returns it to Chat", async () => {
+async function renderWorkspaceSession(current: DocumentChatSession) {
+  await act(async () =>
+    root.render(
+      <SessionPicker
+        documentId="doc"
+        sessions={[current, session("other", "结论问题")]}
+        current={current}
+        provider="api"
+        onChange={() => {}}
+        onRefresh={async () => {}}
+      />,
+    ),
+  );
+}
+
+it("activates the default workspace on first use and can return to Chat", async () => {
   const current = session("current", "方法问题");
-  const other = session("other", "结论问题");
-  const onRefresh = vi.fn().mockResolvedValue(undefined);
-  const workDirectory = "/tmp/NeoRead 工作区";
-  vi.stubGlobal("neoreadDesktop", {
-    chooseChatWorkDirectory: vi.fn().mockResolvedValue(workDirectory),
-  });
-  const render = async (selected: DocumentChatSession) => {
-    await act(async () =>
-      root.render(
-        <SessionPicker
-          documentId="doc"
-          sessions={[selected, other]}
-          current={selected}
-          provider="api"
-          onChange={() => {}}
-          onRefresh={onRefresh}
-        />,
-      ),
-    );
-  };
-  await render(current);
+  const workDirectory = "/tmp/Documents/NeoRead/default-workspace";
+  mocks.workspaces.mockResolvedValue([]);
+  await renderWorkspaceSession(current);
   expect(buttonWithText("Chat").getAttribute("aria-pressed")).toBe("true");
+  expect(mocks.workspaces).not.toHaveBeenCalled();
   await act(async () => buttonWithText("Work").click());
-  await act(async () => buttonWithText("选择目录").click());
-  await act(async () => buttonWithText("开启 Work").click());
   expect(mocks.update).toHaveBeenNthCalledWith(1, "doc", "current", {
     mode: "work",
-    workDirectory,
   });
-  await render({ ...current, mode: "work", workDirectory });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await renderWorkspaceSession({ ...current, mode: "work", workDirectory });
   expect(buttonWithText("Work").getAttribute("aria-pressed")).toBe("true");
   await act(async () => buttonWithText("Chat").click());
   expect(mocks.update).toHaveBeenNthCalledWith(2, "doc", "current", {
     mode: "chat",
+  });
+});
+
+it("reuses registered folders and only saves a native pick when confirmed", async () => {
+  const current = session("current", "方法问题");
+  const workDirectory = "/tmp/NeoRead 工作区";
+  const chooseChatWorkDirectory = vi
+    .fn()
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(workDirectory);
+  vi.stubGlobal("neoreadDesktop", { chooseChatWorkDirectory });
+  mocks.workspaces.mockResolvedValue([
+    {
+      id: "project",
+      directory: "/tmp/Project",
+      name: "Project",
+      isDefault: false,
+    },
+  ]);
+  await renderWorkspaceSession(current);
+  await act(async () => buttonWithText("Work").click());
+  expect(document.querySelector('[role="dialog"] input')).toBeNull();
+  await act(async () => buttonWithText("添加工作区").click());
+  expect(mocks.update).not.toHaveBeenCalled();
+  await act(async () => buttonWithText("Project").click());
+  expect(mocks.update).toHaveBeenNthCalledWith(1, "doc", "current", {
+    mode: "work",
+    workspaceId: "project",
+  });
+  await act(async () => buttonWithText("Work").click());
+  await act(async () => buttonWithText("添加工作区").click());
+  expect(mocks.update).toHaveBeenNthCalledWith(2, "doc", "current", {
+    mode: "work",
+    workDirectory,
+  });
+});
+
+it("uses the local host folder chooser in the browser", async () => {
+  const current = session("browser", "读取论文");
+  const directory = "/tmp/Browser Project";
+  mocks.workspaces.mockResolvedValue([
+    {
+      id: "default",
+      directory: "/tmp/default-workspace",
+      name: "默认工作区",
+      isDefault: true,
+    },
+  ]);
+  mocks.chooseDirectory.mockResolvedValue({ directory });
+  await renderWorkspaceSession(current);
+  await act(async () => buttonWithText("Work").click());
+  await act(async () => buttonWithText("添加工作区").click());
+  expect(mocks.chooseDirectory).toHaveBeenCalledOnce();
+  expect(mocks.update).toHaveBeenCalledExactlyOnceWith("doc", "browser", {
+    mode: "work",
+    workDirectory: directory,
   });
 });
 

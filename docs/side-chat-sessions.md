@@ -8,14 +8,14 @@
 
 ## Chat 与 Work
 
-会话栏的 **Chat / Work** 只改变当前会话。新建和已有会话默认使用 Chat。选择 Work 时指定本机工作目录，重新打开应用后仍使用上次保存的模式和目录。切回 Chat 可关闭 Work 工具。生成期间不能切换模式或目录。
+会话栏的 **Chat / Work** 只改变当前会话。新建和已有会话默认使用 Chat。首次开启 Work 且没有已登记的工作区时，NeoRead 在系统「文档」目录创建并选中 `NeoRead/default-workspace`。此后点击 Work 可以按名称选用已登记的目录，也可用本机系统选择器添加文件夹。模式、工作区和目录列表会保存在本地。切回 Chat 可关闭 Work 工具。生成期间不能切换模式或目录。
 
 - **Chat** 使用普通阅读问答、文档和书库工具，沿用现有的联网搜索设置。
 - **Work** 保留阅读工具，并使用 Pi 的命令执行、文件读写、文件搜索和扩展系统。Windows 暴露原生 PowerShell，优先使用 `pwsh.exe`，否则使用 Windows PowerShell。macOS 和 Linux 使用 Bash。
 - Pi 从已选目录的 `.pi/` 和 NeoRead 本地库的 `pi-work/` 加载资源。例如项目扩展放在 `.pi/extensions/`，技能放在 `.pi/skills/`（也会发现 `~/.agents/skills/`），MCP 服务配置放在 `.pi/mcp.json`。可在 `pi-work/` 放各 Work 会话共用的扩展、技能及 `mcp.json`。支持本地 stdio 和远程 Streamable HTTP。项目和共用目录的 `settings.json` 可配置 Pi 资源。
 - 工作目录是命令的起始目录。命令、已加载的扩展与本地 MCP 进程可使用当前系统账号的权限。请为 Work 选择自己信任的目录和配置。
 
-用临时目录验证时，选择 Work，要求 Agent 在其中创建并读取一个测试文本，再核对当前论文的一段原文和引用。切到同一文档的另一会话，确认仍为 Chat。切回 Work 并重新启动应用，确认设置保留。Windows 桌面端可用包含中文和空格的目录验证 PowerShell，配置本地 MCP 时再确认它随会话运行结束退出。
+用新书库验证时，首次点击 Work 应立即选中「默认工作区」。再次点击 Work，在桌面端用系统选择器添加另一个目录，或复用列表中的已有目录。要求 Agent 在选中的测试目录创建并读取一个文本，再核对当前论文的一段原文和引用。切到同一文档的另一会话，确认仍为 Chat。切回 Work 并重新启动应用，确认设置保留。Windows 桌面端可用包含中文和空格的目录验证 PowerShell，配置本地 MCP 时再确认它随会话运行结束退出。
 
 ## 输入框命令
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { Check, Folder, FolderPlus } from "lucide-react";
 import { api } from "@neoread/api";
-import type { ChatSessionMode, DocumentChatSession } from "@neoread/core";
+import type { DocumentChatSession } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
   Dialog,
@@ -10,8 +11,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@neoread/ui/components/dialog";
-import { Input } from "@neoread/ui/components/input";
 import { toast } from "sonner";
+
+type Workspace = Awaited<ReturnType<typeof api.chatWorkspaces>>[number];
+type ModePatch = Parameters<typeof api.updateChatSession>[2];
 
 export function SessionModePicker({
   session,
@@ -23,40 +26,42 @@ export function SessionModePicker({
   onRefresh: () => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
-  const [directory, setDirectory] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [choosing, setChoosing] = useState(false);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [busy, setBusy] = useState(false);
   const mode = session.mode ?? "chat";
-  const chooseDirectory = window.neoreadDesktop?.chooseChatWorkDirectory;
-  const changeMode = async (next: ChatSessionMode) => {
-    setSaving(true);
+  const chooseDirectory =
+    window.neoreadDesktop?.chooseChatWorkDirectory ??
+    (async () => (await api.chooseChatWorkDirectory()).directory);
+  const perform = async (action: () => Promise<void>) => {
+    setBusy(true);
     try {
-      await api.updateChatSession(
-        session.documentId,
-        session.id,
-        next === "work"
-          ? { mode: next, workDirectory: directory }
-          : { mode: next },
-      );
-      setOpen(false);
-      await onRefresh();
+      await action();
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
-      setSaving(false);
+      setBusy(false);
     }
   };
-  const browse = async () => {
-    setChoosing(true);
-    try {
-      const selected = await chooseDirectory?.();
-      if (selected) setDirectory(selected);
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setChoosing(false);
-    }
+  const save = async (patch: ModePatch) => {
+    await api.updateChatSession(session.documentId, session.id, patch);
+    setOpen(false);
+    await onRefresh();
   };
+  const openWork = () =>
+    perform(async () => {
+      const entries = await api.chatWorkspaces();
+      setWorkspaces(entries);
+      if (mode === "chat" && entries.length === 0) {
+        try {
+          await save({ mode: "work" });
+        } catch (error) {
+          setOpen(true);
+          throw error;
+        }
+      } else {
+        setOpen(true);
+      }
+    });
 
   return (
     <>
@@ -70,9 +75,9 @@ export function SessionModePicker({
           size="xs"
           variant={mode === "chat" ? "secondary" : "ghost"}
           aria-pressed={mode === "chat"}
-          disabled={disabled || saving}
+          disabled={disabled || busy}
           onClick={() => {
-            if (mode !== "chat") void changeMode("chat");
+            if (mode !== "chat") void perform(() => save({ mode: "chat" }));
           }}
         >
           Chat
@@ -83,67 +88,74 @@ export function SessionModePicker({
           variant={mode === "work" ? "secondary" : "ghost"}
           aria-pressed={mode === "work"}
           aria-haspopup="dialog"
-          title={mode === "work" ? session.workDirectory : undefined}
-          disabled={disabled || saving}
-          onClick={() => {
-            setDirectory(session.workDirectory ?? "");
-            setOpen(true);
-          }}
+          title={session.workDirectory}
+          disabled={disabled || busy}
+          onClick={() => void openWork()}
         >
           Work
         </Button>
       </div>
-      <Dialog
-        open={open}
-        onOpenChange={(next) => {
-          if (!saving && !choosing) setOpen(next);
-        }}
-      >
-        <DialogContent className="sm:max-w-lg">
+      <Dialog open={open} onOpenChange={(next) => !busy && setOpen(next)}>
+        <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>Pi 工作区</DialogTitle>
+            <DialogTitle>选择工作区</DialogTitle>
             <DialogDescription>
-              Work 保留阅读工具，并允许本会话执行命令、读写文件和加载 Pi
-              技能、扩展与
-              MCP。目录用于启动命令和加载项目配置。命令仍拥有当前系统账号的权限。
+              Work 可执行命令、读写文件并加载所选目录的 Pi 配置。
             </DialogDescription>
           </DialogHeader>
-          <form
-            className="grid gap-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!disabled && !saving && !choosing && directory.trim())
-                void changeMode("work");
-            }}
-          >
-            <div className="flex min-w-0 gap-2">
-              <Input
-                aria-label="工作区目录"
-                placeholder="工作区绝对路径"
-                value={directory}
-                onChange={(event) => setDirectory(event.target.value)}
-                disabled={saving || choosing}
-              />
-              {chooseDirectory && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => void browse()}
-                  disabled={saving || choosing}
-                >
-                  选择目录
-                </Button>
-              )}
+          {workspaces.length > 0 && (
+            <div className="grid max-h-64 gap-0.5 overflow-y-auto">
+              {workspaces.map((workspace) => {
+                const selected = workspace.directory === session.workDirectory;
+                const sameName = workspaces.some(
+                  (other) =>
+                    other.id !== workspace.id && other.name === workspace.name,
+                );
+                return (
+                  <Button
+                    key={workspace.id}
+                    variant="ghost"
+                    className="h-auto min-w-0 justify-start px-2 py-1.5 text-left"
+                    disabled={disabled || busy}
+                    title={workspace.directory}
+                    aria-pressed={selected}
+                    onClick={() =>
+                      void perform(() =>
+                        save({ mode: "work", workspaceId: workspace.id }),
+                      )
+                    }
+                  >
+                    <Folder />
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="truncate">{workspace.name}</span>
+                      {sameName && (
+                        <span className="truncate text-xs text-muted-foreground">
+                          {workspace.directory}
+                        </span>
+                      )}
+                    </span>
+                    {selected && <Check />}
+                  </Button>
+                );
+              })}
             </div>
-            <DialogFooter>
-              <Button
-                type="submit"
-                disabled={disabled || saving || choosing || !directory.trim()}
-              >
-                {mode === "work" ? "保存工作区" : "开启 Work"}
-              </Button>
-            </DialogFooter>
-          </form>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              disabled={disabled || busy}
+              onClick={() =>
+                void perform(async () => {
+                  const directory = await chooseDirectory();
+                  if (directory)
+                    await save({ mode: "work", workDirectory: directory });
+                })
+              }
+            >
+              <FolderPlus />
+              添加工作区
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

@@ -871,6 +871,15 @@ export const api = {
     }),
   messages: (id: string, signal?: AbortSignal) =>
     request<Message[]>(`/api/documents/${id}/messages`, { signal }),
+  chooseChatWorkDirectory: (signal?: AbortSignal) =>
+    request<{ directory: string }>("/api/chat-workspaces/choose-directory", {
+      method: "POST",
+      signal,
+    }),
+  chatWorkspaces: (signal?: AbortSignal) =>
+    request<components["schemas"]["ChatWorkspace"][]>("/api/chat-workspaces", {
+      signal,
+    }),
   chatSessions: (id: string, signal?: AbortSignal) =>
     request<DocumentChatSession[]>(`/api/documents/${id}/chat-sessions`, {
       signal,
