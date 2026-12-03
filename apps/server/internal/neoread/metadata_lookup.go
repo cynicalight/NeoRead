@@ -431,36 +431,7 @@ func (s *Server) resolveDocument(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err.Error())
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
-	defer cancel()
-	result, err := s.scholarClient().Resolve(ctx, v.Ref)
-	if err != nil {
-		status := 502
-		if errors.Is(err, scholar.ErrNotFound) {
-			status = 404
-		}
-		var e scholar.Error
-		if errors.As(err, &e) && status == 502 {
-			status = 400
-		}
-		fail(w, status, lookupMessage(err))
-		return
-	}
-	temp, err := os.CreateTemp(s.Store.Root, "import-*")
-	if err != nil {
-		fail(w, 500, "无法保存文件")
-		return
-	}
-	defer os.Remove(temp.Name())
-	_, err = temp.Write(result.PDF)
-	if closeErr := temp.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		fail(w, 500, "无法保存文件")
-		return
-	}
-	d, status, err := s.importFileToCategory(ctx, temp.Name(), result.Filename, v.Library, v.AllowLarge, v.Folder, v.SmartCategory)
+	d, status, err := s.resolveAndImportPaper(r.Context(), v.Ref, v.Library, v.AllowLarge, v.Folder, v.SmartCategory)
 	var imp importError
 	if errors.As(err, &imp) && imp.code != "" {
 		respond(w, status, map[string]any{"error": imp.message, "code": imp.code, "pages": imp.pages})
@@ -469,6 +440,42 @@ func (s *Server) resolveDocument(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		fail(w, status, err.Error())
 		return
+	}
+	respond(w, status, d)
+}
+
+func (s *Server) resolveAndImportPaper(ctx context.Context, ref, library string, allowLarge bool, folder, smartCategory string) (Document, int, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	result, err := s.scholarClient().Resolve(ctx, ref)
+	if err != nil {
+		status, reason := http.StatusBadGateway, "paper_download_failed"
+		var inputError scholar.Error
+		switch {
+		case ctx.Err() != nil:
+			reason = "paper_download_interrupted"
+		case errors.Is(err, scholar.ErrNotFound):
+			status, reason = http.StatusNotFound, "paper_not_found"
+		case errors.As(err, &inputError):
+			status, reason = http.StatusBadRequest, "paper_unavailable"
+		}
+		return Document{}, status, documentImportFailure{importError{status: status, message: lookupMessage(err)}, "resolve_paper", reason}
+	}
+	temp, err := os.CreateTemp(s.Store.Root, "import-*")
+	if err != nil {
+		return Document{}, 500, documentImportFailure{importError{status: 500, message: "无法保存文件"}, "stage_file", "staging_create_failed"}
+	}
+	defer os.Remove(temp.Name())
+	_, err = temp.Write(result.PDF)
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return Document{}, 500, documentImportFailure{importError{status: 500, message: "无法保存文件"}, "stage_file", "staging_write_failed"}
+	}
+	d, status, err := s.importFileToCategory(ctx, temp.Name(), result.Filename, library, allowLarge, folder, smartCategory)
+	if err != nil {
+		return d, status, err
 	}
 	if d.Library == "papers" {
 		state := "done"
@@ -479,7 +486,7 @@ func (s *Server) resolveDocument(w http.ResponseWriter, r *http.Request) {
 			d = updated
 		}
 	}
-	respond(w, status, d)
+	return d, status, nil
 }
 
 func (s *Server) autoLookupEnabled() bool {
