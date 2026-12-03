@@ -218,10 +218,14 @@ async function processPages() {
           recognizer = await createPaddleOCR(directory);
         }
       }
-      const pixels =
-        Math.max(canvas.width, canvas.height) < 1800
-          ? renderPage(page, pdfium, 2000).canvas
-          : canvas;
+      let pixels = canvas;
+      if (Math.max(canvas.width, canvas.height) < 1800) {
+        // A crash in this render must count as a rendering crash, so the
+        // parse can retry without drawing this page.
+        stage("page_render", number);
+        pixels = renderPage(page, pdfium, 2000).canvas;
+        stage("page_ocr", number);
+      }
       const lines = await recognizer.recognize(pixels);
       recognized = lines.length > 0;
       const merged = addScanText(spans, lines);
