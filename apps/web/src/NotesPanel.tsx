@@ -314,7 +314,7 @@ export function NotesPanel({
   onResolve,
   onShowAnswer,
   onExport,
-  figureOf,
+  figures,
 }: {
   document: Document;
   annotations: Annotation[];
@@ -331,8 +331,8 @@ export function NotesPanel({
   onResolve: (annotation: Annotation, resolved: boolean) => void;
   onShowAnswer: (id: string) => void;
   onExport: () => void;
-  /** The image block a figure note is attached to. */
-  figureOf: (annotation: Annotation) => ImageAttachment | undefined;
+  /** Images of figure notes by annotation ID. */
+  figures: ReadonlyMap<string, ImageAttachment>;
 }) {
   const [filter, setFilter] = useState<NotesFilter>("all");
   const [openOnly, setOpenOnly] = useState(false);
@@ -453,7 +453,7 @@ export function NotesPanel({
               key={a.id}
               annotation={a}
               answer={a.answerId ? byId.get(a.answerId) : undefined}
-              figure={figureOf(a)}
+              figure={figures.get(a.id)}
               deleting={deleting.has(a.id)}
               answering={answering.has(a.id)}
               onGo={() => onGo(a)}

@@ -100,41 +100,67 @@ function epubFigureId({ kind, location }: Annotation) {
     return location.blockId;
 }
 
-/**
- * The image of a figure note for previews. EPUB images are served by block
- * ID, so their chapter need not be loaded; a missing image hides itself.
- */
-export function figureImage(
-  annotation: Annotation,
-  blocks: PDFBlock[],
-): ImageAttachment | undefined {
-  if (annotation.location.type === "pdf") {
-    const block = figureBlock(annotation, blocks);
-    return (
-      block && {
-        id: block.id,
-        page: block.page,
-        label: block.label,
-        caption: block.caption,
-      }
-    );
+/** Image blocks per PDF page, so each annotation compares only its own page. */
+function imageCandidates<B extends Block>(blocks: B[]) {
+  const images: B[] = [];
+  const byPage = new Map<number, B[]>();
+  for (const block of blocks) {
+    if (!block.image) continue;
+    images.push(block);
+    if ("page" in block) {
+      const page = byPage.get(block.page);
+      if (page) page.push(block);
+      else byPage.set(block.page, [block]);
+    }
   }
-  const id = epubFigureId(annotation);
-  return id
-    ? { id, page: 0, label: "image", caption: annotation.quote || undefined }
-    : undefined;
+  return (annotation: Annotation) =>
+    annotation.location.type === "pdf"
+      ? (byPage.get(annotation.location.page) ?? [])
+      : images;
 }
 
 /** Figure annotations by the ID of their block in the current layout. */
 export function figureNotes(annotations: Annotation[], blocks: Block[]) {
   const notes = new Map<string, string[]>();
-  if (!blocks.some((block) => block.image)) return notes;
+  const candidates = imageCandidates(blocks);
   for (const annotation of annotations) {
-    const block = figureBlock(annotation, blocks);
+    const block = figureBlock(annotation, candidates(annotation));
     if (block)
       notes.set(block.id, [...(notes.get(block.id) ?? []), annotation.id]);
   }
   return notes;
+}
+
+/**
+ * Images of figure notes by annotation ID, for previews. EPUB images are
+ * served by block ID, so their chapter need not be loaded; a missing image
+ * falls back to the quote.
+ */
+export function figureImages(annotations: Annotation[], blocks: PDFBlock[]) {
+  const images = new Map<string, ImageAttachment>();
+  const candidates = imageCandidates(blocks);
+  for (const annotation of annotations) {
+    if (annotation.location.type === "pdf") {
+      const block = figureBlock(annotation, candidates(annotation));
+      if (block)
+        images.set(annotation.id, {
+          id: block.id,
+          page: block.page,
+          label: block.label,
+          caption: block.caption,
+        });
+      continue;
+    }
+    const id = epubFigureId(annotation);
+    if (id)
+      images.set(annotation.id, {
+        id,
+        page: 0,
+        label: "image",
+        caption: annotation.quote || undefined,
+      });
+  }
+  return images;
 }
 
 /** The annotations behind a figure badge, anchored at the badge. */

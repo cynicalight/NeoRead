@@ -21,6 +21,8 @@ export class PDFAnnotationLayer {
   private blocks: PDFBlock[] = [];
   /** Annotations on image blocks: a corner badge, without a tint over the image. */
   private figures = new Set<string>();
+  /** Noted image blocks; matched when annotations or blocks change, not per page render. */
+  private figureBlocks = new Map<string, string[]>();
   private pressed?: { x: number; y: number };
   private geometryStyles = new WeakMap<
     HTMLElement,
@@ -107,15 +109,19 @@ export class PDFAnnotationLayer {
   }
   setAnnotations(annotations: Annotation[]) {
     this.annotations = annotations;
-    this.paint();
+    this.matchFigures();
   }
   setBlocks(blocks: PDFBlock[]) {
     this.blocks = blocks;
+    this.matchFigures();
+  }
+  private matchFigures() {
+    this.figureBlocks = figureNotes(this.annotations, this.blocks);
+    this.figures = new Set([...this.figureBlocks.values()].flat());
     this.paint();
   }
   paint = () => {
-    const figures = figureNotes(this.annotations, this.blocks);
-    this.figures = new Set([...figures.values()].flat());
+    const figures = this.figureBlocks;
     const byPage = new Map<number, Annotation[]>();
     for (const annotation of this.annotations) {
       if (annotation.location.type !== "pdf" || annotation.kind === "bookmark")

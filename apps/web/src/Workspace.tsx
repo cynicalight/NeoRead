@@ -112,7 +112,7 @@ import { ImagePreview, imageLabel } from "./ImagePreview";
 import { takeBlockActionAnchor } from "./BlockActions";
 import {
   figureBlock,
-  figureImage,
+  figureImages,
   figureSelection,
 } from "./readers/figure-notes";
 import { readingContext } from "./chat/reading-context";
@@ -298,6 +298,10 @@ export function Workspace({
     useState<ReaderSelection | null>(null);
   const [selection, setSelection] = useState<ReaderSelection | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const notedFigures = useMemo(
+    () => figureImages(annotations, blocks),
+    [annotations, blocks],
+  );
   const annotationSaving = useRef(false);
   const [noteSaving, setNoteSaving] = useState(false);
   const selectionClipboard = useSelectionClipboard(theme.autoCopySelection);
@@ -1979,7 +1983,7 @@ export function Workspace({
                   onResolve={(a, resolved) => void resolveQuestion(a, resolved)}
                   onShowAnswer={showAnswer}
                   onExport={() => setExportingNotes(true)}
-                  figureOf={(a) => figureImage(a, blocks)}
+                  figures={notedFigures}
                 />
               </TabsContent>
               <TabsContent

@@ -84,7 +84,7 @@ const handlers = {
   onResolve: vi.fn(),
   onShowAnswer: vi.fn(),
   onExport: vi.fn(),
-  figureOf: () => undefined,
+  figures: new Map(),
 };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -427,7 +427,7 @@ it("shows a figure note as its image and note, without the caption quote", async
         deleting={new Set()}
         answering={new Set()}
         {...handlers}
-        figureOf={() => ({ id: "p2-b3", page: 2, label: "chart" })}
+        figures={new Map([["fig", { id: "p2-b3", page: 2, label: "chart" }]])}
       />,
     ),
   );

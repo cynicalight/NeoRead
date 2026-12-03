@@ -7,7 +7,7 @@ import type {
 } from "@neoread/core";
 import {
   figureBlock,
-  figureImage,
+  figureImages,
   figureNotes,
   figureSelection,
 } from "./figure-notes";
@@ -100,12 +100,15 @@ it("identifies EPUB figure notes by the empty range at the start of an image blo
   });
   const annotation = note(selection.location);
   expect(figureBlock(annotation, [block])).toBe(block);
-  expect(figureImage(annotation, [])).toMatchObject({ id: "img-7", page: 0 });
+  expect(figureImages([annotation], []).get("n1")).toMatchObject({
+    id: "img-7",
+    page: 0,
+  });
   const text = note({
     ...(selection.location as EPUBLocation),
     start: 0,
     end: 3,
   });
   expect(figureBlock(text, [block])).toBeUndefined();
-  expect(figureImage(text, [])).toBeUndefined();
+  expect(figureImages([text], []).size).toBe(0);
 });
