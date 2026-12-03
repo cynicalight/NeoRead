@@ -170,6 +170,12 @@ func layoutSignal(state *os.ProcessState) string {
 	return ""
 }
 
+// Whether the child died rather than exited: a signal, or on Windows an
+// NTSTATUS exception code in place of an exit code.
+func layoutCrashed(signal string, exitCode int) bool {
+	return signal != "" || (exitCode != -1 && uint32(exitCode) >= 0x80000000)
+}
+
 func (w *layoutStderr) nativeTrace() []string {
 	return append([]string{}, w.trace...)
 }

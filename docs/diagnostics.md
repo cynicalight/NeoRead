@@ -173,6 +173,8 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 不保存原始异常消息、调用栈或子进程标准错误正文，它们可能含 PDF 正文、文件名和用户路径。即使原生进程直接崩溃，Go 仍记录最后收到的阶段和退出码；尚未进入 JavaScript 时，最后阶段为 `bootstrap`。`exitCode=-1` 表示没有正常退出码（例如未启动或被信号终止）；被信号终止时 `signal` 记录信号名称（如 `segmentation fault`、`trace/breakpoint trap`、`killed`），否则为空。Windows 上崩溃体现在 `exitCodeHex`。`timeout` 表示解析子进程达到时间上限。本地解析失败时，`processing.finish` 的 `errorCode` 为 `local_parse`，不归入 `upstream`。
 
+解析子进程在 `page_render` 阶段崩溃（被信号终止，或 Windows 上以异常码退出）时，服务端跳过该页的渲染重新解析整个范围，每份文档最多跳过 3 页。每次运行各有一组 `pdf.parse.start / finish`：`start` 的 `skipRenderPages` 列出本次跳过的页，`finish` 的 `page` 是最后阶段所在页。被跳过的页只保留文字，不生成版面块，清单的 `warnings` 中有对应说明。
+
 `ocr.scan.detected` 表示发现扫描正文，不表示文字识别已经完成。旧缓存的只读抽查记录 `ocr.scan_probe.start / finish`；实际识别进入 `pdf.parse.stage` 的 `page_ocr`。长 PDF 正常推进不会因为总时长超过 30 分钟而中断；超时针对后台 worker 无进展。`ocr.download.start / finish` 通过 `taskId` 对照用户主动下载模型的结果，记录模型版本、字节数、受控失败原因，不含 PDF 内容或 OCR 文本。
 
 用户安装包含此改动的版本后，对同一 PDF 点击重试，等待成功或失败再导出诊断包即可。无需开启调试模式或提供书库数据库。新增日志用于定位故障，不代表已修复原有解析问题。

@@ -46,12 +46,15 @@ const { values } = parseArgs({
     debug: { type: "boolean", default: false },
     // Minimum score for chart/image panels; others keep the 0.5 threshold.
     "panel-confidence": { type: "string" },
+    // Pages whose rendering crashed an earlier run of this parse. They keep
+    // their text and get no layout analysis.
+    "skip-render": { type: "string" },
   },
 });
 const probe = values["scan-only"];
 if (!values.input || (!probe && !values.output))
   throw new Error(
-    "Usage: --input PDF --output DIRECTORY [--from-page N] [--to-page N] [--model FILE] [--panel-confidence 0.2-0.5] [--debug]",
+    "Usage: --input PDF --output DIRECTORY [--from-page N] [--to-page N] [--skip-render 3,7] [--model FILE] [--panel-confidence 0.2-0.5] [--debug]",
   );
 const panelConfidence = Number(
   values["panel-confidence"] ?? defaultPanelConfidence,
@@ -66,6 +69,7 @@ const pageBound = (value: string | undefined) => {
 };
 const fromPage = pageBound(values["from-page"]),
   toPage = pageBound(values["to-page"]);
+const skipRender = new Set(values["skip-render"]?.split(",").map(pageBound));
 const input = resolve(values.input),
   output = resolve(values.output ?? ".");
 if (!probe) {
@@ -135,6 +139,26 @@ async function processPages() {
   // Old, textless manifests have no scan evidence. Probe the front matter
   // and interior without rewriting the user's existing manifest or notes.
   const step = probe ? Math.max(1, Math.floor((last - first) / 7)) : 1;
+  const reportPage = (
+    number: number,
+    since: number,
+    regions: number,
+    assets: number,
+  ) => {
+    timings.push({
+      page: number,
+      milliseconds: Math.round(performance.now() - since),
+      regions,
+      assets,
+    });
+    process.stdout.write(
+      JSON.stringify({
+        event: "page",
+        ...timings.at(-1),
+        total: pdf.numPages,
+      }) + "\n",
+    );
+  };
   for (
     let number = first, sampled = 0;
     number <= last && (!probe || sampled < 8);
@@ -143,6 +167,21 @@ async function processPages() {
     const pageStart = performance.now();
     stage("page_load", number);
     const page = await pdf.getPage(number);
+    if (skipRender.has(number)) {
+      // Without pixels there is no layout to analyse. The page's text stays
+      // in the Markdown, outside any block.
+      stage("page_text", number);
+      const { unmatched } = readingRegions([], await extractTextSpans(page));
+      sections.push(`<!-- page:${number} -->`);
+      if (unmatched)
+        sections.push(`<!-- unmatched-text page:${number} -->\n${unmatched}`);
+      warnings.push(
+        `第 ${number} 页无法渲染，未做版面分析，不参与重排和翻译。`,
+      );
+      reportPage(number, pageStart, 0, 0);
+      page.cleanup();
+      continue;
+    }
     stage("page_render", number);
     const { canvas, scale } = renderPage(page, pdfium);
     const context = canvas.getContext("2d");
@@ -277,18 +316,11 @@ async function processPages() {
         { mode: 0o600 },
       );
     }
-    timings.push({
-      page: number,
-      milliseconds: Math.round(performance.now() - pageStart),
-      regions: regions.length,
-      assets: pageBlocks.filter((b) => b.image).length,
-    });
-    process.stdout.write(
-      JSON.stringify({
-        event: "page",
-        ...timings.at(-1),
-        total: pdf.numPages,
-      }) + "\n",
+    reportPage(
+      number,
+      pageStart,
+      regions.length,
+      pageBlocks.filter((b) => b.image).length,
     );
     page.cleanup();
   }
