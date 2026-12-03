@@ -1,0 +1,30 @@
+{
+  "release": "chromium/8193",
+  "repository": "bblanchon/pdfium-binaries",
+  "platforms": {
+    "darwin-arm64": {
+      "asset": "pdfium-mac-arm64.tgz",
+      "sha256": "c300f2e27aa33b08d68ca0170491a0d99197eea932f63b817d57745d0ab22ca0",
+      "bytes": 3642213,
+      "member": "lib/libpdfium.dylib"
+    },
+    "darwin-x64": {
+      "asset": "pdfium-mac-x64.tgz",
+      "sha256": "01d8ffa1fb48a26ce0a397a10f2e2190be2dafeac66342521e57c9752a4e7cf0",
+      "bytes": 3876449,
+      "member": "lib/libpdfium.dylib"
+    },
+    "win32-x64": {
+      "asset": "pdfium-win-x64.tgz",
+      "sha256": "7af887b8d1644395b5b2f536c67e58c8901e6cd5d3ae78b6d1aa94e6cb92017f",
+      "bytes": 4052362,
+      "member": "bin/pdfium.dll"
+    },
+    "linux-x64": {
+      "asset": "pdfium-linux-x64.tgz",
+      "sha256": "36c4e0662cd8189e43a67632dc39ed895ff80d68d51213058f17cc2d186845d3",
+      "bytes": 3959400,
+      "member": "lib/libpdfium.so"
+    }
+  }
+}

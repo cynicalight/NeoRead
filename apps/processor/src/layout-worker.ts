@@ -14,6 +14,7 @@ import {
 } from "./layout";
 import { extractTextSpans } from "./text";
 import { digest, model, resolveModel } from "./model";
+import { PDFiumDocument } from "./pdfium";
 import { renderPage } from "./render-page";
 import { addScanText, hasScanImage, missingScanText } from "./scan-page";
 import type { TextSpan } from "./layout";
@@ -120,9 +121,12 @@ let recognizer:
   | { recognize(canvas: Canvas): Promise<TextSpan[]>; close(): Promise<void> }
   | undefined;
 let notified = false;
+let pdfium: PDFiumDocument | undefined;
 const start = performance.now();
 async function processPages() {
   const pdf = await loading.promise;
+  stage("pdfium_open");
+  pdfium = new PDFiumDocument(file);
   const first = fromPage ?? 1,
     last = Math.min(toPage ?? pdf.numPages, pdf.numPages);
   if (first > last) throw new Error("页码范围无效");
@@ -140,7 +144,7 @@ async function processPages() {
     stage("page_load", number);
     const page = await pdf.getPage(number);
     stage("page_render", number);
-    const { canvas, scale } = await renderPage(page);
+    const { canvas, scale } = renderPage(page, pdfium);
     const context = canvas.getContext("2d");
     stage("page_inference", number);
     const regions = await detectRegions(session, canvas, panelConfidence);
@@ -177,7 +181,7 @@ async function processPages() {
       }
       const pixels =
         Math.max(canvas.width, canvas.height) < 1800
-          ? (await renderPage(page, 2000)).canvas
+          ? renderPage(page, pdfium, 2000).canvas
           : canvas;
       const lines = await recognizer.recognize(pixels);
       recognized = lines.length > 0;
@@ -340,6 +344,7 @@ try {
   await processPages();
 } finally {
   await recognizer?.close();
+  pdfium?.close();
   await loading.destroy();
   await session.release();
 }
