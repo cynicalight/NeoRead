@@ -169,9 +169,11 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 ## PDF 本地解析诊断
 
-`pdf.parse.start / spawned / stage / finish` 使用 `runId` 和 `documentId` 关联一次解析。记录原生 Canvas、ONNX Runtime 加载、PDF.js 加载、输出目录准备、模型校验、CPU 推理会话创建、PDF 读取与打开、逐页渲染/推理/文本提取、附件与清单写入等阶段。`stage` 是正在执行的阶段；后续阶段出现表示前一阶段已返回。失败时记录白名单异常类型和系统错误码、异常指纹，最终事件记录退出码、耗时、取消状态，以及标准错误的字节数、有限尾部指纹和截断标记。
+`pdf.parse.start / spawned / stage / finish` 使用 `runId` 和 `documentId` 关联一次解析。记录原生 Canvas、ONNX Runtime、PDFium（`pdfium_load`）加载、PDF.js 加载、输出目录准备、模型校验、CPU 推理会话创建、PDF 读取与打开（PDF.js 为 `pdf_open`，PDFium 为 `pdfium_open`）、逐页渲染/推理/文本提取、附件与清单写入等阶段。页面由 PDFium 渲染；`pdfium_open` 失败表示 PDF.js 能打开而 PDFium 打不开此文件。`stage` 是正在执行的阶段；后续阶段出现表示前一阶段已返回。失败时记录白名单异常类型和系统错误码、异常指纹，最终事件记录退出码、耗时、取消状态，以及标准错误的字节数、有限尾部指纹和截断标记。
 
-不保存原始异常消息、调用栈或子进程标准错误正文，它们可能含 PDF 正文、文件名和用户路径。即使原生进程直接崩溃，Go 仍记录最后收到的阶段和退出码；尚未进入 JavaScript 时，最后阶段为 `bootstrap`。`exitCode=-1` 表示没有正常退出码（例如未启动或被信号终止），应结合阶段判断。`timeout` 表示解析子进程达到时间上限。
+不保存原始异常消息、调用栈或子进程标准错误正文，它们可能含 PDF 正文、文件名和用户路径。即使原生进程直接崩溃，Go 仍记录最后收到的阶段和退出码；尚未进入 JavaScript 时，最后阶段为 `bootstrap`。`exitCode=-1` 表示没有正常退出码（例如未启动或被信号终止）；被信号终止时 `signal` 记录信号名称（如 `segmentation fault`、`trace/breakpoint trap`、`killed`），否则为空。Windows 上崩溃体现在 `exitCodeHex`。`timeout` 表示解析子进程达到时间上限。本地解析失败时，`processing.finish` 的 `errorCode` 为 `local_parse`，不归入 `upstream`。
+
+解析子进程在 `page_render` 阶段崩溃（被信号终止，或 Windows 上以异常码退出）时，服务端跳过该页的渲染重新解析整个范围，每份文档最多跳过 3 页。每次运行各有一组 `pdf.parse.start / finish`：`start` 的 `skipRenderPages` 列出本次跳过的页，`finish` 的 `page` 是最后阶段所在页。被跳过的页只保留文字，不生成版面块，清单的 `warnings` 中有对应说明。
 
 `ocr.scan.detected` 表示发现扫描正文，不表示文字识别已经完成。旧缓存的只读抽查记录 `ocr.scan_probe.start / finish`；实际识别进入 `pdf.parse.stage` 的 `page_ocr`。长 PDF 正常推进不会因为总时长超过 30 分钟而中断；超时针对后台 worker 无进展。`ocr.download.start / finish` 通过 `taskId` 对照用户主动下载模型的结果，记录模型版本、字节数、受控失败原因，不含 PDF 内容或 OCR 文本。
 

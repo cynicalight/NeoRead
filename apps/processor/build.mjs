@@ -28,6 +28,12 @@ try {
 } finally {
   await rm(temporary, { recursive: true, force: true });
 }
+const pdfium = spawnSync(process.execPath, [join(root, "prepare-pdfium.mjs")], {
+  stdio: "inherit",
+  env: { ...process.env, NODE_USE_ENV_PROXY: "1" },
+});
+if (pdfium.error) throw pdfium.error;
+if (pdfium.status !== 0) throw new Error("Failed to prepare PDFium");
 
 await rm(join(root, "dist"), { recursive: true, force: true });
 await build({
@@ -77,3 +83,9 @@ await mkdir(models, { recursive: true });
 const filename = `${model.name}-${model.revision}.onnx`;
 await cp(join(root, "models", filename), join(models, filename));
 await cp(join(root, "model-license"), models, { recursive: true });
+// The library sits beside the worker chunks, with the licences it ships under.
+await cp(
+  join(root, "pdfium", `${process.platform}-${process.arch}`),
+  join(root, "dist/pdfium"),
+  { recursive: true },
+);

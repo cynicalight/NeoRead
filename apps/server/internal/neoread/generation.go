@@ -29,6 +29,8 @@ const (
 	ErrorTimeout        ErrorKind = "timeout"
 	ErrorCanceled       ErrorKind = "canceled"
 	ErrorSave           ErrorKind = "save"
+	// The local PDF parser failed; no provider was involved.
+	ErrorLocalParse ErrorKind = "local_parse"
 )
 
 type GenerationError struct {

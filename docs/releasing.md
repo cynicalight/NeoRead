@@ -39,13 +39,15 @@ pnpm package      # 构建 DMG 或 NSIS 安装包，并执行相同检查
 
 产物在根目录 `release/`。脚本不上传任何文件，本地打包也不会生成官方 Pro 安装包。暂不支持交叉打包、Linux 安装包或 Windows ARM64。
 
-安装包包含 Electron、Go 服务、Web 资源、PDF 处理器的生产依赖及约 67 MB 的 PP-DocLayoutV3 FP16 版面权重。终端用户无需安装 Node.js、Go、Python 或 PaddlePaddle；首次版面解析即可离线运行。安装包附带 Pi worker，AI 翻译需要已配置且通过文本检测的连接。
+安装包包含 Electron、Go 服务、Web 资源、PDF 处理器的生产依赖、约 8 MB 的原生 PDFium 渲染库及约 67 MB 的 PP-DocLayoutV3 FP16 版面权重。终端用户无需安装 Node.js、Go、Python 或 PaddlePaddle；首次版面解析即可离线运行。安装包附带 Pi worker，AI 翻译需要已配置且通过文本检测的连接。
 
 `pnpm package` 会先执行完整 `pnpm build`。PDF 处理器使用 workspace 锁文件部署为独立依赖目录，再裁剪其他平台的 ONNX 二进制；所有原生依赖必须来自当前 runner。临时 staging 和产物被 Git 忽略。
 
 处理器构建先按 `apps/processor/model.json` 的固定 revision 获取权重，并核对 67,372,587 字节的大小和 SHA256。通过校验后才将临时文件发布到 `apps/processor/models/` 构建缓存；网络中断、大小或哈希不符会清理临时文件并停止构建；进程被强制终止时可能留下 `.part` 文件，但不会作为模型使用。已有缓存每次校验，损坏时需删除该缓存文件后重建；不静默覆盖。构建将当前模型和 `model-license/` 下的许可、来源说明复制到 `dist/models/`，打包时放入应用资源的 `processor/models/`，不放进 `app.asar`。权重、构建缓存和安装包均不进入 Git，Git 只管理模型规格、脚本与许可说明。
 
 构建机器首次需要联网，之后可复用已校验的缓存。完全离线构建时，将环境变量 `NEOREAD_BUILD_LAYOUT_MODEL` 设为已有权重的绝对路径；该文件必须与固定模型的大小和 SHA256 一致，校验失败不会回退下载。`pnpm dev`、`pnpm desktop` 和单独的处理器构建使用同一流程；`pnpm install`、类型检查和普通单元测试不获取权重。
+
+处理器构建还按 `apps/processor/pdfium.json` 获取当前平台的 PDFium 动态库，来源是 [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries) 的固定 release。压缩包核对大小和 SHA256 后缓存到 `apps/processor/pdfium/`，每次构建重新校验，再把动态库和许可文本解到 `dist/pdfium/`；打包时放入应用资源的 `processor/pdfium/`，与其他原生文件一起签名。缓存损坏时停止构建，不静默覆盖。离线构建将 `NEOREAD_BUILD_PDFIUM` 设为已下载压缩包的绝对路径。koffi 的原生模块随 npm 依赖安装，只装当前平台的一份。升级 PDFium 时同时修改该文件的 `release` 和四个平台的 `sha256`、`bytes`。渲染测试需要这份库：CI 在测试前运行 `node apps/processor/prepare-pdfium.mjs`，本机尚未获取时相关测试跳过。
 
 运行时从处理器旁的 `models/` 读取模型并核对完整性，不联网获取，也不在每个书库复制权重。缺失或损坏时解析失败，需要重新构建或安装应用。旧版书库里的模型缓存保留，但不再使用或自动删除。
 
@@ -97,7 +99,7 @@ macOS 原地更新需要可写的应用目录、匹配架构的更新 ZIP，以�
 
 公开 PR 与手动 CI 保留 Ubuntu 的 TypeScript、Go 和共享测试，以及 Windows 的代理、命令行安装、书库迁移和附件检查。CI 验证公开源码，不打包桌面应用；部分检查会构建 Go 服务以运行测试。
 
-本地打包会将应用复制到仓库之外的临时目录，并启动包内 Electron 的 Node 模式，避免意外使用源码目录的依赖。检查 PDF.js 渲染、原生 canvas、真实 ONNX 推理，以及包内 Go 服务的 SQLite 初始化、loopback 绑定、API 鉴权和 Web 资源；macOS 还检查签名完整性。这些检查不启动 GUI，不代替 DMG 挂载、Gatekeeper、Windows 安装/卸载、SmartScreen 和真实用户文档的人工验收。
+本地打包会将应用复制到仓库之外的临时目录，并启动包内 Electron 的 Node 模式，避免意外使用源码目录的依赖。检查 PDF.js、包内 PDFium 渲染、原生 canvas、真实 ONNX 推理，以及包内 Go 服务的 SQLite 初始化、loopback 绑定、API 鉴权和 Web 资源；macOS 还检查签名完整性。这些检查不启动 GUI，不代替 DMG 挂载、Gatekeeper、Windows 安装/卸载、SmartScreen 和真实用户文档的人工验收。
 
 版面检查使用包内真实 PP-DocLayoutV3 权重，核对大小、SHA256 和许可文件后，在全新的临时目录中启动完整 PDF 处理器。检查通过预加载脚本禁用 Node `fetch` 和 TCP 连接，不传入 `--model`，也不提供书库模型缓存；两页原创样例必须生成非空版面区域、正文、`paper.md` 和完整 `manifest.json`，并且不创建模型缓存目录。它验证包内模型加载和离线首次解析链路，不评价其他文档的版面准确率。
 
