@@ -660,4 +660,60 @@ describe("reference lists", () => {
       "Chen, L. FrugalGPT: How to reduce cost. 2024. Ding, D. Hybrid LLM: routing. ICLR, 2024.",
     ]);
   });
+
+  it("keeps right-aligned labels such as [9] above [10] as entries", () => {
+    const blocks = references([
+      line("[9] A. First, wrapped", 0.105, 0.1),
+      line("onto a second line.", 0.14, 0.13),
+      line("[10] B. Second, wrapped", 0.1, 0.16),
+      line("onto a second line.", 0.14, 0.19),
+      line("[11] C. Third.", 0.1, 0.22),
+    ]);
+    expect(blocks.map((b) => b.text)).toEqual([
+      "[9] A. First, wrapped onto a second line.",
+      "[10] B. Second, wrapped onto a second line.",
+      "[11] C. Third.",
+    ]);
+  });
+
+  it("reads the model's entry boxes in place, with the lines they missed", () => {
+    const box = (
+      label: string,
+      order: number,
+      y: number,
+      height: number,
+      width = 0.35,
+    ) => ({
+      label,
+      confidence: 1,
+      order,
+      bounds: { x: 0.1, y, width, height },
+    });
+    const { blocks } = readingRegions(
+      [
+        box("reference", 0, 0.1, 0.2, 0.4),
+        // Reading order swaps the first two entries; [3] has no box.
+        box("reference_content", 2, 0.1, 0.05),
+        box("reference_content", 1, 0.15, 0.05),
+        box("reference_content", 3, 0.25, 0.05),
+      ],
+      [
+        line("[1] Alpha.", 0.1, 0.11),
+        // A period inside the outer box, past its entry box's right edge.
+        {
+          text: ".",
+          bounds: { x: 0.46, y: 0.11, width: 0.01, height: 0.02 },
+        },
+        line("[2] Beta.", 0.1, 0.16),
+        line("[3] Gamma.", 0.1, 0.21),
+        line("[4] Delta.", 0.1, 0.26),
+      ],
+    );
+    expect(blocks.filter((b) => b.text).map((b) => b.text)).toEqual([
+      "[1] Alpha. .",
+      "[2] Beta.",
+      "[3] Gamma.",
+      "[4] Delta.",
+    ]);
+  });
 });
