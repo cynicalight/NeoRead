@@ -883,7 +883,7 @@ export const api = {
   updateChatSession: (
     id: string,
     sessionId: string,
-    patch: { title?: string; provider?: string },
+    patch: components["schemas"]["UpdateDocumentChatSession"],
   ) =>
     request<DocumentChatSession>(
       `/api/documents/${id}/chat-sessions/${sessionId}`,

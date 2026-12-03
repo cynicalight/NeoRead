@@ -5760,7 +5760,7 @@
         {
           "patch":
             {
-              "summary": "Rename a session or change its backend while idle",
+              "summary": "Rename a session or change its backend or mode while idle",
               "parameters":
                 [
                   {
@@ -5784,20 +5784,7 @@
                       "application/json":
                         {
                           "schema":
-                            {
-                              "type": "object",
-                              "additionalProperties": false,
-                              "properties":
-                                {
-                                  "title":
-                                    { "type": "string", "maxLength": 80 },
-                                  "provider":
-                                    {
-                                      "enum":
-                                        ["api", "codex", "claude", "kimi"],
-                                    },
-                                },
-                            },
+                            { "$ref": "#/components/schemas/UpdateDocumentChatSession" },
                         },
                     },
                 },
@@ -8412,6 +8399,22 @@
                   "finishedAt": { "type": "string" },
                 },
             },
+          "UpdateDocumentChatSession":
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties":
+                {
+                  "title": { "type": "string", "maxLength": 80 },
+                  "provider": { "enum": ["api", "codex", "claude", "kimi"] },
+                  "mode": { "enum": ["chat", "work"] },
+                  "workDirectory":
+                    {
+                      "type": "string",
+                      "description": "Required when selecting Work. Must be an existing absolute local directory.",
+                    },
+                },
+            },
           "DocumentChatSession":
             {
               "type": "object",
@@ -8421,6 +8424,7 @@
                   "documentId",
                   "title",
                   "provider",
+                  "mode",
                   "createdAt",
                   "updatedAt",
                 ],
@@ -8430,6 +8434,8 @@
                   "documentId": { "type": "string" },
                   "title": { "type": "string" },
                   "provider": { "type": "string" },
+                  "mode": { "enum": ["chat", "work"] },
+                  "workDirectory": { "type": "string" },
                   "createdAt": { "type": "string" },
                   "updatedAt": { "type": "string" },
                   "latestRun": { "$ref": "#/components/schemas/ChatRun" },

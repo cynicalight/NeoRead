@@ -90,6 +90,8 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     ipcRenderer.invoke("neoread:cancel-endnote-search", id),
   chooseEndNoteLibrary: (directory = false) =>
     ipcRenderer.invoke("neoread:choose-endnote", directory),
+  chooseChatWorkDirectory: (): Promise<string | null> =>
+    ipcRenderer.invoke("neoread:choose-chat-work-directory"),
   chooseZoteroDirectory: () =>
     ipcRenderer.invoke("neoread:choose-zotero-directory"),
   importFiles: (library: "books" | "papers", folder = "") =>

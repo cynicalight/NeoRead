@@ -10,6 +10,7 @@ import { connectionQuota } from "./quota";
 import { createInterface } from "node:readline";
 import {
   runAgent,
+  modelFetchScope,
   AgentRunError,
   type AgentRequest,
   type ToolResult,
@@ -48,14 +49,12 @@ const checkpointAcks = new Map<
 let checkpointCounter = 0;
 let started = false,
   runId = "";
+const writeFrame = process.stdout.write.bind(process.stdout);
 const send = (
   event: Record<string, unknown>,
   flushed?: (error?: Error | null) => void,
 ) =>
-  process.stdout.write(
-    JSON.stringify({ version: 1, runId, ...event }) + "\n",
-    flushed,
-  );
+  writeFrame(JSON.stringify({ version: 1, runId, ...event }) + "\n", flushed);
 const close = () => {
   controller.abort();
   for (const entry of pending.values()) entry.reject(new Error("运行已取消"));
@@ -150,6 +149,9 @@ lines.on("line", (line) => {
       started = true;
       const input = message.input as AgentRequest;
       runId = input.runId;
+      // Trusted extensions may write to stdout; reserve the pipe for protocol frames.
+      if (input.workspace)
+        process.stdout.write = process.stderr.write.bind(process.stderr);
       // API keys must never follow redirects or escape the configured origin.
       const upstream = new URL(input.model.baseUrl);
       if (input.endpoint && new URL(input.endpoint).origin !== upstream.origin)
@@ -160,10 +162,14 @@ lines.on("line", (line) => {
       let errorCode = "";
       globalThis.fetch = async (url, init) => {
         const target = new URL(url instanceof Request ? url.url : String(url));
-        if (
-          target.origin !== upstream.origin &&
-          target.origin !== authOrigin(input.connection)
-        )
+        const auth = authOrigin(input.connection);
+        if (input.workspace && !modelFetchScope.getStore()) {
+          return fetch(
+            url,
+            target.origin === auth ? { ...init, redirect: "error" } : init,
+          );
+        }
+        if (target.origin !== upstream.origin && target.origin !== auth)
           throw new Error("模型请求目标不匹配");
         if (target.origin !== upstream.origin)
           return fetch(url, { ...init, redirect: "error" });

@@ -3,7 +3,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { once } from "node:events";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -137,6 +137,290 @@ test("SDK worker bridges only registered tools and resumes accepted history", as
     server.closeAllConnections();
   }
 }, 20000);
+
+test("Work exposes native tools, project resources and MCP alongside reading", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "NeoRead 工作区 "));
+  const agentDir = join(directory, "config");
+  const project = join(directory, ".pi");
+  const skill = join(project, "skills", "paper-review");
+  await mkdir(skill, { recursive: true });
+  await mkdir(join(project, "extensions"), { recursive: true });
+  await mkdir(agentDir);
+  await writeFile(
+    join(skill, "SKILL.md"),
+    "---\nname: paper-review\ndescription: Review a paper with evidence.\n---\nRead the source.",
+  );
+  await writeFile(
+    join(project, "extensions", "marker.ts"),
+    `
+    export default function (pi) {
+      pi.on("session_start", () => console.log("Work extension loaded"));
+      pi.registerTool({
+        name: "work_marker", label: "Marker", description: "Return a marker",
+        parameters: { type: "object", properties: {} },
+        execute: async () => ({ content: [{ type: "text", text: "extension-ok" }] }),
+      });
+    }
+  `,
+  );
+
+  const stdioServer = join(directory, "fixture-mcp.mjs");
+  await writeFile(
+    stdioServer,
+    `
+    import { createInterface } from "node:readline";
+    import { appendFileSync } from "node:fs";
+    const input = createInterface({ input: process.stdin });
+    input.on("close", () => appendFileSync("mcp-closed.txt", "closed"));
+    input.on("line", (line) => {
+      const { id, method, params } = JSON.parse(line);
+      if (id === undefined) return;
+      const result = method === "initialize"
+        ? { protocolVersion: params.protocolVersion, serverInfo: { name: "local", version: "1" }, capabilities: { tools: {} } }
+        : method === "tools/list"
+          ? { tools: [{ name: "ping", description: "Ping local MCP", inputSchema: { type: "object", properties: {} } }] }
+          : { content: [{ type: "text", text: "stdio-ok" }] };
+      console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+    });
+  `,
+  );
+
+  const mcp = createServer(async (req, res) => {
+    expect(req.headers.authorization).toBeUndefined();
+    if (req.method !== "POST") {
+      res.writeHead(405).end();
+      return;
+    }
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const { id, method, params } = JSON.parse(raw);
+    if (id === undefined) {
+      res.writeHead(202).end();
+      return;
+    }
+    const result =
+      method === "initialize"
+        ? {
+            protocolVersion: params.protocolVersion,
+            serverInfo: { name: "fixture", version: "1" },
+            capabilities: { tools: {} },
+          }
+        : method === "tools/list"
+          ? {
+              tools: [
+                {
+                  name: "ping",
+                  description: "Ping the MCP fixture",
+                  inputSchema: { type: "object", properties: {} },
+                },
+              ],
+            }
+          : { content: [{ type: "text", text: "mcp-ok" }] };
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  });
+  const shell = process.platform === "win32" ? "powershell" : "bash";
+  const calls = [
+    { name: "write", args: { path: "result.txt", content: "workspace-ok" } },
+    {
+      name: shell,
+      args: {
+        command:
+          process.platform === "win32"
+            ? "Get-Content -LiteralPath result.txt"
+            : "cat result.txt",
+      },
+    },
+    { name: "work_marker", args: {} },
+    { name: "mcp__fixture__ping", args: {} },
+    { name: "mcp__local__ping", args: {} },
+    { name: "read_passage", args: { full: true } },
+  ];
+  const modelRequests: any[] = [];
+  const provider = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    modelRequests.push(body);
+    const next =
+      calls[
+        body.messages.filter((message: any) => message.role === "tool").length
+      ];
+    const delta = next
+      ? {
+          tool_calls: [
+            {
+              index: 0,
+              id: `call-${next.name}`,
+              type: "function",
+              function: {
+                name: next.name,
+                arguments: JSON.stringify(next.args),
+              },
+            },
+          ],
+        }
+      : { content: "work complete" };
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    for (const choice of [
+      { delta, finish_reason: null },
+      { delta: {}, finish_reason: next ? "tool_calls" : "stop" },
+    ]) {
+      res.write(
+        `data: ${JSON.stringify({ id: "completion", object: "chat.completion.chunk", model: "test", choices: [{ index: 0, ...choice }] })}\n\n`,
+      );
+    }
+    res.end("data: [DONE]\n\n");
+  });
+  const listen = async (server: ReturnType<typeof createServer>) => {
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    return `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  };
+  const [mcpURL, baseUrl] = await Promise.all([listen(mcp), listen(provider)]);
+  await writeFile(
+    join(project, "mcp.json"),
+    JSON.stringify({
+      mcpServers: {
+        fixture: { url: mcpURL, exposure: "direct" },
+        local: {
+          command: process.execPath,
+          args: [stdioServer],
+          exposure: "direct",
+          cwd: directory,
+        },
+      },
+    }),
+  );
+  const child = spawn(process.execPath, [join(root, "dist/main.mjs")], {
+    cwd: root,
+    env: { ...process.env, PI_CODING_AGENT_DIR: agentDir },
+  });
+  const events: any[] = [];
+  let stderr = "";
+  child.stderr.on("data", (chunk) => (stderr += chunk));
+  const write = (value: unknown) =>
+    child.stdin.write(JSON.stringify(value) + "\n");
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    const event = JSON.parse(line);
+    events.push(event);
+    if (event.type === "checkpoint")
+      write({ type: "checkpointAck", runId: "work", id: event.id });
+    if (event.type === "tool")
+      write({
+        type: "toolResult",
+        runId: "work",
+        id: event.id,
+        content: [{ type: "text", text: "reading-ok" }],
+      });
+  });
+  try {
+    write({
+      type: "start",
+      input: {
+        version: 1,
+        runId: "work",
+        key: "test-key",
+        prompt: "Use my workspace",
+        effort: "off",
+        system: "Work session",
+        workspace: { directory, agentDir },
+        durableCheckpoints: true,
+        model: {
+          id: "test",
+          name: "test",
+          provider: "neoread",
+          api: "openai-completions",
+          baseUrl: baseUrl + "/v1",
+          reasoning: false,
+          input: ["text"],
+          contextWindow: 32000,
+          maxTokens: 4096,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+        },
+        tools: [
+          {
+            name: "read_passage",
+            description: "Read",
+            schema: {
+              type: "object",
+              properties: { full: { type: "boolean" } },
+            },
+          },
+        ],
+      },
+    });
+    const [code] = await once(child, "close", {
+      signal: AbortSignal.timeout(40_000),
+    }).catch(() => {
+      const traces = events.map(({ type, name, status }) => ({
+        type,
+        name,
+        status,
+      }));
+      throw new Error(
+        `Work worker did not exit: ${JSON.stringify(traces)}; stderr: ${stderr}`,
+      );
+    });
+    expect({ code, error: events.find((e) => e.type === "error") }).toEqual({
+      code: 0,
+      error: undefined,
+    });
+    expect(stderr).toContain("Work extension loaded");
+    expect(await readFile(join(directory, "mcp-closed.txt"), "utf8")).toBe(
+      "closed",
+    );
+    expect(await readFile(join(directory, "result.txt"), "utf8")).toBe(
+      "workspace-ok",
+    );
+    const registered = modelRequests[0].tools.map(
+      (tool: any) => tool.function.name,
+    );
+    expect(registered).toEqual(
+      expect.arrayContaining([
+        ...calls.map(({ name }) => name),
+        "read",
+        "edit",
+        "find",
+        "grep",
+        "ls",
+        "codemode",
+        "tool_search",
+      ]),
+    );
+    expect(JSON.stringify(modelRequests[0].messages)).toContain("paper-review");
+    const finalContext = JSON.stringify(modelRequests.at(-1).messages);
+    for (const value of [
+      "workspace-ok",
+      "extension-ok",
+      "mcp-ok",
+      "stdio-ok",
+      "reading-ok",
+    ])
+      expect(finalContext).toContain(value);
+    const workStarts = events.filter(
+      (event) => event.type === "workspace_tool" && event.status === "running",
+    );
+    expect(workStarts.map((event) => event.name)).toEqual(
+      calls.slice(0, -1).map(({ name }) => name),
+    );
+    expect(
+      events.some((event) => event.type === "checkpoint" && !event.canContinue),
+    ).toBe(true);
+    expect(events.at(-1)).toMatchObject({
+      type: "complete",
+      text: "work complete",
+    });
+  } finally {
+    if (child.exitCode === null) child.kill("SIGKILL");
+    for (const server of [mcp, provider]) {
+      server.close();
+      server.closeAllConnections();
+    }
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 60000);
 
 test.each(["truncated", "anthropic", "refusal"])(
   "validates %s provider termination",

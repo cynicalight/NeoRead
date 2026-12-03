@@ -116,6 +116,12 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "此运行没有可继续的位置，请重新生成")
 		return
 	}
+	if session.WorkDirectory != "" {
+		if directory, err := resolveChatWorkDirectory(session.WorkDirectory); err != nil || directory != session.WorkDirectory {
+			fail(w, 409, "工作区目录已变化或不可用，请重新选择")
+			return
+		}
+	}
 	config := s.aiConfig()
 	config.Primary = record.Provider
 	if session.Provider != record.Provider || chatRunConfigKey(config) != record.Input.ConfigKey {
@@ -187,7 +193,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	}
 	s.chatRuns[session.ID] = run
 	// Continuation reuses the original prompt from the checkpoint.
-	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
+	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, WorkDirectory: session.WorkDirectory, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }
 	go func() {

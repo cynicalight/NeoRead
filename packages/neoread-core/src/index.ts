@@ -1090,7 +1090,10 @@ export interface ChatRun {
   startedAt: string;
   finishedAt?: string;
 }
+export type ChatSessionMode = "chat" | "work";
 export interface DocumentChatSession {
+  mode?: ChatSessionMode;
+  workDirectory?: string;
   id: string;
   documentId: string;
   title: string;

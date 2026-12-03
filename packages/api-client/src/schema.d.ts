@@ -5311,7 +5311,7 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Rename a session or change its backend while idle */
+        /** Rename a session or change its backend or mode while idle */
         patch: {
             parameters: {
                 query?: never;
@@ -5324,11 +5324,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": {
-                        title?: string;
-                        /** @enum {unknown} */
-                        provider?: "api" | "codex" | "claude" | "kimi";
-                    };
+                    "application/json": components["schemas"]["UpdateDocumentChatSession"];
                 };
             };
             responses: {
@@ -6551,11 +6547,23 @@ export interface components {
             startedAt: string;
             finishedAt?: string;
         };
+        UpdateDocumentChatSession: {
+            title?: string;
+            /** @enum {unknown} */
+            provider?: "api" | "codex" | "claude" | "kimi";
+            /** @enum {unknown} */
+            mode?: "chat" | "work";
+            /** @description Required when selecting Work. Must be an existing absolute local directory. */
+            workDirectory?: string;
+        };
         DocumentChatSession: {
             id: string;
             documentId: string;
             title: string;
             provider: string;
+            /** @enum {unknown} */
+            mode: "chat" | "work";
+            workDirectory?: string;
             createdAt: string;
             updatedAt: string;
             latestRun?: components["schemas"]["ChatRun"];

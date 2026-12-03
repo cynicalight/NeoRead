@@ -1,7 +1,14 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { devNull } from "node:os";
 import { RunDiagnostics } from "./run-diagnostics";
 import { connectionRuntime, type PiConnection } from "./connections";
 import {
   createAgentSession,
+  createCodemodeExtension,
+  createMcpExtension,
+  createToolSearchExtension,
+  DefaultResourceLoader,
+  type ExtensionFactory,
   createExtensionRuntime,
   ModelRuntime,
   SessionManager,
@@ -33,6 +40,7 @@ export interface AgentRequest {
   prompt: string;
   mode?: "prompt" | "continue";
   durableCheckpoints?: boolean;
+  workspace?: { directory: string; agentDir: string };
   disableRetry?: boolean;
   system: string;
   model: Model<Api>;
@@ -96,6 +104,9 @@ function canContinueSession(manager: SessionManager): boolean {
   );
 }
 
+// Keep provider key/origin enforcement scoped to model traffic in Work sessions.
+export const modelFetchScope = new AsyncLocalStorage<boolean>();
+
 export type AgentEvent = { type: string; [key: string]: unknown };
 
 // Pi 1.3 兼容缺失/进行中的终态；NeoRead 只接受明确 completed，避免保存不完整回答。
@@ -128,7 +139,7 @@ function responsesApi(diagnostics: RunDiagnostics): ProviderStreams {
   };
 }
 
-/** The host owns the accepted entry tree. No user configuration or files are discovered. */
+/** The host owns the accepted entry tree. Only explicit Work sessions discover workspace resources. */
 export async function runAgent(
   input: AgentRequest,
   emit: (event: AgentEvent) => void,
@@ -193,9 +204,13 @@ export async function runAgent(
   });
   const api: ProviderStreams = {
     stream: (model, context, options) =>
-      native.stream(model, context, withCheckpoint(options)),
+      modelFetchScope.run(true, () =>
+        native.stream(model, context, withCheckpoint(options)),
+      ),
     streamSimple: (model, context, options) =>
-      native.streamSimple(model, context, withCheckpoint(options)),
+      modelFetchScope.run(true, () =>
+        native.streamSimple(model, context, withCheckpoint(options)),
+      ),
   };
   const provider = createProvider({
     id: model.provider,
@@ -226,7 +241,29 @@ export async function runAgent(
   ) {
     throw new Error("请先连接模型服务");
   }
-  const resourceLoader: ResourceLoader = {
+  const workspace = input.workspace;
+  const cwd = workspace?.directory ?? process.cwd();
+  const agentDir = workspace?.agentDir ?? cwd;
+  const sessionSettings = {
+    retry: {
+      enabled: !input.disableRetry,
+      maxRetries: 2,
+      baseDelayMs: 500,
+      maxAgentDelayMs: 2000,
+      provider: { maxRetries: 0 },
+    },
+    cacheWarming: "off",
+    compaction: {
+      enabled: true,
+      // SDK 使用严格 >，预留 20% 使整数用量超过 80% 时压缩。
+      reserveTokens: Math.ceil(model.contextWindow * 0.2),
+      keepRecentTokens: Math.min(12000, Math.floor(model.contextWindow / 3)),
+    },
+  } as const;
+  const settings = workspace
+    ? SettingsManager.create(cwd, agentDir, { projectTrusted: true })
+    : SettingsManager.inMemory(sessionSettings);
+  const readingResources: ResourceLoader = {
     getExtensions: () => ({
       extensions: [],
       errors: [],
@@ -243,21 +280,69 @@ export async function runAgent(
     extendResources: () => {},
     reload: async () => {},
   };
+  const beforeTool = async (abort?: AbortSignal) => {
+    // Invalidate the saved position before executing anything that might have side effects.
+    checkpoint(false);
+    await checkpointBarrier;
+    signal.throwIfAborted();
+    abort?.throwIfAborted();
+  };
+  const bridgedTools = new Set(input.tools.map((tool) => tool.name));
+  const checkpointExtension: ExtensionFactory = (pi) => {
+    pi.on("tool_call", async (event) => {
+      if (bridgedTools.has(event.toolName)) return;
+      try {
+        await beforeTool();
+      } catch {
+        return { block: true, reason: "工作区工具已取消或无法保存运行进度" };
+      }
+    });
+  };
+  const resourceLoader = workspace
+    ? new DefaultResourceLoader({
+        cwd,
+        agentDir,
+        settingsManager: settings,
+        systemPromptOverride: () => input.system,
+        extensionFactories: [
+          { name: "neoread-checkpoint", factory: checkpointExtension },
+          createMcpExtension({ logPath: devNull }),
+          createCodemodeExtension({ mode: "on" }),
+          createToolSearchExtension(),
+        ],
+      })
+    : readingResources;
+  if (resourceLoader instanceof DefaultResourceLoader) {
+    await resourceLoader.reload();
+    settings.applyOverrides({
+      ...sessionSettings,
+      defaultTools: [
+        "read",
+        "write",
+        "edit",
+        "find",
+        "grep",
+        "ls",
+        "codemode",
+        "tool_search",
+        process.platform === "win32" ? "powershell" : "bash",
+      ],
+    });
+    signal.throwIfAborted();
+    if (resourceLoader.getExtensions().errors.length > 0)
+      emit({ type: "activity", message: "部分 Pi 工作区扩展加载失败" });
+  }
   const tools: ToolDefinition[] = input.tools.map((tool) => ({
     name: tool.name,
     label: tool.name,
     description: tool.description,
     parameters: Type.Unsafe(tool.schema),
     execute: async (id, args, abort) => {
-      // 工具执行前先使旧 checkpoint 不可续接，进程中断不能重跑结果未知的工具。
-      checkpoint(false);
-      await checkpointBarrier;
-      signal.throwIfAborted();
-      abort?.throwIfAborted();
+      await beforeTool(abort);
       return callTool(tool.name, args, abort, id);
     },
   }));
-  const manager = SessionManager.inMemory(process.cwd(), {}, input.entries);
+  const manager = SessionManager.inMemory(cwd, {}, input.entries);
   if (input.mode === "continue") {
     if (!input.entries?.length || !canContinueSession(manager))
       throw new AgentRunError("当前记录没有可安全继续的模型请求", false);
@@ -270,32 +355,19 @@ export async function runAgent(
       manager.appendContextEdit(last.sourceEntry.id, null);
   }
   const { session } = await createAgentSession({
-    cwd: process.cwd(),
-    agentDir: process.cwd(),
+    cwd,
+    agentDir,
     model,
     modelRuntime,
     resourceLoader,
     sessionManager: manager,
     thinkingLevel: input.effort,
-    settingsManager: SettingsManager.inMemory({
-      retry: {
-        enabled: !input.disableRetry,
-        maxRetries: 2,
-        baseDelayMs: 500,
-        maxAgentDelayMs: 2000,
-        provider: { maxRetries: 0 },
-      },
-      cacheWarming: "off",
-      compaction: {
-        enabled: true,
-        // SDK 使用严格 >；预留 20% 向上取整，使整数用量超过 80% 时压缩。
-        reserveTokens: Math.ceil(model.contextWindow * 0.2),
-        keepRecentTokens: Math.min(12000, Math.floor(model.contextWindow / 3)),
-      },
-    }),
-    tools: tools.map((tool) => tool.name),
+    settingsManager: settings,
     customTools: tools,
-    noTools: "builtin",
+    ...(!workspace && {
+      tools: tools.map((tool) => tool.name),
+      noTools: "builtin" as const,
+    }),
   });
   const snapshot = (): FileEntry[] => {
     const entries = JSON.parse(
@@ -347,6 +419,24 @@ export async function runAgent(
     tool.name.startsWith("library_"),
   );
   const unsubscribe = session.subscribe((event) => {
+    if (
+      workspace &&
+      (event.type === "tool_execution_start" ||
+        event.type === "tool_execution_end") &&
+      !bridgedTools.has(event.toolName)
+    ) {
+      emit({
+        type: "workspace_tool",
+        id: event.toolCallId,
+        name: event.toolName,
+        status:
+          event.type === "tool_execution_start"
+            ? "running"
+            : event.isError
+              ? "failed"
+              : "completed",
+      });
+    }
     if (
       hasLibraryTools &&
       event.type === "tool_execution_end" &&
@@ -442,6 +532,13 @@ export async function runAgent(
   });
   try {
     signal.throwIfAborted();
+    if (workspace) {
+      await session.bindExtensions({
+        onError: () =>
+          emit({ type: "activity", message: "Pi 工作区扩展执行出错" }),
+      });
+      signal.throwIfAborted();
+    }
     if (input.mode === "continue") {
       await session.sendCustomMessage(
         {
@@ -454,7 +551,7 @@ export async function runAgent(
     } else {
       await session.prompt(input.prompt, {
         images: input.images,
-        expandPromptTemplates: false,
+        expandPromptTemplates: Boolean(workspace),
       });
     }
     await session.waitForIdle();
@@ -513,6 +610,14 @@ export async function runAgent(
   } finally {
     signal.removeEventListener("abort", stop);
     unsubscribe();
-    session.dispose();
+    try {
+      if (workspace)
+        await session.extensionRunner.emit({
+          type: "session_shutdown",
+          reason: "quit",
+        });
+    } finally {
+      session.dispose();
+    }
   }
 }

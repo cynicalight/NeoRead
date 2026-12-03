@@ -132,6 +132,45 @@ const buttonWithText = (text: string) =>
     (b) => b.textContent === text,
   ) as HTMLButtonElement;
 
+it("opens Work for the selected session and returns it to Chat", async () => {
+  const current = session("current", "方法问题");
+  const other = session("other", "结论问题");
+  const onRefresh = vi.fn().mockResolvedValue(undefined);
+  const workDirectory = "/tmp/NeoRead 工作区";
+  vi.stubGlobal("neoreadDesktop", {
+    chooseChatWorkDirectory: vi.fn().mockResolvedValue(workDirectory),
+  });
+  const render = async (selected: DocumentChatSession) => {
+    await act(async () =>
+      root.render(
+        <SessionPicker
+          documentId="doc"
+          sessions={[selected, other]}
+          current={selected}
+          provider="api"
+          onChange={() => {}}
+          onRefresh={onRefresh}
+        />,
+      ),
+    );
+  };
+  await render(current);
+  expect(buttonWithText("Chat").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => buttonWithText("Work").click());
+  await act(async () => buttonWithText("选择目录").click());
+  await act(async () => buttonWithText("开启 Work").click());
+  expect(mocks.update).toHaveBeenNthCalledWith(1, "doc", "current", {
+    mode: "work",
+    workDirectory,
+  });
+  await render({ ...current, mode: "work", workDirectory });
+  expect(buttonWithText("Work").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => buttonWithText("Chat").click());
+  expect(mocks.update).toHaveBeenNthCalledWith(2, "doc", "current", {
+    mode: "chat",
+  });
+});
+
 it("deletes the current session after confirmation and switches to another one", async () => {
   const first = session("first", "方法问题"),
     second = session("second", "结论问题");

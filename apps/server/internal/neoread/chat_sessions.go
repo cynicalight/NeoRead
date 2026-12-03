@@ -7,17 +7,21 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
 type ChatSession struct {
-	ID         string   `json:"id"`
-	DocumentID string   `json:"documentId"`
-	Title      string   `json:"title"`
-	Provider   string   `json:"provider"`
-	CreatedAt  string   `json:"createdAt"`
-	UpdatedAt  string   `json:"updatedAt"`
-	LatestRun  *ChatRun `json:"latestRun,omitempty"`
+	ID            string   `json:"id"`
+	DocumentID    string   `json:"documentId"`
+	Title         string   `json:"title"`
+	Provider      string   `json:"provider"`
+	CreatedAt     string   `json:"createdAt"`
+	UpdatedAt     string   `json:"updatedAt"`
+	Mode          string   `json:"mode"`
+	WorkDirectory string   `json:"workDirectory,omitempty"`
+	LatestRun     *ChatRun `json:"latestRun,omitempty"`
 }
 
 // Migrate in a single transaction. IDs, evidence, reading positions and annotation
@@ -49,9 +53,37 @@ func (s *Store) ensureDefaultChatSession(documentID, provider string) (string, e
 	}
 	return sessionID, tx.Commit()
 }
+
+const chatSessionColumns = "c.id,c.document_id,c.title,c.provider,c.created_at,c.updated_at,COALESCE(w.directory,'')"
+const chatSessionTables = " FROM chat_sessions c LEFT JOIN chat_workspaces w ON w.session_id=c.id"
+
+func (v *ChatSession) scan(row interface{ Scan(...any) error }) error {
+	err := row.Scan(&v.ID, &v.DocumentID, &v.Title, &v.Provider, &v.CreatedAt, &v.UpdatedAt, &v.WorkDirectory)
+	v.Mode = "chat"
+	if v.WorkDirectory != "" {
+		v.Mode = "work"
+	}
+	return err
+}
+
+func resolveChatWorkDirectory(input string) (string, error) {
+	if !filepath.IsAbs(input) {
+		return "", errors.New("请选择工作区的绝对路径")
+	}
+	directory, err := filepath.EvalSymlinks(input)
+	if err != nil {
+		return "", errors.New("无法访问工作区目录")
+	}
+	info, err := os.Stat(directory)
+	if err != nil || !info.IsDir() {
+		return "", errors.New("无法访问工作区目录")
+	}
+	return directory, nil
+}
+
 func (s *Store) chatSession(documentID, sessionID string) (ChatSession, error) {
 	var session ChatSession
-	err := s.DB.QueryRow("SELECT id,document_id,title,provider,created_at,updated_at FROM chat_sessions WHERE id=? AND document_id=?", sessionID, documentID).Scan(&session.ID, &session.DocumentID, &session.Title, &session.Provider, &session.CreatedAt, &session.UpdatedAt)
+	err := session.scan(s.DB.QueryRow("SELECT "+chatSessionColumns+chatSessionTables+" WHERE c.id=? AND c.document_id=?", sessionID, documentID))
 	return session, err
 }
 
@@ -87,7 +119,7 @@ func (s *Server) listChatSessions(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法迁移会话历史")
 		return
 	}
-	rows, err := s.Store.DB.Query("SELECT id,document_id,title,provider,created_at,updated_at FROM chat_sessions WHERE document_id=? ORDER BY rowid", doc.ID)
+	rows, err := s.Store.DB.Query("SELECT "+chatSessionColumns+chatSessionTables+" WHERE c.document_id=? ORDER BY c.rowid", doc.ID)
 	if err != nil {
 		fail(w, 500, "无法读取会话")
 		return
@@ -95,7 +127,7 @@ func (s *Server) listChatSessions(w http.ResponseWriter, r *http.Request) {
 	sessions := []ChatSession{}
 	for rows.Next() {
 		var v ChatSession
-		if err = rows.Scan(&v.ID, &v.DocumentID, &v.Title, &v.Provider, &v.CreatedAt, &v.UpdatedAt); err != nil {
+		if err = v.scan(rows); err != nil {
 			break
 		}
 		sessions = append(sessions, v)
@@ -149,7 +181,7 @@ func (s *Server) createChatSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法迁移会话历史")
 		return
 	}
-	v := ChatSession{ID: id(), DocumentID: doc.ID, Title: title, Provider: req.Provider, CreatedAt: now(), UpdatedAt: now()}
+	v := ChatSession{ID: id(), DocumentID: doc.ID, Title: title, Provider: req.Provider, CreatedAt: now(), UpdatedAt: now(), Mode: "chat"}
 	_, err = s.Store.DB.ExecContext(ctx, "INSERT INTO chat_sessions(id,document_id,title,provider,created_at,updated_at) VALUES(?,?,?,?,?,?)", v.ID, v.DocumentID, v.Title, v.Provider, v.CreatedAt, v.UpdatedAt)
 	if err != nil {
 		fail(w, 500, "无法创建会话")
@@ -159,8 +191,10 @@ func (s *Server) createChatSession(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title    *string `json:"title"`
-		Provider *string `json:"provider"`
+		Title         *string `json:"title"`
+		Provider      *string `json:"provider"`
+		Mode          *string `json:"mode"`
+		WorkDirectory *string `json:"workDirectory"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -191,12 +225,70 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Provider = *req.Provider
 	}
+	oldDirectory := v.WorkDirectory
+	if req.WorkDirectory != nil && (req.Mode == nil || *req.Mode != "work") {
+		fail(w, 400, "工作区目录仅用于 Work 模式")
+		return
+	}
+	if req.Mode != nil {
+		if s.chatRuns[v.ID] != nil || s.chatReservations[v.ID] {
+			fail(w, 409, "请等待当前会话运行结束后切换模式")
+			return
+		}
+		switch *req.Mode {
+		case "chat":
+			v.Mode, v.WorkDirectory = "chat", ""
+		case "work":
+			if req.WorkDirectory == nil {
+				fail(w, 400, "请选择工作区目录")
+				return
+			}
+			directory, err := resolveChatWorkDirectory(*req.WorkDirectory)
+			if err != nil {
+				fail(w, 400, err.Error())
+				return
+			}
+			v.Mode, v.WorkDirectory = "work", directory
+		default:
+			fail(w, 400, "会话模式无效")
+			return
+		}
+	}
 	v.UpdatedAt = now()
-	if _, err = s.Store.DB.Exec("UPDATE chat_sessions SET title=?,provider=?,updated_at=? WHERE id=?", v.Title, v.Provider, v.UpdatedAt, v.ID); err != nil {
+	if err = s.Store.updateChatSession(v, oldDirectory != v.WorkDirectory); err != nil {
 		fail(w, 500, "无法保存会话")
 		return
 	}
+	if oldDirectory != v.WorkDirectory {
+		s.diagnosticEvent(slog.LevelInfo, "chat.session.mode_changed", "requestId", requestID(r.Context()), "documentId", v.DocumentID, "sessionId", v.ID, "mode", v.Mode)
+	}
 	respond(w, 200, v)
+}
+
+func (s *Store) updateChatSession(v ChatSession, workspaceChanged bool) error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("UPDATE chat_sessions SET title=?,provider=?,updated_at=? WHERE id=?", v.Title, v.Provider, v.UpdatedAt, v.ID); err != nil {
+		return err
+	}
+	if workspaceChanged {
+		if v.WorkDirectory == "" {
+			_, err = tx.Exec("DELETE FROM chat_workspaces WHERE session_id=?", v.ID)
+		} else {
+			_, err = tx.Exec("INSERT INTO chat_workspaces(session_id,directory) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET directory=excluded.directory", v.ID, v.WorkDirectory)
+		}
+		if err != nil {
+			return err
+		}
+		// A saved run cannot be reactivated across permission or workspace changes.
+		if _, err = tx.Exec("UPDATE chat_runs SET body=json_remove(body,'$.piCheckpoint','$.resumable') WHERE session_id=? AND json_type(body,'$.piCheckpoint') IS NOT NULL", v.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // deleteChatSession removes a finished session with its messages, runs and

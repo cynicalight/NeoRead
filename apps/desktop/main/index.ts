@@ -1489,6 +1489,18 @@ app
         return selected.canceled ? null : selected.filePaths[0] || null;
       },
     );
+    ipcMain.handle("neoread:choose-chat-work-directory", async (event) => {
+      if (
+        event.sender !== window?.webContents ||
+        event.senderFrame !== window.webContents.mainFrame
+      )
+        throw new Error("Invalid sender");
+      const selected = await dialog.showOpenDialog(window, {
+        title: "选择 Pi 工作区目录",
+        properties: ["openDirectory"],
+      });
+      return selected.canceled ? null : selected.filePaths[0] || null;
+    });
     ipcMain.handle("neoread:choose-zotero-directory", async (event) => {
       if (
         event.sender !== window?.webContents ||
