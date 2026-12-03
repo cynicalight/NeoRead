@@ -139,6 +139,18 @@ it("keeps original information after translation failure and retries only transl
   expect(api.translatePaperReference).toHaveBeenCalledTimes(2);
 });
 
+it("shows the original metadata when translation is unavailable", async () => {
+  vi.mocked(api.lookupPaperReference).mockResolvedValueOnce({
+    ...reference,
+    canTranslate: false,
+  });
+  await render();
+  expect(document.body.textContent).toContain("Original abstract.");
+  expect(document.body.textContent).toContain("配置翻译模型后可查看中文译文");
+  expect(button("翻译标题与摘要")).toBeUndefined();
+  expect(api.translatePaperReference).not.toHaveBeenCalled();
+});
+
 it("aborts lookup on close and ignores its late completion", async () => {
   let finish!: (value: PaperReference) => void;
   vi.mocked(api.lookupPaperReference).mockImplementation(

@@ -31,6 +31,13 @@ import { addToCategory, importReference } from "./actions";
 import { creatorName, paperLink } from "./format";
 import { paperCategories } from "./model";
 
+function needsTranslation(paper: PaperReference) {
+  return (
+    !paper.metadata.translatedTitle ||
+    Boolean(paper.metadata.abstract && !paper.translatedAbstract)
+  );
+}
+
 /** A citation identifies a paper; its metadata and translations stay local once read. */
 export function PaperReferenceDialog({
   documentId,
@@ -79,12 +86,7 @@ export function PaperReferenceDialog({
         if (request.signal.aborted) return;
         setPaper(value);
         setLoading(false);
-        if (
-          value.canTranslate &&
-          value.title &&
-          (!value.metadata.translatedTitle ||
-            (value.metadata.abstract && !value.translatedAbstract))
-        ) {
+        if (value.canTranslate && value.title && needsTranslation(value)) {
           setTranslating(true);
           try {
             const translated = await api.translatePaperReference(
@@ -135,7 +137,7 @@ export function PaperReferenceDialog({
     importPending.current = true;
     setAdding(true);
     try {
-      const doc = await importReference(ref, folder);
+      const doc = await importReference(ref, folder ? `folder:${folder}` : "");
       if (controller.current?.signal.aborted) return;
       setImportedId(doc.id);
       toast.success("已添加到文库");
@@ -152,7 +154,7 @@ export function PaperReferenceDialog({
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent
-        className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl"
+        className="max-h-[85dvh] overflow-y-auto scrollbar-none sm:max-w-3xl"
         aria-busy={loading}
       >
         <DialogHeader>
@@ -345,8 +347,8 @@ export function PaperReferenceDialog({
                     正在翻译标题与摘要…
                   </p>
                 ) : (
-                  (!paper.metadata.translatedTitle ||
-                    (paper.metadata.abstract && !paper.translatedAbstract)) && (
+                  paper.canTranslate &&
+                  needsTranslation(paper) && (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -357,6 +359,13 @@ export function PaperReferenceDialog({
                     </Button>
                   )
                 )}
+                {!paper.canTranslate &&
+                  !paper.lookupError &&
+                  needsTranslation(paper) && (
+                    <p className="text-xs text-muted-foreground">
+                      配置翻译模型后可查看中文译文
+                    </p>
+                  )}
                 {translationError && (
                   <p role="alert" className="text-xs text-muted-foreground">
                     {translationError}
