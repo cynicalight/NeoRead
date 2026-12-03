@@ -62,7 +62,8 @@ export function figureBlock<B extends Block>(
   blocks: B[],
 ): B | undefined {
   const location = annotation.location;
-  if (annotation.kind === "bookmark" || location.unresolved) return;
+  // An unresolved PDF mark has no rects; an EPUB one fails `epubFigureId`.
+  if (annotation.kind === "bookmark") return;
   if (location.type === "pdf") {
     const rect = location.rects?.length === 1 ? location.rects[0] : undefined;
     if (!rect || location.translation || location.sourceAnchors) return;
