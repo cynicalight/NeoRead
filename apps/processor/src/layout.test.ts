@@ -597,3 +597,67 @@ it("marks scripts in content blocks, which are split per line", () => {
   );
   expect(blocks[1].mathText).toBeUndefined();
 });
+describe("reference lists", () => {
+  const line = (text: string, x: number, y: number) => ({
+    text,
+    bounds: { x, y, width: 0.3, height: 0.02 },
+  });
+  const references = (spans: ReturnType<typeof line>[]) =>
+    readingRegions(
+      [
+        {
+          label: "reference_content",
+          confidence: 1,
+          order: 0,
+          bounds: { x: 0, y: 0, width: 1, height: 1 },
+        },
+      ],
+      spans,
+    ).blocks;
+
+  it("splits a numbered bibliography into one block per entry", () => {
+    const blocks = references([
+      line("pp. 11181–11195.", 0.13, 0.05),
+      line("[22] Y. Zhang, Making large", 0.1, 0.1),
+      line("models, 2024.", 0.13, 0.13),
+      line("[23] R. Yang, GS-KGC:", 0.1, 0.16),
+      line("117. Information Fusion.", 0.13, 0.19),
+      line("[24] W. Guo, ReaLM.", 0.1, 0.22),
+    ]);
+    expect(blocks.map((b) => b.text)).toEqual([
+      "pp. 11181–11195.",
+      "[22] Y. Zhang, Making large models, 2024.",
+      "[23] R. Yang, GS-KGC: 117. Information Fusion.",
+      "[24] W. Guo, ReaLM.",
+    ]);
+    const { x, y, width, height } = blocks[1].bounds;
+    expect([x, y, width, height].map((n) => +n.toFixed(6))).toEqual([
+      0.1, 0.1, 0.33, 0.05,
+    ]);
+  });
+
+  it("splits an author–year list at its hanging indents", () => {
+    const blocks = references([
+      line("Chen, L. FrugalGPT: How to", 0.1, 0.1),
+      line("reduce cost. 2024.", 0.12, 0.13),
+      line("Ding, D. Hybrid LLM: routing.", 0.1, 0.16),
+      line("ICLR, 2024.", 0.12, 0.19),
+    ]);
+    expect(blocks.map((b) => b.text)).toEqual([
+      "Chen, L. FrugalGPT: How to reduce cost. 2024.",
+      "Ding, D. Hybrid LLM: routing. ICLR, 2024.",
+    ]);
+  });
+
+  it("keeps a region without entry structure whole", () => {
+    const blocks = references([
+      line("Chen, L. FrugalGPT: How to", 0.1, 0.1),
+      line("reduce cost. 2024. Ding, D.", 0.1, 0.13),
+      line("Hybrid LLM: routing. ICLR,", 0.1, 0.16),
+      line("2024.", 0.12, 0.19),
+    ]);
+    expect(blocks.map((b) => b.text)).toEqual([
+      "Chen, L. FrugalGPT: How to reduce cost. 2024. Ding, D. Hybrid LLM: routing. ICLR, 2024.",
+    ]);
+  });
+});

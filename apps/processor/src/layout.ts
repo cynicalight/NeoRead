@@ -158,6 +158,42 @@ export function assignText(regions: Region[], spans: TextSpan[]) {
     unmatched: joinSpans(unmatched),
   };
 }
+// A reference entry opens with its marker, "[12]" or "12.", at the list's
+// left edge.
+const referenceMarker = /^\s*(?:\[\d+[a-z]?\]|\d+\.)(?:\s|$)/i;
+/**
+ * A bibliography region's lines grouped per entry. Entries start at the
+ * region's left edge, either with a numbered marker or, for author–year lists,
+ * as the unindented line of a hanging indent. Lines before the first start
+ * continue an entry from the previous region. A region that shows neither
+ * pattern stays whole.
+ */
+function referenceEntries(lines: TextSpan[][]): TextSpan[][][] {
+  if (lines.length < 2) return [lines];
+  const heights = lines.map((l) => l[0].bounds.height).sort((a, b) => a - b);
+  const tolerance = (heights[Math.floor(heights.length / 2)] ?? 0) * 0.5;
+  const left = Math.min(...lines.map((l) => l[0].bounds.x));
+  const flush = lines.map((l) => l[0].bounds.x - left <= tolerance);
+  const marked = lines.map(
+    (l, i) => flush[i] && referenceMarker.test(spanText(l)),
+  );
+  // Most author–year entries wrap, so indented lines are common, not strays.
+  const indented = flush.filter((f) => !f).length;
+  const starts =
+    marked.filter(Boolean).length >= 2
+      ? marked
+      : indented * 2 >= lines.length - indented &&
+          lines.length - indented >= 2
+        ? flush
+        : undefined;
+  if (!starts) return [lines];
+  const entries: TextSpan[][][] = [];
+  lines.forEach((line, i) => {
+    if (starts[i] || !entries.length) entries.push([line]);
+    else entries.at(-1)!.push(line);
+  });
+  return entries;
+}
 const sameLine = (a: TextSpan, b: TextSpan) =>
   Math.abs(a.bounds.y - b.bounds.y) <
   Math.min(a.bounds.height, b.bounds.height) * 0.45;
@@ -710,6 +746,24 @@ export function readingRegions(
         const mathText = scriptText([line]);
         if (mathText !== text) block.mathText = mathText;
         if (ocr) retainOcrLines(block, line, ocr);
+        return block;
+      });
+    }
+    if (region.label === "reference_content") {
+      const entries = referenceEntries(lines);
+      return entries.map((entry) => {
+        const ordered = entry.flat();
+        const block: ReadingRegion = {
+          ...region,
+          bounds:
+            entries.length > 1
+              ? union(ordered.map((span) => span.bounds))
+              : region.bounds,
+          text: spanText(ordered),
+        };
+        const mathText = scriptText(entry);
+        if (mathText !== block.text) block.mathText = mathText;
+        if (ocr) retainOcrLines(block, ordered, ocr);
         return block;
       });
     }
