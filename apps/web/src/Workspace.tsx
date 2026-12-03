@@ -1980,7 +1980,6 @@ export function Workspace({
                   onShowAnswer={showAnswer}
                   onExport={() => setExportingNotes(true)}
                   figureOf={(a) => figureImage(a, blocks)}
-                  onPreviewImage={setPreviewImage}
                 />
               </TabsContent>
               <TabsContent

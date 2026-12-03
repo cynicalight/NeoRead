@@ -88,35 +88,6 @@ const plain = (markdown: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** The image a figure note is attached to; hidden when the image is gone. */
-function FigureThumbnail({
-  documentId,
-  image,
-  onPreview,
-}: {
-  documentId: string;
-  image: ImageAttachment;
-  onPreview: () => void;
-}) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
-  return (
-    <Button
-      variant="ghost"
-      className="note-figure"
-      aria-label={`放大查看${imageLabel(image)}`}
-      onClick={onPreview}
-    >
-      <img
-        src={blockImageURL(documentId, image.id)}
-        alt={image.caption || imageLabel(image)}
-        loading="lazy"
-        onError={() => setFailed(true)}
-      />
-    </Button>
-  );
-}
-
 function NoteCard({
   annotation: a,
   answer,
@@ -129,7 +100,6 @@ function NoteCard({
   onAnswer,
   onResolve,
   onShowAnswer,
-  onPreviewImage,
 }: {
   annotation: Annotation;
   answer?: Message;
@@ -143,8 +113,10 @@ function NoteCard({
   onAnswer: () => void;
   onResolve: (resolved: boolean) => void;
   onShowAnswer: (id: string) => void;
-  onPreviewImage: (image: ImageAttachment) => void;
 }) {
+  // A figure card shows its image in place of the caption quote.
+  const [failedImage, setFailedImage] = useState<string>();
+  const image = figure && failedImage !== figure.id ? figure : undefined;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(a.note);
   const [saving, setSaving] = useState(false);
@@ -203,30 +175,38 @@ function NoteCard({
           <Trash2 />
         </Button>
       </div>
-      {figure && (
-        <FigureThumbnail
-          key={figure.id}
-          documentId={a.documentId}
-          image={figure}
-          onPreview={() => onPreviewImage(figure)}
-        />
+      {image ? (
+        <Button
+          variant="ghost"
+          className="note-figure"
+          aria-label={`跳到${imageLabel(image)}`}
+          onClick={onGo}
+        >
+          <img
+            src={blockImageURL(a.documentId, image.id)}
+            alt={image.caption || imageLabel(image)}
+            loading="lazy"
+            onError={() => setFailedImage(image.id)}
+          />
+        </Button>
+      ) : (
+        <Button
+          variant="ghost"
+          className="note-quote"
+          style={
+            (a.kind === "highlight" || a.kind === "underline") &&
+            validHighlightColor(a.color)
+              ? { borderLeftColor: a.color }
+              : undefined
+          }
+          onClick={onGo}
+        >
+          <AnnotationQuote
+            quote={a.quote || locationLabel(a.location)}
+            location={a.location}
+          />
+        </Button>
       )}
-      <Button
-        variant="ghost"
-        className="note-quote"
-        style={
-          (a.kind === "highlight" || a.kind === "underline") &&
-          validHighlightColor(a.color)
-            ? { borderLeftColor: a.color }
-            : undefined
-        }
-        onClick={onGo}
-      >
-        <AnnotationQuote
-          quote={a.quote || locationLabel(a.location)}
-          location={a.location}
-        />
-      </Button>
       {a.location.type === "epub" && a.location.unresolved && (
         <p className="note-card-status">定位异常</p>
       )}
@@ -335,7 +315,6 @@ export function NotesPanel({
   onShowAnswer,
   onExport,
   figureOf,
-  onPreviewImage,
 }: {
   document: Document;
   annotations: Annotation[];
@@ -354,7 +333,6 @@ export function NotesPanel({
   onExport: () => void;
   /** The image block a figure note is attached to. */
   figureOf: (annotation: Annotation) => ImageAttachment | undefined;
-  onPreviewImage: (image: ImageAttachment) => void;
 }) {
   const [filter, setFilter] = useState<NotesFilter>("all");
   const [openOnly, setOpenOnly] = useState(false);
@@ -484,7 +462,6 @@ export function NotesPanel({
               onAnswer={() => onAnswer(a)}
               onResolve={(resolved) => onResolve(a, resolved)}
               onShowAnswer={onShowAnswer}
-              onPreviewImage={onPreviewImage}
             />
           ))}
         </div>
