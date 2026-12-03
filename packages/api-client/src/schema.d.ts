@@ -31,7 +31,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Reference paper metadata */
+                /** @description Reference entry and available paper metadata. lookupError describes a failed upstream lookup. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -61,15 +61,15 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Upstream lookup or translation failed */
-                502: {
+                /** @description Reference entry exceeds the supported length */
+                422: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
-                /** @description Translation model unavailable */
-                503: {
+                /** @description Library or metadata cache unavailable */
+                500: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -126,21 +126,21 @@ export interface paths {
                     };
                     content?: never;
                 };
-                /** @description Document or reference not found */
+                /** @description Document or cached reference not found */
                 404: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
-                /** @description Document parsing in progress */
-                409: {
+                /** @description Translation cache unavailable */
+                500: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content?: never;
                 };
-                /** @description Upstream lookup or translation failed */
+                /** @description Translation could not be generated or saved */
                 502: {
                     headers: {
                         [name: string]: unknown;

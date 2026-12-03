@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -32,7 +33,11 @@ type bibliographyEntry struct {
 
 var bibliographyNumber = regexp.MustCompile(`(?:^|\s)\[([0-9]{1,4})\]|(?m:^[ \t]*([0-9]{1,4})\.[ \t]+)`)
 var bibliographyYear = regexp.MustCompile(`\b(?:19|20)[0-9]{2}[a-z]?\b`)
+var bibliographyDateAfterAuthor = regexp.MustCompile(`(?:\.\s+|\(\s*)((?:19|20)[0-9]{2}[a-z]?)\b`)
 var bibliographyAuthorLine = regexp.MustCompile(`^[\p{L}][\p{L}\p{M}'’.-]*(?:,|\s+[\p{L}])`)
+var bibliographyAuthorSeparator = regexp.MustCompile(`(?i),|\s+(?:and|et\s+al\.?)\b|\s+&\s+`)
+var bibliographyIdentifier = regexp.MustCompile(`(?i)\b(?:https?://|arxiv\s*:|doi\s*:)\S+`)
+var referenceArXivVersion = regexp.MustCompile(`(?i)v[0-9]+$`)
 
 // Keep the parser's block order; bibliography entries can span blocks/pages,
 // and several numbered entries can share one layout block.
@@ -105,32 +110,31 @@ func bibliographyAuthors(text string) string {
 }
 
 func referenceWords(text string) []string {
-	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsNumber(r) && !strings.ContainsRune("-'’", r)
+	})
 }
 
 func findBibliographyEntry(entries []bibliographyEntry, label string) (bibliographyEntry, error) {
+	authorLabel, authorYear := strings.CutPrefix(label, "author:")
+	author, year, _ := strings.Cut(authorLabel, ":")
 	var found []bibliographyEntry
 	for _, entry := range entries {
 		match := entry.label == label
-		if strings.HasPrefix(label, "author:") {
-			parts := strings.Split(strings.TrimPrefix(label, "author:"), ":")
-			if len(parts) != 2 {
-				continue
-			}
-			years := bibliographyYear.FindAllString(entry.text, -1)
-			for _, year := range years {
-				if year != parts[1] {
-					continue
-				}
-				// Author names precede the title in both author-date and
-				// numeric styles. Limit this region to avoid matching titles.
-				authors := bibliographyAuthors(entry.text)
-				for _, word := range referenceWords(authors) {
-					if word == strings.ToLower(parts[0]) {
-						match = true
-					}
+		if authorYear {
+			authors := bibliographyAuthors(entry.text)
+			firstAuthor := bibliographyAuthorSeparator.Split(authors, 2)[0]
+			var publicationYear string
+			if date := bibliographyDateAfterAuthor.FindStringSubmatch(authors); date != nil {
+				publicationYear = date[1]
+			} else {
+				// In numbered styles the publication year generally follows the title.
+				years := bibliographyYear.FindAllString(bibliographyIdentifier.ReplaceAllString(entry.text, ""), -1)
+				if len(years) > 0 {
+					publicationYear = years[len(years)-1]
 				}
 			}
+			match = publicationYear == year && slices.Contains(referenceWords(firstAuthor), strings.ToLower(author))
 		}
 		if match {
 			found = append(found, entry)
@@ -155,28 +159,77 @@ func (s *Server) cachedPaperReference(ctx context.Context, id, reference string)
 	return result, true
 }
 
-func (s *Server) savePaperReference(ctx context.Context, id string, result paperReference) error {
+func (s *Server) savePaperReference(ctx context.Context, id string, result paperReference) (paperReference, error) {
 	// Library membership and current provider availability are evaluated afresh.
 	result.DocumentID, result.CanTranslate = "", false
-	_, err := s.Store.DB.ExecContext(ctx, `INSERT INTO reference_papers(document_id,reference,body) VALUES(?,?,?)
- ON CONFLICT(document_id,reference) DO UPDATE SET body=excluded.body`, id, result.Reference, jsonText(result))
-	return err
+	inserted, err := s.Store.DB.ExecContext(ctx, `INSERT INTO reference_papers(document_id,reference,body) VALUES(?,?,?)
+ ON CONFLICT(document_id,reference) DO NOTHING`, id, result.Reference, jsonText(result))
+	if err != nil {
+		return result, err
+	}
+	if rows, err := inserted.RowsAffected(); err != nil || rows > 0 {
+		return result, err
+	}
+	current, ok := s.cachedPaperReference(ctx, id, result.Reference)
+	if !ok {
+		return result, errors.New("论文信息缓存不可用")
+	}
+	return current, nil
 }
 
-func (s *Server) referenceLibraryDocument(result paperReference) string {
-	docs, err := s.Store.Documents()
+// Commit each completed field independently so simultaneous card requests
+// cannot overwrite the other field or replace a completed translation.
+func (s *Server) saveReferenceTranslation(ctx context.Context, id, reference, field, text string) error {
+	result, err := s.Store.DB.ExecContext(ctx, `UPDATE reference_papers
+ SET body=json_set(body, ?, COALESCE(NULLIF(json_extract(body, ?), ''), ?))
+ WHERE document_id=? AND reference=?`, field, field, text, id, reference)
 	if err != nil {
-		return ""
+		return err
 	}
+	if rows, err := result.RowsAffected(); err != nil || rows > 0 {
+		return err
+	}
+	return errors.New("论文信息缓存不可用")
+}
+
+func matchReferenceDocument(result paperReference, docs []Document) Document {
+	doi := NormalizeDOI(result.Metadata.DOI)
+	arxiv := referenceArXivVersion.ReplaceAllString(NormalizeArXiv(result.Metadata.ArXiv), "")
+	var matches [3]Document
+	var counts [3]int
 	for _, d := range docs {
-		m := result.Metadata
-		if m.DOI != "" && strings.EqualFold(NormalizeDOI(m.DOI), NormalizeDOI(d.Metadata.DOI)) ||
-			m.ArXiv != "" && strings.EqualFold(strings.Split(m.ArXiv, "v")[0], strings.Split(d.Metadata.ArXiv, "v")[0]) ||
-			result.Title != "" && samePaperTitle(result.Title, d.Title) {
-			return d.ID
+		if d.Type != "pdf" || d.DeletedAt != "" {
+			continue
+		}
+		localDOI := NormalizeDOI(d.Metadata.DOI)
+		localArXiv := referenceArXivVersion.ReplaceAllString(NormalizeArXiv(d.Metadata.ArXiv), "")
+		var rank int
+		switch {
+		case doi != "" && strings.EqualFold(doi, localDOI):
+			rank = 0
+		case arxiv != "" && strings.EqualFold(arxiv, localArXiv):
+			rank = 1
+		case doi != "" && localDOI != "", arxiv != "" && localArXiv != "":
+			continue
+		case result.Title != "" && samePaperTitle(result.Title, d.Title):
+			rank = 2
+		default:
+			continue
+		}
+		if counts[rank] == 0 {
+			matches[rank] = d
+		}
+		counts[rank]++
+	}
+	for rank, count := range counts {
+		if count == 1 || (count > 1 && rank < 2) {
+			return matches[rank]
+		}
+		if count > 1 {
+			break
 		}
 	}
-	return ""
+	return Document{}
 }
 
 func (s *Server) lookupPaperReference(w http.ResponseWriter, r *http.Request) {
@@ -195,51 +248,65 @@ func (s *Server) lookupPaperReference(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "引用标识无效")
 		return
 	}
-	layout, err := s.readLayout(id)
-	if err != nil {
-		fail(w, 409, "论文正在解析，请稍后重试")
-		return
-	}
-	entry, err := findBibliographyEntry(bibliographyEntries(layout.Blocks), input.Label)
-	if err != nil {
-		fail(w, 404, err.Error())
-		return
-	}
-	if utf8.RuneCountInString(entry.text) > 12000 {
-		fail(w, 422, "参考文献条目过长，请检查解析结果")
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	result, cached := s.cachedPaperReference(ctx, id, entry.text)
 	started := time.Now()
-	outcome, reason := "success", ""
+	cached := false
+	cacheReady := false
+	outcome, code, reason := "success", "", ""
 	s.diagnosticEvent(slog.LevelInfo, "paper.reference.lookup.start", "requestId", requestID(r.Context()), "documentId", id)
 	defer func() {
 		if errors.Is(ctx.Err(), context.Canceled) {
-			outcome = "cancelled"
+			outcome, code, reason = "cancelled", "", ""
 		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			outcome, reason = "failed", "timeout"
+			outcome, code, reason = "failed", "timeout", ""
 		}
 		level := slog.LevelInfo
 		if outcome == "failed" {
 			level = slog.LevelError
 		}
-		s.diagnosticEvent(level, "paper.reference.lookup.finish", "requestId", requestID(r.Context()), "documentId", id, "outcome", outcome, "reasonCode", reason, "cached", cached, "durationMs", time.Since(started).Milliseconds())
+		s.diagnosticEvent(level, "paper.reference.lookup.finish", "requestId", requestID(r.Context()), "documentId", id, "outcome", outcome, "errorCode", code, "reasonCode", reason, "cached", cached, "durationMs", time.Since(started).Milliseconds())
 	}()
+	layout, err := s.readLayout(id)
+	if err != nil {
+		outcome, code, reason = "failed", "source", "layout_unavailable"
+		fail(w, 409, "论文正在解析，请稍后重试")
+		return
+	}
+	entry, err := findBibliographyEntry(bibliographyEntries(layout.Blocks), input.Label)
+	if err != nil {
+		outcome, code, reason = "failed", "source", "unresolved_reference"
+		fail(w, 404, err.Error())
+		return
+	}
+	if utf8.RuneCountInString(entry.text) > 12000 {
+		outcome, code, reason = "failed", "validation", "reference_too_long"
+		fail(w, 422, "参考文献条目过长，请检查解析结果")
+		return
+	}
+	result, cached := s.cachedPaperReference(ctx, id, entry.text)
+	cacheReady = cached
+	docs, err := s.Store.Documents()
+	if err != nil {
+		outcome, code, reason = "failed", "database", "library_read_failed"
+		fail(w, 500, "无法读取文库，请重试")
+		return
+	}
 	if !cached {
 		result.Reference = entry.text
 		// A paper already in the library can supply its metadata offline.
 		ids := scholar.CitationIdentifiers(entry.text)
 		result.Metadata = PaperMetadata{DOI: ids.DOI, ArXiv: ids.ArXiv}
-		if existing := s.referenceLibraryDocument(result); existing != "" {
-			d, _ := s.Store.Document(existing)
+		if d := matchReferenceDocument(result, docs); d.ID != "" {
 			result.Title, result.Metadata = d.Title, d.Metadata
 		}
 		if result.Title == "" || result.Metadata.Abstract == "" {
 			found, lookupErr := s.scholarClient().LookupCitation(ctx, entry.text)
 			if lookupErr != nil {
-				outcome, reason = "failed", "upstream_failed"
+				outcome, code, reason = "failed", "upstream", "lookup_failed"
+				if errors.Is(lookupErr, scholar.ErrNotFound) {
+					reason = "paper_not_found"
+				}
 				result.LookupError = lookupMessage(lookupErr)
 			} else {
 				result.Title = found.Title
@@ -247,15 +314,17 @@ func (s *Server) lookupPaperReference(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if result.Title != "" && result.LookupError == "" {
-			if err := s.savePaperReference(ctx, id, result); err != nil {
-				outcome, reason = "failed", "save_failed"
+			result, err = s.savePaperReference(ctx, id, result)
+			if err != nil {
+				outcome, code, reason = "failed", "save", "metadata_cache_failed"
 				fail(w, 500, "论文信息缓存保存失败，请重试")
 				return
 			}
+			cacheReady = true
 		}
 	}
-	result.DocumentID = s.referenceLibraryDocument(result)
-	result.CanTranslate = s.taskGenerationService(s.aiConfig(), taskTranslation).ValidateInput(AIInput{}, false) == nil
+	result.DocumentID = matchReferenceDocument(result, docs).ID
+	result.CanTranslate = cacheReady && s.taskGenerationService(s.aiConfig(), taskTranslation).ValidateInput(AIInput{}, false) == nil
 	respond(w, 200, result)
 }
 
@@ -287,49 +356,58 @@ func (s *Server) translatePaperReference(w http.ResponseWriter, r *http.Request)
 		fail(w, 503, "请先在设置中配置可用的翻译模型")
 		return
 	}
-	started, outcome, phase, reason := time.Now(), "failed", "title", "generation_failed"
+	started, outcome, phase, code, reason := time.Now(), "failed", "title", "generation", "generation_failed"
 	s.diagnosticEvent(slog.LevelInfo, "paper.reference.translation.start", "requestId", requestID(r.Context()), "documentId", id)
 	defer func() {
 		level := slog.LevelError
 		if errors.Is(ctx.Err(), context.Canceled) {
-			outcome = "cancelled"
+			outcome, code, reason = "cancelled", "", ""
 		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			reason = "timeout"
+			code, reason = "timeout", ""
 		}
 		if outcome != "failed" {
 			level = slog.LevelInfo
 		}
-		s.diagnosticEvent(level, "paper.reference.translation.finish", "requestId", requestID(r.Context()), "documentId", id, "outcome", outcome, "phase", phase, "reasonCode", reason, "durationMs", time.Since(started).Milliseconds())
+		s.diagnosticEvent(level, "paper.reference.translation.finish", "requestId", requestID(r.Context()), "documentId", id, "outcome", outcome, "phase", phase, "errorCode", code, "reasonCode", reason, "durationMs", time.Since(started).Milliseconds())
 	}()
-	translate := func(source string, target *string) error {
-		if source == "" || *target != "" {
+	translate := func(source, target, field string) error {
+		if source == "" || target != "" {
 			return nil
 		}
 		if utf8.RuneCountInString(source) > 12000 {
+			code, reason = "validation", "source_too_long"
 			return errors.New("摘要过长，请使用选区翻译")
 		}
 		text, err := generateSelectionTranslation(ctx, g, selectionTranslationInput{Text: source})
 		if err != nil {
 			return err
 		}
-		*target = text
-		if err := s.savePaperReference(ctx, id, result); err != nil {
-			reason = "save_failed"
+		if err := s.saveReferenceTranslation(ctx, id, result.Reference, field, text); err != nil {
+			code, reason = "save", "translation_cache_failed"
 			return errors.New("译文缓存保存失败，请重试")
 		}
 		return nil
 	}
-	if err := translate(result.Title, &result.Metadata.TranslatedTitle); err != nil {
+	if err := translate(result.Title, result.Metadata.TranslatedTitle, "$.metadata.translatedTitle"); err != nil {
 		fail(w, 502, err.Error())
 		return
 	}
 	phase = "abstract"
-	if err := translate(result.Metadata.Abstract, &result.TranslatedAbstract); err != nil {
+	if err := translate(result.Metadata.Abstract, result.TranslatedAbstract, "$.translatedAbstract"); err != nil {
 		fail(w, 502, err.Error())
 		return
 	}
-	outcome, phase, reason = "success", "saved", ""
+	phase = "saved"
+	result, ok = s.cachedPaperReference(ctx, id, result.Reference)
+	if !ok {
+		code, reason = "database", "cache_read_failed"
+		fail(w, 500, "无法读取论文译文，请重试")
+		return
+	}
+	outcome, code, reason = "success", "", ""
 	result.CanTranslate = true
-	result.DocumentID = s.referenceLibraryDocument(result)
+	if docs, err := s.Store.Documents(); err == nil {
+		result.DocumentID = matchReferenceDocument(result, docs).ID
+	}
 	respond(w, 200, result)
 }

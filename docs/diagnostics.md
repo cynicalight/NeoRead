@@ -201,7 +201,7 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 ## PDF 显示渲染
 
-引用论文信息卡片使用 `paper.reference.lookup.start / finish` 和 `paper.reference.translation.start / finish`，通过 `requestId`、`documentId` 关联查询与翻译；终态包含耗时、成功／失败／取消结果，查询记录缓存命中，翻译记录标题／摘要／保存阶段。失败原因区分上游、超时、生成和缓存保存；文献条目、作者、标题、摘要及译文留在业务缓存，日志沿用现有隐私边界。
+引用论文信息卡片使用 `paper.reference.lookup.start / finish` 和 `paper.reference.translation.start / finish`，以 `requestId`、`documentId` 关联查询与翻译。终态记录耗时和成功、失败或取消，查询记录缓存命中，翻译记录标题、摘要或保存阶段。`errorCode` 与 `reasonCode` 区分版面不可用、引用匹配失败、上游查询失败、超时、生成失败和缓存读写失败。文献条目、作者、标题、摘要及译文留在业务缓存。
 
 译文 PDF 导出记录 `pdf.translation_export.start / stage / failed / cancelled / download_requested / print_dialog_closed`，用 `requestId` 关联一次导出。阶段为读取 Markdown、排版、生成 PDF、请求下载，不记录文件名、正文或异常原文。桌面端 `download_requested` 表示已请求下载，不代表已经完成磁盘写入；网页端 `print_dialog_closed` 只表示打印窗口关闭，不代表用户保存了 PDF。取消会销毁桌面端的临时打印窗口；临时窗口禁用脚本、应用 preload 和外部资源请求，并在失败或超时后清理。失败终态使用固定 `errorCode` 和 `reasonCode` 分类：快照读取、模块加载、排版、保存、下载及未知异常。取消使用 `reasonCode=user_cancelled`，保持 info 级别。
 

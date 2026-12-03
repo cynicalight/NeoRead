@@ -40,6 +40,10 @@ it("links author-year citations in source and translated prose while preserving 
   for (const [value, labels] of [
     ["(Wan et al., 2025)", ["author:Wan:2025"]],
     ["（Wan 等人，2025）", ["author:Wan:2025"]],
+    ["（万等人，2025）", ["author:万:2025"]],
+    ["(Smith, 2024; Wang, 2025)", ["author:Smith:2024", "author:Wang:2025"]],
+    ["See ImageNet, 2025 examples; Smith (2025 samples).", []],
+    ["(Smith, 20250)", []],
     [
       "Smith and Jones (2024a); Wang & Li (2025).",
       ["author:Smith:2024a", "author:Wang:2025"],

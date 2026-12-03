@@ -48,8 +48,9 @@ func TestBibliographyAuthorYearAndAmbiguity(t *testing.T) {
 		{Label: "reference_content", Text: "Team Wan, Ang Wang. 2025. Wan: Open and Advanced Models. arXiv:2503.20314."},
 		{Label: "reference_content", Text: "Smith, A. 2025a. First paper."},
 		{Label: "reference_content", Text: "Smith, A. 2025b. Second paper."},
+		{Label: "reference_content", Text: "García-López, J. and Chen, M. Historical trends in 2024. Example Journal, 2026. https://example.org/2020/paper."},
 	})
-	for _, label := range []string{"author:Wan:2025", "author:Smith:2025a", "author:Smith:2025b"} {
+	for _, label := range []string{"author:Wan:2025", "author:Smith:2025a", "author:Smith:2025b", "author:García-López:2026"} {
 		if _, err := findBibliographyEntry(entries, label); err != nil {
 			t.Fatalf("%s: %+v %v", label, entries, err)
 		}
@@ -58,8 +59,10 @@ func TestBibliographyAuthorYearAndAmbiguity(t *testing.T) {
 	if _, err := findBibliographyEntry(entries, "author:Wan:2025"); err == nil {
 		t.Fatal("ambiguous citation accepted")
 	}
-	if _, err := findBibliographyEntry(entries, "author:Unknown:2025"); err == nil {
-		t.Fatal("unknown citation accepted")
+	for _, label := range []string{"author:Unknown:2025", "author:Wang:2025", "author:Chen:2026", "author:García-López:2024"} {
+		if _, err := findBibliographyEntry(entries, label); err == nil {
+			t.Fatalf("incorrect citation accepted: %s", label)
+		}
 	}
 }
 
@@ -159,7 +162,7 @@ func TestPaperReferenceCacheFollowsSourceAndDocumentLifetime(t *testing.T) {
 func TestPaperReferenceTranslationCachesCompletedFieldsAndRetriesFailure(t *testing.T) {
 	s := referenceFixture(t, "[1] Paper.")
 	value := paperReference{Reference: "[1] Paper.", Title: "Title", Metadata: PaperMetadata{Abstract: "Abstract"}}
-	if err := s.savePaperReference(context.Background(), "doc", value); err != nil {
+	if _, err := s.savePaperReference(context.Background(), "doc", value); err != nil {
 		t.Fatal(err)
 	}
 	upstream, calls := fakeAPI(t, func(n int, _ apiCall) string {
@@ -191,6 +194,52 @@ func TestPaperReferenceTranslationCachesCompletedFieldsAndRetriesFailure(t *test
 	cached, _ = s.cachedPaperReference(context.Background(), "doc", value.Reference)
 	if cached.TranslatedAbstract != "中文摘要" || len(calls()) != 3 {
 		t.Fatalf("%+v calls=%d", cached, len(calls()))
+	}
+}
+
+func TestReferenceDocumentMatchesIdentifiersBeforeTitle(t *testing.T) {
+	reference := paperReference{Title: "Same title", Metadata: PaperMetadata{DOI: "10.1000/target", ArXiv: "solv-int/9901001v2"}}
+	docs := []Document{
+		{ID: "same-title", Type: "pdf", Title: reference.Title},
+		{ID: "conflicting-doi", Type: "pdf", Title: reference.Title, Metadata: PaperMetadata{DOI: "10.1000/other"}},
+		{ID: "legacy-arxiv", Type: "pdf", Metadata: PaperMetadata{ArXiv: "solv-int/9901001v3"}},
+		{ID: "wrong-arxiv", Type: "pdf", Metadata: PaperMetadata{ArXiv: "solv-int/9901002"}},
+		{ID: "exact-doi", Type: "pdf", Metadata: PaperMetadata{DOI: "https://doi.org/10.1000/TARGET"}},
+	}
+	if got := matchReferenceDocument(reference, docs); got.ID != "exact-doi" {
+		t.Fatalf("expected DOI match, got %q", got.ID)
+	}
+	if got := matchReferenceDocument(reference, docs[:4]); got.ID != "legacy-arxiv" {
+		t.Fatalf("expected legacy arXiv match, got %q", got.ID)
+	}
+	if got := matchReferenceDocument(reference, docs[1:2]); got.ID != "" {
+		t.Fatalf("accepted contradictory DOI: %q", got.ID)
+	}
+	duplicate := Document{ID: "ambiguous-title", Type: "pdf", Title: reference.Title}
+	if got := matchReferenceDocument(reference, []Document{docs[0], duplicate}); got.ID != "" {
+		t.Fatalf("accepted ambiguous title: %q", got.ID)
+	}
+}
+
+func TestReferenceCachePreservesFieldsAcrossStaleWrites(t *testing.T) {
+	s := referenceFixture(t, "[1] Paper.")
+	ctx := t.Context()
+	value := paperReference{Reference: "[1] Paper.", Title: "Paper", Metadata: PaperMetadata{Abstract: "Abstract"}}
+	if _, err := s.savePaperReference(ctx, "doc", value); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range [][2]string{
+		{"$.metadata.translatedTitle", "标题"},
+		{"$.translatedAbstract", "摘要"},
+		{"$.metadata.translatedTitle", "迟到的译文"},
+	} {
+		if err := s.saveReferenceTranslation(ctx, "doc", value.Reference, field[0], field[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.savePaperReference(ctx, "doc", value)
+	if err != nil || got.Metadata.TranslatedTitle != "标题" || got.TranslatedAbstract != "摘要" {
+		t.Fatalf("lost completed translations: %+v, %v", got, err)
 	}
 }
 

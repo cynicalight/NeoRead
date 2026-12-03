@@ -66,16 +66,18 @@ func (c *Client) LookupCitation(ctx context.Context, reference string) (Metadata
 	if ids.ArXiv != "" || ids.DOI != "" {
 		return c.Lookup(ctx, ids)
 	}
-	p, err := c.s2Search(ctx, citationTitleQuery(reference))
+	query := citationTitleQuery(reference)
+	p, err := c.s2Search(ctx, query)
 	if err != nil {
 		return Metadata{}, err
 	}
 	title := citationTitleText(p.Title)
-	if len([]rune(title)) < 10 || !strings.Contains(citationTitleText(reference), title) {
+	if title == "" || (query != reference && citationTitleText(query) != title) ||
+		(query == reference && (len([]rune(title)) < 10 || !strings.Contains(citationTitleText(reference), title))) {
 		return Metadata{}, ErrNotFound
 	}
 	if p.ExternalIDs.DOI != "" {
-		if m, _, e := c.doiMetadata(ctx, p.ExternalIDs.DOI); e == nil {
+		if m, _, e := c.doiMetadata(ctx, p.ExternalIDs.DOI); e == nil && citationTitleText(m.Title) == title {
 			return m, nil
 		}
 	}

@@ -23,17 +23,28 @@ export function citationHref(blockId: string, label: string) {
 
 const citationPattern = /\[(\d+(?:\s*[,，–-]\s*\d+)*)\]/g;
 const authorYearPattern =
-  /(?<![\p{L}])([\p{Lu}][\p{L}\p{M}'’.-]+|[\p{Script=Han}]{2,8})(?:\s+(?:et\s+al\.?|等人?)|\s*(?:&|and|和|与)\s*[\p{Lu}][\p{L}\p{M}'’.-]+)?\s*[,，(（]\s*((?:19|20)\d{2}[a-z]?)[)）]?/gu;
+  /(?<![\p{L}\p{N}])([\p{Lu}][\p{L}\p{M}'’.-]+|[\p{Script=Han}]{1,8}?)(\s+et\s+al\.?|\s*等人?|\s*(?:&|and|和|与)\s*[\p{Lu}][\p{L}\p{M}'’.-]+)?\s*([,，(（])\s*((?:19|20)\d{2}[a-z]?)(?![\p{L}\p{N}])([)）])?/gu;
 
 function authorYearTokens(value: string) {
   const tokens: { text: string; label?: string }[] = [];
   let start = 0;
   for (const match of value.matchAll(authorYearPattern)) {
+    const [, author, qualifier, separator, year, closing] = match;
+    const parenthesizedYear = separator === "(" || separator === "（";
+    if (parenthesizedYear && !closing) continue;
+    if (!parenthesizedYear && !qualifier) {
+      const preceding = value.slice(0, match.index).trimEnd().at(-1);
+      const following = value
+        .slice(match.index + match[0].length)
+        .trimStart()[0];
+      if (!preceding || !"(（;；".includes(preceding)) continue;
+      if (!closing && following !== ";" && following !== "；") continue;
+    }
     if (match.index > start)
       tokens.push({ text: value.slice(start, match.index) });
     tokens.push({
       text: match[0],
-      label: `author:${match[1].replace(/等人?$/, "")}:${match[2]}`,
+      label: `author:${author}:${year}`,
     });
     start = match.index + match[0].length;
   }

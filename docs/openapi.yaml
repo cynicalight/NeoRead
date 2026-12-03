@@ -46,7 +46,7 @@
                 {
                   "200":
                     {
-                      "description": "Reference paper metadata",
+                      "description": "Reference entry and available paper metadata. lookupError describes a failed upstream lookup.",
                       "content":
                         {
                           "application/json":
@@ -59,8 +59,8 @@
                   "400": { "description": "Invalid reference" },
                   "404": { "description": "Document or reference not found" },
                   "409": { "description": "Document parsing in progress" },
-                  "502": { "description": "Upstream lookup or translation failed" },
-                  "503": { "description": "Translation model unavailable" },
+                  "422": { "description": "Reference entry exceeds the supported length" },
+                  "500": { "description": "Library or metadata cache unavailable" },
                 },
             },
         },
@@ -117,9 +117,9 @@
                         },
                     },
                   "400": { "description": "Invalid reference" },
-                  "404": { "description": "Document or reference not found" },
-                  "409": { "description": "Document parsing in progress" },
-                  "502": { "description": "Upstream lookup or translation failed" },
+                  "404": { "description": "Document or cached reference not found" },
+                  "500": { "description": "Translation cache unavailable" },
+                  "502": { "description": "Translation could not be generated or saved" },
                   "503": { "description": "Translation model unavailable" },
                 },
             },

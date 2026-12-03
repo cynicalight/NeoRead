@@ -29,6 +29,9 @@ func TestLookupCitationValidatesTitleAndNeverDownloadsPDF(t *testing.T) {
 	if _, err := c.LookupCitation(t.Context(), "Alex Smith. Another Research Paper. 2025."); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("accepted unrelated title: %v", err)
 	}
+	if _, err := c.LookupCitation(t.Context(), "Alex Smith. An Introduction to Graph Attention Networks. 2025."); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("accepted a title contained in another title: %v", err)
+	}
 	got, err = c.LookupCitation(t.Context(), "Vaswani et al. Attention Is All You Need. arXiv:1706.03762.")
 	if err != nil || got.Abstract == "" {
 		t.Fatalf("%+v %v", got, err)
