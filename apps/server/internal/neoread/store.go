@@ -117,6 +117,7 @@ func OpenStore(root string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS ocr_scan_notices(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,state INTEGER NOT NULL CHECK(state IN (0,1,2)));
  CREATE TABLE IF NOT EXISTS journal_rank_cache(name TEXT NOT NULL,key_hash TEXT NOT NULL,body TEXT NOT NULL,checked_at TEXT NOT NULL,PRIMARY KEY(name,key_hash));
+ CREATE TABLE IF NOT EXISTS reference_papers(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,reference TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(document_id,reference));
  CREATE TABLE IF NOT EXISTS document_notes(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL,updated_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS document_relations(a TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,b TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,created_at TEXT NOT NULL,PRIMARY KEY(a,b),CHECK(a<b));
  CREATE TABLE IF NOT EXISTS paper_attachments(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('file','link')),title TEXT NOT NULL,filename TEXT NOT NULL DEFAULT '',media_type TEXT NOT NULL DEFAULT '',size INTEGER NOT NULL DEFAULT 0,sha256 TEXT NOT NULL DEFAULT '',url TEXT NOT NULL DEFAULT '',created_at TEXT NOT NULL);

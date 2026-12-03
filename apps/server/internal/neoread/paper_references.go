@@ -1,0 +1,335 @@
+package neoread
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"neoread.local/server/internal/scholar"
+)
+
+type paperReference struct {
+	Reference          string        `json:"reference"`
+	Title              string        `json:"title"`
+	Metadata           PaperMetadata `json:"metadata"`
+	TranslatedAbstract string        `json:"translatedAbstract,omitempty"`
+	DocumentID         string        `json:"documentId,omitempty"`
+	LookupError        string        `json:"lookupError,omitempty"`
+	CanTranslate       bool          `json:"canTranslate"`
+}
+
+type bibliographyEntry struct {
+	label string
+	text  string
+}
+
+var bibliographyNumber = regexp.MustCompile(`(?:^|\s)\[([0-9]{1,4})\]|(?m:^[ \t]*([0-9]{1,4})\.[ \t]+)`)
+var bibliographyYear = regexp.MustCompile(`\b(?:19|20)[0-9]{2}[a-z]?\b`)
+var bibliographyAuthorLine = regexp.MustCompile(`^[\p{L}][\p{L}\p{M}'’.-]*(?:,|\s+[\p{L}])`)
+
+// Keep the parser's block order; bibliography entries can span blocks/pages,
+// and several numbered entries can share one layout block.
+func bibliographyEntries(blocks []PDFBlock) []bibliographyEntry {
+	var entries []bibliographyEntry
+	numbered := false
+	for _, b := range blocks {
+		if (b.Label == "reference" || b.Label == "reference_content") && bibliographyNumber.MatchString(b.Text) {
+			numbered = true
+			break
+		}
+	}
+	appendText := func(text, label string, start bool) {
+		text = strings.TrimSpace(text)
+		if text == "" || strings.EqualFold(text, "references") || text == "参考文献" {
+			return
+		}
+		if start || len(entries) == 0 {
+			entries = append(entries, bibliographyEntry{label: label, text: text})
+		} else {
+			entries[len(entries)-1].text += " " + text
+		}
+	}
+	for _, b := range blocks {
+		if b.Label != "reference" && b.Label != "reference_content" {
+			continue
+		}
+		matches := bibliographyNumber.FindAllStringSubmatchIndex(b.Text, -1)
+		if len(matches) > 0 {
+			appendText(b.Text[:matches[0][0]], "", false)
+			for i, m := range matches {
+				end := len(b.Text)
+				if i+1 < len(matches) {
+					end = matches[i+1][0]
+				}
+				label := ""
+				for k := 2; k < len(m); k += 2 {
+					if m[k] >= 0 {
+						label = b.Text[m[k]:m[k+1]]
+					}
+				}
+				appendText(b.Text[m[0]:end], label, true)
+			}
+			continue
+		}
+		for _, line := range strings.Split(b.Text, "\n") {
+			// An author line containing a year starts an unnumbered entry;
+			// continuation lines stay attached to their preceding entry.
+			start := !numbered && bibliographyAuthorLine.MatchString(line) && bibliographyYear.MatchString(line)
+			appendText(line, "", start)
+		}
+	}
+	return entries
+}
+
+func bibliographyAuthors(text string) string {
+	for offset := 0; offset < len(text); {
+		next := strings.Index(text[offset:], ". ")
+		if next < 0 {
+			break
+		}
+		next += offset
+		words := referenceWords(text[:next])
+		if len(words) > 0 && utf8.RuneCountInString(words[len(words)-1]) > 1 {
+			return text[:next]
+		}
+		offset = next + 2
+	}
+	return text
+}
+
+func referenceWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) })
+}
+
+func findBibliographyEntry(entries []bibliographyEntry, label string) (bibliographyEntry, error) {
+	var found []bibliographyEntry
+	for _, entry := range entries {
+		match := entry.label == label
+		if strings.HasPrefix(label, "author:") {
+			parts := strings.Split(strings.TrimPrefix(label, "author:"), ":")
+			if len(parts) != 2 {
+				continue
+			}
+			years := bibliographyYear.FindAllString(entry.text, -1)
+			for _, year := range years {
+				if year != parts[1] {
+					continue
+				}
+				// Author names precede the title in both author-date and
+				// numeric styles. Limit this region to avoid matching titles.
+				authors := bibliographyAuthors(entry.text)
+				for _, word := range referenceWords(authors) {
+					if word == strings.ToLower(parts[0]) {
+						match = true
+					}
+				}
+			}
+		}
+		if match {
+			found = append(found, entry)
+		}
+	}
+	if len(found) > 1 {
+		return bibliographyEntry{}, errors.New("找到多条同名引用，请通过完整引用区分论文")
+	}
+	if len(found) == 0 {
+		return bibliographyEntry{}, errors.New("尚未识别到这条参考文献，请等待论文解析完成后重试")
+	}
+	return found[0], nil
+}
+
+func (s *Server) cachedPaperReference(ctx context.Context, id, reference string) (paperReference, bool) {
+	var raw string
+	var result paperReference
+	err := s.Store.DB.QueryRowContext(ctx, "SELECT body FROM reference_papers WHERE document_id=? AND reference=?", id, reference).Scan(&raw)
+	if err != nil || json.Unmarshal([]byte(raw), &result) != nil {
+		return result, false
+	}
+	return result, true
+}
+
+func (s *Server) savePaperReference(ctx context.Context, id string, result paperReference) error {
+	// Library membership and current provider availability are evaluated afresh.
+	result.DocumentID, result.CanTranslate = "", false
+	_, err := s.Store.DB.ExecContext(ctx, `INSERT INTO reference_papers(document_id,reference,body) VALUES(?,?,?)
+ ON CONFLICT(document_id,reference) DO UPDATE SET body=excluded.body`, id, result.Reference, jsonText(result))
+	return err
+}
+
+func (s *Server) referenceLibraryDocument(result paperReference) string {
+	docs, err := s.Store.Documents()
+	if err != nil {
+		return ""
+	}
+	for _, d := range docs {
+		m := result.Metadata
+		if m.DOI != "" && strings.EqualFold(NormalizeDOI(m.DOI), NormalizeDOI(d.Metadata.DOI)) ||
+			m.ArXiv != "" && strings.EqualFold(strings.Split(m.ArXiv, "v")[0], strings.Split(d.Metadata.ArXiv, "v")[0]) ||
+			result.Title != "" && samePaperTitle(result.Title, d.Title) {
+			return d.ID
+		}
+	}
+	return ""
+}
+
+func (s *Server) lookupPaperReference(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if doc, err := s.Store.Document(id); err != nil || doc.DeletedAt != "" {
+		fail(w, 404, "文档不存在")
+		return
+	}
+	var input struct {
+		Label string `json:"label"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.Label == "" || utf8.RuneCountInString(input.Label) > 200 {
+		fail(w, 400, "引用标识无效")
+		return
+	}
+	layout, err := s.readLayout(id)
+	if err != nil {
+		fail(w, 409, "论文正在解析，请稍后重试")
+		return
+	}
+	entry, err := findBibliographyEntry(bibliographyEntries(layout.Blocks), input.Label)
+	if err != nil {
+		fail(w, 404, err.Error())
+		return
+	}
+	if utf8.RuneCountInString(entry.text) > 12000 {
+		fail(w, 422, "参考文献条目过长，请检查解析结果")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	result, cached := s.cachedPaperReference(ctx, id, entry.text)
+	started := time.Now()
+	outcome, reason := "success", ""
+	s.diagnosticEvent(slog.LevelInfo, "paper.reference.lookup.start", "requestId", requestID(r.Context()), "documentId", id)
+	defer func() {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			outcome = "cancelled"
+		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			outcome, reason = "failed", "timeout"
+		}
+		level := slog.LevelInfo
+		if outcome == "failed" {
+			level = slog.LevelError
+		}
+		s.diagnosticEvent(level, "paper.reference.lookup.finish", "requestId", requestID(r.Context()), "documentId", id, "outcome", outcome, "reasonCode", reason, "cached", cached, "durationMs", time.Since(started).Milliseconds())
+	}()
+	if !cached {
+		result.Reference = entry.text
+		// A paper already in the library can supply its metadata offline.
+		ids := scholar.CitationIdentifiers(entry.text)
+		result.Metadata = PaperMetadata{DOI: ids.DOI, ArXiv: ids.ArXiv}
+		if existing := s.referenceLibraryDocument(result); existing != "" {
+			d, _ := s.Store.Document(existing)
+			result.Title, result.Metadata = d.Title, d.Metadata
+		}
+		if result.Title == "" || result.Metadata.Abstract == "" {
+			found, lookupErr := s.scholarClient().LookupCitation(ctx, entry.text)
+			if lookupErr != nil {
+				outcome, reason = "failed", "upstream_failed"
+				result.LookupError = lookupMessage(lookupErr)
+			} else {
+				result.Title = found.Title
+				result.Metadata.Merge(fromScholar(found), "lookup")
+			}
+		}
+		if result.Title != "" && result.LookupError == "" {
+			if err := s.savePaperReference(ctx, id, result); err != nil {
+				outcome, reason = "failed", "save_failed"
+				fail(w, 500, "论文信息缓存保存失败，请重试")
+				return
+			}
+		}
+	}
+	result.DocumentID = s.referenceLibraryDocument(result)
+	result.CanTranslate = s.taskGenerationService(s.aiConfig(), taskTranslation).ValidateInput(AIInput{}, false) == nil
+	respond(w, 200, result)
+}
+
+func (s *Server) translatePaperReference(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if doc, err := s.Store.Document(id); err != nil || doc.DeletedAt != "" {
+		fail(w, 404, "文档不存在")
+		return
+	}
+	var input struct {
+		Reference string `json:"reference"`
+	}
+	if !decode(w, r, &input) {
+		return
+	}
+	if input.Reference == "" || utf8.RuneCountInString(input.Reference) > 12000 {
+		fail(w, 400, "参考文献无效")
+		return
+	}
+	result, ok := s.cachedPaperReference(r.Context(), id, input.Reference)
+	if !ok {
+		fail(w, 404, "请先读取这篇引用论文的信息")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+	defer cancel()
+	g := s.taskGenerationService(s.aiConfig(), taskTranslation)
+	if g.ValidateInput(AIInput{}, false) != nil {
+		fail(w, 503, "请先在设置中配置可用的翻译模型")
+		return
+	}
+	started, outcome, phase, reason := time.Now(), "failed", "title", "generation_failed"
+	s.diagnosticEvent(slog.LevelInfo, "paper.reference.translation.start", "requestId", requestID(r.Context()), "documentId", id)
+	defer func() {
+		level := slog.LevelError
+		if errors.Is(ctx.Err(), context.Canceled) {
+			outcome = "cancelled"
+		} else if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			reason = "timeout"
+		}
+		if outcome != "failed" {
+			level = slog.LevelInfo
+		}
+		s.diagnosticEvent(level, "paper.reference.translation.finish", "requestId", requestID(r.Context()), "documentId", id, "outcome", outcome, "phase", phase, "reasonCode", reason, "durationMs", time.Since(started).Milliseconds())
+	}()
+	translate := func(source string, target *string) error {
+		if source == "" || *target != "" {
+			return nil
+		}
+		if utf8.RuneCountInString(source) > 12000 {
+			return errors.New("摘要过长，请使用选区翻译")
+		}
+		text, err := generateSelectionTranslation(ctx, g, selectionTranslationInput{Text: source})
+		if err != nil {
+			return err
+		}
+		*target = text
+		if err := s.savePaperReference(ctx, id, result); err != nil {
+			reason = "save_failed"
+			return errors.New("译文缓存保存失败，请重试")
+		}
+		return nil
+	}
+	if err := translate(result.Title, &result.Metadata.TranslatedTitle); err != nil {
+		fail(w, 502, err.Error())
+		return
+	}
+	phase = "abstract"
+	if err := translate(result.Metadata.Abstract, &result.TranslatedAbstract); err != nil {
+		fail(w, 502, err.Error())
+		return
+	}
+	outcome, phase, reason = "success", "saved", ""
+	result.CanTranslate = true
+	result.DocumentID = s.referenceLibraryDocument(result)
+	respond(w, 200, result)
+}

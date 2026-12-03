@@ -181,6 +181,8 @@ export function diagnosticRoute(path: string): string {
     "restore",
     "merge",
     "metadata",
+    "references",
+    "translate",
     "lookup",
     "blocks",
     "epub-blocks",

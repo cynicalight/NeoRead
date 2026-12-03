@@ -108,6 +108,12 @@ it("redacts structured secrets, credentials, URL parameters and user paths", () 
       "/pub/secret/document/chapters/user-name.html?token=private",
     ),
   ).not.toContain("secret");
+  expect(
+    diagnosticRoute("/api/documents/private-paper/references/lookup?label=81"),
+  ).toBe("/api/documents/:id/references/lookup");
+  expect(
+    diagnosticRoute("/api/documents/private-paper/references/translate"),
+  ).toBe("/api/documents/:id/references/translate");
   expect(redactText("panic: PRIVATE CONTENT\nstack frames")).not.toContain(
     "PRIVATE CONTENT",
   );
