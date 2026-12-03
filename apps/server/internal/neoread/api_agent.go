@@ -98,7 +98,7 @@ func (a apiAgentAdapter) resolve(ctx context.Context, vision bool) (completionRe
 	if vision {
 		choice, task = a.vision, taskVision
 	}
-	req := completionRequest{Model: choice.model, Effort: choice.level}
+	req := completionRequest{Model: choice.model, Effort: a.task.requestEffort(choice.level)}
 	models, err := a.catalog(ctx)
 	if err != nil {
 		if req.Model == "" {

@@ -15,6 +15,14 @@ const (
 	taskVision modelTask = "vision"
 )
 
+// 翻译统一请求关闭思考，旧设置和恢复任务中保存的强度仅用于兼容读取。
+func (task modelTask) requestEffort(preferred string) string {
+	if task == taskTranslation {
+		return "none"
+	}
+	return preferred
+}
+
 // Families are ordered by preference for each task. Chat prefers the most
 // capable everyday tier; translation prefers the fast tier with acceptable quality.
 // Kimi names carry no tier for chat, so its CLI default (the flagship) stays.

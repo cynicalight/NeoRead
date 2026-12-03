@@ -143,7 +143,7 @@ func streamCompletion(ctx context.Context, c APIConnection, req completionReques
 	started := time.Now()
 	ctx, trace := traceAPI(ctx, c, req.Model)
 	endpoint := resolveAPIEndpoint(c)
-	rule := reasoningRule(endpoint, req.Model, req.SupportedEfforts)
+	rule := req.reasoningRule(c, endpoint)
 	trace.Stage = "prepare"
 	trace.Requested = req.Effort
 	trace.Resolved = rule.resolve(req.Effort)

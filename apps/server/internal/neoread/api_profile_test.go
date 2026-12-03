@@ -189,3 +189,35 @@ func TestClaudeFableAndMythosEffort(t *testing.T) {
 		}
 	}
 }
+
+func TestTranslationThinkingOnPiWire(t *testing.T) {
+	for _, tc := range []struct{ name, url, protocol, provider, model, want string }{
+		{"Codex", piProviders["codex"].url, "responses", "openai", "gpt-6-luna", `{"max_output_tokens":99,"reasoning":{"effort":"none"}}`},
+		{"Claude", piProviders["claude"].url, "anthropic", "anthropic", "claude-opus-4-8", `{"max_tokens":99,"thinking":{"type":"disabled"}}`},
+		{"Sonnet", piProviders["claude"].url, "anthropic", "anthropic", "claude-sonnet-5-5", `{"max_tokens":99,"thinking":{"type":"between_tools"}}`},
+		{"Kimi Code", piProviders["kimi"].url, "openai", "kimi-coding", "kimi-for-coding", `{"max_tokens":99,"thinking":{"type":"disabled"}}`},
+		{"DeepSeek", "https://api.deepseek.com", "openai", "", "deepseek-flash", `{"max_tokens":99,"n":1,"thinking":{"type":"disabled"}}`},
+		{"relay", "https://example.test/v1", "openai", "", "custom", `{"max_tokens":99,"n":1,"reasoning_effort":"none"}`},
+		{"non-reasoning", "https://api.openai.com/v1", "openai", "", "gpt-4o", `{"max_tokens":99,"n":1}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := APIConnection{URL: tc.url, Protocol: tc.protocol}
+			if tc.provider != "" {
+				c.pi = &piConnection{Provider: tc.provider}
+			}
+			req := completionRequest{Model: tc.model, Effort: taskTranslation.requestEffort("high"), SupportedEfforts: []string{"low", "high"}, MaxOutput: 99}
+			wire, _, _ := newPiRequest(c, req)
+			if got := jsonText(wire.Payload); got != tc.want || wire.Effort != "off" {
+				t.Fatalf("payload=%s SDK effort=%s", got, wire.Effort)
+			}
+		})
+	}
+}
+
+func TestTranslationKeepsClaudeOutputLimit(t *testing.T) {
+	c := APIConnection{URL: piProviders["claude"].url, Protocol: "anthropic"}
+	wire, _, _ := newPiRequest(c, completionRequest{Model: "claude-opus-4-8", Effort: "none"})
+	if got := jsonText(wire.Payload); got != `{"max_tokens":32768,"thinking":{"type":"disabled"}}` {
+		t.Fatalf("unexpected translation payload: %s", got)
+	}
+}

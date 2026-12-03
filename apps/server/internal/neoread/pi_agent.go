@@ -756,7 +756,7 @@ func newPiRequest(c APIConnection, req completionRequest) (piRequest, string, in
 	if window <= 0 {
 		window = defaultDocumentContextTokens
 	}
-	rule := reasoningRule(endpoint, req.Model, req.SupportedEfforts)
+	rule := req.reasoningRule(c, endpoint)
 	payload := map[string]any{}
 	rule.apply(payload, endpoint.Protocol, req.Effort, rule.resolve(req.Effort))
 	applyOutputLimit(payload, endpoint.Protocol, req.MaxOutput)

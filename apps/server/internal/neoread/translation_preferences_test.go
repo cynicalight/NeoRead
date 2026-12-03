@@ -38,6 +38,7 @@ func TestTranslationPromptAppliesToTextButNotChatOrSource(t *testing.T) {
 	var prompts, systems []string
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			Effort   string `json:"reasoning_effort"`
 			Messages []struct {
 				Content string `json:"content"`
 			} `json:"messages"`
@@ -45,6 +46,9 @@ func TestTranslationPromptAppliesToTextButNotChatOrSource(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Error(err)
 			return
+		}
+		if req.Effort != "none" {
+			t.Errorf("translation fallback effort = %q", req.Effort)
 		}
 		systems = append(systems, req.Messages[0].Content)
 		prompt := req.Messages[len(req.Messages)-1].Content

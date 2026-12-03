@@ -401,7 +401,7 @@ func (a piProviderAdapter) resolve(ctx context.Context, vision bool) (APIConnect
 				effort = "medium"
 			}
 			return c, completionRequest{
-				Model: selected, Effort: effort, ContextWindow: model.ContextWindow,
+				Model: selected, Effort: a.task.requestEffort(effort), ContextWindow: model.ContextWindow,
 				MaxOutput: model.MaxOutputTokens, SupportedEfforts: model.SupportedEfforts,
 				Tools: true, Vision: a.config.Capabilities[a.provider].Vision,
 			}, nil
@@ -451,12 +451,13 @@ func (a piAPIAdapter) Stream(ctx context.Context, req GenerateRequest, emit func
 }
 
 type piFallbackAdapter struct {
+	task modelTask
 	root string
 	conn APIConnection
 }
 
 func (a piFallbackAdapter) Stream(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-	completion := completionRequest{Model: a.conn.Model}
+	completion := completionRequest{Model: a.conn.Model, Effort: a.task.requestEffort("")}
 	if err := validateAPI(a.conn); err != nil {
 		return GenerateResult{}, generationError(ErrorConfiguration, err.Error())
 	}

@@ -90,7 +90,8 @@ func TestAPIAgentUsesOnlyCheckedModels(t *testing.T) {
 		effort string
 	}{
 		{taskChat, nil, "deepseek-v4-pro", "high"},
-		{taskTranslation, nil, "deepseek-flash", "high"},
+		{taskTranslation, nil, "deepseek-flash", "none"},
+		{taskTranslation, image, "deepseek-flash", "none"},
 		// Image input goes to the vision model, never the text-only Pro.
 		{taskChat, image, "deepseek-flash", "high"},
 	}
@@ -330,7 +331,9 @@ func TestAPIAgentEffortWithoutMetadata(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := level
-				if want == "max" {
+				if task == taskTranslation {
+					want = "none"
+				} else if want == "max" {
 					want = "high"
 				}
 				if got := calls()[0].Effort; got != want {

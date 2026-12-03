@@ -226,9 +226,33 @@ func reasoningRule(e apiEndpoint, model string, advertised []string) apiReasonin
 	return r
 }
 
+// 翻译的 none 是关闭开关，不能按最近可用档位映射到 low。
+func (req completionRequest) reasoningRule(c APIConnection, endpoint apiEndpoint) apiReasoningRule {
+	rule := reasoningRule(endpoint, req.Model, req.SupportedEfforts)
+	if req.Effort != "none" {
+		return rule
+	}
+	off := apiReasoningRule{Mode: "levels", Source: "translation", Levels: []string{"none"}}
+	switch {
+	case endpoint.Protocol == "anthropic":
+		rule.Thinking = "disabled"
+		// Sonnet 5.5 的无工具翻译使用 between_tools 关闭答复前思考。
+		if datedModel.ReplaceAllString(strings.TrimSuffix(req.Model, "-latest"), "") == "claude-sonnet-5-5" {
+			rule.Thinking = "between_tools"
+		}
+		return rule
+	case endpoint.Protocol == "openai" && (endpoint.Vendor == "deepseek" || endpoint.Vendor == "moonshot" || endpoint.Vendor == "zhipu" || c.pi != nil && c.pi.Provider == "kimi-coding"):
+		off.Mode, off.Thinking = "fixed", "disabled"
+	case endpoint.Vendor == "openai" && rule.Mode == "fixed":
+		// GPT-4o 等非推理模型不接受 reasoning 参数。
+		off.Mode = "fixed"
+	}
+	return off
+}
+
 // These are intent-to-wire mappings, not measurements of actual model effort.
 func (r apiReasoningRule) resolve(level string) string {
-	if level == "" || r.Mode == "fixed" || r.Mode == "unknown" {
+	if level == "" || r.Mode == "fixed" || r.Mode == "unknown" || r.Thinking == "disabled" || r.Thinking == "between_tools" {
 		return ""
 	}
 	if r.Mode == "budget" {
@@ -269,8 +293,8 @@ func (r apiReasoningRule) apply(payload map[string]any, protocol, requested, res
 		if r.Source == "official" && (r.Mode == "budget" || r.Mode == "levels") {
 			payload["max_tokens"] = 32768
 		}
-		if r.Thinking == "adaptive" {
-			payload["thinking"] = map[string]any{"type": "adaptive"}
+		if r.Thinking != "" && r.Thinking != "budget" {
+			payload["thinking"] = map[string]any{"type": r.Thinking}
 		}
 		if r.Thinking == "budget" {
 			budget := map[string]int{"low": 1024, "medium": 4096, "high": 8192, "max": 16384}[requested]
