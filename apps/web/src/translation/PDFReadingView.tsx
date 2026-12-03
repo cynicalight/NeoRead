@@ -72,6 +72,7 @@ import { sourceFont, translationFont } from "../appearance";
 import { selectSentence } from "../readers/sentence-selection";
 import { installCitationHover } from "../readers/citation-hover";
 import { numberedReference } from "../readers/pdf-citations";
+import { PaperReferenceDialog } from "../papers/PaperReferenceDialog";
 import "./translation.css";
 
 import { AssistanceControls } from "./AssistanceControls";
@@ -150,6 +151,7 @@ export function PDFReadingView({
     blockLayout.layoutRevision === layoutRevision ? streamed : noTranslations;
   const [popup, setPopup] = useState<{ block: PDFBlock; rect: DOMRect }>();
   const [engine, setEngine] = useState<ReaderAdapter>();
+  const [paperCitation, setPaperCitation] = useState<string>();
   const [focusedBlock, setFocusedBlock] = useState<string>();
   const deferredFocus = useMemo(() => new DeferredBlockFocus(), []);
   useEffect(() => {
@@ -600,6 +602,7 @@ export function PDFReadingView({
     return installCitationHover(
       root.current,
       async (blockId, label) => {
+        if (label.startsWith("author:")) return undefined;
         if (label.startsWith("figure:")) {
           const block = figureTarget(blocks, label.slice(7));
           return block
@@ -681,12 +684,8 @@ export function PDFReadingView({
         focusBlock(block, "translation");
         return;
       }
-      const target =
-        (await engine?.resolveCitation?.(blockId, label)) ??
-        numberedReference(blocks, label);
-      if (!target) throw new Error(`未找到参考论文 [${label}] 的跳转位置`);
-      if (facade.current) events.internalLink?.(facade.current.getLocation());
-      await go(target);
+      engine?.hideCitationPreview?.();
+      setPaperCitation(label);
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -1560,6 +1559,14 @@ export function PDFReadingView({
           )
         }
       />
+      {paperCitation && (
+        <PaperReferenceDialog
+          key={`${doc.id}:${paperCitation}`}
+          documentId={doc.id}
+          label={paperCitation}
+          onClose={() => setPaperCitation(undefined)}
+        />
+      )}
       <Popover
         open={!reflow && !!popup}
         onOpenChange={(open) => {

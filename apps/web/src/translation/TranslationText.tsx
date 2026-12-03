@@ -15,6 +15,7 @@ import { splitFormulaTag } from "./formulaNumbers";
 import { reflowSourceParts } from "./reflow";
 import {
   citationHref,
+  sourceCitationLabel,
   readingLinkTokens,
   ReadingLinkNavigation,
 } from "../reading-links";
@@ -179,7 +180,7 @@ export function ReflowSource({
 }: {
   block: DisplayBlock;
   translation?: TranslationBlock;
-  /** Citation and figure links preview on hover and jump on click. */
+  /** Citations open paper details; figure links focus their image. */
   onCitation?: (blockId: string, label: string) => void;
 }) {
   const text = block.image ? block.caption || block.text : block.text;
@@ -406,7 +407,11 @@ function TranslationContent({
                 <MessageMarkdown
                   content={sentence.target}
                   blockId={block.id}
-                  onCitation={onCitation}
+                  onCitation={
+                    onCitation &&
+                    ((id, label) =>
+                      onCitation(id, sourceCitationLabel(sentence.source, label)))
+                  }
                 />
               </div>
             ))}

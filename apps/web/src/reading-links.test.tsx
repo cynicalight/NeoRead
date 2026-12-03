@@ -8,10 +8,78 @@ import {
   ReadingLinkNavigation,
   readingLinkTokens,
   remarkReadingCitations,
+  sourceCitationLabel,
 } from "./reading-links";
 import { ReflowSource } from "./translation/TranslationText";
 import { installPDFExternalLinks } from "./readers/pdf-external-links";
 vi.mock("./chat/clipboard", () => ({ copyText: vi.fn(async () => true) }));
+
+it("recovers translated author names from aligned source citations and preserves ambiguous years", () => {
+  expect(
+    sourceCitationLabel(
+      "Wan et al. (2025) trained this model.",
+      "author:万:2025",
+    ),
+  ).toBe("author:Wan:2025");
+  expect(
+    sourceCitationLabel(
+      "Wan et al. (2025); Wang et al. (2025).",
+      "author:万:2025",
+    ),
+  ).toBe("author:万:2025");
+  expect(
+    sourceCitationLabel(
+      "Wan et al. (2025); Wang et al. (2025).",
+      "author:Wan:2025",
+    ),
+  ).toBe("author:Wan:2025");
+  expect(sourceCitationLabel("Wan et al. (2025)", "6")).toBe("6");
+});
+
+it("links author-year citations in source and translated prose while preserving spelling", () => {
+  for (const [value, labels] of [
+    ["(Wan et al., 2025)", ["author:Wan:2025"]],
+    ["（Wan 等人，2025）", ["author:Wan:2025"]],
+    [
+      "Smith and Jones (2024a); Wang & Li (2025).",
+      ["author:Smith:2024a", "author:Wang:2025"],
+    ],
+    [
+      "See [3, 5] and Vaswani et al. (2017).",
+      ["3", "5", "author:Vaswani:2017"],
+    ],
+  ] as [string, string[]][]) {
+    const tokens = readingLinkTokens(value);
+    expect(tokens.map((t) => t.text).join("")).toBe(value);
+    expect(tokens.flatMap((t) => (t.label ? [t.label] : []))).toEqual(labels);
+  }
+});
+
+it("links translated author-year citations in Markdown while keeping code and existing links intact", async () => {
+  const navigate = vi.fn();
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <ReadingLinkNavigation.Provider value={navigate}>
+          <MessageMarkdown
+            content="见（Wan 等人，2025），`Smith (2024)`。[Wang (2023)](https://example.com)"
+            citationBlockId="p1-b1"
+          />
+        </ReadingLinkNavigation.Provider>,
+      ),
+    );
+    const links = host.querySelectorAll<HTMLAnchorElement>(
+      'a[href^="#neoread-citation?"]',
+    );
+    expect(links).toHaveLength(1);
+    links[0].click();
+    expect(navigate).toHaveBeenCalledWith("p1-b1", "author:Wan:2025");
+    expect(host.querySelector("code")?.textContent).toBe("Smith (2024)");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 const openExternal = vi.fn(async () => {});
 let host: HTMLDivElement;
 beforeEach(() => {

@@ -22,6 +22,43 @@ export function citationHref(blockId: string, label: string) {
 }
 
 const citationPattern = /\[(\d+(?:\s*[,，–-]\s*\d+)*)\]/g;
+const authorYearPattern =
+  /(?<![\p{L}])([\p{Lu}][\p{L}\p{M}'’.-]+|[\p{Script=Han}]{2,8})(?:\s+(?:et\s+al\.?|等人?)|\s*(?:&|and|和|与)\s*[\p{Lu}][\p{L}\p{M}'’.-]+)?\s*[,，(（]\s*((?:19|20)\d{2}[a-z]?)[)）]?/gu;
+
+function authorYearTokens(value: string) {
+  const tokens: { text: string; label?: string }[] = [];
+  let start = 0;
+  for (const match of value.matchAll(authorYearPattern)) {
+    if (match.index > start)
+      tokens.push({ text: value.slice(start, match.index) });
+    tokens.push({
+      text: match[0],
+      label: `author:${match[1].replace(/等人?$/, "")}:${match[2]}`,
+    });
+    start = match.index + match[0].length;
+  }
+  if (start < value.length) tokens.push({ text: value.slice(start) });
+  return tokens;
+}
+
+/** Recover a translated surname from its aligned source sentence when the
+ * source has exactly one citation for that year. Ambiguous years stay explicit. */
+export function sourceCitationLabel(source: string, label: string) {
+  if (!label.startsWith("author:")) return label;
+  const year = label.split(":").at(-1);
+  const candidates = [
+    ...new Set(
+      authorYearTokens(source).flatMap((token) =>
+        token.label?.endsWith(`:${year}`) ? [token.label] : [],
+      ),
+    ),
+  ];
+  return candidates.includes(label)
+    ? label
+    : candidates.length === 1
+      ? candidates[0]
+      : label;
+}
 // Longer spans are more likely years or misreads than citation runs.
 const maxExpandedRange = 20;
 
@@ -60,17 +97,27 @@ function readingParts(value: string, blockId: string) {
 }
 function citationParts(value: string, blockId: string) {
   const parts: PhrasingContent[] = [];
+  const authors = (part: string): PhrasingContent[] =>
+    authorYearTokens(part).map((token) =>
+      token.label
+        ? {
+            type: "link",
+            url: citationHref(blockId, token.label),
+            children: [text(token.text)],
+          }
+        : text(token.text),
+    );
   let start = 0;
   for (const match of value.matchAll(citationPattern)) {
     parts.push(
-      text(value.slice(start, match.index) + "["),
+      ...authors(value.slice(start, match.index) + "["),
       ...citationList(match[1], blockId),
       text("]"),
     );
     start = match.index + match[0].length;
   }
-  if (!start) return;
-  parts.push(text(value.slice(start)));
+  parts.push(...authors(value.slice(start)));
+  if (!parts.some((part) => part.type === "link")) return;
   return parts.filter((part) => part.type !== "text" || part.value);
 }
 /** "3–5, 8" links 3, 4, 5 and 8; separators between items stay as written. */
@@ -111,14 +158,17 @@ export function readingLinkTokens(value: string) {
     else tokens.push({ text: part, label });
   };
   const citations = (part: string) => {
+    const authors = (text: string) => {
+      for (const token of authorYearTokens(text)) push(token.text, token.label);
+    };
     let start = 0;
     for (const match of part.matchAll(citationPattern)) {
-      push(part.slice(start, match.index + 1));
+      authors(part.slice(start, match.index + 1));
       for (const token of match[1].split(/(\d+)/))
         push(token, /^\d+$/.test(token) ? token : undefined);
       start = match.index + match[0].length - 1;
     }
-    push(part.slice(start));
+    authors(part.slice(start));
   };
   let start = 0;
   for (const figure of figureReferences(value)) {
