@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 )
 
 type documentToolDefinition struct {
@@ -17,9 +18,11 @@ type documentToolDefinition struct {
 	Schema            json.RawMessage
 }
 
+const documentSearchQueryMaxLength = 512
+
 var documentTextToolDefinitions = []documentToolDefinition{
 	{"get_outline", "Read the current document overview, original terms, sections, and coverage. Overview is derived navigation, not a verbatim source. Use sectionId or firstBlockId to inspect original text when needed.", json.RawMessage(`{"type":"object","properties":{"cursor":{"type":"string"}},"additionalProperties":false}`)},
-	{"search_document", "Search all extracted original text in the current document. Use short keywords; try alternate terms or languages when necessary. Returned excerpts are original evidence and may be cited directly as [blockId]; use read_passage only when more context or neighboring conditions are needed. Do not invent S labels. Omit limit for all matches or set it to the number you need.", json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":512},"limit":{"type":"integer","minimum":1}},"required":["query"],"additionalProperties":false}`)},
+	{"search_document", "Search all extracted original text in the current document. Use short keywords; try alternate terms or languages when necessary. Returned excerpts are original evidence and may be cited directly as [blockId]; use read_passage only when more context or neighboring conditions are needed. Do not invent S labels. Omit limit for all matches or set it to the number you need.", json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":%d},"limit":{"type":"integer","minimum":1}},"required":["query"],"additionalProperties":false}`, documentSearchQueryMaxLength))},
 	{"read_passage", "Read original text by exactly one selector: blockId (with neighbors), sectionId, PDF fromPage/toPage, or full=true. Ranges are returned in full source order; cursor can resume an explicitly selected range. Cite returned sourceId only. A short paper can be read in one call; a range may span many paragraphs.", json.RawMessage(`{"type":"object","properties":{"blockId":{"type":"string"},"before":{"type":"integer","minimum":0,"maximum":3},"after":{"type":"integer","minimum":0,"maximum":3},"sectionId":{"type":"string"},"fromPage":{"type":"integer","minimum":1},"toPage":{"type":"integer","minimum":1},"full":{"type":"boolean"},"cursor":{"type":"string"}},"additionalProperties":false}`)},
 }
 
@@ -149,8 +152,23 @@ func (a *documentAgent) check(ctx context.Context) error {
 	}
 	return nil
 }
+
+const defaultToolArgumentMaxBytes = 4096
+
+// Keep the bridge and tool decoder on the same serialized-argument limit.
+func toolArgumentMaxBytes(name string) int {
+	if name == "web_fetch" {
+		return webFetchArgumentMaxBytes
+	}
+	return defaultToolArgumentMaxBytes
+}
+
 func strictToolArguments(raw json.RawMessage, v any) error {
-	if len(raw) == 0 || len(raw) > 4096 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	return strictToolArgumentsWithin(raw, v, defaultToolArgumentMaxBytes)
+}
+
+func strictToolArgumentsWithin(raw json.RawMessage, v any, maxBytes int) error {
+	if len(raw) == 0 || len(raw) > maxBytes || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return fmt.Errorf("invalid arguments")
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -247,7 +265,7 @@ func (a *documentAgent) call(ctx context.Context, tool string, args json.RawMess
 			Query string `json:"query"`
 			Limit int    `json:"limit"`
 		}
-		if strictToolArguments(args, &q) != nil || len(q.Query) > 512 || strings.TrimSpace(q.Query) == "" || q.Limit < 0 {
+		if strictToolArguments(args, &q) != nil || utf8.RuneCountInString(q.Query) > documentSearchQueryMaxLength || strings.TrimSpace(q.Query) == "" || q.Limit < 0 {
 			return invalid()
 		}
 		if q.Limit == 0 {

@@ -11,6 +11,25 @@ import (
 	"testing"
 )
 
+func TestSearchToolsCountQueryCharacters(t *testing.T) {
+	s, doc := originalDocumentFixture(t)
+	chat := &chatInput{server: s, DocumentID: "doc"}
+
+	for _, length := range []int{documentSearchQueryMaxLength, documentSearchQueryMaxLength + 1} {
+		args := json.RawMessage(jsonText(map[string]string{"query": strings.Repeat("文", length)}))
+		wantInvalid := length > documentSearchQueryMaxLength
+
+		response, err := doc.call(t.Context(), "search_document", args)
+		if err != nil || strings.Contains(string(response), "invalid_arguments") != wantInvalid {
+			t.Fatalf("document search rejected=%v: %s (%v)", wantInvalid, response, err)
+		}
+		response, err = chat.callLibraryTool(t.Context(), "library_search", args, "query", nil)
+		if err != nil || strings.Contains(string(response), "invalid_arguments") != wantInvalid {
+			t.Fatalf("library search rejected=%v: %s (%v)", wantInvalid, response, err)
+		}
+	}
+}
+
 func TestPiChatLibraryToolsWithoutCurrentCorpus(t *testing.T) {
 	piTestRuntime(t)
 	s := textFixture(t)

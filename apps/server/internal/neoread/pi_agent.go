@@ -204,7 +204,7 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 				return piEvent{}, reject("invalid_tool", "pi 返回了无效的工具请求")
 			}
 			seen[e.ID] = true
-			if _, libraryTool := libraryToolTitles[e.Name]; len(e.Args) > 4096 && !libraryTool {
+			if _, libraryTool := libraryToolTitles[e.Name]; len(e.Args) > toolArgumentMaxBytes(e.Name) && !libraryTool {
 				content := []any{map[string]string{"type": "text", "text": `{"error":"invalid_arguments","message":"Tool arguments exceed the size limit. Use shorter arguments or available evidence."}`}}
 				if err = send("toolResult", map[string]any{"type": "toolResult", "runId": runID, "id": e.ID, "content": content}); err != nil {
 					return piEvent{}, err
