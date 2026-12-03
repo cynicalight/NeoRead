@@ -21,7 +21,7 @@ const bookLayoutPages = 30
 
 const layoutIdleTimeout = 30 * time.Minute
 
-var errLayoutIdle = errors.New("PDF 解析长时间无进展")
+var errLayoutIdle = generationError(ErrorTimeout, "PDF 解析长时间无进展")
 
 type PageRange struct {
 	From int `json:"fromPage"`
@@ -61,6 +61,7 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 	started := time.Now()
 	lastStage := "prepare"
 	exitCode := -1
+	signal := ""
 	stderr := &layoutStderr{}
 	engine, modelDir := s.workerOCREnv()
 	panelConfidence := s.layoutPanelConfidence()
@@ -73,7 +74,7 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 			outcome = "failed"
 		}
 		s.diagnosticEvent(level, "pdf.parse.finish", "runId", runID, "documentId", d.ID,
-			"stage", lastStage, "outcome", outcome, "exitCode", exitCode,
+			"stage", lastStage, "outcome", outcome, "exitCode", exitCode, "signal", signal,
 			"fromPage", from, "toPage", to,
 			"exitCodeHex", layoutExitHex(exitCode), "nativeDiagnostics", stderr.nativeCodes(), "nativeTrace", stderr.nativeTrace(),
 			"durationMs", time.Since(started).Milliseconds(), "stderrBytes", stderr.total,
@@ -83,10 +84,10 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 	worker := os.Getenv("NEOREAD_PROCESSOR")
 	node := os.Getenv("NEOREAD_NODE")
 	if worker == "" || node == "" {
-		return errors.New("本地解析程序未启动，请重新构建并打开 NeoRead")
+		return generationError(ErrorLocalParse, "本地解析程序未启动，请重新构建并打开 NeoRead")
 	}
 	if err := os.RemoveAll(work); err != nil {
-		return errors.New("无法清理未完成的解析")
+		return generationError(ErrorSave, "无法清理未完成的解析")
 	}
 	// A long scan can take hours while making steady page progress. Bound
 	// inactivity instead of total runtime, while retaining caller cancellation.
@@ -108,11 +109,11 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return generationError(ErrorLocalParse, "无法启动本地 PDF 解析程序")
 	}
 	lastStage = "process_start"
 	if err = cmd.Start(); err != nil {
-		return errors.New("无法启动本地 PDF 解析程序")
+		return generationError(ErrorLocalParse, "无法启动本地 PDF 解析程序")
 	}
 	lastStage = "bootstrap"
 	s.diagnosticEvent(slog.LevelInfo, "pdf.parse.spawned", "runId", runID, "documentId", d.ID, "pid", cmd.Process.Pid)
@@ -178,6 +179,7 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 	err = cmd.Wait()
 	if cmd.ProcessState != nil {
 		exitCode = cmd.ProcessState.ExitCode()
+		signal = layoutSignal(cmd.ProcessState)
 	}
 	if errors.Is(context.Cause(child), errLayoutIdle) {
 		lastStage = "timeout"
@@ -187,10 +189,10 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 		return ctx.Err()
 	}
 	if saveErr != nil {
-		return errors.New("无法保存解析进度")
+		return generationError(ErrorSave, "无法保存解析进度")
 	}
 	if err != nil || scan.Err() != nil {
-		return errors.New("PDF 解析未完成。请检查文件，或重新构建或安装 NeoRead 后重试")
+		return generationError(ErrorLocalParse, "PDF 解析未完成。请检查文件，或重新构建或安装 NeoRead 后重试")
 	}
 	return nil
 }

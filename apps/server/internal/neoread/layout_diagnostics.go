@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // Child stdout/stderr is untrusted: never persist raw messages, paths or text.
@@ -153,6 +155,19 @@ func layoutExitHex(code int) string {
 		return ""
 	}
 	return fmt.Sprintf("0x%08X", uint32(code))
+}
+
+// The signal that ended the child, as Go names it ("segmentation fault",
+// "trace/breakpoint trap", "killed"); empty after an ordinary exit. Windows
+// reports a crash through the exit code instead.
+func layoutSignal(state *os.ProcessState) string {
+	if state == nil {
+		return ""
+	}
+	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return status.Signal().String()
+	}
+	return ""
 }
 
 func (w *layoutStderr) nativeTrace() []string {
