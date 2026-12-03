@@ -709,11 +709,12 @@ describe("reference lists", () => {
         line("[4] Delta.", 0.1, 0.26),
       ],
     );
-    expect(blocks.filter((b) => b.text).map((b) => b.text)).toEqual([
-      "[1] Alpha. .",
-      "[2] Beta.",
-      "[3] Gamma.",
-      "[4] Delta.",
+    // The outer box is not a block; its leftover line is an entry.
+    expect(blocks.map((b) => [b.label, b.text])).toEqual([
+      ["reference_content", "[1] Alpha. ."],
+      ["reference_content", "[2] Beta."],
+      ["reference_content", "[3] Gamma."],
+      ["reference_content", "[4] Delta."],
     ]);
   });
 });

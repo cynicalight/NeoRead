@@ -840,9 +840,11 @@ export function readingRegions(
       const entries = referenceEntries(lines);
       return entries.map((entry) => {
         const ordered = entry.flat();
-        // An outer bibliography box may keep only the lines its entries missed.
+        // Every piece is one entry; an outer bibliography box may keep only
+        // the lines its entries missed.
         const block: ReadingRegion = {
           ...region,
+          label: "reference_content",
           bounds:
             entries.length > 1 || region.label === "reference"
               ? union(ordered.map((span) => span.bounds))
@@ -869,7 +871,8 @@ export function readingRegions(
   });
   // The model's reading order can swap neighbouring entries, and lines kept
   // by the outer box belong between them. Read a bibliography's entries by
-  // column, then top to bottom, from where its first entry was ordered.
+  // column, then top to bottom, from where its first entry was ordered. The
+  // outer box and entry boxes left empty are not blocks of their own.
   for (const [outer, inner] of final.nests) {
     const members = [outer, ...inner];
     const entries = members
@@ -881,8 +884,8 @@ export function readingRegions(
             ? 1
             : a.bounds.y - b.bounds.y,
       );
-    for (const i of members) pieces[i] = pieces[i].filter((b) => !b.text);
-    pieces[Math.min(...inner)].push(...entries);
+    for (const i of members) pieces[i] = [];
+    pieces[Math.min(...inner)] = entries;
   }
   const blocks = pieces.flat();
   if (!ocr || !final.unmatched.length)
