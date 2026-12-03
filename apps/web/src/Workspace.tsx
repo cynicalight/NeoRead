@@ -109,6 +109,12 @@ import { ChatCommandInput } from "./chat/ChatCommandInput";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
 import { ImagePreview, imageLabel } from "./ImagePreview";
+import { takeBlockActionAnchor } from "./BlockActions";
+import {
+  figureBlock,
+  figureImage,
+  figureSelection,
+} from "./readers/figure-notes";
 import { readingContext } from "./chat/reading-context";
 import { referenceLabel } from "./references";
 import { ReferenceNavigation } from "./reference-navigation";
@@ -1029,6 +1035,23 @@ export function Workspace({
         : "请解释这段原文的含义，区分原文结论与你的补充说明。",
       translation ? [source, translation] : [source],
     );
+  // A figure has one note: its badge's note opens for editing instead.
+  const noteFigure = (block: PDFBlock | EPUBReadingBlock) => {
+    const anchor = takeBlockActionAnchor();
+    if (!anchor) return;
+    const existing = annotations.find((a) => figureBlock(a, [block]));
+    if (existing) {
+      editAnnotationNote(existing, anchor);
+      return;
+    }
+    setHoveredAnnotation(null);
+    setNoteKind("note");
+    setEditingAnnotation(null);
+    setNoteSelection(figureSelection(block));
+    setNote("");
+    setNoteAnchor(anchor);
+    adapter?.clearSelection();
+  };
   const blockAction = (
     block: PDFBlock,
     action: PDFBlockAction,
@@ -1057,6 +1080,10 @@ export function Workspace({
           },
           translation,
         );
+      return;
+    }
+    if (action === "note") {
+      noteFigure(block);
       return;
     }
     const image: ImageAttachment = {
@@ -1118,6 +1145,10 @@ export function Workspace({
           },
           translation,
         );
+      return;
+    }
+    if (action === "note") {
+      noteFigure(block);
       return;
     }
     const image: ImageAttachment = {
@@ -1948,6 +1979,8 @@ export function Workspace({
                   onResolve={(a, resolved) => void resolveQuestion(a, resolved)}
                   onShowAnswer={showAnswer}
                   onExport={() => setExportingNotes(true)}
+                  figureOf={(a) => figureImage(a, blocks)}
+                  onPreviewImage={setPreviewImage}
                 />
               </TabsContent>
               <TabsContent

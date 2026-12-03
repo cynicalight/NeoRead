@@ -1,4 +1,13 @@
-import type { Annotation, ReaderAnnotationTarget } from "@neoread/core";
+import type {
+  Annotation,
+  PDFBlock,
+  ReaderAnnotationTarget,
+} from "@neoread/core";
+import {
+  createFigureNoteMarker,
+  figureNotes,
+  setFigureNoteIds,
+} from "./figure-notes";
 import {
   addNoteAnchorSource,
   noteAnchorsChanged,
@@ -9,6 +18,9 @@ import {
 // Observe the text layer without intercepting text selection or PDF links.
 export class PDFAnnotationLayer {
   private annotations: Annotation[] = [];
+  private blocks: PDFBlock[] = [];
+  /** Annotations on image blocks: a corner badge, without a tint over the image. */
+  private figures = new Set<string>();
   private pressed?: { x: number; y: number };
   private geometryStyles = new WeakMap<
     HTMLElement,
@@ -28,6 +40,7 @@ export class PDFAnnotationLayer {
   constructor(
     private host: HTMLElement,
     private activate: (target: ReaderAnnotationTarget) => void,
+    private hover: (target: ReaderAnnotationTarget | null) => void = () => {},
   ) {
     host.addEventListener("pointermove", this.move);
     host.addEventListener("pointerleave", this.clear);
@@ -96,7 +109,13 @@ export class PDFAnnotationLayer {
     this.annotations = annotations;
     this.paint();
   }
+  setBlocks(blocks: PDFBlock[]) {
+    this.blocks = blocks;
+    this.paint();
+  }
   paint = () => {
+    const figures = figureNotes(this.annotations, this.blocks);
+    this.figures = new Set([...figures.values()].flat());
     const byPage = new Map<number, Annotation[]>();
     for (const annotation of this.annotations) {
       if (annotation.location.type !== "pdf" || annotation.kind === "bookmark")
@@ -125,7 +144,7 @@ export class PDFAnnotationLayer {
         []) {
         if (annotation.location.type !== "pdf") continue;
         const rects = annotation.location.rects ?? [];
-        if (!rects.length) continue;
+        if (!rects.length || this.figures.has(annotation.id)) continue;
         let group = remaining.get(annotation.id);
         remaining.delete(annotation.id);
         if (!group) {
@@ -177,6 +196,7 @@ export class PDFAnnotationLayer {
       }
       for (const group of remaining.values()) group.remove();
       this.placeNotes(page, byPage.get(Number(page.dataset.pageNumber)) ?? []);
+      this.placeFigures(page, figures);
       let next = page.querySelector<HTMLElement>(
         ":scope > .neoread-annotation",
       );
@@ -207,7 +227,11 @@ export class PDFAnnotationLayer {
     ))
       stale.set(marker.dataset.annotationId!, marker);
     for (const annotation of annotations) {
-      if (annotation.location.type !== "pdf" || !annotation.note?.trim())
+      if (
+        annotation.location.type !== "pdf" ||
+        !annotation.note?.trim() ||
+        this.figures.has(annotation.id)
+      )
         continue;
       const rect = annotation.location.rects?.at(-1);
       if (!rect) continue;
@@ -224,6 +248,40 @@ export class PDFAnnotationLayer {
         top = `${rect.y * 100}%`,
         color = annotation.color || "#facc15";
       if (marker.style.left !== left) marker.style.left = left;
+      if (marker.style.top !== top) marker.style.top = top;
+      if (marker.style.getPropertyValue("--annotation-color") !== color)
+        marker.style.setProperty("--annotation-color", color);
+    }
+    for (const marker of stale.values()) marker.remove();
+  }
+  /** One badge per noted figure, inside the image's top-right corner. */
+  private placeFigures(page: HTMLElement, figures: Map<string, string[]>) {
+    const number = Number(page.dataset.pageNumber);
+    const stale = new Map<string, HTMLElement>();
+    for (const marker of page.querySelectorAll<HTMLElement>(
+      ":scope > .figure-note-marker",
+    ))
+      stale.set(marker.dataset.blockId!, marker);
+    for (const [blockId, ids] of figures) {
+      const block = this.blocks.find((b) => b.id === blockId);
+      if (block?.page !== number) continue;
+      let marker = stale.get(blockId);
+      stale.delete(blockId);
+      if (marker) setFigureNoteIds(marker, ids);
+      else {
+        marker = createFigureNoteMarker(ids, () => ({
+          hover: this.hover,
+          select: this.activate,
+        }));
+        marker.dataset.blockId = blockId;
+        page.append(marker);
+      }
+      const { x, y, width } = block.bounds;
+      const right = `calc(${(1 - x - width) * 100}% + 6px)`,
+        top = `calc(${y * 100}% + 6px)`,
+        color =
+          this.annotations.find((a) => a.id === ids[0])?.color || "#facc15";
+      if (marker.style.right !== right) marker.style.right = right;
       if (marker.style.top !== top) marker.style.top = top;
       if (marker.style.getPropertyValue("--annotation-color") !== color)
         marker.style.setProperty("--annotation-color", color);
@@ -249,10 +307,12 @@ export class PDFAnnotationLayer {
     const ids: string[] = [];
     let hit;
     for (const annotation of this.annotations) {
+      // Figures open from their badge; the image itself keeps block actions.
       if (
         annotation.kind === "bookmark" ||
         annotation.location.type !== "pdf" ||
-        annotation.location.page !== Number(page.dataset.pageNumber)
+        annotation.location.page !== Number(page.dataset.pageNumber) ||
+        this.figures.has(annotation.id)
       )
         continue;
       const rect = annotation.location.rects?.find(
@@ -319,7 +379,7 @@ export class PDFAnnotationLayer {
     this.host.removeEventListener("click", this.click, true);
     this.host.removeEventListener("scroll", this.clear);
     this.host
-      .querySelectorAll(".neoread-annotation")
+      .querySelectorAll(".neoread-annotation, .figure-note-marker")
       .forEach((el) => el.remove());
   }
 }

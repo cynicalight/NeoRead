@@ -16,8 +16,11 @@ import {
   locationLabel,
   type Annotation,
   type Document,
+  type ImageAttachment,
   type Message,
 } from "@neoread/core";
+import { blockImageURL } from "@neoread/api";
+import { imageLabel } from "./ImagePreview";
 import { Button } from "@neoread/ui/components/button";
 import { CopyButton } from "./CopyButton";
 import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
@@ -85,9 +88,39 @@ const plain = (markdown: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** The image a figure note is attached to; hidden when the image is gone. */
+function FigureThumbnail({
+  documentId,
+  image,
+  onPreview,
+}: {
+  documentId: string;
+  image: ImageAttachment;
+  onPreview: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <Button
+      variant="ghost"
+      className="note-figure"
+      aria-label={`放大查看${imageLabel(image)}`}
+      onClick={onPreview}
+    >
+      <img
+        src={blockImageURL(documentId, image.id)}
+        alt={image.caption || imageLabel(image)}
+        loading="lazy"
+        onError={() => setFailed(true)}
+      />
+    </Button>
+  );
+}
+
 function NoteCard({
   annotation: a,
   answer,
+  figure,
   deleting,
   answering,
   onGo,
@@ -96,9 +129,12 @@ function NoteCard({
   onAnswer,
   onResolve,
   onShowAnswer,
+  onPreviewImage,
 }: {
   annotation: Annotation;
   answer?: Message;
+  /** The image block of a figure note in the current layout. */
+  figure?: ImageAttachment;
   deleting: boolean;
   answering: boolean;
   onGo: () => void;
@@ -107,6 +143,7 @@ function NoteCard({
   onAnswer: () => void;
   onResolve: (resolved: boolean) => void;
   onShowAnswer: (id: string) => void;
+  onPreviewImage: (image: ImageAttachment) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(a.note);
@@ -166,6 +203,14 @@ function NoteCard({
           <Trash2 />
         </Button>
       </div>
+      {figure && (
+        <FigureThumbnail
+          key={figure.id}
+          documentId={a.documentId}
+          image={figure}
+          onPreview={() => onPreviewImage(figure)}
+        />
+      )}
       <Button
         variant="ghost"
         className="note-quote"
@@ -289,6 +334,8 @@ export function NotesPanel({
   onResolve,
   onShowAnswer,
   onExport,
+  figureOf,
+  onPreviewImage,
 }: {
   document: Document;
   annotations: Annotation[];
@@ -305,6 +352,9 @@ export function NotesPanel({
   onResolve: (annotation: Annotation, resolved: boolean) => void;
   onShowAnswer: (id: string) => void;
   onExport: () => void;
+  /** The image block a figure note is attached to. */
+  figureOf: (annotation: Annotation) => ImageAttachment | undefined;
+  onPreviewImage: (image: ImageAttachment) => void;
 }) {
   const [filter, setFilter] = useState<NotesFilter>("all");
   const [openOnly, setOpenOnly] = useState(false);
@@ -425,6 +475,7 @@ export function NotesPanel({
               key={a.id}
               annotation={a}
               answer={a.answerId ? byId.get(a.answerId) : undefined}
+              figure={figureOf(a)}
               deleting={deleting.has(a.id)}
               answering={answering.has(a.id)}
               onGo={() => onGo(a)}
@@ -433,6 +484,7 @@ export function NotesPanel({
               onAnswer={() => onAnswer(a)}
               onResolve={(resolved) => onResolve(a, resolved)}
               onShowAnswer={onShowAnswer}
+              onPreviewImage={onPreviewImage}
             />
           ))}
         </div>

@@ -83,6 +83,8 @@ const handlers = {
   onResolve: vi.fn(),
   onShowAnswer: vi.fn(),
   onExport: vi.fn(),
+  figureOf: () => undefined,
+  onPreviewImage: vi.fn(),
 };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

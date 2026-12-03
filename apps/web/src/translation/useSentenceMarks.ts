@@ -34,6 +34,7 @@ import {
   segmentSentences,
 } from "./reflow";
 import { pdfSourceMarkRanges } from "./pdf-source-marks";
+import { figureNoteAttribute } from "../readers/figure-notes";
 import {
   addNoteAnchorSource,
   noteAnchorsChanged,
@@ -494,6 +495,8 @@ export function useSentenceMarks(
         clearHover();
         return;
       }
+      // The badge reports its own annotation hover.
+      if (event.target.closest(`[${figureNoteAttribute}]`)) return;
       pointer.current = {
         target: event.target,
         x: event.clientX,

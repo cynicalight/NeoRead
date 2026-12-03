@@ -543,7 +543,7 @@ export const defaultTheme: ReaderTheme = {
   selectionToolbarOnContextMenu: false,
 };
 export type PDFBlockAction =
-  "attach" | "preview" | "copy" | "explain" | "translate";
+  "attach" | "preview" | "copy" | "explain" | "translate" | "note";
 export interface ReadingAnchor {
   blockId: string;
   fraction: number;
