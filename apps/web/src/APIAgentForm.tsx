@@ -1,9 +1,8 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Plus } from "lucide-react";
 import type { AIConfig, APIProfile } from "@neoread/core";
 import {
   AlertDialog,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -64,7 +63,6 @@ export function APIProfilesForm({
 }) {
   const [adding, setAdding] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const cancelDelete = useRef<HTMLButtonElement>(null);
   const profiles = config.apiProfiles ?? [];
   const active = profiles.find(({ id }) => id === config.activeAPIProfile);
   const profile = adding || !active ? emptyProfile : active;
@@ -120,15 +118,14 @@ export function APIProfilesForm({
                 >
                   删除
                 </AlertDialogTrigger>
-                <AlertDialogContent initialFocus={cancelDelete}>
+                <AlertDialogContent showCloseButton>
                   <AlertDialogHeader>
                     <AlertDialogTitle>删除 API 连接模板？</AlertDialogTitle>
                     <AlertDialogDescription>
                       将删除「{active.name}」及其保存的 API Key。
                     </AlertDialogDescription>
                   </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel ref={cancelDelete}>取消</AlertDialogCancel>
+                  <AlertDialogFooter variant="action">
                     <Button
                       type="button"
                       variant="destructive"

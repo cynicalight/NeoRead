@@ -66,7 +66,10 @@ export function MergeDialog({
   };
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-lg">
+      <DialogContent
+        className="grid-cols-[minmax(0,1fr)] sm:max-w-lg"
+        showCloseButton={!saving}
+      >
         <DialogHeader>
           <DialogTitle>合并 {group.length} 个版本</DialogTitle>
           <DialogDescription>
@@ -106,10 +109,7 @@ export function MergeDialog({
             </label>
           ))}
         </RadioGroup>
-        <DialogFooter>
-          <Button variant="outline" disabled={saving} onClick={onClose}>
-            取消
-          </Button>
+        <DialogFooter variant="action">
           <Button disabled={saving} onClick={() => void merge()}>
             合并
           </Button>

@@ -21,7 +21,6 @@ import {
 import {
   AlertDialog,
   AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -239,15 +238,14 @@ export function SessionPicker({
           if (!next && !saving) setDeleting(undefined);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent showCloseButton={!saving}>
           <AlertDialogHeader>
             <AlertDialogTitle>删除会话？</AlertDialogTitle>
             <AlertDialogDescription>
               “{deleting?.title}”中的所有对话将被删除，且无法恢复。
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={saving}>取消</AlertDialogCancel>
+          <AlertDialogFooter variant="action">
             <AlertDialogAction
               variant="destructive"
               disabled={saving}
