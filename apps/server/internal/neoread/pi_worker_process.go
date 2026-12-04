@@ -1,0 +1,97 @@
+package neoread
+
+import (
+	"context"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"neoread.local/server/internal/runtimeenv"
+)
+
+type piWorkerProcess struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	cmd    *exec.Cmd
+	work   string
+	input  io.WriteCloser
+	output io.ReadCloser
+	frames *piOutputReader
+	reaped chan struct{}
+}
+
+func startPiWorkerProcess(ctx context.Context, root string, args ...string) (*piWorkerProcess, error) {
+	node, worker, err := piRuntimePaths()
+	if err != nil {
+		return nil, err
+	}
+	if node == "" || worker == "" {
+		return nil, generationError(ErrorConfiguration, "pi 运行时不可用，请重新构建或安装 NeoRead")
+	}
+	work, err := os.MkdirTemp(filepath.Join(root, "ai-work"), "pi-")
+	if err != nil {
+		return nil, err
+	}
+	child, cancel := context.WithCancel(ctx)
+	process := &piWorkerProcess{ctx: child, cancel: cancel, work: work, reaped: make(chan struct{})}
+	started := false
+	defer func() {
+		if !started {
+			process.abort()
+			_ = os.RemoveAll(work)
+		}
+	}()
+	cmd := runtimeenv.CommandContext(child, node, append([]string{worker}, args...)...)
+	process.cmd = cmd
+	// Node fetch uses the desktop proxy, while local model endpoints stay direct.
+	bypass := os.Getenv("no_proxy")
+	if bypass == "" {
+		bypass = os.Getenv("NO_PROXY")
+	}
+	bypass = strings.Trim(bypass+",localhost,127.0.0.1,[::1]", ",")
+	cmd.Dir, cmd.Stderr = work, io.Discard
+	cmd.Env = append(os.Environ(),
+		"ELECTRON_RUN_AS_NODE=1",
+		"NODE_USE_ENV_PROXY=1",
+		"NO_PROXY="+bypass,
+		"no_proxy="+bypass,
+	)
+	cmd.WaitDelay = 3 * time.Second
+	process.input, err = cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	process.output, err = cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	if err = cmd.Start(); err != nil {
+		return nil, generationError(ErrorConfiguration, "无法启动 pi 运行时")
+	}
+	process.frames = newPiOutputReader(process.output)
+	started = true
+	return process, nil
+}
+
+func (p *piWorkerProcess) abort() {
+	p.cancel()
+	if p.input != nil {
+		_ = p.input.Close()
+	}
+	if p.output != nil {
+		_ = p.output.Close()
+	}
+}
+
+// Only the owner of the process waits and removes its directory.
+func (p *piWorkerProcess) wait() error {
+	defer close(p.reaped)
+	defer p.cancel()
+	defer os.RemoveAll(p.work)
+	<-p.frames.done
+	_ = p.input.Close()
+	return p.cmd.Wait()
+}
