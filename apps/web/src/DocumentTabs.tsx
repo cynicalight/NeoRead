@@ -301,6 +301,8 @@ export function DocumentTabs({
           >
             <LibraryIcon library={mode} className="size-3.5" />
           </TabsTrigger>
+          {/* The active reader portals its contents toggle here. */}
+          <div id="document-tabbar-nav" className="document-tabbar-nav" />
           <div
             className="document-tabs-scroll"
             ref={strip}

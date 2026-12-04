@@ -189,31 +189,18 @@
 .document-tabbar-actions .toolbar-divider {
   height: 16px;
 }
-/* The contents toggle floats as a half-disc on the reading pane's left edge,
-   which is the contents sidebar's right edge while it is open. */
-.reader-edge-nav {
-  position: absolute;
-  top: 12px;
-  left: 0;
-  z-index: 30;
+/* The active reader's contents toggle, beside the library tab. */
+.document-tabbar-nav {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 2px 2px 2px 1px;
-  border: 1px solid var(--border);
-  border-left: none;
-  border-radius: 0 999px 999px 0;
-  background: var(--background);
-  box-shadow: 1px 1px 4px rgb(0 0 0 / 8%);
+  flex: none;
+  -webkit-app-region: no-drag;
 }
-.reader-edge-nav button[data-slot="button"] {
-  width: 26px;
-  height: 26px;
-  border-radius: 999px;
+.document-tabbar-nav:empty {
+  display: none;
 }
-/* The half-disc already shows the toggle; expanded state adds no fill. */
-.reader-edge-nav button[aria-expanded="true"]:not(:hover) {
-  background: transparent;
+.document-tabbar-nav button[data-slot="button"] {
+  width: 30px;
+  height: 30px;
 }
 /* Narrow resting tabs give their room to the title, then to the icon. */
 @container document-tab (width < 84px) {

@@ -1291,6 +1291,7 @@ export function Workspace({
   // With document tabs, the active reader's controls live in the tab bar.
   const [tabHosts, setTabHosts] = useState<{
     actions: HTMLElement;
+    nav: HTMLElement;
     tab: HTMLElement;
   } | null>(null);
   useLayoutEffect(() => {
@@ -1298,10 +1299,11 @@ export function Workspace({
       active && tabsShown
         ? document.getElementById("document-tabbar-actions")
         : null;
+    const nav = actions && document.getElementById("document-tabbar-nav");
     const tab = actions
       ? document.getElementById(`document-tab-tools-${doc.id}`)
       : null;
-    setTabHosts(actions && tab ? { actions, tab } : null);
+    setTabHosts(actions && nav && tab ? { actions, nav, tab } : null);
   }, [active, tabsShown, doc.id]);
   const back = () => {
     void flushProgress()
@@ -1389,6 +1391,18 @@ export function Workspace({
                 <BookOpen className="size-3" />
               </Button>,
               tabHosts.tab,
+            )}
+          {tabHosts &&
+            createPortal(
+              <IconButton
+                label="目录与搜索"
+                active={left}
+                expanded={left}
+                onClick={() => setLeft(!left)}
+              >
+                <PanelLeft />
+              </IconButton>,
+              tabHosts.nav,
             )}
         </>
       ) : (
@@ -1572,17 +1586,6 @@ export function Workspace({
               });
             }}
           >
-            {tabsShown && (
-              <div className="reader-edge-nav">
-                <IconButton
-                  label="目录与搜索"
-                  expanded={left}
-                  onClick={() => setLeft(!left)}
-                >
-                  <PanelLeft />
-                </IconButton>
-              </div>
-            )}
             {(() => {
               const ReadingView =
                 doc.type === "pdf" ? PDFReadingView : EPUBReadingView;
