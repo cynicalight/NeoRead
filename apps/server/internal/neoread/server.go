@@ -64,6 +64,7 @@ type Server struct {
 	importMu               sync.Mutex
 	configMu               sync.Mutex
 	piLogins               sync.Map
+	piWorker               piResidentWorker
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
 	// conversionMu guards conversionRuns, the image conversions in flight.
@@ -1146,6 +1147,7 @@ func (s *Server) Close() {
 		}
 	}
 	s.documentMu.Unlock()
+	s.piWorker.close()
 	for _, task := range tasks {
 		<-task.done
 	}

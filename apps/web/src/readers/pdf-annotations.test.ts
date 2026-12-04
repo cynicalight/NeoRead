@@ -536,3 +536,31 @@ it("marks the end of highlights that carry a note and removes the mark with the 
   layer.setAnnotations([{ ...noted, note: " " }]);
   expect(host.querySelector(".neoread-note-marker")).toBeNull();
 });
+
+it("shows a figure note as a corner badge, leaving the image untinted", () => {
+  const bounds = { x: 0.1, y: 0.1, width: 0.3, height: 0.05 };
+  const figure: Annotation = {
+    ...annotation("figure", "note"),
+    note: "图注",
+    location: { type: "pdf", page: 1, rects: [bounds] },
+  };
+  layer.setAnnotations([figure]);
+  layer.setBlocks([
+    { id: "p1-b2", page: 1, label: "chart", bounds, text: "", image: "a.png" },
+  ]);
+  expect(host.querySelector(".neoread-highlight")).toBeNull();
+  expect(host.querySelector(".neoread-note-marker")).toBeNull();
+  const badge = host.querySelector<HTMLElement>(".figure-note-marker")!;
+  expect(badge.dataset.figureNote).toBe("figure");
+  // The image keeps its own click; only the badge opens the note.
+  pointer("pointerdown");
+  pointer("click");
+  expect(activate).not.toHaveBeenCalled();
+  badge.click();
+  expect(activate).toHaveBeenCalledWith(
+    expect.objectContaining({ ids: ["figure"] }),
+  );
+  layer.setBlocks([]);
+  expect(host.querySelector(".figure-note-marker")).toBeNull();
+  expect(host.querySelectorAll(".neoread-highlight")).toHaveLength(1);
+});

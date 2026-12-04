@@ -152,6 +152,7 @@ export async function runAgent(
   signal: AbortSignal,
   saveCheckpoint?: (checkpoint: AgentCheckpoint) => Promise<void>,
   diagnostics = new RunDiagnostics(),
+  workDir = process.cwd(),
 ) {
   if (
     input.version !== 1 ||
@@ -242,7 +243,7 @@ export async function runAgent(
     throw new Error("请先连接模型服务");
   }
   const workspace = input.workspace;
-  const cwd = workspace?.directory ?? process.cwd();
+  const cwd = workspace?.directory ?? workDir;
   const agentDir = workspace?.agentDir ?? cwd;
   const sessionSettings = {
     retry: {
