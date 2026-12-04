@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, FileSearch, Pause, RotateCcw, Languages } from "lucide-react";
+import { FileSearch, Pause, RotateCcw, Languages } from "lucide-react";
 import type { Document, Processing } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
@@ -87,44 +87,39 @@ export function AssistanceControls({
   const run = () => api.setAssistance(documentId, action);
   return (
     <div className="assistance-controls">
-      <Button
-        variant="ghost"
-        size={finished ? "icon-sm" : "sm"}
-        aria-label={actionLabel}
-        disabled={busy || !job || finished || parsingPending}
-        title={
-          finished
-            ? "翻译完成"
-            : job?.enabled
-              ? job.detail
-              : "使用当前 AI 连接翻译全文与公式"
-        }
-        onClick={async () => {
-          const operation = ++serial.current;
-          setBusy(true);
-          try {
-            const next = await run();
-            if (next && operation === serial.current) setSaved(next);
-          } catch (e) {
-            if (operation === serial.current) toast.error((e as Error).message);
-          } finally {
-            if (operation === serial.current) setBusy(false);
-          }
-        }}
-      >
-        {paperParsing ? (
-          <FileSearch />
-        ) : finished ? (
-          <Check aria-hidden="true" />
-        ) : action === "pause" ? (
-          <Pause />
-        ) : action === "resume" && job?.status === "failed" ? (
-          <RotateCcw aria-hidden="true" />
-        ) : (
-          <Languages />
-        )}
-        {!finished && actionLabel}
-      </Button>
+      {!finished && (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={actionLabel}
+          disabled={busy || !job || parsingPending}
+          title={job?.enabled ? job.detail : "使用当前 AI 连接翻译全文与公式"}
+          onClick={async () => {
+            const operation = ++serial.current;
+            setBusy(true);
+            try {
+              const next = await run();
+              if (next && operation === serial.current) setSaved(next);
+            } catch (e) {
+              if (operation === serial.current)
+                toast.error((e as Error).message);
+            } finally {
+              if (operation === serial.current) setBusy(false);
+            }
+          }}
+        >
+          {paperParsing ? (
+            <FileSearch />
+          ) : action === "pause" ? (
+            <Pause />
+          ) : action === "resume" && job?.status === "failed" ? (
+            <RotateCcw aria-hidden="true" />
+          ) : (
+            <Languages />
+          )}
+          {actionLabel}
+        </Button>
+      )}
       {finished && (
         <AlertDialog open={confirming} onOpenChange={setConfirming}>
           <AlertDialogTrigger

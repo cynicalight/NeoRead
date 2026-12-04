@@ -10,7 +10,6 @@ import {
   useChapterTranslation,
   type ChapterQuery,
 } from "./chapterTranslation";
-import { chapterTitle } from "./chapters";
 
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), { error: vi.fn() }),
@@ -67,18 +66,13 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.clearAllMocks();
 });
-async function render(
-  status?: ChapterTranslationStatus,
-  processing = job,
-  title?: string,
-) {
+async function render(status?: ChapterTranslationStatus, processing = job) {
   await act(async () =>
     root.render(
       <BookChapterControls
         documentId="book"
         processing={processing}
         status={status}
-        title={title}
         onRequest={onRequest}
         onChange={onChange}
       />,
@@ -180,10 +174,14 @@ it("keeps pause and continue for a chapter scope", async () => {
 });
 
 it("keeps a finished chapter finished and stale counts inert during a paragraph task", async () => {
-  const paragraph = { ...job, status: "running" as const, translationBlocks: ["p9"] };
+  const paragraph = {
+    ...job,
+    status: "running" as const,
+    translationBlocks: ["p9"],
+  };
   vi.mocked(api.assistance).mockResolvedValue(paragraph);
   await render(counts({ complete: 4 }), paragraph);
-  expect(button().getAttribute("aria-label")).toBe("翻译完成：第一章");
+  expect(button().getAttribute("aria-label")).toBe("重新翻译本章");
   await act(async () =>
     root.render(
       <BookChapterControls
@@ -200,11 +198,11 @@ it("keeps a finished chapter finished and stale counts inert during a paragraph 
   expect(button().disabled).toBe(true);
 });
 
-it("keeps completion icon-only and confirms chapter retranslation", async () => {
+it("shows only retranslation for a finished chapter and confirms it", async () => {
   await render(counts({ running: 1, complete: 3 }));
   await render(counts({ complete: 3, failed: 1 }));
   expect(host.textContent).toBe("");
-  expect(button().getAttribute("aria-label")).toBe("翻译完成：第一章");
+  expect(host.querySelectorAll("button")).toHaveLength(1);
   const restart = host.querySelector<HTMLButtonElement>(
     '[aria-label="重新翻译本章"]',
   )!;
@@ -221,27 +219,12 @@ it("keeps completion icon-only and confirms chapter retranslation", async () => 
   expect(onChange).toHaveBeenCalled();
 });
 
-it("shows both icons when arriving at a finished chapter", async () => {
+it("shows only retranslation when arriving at a finished chapter", async () => {
   await render(counts({ key: "c1", idle: 4 }));
-  await render(counts({ key: "c2", complete: 4 }), job, "第 3–9 页");
+  await render(counts({ key: "c2", complete: 4 }));
   expect(host.textContent).toBe("");
-  expect(host.querySelectorAll("button")).toHaveLength(2);
-  expect(button().getAttribute("aria-label")).toBe("翻译完成：第 3–9 页");
-  await act(async () => button().click());
-  expect(onRequest).not.toHaveBeenCalled();
-});
-
-it("names PDF chapters by outline title or page range", () => {
-  const item = (id: string, label: string, page: number) => ({
-    id,
-    label,
-    location: { type: "pdf" as const, page },
-    children: [],
-  });
-  const toc = [item("0", "Intro", 1), item("1", "Methods", 5)];
-  expect(chapterTitle(toc, { fromPage: 5, toPage: 9 })).toBe("Methods");
-  expect(chapterTitle([], { fromPage: 3, toPage: 9 })).toBe("第 3–9 页");
-  expect(chapterTitle([], { fromPage: 4, toPage: 4 })).toBe("第 4 页");
+  expect(host.querySelectorAll("button")).toHaveLength(1);
+  expect(button().getAttribute("aria-label")).toBe("重新翻译本章");
 });
 
 it("does not act on counts fetched for an earlier anchor", async () => {
