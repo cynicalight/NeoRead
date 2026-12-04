@@ -308,6 +308,14 @@
 .app[data-has-tabs] .reader-tab-panel[data-background] {
   top: 44px;
 }
+/* The tab bar already leaves a tray gap below its controls, as the reader's
+   toolbar does: the library tray starts right under it, like the reader's. */
+.app[data-has-tabs] .library-main {
+  margin-top: 0;
+}
+.app[data-has-tabs] .library-sidebar-resizer {
+  top: 0;
+}
 .app[data-platform="darwin"][data-has-tabs] .document-tabbar {
   padding-left: 104px;
 }
