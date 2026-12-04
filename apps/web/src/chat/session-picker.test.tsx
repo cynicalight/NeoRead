@@ -136,7 +136,10 @@ const buttonWithText = (text: string) =>
     (b) => b.textContent === text,
   ) as HTMLButtonElement;
 
-async function renderWorkspaceSession(current: DocumentChatSession) {
+async function renderWorkspaceSession(
+  current: DocumentChatSession,
+  workContext?: HTMLElement,
+) {
   await act(async () =>
     root.render(
       <SessionPicker
@@ -144,6 +147,7 @@ async function renderWorkspaceSession(current: DocumentChatSession) {
         sessions={[current, session("other", "结论问题")]}
         current={current}
         provider="api"
+        workContext={workContext}
         onChange={() => {}}
         onRefresh={async () => {}}
       />,
@@ -203,6 +207,53 @@ it("reuses registered folders and only saves a native pick when confirmed", asyn
     mode: "work",
     workDirectory,
   });
+});
+
+it("searches Work directories from the composer workspace control", async () => {
+  const context = document.createElement("div");
+  document.body.append(context);
+  const current: DocumentChatSession = {
+    ...session("workspace-search", "方法问题"),
+    mode: "work",
+    workDirectory: "/tmp/Alpha",
+  };
+  mocks.workspaces.mockResolvedValue([
+    { id: "alpha", directory: "/tmp/Alpha", name: "Alpha", isDefault: false },
+    { id: "beta", directory: "/tmp/Beta", name: "Beta", isDefault: false },
+  ]);
+  try {
+    await renderWorkspaceSession(current, context);
+    const trigger = context.querySelector<HTMLButtonElement>(
+      '[aria-label="切换工作区，当前为Alpha"]',
+    )!;
+    expect(trigger.textContent).toContain("Alpha");
+    await act(async () => trigger.click());
+    const query = document.querySelector<HTMLInputElement>(
+      '[aria-label="搜索工作区"]',
+    )!;
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    await act(async () => {
+      setValue.call(query, "beta");
+      query.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(buttonWithText("Alpha")).toBe(trigger);
+    expect(buttonWithText("Beta")).toBeDefined();
+    await act(async () => {
+      query.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
+    });
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+      "doc",
+      "workspace-search",
+      { mode: "work", workspaceId: "beta" },
+    );
+  } finally {
+    context.remove();
+  }
 });
 
 it("uses the local host folder chooser in the browser", async () => {

@@ -8,7 +8,7 @@
 
 ## Chat 与 Work
 
-会话栏的 **Chat / Work** 只改变当前会话。新建和已有会话默认使用 Chat。首次开启 Work 且没有已登记的工作区时，NeoRead 在系统「文档」目录创建并选中 `NeoRead/default-workspace`。此后点击 Work 可以按名称选用已登记的目录，也可用本机系统选择器添加文件夹。模式、工作区和目录列表会保存在本地。切回 Chat 可关闭 Work 工具。生成期间不能切换模式或目录。
+会话栏的 **Chat / Work** 只改变当前会话。新建和已有会话默认使用 Chat。首次开启 Work 且没有已登记的工作区时，NeoRead 在系统「文档」目录创建并选中 `NeoRead/default-workspace`。Work 输入区显示当前工作区。点文件夹名称可以搜索并切换已登记的目录，也可用本机系统选择器添加文件夹。模式、工作区和目录列表会保存在本地。切回 Chat 可关闭 Work 工具。生成期间不能切换模式或目录。
 
 - **Chat** 使用普通阅读问答、文档和书库工具，沿用现有的联网搜索设置。
 - **Work** 保留阅读工具，并使用 Pi 的命令执行、文件读写、文件搜索和扩展系统。Work 单独启动 Pi 进程来加载项目扩展和 MCP。Windows 暴露原生 PowerShell，优先使用 `pwsh.exe`，否则使用 Windows PowerShell。macOS 和 Linux 使用 Bash。

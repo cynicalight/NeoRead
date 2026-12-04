@@ -6,8 +6,12 @@ import {
   CircleSlash,
   CircleX,
   Globe,
+  FileText,
+  Folder,
   ListChecks,
+  Plug,
   Search,
+  Terminal,
   Wrench,
 } from "lucide-react";
 import type { ToolActivity, WebSource } from "@neoread/core";
@@ -67,10 +71,33 @@ function displayTarget(tool: ToolActivity) {
       first === last ? `第 ${first} 页` : match,
     );
 }
+const workToolLabels = new Map([
+  ["bash", "运行命令"],
+  ["powershell", "运行 PowerShell"],
+  ["read", "读取文件"],
+  ["write", "写入文件"],
+  ["edit", "编辑文件"],
+  ["find", "查找文件"],
+  ["grep", "搜索文件内容"],
+  ["ls", "列出目录"],
+  ["tool_search", "查找工具"],
+  ["codemode", "调用组合工具"],
+]);
+
+function workspaceToolTitle(tool: ToolActivity) {
+  if (tool.kind !== "tool" || tool.title !== tool.tool) return undefined;
+  if (tool.tool.startsWith("mcp__")) {
+    return `调用 MCP · ${tool.tool.split("__").at(-1)}`;
+  }
+  return workToolLabels.get(tool.tool);
+}
+
 const rowTitle = (tool: ToolActivity) =>
   [
     states[tool.status],
-    isDocumentTool(tool) ? "读取文档" : tool.title,
+    isDocumentTool(tool)
+      ? "读取文档"
+      : (workspaceToolTitle(tool) ?? tool.title),
     displayTarget(tool),
   ]
     .filter(Boolean)
@@ -88,6 +115,13 @@ function ToolIcon({ tool }: { tool: ToolActivity }) {
   if (tool.status === "completed") return <Check />;
   if (tool.kind === "search") return <Search />;
   if (tool.kind === "web") return <Globe />;
+  if (workspaceToolTitle(tool)) {
+    if (tool.tool === "bash" || tool.tool === "powershell") return <Terminal />;
+    if (tool.tool.startsWith("mcp__")) return <Plug />;
+    if (tool.tool === "ls") return <Folder />;
+    if (["read", "write", "edit"].includes(tool.tool)) return <FileText />;
+    if (["find", "grep"].includes(tool.tool)) return <Search />;
+  }
   return /read|search|page|passage|pdf/i.test(tool.tool) ? (
     <BookOpen />
   ) : (
@@ -127,7 +161,7 @@ export function ToolActivities({
             </TraceIcon>
             <TraceTitle>{summary}</TraceTitle>
             <TraceDescription>
-              {current ? "执行中 · " : ""}
+              {current ? `${workspaceToolTitle(current) ?? "执行中"} · ` : ""}
               {tools.length} 项
               {sources.length ? ` · ${sources.length} 个网页来源` : ""}
             </TraceDescription>

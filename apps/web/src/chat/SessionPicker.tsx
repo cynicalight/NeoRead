@@ -44,6 +44,7 @@ export function SessionPicker({
   current,
   provider,
   running = false,
+  workContext,
   onChange,
   onRefresh,
 }: {
@@ -52,6 +53,7 @@ export function SessionPicker({
   current?: DocumentChatSession;
   provider: string;
   running?: boolean;
+  workContext?: HTMLElement | null;
   onChange: (id: string) => void;
   onRefresh: () => Promise<void>;
 }) {
@@ -175,6 +177,7 @@ export function SessionPicker({
           <SessionModePicker
             key={current.id}
             session={current}
+            workContext={workContext}
             disabled={
               running || saving || current.latestRun?.status === "running"
             }
