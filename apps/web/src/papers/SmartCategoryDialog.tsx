@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { SmartCategory } from "@neoread/core";
+import { sameTag } from "../library";
 import { Button } from "@neoread/ui/components/button";
 import { Input } from "@neoread/ui/components/input";
 import {
@@ -36,9 +37,7 @@ export function SmartCategoryDialog({
   // Chosen tags no paper carries yet stay listed so they can be removed.
   const choices = [
     ...tags,
-    ...chosen.filter(
-      (tag) => !tags.some((t) => t.toLowerCase() === tag.toLowerCase()),
-    ),
+    ...chosen.filter((tag) => !tags.some((t) => sameTag(t, tag))),
   ];
   const valid = name.trim() && [...name.trim()].length <= 40 && chosen.length;
   return (
@@ -87,7 +86,7 @@ export function SmartCategoryDialog({
                 {choices.map((tag) => (
                   <ToggleGroupItem
                     key={tag}
-                    value={tag}
+                    value={chosen.find((t) => sameTag(t, tag)) ?? tag}
                     className={`px-2 text-xs ${pickedStyle}`}
                   >
                     #{tag}

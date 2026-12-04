@@ -4766,11 +4766,62 @@ textarea.citation-preview {
 .paper-tag-options {
   align-content: flex-start;
   max-height: 200px;
+  padding-block-start: 5px;
+  padding-inline-end: 5px;
   overflow-y: auto;
   scrollbar-width: none;
 }
 .paper-tag-options::-webkit-scrollbar {
   display: none;
+}
+.paper-tag-actions {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.paper-tag-actions .paper-tag-option {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.paper-tag-remove {
+  position: absolute;
+  z-index: 20;
+  inset-block-start: -4px;
+  inset-inline-end: -4px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.paper-tag-remove::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--background);
+}
+.paper-tag-remove:is(:hover, :focus-visible) {
+  color: color-mix(in oklch, var(--destructive) 70%, var(--foreground));
+}
+.paper-tag-remove:is(:hover, :focus-visible)::before {
+  border-color: color-mix(in oklch, var(--destructive) 28%, var(--border));
+  background: color-mix(in oklch, var(--destructive) 12%, var(--background));
+}
+@media (hover: hover) {
+  .paper-tag-remove {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .paper-tag-actions:hover .paper-tag-remove,
+  .paper-tag-actions:focus-within .paper-tag-remove {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .paper-tag-summary {
   -webkit-app-region: no-drag;

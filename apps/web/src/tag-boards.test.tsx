@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
+import type { Document } from "@neoread/core";
+import { paper } from "./papers/fixtures";
 import { TagBoards } from "./TagBoards";
 vi.mock("@neoread/api", () => ({
   api: {
@@ -13,7 +15,10 @@ vi.mock("@neoread/api", () => ({
   },
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("./LibraryDocuments", () => ({ LibraryDocuments: () => null }));
+vi.mock("./LibraryDocuments", () => ({
+  LibraryDocuments: ({ documents }: { documents: Document[] }) =>
+    documents.map((doc) => <p key={doc.id}>{doc.title}</p>),
+}));
 const board = {
   id: "board",
   name: "Web Security",
@@ -42,11 +47,11 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
-async function render() {
+async function render(documents: Document[] = []) {
   await act(async () =>
     root.render(
       <TagBoards
-        documents={[]}
+        documents={documents}
         query=""
         jobs={[]}
         processingError=""
@@ -64,6 +69,19 @@ const button = (text: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (b) => b.textContent === text,
   )!;
+it("opens a saved board with the same tagged books shown in its preview", async () => {
+  vi.mocked(api.tagBoards).mockResolvedValue([{ ...board, tags: ["ΟΣ"] }]);
+  await render([
+    paper({ id: "a", library: "books", title: "Selected book", tags: ["οσ"] }),
+    paper({ id: "b", library: "books", title: "Other book", tags: ["ος"] }),
+  ]);
+  expect(host.querySelector(".tag-board-preview")?.textContent).toBe(
+    "Selected book",
+  );
+  await act(async () => button(board.name).click());
+  expect(host.textContent).toContain("Selected book");
+  expect(host.textContent).not.toContain("Other book");
+});
 it("keeps a board on deletion failure and removes it only after acknowledgement", async () => {
   await render();
   await act(async () =>

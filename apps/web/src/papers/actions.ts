@@ -6,8 +6,10 @@ import type {
   ReadingStatus,
 } from "@neoread/core";
 import { toast } from "sonner";
+import { sameTag } from "../library";
 import {
   refreshLibrary,
+  refreshTrash,
   updateLibraryPreferences,
   useReaderStore,
 } from "../store";
@@ -19,6 +21,7 @@ import {
   removeCategoryPreferences,
   renameCategoryPreferences,
   hasTag,
+  sameCategory,
   inSmartCategory,
   validCategory,
   withinCategory,
@@ -78,9 +81,8 @@ export async function patchPapers(changes: [Document, Patch][]) {
   return changes.length - failed;
 }
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const inFolder = (doc: Document, name: string) =>
-  doc.folders.some((folder) => same(folder, name));
+  doc.folders.some((folder) => sameCategory(folder, name));
 
 export function addToCategory(docs: Document[], name: string) {
   return patchPapers(
@@ -95,7 +97,7 @@ export function removeFromCategory(docs: Document[], name: string) {
       .filter((doc) => inFolder(doc, name))
       .map((doc) => [
         doc,
-        { folders: doc.folders.filter((folder) => !same(folder, name)) },
+        { folders: doc.folders.filter((folder) => !sameCategory(folder, name)) },
       ]),
   );
 }
@@ -105,28 +107,82 @@ export const toggleCategoryFor = (docs: Document[], name: string) =>
     ? removeFromCategory(docs, name)
     : addToCategory(docs, name);
 
+let tagWrites = Promise.resolve();
+
+function queueTagWrite<T>(write: () => Promise<T>): Promise<T> {
+  const next = tagWrites.then(write);
+  tagWrites = next.then(
+    () => {},
+    () => {},
+  );
+  return next;
+}
+
+/** Each queued write reads the latest tags, not the snapshot from the click. */
+function writePaperTags(docs: Document[], edit: (tags: string[]) => string[]) {
+  const ids = new Set(docs.map((doc) => doc.id));
+  return queueTagWrite(() =>
+    patchPapers(
+      useReaderStore
+        .getState()
+        .documents.filter((doc) => ids.has(doc.id))
+        .flatMap((doc) => {
+          const tags = edit(doc.tags);
+          return tags.length !== doc.tags.length
+            ? [[doc, { tags }] as const]
+            : [];
+        }),
+    ),
+  );
+}
+
 /** Adds every missing name to each document in one patch. */
 export function addTags(docs: Document[], names: string[]) {
   names = names.map((name) => name.trim()).filter(Boolean);
-  return patchPapers(
-    docs.flatMap((doc) => {
-      const tags = [...doc.tags];
-      for (const name of names)
-        if (!tags.some((tag) => same(tag, name))) tags.push(name);
-      return tags.length > doc.tags.length ? [[doc, { tags }] as const] : [];
-    }),
-  );
+  return writePaperTags(docs, (current) => {
+    const tags = [...current];
+    for (const name of names)
+      if (!tags.some((tag) => sameTag(tag, name))) tags.push(name);
+    return tags;
+  });
 }
+
 export function removeTag(docs: Document[], name: string) {
-  return patchPapers(
-    docs
-      .filter((doc) => hasTag(doc, name))
-      .map((doc) => [
-        doc,
-        { tags: doc.tags.filter((tag) => !same(tag, name)) },
-      ]),
+  return writePaperTags(docs, (tags) =>
+    tags.filter((tag) => !sameTag(tag, name)),
   );
 }
+
+export function removeLibraryTag(name: string, expectedDocumentIds: string[]) {
+  return queueTagWrite(async () => {
+    try {
+      const result = await api.changeLibraryTag(
+        "papers",
+        name,
+        undefined,
+        expectedDocumentIds,
+      );
+      const ids = new Set(expectedDocumentIds);
+      const withoutTag = (doc: Document) =>
+        ids.has(doc.id)
+          ? { ...doc, tags: doc.tags.filter((tag) => !sameTag(tag, name)) }
+          : doc;
+      // Queued edits need the committed tags even if refreshing fails.
+      const state = useReaderStore.getState();
+      state.setDocuments(state.documents.map(withoutTag));
+      state.setTrash(state.trash.map(withoutTag));
+      return result;
+    } finally {
+      const refreshed = await Promise.allSettled([
+        refreshLibrary(),
+        refreshTrash(),
+      ]);
+      if (refreshed.some((result) => result.status === "rejected"))
+        toast.error("无法刷新论文库");
+    }
+  });
+}
+
 export const toggleTagFor = (docs: Document[], name: string) =>
   docs.every((doc) => hasTag(doc, name))
     ? removeTag(docs, name)

@@ -4811,6 +4811,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         from: string;
+                        /** @description For paper tag removal, return 409 without changing any document if the affected document IDs differ from the preview. */
+                        expectedDocumentIds?: string[];
                         to?: string;
                     };
                 };

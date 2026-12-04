@@ -5231,6 +5231,12 @@
                               "properties":
                                 {
                                   "from": { "type": "string", "minLength": 1 },
+                                  "expectedDocumentIds":
+                                    {
+                                      "type": "array",
+                                      "items": { "type": "string" },
+                                      "description": "For paper tag removal, return 409 without changing any document if the affected document IDs differ from the preview.",
+                                    },
                                   "to":
                                     {
                                       "type": "string",

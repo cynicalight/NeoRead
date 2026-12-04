@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import type { Document, Processing } from "@neoread/core";
 import { updateLibraryPreferences, useReaderStore } from "../store";
 import { PaperLibrary } from "./PaperLibrary";
-import { deleteCategory, renameCategory } from "./actions";
+import { addTags, deleteCategory, renameCategory } from "./actions";
 import { doubleClickWindow } from "../DetailSheet";
 import { PaperSidebar } from "./PaperSidebar";
 import { usePaperUI } from "./state";
@@ -76,6 +76,7 @@ let jobs = new Map<string, Processing>();
 const openMany = vi.fn();
 function Harness({ navOpen = true }: { navOpen?: boolean } = {}) {
   const documents = useReaderStore((s) => s.documents);
+  const trash = useReaderStore((s) => s.trash);
   return (
     <>
       {navOpen && (
@@ -89,7 +90,7 @@ function Harness({ navOpen = true }: { navOpen?: boolean } = {}) {
       )}
       <PaperLibrary
         documents={documents}
-        trash={[]}
+        trash={trash}
         jobs={jobs}
         loading={false}
         openDocument={open}
@@ -129,6 +130,7 @@ beforeEach(async () => {
   );
   useReaderStore.setState({
     documents: docs,
+    trash: [],
     libraryPreferences: {
       mode: "papers",
       papers: { sort: "title", layout: "card" },
@@ -218,6 +220,250 @@ const menuItem = (label: string) =>
   [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
     (item) => item.textContent === label,
   )!;
+
+it("keeps a selected tag removable after its last paper loses the tag", async () => {
+  await act(async () => {
+    useReaderStore.setState({
+      documents: [
+        { ...docs[0], tags: ["Draft"] },
+        { ...docs[1], tags: ["Keep"] },
+      ],
+      libraryPreferences: { papers: { layout: "table", columns: ["tags"] } },
+    });
+    usePaperUI.setState({ tagFilter: { tags: ["Draft"], match: "any" } });
+  });
+  await act(async () => row(docs[0].title).click());
+  await act(async () => button("删除标签 Draft").click());
+  expect(api.update).toHaveBeenCalledWith("a", { tags: [] });
+
+  await act(async () => button("按标签筛选").click());
+  const popover = document.querySelector('[data-slot="popover-content"]')!;
+  const tagOption = (name: string) =>
+    popover.querySelector<HTMLButtonElement>(`[aria-label="筛选标签 ${name}"]`)!;
+  const allTags = [...popover.querySelectorAll("button")].find(
+    (control) => control.textContent === "显示全部标签",
+  )!;
+  await act(async () => allTags.click());
+  expect(tagOption("Draft")?.getAttribute("aria-pressed")).toBe("true");
+  await act(async () => tagOption("Keep").click());
+  expect(usePaperUI.getState().tagFilter.tags).toEqual(["Draft", "Keep"]);
+  await act(async () => tagOption("Draft").click());
+  expect(usePaperUI.getState().tagFilter.tags).toEqual(["Keep"]);
+  expect(row(docs[1].title)).not.toBeNull();
+});
+
+it("finishes a pending batch tag save before removing another tag from the library", async () => {
+  let savedPapers = docs.map((doc) => ({ ...doc, tags: ["Draft"] }));
+  let resumeWrite!: () => void;
+  const pendingWrite = new Promise<void>((resolve) => {
+    resumeWrite = resolve;
+  });
+  function saveTags(id: string, tags: string[]) {
+    const saved = { ...savedPapers.find((doc) => doc.id === id)!, tags };
+    savedPapers = savedPapers.map((doc) => (doc.id === id ? saved : doc));
+    return saved;
+  }
+  vi.mocked(api.documents).mockImplementation(async () => savedPapers);
+  vi.mocked(api.update)
+    .mockImplementationOnce(async (id, patch) => saveTags(id, patch.tags!))
+    .mockImplementationOnce(async (id, patch) => {
+      await pendingWrite;
+      return saveTags(id, patch.tags!);
+    })
+    .mockImplementationOnce(async (id, patch) => saveTags(id, patch.tags!));
+  vi.mocked(api.changeLibraryTag).mockImplementationOnce(async () => {
+    savedPapers = savedPapers.map((doc) => ({
+      ...doc,
+      tags: doc.tags.filter((tag) => tag !== "Draft"),
+    }));
+    return { changed: savedPapers.length };
+  });
+  await act(async () => {
+    useReaderStore.setState({
+      documents: savedPapers,
+      libraryPreferences: { papers: { layout: "table", columns: ["tags"] } },
+    });
+  });
+
+  let adding!: Promise<number>;
+  let laterEdit: Promise<number> | undefined;
+  let removalStartedEarly: boolean;
+  try {
+    await act(async () => {
+      adding = addTags(savedPapers, ["Keep"]);
+    });
+    expect(api.update).toHaveBeenCalledTimes(2);
+    await act(async () => button("按标签筛选").click());
+    const remove = document.querySelector<HTMLButtonElement>(
+      '[aria-label="从论文库移除标签 #Draft"]',
+    )!;
+    await act(async () => remove.click());
+    const confirm = [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ].find((control) => control.textContent === "确认移除")!;
+    await act(async () => confirm.click());
+    removalStartedEarly = vi.mocked(api.changeLibraryTag).mock.calls.length > 0;
+    await act(async () => {
+      laterEdit = addTags([savedPapers[1]], ["Later"]);
+    });
+  } finally {
+    await act(async () => {
+      resumeWrite();
+      await adding;
+      await laterEdit;
+    });
+  }
+  expect(removalStartedEarly).toBe(false);
+  expect(api.changeLibraryTag).toHaveBeenCalledExactlyOnceWith(
+    "papers",
+    "Draft",
+    undefined,
+    ["a", "b"],
+  );
+  expect(savedPapers.map((doc) => doc.tags)).toEqual([
+    ["Keep"],
+    ["Keep", "Later"],
+  ]);
+});
+
+it("confirms library-wide paper tag removal across views, with the count and referenced smart categories", async () => {
+  expect(button("管理论文标签")).toBeUndefined();
+  const papers = Array.from({ length: 30 }, (_, i) =>
+    paper({
+      id: String(i),
+      title: `Paper ${i}`,
+      tags: i < 12 ? ["Draft", "Keep"] : [],
+    }),
+  );
+  await act(async () => {
+    useReaderStore.setState({
+      documents: papers.slice(1),
+      trash: [papers[0]],
+      libraryPreferences: {
+        mode: "papers",
+        papers: {
+          layout: "table",
+          columns: ["tags"],
+          smartCategories: [
+            ...Array.from({ length: 30 }, (_, i) => ({
+              id: "draft-" + i,
+              name: "待审论文智能分类 " + i,
+              tags: ["draft", "Keep"],
+            })),
+            { id: "b", name: "已审", tags: ["Keep"] },
+          ],
+        },
+      },
+    });
+    usePaperUI.setState({
+      query: "Paper 29",
+      tagFilter: { tags: [], match: "any" },
+    });
+  });
+  const inDialog = (label: string) =>
+    [
+      ...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'),
+    ].find((b) => b.textContent?.trim() === label)!;
+  const selectDraft = async () => {
+    const trigger = button("按标签筛选");
+    await act(async () => trigger.click());
+    const popover = document.querySelector('[data-slot="popover-content"]')!;
+    expect(popover.textContent).toContain("当前范围暂无标签");
+    const manage = [...popover.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "显示全部标签",
+    );
+    expect(manage).toBeDefined();
+    await act(async () => manage!.click());
+    const remove = popover.querySelector<HTMLButtonElement>(
+      '[aria-label="从论文库移除标签 #Draft"]',
+    )!;
+    expect(remove).toBeDefined();
+    await act(async () => remove.click());
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    const confirmation =
+      document.querySelector('[role="dialog"]')!.textContent!;
+    expect(
+      document.querySelector('[data-slot="dialog-title"]')?.textContent,
+    ).toBe("移除标签 #Draft");
+    expect(confirmation).toContain("12 篇论文用了这个标签，其中 1 篇在回收站");
+    const details = document.querySelector(
+      '[role="region"][aria-label="相关论文和智能分类"]',
+    );
+    expect(details?.textContent).toContain("待审论文智能分类 29");
+    expect(details?.querySelectorAll(":scope > ul > li")).toHaveLength(12);
+    expect(details?.textContent).toContain("回收站");
+    expect(details?.contains(inDialog("确认移除"))).toBe(false);
+    expect(confirmation).not.toContain("已审");
+    const references = details?.querySelector<HTMLDetailsElement>("details");
+    expect(references?.open).toBe(false);
+    expect(references?.querySelector("summary")?.textContent).toContain(
+      "30 个智能分类按这个标签筛选",
+    );
+    expect(references?.querySelectorAll("li")).toHaveLength(30);
+    expect(references?.textContent).toContain("保留原来的筛选条件");
+  };
+  await selectDraft();
+  await act(async () => inDialog("Close").click());
+  expect(api.changeLibraryTag).not.toHaveBeenCalled();
+  await vi.waitFor(() =>
+    expect(document.activeElement).toBe(button("按标签筛选")),
+  );
+  for (const [title, id, view] of [
+    ["Paper 1", "1", "all"],
+    ["Paper 0", "0", "trash"],
+  ] as const) {
+    await selectDraft();
+    const preview = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[role="dialog"] li button'),
+    ).find((button) => button.textContent?.startsWith(title));
+    expect(preview).toBeDefined();
+    await act(async () => preview!.click());
+    expect(api.changeLibraryTag).not.toHaveBeenCalled();
+    expect(usePaperUI.getState().view).toBe(view);
+    if (view === "all") {
+      expect(usePaperUI.getState().selectedId).toBe(id);
+      expect(document.querySelector(".paper-detail")?.textContent).toContain(
+        title,
+      );
+    } else {
+      await vi.waitFor(() =>
+        expect(document.activeElement?.getAttribute("data-trash-id")).toBe(id),
+      );
+    }
+    await act(async () =>
+      usePaperUI.setState({ selectedId: null, view: "all", query: "Paper 29" }),
+    );
+  }
+  await selectDraft();
+  await act(async () =>
+    usePaperUI
+      .getState()
+      .setTagFilter({ tags: ["Keep", "draft"], match: "any" }),
+  );
+  vi.mocked(api.changeLibraryTag).mockRejectedValueOnce(
+    new Error("使用这个标签的论文有变化，请核对列表后再确认"),
+  );
+  await act(async () => inDialog("确认移除").click());
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(usePaperUI.getState().tagFilter.tags).toEqual(["Keep", "draft"]);
+  expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
+    "11 篇",
+  );
+  vi.mocked(api.changeLibraryTag).mockResolvedValueOnce({ changed: 11 });
+  await act(async () => inDialog("确认移除").click());
+  expect(api.changeLibraryTag).toHaveBeenLastCalledWith(
+    "papers",
+    "Draft",
+    undefined,
+    Array.from({ length: 11 }, (_, i) => String(i + 1)),
+  );
+  expect(api.update).not.toHaveBeenCalled();
+  expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
+  expect(usePaperUI.getState().tagFilter).toEqual({
+    tags: ["Keep"],
+    match: "any",
+  });
+});
 
 it("shows details on click and saves an edited field as manual metadata", async () => {
   await act(async () => row("Attention Is All You Need").click());
