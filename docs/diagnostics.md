@@ -191,9 +191,9 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 ## Pi worker 管道通信
 
-`pi.worker.start` 记录 worker 的 `runId`、操作类别及进程号。`pi.worker.send` 对发送给 worker 的 `start`、`toolResult`、`checkpointAck` 等消息记录 `phase=start/finish`、耗时和安全 `errorCode`，不记录提示词、令牌、工具参数或结果正文。某次发送只有开始而没有结束时，可定位到宿主向 worker 写入管道的等待；仍需结合 worker 进程、工具活动和模型终态区分后续等待位置。
+`pi.worker.start` 记录本次操作的 `runId`、操作类别、进程号及是否复用常驻 worker。常驻进程单独记录 `pi.resident.ready`、`pi.resident.exit` 和启动失败，便于区分单轮模型错误与进程退出。`pi.worker.send` 对发送给 worker 的 `start`、`toolResult`、`checkpointAck` 等消息记录 `phase=start/finish`、耗时和安全 `errorCode`，不记录提示词、令牌、工具参数或结果正文。某次发送只有开始而没有结束时，可定位到宿主向 worker 写入管道的等待；仍需结合 worker 进程、工具活动和模型终态区分后续等待位置。
 
-宿主独立持续读取 worker 的 stdout，再按原顺序处理事件。这样在回传 PDF 图片等大工具结果时，worker 同时发送的检查点仍能被接收，避免 Windows 双向管道背压互相等待。正常完成须读到 stdout EOF 并确认进程正常退出；取消或协议失败时主动关闭管道、等待读取协程退出并回收 worker。provider 完成及本地保存后才确认回答完成的约定不变。
+宿主独立持续读取 worker 的 stdout，再按原顺序处理事件。这样在回传 PDF 图片等大工具结果时，worker 同时发送的检查点仍能被接收，避免 Windows 双向管道背压互相等待。常驻 worker 清理本轮会话后发送终态，再接收下一轮；一次性 worker 还须读到 stdout EOF 并确认进程正常退出。取消或协议失败时宿主关闭管道并回收进程，常驻 worker 由 Go 重新启动。Provider 完成及本地保存后才确认回答完成。
 
 ## 联网搜索配置与权限
 

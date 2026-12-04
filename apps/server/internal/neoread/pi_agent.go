@@ -7,15 +7,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"neoread.local/server/internal/runtimeenv"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
 
 // pi owns the model/tool loop; NeoRead owns tools, credentials and accepted state.
-// Each run has an isolated worker. Only a successful, settled result is returned
+// Each run has isolated session state. Only a successful, settled result is returned
 // for the caller's message + continuation transaction.
 type piRequest struct {
 	DisableRetry       bool                `json:"disableRetry,omitempty"`
@@ -79,7 +77,11 @@ var piRuntimePaths = func() (node, worker string, err error) {
 	return os.Getenv("NEOREAD_NODE"), os.Getenv("NEOREAD_AGENT"), nil
 }
 
-func runPiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error)) (result piEvent, err error) {
+func runPiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error)) (piEvent, error) {
+	return exchangePiOperation(ctx, root, operation, runID, request, durable, event, tool, nil)
+}
+
+func exchangePiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error), process *piWorkerProcess) (result piEvent, err error) {
 	started := time.Now()
 	failure := piFailureDiagnostics{Phase: "worker_start", ReasonCode: "worker_failed"}
 	partialOutput, canContinue := false, false
@@ -101,62 +103,40 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 		failure.ReasonCode = reason
 		return generationError(ErrorProtocol, message)
 	}
-	node, worker, err := piRuntimePaths()
-	if err != nil {
-		return piEvent{}, err
-	}
-	if node == "" || worker == "" {
-		return piEvent{}, generationError(ErrorConfiguration, "pi 运行时不可用，请重新构建或安装 NeoRead")
-	}
-	work, err := os.MkdirTemp(filepath.Join(root, "ai-work"), "pi-")
-	if err != nil {
-		return piEvent{}, err
-	}
-	defer os.RemoveAll(work)
-	child, cancel := context.WithCancel(ctx)
-	defer cancel()
-	cmd := runtimeenv.CommandContext(child, node, worker)
-	// Node fetch needs its startup flag to use the desktop proxy environment.
-	// Keep local model endpoints direct even when the worker runs outside Electron.
-	bypass := os.Getenv("no_proxy")
-	if bypass == "" {
-		bypass = os.Getenv("NO_PROXY")
-	}
-	bypass = strings.Trim(bypass+",localhost,127.0.0.1,[::1]", ",")
-	cmd.Dir, cmd.Stderr = work, io.Discard
-	cmd.Env = append(os.Environ(),
-		"ELECTRON_RUN_AS_NODE=1",
-		"NODE_USE_ENV_PROXY=1",
-		"NO_PROXY="+bypass,
-		"no_proxy="+bypass,
-	)
-	cmd.WaitDelay = 3 * time.Second
-	input, err := cmd.StdinPipe()
-	if err != nil {
-		return piEvent{}, err
-	}
-	output, err := cmd.StdoutPipe()
-	if err != nil {
-		return piEvent{}, err
-	}
-	if err = cmd.Start(); err != nil {
-		return piEvent{}, generationError(ErrorConfiguration, "无法启动 pi 运行时")
+	message := map[string]any{"type": operation, "input": request}
+	resident := process != nil
+	settled := false
+	if resident {
+		// A cancelled exchange may be writing a large tool result to stdin. Killing
+		// the child unblocks both pipes and the supervisor replaces it.
+		stop := context.AfterFunc(ctx, process.abort)
+		defer func() {
+			if !stop() || !settled {
+				process.abort()
+				<-process.reaped
+			}
+		}()
+		work, err := os.MkdirTemp(process.work, "run-")
+		if err != nil {
+			return piEvent{}, generationError(ErrorConfiguration, "无法创建 pi 工作目录")
+		}
+		defer os.RemoveAll(work)
+		message["workDir"] = work
+	} else {
+		process, err = startPiWorkerProcess(ctx, root)
+		if err != nil {
+			return piEvent{}, err
+		}
+		defer func() {
+			if !settled {
+				process.abort()
+				_ = process.wait()
+			}
+		}()
 	}
 	failure.Phase, failure.ReasonCode = "worker_stream", "worker_interrupted"
-	frames := newPiOutputReader(output)
-	slog.InfoContext(ctx, "pi.worker.start", "runId", runID, "operation", operation, "pid", cmd.Process.Pid)
-	// Reap on every exit, including malformed output and canceled tools.
-	waited := false
-	defer func() {
-		if !waited {
-			cancel()
-			_ = input.Close()
-			_ = output.Close()
-			<-frames.done
-			_ = cmd.Wait()
-		}
-	}()
-	encoder := json.NewEncoder(input)
+	slog.InfoContext(ctx, "pi.worker.start", "runId", runID, "operation", operation, "pid", process.cmd.Process.Pid, "resident", resident)
+	encoder := json.NewEncoder(process.input)
 	send := func(kind string, value any) error {
 		started := time.Now()
 		slog.InfoContext(ctx, "pi.worker.send", "runId", runID, "operation", operation, "kind", kind, "phase", "start")
@@ -177,14 +157,14 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 		slog.Log(ctx, level, "pi.worker.send", "runId", runID, "operation", operation, "kind", kind, "phase", "finish", "durationMs", time.Since(started).Milliseconds(), "errorCode", errorCode)
 		return err
 	}
-	if err = send(operation, map[string]any{"type": operation, "input": request}); err != nil {
+	if err = send(operation, message); err != nil {
 		return piEvent{}, err
 	}
 	var complete piEvent
 	seen := map[string]bool{}
 	checkpoints := map[string]bool{}
 	for {
-		line, readErr := frames.next(ctx)
+		line, readErr := process.frames.next(ctx)
 		if readErr == io.EOF && len(line) == 0 {
 			break
 		}
@@ -236,6 +216,10 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 			if operation == "start" && (strings.TrimSpace(e.Text) == "" || len(e.Entries) == 0 || !json.Valid(e.Entries)) {
 				return piEvent{}, reject("invalid_completion", "pi 未返回完整回答和会话状态")
 			}
+			if resident {
+				settled = true
+				return e, nil
+			}
 			complete = e
 		case "error":
 			failure.Phase, failure.ReasonCode = "completion", "worker_error"
@@ -252,6 +236,7 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 			if err := ctx.Err(); err != nil {
 				return piEvent{}, err
 			}
+			settled = resident
 			switch e.ErrorCode {
 			case ErrorAuthentication, ErrorPermission:
 				return piEvent{}, generationError(e.ErrorCode, "模型授权失效，请检查连接后重试")
@@ -294,11 +279,11 @@ func runPiOperation(ctx context.Context, root, operation, runID string, request 
 			return piEvent{}, reject("unexpected_event", "pi 返回了未知事件")
 		}
 	}
-	// Wait closes StdoutPipe; only call it after the reader has drained it.
-	<-frames.done
-	_ = input.Close()
-	err = cmd.Wait()
-	waited = true
+	if resident {
+		return piEvent{}, generationError(ErrorUpstream, "pi 运行中断，回答未保存")
+	}
+	err = process.wait()
+	settled = true
 	if ctx.Err() != nil {
 		return piEvent{}, ctx.Err()
 	}
@@ -495,7 +480,6 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		request.Entries = cp.Entries
 	}
 	request.System = webInstructions(request.System, in.Chat.WebSearch)
-	root := in.Chat.server.Store.Root
 	checkpointFingerprint := ""
 	if request.DurableCheckpoints {
 		doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
@@ -522,7 +506,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 	}
 	workerCanContinue := false
-	complete, err := runPiWorker(ctx, root, request, func(e piEvent) error {
+	complete, err := in.Chat.server.runPiGeneration(ctx, request, func(e piEvent) error {
 		switch e.Type {
 		case "tool_rejected":
 			_, err := in.Chat.logRejectedLibraryTool(ctx, e.Name, request.RunID+":"+e.ID, piRequestHasTool(request, e.Name))
@@ -697,7 +681,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 }
 
 // Non-document calls use the same worker without session checkpoints or tools.
-func streamPiPrompt(ctx context.Context, root string, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
+func (s *Server) streamPiPrompt(ctx context.Context, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
 	request, _, _ := newPiRequest(c, req)
 	request.Prompt, request.System = in.Prompt, in.systemPrompt()
 	request.DisableRetry = true
@@ -706,7 +690,7 @@ func streamPiPrompt(ctx context.Context, root string, c APIConnection, req compl
 	}
 	var reasoning strings.Builder
 	var published strings.Builder
-	result, err := runPiWorker(ctx, root, request, func(e piEvent) error {
+	result, err := s.runPiGeneration(ctx, request, func(e piEvent) error {
 		switch e.Type {
 		case "draft":
 			if e.Reset {

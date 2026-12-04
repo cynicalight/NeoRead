@@ -2,7 +2,7 @@
 
 ## 内置 Pi 与模型连接
 
-当前模型生成由内置 Pi worker 执行。设置中的 ChatGPT、Claude 和 Kimi Code 账号使用 Pi SDK 授权。OpenAI、Anthropic、Kimi 开放平台及兼容服务通过同一个 API 入口填写地址、协议和 Key。Go 服务在私有临时目录运行 worker，通过版本化 JSONL 交换请求、模型事件、工具调用与会话进度。模型侧读取工具仍由 Go 校验文档、会话、权限及预算。前端继续订阅同一 SSE 事件，保存以模型完成和本地事务提交为准。
+当前模型生成由内置 Pi worker 执行。设置中的 ChatGPT、Claude 和 Kimi Code 账号使用 Pi SDK 授权。OpenAI、Anthropic、Kimi 开放平台及兼容服务通过同一个 API 入口填写地址、协议和 Key。桌面 Go 服务启动后在后台拉起常驻 worker，通过版本化 JSONL 交换请求、模型事件、工具调用与会话进度。常驻进程串行执行生成请求，并发请求可启动一次性 worker。每次生成使用独立临时目录和会话，继续从 Go 传入已保存的会话状态。模型侧读取工具仍由 Go 校验文档、会话、权限及预算。前端继续订阅同一 SSE 事件，保存以模型完成和本地事务提交为准。
 
 `POST /api/ai/auth/{provider}` 通过 NDJSON 返回浏览器授权链接、设备验证码、`progress` 阶段（`authorizing` / `exchanging`）或终态。点击未连接卡片即发起登录，SDK 自动接收浏览器回调，不再暴露手动授权输入接口；浏览器成功页不代表本地连接已完成，只有换码、凭据保存和激活全部成功后才发送 `complete`。凭据以 NeoRead 连接为单位保存在本机。账号授权与 API Key 连接可并存，更换或断开连接会使旧能力结果失效，重新登录失败不替换旧连接。旧会话从已保存的消息和引用接续。
 
@@ -298,7 +298,7 @@ NEOREAD_TEST_STREAM_PROVIDER=kimi go test ./internal/neoread -run '^TestLiveAgen
 
 自有 Agent 通过 `apps/agent` 的 pi SDK worker 执行模型与工具循环。Go 用私有临时目录启动进程，通过版本化 JSONL stdio 传入配置、已接受的 pi entries 和允许的工具清单；密钥不放入命令行。worker 使用内存凭据、内存 SessionManager 和显式 ResourceLoader，不发现用户 pi 配置、skills、extensions、AGENTS.md 或默认 shell/文件工具。读取工具仍在 Go 中绑定当前文档、版本、权限、预算和审计。Pi 第 255 轮通过 steering 提醒模型优先补充必要证据并尽快完成，不直接终止或禁用工具；可恢复的工具参数和执行错误回填模型，取消、失效文档/尝试及不可关联的协议错误仍为失败。API 连接与推理强度规则沿用 NeoRead，禁止跨源请求和跟随重定向；CLI 后端继续使用自身协议与登录。
 
-每次运行使用独立 worker；Codex 同样使用独立运行缓存，已提交的原生 thread 可在下一轮恢复。pi 的 `prompt` 完成且 `waitForIdle` 收敛、worker 正常退出、最终答案完成来源记录解析后，Go 才在同一事务提交答案和 continuation。未匹配到已读来源的编号不导致失败，仅不生成跳转元数据；缺少正常终态、取消、超时、保存失败都不覆盖此前正式接受的 continuation；独立的私有运行checkpoint用于安全继续，不被当作成功助手消息。`done` 只在答案持久化后发送。运行事件也存入 SQLite，便于重新订阅已结束的 run；临时草稿不作为成功 assistant 消息保存。
+每次运行使用独立的 Pi 会话和临时目录。Pi 的 `prompt` 完成且 `waitForIdle` 收敛后，常驻进程发送本轮终态，一次性进程还需要正常退出。最终答案完成来源记录解析后，Go 才在同一事务提交答案和 continuation。未匹配到已读来源的编号不导致失败，仅不生成跳转元数据；缺少正常终态、取消、超时、保存失败都不覆盖此前正式接受的 continuation；独立的私有运行checkpoint用于安全继续，不被当作成功助手消息。`done` 只在答案持久化后发送。运行事件也存入 SQLite，便于重新订阅已结束的 run；临时草稿不作为成功 assistant 消息保存。
 
 pi 原生 entries 保留工具调用配对、推理协议字段及压缩记录。历史图片与其他工具结果一起保留在原生 entries；Pi 压缩决定哪些内容仍进入模型上下文。移除宿主正文、候选正文、思考、运行事件和 native entries 的固定字节上限，不新增裁剪或淘汰算法。
 

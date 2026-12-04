@@ -104,8 +104,8 @@ func (s *Server) taskGenerationService(config AIConfig, task modelTask) *Generat
 	}
 	g.recheck = s.recheckAfterFailure
 	g.connections["api"] = generationConnection{s.apiAgentAdapter(config, task), apiCapable(config, task, false), apiCapable(config, task, true), true}
-	g.connections["text-api"] = generationConnection{piFallbackAdapter{s.Store.Root, config.TextAPI}, capable(config, "text-api", false), false, true}
-	g.connections["image-api"] = generationConnection{piFallbackAdapter{s.Store.Root, config.ImageAPI}, capable(config, "image-api", false), capable(config, "image-api", true), true}
+	g.connections["text-api"] = generationConnection{piFallbackAdapter{s, config.TextAPI}, capable(config, "text-api", false), false, true}
+	g.connections["image-api"] = generationConnection{piFallbackAdapter{s, config.ImageAPI}, capable(config, "image-api", false), capable(config, "image-api", true), true}
 	return g
 }
 
