@@ -5092,3 +5092,27 @@ textarea.paper-note-editor-input {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+/* Entering or leaving the reader: the library tray and the reader's centre
+   tray morph into each other (see tray-transition.ts). Names exist only during the
+   transition; background reader tabs never take part. */
+:root[data-tray-transition] .library-main,
+:root[data-tray-transition]
+  .reader-tab-panel:not([data-background])
+  .reading-pane {
+  view-transition-name: content-tray;
+}
+::view-transition-group(content-tray) {
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+::view-transition-old(content-tray),
+::view-transition-new(content-tray) {
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+  animation-duration: 220ms;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
+}
