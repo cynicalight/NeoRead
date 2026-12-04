@@ -295,7 +295,7 @@ it("finishes a pending batch tag save before removing another tag from the libra
     expect(api.update).toHaveBeenCalledTimes(2);
     await act(async () => button("按标签筛选").click());
     const remove = document.querySelector<HTMLButtonElement>(
-      '[aria-label="从论文库移除标签 Draft"]',
+      '[aria-label="从论文库移除标签 #Draft"]',
     )!;
     await act(async () => remove.click());
     const confirm = [
@@ -375,17 +375,19 @@ it("confirms library-wide paper tag removal across views, with the count and ref
     expect(manage).toBeDefined();
     await act(async () => manage!.click());
     const remove = popover.querySelector<HTMLButtonElement>(
-      '[aria-label="从论文库移除标签 Draft"]',
+      '[aria-label="从论文库移除标签 #Draft"]',
     )!;
     expect(remove).toBeDefined();
     await act(async () => remove.click());
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     const confirmation =
       document.querySelector('[role="dialog"]')!.textContent!;
-    expect(confirmation).toContain("12 篇");
-    expect(confirmation).toContain("回收站中有 1 篇");
+    expect(
+      document.querySelector('[data-slot="dialog-title"]')?.textContent,
+    ).toBe("移除标签 #Draft");
+    expect(confirmation).toContain("12 篇论文用了这个标签，其中 1 篇在回收站");
     const details = document.querySelector(
-      '[role="region"][aria-label="标签与影响范围"]',
+      '[role="region"][aria-label="相关论文和智能分类"]',
     );
     expect(details?.textContent).toContain("待审论文智能分类 29");
     expect(details?.querySelectorAll(":scope > ul > li")).toHaveLength(12);
@@ -395,10 +397,10 @@ it("confirms library-wide paper tag removal across views, with the count and ref
     const references = details?.querySelector<HTMLDetailsElement>("details");
     expect(references?.open).toBe(false);
     expect(references?.querySelector("summary")?.textContent).toContain(
-      "30 个智能分类使用此标签",
+      "30 个智能分类按这个标签筛选",
     );
     expect(references?.querySelectorAll("li")).toHaveLength(30);
-    expect(references?.textContent).toContain("分类仍会按此标签筛选");
+    expect(references?.textContent).toContain("保留原来的筛选条件");
   };
   await selectDraft();
   await act(async () => inDialog("取消").click());
@@ -439,7 +441,7 @@ it("confirms library-wide paper tag removal across views, with the count and ref
       .setTagFilter({ tags: ["Keep", "draft"], match: "any" }),
   );
   vi.mocked(api.changeLibraryTag).mockRejectedValueOnce(
-    new Error("影响篇数已变化"),
+    new Error("使用这个标签的论文有变化，请核对列表后再确认"),
   );
   await act(async () => inDialog("确认移除").click());
   expect(document.querySelector('[role="dialog"]')).not.toBeNull();

@@ -137,8 +137,8 @@ function PaperTagFilter({
                   size="icon-xs"
                   variant="ghost"
                   className="paper-tag-remove"
-                  aria-label={`从论文库移除标签 ${tag}`}
-                  title={`从论文库移除标签 ${tag}`}
+                  aria-label={`从论文库移除标签 #${tag}`}
+                  title={`从论文库移除标签 #${tag}`}
                   onClick={() => onRemove(tag)}
                 >
                   <X aria-hidden="true" className="relative size-2" />
