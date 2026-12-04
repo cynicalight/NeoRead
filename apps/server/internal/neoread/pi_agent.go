@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -331,6 +332,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	var imports *libraryImportRequest
 	if useLibrary {
 		imports = requestedLibraryImport(in.Chat.Question)
+		if imports == nil {
+			imports = &libraryImportRequest{}
+		}
+		imports.authorizePaper = sync.OnceValue(func() error {
+			return authorizeChatPaperImport(ctx, in.Chat.server.Store.Root, c, req, in.Chat.Question, in.UsageSink, in.UsageProvider)
+		})
 	}
 
 	endpoint := resolveAPIEndpoint(c)
@@ -467,7 +474,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		for _, d := range libraryToolDefinitions {
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		}
-		if imports != nil {
+		if len(imports.paths) > 0 {
 			d := libraryImportDefinition
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		}
