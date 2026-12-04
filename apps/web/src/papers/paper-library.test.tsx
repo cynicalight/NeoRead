@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import type { Document, Processing } from "@neoread/core";
 import { updateLibraryPreferences, useReaderStore } from "../store";
 import { PaperLibrary } from "./PaperLibrary";
-import { addTag, deleteCategory, renameCategory } from "./actions";
+import { addTags, deleteCategory, renameCategory } from "./actions";
 import { doubleClickWindow } from "../DetailSheet";
 import { PaperSidebar } from "./PaperSidebar";
 import { usePaperUI } from "./state";
@@ -290,7 +290,7 @@ it("finishes a pending batch tag save before removing another tag from the libra
   let removalStartedEarly: boolean;
   try {
     await act(async () => {
-      adding = addTag(savedPapers, "Keep");
+      adding = addTags(savedPapers, ["Keep"]);
     });
     expect(api.update).toHaveBeenCalledTimes(2);
     await act(async () => button("按标签筛选").click());
@@ -304,7 +304,7 @@ it("finishes a pending batch tag save before removing another tag from the libra
     await act(async () => confirm.click());
     removalStartedEarly = vi.mocked(api.changeLibraryTag).mock.calls.length > 0;
     await act(async () => {
-      laterEdit = addTag([savedPapers[1]], "Later");
+      laterEdit = addTags([savedPapers[1]], ["Later"]);
     });
   } finally {
     await act(async () => {

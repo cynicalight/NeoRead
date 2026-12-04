@@ -1291,6 +1291,7 @@ export function Workspace({
   // With document tabs, the active reader's controls live in the tab bar.
   const [tabHosts, setTabHosts] = useState<{
     actions: HTMLElement;
+    nav: HTMLElement;
     tab: HTMLElement;
   } | null>(null);
   useLayoutEffect(() => {
@@ -1298,10 +1299,11 @@ export function Workspace({
       active && tabsShown
         ? document.getElementById("document-tabbar-actions")
         : null;
+    const nav = actions && document.getElementById("document-tabbar-nav");
     const tab = actions
       ? document.getElementById(`document-tab-tools-${doc.id}`)
       : null;
-    setTabHosts(actions && tab ? { actions, tab } : null);
+    setTabHosts(actions && nav && tab ? { actions, nav, tab } : null);
   }, [active, tabsShown, doc.id]);
   const back = () => {
     void flushProgress()
@@ -1324,7 +1326,6 @@ export function Workspace({
         </Button>
       )}
       <div ref={setReadingToolbar} data-tour="reading-modes" />
-      <span className="toolbar-divider" />
       <IconButton label="添加书签" onClick={() => void annotate("bookmark")}>
         <BookmarkPlus />
       </IconButton>
@@ -1352,6 +1353,7 @@ export function Workspace({
           </div>
         </PopoverContent>
       </Popover>
+      <span className="toolbar-divider" />
       <IconButton
         label="Agent 与批注"
         active={right}
@@ -1390,6 +1392,18 @@ export function Workspace({
               </Button>,
               tabHosts.tab,
             )}
+          {tabHosts &&
+            createPortal(
+              <IconButton
+                label="目录与搜索"
+                active={left}
+                expanded={left}
+                onClick={() => setLeft(!left)}
+              >
+                <PanelLeft />
+              </IconButton>,
+              tabHosts.nav,
+            )}
         </>
       ) : (
         <header className="neoread-toolbar">
@@ -1423,6 +1437,8 @@ export function Workspace({
       <ResizablePanelGroup
         orientation="horizontal"
         className="neoread-panels"
+        // react-resizable-panels clips the group, cutting the tray shadows.
+        style={{ overflow: "visible" }}
         elementRef={panelGroup}
         defaultLayout={initialLayout.current}
         onLayoutChanged={(sizes, { isUserInteraction }) => {
@@ -1570,17 +1586,6 @@ export function Workspace({
               });
             }}
           >
-            {tabsShown && (
-              <div className="reader-edge-nav">
-                <IconButton
-                  label="目录与搜索"
-                  expanded={left}
-                  onClick={() => setLeft(!left)}
-                >
-                  <PanelLeft />
-                </IconButton>
-              </div>
-            )}
             {(() => {
               const ReadingView =
                 doc.type === "pdf" ? PDFReadingView : EPUBReadingView;

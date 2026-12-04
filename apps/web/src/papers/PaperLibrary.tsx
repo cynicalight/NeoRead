@@ -96,7 +96,7 @@ import {
   createCategory,
   importReference,
   looksLikeReference,
-  addTag,
+  addTags,
   removeFromCategory,
   savePaperPreferences,
   toggleTagFor,
@@ -1343,15 +1343,10 @@ export function PaperLibrary({
             ),
           )}
           onClose={() => setTagging(null)}
-          onSave={async (name) => {
-            const tag = name.trim().replace(/^#/, "");
-            if (!tag || [...tag].length > 40) {
-              toast.error("标签须为 1–40 个字符");
-              return false;
-            }
-            await addTag(
+          onSave={async (names) => {
+            await addTags(
               documents.filter((d) => tagging.includes(d.id)),
-              tag,
+              names,
             );
             return true;
           }}
@@ -1377,7 +1372,7 @@ export function PaperLibrary({
           count={naming.length}
           parent={ui.namingParent}
           onClose={() => ui.setNaming(null)}
-          onSave={(name) =>
+          onSave={([name]) =>
             createCategory(
               name,
               documents.filter((d) => naming.includes(d.id)),

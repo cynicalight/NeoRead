@@ -11,6 +11,7 @@ import {
 import { api } from "@neoread/api";
 import { readingSession } from "./reading-session";
 import { forgetProgress } from "./progress";
+import { trayTransition } from "./tray-transition";
 let openRevision = 0;
 type ClosedTabGroup = {
   tabs: { id: string; index: number }[];
@@ -98,19 +99,24 @@ export const useReaderStore = create<{
     }),
   openMany: (documents) => {
     ++openRevision;
-    set((state) => {
-      if (!documents.length) return state;
-      const active = documents[0];
-      return {
-        ...sessionPatch(
-          state.theme,
-          [...new Set([...state.tabIds, ...documents.map((d) => d.id)])],
-          active,
-        ),
-        visitedTabs: [...new Set([...state.visitedTabs, active.id])],
-        sessionReady: true,
-      };
-    });
+    const before = get();
+    const apply = () =>
+      set((state) => {
+        if (!documents.length) return state;
+        const active = documents[0];
+        return {
+          ...sessionPatch(
+            state.theme,
+            [...new Set([...state.tabIds, ...documents.map((d) => d.id)])],
+            active,
+          ),
+          visitedTabs: [...new Set([...state.visitedTabs, active.id])],
+          sessionReady: true,
+        };
+      });
+    // Leaving the library animates its tray into the reader's.
+    if (before.active || !documents.length) apply();
+    else trayTransition(apply);
   },
   closeTab: (id) => get().closeTabs([id]),
   moveTab: (id, index) =>
@@ -122,44 +128,55 @@ export const useReaderStore = create<{
       ids.splice(to, 0, id);
       return sessionPatch(state.theme, ids, state.active);
     }),
-  closeTabs: (requested) =>
-    set((state) => {
-      const removing = new Set(requested);
-      const closed = state.tabIds.flatMap((id, index) =>
-        removing.has(id) ? [{ id, index }] : [],
-      );
-      if (!closed.length) return state;
-      const ids = state.tabIds.filter((id) => !removing.has(id));
-      const activeRemoved = state.active && removing.has(state.active.id);
-      const index = state.tabIds.indexOf(state.active?.id ?? "");
-      const neighbor =
-        state.tabIds.slice(index + 1).find((id) => !removing.has(id)) ??
-        state.tabIds
-          .slice(0, index)
-          .reverse()
-          .find((id) => !removing.has(id));
-      const active = activeRemoved
-        ? (state.documents.find((doc) => doc.id === neighbor) ?? null)
-        : state.active;
-      return {
-        ...sessionPatch(state.theme, ids, active),
-        visitedTabs: [
-          ...new Set([
-            ...state.visitedTabs.filter((id) => !removing.has(id)),
-            ...(active ? [active.id] : []),
-          ]),
-        ],
-        closedTabGroups: [
-          ...state.closedTabGroups,
-          {
-            tabs: closed,
-            activeId: activeRemoved
-              ? state.active!.id
-              : closed[closed.length - 1].id,
-          },
-        ].slice(-20),
-      };
-    }),
+  closeTabs: (requested) => {
+    const before = get();
+    const apply = () =>
+      set((state) => {
+        const removing = new Set(requested);
+        const closed = state.tabIds.flatMap((id, index) =>
+          removing.has(id) ? [{ id, index }] : [],
+        );
+        if (!closed.length) return state;
+        const ids = state.tabIds.filter((id) => !removing.has(id));
+        const activeRemoved = state.active && removing.has(state.active.id);
+        const index = state.tabIds.indexOf(state.active?.id ?? "");
+        const neighbor =
+          state.tabIds.slice(index + 1).find((id) => !removing.has(id)) ??
+          state.tabIds
+            .slice(0, index)
+            .reverse()
+            .find((id) => !removing.has(id));
+        const active = activeRemoved
+          ? (state.documents.find((doc) => doc.id === neighbor) ?? null)
+          : state.active;
+        return {
+          ...sessionPatch(state.theme, ids, active),
+          visitedTabs: [
+            ...new Set([
+              ...state.visitedTabs.filter((id) => !removing.has(id)),
+              ...(active ? [active.id] : []),
+            ]),
+          ],
+          closedTabGroups: [
+            ...state.closedTabGroups,
+            {
+              tabs: closed,
+              activeId: activeRemoved
+                ? state.active!.id
+                : closed[closed.length - 1].id,
+            },
+          ].slice(-20),
+        };
+      });
+    // Closing every tab from the reader returns to the library.
+    if (
+      before.active &&
+      requested.includes(before.active.id) &&
+      before.tabIds.every((id) => requested.includes(id))
+    )
+      trayTransition(apply);
+    else apply();
+  },
   reopenTabs: () => {
     let opened: Document | null = null;
     set((state) => {
@@ -233,29 +250,34 @@ export const useReaderStore = create<{
     }),
   open: (active) => {
     ++openRevision;
-    set((state) => {
-      // Without tabs, a document replaces the current one and the library
-      // releases it, as before tabs existed.
-      if (!tabsEnabled(state.theme)) {
-        const ids = active ? [active.id] : [];
+    const before = get();
+    const apply = () =>
+      set((state) => {
+        // Without tabs, a document replaces the current one and the library
+        // releases it, as before tabs existed.
+        if (!tabsEnabled(state.theme)) {
+          const ids = active ? [active.id] : [];
+          return {
+            ...sessionPatch(state.theme, ids, active),
+            visitedTabs: ids,
+            sessionReady: true,
+          };
+        }
         return {
-          ...sessionPatch(state.theme, ids, active),
-          visitedTabs: ids,
+          ...sessionPatch(
+            state.theme,
+            active ? [...new Set([...state.tabIds, active.id])] : state.tabIds,
+            active,
+          ),
+          visitedTabs: active
+            ? [...new Set([...state.visitedTabs, active.id])]
+            : state.visitedTabs,
           sessionReady: true,
         };
-      }
-      return {
-        ...sessionPatch(
-          state.theme,
-          active ? [...new Set([...state.tabIds, active.id])] : state.tabIds,
-          active,
-        ),
-        visitedTabs: active
-          ? [...new Set([...state.visitedTabs, active.id])]
-          : state.visitedTabs,
-        sessionReady: true,
-      };
-    });
+      });
+    // Entering or leaving the library morphs its tray into the reader's.
+    if (!active !== !before.active) trayTransition(apply);
+    else apply();
   },
   setTheme: (patch) =>
     set((state) => ({ theme: { ...state.theme, ...patch } })),

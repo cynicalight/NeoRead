@@ -118,34 +118,39 @@ function queueTagWrite<T>(write: () => Promise<T>): Promise<T> {
   return next;
 }
 
-function writePaperTags(docs: Document[], name: string, adding: boolean) {
+/** Each queued write reads the latest tags, not the snapshot from the click. */
+function writePaperTags(docs: Document[], edit: (tags: string[]) => string[]) {
   const ids = new Set(docs.map((doc) => doc.id));
   return queueTagWrite(() =>
     patchPapers(
       useReaderStore
         .getState()
-        .documents.filter(
-          (doc) => ids.has(doc.id) && hasTag(doc, name) !== adding,
-        )
-        .map((doc) => [
-          doc,
-          {
-            tags: adding
-              ? [...doc.tags, name]
-              : doc.tags.filter((tag) => !sameTag(tag, name)),
-          },
-        ]),
+        .documents.filter((doc) => ids.has(doc.id))
+        .flatMap((doc) => {
+          const tags = edit(doc.tags);
+          return tags.length !== doc.tags.length
+            ? [[doc, { tags }] as const]
+            : [];
+        }),
     ),
   );
 }
 
-export function addTag(docs: Document[], name: string) {
-  name = name.trim();
-  return name ? writePaperTags(docs, name, true) : Promise.resolve(0);
+/** Adds every missing name to each document in one patch. */
+export function addTags(docs: Document[], names: string[]) {
+  names = names.map((name) => name.trim()).filter(Boolean);
+  return writePaperTags(docs, (current) => {
+    const tags = [...current];
+    for (const name of names)
+      if (!tags.some((tag) => sameTag(tag, name))) tags.push(name);
+    return tags;
+  });
 }
 
 export function removeTag(docs: Document[], name: string) {
-  return writePaperTags(docs, name, false);
+  return writePaperTags(docs, (tags) =>
+    tags.filter((tag) => !sameTag(tag, name)),
+  );
 }
 
 export function removeLibraryTag(name: string, expectedDocumentIds: string[]) {
@@ -181,7 +186,7 @@ export function removeLibraryTag(name: string, expectedDocumentIds: string[]) {
 export const toggleTagFor = (docs: Document[], name: string) =>
   docs.every((doc) => hasTag(doc, name))
     ? removeTag(docs, name)
-    : addTag(docs, name);
+    : addTags(docs, [name]);
 
 export const setReadingStatus = (
   docs: Document[],

@@ -79,7 +79,7 @@ import "./translation.css";
 
 import { AssistanceControls } from "./AssistanceControls";
 import { BookChapterControls } from "./BookChapterControls";
-import { chapterRange, chapterTitle, headingPages } from "./chapters";
+import { chapterRange, headingPages } from "./chapters";
 import { useChapterTranslation } from "./chapterTranslation";
 import { searchPDFBlocks } from "./pdf-search";
 import {
@@ -1287,7 +1287,6 @@ export function PDFReadingView({
           processing={processing}
           status={chapterStatus}
           stale={chapterStale}
-          title={bookChapter && chapterTitle(outline.current, bookChapter)}
           onRequest={async (retranslate = false) => {
             if (!bookChapter) return;
             const result = await api.translateRange(
