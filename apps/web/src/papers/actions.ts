@@ -6,11 +6,13 @@ import type {
   ReadingStatus,
 } from "@neoread/core";
 import { toast } from "sonner";
+import { sameTag } from "../library";
 import {
   refreshLibrary,
   refreshTrash,
   updateLibraryPreferences,
   useReaderStore,
+  verifyLibraryPreferences,
 } from "../store";
 import {
   categoryDrop,
@@ -20,7 +22,7 @@ import {
   removeCategoryPreferences,
   renameCategoryPreferences,
   hasTag,
-  tagKey,
+  sameCategory,
   inSmartCategory,
   validCategory,
   withinCategory,
@@ -80,9 +82,8 @@ export async function patchPapers(changes: [Document, Patch][]) {
   return changes.length - failed;
 }
 
-const same = (a: string, b: string) => tagKey(a) === tagKey(b);
 const inFolder = (doc: Document, name: string) =>
-  doc.folders.some((folder) => same(folder, name));
+  doc.folders.some((folder) => sameCategory(folder, name));
 
 export function addToCategory(docs: Document[], name: string) {
   return patchPapers(
@@ -97,7 +98,7 @@ export function removeFromCategory(docs: Document[], name: string) {
       .filter((doc) => inFolder(doc, name))
       .map((doc) => [
         doc,
-        { folders: doc.folders.filter((folder) => !same(folder, name)) },
+        { folders: doc.folders.filter((folder) => !sameCategory(folder, name)) },
       ]),
   );
 }
@@ -132,7 +133,7 @@ function writePaperTags(docs: Document[], name: string, adding: boolean) {
           {
             tags: adding
               ? [...doc.tags, name]
-              : doc.tags.filter((tag) => !same(tag, name)),
+              : doc.tags.filter((tag) => !sameTag(tag, name)),
           },
         ]),
     ),
@@ -156,6 +157,7 @@ export function changePaperLibraryTag(
   return queueTagWrite(async () => {
     try {
       let result = { changed: 0 };
+      if (to) await verifyLibraryPreferences();
       const prefs = paperPrefs();
       // Smart categories follow the new name. Like a folder move, they are
       // saved in the same transaction and queued with other preference writes.
@@ -174,7 +176,7 @@ export function changePaperLibraryTag(
                       tags: replacePaperTag(
                         // A rule already naming the target keeps it once.
                         category.tags.map((tag) =>
-                          same(tag, to) ? name : tag,
+                          sameTag(tag, to) ? name : tag,
                         ),
                         name,
                         to,
@@ -226,7 +228,7 @@ export function changePaperLibraryTag(
 export function replacePaperTag(tags: string[], name: string, to?: string) {
   let replacement = to;
   return tags.flatMap((tag) => {
-    if (!same(tag, name)) return tag;
+    if (!sameTag(tag, name)) return tag;
     const next = replacement;
     replacement = undefined;
     return next ?? [];

@@ -10,7 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
 import { addTag, patchPapers, savePaperPreferences } from "./papers/actions";
-import { togglePinned } from "./papers/model";
+import { hasTag, togglePinned } from "./papers/model";
 import { Field, TagChips } from "./papers/PaperDetail";
 import { relativeTime, wasOpened } from "./papers/format";
 import { CategoryDialog } from "./papers/CategoryDialog";
@@ -84,12 +84,7 @@ export function BookDetail({
           kind="tag"
           itemLabel="本图书"
           count={1}
-          suggestions={libraryTags(documents).filter(
-            (tag) =>
-              !doc.tags.some(
-                (existing) => existing.toLowerCase() === tag.toLowerCase(),
-              ),
-          )}
+          suggestions={libraryTags(documents).filter((tag) => !hasTag(doc, tag))}
           onClose={() => setTagging(false)}
           onSave={async (name) => {
             const tag = name.trim().replace(/^#/, "");

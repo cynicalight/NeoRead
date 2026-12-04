@@ -3370,6 +3370,63 @@ it("reloads preferences instead of saving old rules after a rename with an unkno
   });
 });
 
+it("recovers the committed smart rules before a second tag rename", async () => {
+  useReaderStore.setState({ libraryPreferences: draftRule });
+  vi.mocked(api.changeLibraryTag).mockRejectedValueOnce(
+    new Error("connection lost"),
+  );
+  vi.mocked(api.libraryPreferences)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new Error("still offline"));
+  await act(async () => {
+    await expect(
+      changePaperLibraryTag("Draft", "Final", ["a"]),
+    ).rejects.toThrow("connection lost");
+    await expect(
+      changePaperLibraryTag("Final", "Published", ["a"]),
+    ).rejects.toThrow("still offline");
+  });
+  expect(api.changeLibraryTag).toHaveBeenCalledTimes(1);
+
+  const persisted = {
+    ...draftRule.papers,
+    sort: "title" as const,
+    smartCategories: [{ id: "s", name: "Drafts", tags: ["Final", "Keep"] }],
+  };
+  let finishReload!: (value: LibraryPreferences) => void;
+  vi.mocked(api.libraryPreferences).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishReload = resolve;
+      }),
+  );
+  let renaming!: Promise<{ changed: number }>;
+  await act(async () => {
+    renaming = changePaperLibraryTag("Final", "Published", ["a"]);
+  });
+  await act(async () => {
+    const editing = savePaperPreferences((prefs) => ({
+      ...prefs,
+      layout: "table",
+    }));
+    finishReload({ mode: "papers", papers: persisted });
+    await Promise.all([renaming, editing]);
+  });
+  expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
+  const renamed = {
+    ...persisted,
+    smartCategories: [{ id: "s", name: "Drafts", tags: ["Published", "Keep"] }],
+  };
+  expect(api.changeLibraryTag).toHaveBeenLastCalledWith(
+    "papers",
+    "Final",
+    "Published",
+    ["a"],
+    renamed,
+  );
+  expect(useReaderStore.getState().libraryPreferences.papers).toEqual(renamed);
+});
+
 it("queues a category rename behind a pending folder move", async () => {
   let finish!: () => void;
   vi.mocked(api.changeLibraryFolder).mockImplementationOnce(

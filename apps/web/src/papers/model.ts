@@ -8,7 +8,7 @@ import type {
   Processing,
   ReadingStatus,
 } from "@neoread/core";
-import { matchTagBoard, tagKey } from "../library";
+import { matchTagBoard, sameTag, tagKey } from "../library";
 import {
   paperCreators,
   creatorName,
@@ -157,9 +157,10 @@ export function withinCategory(tag: string, name: string) {
   return a === b || a.startsWith(`${b}/`);
 }
 
-const sameName = (a: string, b: string) => tagKey(a) === tagKey(b);
+export const sameCategory = (a: string, b: string) =>
+  a.toLowerCase() === b.toLowerCase();
 export const hasTag = (doc: Pick<Document, "tags">, name: string) =>
-  doc.tags.some((tag) => sameName(tag, name));
+  doc.tags.some((tag) => sameTag(tag, name));
 
 /** A smart category holds the papers that carry every one of its tags. */
 export const inSmartCategory = (
@@ -183,7 +184,7 @@ export function matchesView(
     const name = view.slice(7);
     return doc.folders.some((folder) =>
       context.subcategories === false
-        ? sameName(folder, name)
+        ? sameCategory(folder, name)
         : withinCategory(folder, name),
     );
   }
@@ -584,7 +585,7 @@ export function categoryDrop(
   if (withinCategory(target, from))
     throw new Error("不能将分类移到自身或其子分类中");
   const parent = placement === "inside" ? target : categoryParent(target);
-  const path = sameName(parent, categoryParent(from))
+  const path = sameCategory(parent, categoryParent(from))
     ? from
     : [parent, categoryLeaf(from)].filter(Boolean).join("/");
   const ordered = flattenCategories(categoryTree(categories)).map(

@@ -5,6 +5,7 @@ export const tagKey = (name: string) =>
   name
     .replace(/[\u03a3\u0130]/g, (c) => (c === "\u03a3" ? "σ" : "i"))
     .toLowerCase();
+export const sameTag = (a: string, b: string) => tagKey(a) === tagKey(b);
 
 export function displayTitleTranslation(doc: Document) {
   const translation = doc.metadata.translatedTitle?.trim();

@@ -299,6 +299,19 @@ let pendingMigration: Promise<void> | undefined;
 // A failed migration may still have committed. If reloading failed too, older
 // snapshots must not be saved until the server's preferences are reloaded.
 let unverifiedPreferences = false;
+
+/** Finish any migration and recover its server-side result before using the rules. */
+export function verifyLibraryPreferences(): Promise<void> {
+  if (!unverifiedPreferences) return pendingMigration ?? Promise.resolve();
+  preferenceWrite = preferenceWrite.catch(() => {}).then(async () => {
+    if (!unverifiedPreferences) return;
+    const persisted = await api.libraryPreferences();
+    useReaderStore.getState().setLibraryPreferences(persisted);
+    unverifiedPreferences = false;
+  });
+  return preferenceWrite;
+}
+
 /**
  * Apply locally at once; writes are serialized so the last change wins.
  * `migrate` saves the paper preferences with a server-side label change.
@@ -307,6 +320,11 @@ export function updateLibraryPreferences(
   patch: Partial<LibraryPreferences>,
   migrate?: (papers: LibraryPreferences["papers"]) => Promise<unknown>,
 ) {
+  // The caller built this patch from stale preferences. Reload before accepting a retry.
+  if (unverifiedPreferences)
+    return verifyLibraryPreferences().then(() => {
+      throw new Error("论文库设置已从服务器重新载入，请重试");
+    });
   const state = useReaderStore.getState();
   const next = { ...state.libraryPreferences, ...patch };
   state.setLibraryPreferences(next);
@@ -317,12 +335,6 @@ export function updateLibraryPreferences(
     .catch(() => {})
     .then(async () => {
       await dependency;
-      if (unverifiedPreferences) {
-        const persisted = await api.libraryPreferences();
-        unverifiedPreferences = false;
-        useReaderStore.getState().setLibraryPreferences(persisted);
-        throw new Error("论文库设置已从服务器重新载入，请重试");
-      }
       if (migrate) await migrate(next.papers);
       else await api.saveLibraryPreferences(next);
     });
@@ -332,8 +344,8 @@ export function updateLibraryPreferences(
         state.setLibraryPreferences(state.libraryPreferences);
         // A lost response may follow a successful commit.
         const persisted = await api.libraryPreferences().catch(() => null);
+        unverifiedPreferences = !persisted;
         if (persisted) state.setLibraryPreferences(persisted);
-        else unverifiedPreferences = true;
         await refreshLibrary().catch(() => {});
         throw error;
       })
