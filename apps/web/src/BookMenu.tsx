@@ -16,7 +16,6 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "@neoread/ui/components/dropdown-menu";
-import { exportAnnotatedPDFWithToast } from "./annotated-pdf-export";
 import { reparseDocument } from "./reparse-document";
 import { revealFile } from "./papers/actions";
 
@@ -72,12 +71,6 @@ export function BookMenuItems({
         <FileDown />
         导出…
       </K.Item>
-      {doc.type === "pdf" && (
-        <K.Item onClick={() => void exportAnnotatedPDFWithToast(doc)}>
-          <FileDown />
-          导出带批注的 PDF
-        </K.Item>
-      )}
       {actions.move && (doc.type === "pdf" || doc.library === "papers") && (
         <K.Item
           onClick={() =>

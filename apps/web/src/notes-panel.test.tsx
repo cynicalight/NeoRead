@@ -13,6 +13,7 @@ vi.mock("@neoread/api", () => ({
     documentNote: vi.fn(async () => ({ body: "" })),
     saveDocumentNote: vi.fn(async (_id: string, body: string) => ({ body })),
   },
+  blockImageURL: (doc: string, block: string) => `/pub/${doc}/${block}.png`,
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const mark = (patch: Partial<Annotation>): Annotation => ({
@@ -83,6 +84,7 @@ const handlers = {
   onResolve: vi.fn(),
   onShowAnswer: vi.fn(),
   onExport: vi.fn(),
+  figures: new Map(),
 };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -402,4 +404,46 @@ it("keeps unsupported HTML visible as inert text in saved sidebar annotations", 
   const preview = host.querySelector(".note-card .message-markdown")!;
   expect(preview.textContent).toBe(note);
   expect(preview.querySelector("section")).toBeNull();
+});
+
+it("shows a figure note as its image and note, without the caption quote", async () => {
+  const figure = mark({
+    id: "fig",
+    kind: "note",
+    quote: "图",
+    note: "看这张图",
+    location: {
+      type: "pdf",
+      page: 2,
+      rects: [{ x: 0.1, y: 0.1, width: 0.5, height: 0.3 }],
+    },
+  });
+  await act(async () =>
+    root.render(
+      <NotesPanel
+        document={paper({ id: "p" })}
+        annotations={[figure]}
+        messages={[]}
+        deleting={new Set()}
+        answering={new Set()}
+        {...handlers}
+        figures={new Map([["fig", { id: "p2-b3", page: 2, label: "chart" }]])}
+      />,
+    ),
+  );
+  const card = host.querySelector(".note-card")!;
+  expect(card.querySelector(".note-quote")).toBeNull();
+  expect(card.querySelector("img")!.getAttribute("src")).toBe(
+    "/pub/p/p2-b3.png",
+  );
+  expect(card.textContent).toContain("看这张图");
+  await act(async () =>
+    card.querySelector<HTMLElement>(".note-figure")!.click(),
+  );
+  expect(handlers.onGo).toHaveBeenCalledWith(figure);
+  // A missing image falls back to the quote.
+  await act(async () => {
+    card.querySelector("img")!.dispatchEvent(new Event("error"));
+  });
+  expect(card.querySelector(".note-quote")?.textContent).toBe("图");
 });

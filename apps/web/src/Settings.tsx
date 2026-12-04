@@ -9,6 +9,7 @@ import { TranslationPromptSettings } from "./TranslationPromptSettings";
 import { CustomPromptSettings } from "./CustomPromptSettings";
 import { WebSearchSettings } from "./WebSearchSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { SettingsTarget } from "./settings-destinations";
 import { OCRSettings } from "./OCRSettings";
 import { LayoutSettings } from "./LayoutSettings";
 import { FormulaSettings } from "./FormulaSettings";
@@ -18,7 +19,6 @@ import {
   Bot,
   CircleCheck,
   Highlighter,
-  Library,
   LoaderCircle,
   Monitor,
   Pencil,
@@ -78,7 +78,7 @@ import {
   updateLibraryPreferences,
   useReaderStore,
 } from "./store";
-import { libraryModes } from "./LibraryModeSwitcher";
+import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
 import { Checkbox } from "@neoread/ui/components/checkbox";
 import { toast } from "sonner";
 import { savePaperPreferences } from "./papers/actions";
@@ -179,26 +179,31 @@ function BrandColorSetting({
 export function Settings({
   open,
   onOpenChange,
-  section,
+  target,
 }: {
   open: boolean;
   onOpenChange: (value: boolean) => void;
-  /** Opens on the given section, e.g. from a notification. */
-  section?: "ocr";
+  /** Opens on the given target, e.g. from a notification or quick search. */
+  target?: SettingsTarget;
 }) {
-  const [tab, setTab] = useState("agent");
+  const [tab, setTab] = useState<string>("agent");
   useLayoutEffect(() => {
-    if (open) setTab(section === "ocr" ? "reading" : "agent");
-  }, [open, section]);
-  useEffect(() => {
-    if (!open || section !== "ocr") return;
+    if (open) setTab(target?.tab ?? "agent");
+  }, [open, target?.tab]);
+  useLayoutEffect(() => {
+    if (!open || !target?.anchor || tab !== target.tab) return;
     const frame = requestAnimationFrame(() => {
-      const target = document.getElementById("settings-ocr");
-      target?.scrollIntoView({ block: "start" });
-      target?.focus({ preventScroll: true });
+      const element = document.getElementById(target.anchor!);
+      if (!element) return;
+      // Blocks other than OCR are not focus targets; the keyboard lands here.
+      element.tabIndex = -1;
+      element.focus({ preventScroll: true });
+      element.scrollIntoView({ block: "start" });
     });
     return () => cancelAnimationFrame(frame);
-  }, [open, section]);
+    // Runs after the tab switch above, so the panel the block lives in is shown.
+  }, [open, tab, target?.anchor, target?.tab]);
+
   const [providers, setProviders] = useState<Provider[]>([]);
   const [testing, setTesting] = useState<Map<string, "text" | "vision">>(
     new Map(),
@@ -876,7 +881,7 @@ export function Settings({
               诊断
             </TabsTrigger>
             <TabsTrigger value="papers">
-              <Library />
+              <LibraryIcon library={currentLibrary} />
               {libraryModes[currentLibrary].label}
             </TabsTrigger>
           </TabsList>
@@ -886,18 +891,20 @@ export function Settings({
             keepMounted
           >
             {window.neoreadDesktop?.proxySettings && (
-              <ProxySettings open={open} />
+              <div id="settings-proxy" data-settings-block>
+                <ProxySettings open={open} />
+              </div>
             )}
-            <section>
+            <section id="settings-paper-refresh" data-settings-block>
               <PaperRefreshSettings open={open} />
             </section>
-            <section>
+            <section id="settings-title-translation" data-settings-block>
               <PaperTitleTranslationSettings />
             </section>
-            <section>
+            <section id="settings-annotation-migration" data-settings-block>
               <LegacyAnnotationMigration />
             </section>
-            <section>
+            <section id="settings-logs" data-settings-block>
               <div className="flex items-start justify-between gap-3">
                 <h3 className="shrink-0 pt-2 text-sm font-medium">本地日志</h3>
                 <DiagnosticExport />
@@ -909,7 +916,7 @@ export function Settings({
             </section>
           </TabsContent>
           <TabsContent value="display" className="settings-panel" keepMounted>
-            <section>
+            <section id="settings-primary-mode" data-settings-block>
               <div className="flex items-center justify-between gap-3">
                 <h3
                   id="primary-library-label"
@@ -942,7 +949,7 @@ export function Settings({
                 </Tabs>
               </div>
             </section>
-            <section>
+            <section id="settings-appearance" data-settings-block>
               <AppearancePicker
                 theme={theme}
                 setTheme={setTheme}
@@ -950,7 +957,11 @@ export function Settings({
               />
               <BrandColorSetting theme={theme} setTheme={setTheme} />
             </section>
-            <section className="space-y-3">
+            <section
+              id="settings-display-toggles"
+              className="space-y-3"
+              data-settings-block
+            >
               <div className="flex items-center justify-between gap-3 text-sm">
                 <div>
                   <label id="bilingual-titles-label" htmlFor="bilingual-titles">
@@ -1000,7 +1011,11 @@ export function Settings({
                 />
               </div>
             </section>
-            <section className="space-y-3">
+            <section
+              id="settings-annotation"
+              className="space-y-3"
+              data-settings-block
+            >
               <div className="flex items-center justify-between gap-3 text-sm">
                 <div>
                   <span id="selection-toolbar-context-label">
@@ -1051,7 +1066,7 @@ export function Settings({
                 }}
               />
             </section>
-            <section>
+            <section id="settings-table-columns" data-settings-block>
               <fieldset>
                 <legend className="mb-1 text-sm font-medium">表格显示列</legend>
                 <div className="grid grid-cols-4 gap-x-4 gap-y-3">
@@ -1082,7 +1097,7 @@ export function Settings({
             </section>
           </TabsContent>
           <TabsContent value="reading" className="settings-panel" keepMounted>
-            <section>
+            <section id="settings-document-context" data-settings-block>
               <div className="flex items-center justify-between gap-3">
                 <h3
                   id="document-context-label"
@@ -1116,7 +1131,11 @@ export function Settings({
                 />
               </div>
             </section>
-            <section className="space-y-4">
+            <section
+              id="settings-reading-interaction"
+              className="space-y-4"
+              data-settings-block
+            >
               <h3 className="text-sm font-medium">阅读交互</h3>
               <div className="flex items-center justify-between gap-4 text-sm">
                 <span>多文档标签页</span>
@@ -1175,20 +1194,28 @@ export function Settings({
               </div>
             </section>
             <OCRSettings open={open} />
-            <LayoutSettings theme={theme} setTheme={setTheme} />
-            <FormulaSettings theme={theme} setTheme={setTheme} />
-            <section>
+            <div id="settings-layout" data-settings-block>
+              <LayoutSettings theme={theme} setTheme={setTheme} />
+            </div>
+            <div id="settings-formula" data-settings-block>
+              <FormulaSettings theme={theme} setTheme={setTheme} />
+            </div>
+            <section id="settings-highlight-colors" data-settings-block>
               <HighlightColorsEditor />
             </section>
           </TabsContent>
           <TabsContent value="papers" className="settings-panel" keepMounted>
             {window.neoreadDesktop?.libraryLocation && (
-              <LibraryLocationSettings open={open} />
+              <div id="settings-library-location" data-settings-block>
+                <LibraryLocationSettings open={open} />
+              </div>
             )}
             {currentLibrary === "papers" && (
               <>
-                <CitePluginSettings open={open} />
-                <section>
+                <div id="settings-cite-plugin" data-settings-block>
+                  <CitePluginSettings open={open} />
+                </div>
+                <section id="settings-import" data-settings-block>
                   <h3 className="mb-3 text-sm font-medium">导入设置</h3>
                   <label className="flex items-center justify-between gap-4 text-sm">
                     <span>
@@ -1228,7 +1255,7 @@ export function Settings({
                   </label>
                   <AutoTranslationSettings theme={theme} setTheme={setTheme} />
                 </section>
-                <section>
+                <section id="settings-journal-rank" data-settings-block>
                   <h3 className="mb-3 text-sm font-medium">期刊指标</h3>
                   <div className="flex items-center justify-between gap-4 text-sm">
                     <span>
@@ -1354,25 +1381,12 @@ export function Settings({
                           </label>
                         ))}
                       </div>
-                      {journalRank.hasKey && (
-                        <Button
-                          className="mt-4"
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            window.dispatchEvent(
-                              new Event("neoread:journal-rank-refresh"),
-                            )
-                          }
-                        >
-                          <RefreshCw />
-                          刷新当前列表的期刊指标
-                        </Button>
-                      )}
                     </>
                   )}
                 </section>
-                <PaperServiceSettings open={open} />
+                <div id="settings-paper-service" data-settings-block>
+                  <PaperServiceSettings open={open} />
+                </div>
               </>
             )}
           </TabsContent>
@@ -1382,7 +1396,7 @@ export function Settings({
               data-deck-open={deckOpen}
               data-detecting={!probed || loading || testing.size > 0}
             >
-              <div data-tour="agent-connection">
+              <div id="settings-agent-connection" data-tour="agent-connection">
                 <div className="mb-3 flex items-center justify-between">
                   <h3 className="text-sm font-medium">Agent 连接</h3>
                   <Button
@@ -1624,7 +1638,7 @@ export function Settings({
               </div>
               {config && (
                 <div className="mt-4 flex flex-col gap-2">
-                  <div data-tour="task-models">
+                  <div id="settings-task-models" data-tour="task-models">
                     <TaskModels
                       disabled={saving || testing.size > 0}
                       refreshKey={modelRefresh}
@@ -1635,33 +1649,41 @@ export function Settings({
               )}
             </section>
             {config && (
-              <WebSearchSettings
-                value={config.webSearch}
-                disabled={aiModelSaving || (saving && !searchSaving)}
-                onSave={async (webSearch) => {
-                  setSearchSaving(true);
-                  try {
-                    return await saveConfig(
-                      (latest) => ({ ...latest, webSearch }),
-                      false,
-                    );
-                  } finally {
-                    setSearchSaving(false);
-                  }
-                }}
-              />
+              <div id="settings-web-search" data-settings-block>
+                <WebSearchSettings
+                  value={config.webSearch}
+                  disabled={aiModelSaving || (saving && !searchSaving)}
+                  onSave={async (webSearch) => {
+                    setSearchSaving(true);
+                    try {
+                      return await saveConfig(
+                        (latest) => ({ ...latest, webSearch }),
+                        false,
+                      );
+                    } finally {
+                      setSearchSaving(false);
+                    }
+                  }}
+                />
+              </div>
             )}
-            <CommandLineSettings open={open} />
+            <div id="settings-command-line" data-settings-block>
+              <CommandLineSettings open={open} />
+            </div>
             {config && (
-              <TranslationPromptSettings
-                value={config.translationPrompt ?? ""}
-                disabled={saving || aiModelSaving || testing.size > 0}
-                onSave={(translationPrompt) =>
-                  saveConfig((latest) => ({ ...latest, translationPrompt }))
-                }
-              />
+              <div id="settings-translation-prompt" data-settings-block>
+                <TranslationPromptSettings
+                  value={config.translationPrompt ?? ""}
+                  disabled={saving || aiModelSaving || testing.size > 0}
+                  onSave={(translationPrompt) =>
+                    saveConfig((latest) => ({ ...latest, translationPrompt }))
+                  }
+                />
+              </div>
             )}
-            <CustomPromptSettings />
+            <div id="settings-custom-prompts" data-settings-block>
+              <CustomPromptSettings />
+            </div>
           </TabsContent>
         </Tabs>
       </DialogContent>

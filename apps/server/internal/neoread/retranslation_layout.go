@@ -153,6 +153,13 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 		for i := range items {
 			items[i].Status = "idle"
 		}
+	} else if !manual {
+		// A full reparse redoes its image conversions: the crops are new.
+		for i := range items {
+			if items[i].Conversion != "" {
+				items[i].Status = "pending"
+			}
+		}
 	}
 	s.translationMu.Lock()
 	defer s.translationMu.Unlock()

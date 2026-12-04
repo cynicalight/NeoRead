@@ -28,7 +28,7 @@ func translationParagraphLine(p translationParagraph) string {
 	return string(data) + "\n"
 }
 func translationLine(b PDFBlock) string {
-	return translationParagraphLine(translationParagraph{b.ID, translationHash(translationSource(b)), translationSource(b)})
+	return translationParagraphLine(translationParagraph{BlockID: b.ID, SourceHash: translationHash(translationSource(b)), Source: translationSource(b)})
 }
 
 type translationTestInput struct {
@@ -89,7 +89,7 @@ func TestTranslationBatchBoundariesAndContext(t *testing.T) {
 	}
 }
 func TestTranslationJSONLPublishesOnlyCompleteValidatedLines(t *testing.T) {
-	p := translationParagraph{"p1-b1", "version", "Sentence."}
+	p := translationParagraph{BlockID: "p1-b1", SourceHash: "version", Source: "Sentence."}
 	var saved []TranslationBlock
 	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}}, func(b TranslationBlock) error { saved = append(saved, b); return nil })
 	line := translationParagraphLine(p)
@@ -294,6 +294,33 @@ func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T)
 		t.Fatal("resume failed")
 	}
 }
+func TestTranslateBatchUsesBatchDeadline(t *testing.T) {
+	s, _, m := translationFixture(t)
+	batch := translationBatch{Paragraphs: m.translationParagraphs()}
+	service := s.taskGenerationService(AIConfig{Primary: "codex"}, taskTranslation)
+	var observed time.Duration
+	service.connections["codex"] = generationConnection{VerifiedText: true, Adapter: adapterFunc(func(ctx context.Context, _ GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+		if deadline, ok := ctx.Deadline(); ok {
+			observed = time.Until(deadline)
+		}
+		var text strings.Builder
+		for _, paragraph := range batch.Paragraphs {
+			line := translationParagraphLine(paragraph)
+			text.WriteString(line)
+			if err := emit(ProviderEvent{Text: line}); err != nil {
+				return GenerateResult{}, err
+			}
+		}
+		return GenerateResult{Text: text.String(), FinishReason: "stop"}, nil
+	})}
+	if err := s.translateBatch(t.Context(), Document{ID: "doc"}, m, batch, service, func() {}); err != nil {
+		t.Fatal(err)
+	}
+	if observed < translationBatchTimeout-time.Second || observed > translationBatchTimeout {
+		t.Fatalf("provider deadline in %v, want %v", observed, translationBatchTimeout)
+	}
+}
+
 func TestTranslationDeadlineDoesNotChangeChatDeadline(t *testing.T) {
 	for _, timeout := range []time.Duration{0, translationBatchTimeout} {
 		service := &GenerationService{primary: "codex", timeout: timeout, connections: map[string]generationConnection{}}
@@ -318,7 +345,7 @@ func TestTranslationDeadlineDoesNotChangeChatDeadline(t *testing.T) {
 }
 
 func TestTranslationJSONLRepairsUnescapedLatexBackslashes(t *testing.T) {
-	p := translationParagraph{"p1-b2", "h2", "Two."}
+	p := translationParagraph{BlockID: "p1-b2", SourceHash: "h2", Source: "Two."}
 	var got TranslationBlock
 	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}}, func(block TranslationBlock) error {
 		got = block
@@ -334,7 +361,7 @@ func TestTranslationJSONLRepairsUnescapedLatexBackslashes(t *testing.T) {
 }
 
 func TestTranslationJSONLKeepsServerSourceHash(t *testing.T) {
-	p := translationParagraph{"p1-b2", "h2", "Two."}
+	p := translationParagraph{BlockID: "p1-b2", SourceHash: "h2", Source: "Two."}
 	var got TranslationBlock
 	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{p}}, func(block TranslationBlock) error {
 		got = block
@@ -367,7 +394,7 @@ func TestRepairInvalidJSONEscapesPreservesValidEscapesAndOutsideText(t *testing.
 }
 
 func TestTranslationJSONLNamesStructurallyBrokenLines(t *testing.T) {
-	a, b := translationParagraph{"p1-b1", "h1", "One."}, translationParagraph{"p1-b2", "h2", "Two."}
+	a, b := translationParagraph{BlockID: "p1-b1", SourceHash: "h1", Source: "One."}, translationParagraph{BlockID: "p1-b2", SourceHash: "h2", Source: "Two."}
 	d := newTranslationJSONL(translationBatch{Paragraphs: []translationParagraph{a, b}}, func(TranslationBlock) error { return nil })
 	for _, line := range []string{"```jsonl", `{"blockId":"p1-b2","sourceHash":"h2","sentences":`, translationParagraphLine(a)} {
 		if err := d.feed(strings.TrimSuffix(line, "\n") + "\n"); err != nil {
@@ -445,5 +472,27 @@ func TestTranslationFailureNamesTheCauseAndKeepsTheOutput(t *testing.T) {
 	}
 	if entries, _ = os.ReadDir(dir); len(entries) != translationFailureLogs {
 		t.Fatalf("kept %d diagnostics", len(entries))
+	}
+}
+
+func TestTranslationPromptSendsMathTextButAlignsExtractedText(t *testing.T) {
+	text := "where L (1) i ( ξ ) are polynomials. They interpolate."
+	m := layoutManifest{Blocks: []PDFBlock{{ID: "p1-b1", Page: 1, Label: "text", Text: text, MathText: "where L^{(1)}_{i} ( ξ ) are polynomials. They interpolate."}}}
+	paragraphs := m.translationParagraphs()
+	if paragraphs[0].Source != text || paragraphs[0].SourceHash != translationHash(text) {
+		t.Fatalf("paragraph = %+v", paragraphs[0])
+	}
+	prompt := translationPrompt(Document{Title: "Test"}, m, translationBatch{Paragraphs: paragraphs}, "")
+	if !strings.Contains(prompt, `"source":"where L^{(1)}_{i} ( ξ ) are polynomials. They interpolate."`) || strings.Contains(prompt, `"source":"where L (1)`) {
+		t.Fatalf("prompt does not carry mathText:\n%s", prompt)
+	}
+	var saved []TranslationBlock
+	d := newTranslationJSONL(translationBatch{Paragraphs: paragraphs}, func(b TranslationBlock) error { saved = append(saved, b); return nil })
+	line := `{"blockId":"p1-b1","sentences":[{"source":"where $L^{(1)}_i(\\xi)$ are polynomials.","target":"其中 $L^{(1)}_i(\\xi)$ 是多项式。"},{"source":"They interpolate.","target":"它们用于插值。"}]}` + "\n"
+	if err := d.feed(line); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved) != 1 || saved[0].SourceHash != translationHash(text) || len(saved[0].Sentences) != 2 {
+		t.Fatalf("saved = %+v", saved)
 	}
 }

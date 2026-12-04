@@ -73,10 +73,18 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法读取译文")
 		return
 	}
-	sourceHashes := map[string]string{}
+	// Each block owns a text row and, for images, a conversion row. Track both
+	// by hash so a table's conversion and its caption each update the reader.
+	expected := map[string]map[string]bool{}
 	for _, item := range m.translationItems() {
-		sourceHashes[item.BlockID] = item.SourceHash
+		if expected[item.BlockID] == nil {
+			expected[item.BlockID] = map[string]bool{}
+		}
+		expected[item.BlockID][item.SourceHash] = true
 	}
+	// Text and conversion rows of one block arrive separately; send each as
+	// the block's complete entry.
+	composer := newBlockComposer(m, items)
 	ch := make(chan TranslationBlock, 64)
 	if s.translationSubscribers == nil {
 		s.translationSubscribers = make(map[string]map[chan TranslationBlock]struct{})
@@ -126,11 +134,10 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 			if allowed != nil && !allowed[block.BlockID] {
 				continue
 			}
-			if hash, known := sourceHashes[block.BlockID]; known && hash != block.SourceHash {
+			if hashes, known := expected[block.BlockID]; known && !hashes[block.SourceHash] {
 				continue
 			}
-			sourceHashes[block.BlockID] = block.SourceHash
-			if send("translation", block) != nil {
+			if send("translation", composer.apply(block)) != nil {
 				return
 			}
 		case <-heartbeat.C:

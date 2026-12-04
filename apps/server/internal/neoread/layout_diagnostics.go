@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // Child stdout/stderr is untrusted: never persist raw messages, paths or text.
@@ -33,7 +35,7 @@ type layoutDiagnostic struct {
 func (e layoutDiagnostic) valid() bool {
 	return (e.OnnxVersion == "" || layoutVersion.MatchString(e.OnnxVersion)) && (e.NodeVersion == "" || layoutVersion.MatchString(e.NodeVersion)) &&
 		(e.ElectronVersion == "" || layoutVersion.MatchString(e.ElectronVersion)) &&
-		e.RSSBytes >= 0 && e.HeapUsedBytes >= 0 && e.ExternalBytes >= 0 && e.FreeMemoryBytes >= 0 && e.TotalMemoryBytes >= 0 && slices.Contains([]string{"canvas_load", "onnx_load", "worker_load", "pdfjs_load", "arguments", "output_prepare", "model_verify", "session_create", "pdf_read", "pdf_open", "pdf_metadata", "page_load", "page_render", "page_inference", "page_text", "page_ocr", "page_output", "manifest_write", "complete"}, e.Stage) &&
+		e.RSSBytes >= 0 && e.HeapUsedBytes >= 0 && e.ExternalBytes >= 0 && e.FreeMemoryBytes >= 0 && e.TotalMemoryBytes >= 0 && slices.Contains([]string{"canvas_load", "onnx_load", "pdfium_load", "worker_load", "pdfjs_load", "arguments", "output_prepare", "model_verify", "session_create", "pdf_read", "pdf_open", "pdfium_open", "pdf_metadata", "page_load", "page_render", "page_inference", "page_text", "page_ocr", "page_output", "manifest_write", "complete"}, e.Stage) &&
 		slices.Contains([]string{"start", "failed"}, e.Status) && e.Page >= 0 && e.DurationMs >= 0 &&
 		slices.Contains([]string{"", "unknown", "Error", "TypeError", "RangeError", "SyntaxError", "PasswordException", "InvalidPDFException", "MissingPDFException", "UnknownErrorException"}, e.ErrorType) &&
 		slices.Contains([]string{"", "unknown", "ENOENT", "EACCES", "EPERM", "ENOSPC", "ENOMEM", "ERR_DLOPEN_FAILED", "MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"}, e.ErrorCode) &&
@@ -153,6 +155,25 @@ func layoutExitHex(code int) string {
 		return ""
 	}
 	return fmt.Sprintf("0x%08X", uint32(code))
+}
+
+// The signal that ended the child, as Go names it ("segmentation fault",
+// "trace/breakpoint trap", "killed"); empty after an ordinary exit. Windows
+// reports a crash through the exit code instead.
+func layoutSignal(state *os.ProcessState) string {
+	if state == nil {
+		return ""
+	}
+	if status, ok := state.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return status.Signal().String()
+	}
+	return ""
+}
+
+// Whether the child died rather than exited: a signal, or on Windows an
+// NTSTATUS exception code in place of an exit code.
+func layoutCrashed(signal string, exitCode int) bool {
+	return signal != "" || (exitCode != -1 && uint32(exitCode) >= 0x80000000)
 }
 
 func (w *layoutStderr) nativeTrace() []string {

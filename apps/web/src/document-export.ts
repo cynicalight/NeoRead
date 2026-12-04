@@ -9,6 +9,7 @@ import { api, publicationURL } from "@neoread/api";
 import { saveExportBlob, exportCancelled, fileTitle } from "./download";
 import { notesMarkdown, type ChatExportSession } from "./notes-export";
 import { reportDiagnostic } from "./diagnostics";
+import { annotatedPDFBlob } from "./annotated-pdf-export";
 
 export const annotationExportKinds = {
   note: "批注",
@@ -137,19 +138,28 @@ export async function exportMarkdownFile(
   }
 }
 
+async function originalPDF(doc: Document, signal: AbortSignal) {
+  const response = await fetch(publicationURL(doc.id, "original.pdf"), {
+    signal,
+  });
+  if (!response.ok) throw new Error("原文读取失败，请重试");
+  const blob = await response.blob();
+  signal.throwIfAborted();
+  return blob;
+}
+
+/** Exports the original; PDF copies carry NeoRead's annotations when `annotations` is set. */
 export async function exportOriginal(
   doc: Document,
   format: ExportFormat,
   signal: AbortSignal,
+  annotations: boolean,
 ) {
   signal.throwIfAborted();
   if (doc.type === "pdf" && format === "pdf") {
-    const response = await fetch(publicationURL(doc.id, "original.pdf"), {
-      signal,
-    });
-    if (!response.ok) throw new Error("原文读取失败，请重试");
-    const blob = await response.blob();
-    signal.throwIfAborted();
+    const blob = annotations
+      ? await annotatedPDFBlob(doc, signal)
+      : await originalPDF(doc, signal);
     await saveExportBlob(blob, `${fileTitle(doc.title)}-原文.pdf`, signal);
     return "download" as const;
   }

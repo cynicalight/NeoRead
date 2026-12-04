@@ -32,6 +32,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test:go
+      - name: Fetch the pinned PDFium library for the rendering tests
+        run: node apps/processor/prepare-pdfium.mjs
       - name: Test shared and macOS code
         run: pnpm exec vitest run --exclude "apps/desktop/main/windows-proxy*.test.ts"
 

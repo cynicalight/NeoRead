@@ -138,7 +138,7 @@ it("keeps completion visible and requires confirmation before retranslation", as
         '[role="alertdialog"] button',
       ),
     ].find((b) => b.textContent === text)!;
-  await act(async () => dialogButton("取消").click());
+  await act(async () => dialogButton("Close").click());
   expect(api.setAssistance).not.toHaveBeenCalled();
   await act(async () => {
     await vi.runAllTimersAsync();

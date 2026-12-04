@@ -1,5 +1,3 @@
-import { TriangleAlert } from "lucide-react";
-import { modifiedOriginalLabel } from "../original-integrity";
 import { usePaperColumns } from "./PaperColumns";
 import { setPaperDragImage } from "./paper-drag-image";
 import type { TableColumn } from "./columns";
@@ -150,6 +148,7 @@ import { PAPER_DRAG_TYPE } from "./PaperSidebar";
 import { JournalRankBadges } from "./JournalRankBadges";
 import {
   dragHorizontally,
+  fitColumnWidths,
   resizeBoundary,
   columnMinimums,
   resizeStep,
@@ -196,6 +195,7 @@ export function PaperLibrary({
   onSettings,
 }: PaperLibraryProps) {
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
+  // Default to recent activity, newest first; an import counts as the first open.
   const sort: PaperSort = prefs.sort || "opened";
   const reverse = !!prefs.sortReverse;
   const columnControls = usePaperColumns(prefs);
@@ -251,7 +251,6 @@ export function PaperLibrary({
   const [tagging, setTagging] = useState<string[] | null>(null);
   const [journalRankConfig, setJournalRankConfig] =
     useState<JournalRankConfig | null>(null);
-  const [journalRankRefresh, setJournalRankRefresh] = useState(0);
   useEffect(() => {
     let mounted = true;
     const load = () =>
@@ -261,14 +260,11 @@ export function PaperLibrary({
           if (mounted) setJournalRankConfig(value);
         })
         .catch(() => {});
-    const refresh = () => setJournalRankRefresh((value) => value + 1);
     load();
     window.addEventListener("neoread:journal-rank-config", load);
-    window.addEventListener("neoread:journal-rank-refresh", refresh);
     return () => {
       mounted = false;
       window.removeEventListener("neoread:journal-rank-config", load);
-      window.removeEventListener("neoread:journal-rank-refresh", refresh);
     };
   }, []);
   const tags = paperTags(documents);
@@ -406,6 +402,7 @@ export function PaperLibrary({
   const [minimumWidths, setMinimumWidths] = useState<
     Partial<Record<TableColumn, number>>
   >({});
+  const [tableSpace, setTableSpace] = useState(0);
   const visibleColumnKey = columnControls.visible.join(",");
   useLayoutEffect(() => {
     const root = listRef.current;
@@ -417,27 +414,41 @@ export function PaperLibrary({
           ? previous
           : measured,
       );
+      setTableSpace(root.clientWidth);
     };
     measure();
     const observer = new ResizeObserver(measure);
+    observer.observe(root);
     root
       .querySelectorAll(".paper-column-heading")
       .forEach((heading) => observer.observe(heading));
     return () => observer.disconnect();
   }, [loading, table, visibleColumnKey]);
-  const columnWidths = {
+  const savedWidths: Partial<Record<TableColumn, number>> = {
     ...defaultColumnWidths,
     ...prefs.columnWidths,
     ...draftWidths,
   };
   for (const column of columnControls.visible) {
-    const width = columnWidths[column];
+    const width = savedWidths[column];
     if (width !== undefined)
-      columnWidths[column] = Math.max(width, minimumWidths[column] ?? 0);
+      savedWidths[column] = Math.max(width, minimumWidths[column] ?? 0);
   }
-  const tableWidth = columnControls.visible.reduce(
-    (sum, c) => sum + (columnWidths[c] ?? Math.max(160, minimumWidths[c] ?? 0)),
-    32 + (picking ? 32 : 0),
+  // The table never exceeds the pane: adding columns or a narrower window
+  // squeezes saved widths instead of scrolling horizontally. The trailing
+  // menu column and the batch checkbox column are 32px each.
+  const columnWidths = fitColumnWidths(
+    savedWidths,
+    columnControls.visible,
+    tableSpace - 32 - (picking ? 32 : 0),
+    minimumWidths,
+  );
+  // Columns squeezed by fitting are saved at their displayed width alongside a
+  // resize, so releasing the drag does not refit the columns that just moved.
+  const fittedWidths = Object.fromEntries(
+    columnControls.visible
+      .filter((c) => columnWidths[c] !== savedWidths[c])
+      .map((c) => [c, columnWidths[c]]),
   );
   // Once the title has an explicit width, spare space belongs to a blank
   // column so resizing any boundary (including the last) stays under the pointer.
@@ -489,10 +500,11 @@ export function PaperLibrary({
         spareWidth = result.spareWidth;
         current = { ...current, ...result.widths };
         changedWidths = { ...changedWidths, ...result.widths };
-        setDraftWidths(changedWidths);
+        setDraftWidths({ ...fittedWidths, ...changedWidths });
       },
       () => {
-        if (Object.keys(changedWidths).length) saveColumnWidths(changedWidths);
+        if (Object.keys(changedWidths).length)
+          saveColumnWidths({ ...fittedWidths, ...changedWidths });
         setDraftWidths(undefined);
       },
     );
@@ -505,16 +517,18 @@ export function PaperLibrary({
     const dx = { ArrowLeft: -resizeStep, ArrowRight: resizeStep }[e.key];
     if (!dx) return;
     e.preventDefault();
-    saveColumnWidths(
-      resizeBoundary(
-        headerWidths(e.currentTarget),
+    const current = headerWidths(e.currentTarget);
+    saveColumnWidths({
+      ...fittedWidths,
+      ...resizeBoundary(
+        current,
         left,
         right,
         dx,
         columnMinimums(e.currentTarget.closest("tr")!),
         spareTableWidth(e.currentTarget),
       ).widths,
-    );
+    });
   };
   const saveDetailWidth = (width: number) =>
     void savePaperPreferences((p) => ({ ...p, detailWidth: width }));
@@ -692,7 +706,6 @@ export function PaperLibrary({
         picked={picked.has(doc.id)}
         colors={paperColors(doc, prefs.colorCategories)}
         journalRankConfig={journalRankConfig}
-        journalRankRefresh={journalRankRefresh}
         dragIds={() => (picked.has(doc.id) ? [...picked] : [doc.id])}
         onActivate={(e) => {
           if (picking || e.metaKey || e.ctrlKey || e.shiftKey)
@@ -955,13 +968,7 @@ export function PaperLibrary({
                 </div>
               ) : table ? (
                 <div className="paper-list paper-table" ref={listRef}>
-                  <Table
-                    {...columnControls.target()}
-                    style={{
-                      width: "100%",
-                      minWidth: tableWidth,
-                    }}
-                  >
+                  <Table {...columnControls.target()} style={{ width: "100%" }}>
                     <caption className="sr-only">论文库</caption>
                     <TableHeader>
                       <TableRow>
@@ -1517,7 +1524,6 @@ function PaperRow({
   picked,
   colors,
   journalRankConfig,
-  journalRankRefresh,
   columns,
   card,
   showAuthors,
@@ -1540,7 +1546,6 @@ function PaperRow({
   picked: boolean;
   colors: { name: string; color: string }[];
   journalRankConfig: JournalRankConfig | null;
-  journalRankRefresh: number;
   /** Table columns; the row renders as a list row without them. */
   columns?: TableColumn[];
   /** Render as a cover card in the paper grid. */
@@ -1618,14 +1623,6 @@ function PaperRow({
         )}
         {doc.favorite && (
           <Star className="mr-1 inline size-3 fill-current text-amber-500" />
-        )}
-        {doc.originalModified && (
-          <span
-            aria-label={modifiedOriginalLabel}
-            title={modifiedOriginalLabel}
-          >
-            <TriangleAlert className="mr-1 inline size-3.5 text-destructive" />
-          </span>
         )}
         {doc.title}
       </span>
@@ -1855,7 +1852,6 @@ function PaperRow({
                       venue={doc.metadata.venue || ""}
                       venueShort={doc.metadata.venueShort}
                       config={journalRankConfig}
-                      refreshRevision={journalRankRefresh}
                     />
                   </div>
                 </TableCell>
@@ -1952,7 +1948,6 @@ function PaperRow({
                 venue={doc.metadata.venue || ""}
                 venueShort={doc.metadata.venueShort}
                 config={journalRankConfig}
-                refreshRevision={journalRankRefresh}
               />
             </div>
             <div className="paper-row-meta">

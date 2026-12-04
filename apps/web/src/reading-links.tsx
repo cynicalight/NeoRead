@@ -8,12 +8,13 @@ export const ReadingLinkNavigation = createContext<
   ((blockId: string, label: string) => void) | undefined
 >(undefined);
 
-export function openExternalLink(url: string) {
+/** `failureMessage` replaces the opener's error, which can echo the URL. */
+export function openExternalLink(url: string, failureMessage?: string) {
   if (!/^https?:\/\//i.test(url)) return;
   if (window.neoreadDesktop?.openExternal)
     void window.neoreadDesktop
       .openExternal(url)
-      .catch((e) => toast.error(e.message));
+      .catch((e) => toast.error(failureMessage ?? e.message));
   else window.open(url, "_blank", "noopener,noreferrer");
 }
 

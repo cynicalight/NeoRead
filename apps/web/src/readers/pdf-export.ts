@@ -234,13 +234,15 @@ export interface ExportContext {
   /** Chat message text by ID, for answered questions. */
   answers?: Record<string, string>;
   navigation?: (pdf: PDFDocumentProxy) => Promise<TOCItem[]>;
+  /** Notes on images: a corner mark keeps the image itself unhighlighted. */
+  figures?: ReadonlySet<string>;
 }
 
 export async function annotatedPDF(
   getDocument: (params: DocumentInitParameters) => PDFDocumentLoadingTask,
   source: DocumentInitParameters,
   annotations: Annotation[],
-  { answers = {}, navigation }: ExportContext = {},
+  { answers = {}, navigation, figures }: ExportContext = {},
 ): Promise<AnnotatedPDF> {
   const task = getDocument(source);
   try {
@@ -278,7 +280,24 @@ export async function annotatedPDF(
         }
       } else if (inRange(location.page) && location.rects?.length) {
         const page = await pdf.getPage(location.page);
-        pages.set(location.page, displayQuads(page, location.rects));
+        const r = location.rects[0];
+        const side = Math.min(0.02, r.width, r.height);
+        pages.set(
+          location.page,
+          displayQuads(
+            page,
+            figures?.has(annotation.id)
+              ? [
+                  {
+                    x: r.x + r.width - side,
+                    y: r.y,
+                    width: side,
+                    height: side,
+                  },
+                ]
+              : location.rects,
+          ),
+        );
       }
       if (!pages.size) {
         skipped++;

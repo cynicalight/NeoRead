@@ -108,7 +108,7 @@ export class PDFViewport {
       this.host.clientHeight > 0 &&
       Number.isFinite(this.viewer.currentScale) &&
       this.viewer.currentScale > 0 &&
-      !this.host.closest("[inert]")
+      !this.host.closest("[inert], [data-background]")
     );
   }
   private capture() {

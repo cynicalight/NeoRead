@@ -277,25 +277,44 @@ export function buildNavigation(
   normalizeParents(retained);
   return treeFrom(sorted(retained));
 }
+/** Validates moving every id under `parentId` together: all or none. */
 export function moveNavigation(
   tree: NavigationItem[],
-  id: string,
+  ids: readonly string[],
   parentId: string | null,
 ): string | null {
   const nodes = flattenTOC(tree).map((n) => ({ ...n }));
-  const item = nodes.find((n) => n.id === id);
-  if (id.startsWith("page-") || parentId?.startsWith("page-"))
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  if (
+    ids.some((id) => id.startsWith("page-")) ||
+    parentId?.startsWith("page-")
+  )
     return "页码占位条目不支持层级编辑";
   if (
-    !item ||
-    parentId === id ||
-    (parentId && !nodes.some((n) => n.id === parentId))
+    !ids.length ||
+    ids.some((id) => !byId.has(id) || id === parentId) ||
+    (parentId && !byId.has(parentId))
   )
     return "无法移动到这个目录";
-  item.parentId = parentId;
+  for (const id of ids) byId.get(id)!.parentId = parentId;
   return validParents(nodes)
     ? null
     : "此移动会打乱原文顺序或产生循环，无法放入该目录";
+}
+/** Selected entries whose ancestors are not selected, in tree order. */
+export function topmostNavigation(
+  tree: NavigationItem[],
+  ids: ReadonlySet<string>,
+): string[] {
+  const roots: string[] = [];
+  const walk = (items: NavigationItem[]) => {
+    for (const item of items) {
+      if (ids.has(item.id)) roots.push(item.id);
+      else walk(item.children);
+    }
+  };
+  walk(tree);
+  return roots;
 }
 export function editNavigation(
   state: DocumentNavigation,

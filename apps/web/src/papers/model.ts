@@ -112,6 +112,7 @@ export const defaultColumns: PaperColumn[] = [
   "year",
   "venue",
   "status",
+  "opened",
   "remark",
 ];
 /** The sort a column header applies. */
@@ -254,7 +255,8 @@ export function sortPapers(docs: Document[], sort: PaperSort, reverse = false) {
   const numeric: Partial<
     Record<PaperSort, (doc: Document) => number | undefined>
   > = {
-    opened: (d) => (wasOpened(d) ? Date.parse(d.lastOpenedAt) : undefined),
+    // Importing counts as the first open, so new imports lead until another paper is opened.
+    opened: (d) => Date.parse(wasOpened(d) ? d.lastOpenedAt : d.createdAt),
     added: (d) => Date.parse(d.createdAt),
     year: (d) => publicationDate(d.metadata.date)?.year,
     published: (d) => publicationDate(d.metadata.date)?.key,

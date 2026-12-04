@@ -32,19 +32,9 @@
 .document-tabs-scroll::-webkit-scrollbar {
   display: none;
 }
+/* The sticky new-tab group fades the end edge itself and stays opaque. */
 .document-tabs-scroll[data-overflow-start] {
   mask-image: linear-gradient(to right, transparent, #000 24px);
-}
-.document-tabs-scroll[data-overflow-end] {
-  mask-image: linear-gradient(to left, transparent 0 28px, #000 56px);
-}
-.document-tabs-scroll[data-overflow-start][data-overflow-end] {
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 24px calc(100% - 56px),
-    transparent calc(100% - 28px)
-  );
 }
 .document-tabs-list {
   height: 30px;
@@ -136,9 +126,10 @@
 }
 .document-library-tab {
   flex: none;
+  justify-content: center;
+  width: 30px;
   height: 30px;
-  padding-inline: 10px;
-  font-size: 12px;
+  padding-inline: 0;
 }
 .document-library-tab[data-active] {
   background: var(--background);
@@ -157,6 +148,70 @@
 .document-tab-close:hover {
   color: var(--foreground);
   background: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+.document-tab-tools {
+  display: flex;
+  flex: none;
+}
+.document-tab-tool {
+  border-radius: 50%;
+  color: var(--muted-foreground);
+}
+.document-tab-tool:hover {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+/* The active reader's controls sit at the tab bar's trailing edge. */
+.document-tabbar-actions {
+  -webkit-app-region: no-drag;
+  flex: none;
+  height: 32px;
+}
+.document-tabbar-actions:empty {
+  display: none;
+}
+.document-tabbar-actions .toolbar-actions {
+  height: 100%;
+  gap: 2px;
+}
+.document-tabbar-actions [data-slot="tabs-list"] {
+  height: 26px;
+  border-radius: 999px;
+}
+.document-tabbar-actions [data-slot="tabs-trigger"] {
+  border-radius: 999px;
+}
+.document-tabbar-actions button[data-slot="button"] {
+  border-radius: 999px;
+}
+.document-tabbar-actions .toolbar-divider {
+  height: 16px;
+}
+/* The contents toggle floats as a half-disc on the reading pane's left edge,
+   which is the contents sidebar's right edge while it is open. */
+.reader-edge-nav {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 2px 2px 1px;
+  border: 1px solid var(--border);
+  border-left: none;
+  border-radius: 0 999px 999px 0;
+  background: var(--background);
+  box-shadow: 1px 1px 4px rgb(0 0 0 / 8%);
+}
+.reader-edge-nav button[data-slot="button"] {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+}
+/* The half-disc already shows the toggle; expanded state adds no fill. */
+.reader-edge-nav button[aria-expanded="true"]:not(:hover) {
+  background: transparent;
 }
 /* Narrow resting tabs give their room to the title, then to the icon. */
 @container document-tab (width < 84px) {
@@ -183,10 +238,14 @@
 .document-tab-new {
   position: sticky;
   right: 0;
+  display: flex;
   flex: none;
+  align-items: center;
   margin-left: 2px;
-  border-radius: 50%;
   background: var(--muted);
+}
+.document-tab-new > button {
+  border-radius: 50%;
 }
 .document-tab-new::before {
   content: "";
@@ -241,18 +300,24 @@
 .document-tabbar button {
   -webkit-app-region: no-drag;
 }
-.document-tabs-drag {
-  width: 20px;
-  flex: none;
-  align-self: stretch;
-}
 .reader-tab-panel {
   flex: 1;
   min-width: 0;
   height: 100%;
 }
-.reader-tab-panel[hidden] {
-  display: none;
+/* Background readers keep their layout, scroll position and rendered pages:
+   display:none would discard them and re-render on every switch. They stay
+   the size of the visible pane so switching back fires no resize. Only this
+   element's non-inherited properties change; `hidden`, inert, visibility or
+   pointer-events would restyle the whole document on every switch. */
+.reader-tab-panel[data-background] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  content-visibility: hidden;
+}
+.app[data-has-tabs] .reader-tab-panel[data-background] {
+  top: 44px;
 }
 .app[data-platform="darwin"][data-has-tabs] .document-tabbar {
   padding-left: 104px;
@@ -261,7 +326,6 @@
   :is(.window-top-drag, .window-drag-handle) {
   display: none;
 }
-.app[data-platform="darwin"][data-has-tabs] .reader-toolbar,
 .app[data-platform="darwin"][data-has-tabs]
   .library-sidebar.collapsed
   + .library-main

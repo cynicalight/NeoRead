@@ -3,7 +3,11 @@ import { DeferredBlockFocus } from "./deferred-block-focus";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { EPUBReadingBlock, PDFBlockAction } from "@neoread/core";
-import { BlockActions } from "../BlockActions";
+import {
+  BlockActions,
+  blockActionsHold,
+  type BlockTool,
+} from "../BlockActions";
 
 // EPUB paragraphs are already DOM blocks: hover, counterpart and focus boxes
 // follow the rendered element (or the text runs of a mixed container) instead
@@ -63,6 +67,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
   private linked = this.box("neoread-block-hover neoread-block-counterpart");
   private focusBox = this.box("neoread-block-hover neoread-block-focus");
   private hovered?: string;
+  private leaving?: ReturnType<typeof setTimeout>;
   private actions: Root;
   private actionsFor?: string;
   private linkedId: string | null = null;
@@ -79,6 +84,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
     private onFocus: (id: string) => void,
     private blocks: () => Block[] = () => [],
     private onAction: (block: Block, action: PDFBlockAction) => void = () => {},
+    private tools: (block: Block) => BlockTool[] = () => [],
   ) {
     this.actions = createRoot(this.hover);
     this.focusBox.addEventListener("animationend", () => {
@@ -160,7 +166,11 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
 
   private move = (event: PointerEvent) => {
     const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest(blockActionTarget)) return;
+    if (target?.closest(blockActionTarget)) {
+      clearTimeout(this.leaving);
+      this.leaving = undefined;
+      return;
+    }
     if (event.buttons || window.getSelection()?.toString().trim()) {
       this.clear();
       return;
@@ -170,6 +180,8 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
       this.leave();
       return;
     }
+    clearTimeout(this.leaving);
+    this.leaving = undefined;
     if (id !== this.focusId) {
       this.place(this.hover, id);
       this.showActions(id);
@@ -181,17 +193,25 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
   };
 
   private showActions(id: string) {
-    if (this.actionsFor === id) return;
     const block = this.blocks().find((b) => b.id === id);
-    this.actionsFor = block?.id;
+    const tools = block ? this.tools(block) : [];
+    const key = `${block?.id}\0${tools.map((tool) => tool.label).join("\0")}`;
+    if (this.actionsFor === key) return;
+    this.actionsFor = key;
     this.actions.render(
       block
         ? createElement(BlockActions<Block>, {
             block,
             onAction: this.onAction,
+            tools,
           })
         : null,
     );
+  }
+
+  /** Re-renders the shown actions after the hovered block's state changed. */
+  refresh() {
+    if (this.hovered && this.hover.isConnected) this.showActions(this.hovered);
   }
 
   // Fade out like the PDF hover box; scrolling removes it at once.
@@ -218,12 +238,17 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
       .catch(() => {});
   }
 
-  private leave = () => this.dismiss(false);
+  // Keep the toolbar clickable while the pointer crosses a gap to it.
+  private leave = () => {
+    this.leaving ??= setTimeout(() => this.dismiss(false), blockActionsHold);
+  };
   private clear = () => {
     this.pendingFocus.cancel();
     this.dismiss(true);
   };
   private dismiss(immediate: boolean) {
+    clearTimeout(this.leaving);
+    this.leaving = undefined;
     this.hideHover(immediate);
     if (this.hovered) {
       this.hovered = undefined;
@@ -343,6 +368,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
 
   destroy() {
     this.pendingFocus.cancel();
+    clearTimeout(this.leaving);
     this.operation++;
     this.abort.abort();
     this.actions.unmount();

@@ -27,7 +27,16 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFooter,
 } from "@neoread/ui/components/dialog";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@neoread/ui/components/alert-dialog";
 import {
   ContextMenu,
   ContextMenuTrigger,
@@ -476,7 +485,7 @@ export function TagBoards({
           if (!open && !busy) setEditor(null);
         }}
       >
-        <DialogContent>
+        <DialogContent showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>
               {editor?.id ? "编辑标签看板" : "保存标签看板"}
@@ -520,10 +529,7 @@ export function TagBoards({
               <p className="text-sm text-muted-foreground">
                 匹配 {matchTagBoard(documents, editor).length} 份文档
               </p>
-              <div className="flex justify-end gap-2">
-                <Button variant="ghost" onClick={() => setEditor(null)}>
-                  取消
-                </Button>
+              <DialogFooter variant="action">
                 <Button
                   disabled={
                     busy ||
@@ -535,32 +541,25 @@ export function TagBoards({
                 >
                   {busy ? "保存中…" : "保存"}
                 </Button>
-              </div>
+              </DialogFooter>
             </fieldset>
           )}
         </DialogContent>
       </Dialog>
-      <Dialog
+      <AlertDialog
         open={!!removing}
         onOpenChange={(open) => {
           if (!open && !busy) setRemoving(null);
         }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>删除看板“{removing?.name}”？</DialogTitle>
-            <DialogDescription>
+        <AlertDialogContent showCloseButton={!busy}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除看板“{removing?.name}”？</AlertDialogTitle>
+            <AlertDialogDescription>
               仅删除此标签组合，文档和标签会保留。
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex justify-end gap-2">
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() => setRemoving(null)}
-            >
-              取消
-            </Button>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter variant="action">
             <Button
               variant="destructive"
               disabled={busy}
@@ -568,9 +567,9 @@ export function TagBoards({
             >
               {busy ? "删除中…" : "删除看板"}
             </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

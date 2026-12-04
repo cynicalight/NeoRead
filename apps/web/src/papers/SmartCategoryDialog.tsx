@@ -99,10 +99,7 @@ export function SmartCategoryDialog({
             </p>
           )}
         </form>
-        <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
-            取消
-          </Button>
+        <DialogFooter variant="action">
           <Button type="submit" form="smart-category" disabled={!valid}>
             {isNew ? "创建" : "保存"}
           </Button>

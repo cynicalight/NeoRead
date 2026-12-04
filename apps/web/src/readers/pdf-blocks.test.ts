@@ -3,6 +3,7 @@ import { act } from "react";
 import { expect, it, vi } from "vitest";
 import { PDFBlockOverlay, hitBlock, referenceBlock } from "./pdf-blocks";
 import type { PDFBlock } from "@neoread/core";
+import { blockActionsHold } from "../BlockActions";
 const block: PDFBlock = {
   id: "p2-b1",
   page: 2,
@@ -238,7 +239,12 @@ it("reports source hover and paints a passive counterpart without feeding hover 
     ),
   );
   expect(hover).toHaveBeenLastCalledWith(block);
+  vi.useFakeTimers();
   host.dispatchEvent(new Event("pointerleave"));
+  // The toolbar stays reachable for the hold before the hover ends.
+  expect(hover).toHaveBeenLastCalledWith(block);
+  vi.advanceTimersByTime(blockActionsHold);
+  vi.useRealTimers();
   expect(hover).toHaveBeenLastCalledWith(null);
   hover.mockClear();
   layer.setLinkedBlock(block.id);
@@ -389,7 +395,11 @@ it("keeps the block during fade-out and cancels stale removal when the pointer r
     }),
     cancel,
   })) as unknown as typeof overlay.animate;
+  vi.useFakeTimers();
   host.dispatchEvent(new Event("pointerleave"));
+  expect(overlay.inert).toBe(false);
+  vi.advanceTimersByTime(blockActionsHold);
+  vi.useRealTimers();
   expect(page.contains(overlay)).toBe(true);
   expect(overlay.inert).toBe(true);
   await act(async () => {
@@ -402,7 +412,10 @@ it("keeps the block during fade-out and cancels stale removal when the pointer r
   expect(overlay.inert).toBe(false);
   layer.setBlocks([{ ...block }]);
   expect(page.contains(overlay)).toBe(true);
+  vi.useFakeTimers();
   host.dispatchEvent(new Event("pointerleave"));
+  vi.advanceTimersByTime(blockActionsHold);
+  vi.useRealTimers();
   await act(async () => {
     finish();
     await Promise.resolve();

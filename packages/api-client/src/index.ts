@@ -527,6 +527,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ blockId, force }),
     }),
+  /** Converts one block's image now, leaving any text translation untouched. */
+  convert: (id: string, blockId: string) =>
+    request<{ queued: boolean }>(`/api/documents/${id}/conversions`, {
+      method: "POST",
+      body: JSON.stringify({ blockId }),
+    }),
   /** Queues the entire page range through the shared translation workers. */
   translateRange: (
     id: string,

@@ -1,15 +1,43 @@
 import type { ReactNode } from "react";
-import { Expand, Sparkles } from "lucide-react";
+import { Expand, MessageSquarePlus, Sparkles } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
-import type { PDFBlockAction } from "@neoread/core";
+import type { PDFBlockAction, SelectionAnchor } from "@neoread/core";
 import { CopyButton } from "./CopyButton";
+/**
+ * After the pointer leaves a block, its toolbar stays clickable this long, so
+ * the pointer can cross a gap to reach it. Reaching the toolbar or the block
+ * again keeps it; another block takes over at once.
+ */
+export const blockActionsHold = 320;
+let actionAnchor: SelectionAnchor | undefined;
+/**
+ * The button of the block action being handled. Actions pass through several
+ * reader layers without event objects; the note editor opens beside it.
+ */
+export function takeBlockActionAnchor() {
+  const anchor = actionAnchor;
+  actionAnchor = undefined;
+  return anchor;
+}
+/** A block-specific icon action shown before the shared ones. */
+export type BlockTool = {
+  action: string;
+  label: string;
+  icon: ReactNode;
+  run: () => void;
+};
 // Shared by PDF layout blocks and EPUB paragraphs.
 export function BlockActions<Block extends { image?: string }>({
   block,
   onAction,
+  tools = [],
+  shared = true,
 }: {
   block: Block;
   onAction: (block: Block, action: PDFBlockAction) => void;
+  tools?: BlockTool[];
+  /** Preview, copy and ask-AI; off where only the block's tools apply. */
+  shared?: boolean;
 }) {
   const action = (name: PDFBlockAction, label: string, icon: ReactNode) => (
     <Button
@@ -20,7 +48,14 @@ export function BlockActions<Block extends { image?: string }>({
       title={label}
       onClick={(event) => {
         event.stopPropagation();
+        const rect = event.currentTarget.getBoundingClientRect();
+        actionAnchor = {
+          x: rect.left + rect.width / 2,
+          top: rect.top,
+          bottom: rect.bottom,
+        };
         onAction(block, name);
+        actionAnchor = undefined;
       }}
     >
       {icon}
@@ -28,23 +63,45 @@ export function BlockActions<Block extends { image?: string }>({
   );
   return (
     <div className="block-actions">
-      {block.image && action("preview", "放大查看原图", <Expand />)}
-      <CopyButton
-        data-block-action="copy"
-        variant="secondary"
-        label={block.image ? "复制图片" : "复制此段"}
-        onCopy={(event) => {
-          event.stopPropagation();
-          // The host copies asynchronously and reports failures itself.
-          onAction(block, "copy");
-          return true;
-        }}
-      />
-      {action(
-        "explain",
-        block.image ? "AI 解释此图" : "询问 AI 此段",
-        <Sparkles />,
+      {tools.map((tool) => (
+        <Button
+          key={tool.label}
+          data-block-action={tool.action}
+          size="icon-xs"
+          variant="secondary"
+          aria-label={tool.label}
+          title={tool.label}
+          onClick={(event) => {
+            event.stopPropagation();
+            tool.run();
+          }}
+        >
+          {tool.icon}
+        </Button>
+      ))}
+      {shared &&
+        block.image &&
+        action("note", "批注此图", <MessageSquarePlus />)}
+      {shared && block.image && action("preview", "放大查看原图", <Expand />)}
+      {shared && (
+        <CopyButton
+          data-block-action="copy"
+          variant="secondary"
+          label={block.image ? "复制图片" : "复制此段"}
+          onCopy={(event) => {
+            event.stopPropagation();
+            // The host copies asynchronously and reports failures itself.
+            onAction(block, "copy");
+            return true;
+          }}
+        />
       )}
+      {shared &&
+        action(
+          "explain",
+          block.image ? "AI 解释此图" : "询问 AI 此段",
+          <Sparkles />,
+        )}
     </div>
   );
 }

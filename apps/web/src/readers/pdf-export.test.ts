@@ -358,3 +358,22 @@ it("exports independently split source sentences across pages, but never the tra
   expect(pages[0].some((a) => a.subtype === "Highlight")).toBe(true);
   expect(pages[1].some((a) => a.subtype === "Highlight")).toBe(true);
 });
+
+it("exports a figure note as a corner mark carrying the note, not a tint over the image", async () => {
+  const figure = { x: 0.1, y: 0.2, width: 0.6, height: 0.4 };
+  const { pages } = await exportAndReopen(
+    [
+      mark({
+        id: "fig",
+        kind: "note",
+        note: "看这里",
+        location: { type: "pdf", page: 1, rects: [figure] },
+      }),
+    ],
+    { figures: new Set(["fig"]) },
+  );
+  const [note] = pages[0].filter((a) => a.subtype === "Highlight");
+  expect(note.contentsObj.str).toBe("看这里");
+  // A small square, far narrower than the 0.6-page-wide figure.
+  expect(note.rect[2] - note.rect[0]).toBeLessThan(20);
+});

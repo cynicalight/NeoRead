@@ -116,6 +116,17 @@ it("opens saved prompts and inserts the selected text without sending", async ()
   expect(send).not.toHaveBeenCalled();
 });
 
+it("inserts the import command and sends the explicit path from the composer", async () => {
+  await type("/im");
+  await key("Enter");
+  expect(input.value).toBe("/import ");
+  expect(send).not.toHaveBeenCalled();
+  const prompt = '/import "/tmp/my paper.pdf"';
+  await type(prompt);
+  await key("Enter");
+  expect(send).toHaveBeenCalledExactlyOnceWith({ prompt, skill: undefined });
+});
+
 it("sends unmatched and dismissed commands as plain text, without intercepting IME", async () => {
   await type("/xyz");
   await key("Enter");
@@ -222,7 +233,13 @@ it("asks before overwriting and shows the saved skill on the next slash", async 
   await clickDialogButton("保存技能");
   expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("覆盖技能？");
   expect(api.saveSkill).toHaveBeenCalledExactlyOnceWith({ ...exampleDraft, overwrite: false });
-  await clickDialogButton("取消覆盖");
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        '[role="alertdialog"] [data-slot="alert-dialog-close"]',
+      )!
+      .click(),
+  );
   expect(api.saveSkill).toHaveBeenCalledOnce();
   expect(draftFields()[0].value).toBe(exampleDraft.name);
   await clickDialogButton("保存技能");

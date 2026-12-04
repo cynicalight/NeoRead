@@ -75,11 +75,24 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 			cost = formulaTranslationCharacters
 		}
 		t.Status, t.Error, t.FormulaMarkdown = "pending", "", ""
+		if t.Table != nil && (t.Table.Status == "failed" || t.Table.Status == "idle") {
+			t.Table.Status, t.Table.Error = "pending", ""
+		}
 		if err = s.saveTranslation(d.ID, t); err != nil {
 			return result, err
 		}
 		result.Queued++
 		result.Characters += cost
+	}
+	if layout, ok := input.(layoutManifest); ok {
+		// Only a running reparse or retranslation redoes finished conversions.
+		force := false
+		if p, err := s.Store.processing(d.ID); err == nil {
+			force = p.Retranslating
+		}
+		if err := s.queueConversions(d.ID, layout.Blocks, force, 0); err != nil {
+			return result, err
+		}
 	}
 	if result.Queued > 0 || pending {
 		if err := s.Store.enqueueDocument(d); err != nil {
@@ -107,6 +120,7 @@ func (s *Server) queueTranslationInput(d Document, input translationInput) (tran
 
 // Callers hold processingMu. Snapshot and queue the replacement atomically so
 // readers and annotation reconciliation retain the last successful translation.
+// Only the text row is redone: a table's conversion has its own row and queue.
 func (s *Server) queueTranslationBlock(p Processing, item TranslationBlock) error {
 	active := p.Translating != nil && (p.Translating.Status == "running" || p.Translating.Status == "queued")
 	if active && (item.Status == "running" || item.Status == "pending") && (p.Enabled || slices.Contains(p.TranslationBlocks, item.BlockID)) {
@@ -121,17 +135,21 @@ func (s *Server) queueTranslationBlock(p Processing, item TranslationBlock) erro
 		return err
 	}
 	defer tx.Rollback()
+	visible := item
 	if _, err = tx.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
 SELECT document_id,block_id,source_hash,body FROM translations
 WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete'
 ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash); err != nil {
 		return err
 	}
-	visible := item
 	item.Status, item.Error, item.FormulaMarkdown = "pending", "", ""
 	item.Sentences = []TranslationSentence{}
+	// item.Table is the composed view, never stored. Keep a result an earlier
+	// build nested in this row instead.
+	item.Table = nil
 	if _, err = tx.Exec(`INSERT INTO translations(document_id,block_id,source_hash,status,body) VALUES(?,?,?,?,?)
-ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=excluded.body`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
+ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET status=excluded.status,body=CASE WHEN json_type(translations.body,'$.table')='object'
+THEN json_set(excluded.body,'$.table',json(json_extract(translations.body,'$.table'))) ELSE excluded.body END`, p.DocumentID, item.BlockID, item.SourceHash, item.Status, jsonText(item)); err != nil {
 		return err
 	}
 	if (!p.Enabled || len(p.TranslationBlocks) > 0 || !active) && !slices.Contains(p.TranslationBlocks, item.BlockID) {

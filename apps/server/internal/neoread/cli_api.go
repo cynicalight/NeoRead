@@ -2,6 +2,8 @@ package neoread
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,12 +37,32 @@ type documentText struct {
 // readDocumentText returns the readable blocks of a document in reading order.
 func (s *Server) readDocumentText(d Document, translations bool) (documentText, error) {
 	out := documentText{DocumentID: d.ID, Type: d.Type, Blocks: []textBlock{}}
-	source, err := s.readTranslationSource(d.ID)
-	if err != nil {
-		if d.Type == "pdf" {
+	var source translationInput
+	switch d.Type {
+	case "pdf":
+		m, err := s.readLayout(d.ID)
+		if errors.Is(err, fs.ErrNotExist) {
 			return out, nil
 		}
-		return out, err
+		if err != nil {
+			var fileError *fs.PathError
+			if errors.As(err, &fileError) {
+				return out, libraryFailure("read_source", "pdf_layout_read_failed", "无法读取 PDF 版面索引，请检查书库文件。")
+			}
+			return out, libraryFailure("read_source", "pdf_layout_invalid", "PDF 版面索引无效，请重新解析文档。")
+		}
+		source = m
+	case "epub":
+		chapters, err := s.readEPUBBlocks(d.ID)
+		if errors.Is(err, fs.ErrNotExist) {
+			return out, libraryFailure("read_source", "epub_source_missing", "EPUB 的章节缓存不可用，请在阅读器重新解析。")
+		}
+		if err != nil {
+			return out, libraryFailure("read_source", "epub_text_read_failed", "无法读取 EPUB 章节，请检查文件或重新解析。")
+		}
+		source = chapters
+	default:
+		return out, libraryFailure("read_source", "unsupported_document_type", "这个文档格式无法读取正文。")
 	}
 	switch m := source.(type) {
 	case layoutManifest:
@@ -55,7 +77,8 @@ func (s *Server) readDocumentText(d Document, translations bool) (documentText, 
 			if isImageAsset(b) {
 				text = strings.TrimSpace(b.Caption)
 			}
-			if text == "" {
+			// A captionless table has no source text but may have converted Markdown.
+			if text == "" && !(translations && isTable(b)) {
 				continue
 			}
 			out.Blocks = append(out.Blocks, textBlock{ID: b.ID, Unit: b.Page, Label: b.Label, Text: text})
@@ -80,25 +103,38 @@ func (s *Server) readDocumentText(d Document, translations bool) (documentText, 
 	}
 	items, err := s.translations(d.ID, source)
 	if err != nil {
-		return out, err
+		return out, libraryFailure("read_translation", "translation_read_failed", "无法读取已有译文，可先读取原文。")
 	}
 	targets := map[string]string{}
 	for _, t := range items {
-		if t.Status != "complete" {
-			continue
-		}
+		// A captioned table's status is its caption's; the converted table
+		// has its own and counts once it has Markdown.
 		parts := []string{}
-		for _, sentence := range t.Sentences {
-			parts = append(parts, sentence.Target)
+		if t.Status == "complete" {
+			for _, sentence := range t.Sentences {
+				parts = append(parts, sentence.Target)
+			}
+			if t.FormulaMarkdown != "" {
+				parts = append(parts, t.FormulaMarkdown)
+			}
 		}
-		if t.FormulaMarkdown != "" {
-			parts = append(parts, t.FormulaMarkdown)
+		target := strings.TrimSpace(strings.Join(parts, " "))
+		// A Markdown table must start on its own line to stay a table.
+		if t.Table != nil && t.Table.Markdown != "" {
+			target = strings.TrimSpace(target + "\n\n" + t.Table.Markdown)
 		}
-		targets[t.BlockID] = strings.TrimSpace(strings.Join(parts, " "))
+		if target != "" {
+			targets[t.BlockID] = target
+		}
 	}
-	for i := range out.Blocks {
-		out.Blocks[i].Translation = targets[out.Blocks[i].ID]
+	blocks := out.Blocks[:0]
+	for _, b := range out.Blocks {
+		b.Translation = targets[b.ID]
+		if b.Text != "" || b.Translation != "" {
+			blocks = append(blocks, b)
+		}
 	}
+	out.Blocks = blocks
 	return out, nil
 }
 
@@ -137,20 +173,24 @@ func (s *Server) documentText(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法读取正文")
 		return
 	}
-	blocks := []textBlock{}
-	for _, b := range text.Blocks {
+	text.Blocks = documentTextRange(text.Blocks, from, to, side)
+	respond(w, 200, text)
+}
+
+func documentTextRange(blocks []textBlock, from, to int, side string) []textBlock {
+	selected := []textBlock{}
+	for _, b := range blocks {
 		if b.Unit < from || (to != 0 && b.Unit > to) {
 			continue
 		}
 		if side == "translation" {
 			b.Text = ""
-		} else if side == "source" {
+		} else if side == "" || side == "source" {
 			b.Translation = ""
 		}
-		blocks = append(blocks, b)
+		selected = append(selected, b)
 	}
-	text.Blocks = blocks
-	respond(w, 200, text)
+	return selected
 }
 
 type searchHit struct {
@@ -202,23 +242,58 @@ func searchExcerpt(text, term string) string {
 	return excerpt
 }
 
+var pdfTextNotParsed = libraryFailure("read_source", "pdf_not_parsed", "请求范围没有 PDF 版面解析结果，解析完成后即可读取。")
+
+type librarySearchCoverage struct {
+	Scanned     int            `json:"scanned"`
+	Unparsed    int            `json:"unparsed"`
+	Failed      int            `json:"failed"`
+	Reasons     map[string]int `json:"failureCounts,omitempty"`
+	lastFailure error
+}
+
 // searchLibrary scans the text of every document in reading order. Documents
 // are scanned on demand; there is no index for PDF layout text yet.
-func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []string, limit int) ([]searchHit, error) {
+func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []string, offset, limit int, coverage *librarySearchCoverage) ([]searchHit, error) {
 	hits := []searchHit{}
 	for _, d := range docs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		text, err := s.readDocumentText(d, true)
-		if err != nil {
-			// One unreadable document must not hide the others.
+		if coverage != nil {
+			coverage.Scanned++
+			if err != nil {
+				var failure libraryToolError
+				if !errors.As(err, &failure) {
+					failure = libraryFailure("read_source", "search_document_read_failed", "搜索时无法读取该文档。")
+				}
+				coverage.Failed++
+				coverage.lastFailure = failure
+				if coverage.Reasons == nil {
+					coverage.Reasons = map[string]int{}
+				}
+				coverage.Reasons[failure.Reason]++
+			} else if !text.Parsed {
+				coverage.Unparsed++
+			}
+		}
+		// Agent searches retain any original text already read if the
+		// translation store failed. The CLI keeps its existing result shape.
+		if err != nil && (coverage == nil || !text.Parsed) {
 			continue
 		}
 		for _, b := range text.Blocks {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			for _, side := range []struct{ name, text string }{{"source", b.Text}, {"translation", b.Translation}} {
 				if side.text == "" || !matchesAll(side.text, terms) {
 					continue
+				}
+				if offset > 0 {
+					offset--
+					break
 				}
 				hits = append(hits, searchHit{DocumentID: d.ID, Title: d.Title, Type: d.Type, Unit: b.Unit, Href: b.Href, BlockID: b.ID, Side: side.name, Excerpt: searchExcerpt(side.text, terms[0])})
 				if len(hits) == limit {
@@ -272,7 +347,7 @@ func (s *Server) librarySearch(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	hits, err := s.searchLibrary(r.Context(), docs, terms, limit)
+	hits, err := s.searchLibrary(r.Context(), docs, terms, 0, limit, nil)
 	if err != nil {
 		return
 	}

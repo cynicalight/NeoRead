@@ -1,21 +1,47 @@
-import { Check, ChevronDown } from "lucide-react";
 import type { LibraryMode } from "@neoread/core";
-import { Button } from "@neoread/ui/components/button";
 import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuItem,
-} from "@neoread/ui/components/dropdown-menu";
+  Book,
+  createLucideIcon,
+  type LucideIcon,
+  type LucideProps,
+} from "lucide-react";
+import { Button } from "@neoread/ui/components/button";
+
+/**
+ * lucide's `square-text`, which the pinned lucide-react predates. Keep the
+ * glyph data verbatim so the next version bump renders the identical icon.
+ */
+const SquareText = createLucideIcon("square-text", [
+  ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
+  ["path", { d: "M7 8h8" }],
+  ["path", { d: "M7 12h10" }],
+  ["path", { d: "M7 16h6" }],
+]);
 
 export const libraryModes: Record<
   LibraryMode,
-  { label: string; description: string }
+  {
+    label: string;
+    description: string;
+    short: string;
+    icon: LucideIcon;
+  }
 > = {
-  papers: { label: "论文库", description: "论文、论文信息与引用" },
-  books: { label: "图书库", description: "EPUB 与 PDF 书籍、文章" },
+  papers: {
+    label: "论文库",
+    description: "论文、论文信息与引用",
+    short: "文库",
+    icon: SquareText,
+  },
+  books: {
+    label: "图书库",
+    description: "EPUB 与 PDF 书籍、文章",
+    short: "书库",
+    icon: Book,
+  },
 };
 
+/** Sidebar header: clicking the current library name switches to the other one. */
 export function LibraryModeSwitcher({
   mode,
   onChange,
@@ -23,37 +49,28 @@ export function LibraryModeSwitcher({
   mode: LibraryMode;
   onChange: (mode: LibraryMode) => void;
 }) {
+  const next: LibraryMode = mode === "papers" ? "books" : "papers";
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            className="library-mode-trigger"
-            aria-label={`切换书库，当前为${libraryModes[mode].label}`}
-          />
-        }
-      >
-        {libraryModes[mode].label}
-        <ChevronDown className="size-4 text-muted-foreground" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-60">
-        {(Object.keys(libraryModes) as LibraryMode[]).map((key) => (
-          <DropdownMenuItem
-            key={key}
-            className="library-mode-item"
-            onClick={() => onChange(key)}
-          >
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm">{libraryModes[key].label}</span>
-              <span className="block text-xs text-muted-foreground">
-                {libraryModes[key].description}
-              </span>
-            </span>
-            {key === mode && <Check className="size-4" />}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Button
+      variant="ghost"
+      className="library-mode-trigger"
+      aria-label={`切换到${libraryModes[next].short}，当前为${libraryModes[mode].short}`}
+      onClick={() => onChange(next)}
+    >
+      {/* Remounts on each switch so the new name plays the scale-in. */}
+      <span key={mode} className="library-mode-label">
+        <LibraryIcon library={mode} className="size-5" />
+        {libraryModes[mode].short}
+      </span>
+    </Button>
   );
+}
+
+/** The icon of a library, also used for the documents it holds. */
+export function LibraryIcon({
+  library,
+  ...props
+}: { library: LibraryMode } & LucideProps) {
+  const Icon = libraryModes[library].icon;
+  return <Icon {...props} />;
 }
