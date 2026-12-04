@@ -57,6 +57,7 @@ vi.mock("@neoread/ui/components/dialog", () => {
     DialogHeader: Content,
     DialogTitle: Content,
     DialogDescription: Content,
+    DialogFooter: Content,
   };
 });
 // These tests cover Agent requests and configuration, not hidden appearance or
