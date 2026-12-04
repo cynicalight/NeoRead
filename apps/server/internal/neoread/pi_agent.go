@@ -336,7 +336,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			imports = &libraryImportRequest{}
 		}
 		imports.authorizePaper = sync.OnceValue(func() error {
-			return authorizeChatPaperImport(ctx, in.Chat.server.Store.Root, c, req, in.Chat.Question, in.UsageSink, in.UsageProvider)
+			return authorizeChatPaperImport(ctx, in.Chat.server, c, req, in.Chat.Question, in.UsageSink, in.UsageProvider)
 		})
 	}
 
