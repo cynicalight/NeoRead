@@ -272,8 +272,8 @@ kbd {
   --app-chrome: color-mix(in oklch, var(--muted) 60%, var(--background));
   /* Content trays (library main, reader panels) and the gaps between them,
      one value everywhere, as in JetBrains IDEs. */
-  --tray-gap: 6px;
-  --tray-radius: 8px;
+  --tray-gap: 8px;
+  --tray-radius: 10px;
   background: var(--app-chrome);
 }
 .library-tab-panel {
