@@ -403,7 +403,7 @@ it("confirms library-wide paper tag removal across views, with the count and ref
     expect(references?.textContent).toContain("保留原来的筛选条件");
   };
   await selectDraft();
-  await act(async () => inDialog("取消").click());
+  await act(async () => inDialog("Close").click());
   expect(api.changeLibraryTag).not.toHaveBeenCalled();
   await vi.waitFor(() =>
     expect(document.activeElement).toBe(button("按标签筛选")),
