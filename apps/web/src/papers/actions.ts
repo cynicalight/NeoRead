@@ -105,13 +105,16 @@ export const toggleCategoryFor = (docs: Document[], name: string) =>
     ? removeFromCategory(docs, name)
     : addToCategory(docs, name);
 
-export function addTag(docs: Document[], name: string) {
-  name = name.trim();
-  if (!name) return Promise.resolve(0);
+/** Adds every missing name to each document in one patch. */
+export function addTags(docs: Document[], names: string[]) {
+  names = names.map((name) => name.trim()).filter(Boolean);
   return patchPapers(
-    docs
-      .filter((doc) => !hasTag(doc, name))
-      .map((doc) => [doc, { tags: [...doc.tags, name] }]),
+    docs.flatMap((doc) => {
+      const tags = [...doc.tags];
+      for (const name of names)
+        if (!tags.some((tag) => same(tag, name))) tags.push(name);
+      return tags.length > doc.tags.length ? [[doc, { tags }] as const] : [];
+    }),
   );
 }
 export function removeTag(docs: Document[], name: string) {
@@ -127,7 +130,7 @@ export function removeTag(docs: Document[], name: string) {
 export const toggleTagFor = (docs: Document[], name: string) =>
   docs.every((doc) => hasTag(doc, name))
     ? removeTag(docs, name)
-    : addTag(docs, name);
+    : addTags(docs, [name]);
 
 export const setReadingStatus = (
   docs: Document[],

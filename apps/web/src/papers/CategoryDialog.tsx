@@ -8,8 +8,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@neoread/ui/components/dialog";
+import {
+  ToggleGroup,
+  ToggleGroupItem,
+} from "@neoread/ui/components/toggle-group";
+import { pickedStyle } from "../picked";
 
-/** Names a new category or tag; `count` papers receive it on save. */
+/** Names a new category, or picks existing tags plus an optional new one;
+ *  `count` papers receive them on save. */
 export function CategoryDialog({
   count,
   itemLabel = "篇论文",
@@ -24,17 +30,21 @@ export function CategoryDialog({
   parent?: string;
   kind?: "category" | "tag";
   suggestions?: string[];
-  onSave: (name: string) => Promise<boolean>;
+  onSave: (names: string[]) => Promise<boolean>;
   onClose: () => void;
 }) {
-  const noun = kind === "tag" ? "标签" : "分类";
+  const tag = kind === "tag";
+  const noun = tag ? "标签" : "分类";
   const [name, setName] = useState("");
+  const [chosen, setChosen] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const typed = tag ? name.trim().replace(/^#/, "").trim() : name.trim();
+  const names = [...chosen, ...(typed ? [typed] : [])];
   const save = async () => {
-    if (!name.trim() || saving) return;
+    if (!names.length || saving) return;
     setSaving(true);
     try {
-      if (await onSave(name)) onClose();
+      if (await onSave(names)) onClose();
     } finally {
       setSaving(false);
     }
@@ -44,13 +54,13 @@ export function CategoryDialog({
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>
-            {kind === "tag" ? "新标签" : parent ? "新建子分类" : "新建分类"}
+            {tag ? "新标签" : parent ? "新建子分类" : "新建分类"}
           </DialogTitle>
           <DialogDescription className={count || parent ? "" : "sr-only"}>
             {[
               parent && `位于“${parent.replaceAll("/", " / ")}”`,
               count &&
-                (kind === "tag"
+                (tag
                   ? `加到所选的 ${count} ${itemLabel}`
                   : `放入所选的 ${count} ${itemLabel}`),
             ]
@@ -58,23 +68,27 @@ export function CategoryDialog({
               .join("，") || `输入${noun}名`}
           </DialogDescription>
         </DialogHeader>
-        {suggestions.length > 0 && (
-          <div
-            className="flex max-h-40 flex-wrap gap-1 overflow-y-auto"
+        {tag && suggestions.length > 0 && (
+          <ToggleGroup
+            multiple
             aria-label="已有标签"
+            size="sm"
+            variant="outline"
+            className="max-h-40 flex-wrap justify-start overflow-y-auto"
+            value={chosen}
+            disabled={saving}
+            onValueChange={(value: string[]) => setChosen(value)}
           >
-            {suggestions.map((tag) => (
-              <Button
-                key={tag}
-                size="xs"
-                variant="outline"
-                disabled={saving}
-                onClick={() => setName(tag)}
+            {suggestions.map((item) => (
+              <ToggleGroupItem
+                key={item}
+                value={item}
+                className={`px-2 text-xs ${pickedStyle}`}
               >
-                #{tag}
-              </Button>
+                #{item}
+              </ToggleGroupItem>
             ))}
-          </div>
+          </ToggleGroup>
         )}
         <form
           className="flex gap-2"
@@ -91,8 +105,8 @@ export function CategoryDialog({
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          <Button type="submit" disabled={!name.trim() || saving}>
-            创建
+          <Button type="submit" disabled={!names.length || saving}>
+            {tag ? "添加" : "创建"}
           </Button>
         </form>
       </DialogContent>

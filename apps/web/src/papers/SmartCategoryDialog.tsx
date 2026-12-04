@@ -14,6 +14,7 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@neoread/ui/components/toggle-group";
+import { pickedStyle } from "../picked";
 
 /** Name a smart category and pick the tags its papers must all carry. */
 export function SmartCategoryDialog({
@@ -87,7 +88,7 @@ export function SmartCategoryDialog({
                   <ToggleGroupItem
                     key={tag}
                     value={tag}
-                    className="px-2 text-xs aria-pressed:border-emerald-300 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-900 dark:aria-pressed:border-emerald-500/40 dark:aria-pressed:bg-emerald-500/20 dark:aria-pressed:text-emerald-200"
+                    className={`px-2 text-xs ${pickedStyle}`}
                   >
                     #{tag}
                   </ToggleGroupItem>
