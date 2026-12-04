@@ -101,7 +101,11 @@ export function CategoryDialog({
             autoFocus
             maxLength={40}
             aria-label={`${noun}名`}
-            placeholder={`${noun}名`}
+            placeholder={
+              tag && suggestions.length
+                ? "上方选择已有标签，或者输入自定义标签"
+                : `${noun}名`
+            }
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
