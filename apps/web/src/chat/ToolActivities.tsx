@@ -82,6 +82,11 @@ const workToolLabels = new Map([
   ["ls", "列出目录"],
   ["tool_search", "查找工具"],
   ["codemode", "调用组合工具"],
+  ["workspace_list", "列出目录"],
+  ["workspace_find", "查找文件"],
+  ["workspace_read", "读取文件"],
+  ["workspace_write", "写入文件"],
+  ["workspace_edit", "编辑文件"],
 ]);
 
 function workspaceToolTitle(tool: ToolActivity) {

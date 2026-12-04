@@ -6627,12 +6627,15 @@ export interface components {
             name: string;
             isDefault: boolean;
         };
+        /** @enum {unknown} */
+        WorkPermission: "read-only" | "workspace-write" | "full-access";
         UpdateDocumentChatSession: {
             title?: string;
             /** @enum {unknown} */
             provider?: "api" | "codex" | "claude" | "kimi";
             /** @enum {unknown} */
             mode?: "chat" | "work";
+            workPermission?: components["schemas"]["WorkPermission"];
             /** @description Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default. */
             workspaceId?: string;
             /** @description An existing absolute directory selected by a native picker. Registers and selects it in Work mode. */
@@ -6646,6 +6649,7 @@ export interface components {
             /** @enum {unknown} */
             mode: "chat" | "work";
             workDirectory?: string;
+            workPermission: components["schemas"]["WorkPermission"];
             createdAt: string;
             updatedAt: string;
             latestRun?: components["schemas"]["ChatRun"];

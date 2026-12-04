@@ -13,15 +13,16 @@ import (
 )
 
 type ChatSession struct {
-	ID            string   `json:"id"`
-	DocumentID    string   `json:"documentId"`
-	Title         string   `json:"title"`
-	Provider      string   `json:"provider"`
-	CreatedAt     string   `json:"createdAt"`
-	UpdatedAt     string   `json:"updatedAt"`
-	Mode          string   `json:"mode"`
-	WorkDirectory string   `json:"workDirectory,omitempty"`
-	LatestRun     *ChatRun `json:"latestRun,omitempty"`
+	ID             string   `json:"id"`
+	DocumentID     string   `json:"documentId"`
+	Title          string   `json:"title"`
+	Provider       string   `json:"provider"`
+	CreatedAt      string   `json:"createdAt"`
+	UpdatedAt      string   `json:"updatedAt"`
+	Mode           string   `json:"mode"`
+	WorkDirectory  string   `json:"workDirectory,omitempty"`
+	WorkPermission string   `json:"workPermission"`
+	LatestRun      *ChatRun `json:"latestRun,omitempty"`
 }
 
 // Migrate in a single transaction. IDs, evidence, reading positions and annotation
@@ -54,11 +55,11 @@ func (s *Store) ensureDefaultChatSession(documentID, provider string) (string, e
 	return sessionID, tx.Commit()
 }
 
-const chatSessionColumns = "c.id,c.document_id,c.title,c.provider,c.created_at,c.updated_at,COALESCE(w.directory,'')"
-const chatSessionTables = " FROM chat_sessions c LEFT JOIN chat_workspaces w ON w.session_id=c.id"
+const chatSessionColumns = "c.id,c.document_id,c.title,c.provider,c.created_at,c.updated_at,COALESCE(w.directory,''),COALESCE(p.permission,'" + workFullAccess + "')"
+const chatSessionTables = " FROM chat_sessions c LEFT JOIN chat_workspaces w ON w.session_id=c.id LEFT JOIN chat_work_permissions p ON p.session_id=c.id"
 
 func (v *ChatSession) scan(row interface{ Scan(...any) error }) error {
-	err := row.Scan(&v.ID, &v.DocumentID, &v.Title, &v.Provider, &v.CreatedAt, &v.UpdatedAt, &v.WorkDirectory)
+	err := row.Scan(&v.ID, &v.DocumentID, &v.Title, &v.Provider, &v.CreatedAt, &v.UpdatedAt, &v.WorkDirectory, &v.WorkPermission)
 	v.Mode = "chat"
 	if v.WorkDirectory != "" {
 		v.Mode = "work"
@@ -181,7 +182,7 @@ func (s *Server) createChatSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法迁移会话历史")
 		return
 	}
-	v := ChatSession{ID: id(), DocumentID: doc.ID, Title: title, Provider: req.Provider, CreatedAt: now(), UpdatedAt: now(), Mode: "chat"}
+	v := ChatSession{ID: id(), DocumentID: doc.ID, Title: title, Provider: req.Provider, CreatedAt: now(), UpdatedAt: now(), Mode: "chat", WorkPermission: workFullAccess}
 	_, err = s.Store.DB.ExecContext(ctx, "INSERT INTO chat_sessions(id,document_id,title,provider,created_at,updated_at) VALUES(?,?,?,?,?,?)", v.ID, v.DocumentID, v.Title, v.Provider, v.CreatedAt, v.UpdatedAt)
 	if err != nil {
 		fail(w, 500, "无法创建会话")
@@ -191,11 +192,12 @@ func (s *Server) createChatSession(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title         *string `json:"title"`
-		Provider      *string `json:"provider"`
-		Mode          *string `json:"mode"`
-		WorkspaceID   *string `json:"workspaceId"`
-		WorkDirectory *string `json:"workDirectory"`
+		Title          *string `json:"title"`
+		Provider       *string `json:"provider"`
+		Mode           *string `json:"mode"`
+		WorkspaceID    *string `json:"workspaceId"`
+		WorkDirectory  *string `json:"workDirectory"`
+		WorkPermission *string `json:"workPermission"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -226,7 +228,21 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Provider = *req.Provider
 	}
-	oldDirectory := v.WorkDirectory
+	oldDirectory, oldPermission := v.WorkDirectory, v.WorkPermission
+	if req.WorkPermission != nil {
+		mode := v.Mode
+		if req.Mode != nil {
+			mode = *req.Mode
+		}
+		if mode != "work" || !validWorkPermission(*req.WorkPermission) {
+			fail(w, 400, "请在 Work 会话中选择有效的权限")
+			return
+		}
+		if s.chatRuns[v.ID] != nil || s.chatReservations[v.ID] {
+			fail(w, 409, "请等待当前会话运行结束后切换权限")
+			return
+		}
+	}
 	var registerDefault bool
 	if (req.WorkspaceID != nil || req.WorkDirectory != nil) && (req.Mode == nil || *req.Mode != "work") {
 		fail(w, 400, "工作区目录仅用于 Work 模式")
@@ -257,18 +273,26 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.WorkPermission != nil {
+		v.WorkPermission = *req.WorkPermission
+	}
 	v.UpdatedAt = now()
-	if err = s.Store.updateChatSession(v, oldDirectory != v.WorkDirectory, registerDefault); err != nil {
+	if err = s.Store.updateChatSession(v, oldDirectory, oldPermission, registerDefault); err != nil {
 		fail(w, 500, "无法保存会话")
 		return
 	}
 	if oldDirectory != v.WorkDirectory {
 		s.diagnosticEvent(slog.LevelInfo, "chat.session.mode_changed", "requestId", requestID(r.Context()), "documentId", v.DocumentID, "sessionId", v.ID, "mode", v.Mode)
 	}
+	if oldPermission != v.WorkPermission {
+		s.diagnosticEvent(slog.LevelInfo, "chat.session.work_permission_changed", "requestId", requestID(r.Context()), "sessionId", v.ID, "permission", v.WorkPermission)
+	}
 	respond(w, 200, v)
 }
 
-func (s *Store) updateChatSession(v ChatSession, workspaceChanged, registerDefault bool) error {
+func (s *Store) updateChatSession(v ChatSession, oldDirectory, oldPermission string, registerDefault bool) error {
+	workspaceChanged := oldDirectory != v.WorkDirectory
+	permissionChanged := oldPermission != v.WorkPermission
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -293,6 +317,14 @@ func (s *Store) updateChatSession(v ChatSession, workspaceChanged, registerDefau
 		if err != nil {
 			return err
 		}
+	}
+	if permissionChanged {
+		if _, err = tx.Exec(`INSERT INTO chat_work_permissions(session_id,permission) VALUES(?,?)
+			ON CONFLICT(session_id) DO UPDATE SET permission=excluded.permission`, v.ID, v.WorkPermission); err != nil {
+			return err
+		}
+	}
+	if workspaceChanged || permissionChanged {
 		// A saved run cannot be reactivated across permission or workspace changes.
 		if _, err = tx.Exec("UPDATE chat_runs SET body=json_remove(body,'$.piCheckpoint','$.resumable') WHERE session_id=? AND json_type(body,'$.piCheckpoint') IS NOT NULL", v.ID); err != nil {
 			return err

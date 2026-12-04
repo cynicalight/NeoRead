@@ -48,6 +48,7 @@ type chatInput struct {
 	piProvider             string
 	SessionID              string
 	WorkDirectory          string
+	WorkPermission         string
 	server                 *Server
 	ReadingLocation        json.RawMessage
 	Skill                  *chatSkill

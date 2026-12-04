@@ -256,6 +256,41 @@ it("searches Work directories from the composer workspace control", async () => 
   }
 });
 
+it("sets one of the three permissions for the selected Work session", async () => {
+  const context = document.createElement("div");
+  document.body.append(context);
+  mocks.workspaces.mockResolvedValue([]);
+  try {
+    await renderWorkspaceSession(
+      {
+        ...session("permission", "方法问题"),
+        mode: "work",
+        workDirectory: "/tmp/Alpha",
+      },
+      context,
+    );
+    const trigger = context.querySelector<HTMLButtonElement>(
+      '[aria-label="Work 权限，当前为完全权限"]',
+    )!;
+    await act(async () => trigger.click());
+    const options = [
+      ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+    ];
+    expect(options.map((option) => option.textContent?.trim())).toEqual([
+      "仅可查看",
+      "工作区内修改",
+      "完全权限",
+    ]);
+    expect(options[2].getAttribute("aria-checked")).toBe("true");
+    await act(async () => options[1].click());
+    expect(mocks.update).toHaveBeenCalledExactlyOnceWith("doc", "permission", {
+      workPermission: "workspace-write",
+    });
+  } finally {
+    context.remove();
+  }
+});
+
 it("uses the local host folder chooser in the browser", async () => {
   const current = session("browser", "读取论文");
   const directory = "/tmp/Browser Project";

@@ -136,6 +136,7 @@ func OpenStore(root string) (*Store, error) {
  CREATE TRIGGER IF NOT EXISTS document_overview_delete AFTER DELETE ON document_overviews BEGIN DELETE FROM document_overviews_fts WHERE document_id=old.document_id; END;
  CREATE TABLE IF NOT EXISTS document_conversations(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,provider TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(document_id,provider));
  CREATE TABLE IF NOT EXISTS chat_sessions(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,title TEXT NOT NULL,provider TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS chat_work_permissions(session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,permission TEXT NOT NULL CHECK(permission IN ('read-only','workspace-write','full-access')));
  CREATE TABLE IF NOT EXISTS chat_workspaces(session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,directory TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS chat_workspace_registry(id TEXT PRIMARY KEY,directory TEXT NOT NULL UNIQUE,is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)));
  CREATE UNIQUE INDEX IF NOT EXISTS chat_workspaces_default ON chat_workspace_registry(is_default) WHERE is_default=1;

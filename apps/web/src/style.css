@@ -1638,7 +1638,7 @@ kbd {
 }
 .work-compose-context {
   min-width: 0;
-  max-width: min(40%, 9rem);
+  max-width: min(48%, 11rem);
   flex: 0 1 auto;
 }
 .work-quick-actions {

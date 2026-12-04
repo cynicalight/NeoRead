@@ -8462,6 +8462,7 @@
                   "isDefault": { "type": "boolean" },
                 },
             },
+          "WorkPermission": { "enum": ["read-only", "workspace-write", "full-access"] },
           "UpdateDocumentChatSession":
             {
               "type": "object",
@@ -8471,6 +8472,7 @@
                   "title": { "type": "string", "maxLength": 80 },
                   "provider": { "enum": ["api", "codex", "claude", "kimi"] },
                   "mode": { "enum": ["chat", "work"] },
+                  "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
                   "workspaceId":
                     {
                       "type": "string",
@@ -8495,6 +8497,7 @@
                   "mode",
                   "createdAt",
                   "updatedAt",
+                  "workPermission",
                 ],
               "properties":
                 {
@@ -8504,6 +8507,7 @@
                   "provider": { "type": "string" },
                   "mode": { "enum": ["chat", "work"] },
                   "workDirectory": { "type": "string" },
+                  "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
                   "createdAt": { "type": "string" },
                   "updatedAt": { "type": "string" },
                   "latestRun": { "$ref": "#/components/schemas/ChatRun" },

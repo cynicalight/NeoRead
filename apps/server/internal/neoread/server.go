@@ -35,6 +35,7 @@ type Server struct {
 	processingReady        <-chan struct{}
 	chatReservations       map[string]bool
 	chatMu                 sync.Mutex
+	workspaceWriteMu       sync.Mutex
 	chatRuns               map[string]*chatRun
 	Diagnostics            *diagnostics.Store
 	connectorMu            sync.Mutex

@@ -41,12 +41,16 @@ const libraryToolRules = "\n本轮也可使用本地书库工具 library_status�
 const libraryImportHelp = "\n本轮用户要求联网找论文并导入、或直接要求将某篇论文加入论文库时，用 library_import_paper 执行。需要查找时，先用已提供的搜索工具确认论文，再以链接、DOI 或 arXiv 编号导入；也可直接用明确的完整论文标题。用户无需提供路径或链接。仅导入用户要求的论文，以工具结果报告是否入库。若用户需要导入本机文件，请提供 PDF 或 EPUB 的绝对路径，可用 /import。"
 const libraryImportRules = "\n用户已在本轮明确指定要导入的本地文件。调用一次 library_import 并报告每个文件的结果。后台解析或翻译是否完成以实际状态为准。"
 
-func libraryInstructions(base string, imports *libraryImportRequest) string {
+func libraryInstructions(base string, imports *libraryImportRequest, allowImport bool) string {
 	base = strings.ReplaceAll(base, "本轮实际可调用工具仅有：", "本轮当前文档工具：")
 	base = strings.ReplaceAll(base, "只使用提供的只读文档工具。", "仅调用本轮提供的工具。")
 	base = strings.ReplaceAll(base, "不使用工具、读取文件或运行命令。", "仅调用本轮提供的工具。")
 	base = strings.ReplaceAll(base, "Do not use tools, read files, browse, or execute commands.", "Use only the tools provided for this turn.")
-	base += libraryToolRules + libraryImportHelp
+	base += libraryToolRules
+	if !allowImport {
+		return base
+	}
+	base += libraryImportHelp
 	if imports != nil && len(imports.paths) > 0 {
 		base += libraryImportRules
 	}
