@@ -22,18 +22,11 @@ type Block = PDFBlock | EPUBReadingBlock;
 /** Marks the badge as a block control, so readers' block and mark handlers skip it. */
 export const figureNoteAttribute = "data-figure-note";
 
-export function figureKind(label: string) {
-  return /formula|equation/.test(label)
-    ? "公式"
-    : /table/.test(label)
-      ? "表格"
-      : "图";
-}
-
 export function figureSelection(block: Block): ReaderSelection {
   const caption = ("caption" in block && block.caption) || block.text;
   return {
-    text: caption?.trim() || figureKind(block.label),
+    // A figure without a caption has no quote; its image identifies it.
+    text: caption?.trim() ?? "",
     location:
       "page" in block
         ? { type: "pdf", page: block.page, rects: [block.bounds] }

@@ -39,10 +39,7 @@ it("saves a PDF figure note as an ordinary positioned note", () => {
     text: "Figure 2. Results",
     location: { type: "pdf", page: 3, rects: [bounds] },
   });
-  expect(figureSelection(pdfBlock("p3-b4", { caption: "" })).text).toBe("图");
-  expect(
-    figureSelection(pdfBlock("p3-b5", { label: "table", caption: "" })).text,
-  ).toBe("表格");
+  expect(figureSelection(pdfBlock("p3-b4", { caption: "" })).text).toBe("");
 });
 
 it("finds a PDF figure by its bounds after the layout renumbers blocks", () => {
