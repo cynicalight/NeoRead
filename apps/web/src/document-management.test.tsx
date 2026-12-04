@@ -80,7 +80,7 @@ it("filters books by the selected tag and displays its original label", async ()
   );
   const books = [
     paper({ id: "a", library: "books", tags: ["ΟΣ"] }),
-    paper({ id: "b", library: "books", tags: ["ος"] }),
+    paper({ id: "b", library: "books", tags: ["οσ"] }),
   ];
   const onChange = vi.fn<(filters: LibraryFilters) => void>();
   await act(async () =>

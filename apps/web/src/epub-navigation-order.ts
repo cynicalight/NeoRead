@@ -31,13 +31,19 @@ export async function epubNavigationOrders(
   >();
   const ordinal = new Map<string, number>();
   const result: Record<string, number[]> = {};
-  for (const entry of entries) {
+  // EPUB 3 nav allows <span> headings and links outside the spine: both have no
+  // position of their own. Anchor them afterwards to the next entry that does.
+  const anchorless = new Set<number>();
+  for (const [position, entry] of entries.entries()) {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     if (entry.location.type !== "epub") continue;
     const location: EPUBLocation = entry.location;
     const [href, fragment] = location.href.split("#");
     const chapterIndex = chapters.chapters.findIndex((c) => c.href === href);
-    if (chapterIndex < 0) throw new Error("目录条目不属于书籍阅读顺序");
+    if (chapterIndex < 0) {
+      anchorless.add(position);
+      continue;
+    }
     if (!exact && !bookmarked.has(href)) {
       const index = ordinal.get(href) ?? 0;
       result[entry.id] = [chapterIndex, index];
@@ -103,6 +109,14 @@ export async function epubNavigationOrders(
       offset = location.progression * end;
     }
     result[entry.id] = [chapterIndex, offset ?? 0];
+  }
+  // A heading without a target belongs where the next anchored entry starts, so
+  // preorder keeps it in front of its own first link, or after the book's last.
+  let following = [chapters.chapters.length, 0];
+  for (let position = entries.length - 1; position >= 0; position--) {
+    const entry = entries[position];
+    if (anchorless.has(position)) result[entry.id] = [...following];
+    else if (result[entry.id]) following = result[entry.id];
   }
   return result;
 }

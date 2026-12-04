@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Annotation, PDFBlock } from "@neoread/core";
 import { api } from "@neoread/api";
 import { saveExportBlob } from "./download";
+import { annotatedPDFBlob } from "./annotated-pdf-export";
 import { paper } from "./papers/fixtures";
 import {
   selectedNotesMarkdown,
@@ -18,6 +19,7 @@ vi.mock("./download", async (original) => ({
   saveExportBlob: vi.fn(),
   fileTitle: (s: string) => s,
 }));
+vi.mock("./annotated-pdf-export", () => ({ annotatedPDFBlob: vi.fn() }));
 afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
@@ -45,21 +47,27 @@ it("exports original paragraphs in page order without page decorations", () => {
   expect(result).not.toContain("Header");
   expect(() => originalMarkdown(doc, [])).toThrow("正文尚未解析");
 });
-it("downloads the original PDF bytes without calling annotation or translation APIs", async () => {
+it("downloads the original PDF with its annotations written in", async () => {
+  const blob = new Blob(["annotated bytes"], { type: "application/pdf" });
+  vi.mocked(annotatedPDFBlob).mockResolvedValue(blob);
+  const signal = new AbortController().signal;
+  await exportOriginal(doc, "pdf", signal, true);
+  expect(annotatedPDFBlob).toHaveBeenCalledWith(doc, signal);
+  expect(saveExportBlob).toHaveBeenCalledWith(blob, "Title-原文.pdf", signal);
+  expect(api.blocks).not.toHaveBeenCalled();
+});
+it("downloads the untouched original PDF when annotations are excluded", async () => {
   const blob = new Blob(["original bytes"], { type: "application/pdf" });
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue({ ok: true, blob: async () => blob }),
   );
-  await exportOriginal(doc, "pdf", new AbortController().signal);
-  expect(saveExportBlob).toHaveBeenCalledWith(
-    blob,
-    "Title-原文.pdf",
-    expect.any(AbortSignal),
-  );
-  expect(api.blocks).not.toHaveBeenCalled();
+  const signal = new AbortController().signal;
+  await exportOriginal(doc, "pdf", signal, false);
+  expect(saveExportBlob).toHaveBeenCalledWith(blob, "Title-原文.pdf", signal);
+  expect(annotatedPDFBlob).not.toHaveBeenCalled();
 });
-it("does not download an original PDF returned after cancellation", async () => {
+it("does not save an original PDF returned after cancellation", async () => {
   const controller = new AbortController();
   vi.stubGlobal(
     "fetch",
@@ -72,7 +80,7 @@ it("does not download an original PDF returned after cancellation", async () => 
     }),
   );
   await expect(
-    exportOriginal(doc, "pdf", controller.signal),
+    exportOriginal(doc, "pdf", controller.signal, false),
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(saveExportBlob).not.toHaveBeenCalled();
 });
@@ -86,7 +94,7 @@ it("exports EPUB source Markdown using the same cancellation signal", async () =
     },
   ]);
   const signal = new AbortController().signal;
-  await exportOriginal({ ...doc, type: "epub" }, "markdown", signal);
+  await exportOriginal({ ...doc, type: "epub" }, "markdown", signal, true);
   expect(api.epubBlocks).toHaveBeenCalledWith(doc.id, signal);
   expect(await vi.mocked(saveExportBlob).mock.calls[0][0].text()).toContain(
     "EPUB source",

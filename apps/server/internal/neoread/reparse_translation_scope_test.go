@@ -29,8 +29,13 @@ func TestReparsePersistsUnchangedTextAndFormulaAsPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, err := s.translations("doc", current)
-	if err != nil || len(items) != 3 || items[2].Status != "pending" || items[2].FormulaMarkdown != "" || len(items[0].Sentences) != 0 {
+	if err != nil || len(items) != 3 || items[2].FormulaMarkdown != "" || len(items[0].Sentences) != 0 {
 		t.Fatal("reparse reused old text or formula output", items, err)
+	}
+	// The conversion is its own row: unrequested until a run admits it, and
+	// never reusing the old layout's result.
+	if items[2].Conversion != conversionFormula || items[2].Status != "idle" || items[2].FormulaMarkdown != "" {
+		t.Fatal("reparse kept the old conversion", items[2])
 	}
 }
 

@@ -3918,7 +3918,58 @@
                 },
             },
         },
-      "/api/documents/{id}/translations":
+      "/api/documents/{id}/conversions":
+    {
+      "post":
+        {
+          "description": "Queue one block's image conversion immediately, independent of any translation run. Only formulas and tables have conversions; text rows are untouched.",
+          "parameters":
+            [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": { "type": "string" },
+              },
+            ],
+          "requestBody":
+            {
+              "required": true,
+              "content":
+                {
+                  "application/json":
+                    {
+                      "schema":
+                        {
+                          "type": "object",
+                          "required": ["blockId"],
+                          "properties": { "blockId": { "type": "string" } },
+                        },
+                    },
+                },
+            },
+          "responses":
+            {
+              "202":
+                {
+                  "description": "Queued for the image worker",
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "properties":
+                                { "queued": { "type": "boolean" } },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+    },
+  "/api/documents/{id}/translations":
         {
           "get":
             {
@@ -6730,7 +6781,6 @@
               "type": "object",
               "properties":
                 {
-                  "originalModified": { "type": "boolean" },
                   "category": { "enum": ["book", "article", "paper"] },
                   "categorySource": { "enum": ["default", "ai", "manual"] },
                   "classificationStatus":
@@ -7509,6 +7559,7 @@
                   "label": { "type": "string" },
                   "bounds": { "$ref": "#/components/schemas/PDFPageBounds" },
                   "text": { "type": "string" },
+                  "mathText": { "type": "string", "description": "Text with layout sub- and superscripts marked as _{…} and ^{…}, read by the translation model. Absent when identical to text." },
                   "kind": { "enum": ["selection", "section"] },
                   "image": { "type": "string" },
                   "caption": { "type": "string" },
@@ -7841,6 +7892,34 @@
                     {
                       "type": "string",
                       "description": "Formula-only Markdown converted asynchronously from the original image during translation.",
+                    },
+                  "table":
+                    {
+                      "type": "object",
+                      "description": "PDF table image converted to GitHub Flavored Markdown during translation. A captioned table's record status tracks its caption translation, so the conversion keeps its own status and error; a captionless table uses the record's. An empty status means the conversion has not been requested.",
+                      "required": ["source"],
+                      "properties":
+                        {
+                          "source": { "type": "string" },
+                          "status":
+                            {
+                              "enum":
+                                [
+                                  "",
+                                  "idle",
+                                  "pending",
+                                  "running",
+                                  "complete",
+                                  "failed",
+                                ],
+                            },
+                          "error": { "type": "string" },
+                          "markdown":
+                            {
+                              "type": "string",
+                              "description": "Set only once the conversion completed.",
+                            },
+                        },
                     },
                   "error": { "type": "string" },
                 },

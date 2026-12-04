@@ -40,6 +40,8 @@ const task = getDocument({
   standardFontDataUrl: join(assets, "standard_fonts") + "/",
   wasmUrl: join(assets, "wasm") + "/",
   useSystemFonts: true,
+  // Glyph names identify renumbered math-font codes.
+  fontExtraProperties: true,
 });
 try {
   const pdf = await task.promise;

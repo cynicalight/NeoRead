@@ -8,6 +8,8 @@ try {
   Object.assign(globalThis, { DOMMatrix, ImageData, Path2D });
   stage("onnx_load");
   await import("onnxruntime-node");
+  stage("pdfium_load");
+  (await import("./pdfium")).loadPDFium();
   stage("worker_load");
   await import("./layout-worker");
   stage("complete");

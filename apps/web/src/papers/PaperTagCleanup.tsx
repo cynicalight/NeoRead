@@ -39,9 +39,9 @@ export function PaperTagCleanup({
   const [nameError, setNameError] = useState("");
   const formId = useId();
   const nameInput = useRef<HTMLInputElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
   const tag = change?.tag;
   const renaming = change?.kind === "rename";
+  const list = useRef<HTMLDivElement>(null);
   const smart = useReaderStore(
     (s) => s.libraryPreferences.papers?.smartCategories,
   );
@@ -130,7 +130,7 @@ export function PaperTagCleanup({
       <DialogContent
         className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-md"
         showCloseButton={!saving}
-        initialFocus={renaming ? nameInput : cancel}
+        initialFocus={renaming ? nameInput : list}
         finalFocus={finalFocus}
       >
         <DialogHeader>
@@ -182,6 +182,7 @@ export function PaperTagCleanup({
           )}
         </DialogHeader>
         <div
+          ref={list}
           role="region"
           aria-label="相关论文和智能分类"
           tabIndex={0}
@@ -240,15 +241,7 @@ export function PaperTagCleanup({
             </p>
           )}
         </div>
-        <DialogFooter>
-          <Button
-            ref={cancel}
-            variant="outline"
-            disabled={saving}
-            onClick={close}
-          >
-            取消
-          </Button>
+        <DialogFooter variant="action">
           {renaming ? (
             <Button
               type="submit"

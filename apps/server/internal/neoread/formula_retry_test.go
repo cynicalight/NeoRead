@@ -111,9 +111,12 @@ func TestFormulaTimeoutRetrySavesOnlyCompletedResult(t *testing.T) {
 	}))
 	defer images.Close()
 	configureFormulaTest(t, s, images.URL, images.URL)
-	if err := s.convertFormulas(t.Context(), "doc", manifest, defaultFormulaConcurrency); err != nil {
+	formulas := manifest
+	formulas.Blocks = manifest.Blocks[:1]
+	if err := s.queueConversions("doc", formulas.Blocks, true, 0); err != nil {
 		t.Fatal(err)
 	}
+	drainConversions(t, s, 1)
 	items, err := s.translations("doc", manifest)
 	if err != nil || calls.Load() != 2 || items[0].Status != "complete" || items[0].FormulaMarkdown != "$$x=1$$\n" || items[1].Status != "pending" {
 		t.Fatalf("calls=%d items=%+v err=%v", calls.Load(), items, err)

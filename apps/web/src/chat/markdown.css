@@ -81,6 +81,50 @@
   border: 1px solid var(--border);
   padding: 0.4em 0.65em;
 }
+.resizable-table {
+  position: relative;
+  width: max-content;
+  min-width: 100%;
+}
+/* Fixed column widths clip each cell to one line with an ellipsis. */
+.resizable-table table[data-resized] th,
+.resizable-table table[data-resized] td {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.table-column-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 9px;
+  transform: translateX(-50%);
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.table-column-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 3px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background-color 150ms ease-out;
+}
+.table-column-handle:hover::after,
+.table-column-handle:focus-visible::after,
+.table-column-handle[data-dragging]::after {
+  background: color-mix(in oklab, var(--primary) 60%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .table-column-handle::after {
+    transition: none;
+  }
+}
 .markdown-math.display {
   display: block;
   overflow: auto;

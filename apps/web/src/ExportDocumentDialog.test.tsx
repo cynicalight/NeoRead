@@ -240,7 +240,7 @@ it("disables annotation formats when no kinds are selected", async () => {
   expect(button("导出").disabled).toBe(false);
 });
 it.each(["Markdown", "PDF"])(
-  "exports original as %s without annotations",
+  "exports original as %s",
   async (label) => {
     await mount();
     await selectFormat(label);
@@ -249,11 +249,33 @@ it.each(["Markdown", "PDF"])(
       doc,
       label === "PDF" ? "pdf" : "markdown",
       expect.any(AbortSignal),
+      true,
     );
     expect(exportMarkdownFile).not.toHaveBeenCalled();
     expect(api.exportTranslation).not.toHaveBeenCalled();
   },
 );
+it("offers excluding annotations from the original PDF only", async () => {
+  await mount();
+  await selectTarget("原文");
+  await selectFormat("Markdown");
+  const option = () =>
+    [...activeDialog().querySelectorAll("label")].find((el) =>
+      el.textContent?.includes("原文 PDF 包含批注"),
+    );
+  expect(option()).toBeUndefined();
+  await selectFormat("PDF");
+  await act(async () =>
+    option()!.querySelector<HTMLElement>('[role="checkbox"]')!.click(),
+  );
+  await act(async () => button("导出").click());
+  expect(exportOriginal).toHaveBeenCalledWith(
+    doc,
+    "pdf",
+    expect.any(AbortSignal),
+    false,
+  );
+});
 it.each(["Markdown", "PDF"])("exports translation as %s", async (label) => {
   await mount();
   await selectFormat(label);

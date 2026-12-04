@@ -28,6 +28,7 @@ import {
   filterPapers,
   flattenCategories,
   matchesView,
+  tagKey,
   moveCategory,
   paperCategories,
   recentPapers,
@@ -504,7 +505,7 @@ it("sorts full and partial dates chronologically with unknown dates last in both
   );
 });
 
-it("keeps never-opened imports after opened papers and uses real timestamps across offsets", () => {
+it("treats an import as the first open and uses real timestamps across offsets", () => {
   const docs = [
     paper({ id: "new", lastOpenedAt: "", createdAt: "2026-10-16T00:00:00Z" }),
     paper({ id: "legacy", title: "Legacy" }),
@@ -512,16 +513,16 @@ it("keeps never-opened imports after opened papers and uses real timestamps acro
     paper({ id: "earlier", lastOpenedAt: "2026-10-15T07:00:00+08:00" }),
   ];
   expect(sortPapers(docs, "opened").map((d) => d.id)).toEqual([
+    "new",
     "later",
     "earlier",
-    "new",
     "legacy",
   ]);
   expect(sortPapers(docs, "opened", true).map((d) => d.id)).toEqual([
+    "legacy",
     "earlier",
     "later",
     "new",
-    "legacy",
   ]);
   expect(recentPapers(docs, []).map((d) => d.id)).toEqual(["later", "earlier"]);
   expect(wasOpened(paper({ progress: { type: "pdf", page: 1 } }))).toBe(true);
@@ -609,6 +610,28 @@ it("keeps tags immediately after the title when toggling other default or option
 
 it("restores the tag column to its default position after hiding and showing it", () => {
   const hidden = showColumn({}, "tags", false);
-  expect(hidden.columns).toEqual(["year", "venue", "status", "remark"]);
+  expect(hidden.columns).toEqual([
+    "year",
+    "venue",
+    "status",
+    "opened",
+    "remark",
+  ]);
   expect(showColumn(hidden, "tags", true).columns).toEqual(defaultColumns);
+});
+
+it("folds tag case like the server", () => {
+  // Go's strings.ToLower has no final sigma and maps İ to i.
+  expect(tagKey("ΟΣ")).toBe(tagKey("οσ"));
+  expect(tagKey("ΟΣ")).not.toBe(tagKey("ος"));
+  expect(tagKey("İ")).toBe("i");
+  const tagged = paper({ id: "selected", tags: ["ΟΣ", "İ"] });
+  const other = paper({ id: "other", tags: ["ος", "i\u0307"] });
+  for (const match of ["all", "any"] as const) {
+    expect(
+      filterPapers([tagged, other], "all", "", "title", new Map(), {
+        tagFilter: { tags: ["οσ", "i"], match },
+      }),
+    ).toEqual([tagged]);
+  }
 });

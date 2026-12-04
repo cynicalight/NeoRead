@@ -323,7 +323,7 @@ it("keeps legacy translated marks single-sided regardless of hover association",
     root.render(<App linked={false} annotations={[annotation]} />),
   );
   await pointer("[data-sentence]", "pointermove", 210);
-  expect(hover()).toBeUndefined();
+  expect(texts(hover())).toEqual(["翻译句子。"]);
   expect(events.annotationHover).toHaveBeenLastCalledWith(
     expect.objectContaining({ ids: ["a"] }),
   );
@@ -524,7 +524,7 @@ it.each(["ancestor", "window"] as const)(
 );
 
 it.each(["highlight", "underline", "note"] as const)(
-  "opens the %s note only over the mark and hovers the rest of its sentence",
+  "opens the %s note only over the mark while its sentence keeps hovering",
   async (kind) => {
     const annotation: Annotation = {
       id: "source-mark",
@@ -546,9 +546,9 @@ it.each(["highlight", "underline", "note"] as const)(
     await pointer("[data-source]", "pointermove", 70);
     expect(texts(hover())).toEqual(sentence);
     expect(events.annotationHover).toHaveBeenLastCalledWith(null);
-    // Moving onto the mark within the sentence opens its note.
+    // Moving onto the mark opens its note; the sentence stays highlighted.
     await pointer("[data-source]", "pointermove", 10);
-    expect(hover()).toBeUndefined();
+    expect(texts(hover())).toEqual(sentence);
     expect(events.annotationHover).toHaveBeenLastCalledWith(
       expect.objectContaining({ ids: [annotation.id] }),
     );

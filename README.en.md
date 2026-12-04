@@ -4,73 +4,78 @@
 
 <h1 align="center">NeoRead</h1>
 
-<p align="center"><a href="README.md">简体中文</a> | <b>English</b> | <a href="https://neoread.app/">Website</a></p>
-
-A local-first EPUB / PDF reader for books and papers, with side-by-side translations, annotations, and AI assistance grounded in the text you are reading.
-
 <p align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="website/assets/screenshots/pdf-dark.webp" />
-  <img src="website/assets/screenshots/pdf-light.webp" alt="NeoRead reading a PDF, with contents on the left and AI assistance on the right" />
-</picture>
+  <a href="README.md">简体中文</a> · <b>English</b> · <a href="https://neoread.app/">Website</a> · <a href="https://github.com/cynicalight/NeoRead/releases/latest">Download</a>
 </p>
 
-NeoRead treats EPUB and PDF as core document formats. It separates books and papers into two libraries and shares contents, search, bilingual reading, annotation, and chat tools across both. Documents, reading progress, and notes stay on your machine. The built-in Pi runtime supports ChatGPT, Claude, and Kimi Code account connections, provider API keys, and custom compatible endpoints.
+> The name NeoRead is inspired entirely by NeoVim — a tribute to the classic editor slowly drifting further away from me.
 
-New [stable GitHub releases](https://github.com/cynicalight/NeoRead/releases/latest) mirror official **NeoRead Pro** installers: a DMG (plus an in-app update ZIP) for Apple Silicon Macs and an EXE for Windows x64. The mirror does not currently provide Intel Mac or Linux installers. These binaries are not built from this repository. GitHub's source archives contain only the public source, which you can still run yourself. See the [packaging and release guide (Chinese)](docs/releasing.md) for upgrade requirements for older open-source versions.
+<p align="center">
+  A local-first EPUB / PDF reader built for reading itself — crafting the finest PDF and EPUB reading experience, with source-grounded AI assistance when you want it.
+</p>
 
-## Features
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="website/assets/screenshots/pdf-dark.webp" />
+    <img src="website/assets/screenshots/pdf-light.webp" alt="NeoRead reading a PDF, with contents on the left and AI assistance on the right" />
+  </picture>
+</p>
 
-**Libraries and paper management**
+NeoRead focuses on books and academic papers, refining typography, navigation, annotations, notes, and side-by-side translation so reading feels effortless. Your files, reading progress, annotations, and notes stay on your machine. AI is strictly optional, powered by a built-in Pi runtime that connects to ChatGPT, Claude, or Kimi Code accounts as well as compatible provider API keys.
 
-- **Book and paper libraries**: manage books and papers separately and move documents between them. The book library accepts EPUB / PDF; the paper library accepts PDFs up to 50 MB and 150 pages, asking first above 50 pages.
-- **Paper metadata**: edit authors, year, venue, DOI, arXiv ID, abstract, and more. PDF and link imports queue the same pipeline used by manual metadata lookup. Valid returned values update existing metadata, including manual edits; fields missing from the result are retained. A different AI-suggested title is also searched, and an API-confirmed match can update the title. Common computing and engineering conferences use a built-in full-name/abbreviation catalog, with full names on hover or keyboard focus; abbreviation display does not replace stored venues or citation exports. Nested categories, tags with smart tag categories, list and sortable table views, reading status, batch actions, duplicate detection and merging, and two-way related papers.
-- **Journal and conference ranks**: with an easyScholar key configured, show rank badges next to paper titles and choose which ranking systems to display. Venue or abbreviation changes automatically query the corresponding ranks, reusing local caches. Queries try the full venue name first, then the abbreviation if no result is found; conference aliases share a cache. Names are based on the [CCF seventh-edition catalog](https://www.ccf.org.cn/Academic_Evaluation/By_category/) and conference websites, not hard-coded ranks. Ambiguous abbreviations never merge distinct conferences; rankings come from easyScholar.
-- **Several ways to add papers**: import by identifier, URL, or title; capture PDFs, metadata, and offline page snapshots from paper pages or search results with the [NeoRead Connector](docs/neoread-connector.md) Chrome extension (Chinese); or [migrate from a local Zotero library](docs/zotero-migration.md) (Chinese), including PDFs, metadata, collections, tags, notes, and convertible annotations.
-- **Citations**: copy or batch-export GB/T 7714, APA, BibTeX, and RIS citations.
-- **Trash**: deleted documents keep their files, annotations, and conversations until permanently deleted, and can be undone or restored.
+Learn more at [neoread.app](https://neoread.app/). New [stable GitHub releases](https://github.com/cynicalight/NeoRead/releases/latest) mirror official signed **NeoRead Pro** installers (Apple Silicon macOS DMG / in-app update ZIP and Windows x64 EXE; Intel Mac and Linux installers are not provided). Those binaries are not built from this repository; this repository hosts the public source code, which you can build and run directly. See the [packaging and release guide (Chinese)](docs/releasing.md) for upgrade rules from older open-source versions.
 
-**Reading and translation**
+## Built for Reading Itself
 
-- **Shared reading interface**: contents and search on the left, the document in the center, and AI chat and notes on the right. Resize or hide the sidebars.
-- **PDF analysis and translation**: page text and layout are analyzed locally; body text and captions are translated, and formula images are converted to LaTeX. Book PDFs are translated chapter by chapter. Progress appears as an overlay on the library cover, and you can read while processing continues. Hover a paragraph or figure to copy it, enlarge the original image, or ask AI about it.
-- **Bilingual EPUB reading**: books render inside the app with continuous scrolling or page turns. “Translate chapter” translates the current chapter on demand; original and translation scroll together, sentences highlight across both, and annotations are shared between them. Translations have their own font, size, and weight settings.
-- **Reading records**: bookmarks, highlights, underlines, question annotations, annotation tags, paper notes, and reading position restoration. Hover to preview notes; filter by color or tag, search notes, undo annotation changes, quote annotations, export Markdown, and open desktop `neoread://` links. PDF internal links support hover previews and returning to your reading position.
-- **Reading preferences**: double-click to select a whole sentence, opt in to copying selections automatically, and customize highlight colors and translation fonts. Light, dark, paper, and system appearances also apply to the desktop window.
+Each format keeps the reading model that fits its typography — EPUB is never flattened into PDF page numbers, and PDF layouts stay intact:
 
-**AI assistance**
+| Capability | EPUB | PDF |
+| --- | --- | --- |
+| Reader engine | Sanitized chapter rendering with Readium Go Toolkit | PDF.js original rendering + local layout analysis |
+| Navigation | Nested TOC, chapter jumps, intra- and cross-chapter links | Outline TOC, page jumps, hover preview & back-jump for internal references |
+| Layout & views | Continuous scroll / paginated, font, size, line height, margins | Zoom & viewport restore, source reflow, side-by-side & translation views |
+| Translation & OCR | On-demand chapter translation with synced source/translation view | Local layout model + local OCR, text/caption translation, formula-to-LaTeX |
+| Search | SQLite FTS5 with literal substring matching | Per-page text search (including local OCR text layers) |
+| Locations & annotations | Chapter resource, stable block ID, and character range | Page number and normalized selection rectangles |
 
-- **Questions and explanations**: translate or explain selections, quote multiple excerpts, summarize the current EPUB chapter or PDF page, revisit conversation history, and cancel generation. Questions include the paper title and abstract by default, with optional chapter text; questions about quoted excerpts include the surrounding chapter. Source references in answers jump back to the text and flash the source block.
-- **Account and API connections**. Sign in to a provider account or configure an API key in Settings. Question answering and translation can use separate models and reasoning levels.
+**Reading and annotations**
 
-**Desktop app**
+- **Multi-document tabs & restrained layout**: open multiple books or papers in tabs while preserving reading positions and conversations ([tab guide (Chinese)](docs/reading-tabs.md)). Contents/search on the left, text in the center, notes and AI on the right — pane widths and split ratios are remembered per library. Light, dark, paper, and system themes.
+- **Deep PDF reading**: a bundled local layout model extracts page structure and figures offline, paired with local OCR for scanned PDFs (macOS system OCR / Paddle). Switch freely among original pages, source reflow, side-by-side bilingual view, and translation view. While scrolling the source in bilingual mode, the translation stays still and aligns once scrolling settles. Hover over paragraphs or figures to copy, inspect at full resolution, or ask AI.
+- **Fluid EPUB reading**: continuous scroll or paginated reading inside the app with on-demand chapter translation, sentence-level hover sync across source and translation, and independent translation typography controls.
+- **Annotations and rich notes**: highlights, underlines, question annotations, annotation tags, and Markdown notes with pasted images. Annotations are shared between source and translation, with hover previews, filtering, search, undo, export to annotated PDF / Markdown / image-bundled ZIP, and desktop `neoread://` links.
 
-- **In-app updates**: check for and download new versions with visible progress. Fixed-certificate macOS builds update in place; Windows verifies and installs updates silently, then reopens NeoRead.
-- **Proxy and diagnostics**: follow the system proxy, set a manual proxy, or connect directly, then test the connection. Export [diagnostic logs](docs/diagnostics.md) (Chinese) with sensitive fields filtered when something goes wrong.
-- **Guide and release notes**: a first-run guide walks through Agent setup; each version ships offline release notes, and update prompts link to GitHub feedback.
+| PDF Reflow | Paper Notes |
+| --- | --- |
+| <img src="https://github.com/user-attachments/assets/6650744d-fdfa-493b-bb01-7e78c62e8b2b" alt="PDF Reflow" /> | <img src="https://github.com/user-attachments/assets/8381af34-c060-46fa-bd79-1bb2bb08fe47" alt="Paper Markdown Notes" /> |
 
-See [paper-library behavior and manual checks (Chinese)](docs/paper-library.md) for import limits, online lookup, duplicate merging, and manual checks.
+**Book and paper libraries**
 
-Each format retains reading controls suited to its layout:
+- **Separate libraries**: manage books (EPUB / PDF) and papers (PDF) separately and move documents between them, with nested categories, tags, smart tag categories, list/table views, reading statuses, batch actions, and trash recovery.
+- **Paper metadata, rankings, and graph**: automatic metadata lookup (authors, year, venue, DOI, arXiv, abstract) with a built-in conference full-name/abbreviation catalog; optional easyScholar venue rankings; bilingual titles, duplicate detection and merging, two-way related papers, and a paper relation graph. See [paper library notes (Chinese)](docs/paper-library.md).
+- **Capture, migration, and citations**: import by identifier, URL, or title; capture PDFs, metadata, and offline snapshots from Chrome or Edge with [NeoRead Connector (Chinese)](docs/neoread-connector.md); migrate from local [Zotero (Chinese)](docs/zotero-migration.md) or [EndNote (Chinese)](docs/endnote-migration.md); export GB/T 7714, APA, BibTeX, and RIS citations or cite directly with the [Word plugin (Chinese)](docs/word-plugin.md).
 
-| Capability                | EPUB                                                                        | PDF                                              |
-| ------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------ |
-| Reading engine            | Sanitized chapters rendered in the app, parsed by Readium Go Toolkit        | PDF.js Viewer                                    |
-| Navigation                | Nested table of contents, chapter, in-chapter and cross-chapter links       | Document outline, page navigation                |
-| Layout                    | Continuous scrolling / page turns, font size, family, line spacing, margins | Continuous scrolling, zoom, fit to width         |
-| Translation               | On-demand chapter translation, side by side with the original               | Analyzed and translated after import             |
-| Search                    | SQLite FTS5 with literal substring matching                                 | Per-page text search                             |
-| Positions and annotations | Chapter resources, block IDs, and character ranges                          | Page numbers and normalized selection rectangles |
+| Paper Library | Paper Detail |
+| --- | --- |
+| <img src="https://github.com/user-attachments/assets/c288d52f-eee1-4a8e-bf37-d7c8e49f2f9e" alt="Paper Library" /> | <img src="https://github.com/user-attachments/assets/553e7b02-bb16-48a3-8c7e-b0bcc17e6ddc" alt="Paper Detail" /> |
+| Book Library | Book Detail |
+| <img src="https://github.com/user-attachments/assets/28f238d3-c223-49c8-8c9b-5309e8e09a03" alt="Book Library" /> | <img src="https://github.com/user-attachments/assets/5e76feeb-115d-44db-b04f-95cb7a603b09" alt="Book Detail" /> |
 
-In an empty library, click “先体验示例文档” (try sample documents) to load an original three-chapter EPUB and a two-page PDF included with the project.
+**Source-grounded AI assistance (optional)**
 
-## Screenshots
+- **Anchored to the text**: selection translation and explanation, multi-selection quoting, chapter/page summaries, custom prompts, and optional web search. Citations in AI replies jump straight back to and highlight the exact source passage — even while the reply is still streaming.
+- **Flexible providers**: sign in to ChatGPT, Claude, or Kimi Code, or configure OpenAI / Anthropic compatible API keys. Pick separate models and reasoning levels for chat and translation.
 
-Captured from the app.
+| Grounded Citations | Agent Settings |
+| --- | --- |
+| <img src="https://github.com/user-attachments/assets/c5f659e9-64af-4027-979c-7b58577f61c0" alt="AI answer citations" /> | <img src="website/assets/screenshots/settings-dark.webp" alt="Agent Settings" /> |
 
-| Library                                                                                                                                                                                                                                        | Agent settings                                                                                                          |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| <img src="https://github.com/user-attachments/assets/28f238d3-c223-49c8-8c9b-5309e8e09a03" alt="Book library" /> | <img src="website/assets/screenshots/settings-dark.webp" alt="Agent settings" /> |
+**Desktop & CLI**
+
+- **Updates & diagnostics**: in-app update checks and downloads, system/manual proxy configuration, and redacted [diagnostic bundles (Chinese)](docs/diagnostics.md).
+- **Command-line client**: includes the `neoread` CLI to interact with the running local service ([CLI docs (Chinese)](docs/cli.md)).
+
+In an empty library, click "Try sample documents" to load the bundled 3-chapter EPUB and 2-page PDF.
 
 ## Quick start
 
@@ -83,111 +88,90 @@ pnpm install
 pnpm desktop
 ```
 
-`pnpm desktop` builds the Go service, web interface, and Electron app, then opens the desktop window. The main API listens on a random loopback port and stops when the application closes.
+`pnpm desktop` builds the Go service, web UI, and Electron app, then opens the desktop window. The local API listens on a random loopback port and shuts down with the app.
 
-If the Electron binary was not downloaded successfully during installation, run the following command and try again:
+If Electron's binary fails to download during install, run:
 
 ```sh
 node apps/desktop/node_modules/electron/install.js
 ```
 
-## Using AI
+## AI usage and privacy boundaries
 
-AI is optional. Local reading, search, and annotations do not require an AI account.
+AI is optional. Local reading, search, OCR, and annotations work without any AI account.
 
-**Connect an account.** Open the ChatGPT, Claude, or Kimi Code card in Settings and follow the browser or device-code prompts. Available models depend on the connected account and its capability checks.
-
-**Through an API**: choose API in Settings and enter the endpoint, key, and model. The request protocol is detected automatically for official endpoints, or you can choose OpenAI Chat Completions or Anthropic Messages manually; relay endpoints keep the root path you enter. The key is stored only by the local backend, and the interface only shows whether one is configured. See [API provider compatibility (Chinese)](docs/api-provider-compatibility.md) for per-provider reasoning effort rules.
-
-Open NeoRead settings, choose a primary Agent, and check the text and image capability results. Successful real requests produce green capability badges and resume waiting PDF translations. Question answering and translation can use separate models and supported reasoning effort levels; unspecified models use the recommendations for each task.
-
-The app bundles approximately 67 MB of layout-model weights, so the first PDF analysis can extract layout and locate image regions offline. Weights are fetched and verified during the build, not committed to Git. Python and PaddlePaddle do not need to be installed. Without a verified primary Agent, reading and region hover remain available while translation waits for configuration. Processing resumes after restart and reuses saved translations. Scanned pages are explicitly marked incomplete because OCR is not available.
-
-**Using AI sends relevant content off your machine.** Capability tests use a synthetic image. With a verified primary Agent configured, imported PDF body text and captions are sent for translation and formula images for LaTeX conversion; figures and tables are not sent for interpretation. EPUB chapter text is sent only after you click “Translate chapter”. When you request a translation, explanation, summary, or send a question, NeoRead passes the selected excerpts, the paper title and abstract, any included chapter or current page context, and recent conversation history to the selected model service. Chapter and context lengths are limited; a summary of the current page is not a summary of the entire paper.
-
-Pi workers run in private temporary directories and access documents through NeoRead tools. Text and image requests stream incrementally, and answers are saved after the model completes. See the [frontend integration contract (Chinese)](docs/agent-streaming-contract.md).
+- **Account connections**: open **Settings → Agent** and connect ChatGPT, Claude, or Kimi Code via browser authorization or device code; available models follow your account probe results.
+- **API keys**: configure endpoint URL, API key, and model, using automatic protocol detection or explicit OpenAI Chat Completions / Anthropic Messages mode. Keys stay on the local backend. See [API provider compatibility (Chinese)](docs/api-provider-compatibility.md).
+- **Local models**: a ~67 MB layout model is bundled for offline PDF layout extraction and figure detection — no Python required. Without an active Agent, reading, local OCR, and figure previews still work normally.
+- **What leaves your machine**: when AI is enabled, PDF text and captions are sent for translation and formula images are sent for LaTeX conversion (charts and ordinary figures are not sent by default). EPUB chapters are sent only when you trigger chapter translation. Chat requests include your selection, title/abstract, optional chapter context, and recent turns. Pi workers run in private temporary directories; see the [agent streaming contract (Chinese)](docs/agent-streaming-contract.md).
 
 ## Local data
 
-Original files are stored on the filesystem. Document metadata, progress, annotations, conversations, and settings are stored in SQLite. NeoRead has no built-in cloud sync. Paper metadata lookup and online imports contact public paper services. Automatic completion first reads clues from the PDF's first two pages and searches using DOI/arXiv identifiers and available titles. If no reliable title is available, it can send up to 2,000 characters from the first page to the text model for a suggested title, then search a different suggested title as well. Only when metadata APIs still leave the venue empty, and a primary Agent and web search are configured and available, a final Agent lookup sends the title, authors, and existing identifiers to find the venue's full and short names; this venue lookup does not send document text or notes. An existing venue never triggers an Agent just to convert a name or recover missing ranks. Automatic completion can be turned off in Settings while manual lookup remains available. Journal and conference ranks are queried only after an easyScholar key is configured and are cached locally.
+Original files live on the filesystem; document metadata, reading progress, annotations, conversations, and full-text search indexes live in SQLite. This repository has no built-in cloud sync.
 
-| Mode                                | Data directory                                                                                   |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Installed desktop app               | Electron `userData/library/`; typically `~/Library/Application Support/NeoRead/library/` on macOS |
-| Unpackaged desktop (`pnpm desktop`) | `~/Library/Application Support/NeoRead Dev/library/` on macOS                                     |
-| Browser development (`pnpm dev`)    | `.neoread/` in the project root                                                                   |
+| Mode | Default data directory |
+| --- | --- |
+| Installed desktop app | Electron `userData/library/` (macOS: `~/Library/Application Support/NeoRead/library/`) |
+| Unpackaged desktop (`pnpm desktop`) | macOS: `~/Library/Application Support/NeoRead Dev/library/` |
+| Browser dev mode (`pnpm dev`) | `.neoread/` at the repo root |
 
-Legacy Reader libraries usually live at `~/Library/Application Support/Reader/library/` on macOS. On its first launch, the installed NeoRead app copies and verifies the legacy library and related settings once, then offers an option to clean up the migrated legacy business data. Development runs do not read legacy Reader data. See the [migration guide](docs/neoread-migration.md) (Chinese) for scope, recovery, and cleanup rules.
+You can relocate the library in **Settings → Library location** (paths cannot contain `?`); custom locations are stored in `userData/library-location.json`. See [migration notes (Chinese)](docs/neoread-migration.md) for automatic migration from legacy Reader libraries.
 
 ```text
 library/
-├── neoread.sqlite       # Metadata, reading records, conversations, settings, and full-text index
-├── books/              # Original EPUB files
-├── papers/             # Original PDF files
-├── cache/              # EPUB resources; Markdown, images, and drafts under PDF analysis
-└── ai-work/            # Temporary Pi worker directories, removed after requests finish
+├── neoread.sqlite       # Metadata, reading state, chats, settings, and FTS index
+├── books/               # EPUB / book PDF originals
+├── papers/              # Paper PDF originals
+├── cache/               # EPUB assets; PDF analysis Markdown, images, and parsed output
+└── ai-work/             # Temporary Pi worker directory, removed after each request
 ```
 
-Desktop runtime logs are kept in `userData/logs/` for up to 7 days and are never uploaded automatically. Close the application before backing up the entire data directory. The local API uses a randomly generated token for each launch and validates Host / Origin. EPUB imports check archive size and resource paths, and sanitize active content. Original files remain unchanged.
+Close the app before backing up the data directory. The local API uses a per-launch random token and validates Host / Origin headers; EPUB imports sanitize active content while leaving original files untouched.
 
-## Development
+## Development & architecture
 
-Start the Go service and the web interface with hot reload:
+Start the Go service and Vite dev server with hot reload:
 
 ```sh
 pnpm dev
 ```
 
-The terminal prints a URL in the form `http://127.0.0.1:5173/#token=…`. Open the complete URL. Vite proxies requests to the Go service at `127.0.0.1:17840`. This token authenticates access to the local service; it is not an AI account credential. Do not share URLs containing the token.
+Open the full `http://127.0.0.1:5173/#token=…` URL printed in the terminal (do not share URLs containing the token). Set `NEOREAD_DEV_CONNECTOR=1` or `NEOREAD_DEV_PROTOCOL=1` to enable the connector port or `neoread://` protocol in development.
 
-Development runs leave the connector port disabled unless `NEOREAD_DEV_CONNECTOR=1` is set. Unpackaged desktop runs register `neoread://` only with `NEOREAD_DEV_PROTOCOL=1`.
-
-`pnpm dev`, `pnpm desktop` and `pnpm build` prepare the pinned layout model before running. The first build downloads approximately 67 MB; later builds verify and reuse the ignored `apps/processor/models/` cache. For an offline build, set `NEOREAD_BUILD_LAYOUT_MODEL` to the absolute path of an existing copy of the pinned weights; size and SHA256 verification still apply. Installation, type checking and ordinary unit tests do not download the model.
+The first `pnpm dev`, `pnpm desktop`, or `pnpm build` downloads the pinned ~67 MB layout model into `apps/processor/models/` (gitignored). For offline builds, set `NEOREAD_BUILD_LAYOUT_MODEL` to the absolute path of a local copy.
 
 ```sh
 pnpm typecheck     # TypeScript type checking
 pnpm test          # Go integration tests and Vitest
-pnpm build         # Build Go, web, and Electron
+pnpm build         # Build Agent, Processor, Go, Web, Electron, and Connector
 pnpm api:generate  # Regenerate client types from OpenAPI
 ```
 
-The project website lives in `website/` as static HTML, CSS and JavaScript with no build step. Preview it locally with `python3 -m http.server 4321 -d website` and open `http://127.0.0.1:4321/`.
-
-Tests cover document imports, persistence, resource access boundaries, Pi worker and model protocols, PDF parsing, and selected frontend regressions. Passing builds and tests does not replace manual checks with real documents and the application UI. See the [verification notes](docs/verification.md) (Chinese).
-
-## Technology and structure
-
-The frontend uses React, TypeScript, Vite, Tailwind CSS, shadcn/ui (Base UI), and Zustand. Electron manages windows, native file selection, app updates, and the Go service lifecycle. Go handles local documents, SQLite, search, and AI calls. PDF layout analysis runs locally in a Node processor with ONNX Runtime.
+The frontend uses React, TypeScript, Vite, Tailwind CSS, shadcn/ui (Base UI), and Zustand. Electron manages windows, updates, and service lifecycle. Go manages local storage, SQLite, search, and AI orchestration. PDF layout analysis runs locally in Node via ONNX Runtime.
 
 ```text
 apps/
 ├── desktop/       # Electron main / preload
-├── web/           # React UI, PDF.js and EPUB reader adapters
-├── server/        # Go local service
-├── processor/     # PDF layout analysis and the local layout model
-└── connector/     # NeoRead Connector Chrome extension
+├── web/           # React UI, PDF.js, and EPUB reader adapters
+├── server/        # Go local server and neoread CLI
+├── processor/     # PDF layout analysis, local layout model, and OCR
+├── agent/         # Built-in Pi runtime and worker
+├── connector/     # NeoRead Connector browser extension
+└── cite-plugins/  # Word citation plugin
 packages/
 ├── ui/            # shadcn/ui + Base UI components
-├── neoread-core/   # Document, Location, TOC, Annotation, ReaderAdapter
+├── neoread-core/  # Document, Location, TOC, Annotation, ReaderAdapter
 └── api-client/    # OpenAPI types and API client
-docs/              # Scope, roadmap, API contract, and verification notes
+docs/              # Specs, roadmap, API contract, and verification notes
 website/           # Static project website and README screenshots
 assets/            # Logo sources and app icons
 ```
 
-The domain model centers on `Document`. PDF positions use page numbers and coordinates; EPUB positions use chapter resources, block IDs, and character ranges. The reading interface accesses each engine through `ReaderAdapter`. The project uses pnpm workspaces without Nx or Turborepo.
+## Current limitations
 
-## Current limitations and next steps
+Currently focused on DRM-free, horizontal left-to-right reflowable EPUBs and PDFs. Password-protected PDF input, PDF thumbnails, background PDF full-text indexing, cross-document AI retrieval, Ollama, and reading statistics are not yet supported; complex cross-page PDF selections do not create highlights. Fixed-layout EPUBs, vertical text, RTL, and complex footnotes still need more real-world testing.
 
-The current version primarily targets DRM-free, horizontal left-to-right reflowable EPUBs and PDFs with text. OCR, password entry for protected PDFs, PDF thumbnails, background PDF full-text indexing, cross-document AI retrieval, independent conversation management, Ollama, and reading statistics are not yet supported. Highlights are not created for complex PDF selections spanning multiple pages.
-
-Fixed-layout EPUBs, vertical text, RTL, complex footnotes, and large files need more testing with real documents. The desktop app handles macOS file-open events, but system file associations are not registered.
-
-Next up:
-
-- **Agent features**: let AI search across documents in your library, read the original text, and organize annotations and notes, with citations that jump to the source passages.
-
-See the [roadmap](docs/roadmap.md) (Chinese) for longer-term plans.
+See the [roadmap (Chinese)](docs/roadmap.md) for upcoming work.
 
 ## Star History
 
@@ -200,6 +184,10 @@ See the [roadmap](docs/roadmap.md) (Chinese) for longer-term plans.
 
 ## Acknowledgments
 
-Thanks to [Readium](https://github.com/readium), [PDF.js](https://github.com/mozilla/pdf.js), [shadcn/ui](https://github.com/shadcn-ui/ui), and [Base UI](https://github.com/mui/base-ui). The shadcn components are included in `packages/ui`; their license is available in [packages/ui/LICENSE.md](packages/ui/LICENSE.md). See [third-party sources](docs/sources.md) (Chinese) for further attribution.
+Thanks to [Readium](https://github.com/readium), [PDF.js](https://github.com/mozilla/pdf.js), [shadcn/ui](https://github.com/shadcn-ui/ui), and [Base UI](https://github.com/mui/base-ui). The shadcn components live in `packages/ui` under [packages/ui/LICENSE.md](packages/ui/LICENSE.md). See [third-party sources (Chinese)](docs/sources.md) for further attribution.
 
 [Project scope](docs/spec.md) · [Roadmap](docs/roadmap.md) · [OpenAPI](docs/openapi.yaml) · [Verification notes](docs/verification.md)
+
+---
+
+> Today's world is filled with the noise and anxiety of AI. I see technology behind me and history before my eyes. Models, propelled by capital and politics, sweep history along and relentlessly crush yesterday. Even if everything else is destroyed, reading can never be replaced. You cannot ask an AI to savor a novel and pass the feeling of reading on to you, because reading is a private act—or rather, an act between one human being and another. Reading is communion, a meeting of human minds. It is the last thing that belongs to humanity.

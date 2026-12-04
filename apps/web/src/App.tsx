@@ -38,6 +38,7 @@ import {
   DialogDescription,
 } from "@neoread/ui/components/dialog";
 import { toast } from "sonner";
+import { useAgentWaitNotice } from "./agent-wait-notice";
 import { Toaster } from "@neoread/ui/components/sonner";
 import { CiteHost } from "./cite/CiteHost";
 import { NoteImagePreviewHost } from "./NoteImage";
@@ -64,6 +65,12 @@ import { usePaperUI } from "./papers/state";
 import { ImportPaperDialog } from "./papers/ImportPaperDialog";
 import { LibraryModeSwitcher, libraryModes } from "./LibraryModeSwitcher";
 import { Settings } from "./Settings";
+import {
+  sectionTarget,
+  searchSettingsDestinations,
+  settingsTabLabels,
+  type SettingsTarget,
+} from "./settings-destinations";
 import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
 import { flushProgress } from "./progress";
 import { useProcessing } from "./ProcessingStatus";
@@ -81,11 +88,10 @@ import type { BookMenuActions } from "./BookMenu";
 import { DocumentOverviewDialog } from "./DocumentOverview";
 import { ProcessingUsageDialog } from "./ProcessingUsage";
 import { trashWithUndo } from "./library-actions";
-import { filterDocuments, initialFilters, tagKey } from "./library";
+import { filterDocuments, initialFilters } from "./library";
 import { GuideHost } from "./guide/GuideHost";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
-import { useModifiedOriginalNotice } from "./original-integrity";
 // Scan detection may finish without changing processing rows, so every poll
 // re-reads OCR notices; refreshOCR coalesces the requests.
 const pollOCR = () => void refreshOCR();
@@ -121,18 +127,20 @@ export function App() {
   const { jobs, error: processingError } = useProcessing(pollOCR);
   useEffect(() => observeReparsedLayouts(jobs), [jobs]);
   useUpdateProgress();
-  useModifiedOriginalNotice(allDocuments);
   const jobsById = useMemo(
     () => new Map(jobs.map((job) => [job.documentId, job])),
     [jobs],
   );
   const [settings, setSettings] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<"ocr">();
+  const [settingsTarget, setSettingsTarget] = useState<SettingsTarget>();
+  const openSettings = (target?: SettingsTarget) => {
+    setSettingsTarget(target);
+    setSettings(true);
+  };
+  useAgentWaitNotice(jobs, () => setSettings(true));
   const ocrSettingsRequest = useOCRStore((s) => s.settingsRequest);
   useEffect(() => {
-    if (!ocrSettingsRequest) return;
-    setSettingsSection("ocr");
-    setSettings(true);
+    if (ocrSettingsRequest) openSettings(sectionTarget("ocr"));
   }, [ocrSettingsRequest]);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [about, setAbout] = useState(false);
@@ -489,6 +497,10 @@ export function App() {
     commandQuery,
     initialFilters,
   );
+  const settingsResults = useMemo(
+    () => searchSettingsDestinations(commandQuery),
+    [commandQuery],
+  );
   const awaitingClassification = documents.some(
     (d) =>
       d.classificationStatus === "pending" ||
@@ -588,18 +600,18 @@ export function App() {
               inert={!nav}
             >
               <div className="window-drag-handle" aria-hidden="true" />
-              <LibraryModeSwitcher mode={mode} onChange={switchMode} />
-              <Button
-                className="w-full justify-between rounded-full"
-                variant="outline"
-                onClick={() => setCommand(true)}
-              >
-                <span className="flex items-center gap-2">
-                  <Search className="size-3.5" />
-                  快速查找
-                </span>
-                <kbd>{isMac() ? "⌘ K" : "Ctrl + K"}</kbd>
-              </Button>
+              <div className="library-sidebar-header">
+                <LibraryModeSwitcher mode={mode} onChange={switchMode} />
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label="快速查找"
+                  title={`快速查找（${isMac() ? "⌘ K" : "Ctrl + K"}）`}
+                  onClick={() => setCommand(true)}
+                >
+                  <Search className="size-4.5" />
+                </Button>
+              </div>
               {papers ? (
                 <PaperSidebar
                   documents={documents}
@@ -962,7 +974,7 @@ export function App() {
                           setFilter("all");
                           setFilters({
                             ...initialFilters,
-                            tags: [tagKey(tag)],
+                            tags: [tag.toLowerCase()],
                           });
                         }}
                         pages={
@@ -991,10 +1003,10 @@ export function App() {
         />
         <Settings
           open={settings}
-          section={settingsSection}
+          target={settingsTarget}
           onOpenChange={(open) => {
             setSettings(open);
-            if (!open) setSettingsSection(undefined);
+            if (!open) setSettingsTarget(undefined);
           }}
         />
         <OCRHost />
@@ -1065,13 +1077,18 @@ export function App() {
               <DialogTitle className="flex items-center gap-2">
                 <Command size={18} />
                 快速查找
+                <kbd className="rounded border border-border bg-muted px-1.5 font-sans text-xs font-normal text-muted-foreground">
+                  {isMac() ? "⌘ K" : "Ctrl K"}
+                </kbd>
               </DialogTitle>
-              <DialogDescription>搜索书库，或打开常用操作。</DialogDescription>
+              <DialogDescription>
+                搜索书库与设置，或打开常用操作。
+              </DialogDescription>
             </DialogHeader>
             <SearchInput
               autoFocus
               aria-label="快速查找"
-              placeholder="搜索标题、作者、标签…"
+              placeholder="搜索标题、作者、标签、设置…"
               value={commandQuery}
               onChange={(e) => setCommandQuery(e.target.value)}
               onClear={() => setCommandQuery("")}
@@ -1094,17 +1111,45 @@ export function App() {
                   </span>
                 </Button>
               ))}
-              <Button
-                variant="ghost"
-                className="w-full justify-start"
-                onClick={() => {
-                  setCommand(false);
-                  setSettings(true);
-                }}
-              >
-                <Settings2 />
-                打开设置
-              </Button>
+              {settingsResults.length > 0 && (
+                <p className="pt-2 text-xs text-muted-foreground">设置</p>
+              )}
+              {settingsResults.map((destination) => (
+                <Button
+                  key={destination.id}
+                  variant="ghost"
+                  className="min-w-0 w-full justify-start"
+                  title={`${settingsTabLabels[destination.tab]} › ${destination.title}`}
+                  onClick={() => {
+                    setCommand(false);
+                    openSettings({
+                      tab: destination.tab,
+                      anchor: destination.id,
+                    });
+                  }}
+                >
+                  <Settings2 />
+                  <span className="min-w-0 flex-1 truncate text-left">
+                    {destination.title}
+                  </span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {settingsTabLabels[destination.tab]}
+                  </span>
+                </Button>
+              ))}
+              {!settingsResults.length && (
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start"
+                  onClick={() => {
+                    setCommand(false);
+                    openSettings();
+                  }}
+                >
+                  <Settings2 />
+                  打开设置
+                </Button>
+              )}
             </div>
           </DialogContent>
         </Dialog>

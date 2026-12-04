@@ -21,7 +21,7 @@ const bookLayoutPages = 30
 
 const layoutIdleTimeout = 30 * time.Minute
 
-var errLayoutIdle = errors.New("PDF 解析长时间无进展")
+var errLayoutIdle = generationError(ErrorTimeout, "PDF 解析长时间无进展")
 
 type PageRange struct {
 	From int `json:"fromPage"`
@@ -56,15 +56,35 @@ func (s *Server) layoutPanelConfidence() float64 {
 	return defaultLayoutPanelConfidence
 }
 
-func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration) (result error) {
+// A native crash while drawing one page must not cost the whole document:
+// the parse runs again without rendering that page, which then keeps only
+// its text. A document gets at most this many such pages.
+const maxLayoutSkippedPages = 3
+
+func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration) error {
+	skip := []int{}
+	for {
+		crashed, err := s.runLayoutOnce(ctx, d, work, from, to, p, idleTimeout, skip)
+		if crashed == 0 || len(skip) == maxLayoutSkippedPages {
+			return err
+		}
+		skip = append(skip, crashed)
+	}
+}
+
+// runLayoutOnce runs the parser process once. crashed is the page whose
+// rendering killed it, or zero for any other outcome.
+func (s *Server) runLayoutOnce(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration, skip []int) (crashed int, result error) {
 	runID := id()
 	started := time.Now()
 	lastStage := "prepare"
+	lastPage := 0
 	exitCode := -1
+	signal := ""
 	stderr := &layoutStderr{}
 	engine, modelDir := s.workerOCREnv()
 	panelConfidence := s.layoutPanelConfidence()
-	s.diagnosticEvent(slog.LevelInfo, "pdf.parse.start", "runId", runID, "documentId", d.ID, "fromPage", from, "toPage", to, "ocrEngine", engine, "panelConfidence", panelConfidence)
+	s.diagnosticEvent(slog.LevelInfo, "pdf.parse.start", "runId", runID, "documentId", d.ID, "fromPage", from, "toPage", to, "ocrEngine", engine, "panelConfidence", panelConfidence, "skipRenderPages", skip)
 	defer func() {
 		level := slog.LevelInfo
 		outcome := "complete"
@@ -73,7 +93,7 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 			outcome = "failed"
 		}
 		s.diagnosticEvent(level, "pdf.parse.finish", "runId", runID, "documentId", d.ID,
-			"stage", lastStage, "outcome", outcome, "exitCode", exitCode,
+			"stage", lastStage, "page", lastPage, "outcome", outcome, "exitCode", exitCode, "signal", signal,
 			"fromPage", from, "toPage", to,
 			"exitCodeHex", layoutExitHex(exitCode), "nativeDiagnostics", stderr.nativeCodes(), "nativeTrace", stderr.nativeTrace(),
 			"durationMs", time.Since(started).Milliseconds(), "stderrBytes", stderr.total,
@@ -83,10 +103,10 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 	worker := os.Getenv("NEOREAD_PROCESSOR")
 	node := os.Getenv("NEOREAD_NODE")
 	if worker == "" || node == "" {
-		return errors.New("本地解析程序未启动，请重新构建并打开 NeoRead")
+		return 0, generationError(ErrorLocalParse, "本地解析程序未启动，请重新构建并打开 NeoRead")
 	}
 	if err := os.RemoveAll(work); err != nil {
-		return errors.New("无法清理未完成的解析")
+		return 0, generationError(ErrorSave, "无法清理未完成的解析")
 	}
 	// A long scan can take hours while making steady page progress. Bound
 	// inactivity instead of total runtime, while retaining caller cancellation.
@@ -99,6 +119,13 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 	if from > 0 {
 		args = append(args, "--from-page", strconv.Itoa(from), "--to-page", strconv.Itoa(to))
 	}
+	if len(skip) > 0 {
+		pages := make([]string, len(skip))
+		for i, page := range skip {
+			pages[i] = strconv.Itoa(page)
+		}
+		args = append(args, "--skip-render", strings.Join(pages, ","))
+	}
 	cmd := runtimeenv.CommandContext(child, node, args...)
 	// Disable ONNX telemetry before loading native modules to avoid its exit-time teardown crash.
 	cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1", "NODE_USE_ENV_PROXY=1", "ORT_DISABLE_TELEMETRY=1",
@@ -108,11 +135,11 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 	cmd.Stderr = stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return 0, generationError(ErrorLocalParse, "无法启动本地 PDF 解析程序")
 	}
 	lastStage = "process_start"
 	if err = cmd.Start(); err != nil {
-		return errors.New("无法启动本地 PDF 解析程序")
+		return 0, generationError(ErrorLocalParse, "无法启动本地 PDF 解析程序")
 	}
 	lastStage = "bootstrap"
 	s.diagnosticEvent(slog.LevelInfo, "pdf.parse.spawned", "runId", runID, "documentId", d.ID, "pid", cmd.Process.Pid)
@@ -130,7 +157,7 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 				continue
 			}
 			idle.Reset(idleTimeout)
-			lastStage = event.Stage
+			lastStage, lastPage = event.Stage, event.Page
 			level := slog.LevelInfo
 			if event.Status == "failed" {
 				level = slog.LevelError
@@ -178,21 +205,25 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 	err = cmd.Wait()
 	if cmd.ProcessState != nil {
 		exitCode = cmd.ProcessState.ExitCode()
+		signal = layoutSignal(cmd.ProcessState)
 	}
 	if errors.Is(context.Cause(child), errLayoutIdle) {
 		lastStage = "timeout"
-		return errLayoutIdle
+		return 0, errLayoutIdle
 	}
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return 0, ctx.Err()
 	}
 	if saveErr != nil {
-		return errors.New("无法保存解析进度")
+		return 0, generationError(ErrorSave, "无法保存解析进度")
 	}
 	if err != nil || scan.Err() != nil {
-		return errors.New("PDF 解析未完成。请检查文件，或重新构建或安装 NeoRead 后重试")
+		if scan.Err() == nil && lastStage == "page_render" && layoutCrashed(signal, exitCode) {
+			crashed = lastPage
+		}
+		return crashed, generationError(ErrorLocalParse, "PDF 解析未完成。请检查文件，或重新构建或安装 NeoRead 后重试")
 	}
-	return nil
+	return 0, nil
 }
 
 func parsedPage(m *layoutManifest, page int) bool {

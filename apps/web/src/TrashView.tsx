@@ -7,7 +7,6 @@ import { Button } from "@neoread/ui/components/button";
 import {
   AlertDialog,
   AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -136,7 +135,7 @@ export function TrashView({
           if (!open && !busy) setPurging(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent showCloseButton={!busy}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               彻底删除 {purging?.length ?? 0} 份？
@@ -145,8 +144,7 @@ export function TrashView({
               将删除书库中的副本、附件、批注、笔记、对话和阅读记录，无法恢复。导入前的原始文件不受影响。
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+          <AlertDialogFooter variant="action">
             <AlertDialogAction
               variant="destructive"
               disabled={busy}

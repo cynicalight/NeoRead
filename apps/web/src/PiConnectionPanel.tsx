@@ -7,6 +7,8 @@ import {
   LoaderCircle,
   TriangleAlert,
 } from "lucide-react";
+import { copyText } from "./chat/clipboard";
+import { CopyButton } from "./CopyButton";
 import { ProviderIcon, providerLabel } from "./ProviderIdentity";
 import { openExternalLink } from "./reading-links";
 
@@ -28,6 +30,9 @@ const progress = {
   ],
   exchanging: ["正在完成连接", "已收到授权，正在保存登录状态"],
 } as const;
+
+// The opener's own error may contain the authorization URL.
+const openFailed = "无法打开浏览器，请复制下方链接";
 
 /**
  * Account login for a built-in Pi provider. A disconnected provider starts
@@ -87,7 +92,7 @@ export function PiConnectionPanel({
         setPhase((phase) => (phase === "starting" ? "authorizing" : phase));
         if (event.url !== opened) {
           opened = event.url;
-          openExternalLink(event.url);
+          openExternalLink(event.url, openFailed);
         }
       });
       if (!current()) return;
@@ -199,7 +204,7 @@ export function PiConnectionPanel({
               aria-hidden="true"
               className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:[animation-duration:3s]"
             />
-            <div className="min-w-0 space-y-1">
+            <div className="min-w-0 flex-1 space-y-1">
               <p className="text-sm font-medium">{progress[phase][0]}</p>
               <p className="text-xs text-muted-foreground">
                 {progress[phase][1]}
@@ -211,6 +216,27 @@ export function PiConnectionPanel({
                     {deviceCode}
                   </code>
                 </p>
+              )}
+              {authURL && phase === "authorizing" && (
+                <div aria-live="off" className="space-y-1.5 pt-2">
+                  <p className="text-xs text-muted-foreground">
+                    浏览器没有打开？复制链接到任意浏览器中继续
+                  </p>
+                  <div className="flex min-w-0 items-center gap-2">
+                    <p
+                      title={authURL}
+                      className="min-w-0 flex-1 truncate rounded-md border bg-background px-2 py-1.5 font-mono text-xs select-all"
+                    >
+                      {authURL}
+                    </p>
+                    <CopyButton
+                      label="复制授权链接"
+                      size="icon-sm"
+                      variant="outline"
+                      onCopy={() => copyText(authURL)}
+                    />
+                  </div>
+                </div>
               )}
             </div>
           </div>
@@ -254,7 +280,7 @@ export function PiConnectionPanel({
               {authURL && phase === "authorizing" && (
                 <Button
                   variant="outline"
-                  onClick={() => openExternalLink(authURL)}
+                  onClick={() => openExternalLink(authURL, openFailed)}
                 >
                   重新打开授权页面
                 </Button>

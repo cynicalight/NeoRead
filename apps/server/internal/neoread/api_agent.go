@@ -82,7 +82,7 @@ func (s *Server) apiAgentAdapter(c AIConfig, task modelTask) piAPIAdapter {
 	}
 	return piAPIAdapter{apiAgentAdapter{c.API, choice(models, efforts), choice(c.VisionModels, c.VisionEfforts), task, func(ctx context.Context) ([]AgentModel, error) {
 		return s.apiAgentModels(ctx, c)
-	}}, s.Store.Root}
+	}}, s}
 }
 
 // resolve fixes the model and requested effort for one request. Wire mapping

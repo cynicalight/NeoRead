@@ -80,10 +80,12 @@
 .dark .app {
   position: relative;
   isolation: isolate;
-  background: #211e21;
+  --app-chrome: #211e21;
+  background: var(--app-chrome);
 }
 .dark[data-dark-contrast="high"] .app {
-  background: color-mix(in oklch, var(--muted) 60%, var(--background));
+  --app-chrome: color-mix(in oklch, var(--muted) 60%, var(--background));
+  background: var(--app-chrome);
 }
 .dark .app::before {
   content: "";
@@ -139,7 +141,8 @@
   --ring: color-mix(in srgb, #c2643e 90%, transparent);
 }
 :root[data-theme="sepia"] .app {
-  background: #eeede7;
+  --app-chrome: #eeede7;
+  background: var(--app-chrome);
 }
 :root[data-theme="sepia"]
   .model-select-menu
@@ -266,7 +269,12 @@ kbd {
   display: flex;
   height: 100dvh;
   overflow: hidden;
-  background: color-mix(in oklch, var(--muted) 60%, var(--background));
+  --app-chrome: color-mix(in oklch, var(--muted) 60%, var(--background));
+  /* Content trays (library main, reader panels) and the gaps between them,
+     one value everywhere, as in JetBrains IDEs. */
+  --tray-gap: 6px;
+  --tray-radius: 8px;
+  background: var(--app-chrome);
 }
 .library-tab-panel {
   --sidebar-width: var(--library-sidebar-width, 238px);
@@ -294,8 +302,8 @@ kbd {
 .library-sidebar-resizer {
   position: absolute;
   z-index: 30;
-  top: 10px;
-  bottom: 10px;
+  top: var(--tray-gap);
+  bottom: var(--tray-gap);
   left: var(--sidebar-width);
   width: 8px;
   height: auto;
@@ -320,20 +328,36 @@ kbd {
 .library-sidebar-resizer:is(:hover, :focus-visible)::after {
   background: var(--border);
 }
+.library-sidebar-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -8px -4px -12px;
+}
 .library-mode-trigger {
-  align-self: flex-start;
-  height: 36px;
-  margin: -6px 0 -10px -4px;
+  height: 40px;
   padding-inline: 8px;
-  gap: 6px;
-  font-size: 17px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
-.library-mode-item {
+.library-mode-label {
+  display: inline-flex;
   align-items: center;
-  gap: 12px;
-  padding-block: 8px;
+  gap: 8px;
+  animation: library-mode-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes library-mode-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-mode-label {
+    animation: none;
+  }
 }
 .nav-item {
   width: 100%;
@@ -360,8 +384,8 @@ kbd {
   flex: 1;
   min-width: 0;
   overflow: auto;
-  margin: 10px 10px 10px 0;
-  border-radius: 14px;
+  margin: var(--tray-gap) var(--tray-gap) var(--tray-gap) 0;
+  border-radius: var(--tray-radius);
   background: var(--background);
   box-shadow:
     -4px 0 16px rgb(0 0 0 / 5%),
@@ -376,7 +400,7 @@ kbd {
     0 0 0 1px rgb(255 255 255 / 5%);
 }
 .library-sidebar.collapsed + .library-main {
-  margin-left: 10px;
+  margin-left: var(--tray-gap);
 }
 .library-topbar {
   transition: padding-left 220ms cubic-bezier(0.32, 0.72, 0, 1);
@@ -667,14 +691,14 @@ kbd {
   flex-direction: column;
 }
 .neoread-toolbar {
-  height: 58px;
+  /* Same height and bottom gap as the tab bar, so trays start alike. */
+  height: 44px;
+  padding: 6px 17px var(--tray-gap);
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 17px;
   gap: 15px;
-  border-bottom: 1px solid var(--border);
 }
 .neoread-title-group {
   display: flex;
@@ -706,6 +730,34 @@ kbd {
 .neoread-panels {
   flex: 1;
   min-height: 0;
+  padding: 0 var(--tray-gap) var(--tray-gap);
+}
+.neoread-panels > [data-slot="resizable-handle"]:not(.sidebar-handle-closed) {
+  width: var(--tray-gap);
+  background: transparent;
+}
+.neoread-sidebar,
+.assistant-sidebar,
+.reading-pane {
+  overflow: hidden;
+  border-radius: var(--tray-radius);
+}
+/* The shadow sits on the panel's outer element: its inner wrapper clips
+   overflow, which would cut a shadow on the trays. Collapsed sidebars drop it. */
+.neoread-panels > [data-slot="resizable-panel"] {
+  border-radius: var(--tray-radius);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 4%),
+    0 1px 3px rgb(0 0 0 / 4%);
+}
+.dark .neoread-panels > [data-slot="resizable-panel"] {
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 5%),
+    0 1px 3px rgb(0 0 0 / 18%);
+}
+.neoread-panels
+  > [data-slot="resizable-panel"]:has(> * > [data-open="false"]) {
+  box-shadow: none;
 }
 .neoread-panels[data-toggling] > [data-slot="resizable-panel"] {
   transition: flex-grow 220ms cubic-bezier(0.32, 0.72, 0, 1);
@@ -763,8 +815,6 @@ kbd {
 }
 :is(.neoread-sidebar, .assistant-sidebar) > [data-slot="tabs"] > .panel-tabs {
   z-index: 2;
-  border-bottom: 0;
-  background: transparent;
 }
 .assistant-sidebar .notes-header,
 .assistant-sidebar .paper-note-toolbar,
@@ -831,21 +881,16 @@ kbd {
   opacity: 0;
   transform: translateX(12px);
 }
+/* The app's standard segmented tabs, centred in a 48px header band that the
+   sidebar contents scroll beneath. */
 .panel-tabs {
   flex-shrink: 0;
-  width: 100%;
-  height: 48px;
-  border-radius: 0;
-  border-bottom: 1px solid var(--border);
-  background: var(--background);
-  padding: 8px 14px;
-  gap: 8px;
+  width: calc(100% - 24px);
+  margin: 8px 12px;
 }
-.panel-tabs [data-slot="tabs-trigger"] {
+.panel-tabs small {
   font-size: 11px;
-  font-weight: 500;
-  gap: 6px;
-  border: 0;
+  color: var(--muted-foreground);
 }
 .panel-label {
   font-size: 9px;
@@ -936,6 +981,7 @@ kbd {
   }
 }
 .navigation-row {
+  position: relative;
   display: flex;
   align-items: center;
   min-width: 0;
@@ -962,16 +1008,107 @@ kbd {
   cursor: not-allowed;
   outline: 1px dashed var(--muted-foreground);
 }
-.navigation-toggle,
-.navigation-toggle-space {
-  width: 20px;
-  height: 24px;
-  flex: 0 0 20px;
+.navigation-row.drag-source {
+  opacity: 0.4;
+}
+/* Multi-entry drag image: a titled card over up to two offset layers. */
+.navigation-drag-stack {
+  position: fixed;
+  inset: 0 auto auto 0;
+  z-index: 10000;
+  display: grid;
+  width: min(240px, 80vw);
+  padding: 0 8px 8px 0;
+  pointer-events: none;
+  contain: layout paint;
+  font-size: 12px;
+  line-height: 18px;
+}
+.navigation-drag-card,
+.navigation-drag-layer {
+  grid-area: 1 / 1;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--popover);
+}
+.navigation-drag-layer {
+  transform: translate(
+    calc(var(--depth) * 4px),
+    calc(var(--depth) * 4px)
+  );
+}
+.navigation-drag-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 10px;
+  color: var(--popover-foreground);
+  box-shadow: 0 3px 12px #0002;
+}
+.navigation-drag-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.navigation-drag-count {
+  flex: none;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+/* Copies of the dragged rows flying into the stack under the pointer. */
+.navigation-drag-gather {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  pointer-events: none;
+}
+.navigation-drag-gather > .navigation-row {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+  transform-origin: 0 0;
+  background: var(--popover);
+  box-shadow: 0 3px 12px #0002;
+}
+/* Branches swap the trailing page number for the toggle on hover. */
+.navigation-toggle.navigation-toggle {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity 150ms ease,
+    transform 150ms ease;
+}
+.navigation-row:is(:hover, :focus-visible, :has(:focus-visible))
+  > .navigation-toggle {
+  opacity: 1;
+  transform: none;
+}
+.navigation-row:is(:hover, :focus-visible, :has(:focus-visible)):has(
+    > .navigation-toggle
+  )
+  .navigation-page {
+  opacity: 0;
+  transform: scale(0.8);
+}
+/* Labels stay put: rows without a page number reserve the toggle's slot. */
+.navigation-row:has(> .navigation-toggle):not(:has(.navigation-page))
+  .navigation-link {
+  padding-right: 28px;
 }
 .navigation-chevron {
   width: 12px;
   height: 12px;
-  transition: transform 160ms ease;
+  transition: transform 150ms ease;
 }
 .navigation-toggle[aria-expanded="true"] .navigation-chevron {
   transform: rotate(90deg);
@@ -984,7 +1121,7 @@ kbd {
   min-width: 0;
   height: auto;
   min-height: 28px;
-  padding: 4px 10px 4px 4px;
+  padding: 4px 10px 4px 8px;
   gap: 6px;
   font-size: 11px;
   line-height: 1.6;
@@ -999,11 +1136,16 @@ kbd {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.navigation-link small {
+.navigation-page {
   flex-shrink: 0;
+  min-width: 16px;
   font-size: 10px;
+  text-align: right;
   opacity: 0.6;
   margin-left: auto;
+  transition:
+    opacity 150ms ease,
+    transform 150ms ease;
 }
 .navigation-rename {
   min-width: 0;
@@ -1023,6 +1165,8 @@ kbd {
   opacity: 0;
 }
 :root[data-reduced-motion="true"] {
+  .navigation-toggle.navigation-toggle,
+  .navigation-page,
   .navigation-chevron,
   .navigation-children {
     transition: none;
@@ -1101,16 +1245,10 @@ kbd {
   isolation: isolate;
   overflow: auto;
 }
-/* Both reading panes keep a discoverable scrollbar, even before wheel input. */
+/* Both reading panes keep their gutter; the thumb shows while scrolling. */
 .neoread-engine.pdf-container,
 .pdf-reading .translation-document {
-  scrollbar-width: thin;
   scrollbar-gutter: stable;
-  scrollbar-color: var(--muted-foreground) transparent;
-}
-.neoread-engine.pdf-container::-webkit-scrollbar-thumb,
-.pdf-reading .translation-document::-webkit-scrollbar-thumb {
-  background-color: var(--muted-foreground);
 }
 .pdfViewer .page {
   margin: 20px auto !important;
@@ -1200,6 +1338,59 @@ kbd {
   width: 0;
   height: 0;
   pointer-events: none;
+}
+/* Badge inside the top-right corner of an image block that carries a note. */
+.figure-note-marker {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--popover) 80%, transparent);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 1px 4px #0002;
+  color: color-mix(
+    in srgb,
+    var(--annotation-color, #facc15) 55%,
+    var(--foreground)
+  );
+  cursor: pointer;
+  pointer-events: auto;
+}
+.figure-note-marker::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background-color: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.figure-note-marker:hover,
+.figure-note-marker:focus-visible {
+  background: var(--popover);
+}
+/* Reflowed rows: the image starts below the row's top margin. */
+.translation-document section > .figure-note-marker {
+  top: 18px;
+}
+.epub-web-figure-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+.epub-web-figure-layer > .figure-note-marker {
+  right: auto;
+  translate: calc(-100% - 6px) 6px;
 }
 .neoread-loading {
   position: absolute;
@@ -1298,10 +1489,15 @@ kbd {
 .ai-panel > [role="alert"] {
   margin-top: 48px;
 }
+/* Suggestions line up with the session picker above them (inset 12px,
+   32px tall), not with the 18px message gutter. */
+.ai-panel .chat-empty {
+  margin-inline: -6px;
+}
 .suggestion {
   width: 100%;
   justify-content: flex-start;
-  height: 39px;
+  height: 32px;
   margin-bottom: 9px;
   font-size: 11px;
   font-weight: 400;
@@ -1803,6 +1999,23 @@ kbd {
   align-items: center;
   gap: 8px;
 }
+/* A figure note's image, above its caption. */
+.note-figure {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 0 6px;
+  padding: 0;
+  border-radius: 6px;
+}
+.note-figure img {
+  display: block;
+  max-width: 100%;
+  max-height: 160px;
+  margin: 0 auto;
+  border-radius: 4px;
+  object-fit: contain;
+}
 .note-quote {
   display: block;
   white-space: pre-wrap;
@@ -1875,7 +2088,7 @@ kbd {
     gap: 6px;
   }
   .neoread-toolbar {
-    padding: 0 8px;
+    padding-inline: 8px;
   }
   .toolbar-actions {
     gap: 0;
@@ -2612,6 +2825,11 @@ kbd {
   background: white;
   border-radius: 6px;
   max-height: 70vh;
+  /* Still scrolls by wheel and trackpad; no scrollbar chrome or gutter. */
+  scrollbar-width: none;
+}
+.image-preview-scroll::-webkit-scrollbar {
+  display: none;
 }
 .image-preview-scroll img {
   display: block;
@@ -3314,6 +3532,10 @@ kbd {
   gap: 4px;
   overflow: hidden;
 }
+/* Widths are fitted to the pane in PaperLibrary; never scroll sideways. */
+.paper-table [data-slot="table-container"] {
+  overflow-x: hidden;
+}
 .paper-table table {
   table-layout: fixed;
 }
@@ -3467,17 +3689,6 @@ body[data-resizing] * {
   white-space: nowrap;
   font-size: 10px;
   color: var(--destructive);
-}
-.journal-rank-refresh {
-  position: absolute;
-  top: 0;
-  right: 0;
-  background: var(--background);
-  opacity: 0;
-}
-.journal-rank-badges:hover .journal-rank-refresh,
-.journal-rank-refresh:focus-visible {
-  opacity: 1;
 }
 .dark .journal-rank-badge[data-tone="high"] {
   color: #e6afea;
@@ -4072,7 +4283,6 @@ textarea.paper-title-input {
   border-radius: 6px;
 }
 .attachment-pdf-container {
-  --viewer-container-height: 100%;
   scrollbar-gutter: stable;
 }
 .attachment-preview-dialog .pdfViewer {
@@ -4392,6 +4602,11 @@ textarea.citation-preview {
 }
 .settings-panel::-webkit-scrollbar {
   display: none;
+}
+/* Anchored blocks land below the sticky tab strip instead of behind it. */
+.settings-panel [data-settings-block] {
+  scroll-margin-top: 46px;
+  outline: none;
 }
 .highlight-color-row {
   position: relative;
@@ -4944,4 +5159,28 @@ textarea.paper-note-editor-input {
 .paper-note-rich [data-note-math]:focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+/* Entering or leaving the reader: the library tray and the reader's centre
+   tray morph into each other (see tray-transition.ts). Names exist only during the
+   transition; background reader tabs never take part. */
+:root[data-tray-transition] .library-main,
+:root[data-tray-transition]
+  .reader-tab-panel:not([data-background])
+  .reading-pane {
+  view-transition-name: content-tray;
+}
+::view-transition-group(content-tray) {
+  animation-duration: 320ms;
+  animation-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+::view-transition-old(content-tray),
+::view-transition-new(content-tray) {
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+  animation-duration: 220ms;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 220ms;
 }

@@ -8,7 +8,7 @@ import type {
   Processing,
   ReadingStatus,
 } from "@neoread/core";
-import { matchTagBoard, sameTag, tagKey } from "../library";
+import { matchTagBoard } from "../library";
 import {
   paperCreators,
   creatorName,
@@ -112,6 +112,7 @@ export const defaultColumns: PaperColumn[] = [
   "year",
   "venue",
   "status",
+  "opened",
   "remark",
 ];
 /** The sort a column header applies. */
@@ -156,6 +157,13 @@ export function withinCategory(tag: string, name: string) {
   const b = name.toLowerCase();
   return a === b || a.startsWith(`${b}/`);
 }
+
+/** Fold case like the server's Go strings.ToLower, which has no final sigma. */
+export const tagKey = (name: string) =>
+  name
+    .replace(/[\u03a3\u0130]/g, (c) => (c === "\u03a3" ? "σ" : "i"))
+    .toLowerCase();
+export const sameTag = (a: string, b: string) => tagKey(a) === tagKey(b);
 
 export const sameCategory = (a: string, b: string) =>
   a.toLowerCase() === b.toLowerCase();
@@ -254,7 +262,8 @@ export function sortPapers(docs: Document[], sort: PaperSort, reverse = false) {
   const numeric: Partial<
     Record<PaperSort, (doc: Document) => number | undefined>
   > = {
-    opened: (d) => (wasOpened(d) ? Date.parse(d.lastOpenedAt) : undefined),
+    // Importing counts as the first open, so new imports lead until another paper is opened.
+    opened: (d) => Date.parse(wasOpened(d) ? d.lastOpenedAt : d.createdAt),
     added: (d) => Date.parse(d.createdAt),
     year: (d) => publicationDate(d.metadata.date)?.year,
     published: (d) => publicationDate(d.metadata.date)?.key,
@@ -321,7 +330,7 @@ export function filterPapers(
           (doc) => matchesView(doc, view, jobs, options) && found(doc),
         );
   const tagged = options.tagFilter
-    ? matchTagBoard(matching, options.tagFilter)
+    ? matchTagBoard(matching, options.tagFilter, tagKey)
     : matching;
   return view === "duplicates"
     ? tagged
@@ -663,7 +672,7 @@ export function recentPapers(docs: Document[], pinned: string[], limit = 10) {
     .slice(0, limit);
 }
 
-export { paperYear, tagKey };
+export { paperYear };
 
 /** Every tag used by the papers, A–Z, keeping the first spelling seen. */
 export function paperTags(docs: Pick<Document, "tags">[]) {

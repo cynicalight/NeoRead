@@ -69,19 +69,33 @@ const button = (text: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
     (b) => b.textContent === text,
   )!;
-it("opens a saved board with the same tagged books shown in its preview", async () => {
-  vi.mocked(api.tagBoards).mockResolvedValue([{ ...board, tags: ["ΟΣ"] }]);
-  await render([
-    paper({ id: "a", library: "books", title: "Selected book", tags: ["οσ"] }),
-    paper({ id: "b", library: "books", title: "Other book", tags: ["ος"] }),
-  ]);
-  expect(host.querySelector(".tag-board-preview")?.textContent).toBe(
-    "Selected book",
-  );
-  await act(async () => button(board.name).click());
-  expect(host.textContent).toContain("Selected book");
-  expect(host.textContent).not.toContain("Other book");
-});
+it.each([
+  ["i\u0307", "İ", "i"],
+  ["ος", "ΟΣ", "οσ"],
+])(
+  "keeps the books selected by the persisted board key %s",
+  async (saved, original, other) => {
+    vi.mocked(api.tagBoards).mockResolvedValue([{ ...board, tags: [saved] }]);
+    await render([
+      paper({
+        id: "a",
+        library: "books",
+        title: "Selected book",
+        tags: [original],
+      }),
+      paper({ id: "b", library: "books", title: "Other book", tags: [other] }),
+    ]);
+    expect(host.querySelector(".tag-board-preview")?.textContent).toBe(
+      "Selected book",
+    );
+    await act(async () => button(board.name).click());
+    expect(host.textContent).toContain("Selected book");
+    expect(host.textContent).not.toContain("Other book");
+    expect(host.querySelector(".document-badges")?.textContent).toContain(
+      original,
+    );
+  },
+);
 it("keeps a board on deletion failure and removes it only after acknowledgement", async () => {
   await render();
   await act(async () =>
@@ -93,7 +107,7 @@ it("keeps a board on deletion failure and removes it only after acknowledgement"
   );
   vi.mocked(api.removeTagBoard).mockRejectedValueOnce(Error("offline"));
   await act(async () => button("删除看板").click());
-  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
   expect(host.querySelector(".tag-board-card")).not.toBeNull();
   vi.mocked(api.removeTagBoard).mockResolvedValue(undefined);
   await act(async () => button("删除看板").click());

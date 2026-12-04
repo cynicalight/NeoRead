@@ -26,6 +26,7 @@ import type {
   EPUBLocation,
   EPUBReadingBlock,
   ReaderAdapter,
+  ReaderAnnotationTarget,
   ReadingAnchor,
   ReaderSelection,
   Processing,
@@ -52,10 +53,14 @@ import { defaultTheme } from "@neoread/core";
 import { translationFont } from "../appearance";
 import "./translation.css";
 import {
+  movesOntoToolbar,
   TranslationHover,
   translationBlockAction,
 } from "./translation-block-actions";
+import { originalAssets, paragraphTools } from "./paragraph-tools";
 import { useStableHandlers } from "./useStableHandlers";
+import { addFigureNoteAnchors, figureNotes } from "../readers/figure-notes";
+import { FigureNoteMarker } from "./FigureNoteMarker";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
 
 import type { ReadingMode } from "./reading-mode";
@@ -93,6 +98,7 @@ export function EPUBReadingView({
 }) {
   const mode = readingMode === "reflow" ? "parallel" : readingMode;
   const reflow = theme.textReflow === true;
+  const assets = originalAssets(theme);
   const [companions, setCompanions] = useState<Map<string, HTMLElement>>(
     () => new Map(),
   );
@@ -207,6 +213,20 @@ export function EPUBReadingView({
           (b, a, translation) =>
             live.current.events.epubBlockAction?.(b, a, translation),
         ),
+      () => rowEvents.leave(),
+      // Retranslating lives in the paragraph's hover capsule.
+      (block) => {
+        const { translations, processing, assets } = live.current;
+        return paragraphTools(
+          block,
+          translations.find((t) => t.blockId === block.id),
+          {
+            paused:
+              processing?.enabled === false || processing?.status === "paused",
+            ...assets,
+          },
+        ).map((tool) => ({ ...tool, run: () => rowEvents.retry(block.id) }));
+      },
     );
     paragraphHover.current = value;
     return () => {
@@ -214,6 +234,9 @@ export function EPUBReadingView({
       value.destroy();
     };
   }, [reflow, doc.id]);
+  useEffect(() => {
+    paragraphHover.current?.refresh();
+  }, [translations, processing?.enabled, processing?.status]);
   const pressedBlock = useRef<{ id: string; x: number; y: number }>(undefined);
   // An explicit block focus owns both panes until its motion settles.
   const focusMotion = useRef({ operation: 0, moving: false });
@@ -245,6 +268,8 @@ export function EPUBReadingView({
     annotations,
     chapter,
     reflow,
+    processing,
+    assets,
   });
   live.current = {
     mode,
@@ -254,6 +279,8 @@ export function EPUBReadingView({
     annotations,
     chapter,
     reflow,
+    processing,
+    assets,
   };
   useSentenceMarks(
     root,
@@ -567,6 +594,13 @@ export function EPUBReadingView({
     if (!host) return;
     return installTranslationSelectionHighlight(host);
   }, [chapter, mode]);
+  useEffect(() => {
+    if (pane.current) return addFigureNoteAnchors(pane.current);
+  }, [mode]);
+  const figures = useMemo(
+    () => figureNotes(annotations, blocks),
+    [annotations, blocks],
+  );
   useEffect(() => {
     const outside = (event: PointerEvent) => {
       if (
@@ -969,6 +1003,10 @@ export function EPUBReadingView({
   // Rows are memoized; their handlers must keep one identity across renders.
   const rowEvents = useStableHandlers({
     retry: (blockId: string) => retry(blockId),
+    figureHover: (target: ReaderAnnotationTarget | null) =>
+      events.annotationHover?.(target),
+    figureSelect: (target: ReaderAnnotationTarget) =>
+      events.annotation?.(target),
     pointerDown: (event: ReactPointerEvent<HTMLElement>, blockId: string) => {
       cancelFocus();
       pressedBlock.current =
@@ -1009,7 +1047,12 @@ export function EPUBReadingView({
     pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => {
       if (!event.buttons && !dragging.current) hover("translation", blockId);
     },
-    leave: () => hover("translation"),
+    leave: (event?: { relatedTarget: EventTarget | null }) => {
+      if (event && movesOntoToolbar(event)) return;
+      const clear = () => hover("translation");
+      if (paragraphHover.current) paragraphHover.current.deferLeave(clear);
+      else clear();
+    },
   });
   const paused =
     processing?.enabled === false || processing?.status === "paused";
@@ -1069,6 +1112,7 @@ export function EPUBReadingView({
                       processing?.enabled === false ||
                       processing?.status === "paused"
                     }
+                    {...assets}
                     retry={() => retry(id)}
                   />,
                   node,
@@ -1170,9 +1214,12 @@ export function EPUBReadingView({
                   key={block.id}
                   block={block}
                   translation={translationById.get(block.id)}
+                  figureNotes={figures.get(block.id)?.join(" ")}
                   focused={focusedBlock === block.id}
                   documentId={doc.id}
                   paused={paused}
+                  formulaOriginal={assets.formulaOriginal}
+                  tableOriginal={assets.tableOriginal}
                   events={rowEvents}
                 />
               ))}
@@ -1185,11 +1232,13 @@ export function EPUBReadingView({
 
 type EPUBRowEvents = {
   retry: (blockId: string) => void;
+  figureHover: (target: ReaderAnnotationTarget | null) => void;
+  figureSelect: (target: ReaderAnnotationTarget) => void;
   pointerDown: (event: ReactPointerEvent<HTMLElement>, blockId: string) => void;
   click: (event: ReactMouseEvent<HTMLElement>, blockId: string) => void;
   keyDown: (event: ReactKeyboardEvent<HTMLElement>, blockId: string) => void;
   pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => void;
-  leave: () => void;
+  leave: (event: { relatedTarget: EventTarget | null }) => void;
 };
 
 /**
@@ -1199,16 +1248,23 @@ type EPUBRowEvents = {
 const EPUBTranslationRow = memo(function EPUBTranslationRow({
   block,
   translation,
+  figureNotes,
   focused,
   documentId,
   paused,
+  formulaOriginal,
+  tableOriginal,
   events,
 }: {
   block: EPUBReadingBlock;
   translation?: TranslationBlock;
+  /** Space-separated IDs of the notes on this image block. */
+  figureNotes?: string;
   focused: boolean;
   documentId: string;
   paused: boolean;
+  formulaOriginal: boolean;
+  tableOriginal: boolean;
   events: EPUBRowEvents;
 }) {
   const retry = useCallback(() => events.retry(block.id), [events, block.id]);
@@ -1237,9 +1293,18 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
           documentId={documentId}
           translation={translation}
           paused={paused}
+          formulaOriginal={formulaOriginal}
+          tableOriginal={tableOriginal}
           retry={retry}
+          inlineTools={false}
         />
       </div>
+      {figureNotes && (
+        <FigureNoteMarker
+          ids={figureNotes}
+          events={{ hover: events.figureHover, select: events.figureSelect }}
+        />
+      )}
     </section>
   );
 });

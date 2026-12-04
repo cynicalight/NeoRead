@@ -33,7 +33,6 @@ it("shows every selected subject and omits unselected indicators", async () => {
           selected: ["sci", "sciUpSmall"],
           available: [],
         }}
-        refreshRevision={0}
       />,
     ),
   );
@@ -66,7 +65,6 @@ it("hides selected indicators in exclusion mode", async () => {
           selected: ["sci"],
           available: [],
         }}
-        refreshRevision={0}
       />,
     ),
   );
@@ -115,7 +113,6 @@ it("omits whole badges when the title column is too narrow", async () => {
             selected: ["sci", "jci"],
             available: [],
           }}
-          refreshRevision={0}
         />,
       ),
     );
@@ -154,14 +151,7 @@ it("does not query while the feature is off", async () => {
       <JournalRankBadges
         id="paper"
         venue="Nature"
-        config={{
-          enabled: false,
-          hasKey: true,
-          filterMode: "include",
-          selected: ["sci"],
-          available: [],
-        }}
-        refreshRevision={0}
+        config={{ enabled: false, hasKey: true, filterMode: "include", selected: ["sci"], available: [] }}
       />,
     ),
   );
@@ -170,7 +160,7 @@ it("does not query while the feature is off", async () => {
   await act(async () => root.unmount());
 });
 
-it("forces only the requested refresh, then reuses cache for another venue", async () => {
+it("reuses the server cache for every lookup", async () => {
   vi.mocked(api.documentJournalRank).mockClear();
   vi.mocked(api.documentJournalRank).mockResolvedValue({
     status: "notFound",
@@ -185,39 +175,15 @@ it("forces only the requested refresh, then reuses cache for another venue", asy
     selected: ["sci"],
     available: [],
   };
-  await act(async () =>
-    root.render(
-      <JournalRankBadges
-        id="paper"
-        venue="Nature"
-        config={config}
-        refreshRevision={0}
-      />,
-    ),
-  );
-  await act(async () =>
-    root.render(
-      <JournalRankBadges
-        id="paper"
-        venue="Nature"
-        config={config}
-        refreshRevision={1}
-      />,
-    ),
-  );
-  await act(async () =>
-    root.render(
-      <JournalRankBadges
-        id="paper"
-        venue="Science"
-        config={config}
-        refreshRevision={1}
-      />,
-    ),
-  );
-  expect(
-    vi.mocked(api.documentJournalRank).mock.calls.map((call) => call[1]),
-  ).toEqual([false, true, false]);
+  for (const id of ["first", "second"]) {
+    await act(async () =>
+      root.render(<JournalRankBadges id={id} venue="Nature" config={config} />),
+    );
+  }
+  expect(vi.mocked(api.documentJournalRank).mock.calls).toEqual([
+    ["first"],
+    ["second"],
+  ]);
   await act(async () => root.unmount());
 });
 
@@ -250,7 +216,6 @@ it("reloads cached ratings when only the venue abbreviation changes and ignores 
         venue="International Conference on Long-Tail Engineering"
         venueShort="OLD"
         config={config}
-        refreshRevision={0}
       />,
     ),
   );
@@ -261,14 +226,10 @@ it("reloads cached ratings when only the venue abbreviation changes and ignores 
         venue="International Conference on Long-Tail Engineering"
         venueShort="ICLTE"
         config={config}
-        refreshRevision={0}
       />,
     ),
   );
   expect(api.documentJournalRank).toHaveBeenCalledTimes(2);
-  expect(
-    vi.mocked(api.documentJournalRank).mock.calls.map((call) => call[1]),
-  ).toEqual([false, false]);
   expect(host.textContent).toContain("CCF A");
   await act(async () =>
     resolveOldRequest({

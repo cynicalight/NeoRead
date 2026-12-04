@@ -2,13 +2,17 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api } from "@neoread/api";
+import { api, reportDiagnostic } from "@neoread/api";
 import { toast } from "sonner";
 import type { Document, LibraryPreferences, Processing } from "@neoread/core";
-import { updateLibraryPreferences, useReaderStore } from "../store";
+import {
+  refreshLibrary,
+  updateLibraryPreferences,
+  useReaderStore,
+} from "../store";
 import { PaperLibrary } from "./PaperLibrary";
 import {
-  addTag,
+  addTags,
   changePaperLibraryTag,
   deleteCategory,
   renameCategory,
@@ -23,6 +27,7 @@ import * as attachments from "./attachments";
 import { paper } from "./fixtures";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
 vi.mock("@neoread/api", () => ({
+  reportDiagnostic: vi.fn(),
   api: {
     annotations: vi.fn(async () => []),
     chatSessions: vi.fn(async () => []),
@@ -259,6 +264,38 @@ it("keeps a selected tag removable after its last paper loses the tag", async ()
   expect(row(docs[1].title)).not.toBeNull();
 });
 
+it("reloads tags after losing the acknowledgement of a library-wide removal", async () => {
+  const stale = { ...docs[0], tags: ["Draft"] };
+  await act(async () => useReaderStore.setState({ documents: [stale] }));
+  vi.mocked(api.changeLibraryTag).mockRejectedValueOnce(
+    new TypeError("lost response"),
+  );
+  vi.mocked(api.documents).mockRejectedValueOnce(new Error("offline"));
+  await act(async () => {
+    await expect(changePaperLibraryTag("Draft", undefined, [stale.id])).rejects.toThrow(
+      "lost response",
+    );
+  });
+  expect(reportDiagnostic).toHaveBeenCalledWith({
+    event: "paper.tag_change.failed",
+    level: "error",
+    detail:
+      "operation=remove reasonCode=change_failed documents=failed trash=reloaded",
+  });
+  vi.mocked(api.documents).mockRejectedValueOnce(new Error("offline"));
+  await act(async () => {
+    expect(await addTags([stale], ["Keep"])).toBe(0);
+  });
+  expect(api.update).not.toHaveBeenCalled();
+  vi.mocked(api.documents).mockResolvedValueOnce([{ ...stale, tags: [] }]);
+  await act(async () => {
+    expect(await addTags([stale], ["Keep"])).toBe(1);
+  });
+  expect(api.update).toHaveBeenCalledExactlyOnceWith(stale.id, {
+    tags: ["Keep"],
+  });
+});
+
 it("finishes a pending batch tag save before removing another tag from the library", async () => {
   let savedPapers = docs.map((doc) => ({ ...doc, tags: ["Draft"] }));
   let resumeWrite!: () => void;
@@ -297,7 +334,7 @@ it("finishes a pending batch tag save before removing another tag from the libra
   let removalStartedEarly: boolean;
   try {
     await act(async () => {
-      adding = addTag(savedPapers, "Keep");
+      adding = addTags(savedPapers, ["Keep", "Read", "keep"]);
     });
     expect(api.update).toHaveBeenCalledTimes(2);
     await act(async () => button("按标签筛选").click());
@@ -311,7 +348,7 @@ it("finishes a pending batch tag save before removing another tag from the libra
     await act(async () => confirm.click());
     removalStartedEarly = vi.mocked(api.changeLibraryTag).mock.calls.length > 0;
     await act(async () => {
-      laterEdit = addTag([savedPapers[1]], "Later");
+      laterEdit = addTags([savedPapers[1]], ["Later"]);
     });
   } finally {
     await act(async () => {
@@ -328,8 +365,8 @@ it("finishes a pending batch tag save before removing another tag from the libra
     ["a", "b"],
   );
   expect(savedPapers.map((doc) => doc.tags)).toEqual([
-    ["Keep"],
-    ["Keep", "Later"],
+    ["Keep", "Read"],
+    ["Keep", "Read", "Later"],
   ]);
 });
 
@@ -410,7 +447,7 @@ it("confirms library-wide paper tag removal across views, with the count and ref
     expect(references?.textContent).toContain("保留原来的筛选条件");
   };
   await selectDraft();
-  await act(async () => inDialog("取消").click());
+  await act(async () => inDialog("Close").click());
   expect(api.changeLibraryTag).not.toHaveBeenCalled();
   await vi.waitFor(() =>
     expect(document.activeElement).toBe(button("按标签筛选")),
@@ -2052,10 +2089,6 @@ it.each([
       expect(
         host.querySelector<HTMLTableElement>(".paper-table table")!.style.width,
       ).toBe("100%");
-      expect(
-        host.querySelector<HTMLTableElement>(".paper-table table")!.style
-          .minWidth,
-      ).toBe(columnOrder[2] === "title" ? "672px" : "656px");
       expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
       await press(edge!, "pointerup", 416);
       expect(prefs().columnWidths).toHaveProperty("title", 416);
@@ -2171,10 +2204,6 @@ it("stops the final metadata boundary when there is no spare space", async () =>
     expect(
       host.querySelector<HTMLTableElement>(".paper-table table")!.style.width,
     ).toBe("100%");
-    expect(
-      host.querySelector<HTMLTableElement>(".paper-table table")!.style
-        .minWidth,
-    ).toBe("656px");
     expect(
       host.querySelector<HTMLElement>('th[data-column="title"]')!.style.width,
     ).toBe("400px");
@@ -2365,7 +2394,7 @@ it("opens attachment rename and removal from the child context menu", async () =
         '[role="dialog"]:not(.detail-sheet) button',
       ),
     ]
-      .find((b) => b.textContent === "取消")!
+      .find((b) => b.textContent === "Close")!
       .click(),
   );
   await context();
@@ -2518,7 +2547,6 @@ it("keeps resizing after hiding the last column and persists the expanded width"
         table.querySelector<HTMLElement>('th[data-column="authors"]')!.style
           .width,
       ).toBe(`${authors}px`);
-      expect(table.style.minWidth).toBe(`${title + authors + 32}px`);
       expect(table.style.width).toBe("100%");
     }
     expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
@@ -2565,12 +2593,6 @@ it("compresses visible columns in order when dragging the second boundary", asyn
       [500, 48, 48, 48],
     ]) {
       await press(edge, "pointermove", 560 + dx);
-      expect(
-        Number.parseFloat(
-          host.querySelector<HTMLTableElement>(".paper-table table")!.style
-            .minWidth,
-        ),
-      ).toBeLessThanOrEqual(958);
       for (const [column, width] of Object.entries({
         title: 400,
         authors: 160 + Math.min(dx, 222),
@@ -2681,10 +2703,6 @@ it("compresses columns to the left in nearest-first order and stops at their min
             .width,
         ).toBe(`${width}px`);
       }
-      expect(
-        host.querySelector<HTMLTableElement>(".paper-table table")!.style
-          .minWidth,
-      ).toBe("520px");
     }
     expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
     await press(edge, "pointerup", -591);
@@ -2777,12 +2795,6 @@ it("accounts for consumed and released spare space across repeated drag reversal
         host.querySelector<HTMLElement>('th[data-column="authors"]')!.style
           .width,
       ).toBe(`${width}px`);
-      expect(
-        Number.parseFloat(
-          host.querySelector<HTMLTableElement>(".paper-table table")!.style
-            .minWidth,
-        ),
-      ).toBeLessThanOrEqual(672);
     }
     await press(edge, "pointerup", 760);
     expect(prefs().columnWidths).toEqual({ title: 400, authors: 240 });
@@ -3367,6 +3379,78 @@ it("reloads preferences instead of saving old rules after a rename with an unkno
   expect(api.saveLibraryPreferences).toHaveBeenCalledExactlyOnceWith({
     ...persisted,
     papers: { ...persisted.papers, layout: "table" },
+  });
+});
+
+it("protects per-paper tag edits after a rename response and both document reloads fail", async () => {
+  const stale = { ...docs[0], tags: ["Draft"] };
+  const committed = { ...stale, tags: ["Final"] };
+  useReaderStore.setState({
+    documents: [stale],
+    libraryPreferences: draftRule,
+  });
+  vi.mocked(api.changeLibraryTag).mockRejectedValueOnce(
+    new TypeError("connection lost"),
+  );
+  vi.mocked(api.libraryPreferences).mockResolvedValueOnce({
+    ...draftRule,
+    papers: { smartCategories: [{ id: "s", name: "Drafts", tags: ["Final"] }] },
+  });
+  vi.mocked(api.documents)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new Error("still offline"));
+  await act(async () => {
+    await expect(
+      changePaperLibraryTag("Draft", "Final", [stale.id]),
+    ).rejects.toThrow("connection lost");
+  });
+  expect(useReaderStore.getState().documents[0].tags).toEqual(["Draft"]);
+  expect(
+    useReaderStore.getState().libraryPreferences.papers?.smartCategories?.[0]
+      .tags,
+  ).toEqual(["Final"]);
+
+  // A newer library refresh supersedes this read, then fails itself.
+  let release!: (value: Document[]) => void;
+  vi.mocked(api.documents).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+      }),
+  );
+  let editing!: Promise<number>;
+  await act(async () => {
+    editing = addTags([stale], ["Keep"]);
+  });
+  vi.mocked(api.documents).mockRejectedValueOnce(new Error("offline"));
+  await act(async () => {
+    await expect(refreshLibrary()).rejects.toThrow("offline");
+    release([committed]);
+    expect(await editing).toBe(0);
+  });
+  expect(api.update).not.toHaveBeenCalled();
+  vi.mocked(api.documents).mockResolvedValueOnce([committed]);
+  await act(async () => {
+    expect(await addTags([stale], ["Keep"])).toBe(1);
+  });
+  expect(api.update).toHaveBeenCalledExactlyOnceWith(stale.id, {
+    tags: ["Final", "Keep"],
+  });
+});
+
+it("reports a truncated rename response and its recovery without logging user data", async () => {
+  const error = new SyntaxError("private response fragment");
+  vi.mocked(api.changeLibraryTag).mockRejectedValueOnce(error);
+  await act(async () => {
+    await expect(
+      changePaperLibraryTag("Private draft", "Secret title", ["private-id"]),
+    ).rejects.toBe(error);
+  });
+  expect(reportDiagnostic).toHaveBeenCalledWith({
+    event: "paper.tag_change.failed",
+    level: "error",
+    detail:
+      "operation=rename reasonCode=invalid_response documents=reloaded trash=reloaded",
   });
 });
 

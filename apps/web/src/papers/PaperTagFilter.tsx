@@ -22,6 +22,7 @@ import {
 } from "@neoread/ui/components/popover";
 import { PaperTagCleanup, type PaperTagChange } from "./PaperTagCleanup";
 import { usePaperUI } from "./state";
+import { pickedStyle } from "../picked";
 
 interface Props {
   documents: Document[];
@@ -54,7 +55,7 @@ function PaperTagFilter({
   ]);
   const optionsByKey = new Map(options.map((tag) => [tagKey(tag), tag]));
   const counted =
-    tagFilter.match === "all" ? matchTagBoard(scope, tagFilter) : scope;
+    tagFilter.match === "all" ? matchTagBoard(scope, tagFilter, tagKey) : scope;
   const counts = new Map<string, number>();
   for (const doc of counted)
     for (const tag of new Set(doc.tags.map((tag) => tagKey(tag))))
@@ -114,7 +115,7 @@ function PaperTagFilter({
             <div key={key} className="paper-tag-actions">
               <ToggleGroupItem
                 value={key}
-                className="paper-tag-option max-w-full px-2 text-xs aria-pressed:border-emerald-300 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-900 dark:aria-pressed:border-emerald-500/40 dark:aria-pressed:bg-emerald-500/20 dark:aria-pressed:text-emerald-200"
+                className={`paper-tag-option max-w-full px-2 text-xs ${pickedStyle}`}
                 aria-label={`筛选标签 ${tag}`}
                 disabled={!active && !count}
                 title={tag}
