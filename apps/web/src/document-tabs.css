@@ -10,7 +10,8 @@
   align-items: center;
   gap: 4px;
   padding: 6px 8px;
-  background: var(--muted);
+  /* Transparent so the shell colour and its dark-theme grain run through. */
+  background: transparent;
   -webkit-app-region: drag;
 }
 .document-tabs-scroll {
@@ -241,7 +242,7 @@
   flex: none;
   align-items: center;
   margin-left: 2px;
-  background: var(--muted);
+  background: var(--app-chrome);
 }
 .document-tab-new > button {
   border-radius: 50%;
@@ -251,7 +252,7 @@
   position: absolute;
   inset: 0 100% 0 auto;
   width: 12px;
-  background: linear-gradient(to right, transparent, var(--muted));
+  background: linear-gradient(to right, transparent, var(--app-chrome));
   pointer-events: none;
 }
 .document-tabs-scroll[data-dragging] .document-tab {

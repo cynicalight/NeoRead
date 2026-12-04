@@ -80,10 +80,12 @@
 .dark .app {
   position: relative;
   isolation: isolate;
-  background: #211e21;
+  --app-chrome: #211e21;
+  background: var(--app-chrome);
 }
 .dark[data-dark-contrast="high"] .app {
-  background: color-mix(in oklch, var(--muted) 60%, var(--background));
+  --app-chrome: color-mix(in oklch, var(--muted) 60%, var(--background));
+  background: var(--app-chrome);
 }
 .dark .app::before {
   content: "";
@@ -139,7 +141,8 @@
   --ring: color-mix(in srgb, #c2643e 90%, transparent);
 }
 :root[data-theme="sepia"] .app {
-  background: #eeede7;
+  --app-chrome: #eeede7;
+  background: var(--app-chrome);
 }
 :root[data-theme="sepia"]
   .model-select-menu
@@ -266,7 +269,8 @@ kbd {
   display: flex;
   height: 100dvh;
   overflow: hidden;
-  background: color-mix(in oklch, var(--muted) 60%, var(--background));
+  --app-chrome: color-mix(in oklch, var(--muted) 60%, var(--background));
+  background: var(--app-chrome);
 }
 .library-tab-panel {
   --sidebar-width: var(--library-sidebar-width, 238px);
