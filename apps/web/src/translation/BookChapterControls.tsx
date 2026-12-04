@@ -18,7 +18,6 @@ import {
   AlertDialogTitle,
   AlertDialogDescription,
   AlertDialogFooter,
-  AlertDialogCancel,
 } from "@neoread/ui/components/alert-dialog";
 
 /**
@@ -118,15 +117,14 @@ export function BookChapterControls({
           >
             <RotateCcw aria-hidden="true" />
           </AlertDialogTrigger>
-          <AlertDialogContent>
+          <AlertDialogContent showCloseButton={!busy}>
             <AlertDialogHeader>
               <AlertDialogTitle>重新翻译本章？</AlertDialogTitle>
               <AlertDialogDescription>
                 将使用当前翻译模型和已保存的翻译提示词重新翻译本章。旧译文会在新结果完成后逐段替换。
               </AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+            <AlertDialogFooter variant="action">
               <Button
                 disabled={busy || stale}
                 onClick={() =>

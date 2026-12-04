@@ -75,7 +75,7 @@ it("keeps a board on deletion failure and removes it only after acknowledgement"
   );
   vi.mocked(api.removeTagBoard).mockRejectedValueOnce(Error("offline"));
   await act(async () => button("删除看板").click());
-  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
   expect(host.querySelector(".tag-board-card")).not.toBeNull();
   vi.mocked(api.removeTagBoard).mockResolvedValue(undefined);
   await act(async () => button("删除看板").click());

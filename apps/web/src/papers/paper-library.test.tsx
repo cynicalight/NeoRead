@@ -2025,7 +2025,7 @@ it("opens attachment rename and removal from the child context menu", async () =
         '[role="dialog"]:not(.detail-sheet) button',
       ),
     ]
-      .find((b) => b.textContent === "取消")!
+      .find((b) => b.textContent === "Close")!
       .click(),
   );
   await context();
