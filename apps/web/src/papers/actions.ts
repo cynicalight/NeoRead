@@ -6,6 +6,7 @@ import type {
   ReadingStatus,
 } from "@neoread/core";
 import { toast } from "sonner";
+import { sameTag } from "../library";
 import {
   refreshLibrary,
   refreshTrash,
@@ -20,7 +21,7 @@ import {
   removeCategoryPreferences,
   renameCategoryPreferences,
   hasTag,
-  tagKey,
+  sameCategory,
   inSmartCategory,
   validCategory,
   withinCategory,
@@ -80,9 +81,8 @@ export async function patchPapers(changes: [Document, Patch][]) {
   return changes.length - failed;
 }
 
-const same = (a: string, b: string) => tagKey(a) === tagKey(b);
 const inFolder = (doc: Document, name: string) =>
-  doc.folders.some((folder) => same(folder, name));
+  doc.folders.some((folder) => sameCategory(folder, name));
 
 export function addToCategory(docs: Document[], name: string) {
   return patchPapers(
@@ -97,7 +97,7 @@ export function removeFromCategory(docs: Document[], name: string) {
       .filter((doc) => inFolder(doc, name))
       .map((doc) => [
         doc,
-        { folders: doc.folders.filter((folder) => !same(folder, name)) },
+        { folders: doc.folders.filter((folder) => !sameCategory(folder, name)) },
       ]),
   );
 }
@@ -132,7 +132,7 @@ function writePaperTags(docs: Document[], name: string, adding: boolean) {
           {
             tags: adding
               ? [...doc.tags, name]
-              : doc.tags.filter((tag) => !same(tag, name)),
+              : doc.tags.filter((tag) => !sameTag(tag, name)),
           },
         ]),
     ),
@@ -160,7 +160,7 @@ export function removeLibraryTag(name: string, expectedDocumentIds: string[]) {
       const ids = new Set(expectedDocumentIds);
       const withoutTag = (doc: Document) =>
         ids.has(doc.id)
-          ? { ...doc, tags: doc.tags.filter((tag) => !same(tag, name)) }
+          ? { ...doc, tags: doc.tags.filter((tag) => !sameTag(tag, name)) }
           : doc;
       // Queued edits need the committed tags even if refreshing fails.
       const state = useReaderStore.getState();
