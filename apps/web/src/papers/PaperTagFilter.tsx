@@ -138,8 +138,8 @@ function PaperTagFilter({
                     size="icon-xs"
                     variant="ghost"
                     className="paper-tag-action paper-tag-remove"
-                    aria-label={`从论文库移除标签 ${tag}`}
-                    title={`从论文库移除标签 ${tag}`}
+                    aria-label={`从论文库移除标签 #${tag}`}
+                    title={`从论文库移除标签 #${tag}`}
                     onClick={() => onEdit({ tag, kind: "remove" })}
                   >
                     <X aria-hidden="true" className="relative size-2" />
@@ -149,8 +149,8 @@ function PaperTagFilter({
                     size="icon-xs"
                     variant="ghost"
                     className="paper-tag-action paper-tag-rename"
-                    aria-label={`重命名标签 ${tag}`}
-                    title={`重命名标签 ${tag}`}
+                    aria-label={`重命名标签 #${tag}`}
+                    title={`重命名标签 #${tag}`}
                     onClick={() => onEdit({ tag, kind: "rename" })}
                   >
                     <Pencil aria-hidden="true" className="relative size-2" />

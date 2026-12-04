@@ -225,8 +225,8 @@ func validFontPreferences(v map[string]any) string {
 // errInvalidTag is a rename that would produce an invalid tag on some document.
 type errInvalidTag struct{ error }
 
-var errTagMembershipChanged = errors.New("使用此标签的论文名单已变化，请重新确认")
-var errPaperTagCollision = errors.New("论文库已有同名标签")
+var errTagMembershipChanged = errors.New("使用这个标签的论文有变化，请核对列表后再确认")
+var errPaperTagCollision = errors.New("已经有这个标签了，请换个名字")
 var errFolderCollision = errors.New("目标位置已有同名分类")
 var errFolderPreferencesTooLarge = errors.New("偏好内容过大")
 

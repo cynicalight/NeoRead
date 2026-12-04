@@ -69,13 +69,13 @@ export function PaperTagCleanup({
     if (to !== undefined) {
       let error = "";
       if (!to || [...to].length > 40 || /\p{Cc}/u.test(to))
-        error = "标签须为 1–40 个字符，不能包含控制字符";
+        error = "标签名需要 1 到 40 个字符，不能含有换行符等控制字符";
       else if (
         tagKey(to) !== tagKey(tag) &&
         (documents.some((doc) => hasTag(doc, to)) ||
           trash.some((doc) => hasTag(doc, to)))
       )
-        error = "论文库已有同名标签";
+        error = "已经有这个标签了，请换个名字";
       if (error) {
         setNameError(error);
         nameInput.current?.focus();
@@ -109,8 +109,8 @@ export function PaperTagCleanup({
         ui.setView(to ? `tag:${to}` : "all");
       toast.success(
         to
-          ? `已将 ${changed} 篇论文的标签改为“${to}”`
-          : `已从 ${changed} 篇论文移除标签“${tag}”`,
+          ? `已将 ${changed} 篇论文上的 #${tag} 改为 #${to}`
+          : `已从 ${changed} 篇论文移除 #${tag}`,
       );
       close();
     } catch (error) {
@@ -135,12 +135,12 @@ export function PaperTagCleanup({
       >
         <DialogHeader>
           <DialogTitle>
-            {renaming ? "重命名" : "移除"}标签「{tag}」
+            {renaming ? "重命名" : "移除"}标签 #{tag}
           </DialogTitle>
           <DialogDescription aria-live="polite">
-            涉及 {count} 篇论文
-            {trashed.length > 0 && `（回收站中有 ${trashed.length} 篇）`}
-            。论文与其他标签会保留。
+            有 {count} 篇论文用了这个标签
+            {trashed.length > 0 && `，其中 ${trashed.length} 篇在回收站`}
+            。{!renaming && "移除后，论文和其他标签都会保留。"}
           </DialogDescription>
           {renaming && (
             <form
@@ -183,19 +183,19 @@ export function PaperTagCleanup({
         </DialogHeader>
         <div
           role="region"
-          aria-label="标签与影响范围"
+          aria-label="相关论文和智能分类"
           tabIndex={0}
           className="min-h-0 space-y-2 overflow-y-auto overscroll-contain"
         >
           {referenced.length > 0 && (
             <details className="break-words text-sm text-muted-foreground">
               <summary className="cursor-pointer">
-                {referenced.length} 个智能分类使用此标签
+                {referenced.length} 个智能分类按这个标签筛选
               </summary>
               <p className="mt-1">
                 {renaming
-                  ? "改名后，这些分类会改用新标签名。"
-                  : "移除后，这些分类仍会按此标签筛选，暂时不会匹配任何论文。"}
+                  ? "改名后，这些分类会按新标签筛选。"
+                  : "这些分类会保留原来的筛选条件。移除标签后，分类里会暂时没有论文。"}
               </p>
               <ul className="mt-1 list-disc ps-5">
                 {referenced.map((category) => (
@@ -236,7 +236,7 @@ export function PaperTagCleanup({
             </ul>
           ) : (
             <p className="py-2 text-sm text-muted-foreground">
-              已没有论文使用此标签
+              没有带这个标签的论文
             </p>
           )}
         </div>
