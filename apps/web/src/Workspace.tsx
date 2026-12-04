@@ -1324,7 +1324,6 @@ export function Workspace({
         </Button>
       )}
       <div ref={setReadingToolbar} data-tour="reading-modes" />
-      <span className="toolbar-divider" />
       <IconButton label="添加书签" onClick={() => void annotate("bookmark")}>
         <BookmarkPlus />
       </IconButton>
@@ -1352,6 +1351,7 @@ export function Workspace({
           </div>
         </PopoverContent>
       </Popover>
+      <span className="toolbar-divider" />
       <IconButton
         label="Agent 与批注"
         active={right}
@@ -1423,6 +1423,8 @@ export function Workspace({
       <ResizablePanelGroup
         orientation="horizontal"
         className="neoread-panels"
+        // react-resizable-panels clips the group, cutting the tray shadows.
+        style={{ overflow: "visible" }}
         elementRef={panelGroup}
         defaultLayout={initialLayout.current}
         onLayoutChanged={(sizes, { isUserInteraction }) => {

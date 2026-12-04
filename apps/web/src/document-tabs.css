@@ -9,7 +9,8 @@
   flex-direction: row;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px;
+  /* Controls sit on the bottom edge, a tray gap above the reader's trays. */
+  padding: 6px 8px var(--tray-gap);
   /* Transparent so the shell colour and its dark-theme grain run through. */
   background: transparent;
   -webkit-app-region: drag;
@@ -22,7 +23,12 @@
   gap: var(--document-tab-gap);
   flex: 1;
   min-width: 0;
-  height: 100%;
+  /* overflow-x also clips vertically, and the first tab's shadow at the
+     start edge: room on every side keeps it whole. Negative margins leave
+     the layout where it was. */
+  height: calc(100% + 8px);
+  margin: -4px -4px -4px -4px;
+  padding: 4px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -176,10 +182,6 @@
 }
 .document-tabbar-actions [data-slot="tabs-list"] {
   height: 26px;
-  border-radius: 999px;
-}
-.document-tabbar-actions [data-slot="tabs-trigger"] {
-  border-radius: 999px;
 }
 .document-tabbar-actions button[data-slot="button"] {
   border-radius: 999px;
