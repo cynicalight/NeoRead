@@ -1,3 +1,4 @@
+import type { BlockTool } from "../BlockActions";
 import { searchExcerpt } from "./search-excerpt";
 import { selectionContext } from "./selection-context";
 import {
@@ -122,6 +123,8 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       },
       () => this.blocks,
       (block, action) => this.events.epubBlockAction?.(block, action),
+      // The renderer's tools carry React icons.
+      (block) => (this.events.epubBlockTools?.(block) ?? []) as BlockTool[],
     );
     const signal = this.abort.signal;
     signal.addEventListener(
@@ -1259,6 +1262,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   cancelBlockFocus() {
     this.followOperation++;
     this.blockOverlay.cancel();
+  }
+  refreshBlockTools() {
+    this.blockOverlay.refresh();
   }
   setEPUBBlocks(_blocks: EPUBReadingBlock[]) {
     /* Sanitized chapter metadata owns the source block order. */

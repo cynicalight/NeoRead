@@ -178,8 +178,7 @@ export function HighlightColorsEditor() {
       </div>
       <div className="mt-2 flex items-center justify-between gap-2">
         <p className="text-xs leading-5 text-muted-foreground">
-          最多 {MAX_HIGHLIGHT_COLORS}{" "}
-          种，拖动左侧手柄排序。删除颜色不会改变已有的高亮。
+          最多 {MAX_HIGHLIGHT_COLORS} 种，删除颜色不会改变已有的高亮。
         </p>
         <Button
           size="sm"

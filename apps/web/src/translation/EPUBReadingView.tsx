@@ -237,6 +237,7 @@ export function EPUBReadingView({
   }, [reflow, doc.id]);
   useEffect(() => {
     paragraphHover.current?.refresh();
+    engine.current?.refreshBlockTools?.();
   }, [translations, processing?.enabled, processing?.status]);
   const pressedBlock = useRef<{ id: string; x: number; y: number }>(undefined);
   // An explicit block focus owns both panes until its motion settles.
@@ -908,6 +909,23 @@ export function EPUBReadingView({
           }
           events.epubBlockAction?.(block, action);
         },
+        // Reflowed translations sit under their source paragraph; their
+        // actions join that paragraph's hover capsule.
+        epubBlockTools: (block) => {
+          const { reflow, mode, translations, processing, assets } =
+            live.current;
+          if (!reflow || mode === "source" || block.image) return [];
+          return paragraphTools(
+            block,
+            translations.find((t) => t.blockId === block.id),
+            {
+              paused:
+                processing?.enabled === false ||
+                processing?.status === "paused",
+              ...assets,
+            },
+          ).map((tool) => ({ ...tool, run: () => rowEvents.retry(block.id) }));
+        },
         epubBlocksChanged: (items) => {
           // Called while the reader inserts a chapter: measuring an empty
           // pane would only force the new chapter's layout early.
@@ -1131,6 +1149,7 @@ export function EPUBReadingView({
                     }
                     {...assets}
                     retry={() => retry(id)}
+                    inlineTools={false}
                   />,
                   node,
                   id,
@@ -1219,8 +1238,8 @@ export function EPUBReadingView({
             {!blocks.length && (
               <p className="translation-warning">
                 {processing?.status === "complete"
-                  ? "此书没有可翻译的正文文字"
-                  : "正在读取正文段落…"}
+                  ? "这本书没有可翻译的正文"
+                  : "正在加载正文…"}
               </p>
             )}
             {/* The pane is collapsed in source mode; skip its paragraphs. */}

@@ -1438,13 +1438,10 @@ const overview = scene({
       });
       const running = f.between("generate", "done");
       const done = f.after("done");
-      const covered = done
-        ? 4
-        : Math.min(4, Math.floor(Math.max(0, f.since("generate")) / 550) + 1);
       const status = done
-        ? "概要已生成 · 覆盖 4/4 段"
+        ? "概要已生成"
         : running
-          ? `正在生成概要 · 覆盖 ${covered - 1}/4 段`
+          ? "正在生成概要…"
           : "尚未生成概要";
       p.text(status, O.x + 20, generateButton.y + 13, {
         size: 10.5,
@@ -1920,7 +1917,7 @@ const ranks = scene({
         size: 11.5,
       });
       p.text(
-        "默认开启；配置 SecretKey 后按论文出处查询。",
+        "填写 easyScholar 密钥后，可自动查询期刊分区和影响因子。",
         D.x + 42,
         D.y + 145,
         {
@@ -1931,8 +1928,8 @@ const ranks = scene({
       const saved = f.after("save", 200);
       input(f, rankInput, saved ? "" : f.typed("a1b2c3d4e5f6", "key"), {
         placeholder: saved
-          ? "已保存 SecretKey；输入新密钥可替换"
-          : "输入 easyScholar SecretKey",
+          ? "已保存密钥；输入新密钥可替换"
+          : "输入 easyScholar 密钥",
         focus: f.between("focus", "save"),
         secret: true,
       });
@@ -2316,7 +2313,7 @@ const cli = scene({
     });
     paragraph(
       f,
-      "在终端运行 reader，让 Claude Code、Codex 等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。",
+      "在终端运行 neoread，让 Claude Code、Codex 等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。",
       cliPanel.x + 16,
       cliPanel.y + 50,
       cliPanel.w - 32,
@@ -2359,7 +2356,7 @@ const cli = scene({
 // Reading interaction settings, in the same order as the real settings panel.
 const interactionLabels = [
   "自动复制选中文字",
-  "原文译文悬停关联",
+  "悬停时对照原文和译文",
   "原文重排显示",
   "点击段落聚焦",
 ];

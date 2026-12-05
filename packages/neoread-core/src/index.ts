@@ -572,6 +572,16 @@ export interface LinkPreview {
   /** Re-render the crop from the PDF at the requested physical pixel width. */
   renderImage?: (width: number, signal: AbortSignal) => Promise<string>;
 }
+/**
+ * A paragraph-specific icon action in a hovered block's toolbar, shown before
+ * the shared ones. `icon` is an element of the renderer's UI framework.
+ */
+export interface ReaderBlockTool {
+  action: string;
+  label: string;
+  icon: unknown;
+  run: () => void;
+}
 export interface ReaderEvents {
   /** Show (or hide with null) a preview of an internal link's target. */
   linkPreview?: (preview: LinkPreview | null) => void;
@@ -596,6 +606,8 @@ export interface ReaderEvents {
     action: PDFBlockAction,
     translation?: ReaderSelection,
   ) => void;
+  /** Paragraph-specific actions for a hovered EPUB paragraph's toolbar. */
+  epubBlockTools?: (block: EPUBReadingBlock) => ReaderBlockTool[];
   blockHover?: (block: PDFBlock | null) => void;
   annotation?: (target: ReaderAnnotationTarget | null) => void;
   /** Hover preview only; never select or copy annotation text. */
@@ -689,6 +701,8 @@ export interface ReaderAdapter {
   /** Drop a saved snapshot after newer input supersedes its restoration. */
   discardSourceZoom?(): void;
   cancelBlockFocus?(): void;
+  /** Re-render the hovered paragraph's toolbar after its tools changed. */
+  refreshBlockTools?(): void;
   destroy(): Promise<void>;
 }
 export function locationLabel(location?: DocumentLocation): string {

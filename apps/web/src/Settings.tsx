@@ -119,7 +119,7 @@ const providerQuota = (
       quota &&
       (quota.error ??
         (remaining === undefined
-          ? "未返回额度"
+          ? "暂无额度信息"
           : quota.resetsAt
             ? `下次重置 ${quotaDateTime.format(new Date(quota.resetsAt))}`
             : "下次重置时间未知")),
@@ -139,7 +139,7 @@ function BrandColorSetting({
   return (
     <div className="mt-3 flex items-center justify-between gap-3">
       <label htmlFor="brand-color" className="text-sm font-medium">
-        品牌色
+        主题色
       </label>
       <div className="flex items-center gap-2">
         {customColor && (
@@ -148,8 +148,8 @@ function BrandColorSetting({
             size="icon-sm"
             variant="ghost"
             className="pointer-coarse:size-11"
-            aria-label="恢复默认品牌色"
-            title="恢复默认品牌色"
+            aria-label="恢复默认主题色"
+            title="恢复默认主题色"
             onClick={() => {
               const brandColors = { ...theme.brandColors };
               delete brandColors[mode];
@@ -521,7 +521,7 @@ export function Settings({
         });
       if (capability.tools !== "passed")
         toast.error(
-          capability.toolError || "工具调用未通过，仍可使用检索辅助回答",
+          capability.toolError || "当前模型不支持高级工具，但仍可正常问答",
         );
     } catch (error) {
       toast.error((error as Error).message);
@@ -600,7 +600,6 @@ export function Settings({
           !errors[`${id}:${kind}`] &&
           !!capability?.[kind];
         const state = pending ? "pending" : ready ? "passed" : "failed";
-        const apiModel = id.startsWith("api:");
         return (
           <div
             key={kind}
@@ -628,9 +627,7 @@ export function Settings({
                       {error ||
                         (capability?.text
                           ? "文本推理可用，图片理解未通过检测。"
-                          : apiModel
-                            ? "检测未通过，请检查 API 地址、Key、模型名称、网络或额度。"
-                            : "检测未通过，请检查模型连接、网络或额度。")}
+                          : "连接失败，请检查配置、网络或额度。")}
                     </p>
                   </TooltipContent>
                 </Tooltip>
@@ -781,7 +778,7 @@ export function Settings({
       return false;
     }
     if (status === "pending") {
-      toast.info("正在检测 Agent，请稍候");
+      toast.info("正在检查连接，请稍候");
       return false;
     }
     if (id !== "api" && status !== "ready") {
@@ -794,7 +791,7 @@ export function Settings({
   const openDetail = (id: string) => {
     const status = agentStatus(id);
     if (status === "ready") return true;
-    if (status === "pending") toast.info("正在检测 Agent，请稍候");
+    if (status === "pending") toast.info("正在检查连接，请稍候");
     else if (id === "api") toast.warning("请先配置 API Key");
     else openPiConfig(id);
     return false;
@@ -910,8 +907,7 @@ export function Settings({
                 <DiagnosticExport />
               </div>
               <p className="mt-2 text-xs leading-5 text-muted-foreground">
-                导出全部已保留日志和运行环境供开发者排查。凭据、用户路径和翻译诊断中的正文会脱敏；不包含文档、聊天或批注。日志最多保留
-                7 天、100 MiB，仅在本机保存。
+                导出最近 7 天的本地日志，用于排查问题。不含你的文档、对话和批注，密钥等隐私信息会自动隐去。
               </p>
             </section>
           </TabsContent>
@@ -1103,7 +1099,7 @@ export function Settings({
                   id="document-context-label"
                   className="min-w-0 text-sm font-medium"
                 >
-                  文档上下文上限
+                  对话阅读长度
                 </h3>
                 <Input
                   aria-labelledby="document-context-label"
@@ -1113,7 +1109,7 @@ export function Settings({
                   max={1048576}
                   step={1024}
                   defaultValue={theme.documentContextTokens || ""}
-                  placeholder="自动获取"
+                  placeholder="自动"
                   key={theme.documentContextTokens}
                   onBlur={(e) => {
                     const n = Number(e.currentTarget.value);
@@ -1149,13 +1145,13 @@ export function Settings({
               </div>
               <div className="flex items-center justify-between gap-4 text-sm">
                 <span>
-                  原文译文悬停关联
+                  悬停时对照原文和译文
                   <span className="block text-xs text-muted-foreground">
                     悬停时提示另一侧对应的完整句子
                   </span>
                 </span>
                 <Switch
-                  aria-label="原文译文悬停关联"
+                  aria-label="悬停时对照原文和译文"
                   checked={theme.linkTranslationAnnotations !== false}
                   onCheckedChange={(checked) =>
                     setTheme({ linkTranslationAnnotations: !!checked })
@@ -1211,8 +1207,7 @@ export function Settings({
                     <span>
                       导入 PDF 后自动补全论文信息
                       <span className="block text-xs text-muted-foreground">
-                        通过文中的 DOI 或 arXiv 编号向 arXiv、Crossref 与
-                        Semantic Scholar 查询
+                        根据 DOI 或 arXiv 编号在线补全标题、作者等信息
                       </span>
                     </span>
                     <Switch
@@ -1232,7 +1227,7 @@ export function Settings({
                     <span>
                       导入后生成文档概要
                       <span className="block text-xs text-muted-foreground">
-                        使用已配置的文字模型，单独记录用量；已有文档按需生成。
+                        使用已配置的文字模型生成，已有文档按需生成。
                       </span>
                     </span>
                     <Switch
@@ -1251,7 +1246,7 @@ export function Settings({
                     <span>
                       在论文库显示 easyScholar 期刊指标
                       <span className="block text-xs text-muted-foreground">
-                        默认开启；配置 SecretKey 后按论文出处查询。
+                        填写 easyScholar 密钥后，可自动查询期刊分区和影响因子。
                         <a
                           href="https://www.easyscholar.cc/console/user/open"
                           target="_blank"
@@ -1262,7 +1257,7 @@ export function Settings({
                             openExternalLink(event.currentTarget.href);
                           }}
                         >
-                          前往 easyScholar 获取 API Key
+                          前往 easyScholar 获取密钥
                         </a>
                       </span>
                     </span>
@@ -1281,11 +1276,11 @@ export function Settings({
                         <Input
                           type="password"
                           autoComplete="off"
-                          aria-label="easyScholar SecretKey"
+                          aria-label="easyScholar 密钥"
                           placeholder={
                             journalRank.hasKey
-                              ? "已保存 SecretKey；输入新密钥可替换"
-                              : "输入 easyScholar SecretKey"
+                              ? "已保存密钥；输入新密钥可替换"
+                              : "输入 easyScholar 密钥"
                           }
                           value={journalKey}
                           onChange={(event) =>
@@ -1475,8 +1470,7 @@ export function Settings({
                                     id="api-probe-wait-help"
                                     className="mb-3 text-xs text-muted-foreground"
                                   >
-                                    仅用于手动检测，每阶段最多 600 秒；留空或 0
-                                    使用文本 45 秒、图片 90 秒
+                                    留空默认文字 45 秒、识图 90 秒，最长 600 秒。
                                   </p>
                                   {!validProbeWait && (
                                     <p
@@ -1498,12 +1492,12 @@ export function Settings({
                                       const timings = [
                                         !errors[`${id}:text`] &&
                                         result?.textFirstOutputMs != null
-                                          ? `文本首输出 ${(result.textFirstOutputMs / 1000).toFixed(2)} s`
+                                          ? `文字响应 ${(result.textFirstOutputMs / 1000).toFixed(2)} 秒`
                                           : "",
                                         !errors[`${id}:text`] &&
                                         !errors[`${id}:vision`] &&
                                         result?.visionFirstOutputMs != null
-                                          ? `图片首输出 ${(result.visionFirstOutputMs / 1000).toFixed(2)} s`
+                                          ? `图片响应 ${(result.visionFirstOutputMs / 1000).toFixed(2)} 秒`
                                           : "",
                                       ]
                                         .filter(Boolean)
@@ -1551,8 +1545,8 @@ export function Settings({
                                               title={result.toolError}
                                             >
                                               {result.tools === "passed"
-                                                ? "检索工具已通过"
-                                                : "检测检索工具"}
+                                                ? "文档检索已通过"
+                                                : "测试文档检索"}
                                             </Button>
                                           )}
                                           {model.custom && (

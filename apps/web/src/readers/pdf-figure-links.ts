@@ -59,8 +59,14 @@ export class PDFFigureLinks {
     event.stopImmediatePropagation();
     this.focus(block);
   };
-  repaint() {
-    for (const layer of this.host.querySelectorAll<HTMLElement>(".textLayer")) {
+  /** Relink one page's text layer, or every rendered page's when omitted. */
+  repaint(page?: number) {
+    const layers = this.host.querySelectorAll<HTMLElement>(
+      page === undefined
+        ? ".textLayer"
+        : `.page[data-page-number="${page}"] .textLayer`,
+    );
+    for (const layer of layers) {
       for (const link of layer.querySelectorAll("a[data-figure-reference]")) {
         const parent = link.parentNode!;
         link.replaceWith(...link.childNodes);

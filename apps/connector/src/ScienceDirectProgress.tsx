@@ -17,14 +17,14 @@ export function ScienceDirectProgress({ tabId, initial }: {
       try {
         const result = await chrome.runtime.sendMessage({ type: "sciencedirect-status", tabId });
         if (!active) return;
-        if (!result?.pending) throw Error(result?.error || "收录任务已结束，请重新打开插件。");
+        if (!result?.pending) throw Error(result?.error || "本次收录已结束，请重新打开插件。");
         setError("");
         setPending(result.pending);
         if (result.pending.status === "waiting" || result.pending.status === "saving") {
           timer = window.setTimeout(refresh, 1200);
         }
       } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : "无法读取收录状态");
+        if (active) setError(e instanceof Error ? e.message : "暂时获取不到收录进度");
       }
     }
     timer = window.setTimeout(refresh, 1200);
@@ -56,11 +56,11 @@ export function ScienceDirectProgress({ tabId, initial }: {
 
   const { status } = pending;
   const text = {
-    waiting: "请在此标签页打开本篇 PDF；如网站要求验证，请按页面提示完成。PDF 打开后会继续收录。如果 PDF 已下载到磁盘，可直接将文件导入 NeoRead。",
+    waiting: "请在这个页面打开 PDF（如遇验证请先完成），打开后会自动继续收录；也可以把已下载的 PDF 直接拖进 NeoRead。",
     saving: "正在收录 PDF…",
     done: "已收录到 NeoRead。",
-    error: pending.error || "未能取得 PDF，请确认当前标签页已打开本篇全文。",
-    "large-paper": `这份 PDF ${pending.pages ? `共 ${pending.pages} 页，` : ""}超过常规论文页数，请选择收录位置。`,
+    error: pending.error || "没能获取到 PDF，请确认当前页面已打开全文。",
+    "large-paper": `这份 PDF ${pending.pages ? `共 ${pending.pages} 页，` : ""}页数较多，请选择要放入的书库。`,
   }[status];
   return (
     <main>
@@ -70,8 +70,8 @@ export function ScienceDirectProgress({ tabId, initial }: {
       {error && <p role="alert" className="error">{error}</p>}
       <div className="row">
         {status === "large-paper" && <>
-          <button disabled={busy} onClick={() => void act("resume", "books")}>导入图书库</button>
-          <button className="primary" disabled={busy} onClick={() => void act("resume", "papers")}>导入论文库</button>
+          <button disabled={busy} onClick={() => void act("resume", "books")}>放入图书库</button>
+          <button className="primary" disabled={busy} onClick={() => void act("resume", "papers")}>放入论文库</button>
         </>}
         {(status === "waiting" || status === "error") && (
           <button className="primary" disabled={busy} onClick={() => void act("resume")}>继续收录</button>

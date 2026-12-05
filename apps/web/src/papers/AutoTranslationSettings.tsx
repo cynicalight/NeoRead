@@ -14,14 +14,14 @@ export function AutoTranslationSettings({
       <h4 className="font-medium">自动翻译</h4>
       <p>
         {limit === 0 ? (
-          "所有论文全部手动翻译"
+          "不自动翻译"
         ) : (
           <>
-            论文超过{" "}
+            超过{" "}
             <span className="rounded bg-muted px-2 py-0.5 tabular-nums">
               {limit}
             </span>{" "}
-            页则取消自动翻译。
+            页的论文不自动翻译
           </>
         )}
       </p>
@@ -34,7 +34,7 @@ export function AutoTranslationSettings({
         step={10}
         value={[limit]}
         getAriaValueText={(_, value) =>
-          value === 0 ? "所有论文全部手动翻译" : `超过 ${value} 页则手动翻译`
+          value === 0 ? "不自动翻译" : `超过 ${value} 页的论文不自动翻译`
         }
         onValueChange={(value) =>
           setTheme({

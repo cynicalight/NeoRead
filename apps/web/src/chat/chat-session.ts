@@ -320,7 +320,7 @@ export class ChatSession {
   async send(input: ChatInput) {
     if (!this.alive || this.state.busy) return;
     if (!this.state.loaded)
-      throw new Error("对话记录尚未加载，请重新加载后发送。");
+      throw new Error("对话还没加载好，请重试。");
     await this.generate({
       ...structuredClone(input),
       userMessageId: crypto.randomUUID().replaceAll("-", ""),
@@ -537,7 +537,7 @@ export class ChatSession {
           t.status === "running" ? { ...t, status: "failed" } : t,
         );
         pending.phase = "unconfirmed";
-        pending.notice = "完成状态未确认";
+        pending.notice = "正在确认回答状态…";
       }
     } catch (error) {
       if (!this.current(serial)) return;
@@ -557,7 +557,7 @@ export class ChatSession {
         pending.error = (error as Error).message;
         pending.notice = pending.continuationRejected
           ? pending.error
-          : `${(error as Error).message}；完成状态未确认`;
+          : `${(error as Error).message}；正在确认回答状态…`;
       }
     } finally {
       if (this.current(serial)) {
@@ -609,7 +609,7 @@ export class ChatSession {
     );
     pending.phase = "cancelled";
     pending.readSources = undefined;
-    pending.notice = "已停止；正在核对保存状态";
+    pending.notice = "已停止生成，正在同步…";
     const serial = this.serial;
     pending.controller.abort();
     if (this.io.cancel) {
@@ -619,7 +619,7 @@ export class ChatSession {
           t.status === "running" ? { ...t, status: "failed" } : t,
         );
         pending.phase = "unconfirmed";
-        pending.notice = `停止状态未确认：${error.message}`;
+        pending.notice = `停止失败：${error.message}`;
         this.flush();
       });
     }
@@ -748,7 +748,7 @@ export class ChatSession {
       const run = await this.io.latestRun?.(this.querySignal());
       if (!this.current(serial)) return;
       if (!this.acceptsRun(run, pending) || run.id !== originalRun.id)
-        throw new Error("运行记录已变化，请重新读取对话。");
+        throw new Error("回答状态已更新，请重新加载对话。");
       if (run.status === "running" && this.io.resume) {
         this.regeneration = undefined;
         await this.generate(
@@ -771,7 +771,7 @@ export class ChatSession {
       } else {
         pending.resumable = false;
         pending.reconnectable = false;
-        throw new Error("当前运行没有可继续的进度，请重新读取对话状态。");
+        throw new Error("当前回答无法继续，请重新加载对话。");
       }
     } catch (error) {
       if (this.current(serial)) {
@@ -843,17 +843,17 @@ export class ChatSession {
         pending.notice = pending.regenerationBlocked
           ? "这轮问题已有后续记录，无法重新生成。"
           : pending.continuationRejected
-            ? pending.error || "当前运行无法继续，请重新生成。"
+            ? pending.error || "回答已中断，请重新生成。"
             : pending.phase === "syncing"
               ? "回答已保存，暂未读取到对应记录，请重试。"
               : pending.runStatusUnconfirmed
-                ? "暂时无法确认运行状态，请恢复连接后继续。"
+                ? "暂时无法确认回答状态，请恢复连接后重试。"
                 : pending.reconnectable
-                  ? "连接暂时中断，运行仍在继续，可重新连接。"
+                  ? "连接暂时断开，回答还在生成中，点击重连即可继续查看。"
                   : pending.resumable
                     ? "回答已暂停，可从已保存的进度继续。"
                     : pending.phase === "cancelled"
-                      ? "已停止，可重新生成。"
+                      ? "已停止生成。"
                       : pending.error
                         ? `${pending.error}（回答未完成，可重新生成）`
                         : "回答未完成，可重新生成。";
@@ -863,7 +863,7 @@ export class ChatSession {
     } catch {
       if (!this.current(serial)) return false;
       pending.notice = pending.continuationRejected
-        ? pending.error || "当前运行无法继续，请重新生成。"
+        ? pending.error || "回答已中断，请重新生成。"
         : pending.phase === "syncing"
           ? "回答已保存，暂时无法读取，请稍后重试。"
           : "暂时无法读取对话记录，请稍后重试。";

@@ -126,7 +126,7 @@ export function OCRSettings({ open }: { open: boolean }) {
           )}
           {ready && (
             <p className="text-xs leading-5 text-muted-foreground">
-              切换引擎不会改动已解析的文档；需要时在文档菜单中选择“重新解析”。
+              切换后不影响已有文档，需要时可在文档菜单里点「重新识别」。
             </p>
           )}
         </div>

@@ -36,9 +36,9 @@ export function OCRHost() {
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>用新的文字识别重新解析？</AlertDialogTitle>
+          <AlertDialogTitle>重新识别扫描页？</AlertDialogTitle>
           <AlertDialogDescription>
-            将在后台重新解析所选文档的版面并识别扫描页。解析成功前保留现有内容。
+            将在后台重新识别所选文档的扫描页文字，完成前保留现有内容。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <ul className="max-h-48 space-y-2 overflow-y-auto text-sm">
@@ -67,7 +67,7 @@ export function OCRHost() {
             disabled={chosen.length === 0}
             onClick={() => confirmReparse(chosen.map((doc) => doc.id))}
           >
-            重新解析
+            重新识别
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

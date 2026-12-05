@@ -29,7 +29,7 @@ const Base = new Function(
   Cancelled,
 );
 const cancelStart = source.indexOf(
-  "const resultPromise = this._drawCanvas(this._getRenderingContext(canvas,",
+  "drawn = this._drawCanvas(this._getRenderingContext(canvas,",
 );
 const cancelBody = source.slice(
   source.indexOf("() => {", cancelStart) + 7,
@@ -41,18 +41,21 @@ const cancellation = new Function(
   `return function () { ${cancelBody} };`,
 );
 
-function setup() {
+function setup(theme: "light" | "mapped" = "mapped") {
   const wrapper = document.createElement("div");
   const old = document.createElement("canvas");
   old.width = 160;
   old.height = 100;
   wrapper.append(old);
   const view = new Base({
-    pageColors: {
-      foreground: "#dcd7d2",
-      background: "#2f2c2f",
-      mapColor: (c: string) => c,
-    },
+    pageColors:
+      theme === "mapped"
+        ? {
+            foreground: "#dcd7d2",
+            background: "#2f2c2f",
+            mapColor: (c: string) => c,
+          }
+        : null,
   });
   view.div = wrapper;
   view.canvas = old;
@@ -123,24 +126,27 @@ it("keeps the last completed frame through partial drawing and swaps only on com
   expect(old.width).toBe(0);
 });
 
-it("cancellation preserves the previous frame for the next render instead of clearing it", async () => {
-  const { view, wrapper, old } = setup();
-  const render = start(view, wrapper);
-  const error = new Cancelled();
-  render.task.onError?.(error);
-  render.reject(error);
-  await render.done;
-  expect(wrapper.firstChild).toBe(old);
-  expect(old.width).toBe(160);
-  expect(view.canvas).toBe(old);
-  expect(render.canvas.width).toBe(0);
-  const retry = start(view, wrapper);
-  expect(wrapper.firstChild).toBe(old);
-  retry.resolve();
-  await retry.done;
-  expect(wrapper.children).toHaveLength(1);
-  expect(wrapper.firstChild).toBe(retry.canvas);
-});
+it.each(["light", "mapped"] as const)(
+  "cancellation preserves the previous %s frame for the next render instead of clearing it",
+  async (theme) => {
+    const { view, wrapper, old } = setup(theme);
+    const render = start(view, wrapper);
+    const error = new Cancelled();
+    render.task.onError?.(error);
+    render.reject(error);
+    await render.done;
+    expect(wrapper.firstChild).toBe(old);
+    expect(old.width).toBe(160);
+    expect(view.canvas).toBe(old);
+    expect(render.canvas.width).toBe(0);
+    const retry = start(view, wrapper);
+    expect(wrapper.firstChild).toBe(old);
+    retry.resolve();
+    await retry.done;
+    expect(wrapper.children).toHaveLength(1);
+    expect(wrapper.firstChild).toBe(retry.canvas);
+  },
+);
 
 it("keeps the completed frame when its replacement fails", async () => {
   const { view, wrapper, old } = setup();

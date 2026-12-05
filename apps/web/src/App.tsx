@@ -315,9 +315,9 @@ export function App() {
     }
   };
   const openOpened = (id: string) =>
-    openWhenParsed(id, () => toast.info("论文解析中，完成后自动打开"))
+    openWhenParsed(id, () => toast.info("论文正在处理，好了会自动打开"))
       .then((found) => {
-        if (!found) toast.error("找不到这份文档，它可能已被删除或在回收站中");
+        if (!found) toast.error("找不到这份文档，可能已经被删除了");
       })
       .catch((e) => toast.error((e as Error).message));
   useEffect(() => {
@@ -337,7 +337,7 @@ export function App() {
     return window.neoreadDesktop?.onOpenLink?.((target) => {
       void openLinkTarget(target)
         .then((found) => {
-          if (!found) toast.error("找不到这份文档，它可能已被删除或在回收站中");
+          if (!found) toast.error("找不到这份文档，可能已经被删除了");
         })
         .catch((e) => toast.error((e as Error).message));
     });
@@ -406,7 +406,7 @@ export function App() {
       setLargePaperFolder(folder);
       if (elsewhere.length)
         toast.info(
-          `${elsewhere.length} 个文件已在${libraryModes[elsewhere[0].library].label}中，可在那里移动`,
+          `这 ${elsewhere.length} 个文件已在${libraryModes[elsewhere[0].library].label}里了`,
         );
       const imported = accepted.length - elsewhere.length - large.length;
       if (imported > 0) toast.success(`已导入 ${imported} 个文件`);
@@ -426,7 +426,7 @@ export function App() {
         await api.import(new File([await response.blob()], name));
       }
       await refreshLibrary();
-      toast.success("已添加两份示例，可随时开始阅读");
+      toast.success("已添加两份示例");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -850,24 +850,24 @@ export function App() {
                       )}
                       {processingError && (
                         <p className="processing-warning" role="status">
-                          解析进度暂时不可用：{processingError}
+                          处理进度暂时不可用：{processingError}
                         </p>
                       )}
                       {error ? (
                         <div className="empty-state">
-                          <h2>暂时无法连接本地书库</h2>
+                          <h2>书库加载失败</h2>
                           <p>{error}</p>
                           <Button
                             variant="outline"
                             onClick={() => location.reload()}
                           >
-                            重新连接
+                            重新加载
                           </Button>
                         </div>
                       ) : loading ? (
                         <div className="empty-state">
                           <Loader2 className="animate-spin text-muted-foreground" />
-                          <p>正在打开本地书库</p>
+                          <p>正在打开书库…</p>
                         </div>
                       ) : filter === "trash" ? (
                         <TrashView documents={trash} />
@@ -941,7 +941,7 @@ export function App() {
                               onClick={() => void sample()}
                               disabled={busy}
                             >
-                              先体验示例文档 <ArrowUpRight className="size-3" />
+                              看看示例文档 <ArrowUpRight className="size-3" />
                             </Button>
                           )}
                         </div>
@@ -1029,7 +1029,7 @@ export function App() {
           <DialogContent className="sm:max-w-sm">
             <DialogHeader>
               <DialogTitle>关于 NeoRead</DialogTitle>
-              <DialogDescription>一千万以内最好的阅读器</DialogDescription>
+              <DialogDescription>本地优先的论文与电子书阅读器</DialogDescription>
             </DialogHeader>
             <dl className="space-y-2 text-sm">
               <div className="flex items-center justify-between">
@@ -1064,7 +1064,7 @@ export function App() {
                     .finally(() => setCheckingUpdates(false));
                 }}
               >
-                {checkingUpdates ? "正在检查或下载…" : "检查更新"}
+                {checkingUpdates ? "正在检查更新…" : "检查更新"}
               </Button>
             )}
           </DialogContent>

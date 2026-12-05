@@ -227,7 +227,7 @@ it("honors composition and Escape and leaves slash commands in control", async (
   await type("/prompt @图");
   expect(
     document.querySelector('[role="listbox"]')?.getAttribute("aria-label"),
-  ).toBe("常用 prompt");
+  ).toBe("常用提示词");
   expect(document.querySelector('[aria-label="提及候选"]')).toBeNull();
   await type("/ne");
   await key("Enter");

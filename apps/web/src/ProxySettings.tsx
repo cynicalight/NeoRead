@@ -177,7 +177,7 @@ export function ProxySettings({ open }: { open: boolean }) {
         )}
         {mode === "manual" && (
           <p className="mt-2 text-xs text-muted-foreground">
-            填写 Clash 的 HTTP 或 Mixed 端口。
+            填写代理软件的本地 HTTP 端口（如 7890）。
           </p>
         )}
 
@@ -238,14 +238,15 @@ export function ProxySettings({ open }: { open: boolean }) {
             <div>
               <p>
                 {result.connected
-                  ? `已收到响应 · HTTP ${result.status}`
+                  ? result.status && result.status < 400
+                    ? "连接正常"
+                    : `已连通（状态码 ${result.status}）`
                   : result.message || "连接失败。"}
-                {` · ${result.elapsedMs} ms · ${{ proxy: "经代理", direct: "直连", unknown: "路由未知" }[result.route]}`}
+                {` · ${result.elapsedMs} ms · ${{ proxy: "经代理", direct: "直连", unknown: "方式未知" }[result.route]}`}
               </p>
               {result.connected && result.status && result.status >= 400 && (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  网络可达，目标网站拒绝或未能处理请求；此结果不代表 ChatGPT
-                  登录或模型调用可用。
+                  代理已连通，但目标网站拒绝了请求，部分服务可能仍无法使用。
                 </p>
               )}
               {result.warning && (

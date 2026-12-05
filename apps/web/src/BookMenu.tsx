@@ -57,7 +57,7 @@ export function BookMenuItems({
       )}
       <K.Item onClick={() => void reparseDocument(doc)}>
         <RefreshCw />
-        重新解析
+        重新识别
       </K.Item>
       {window.neoreadDesktop?.showDocumentFile && (
         <K.Item onClick={() => revealFile(doc)}>

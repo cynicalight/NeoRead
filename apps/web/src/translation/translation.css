@@ -133,19 +133,23 @@
 .translation-block-actions .block-actions {
   user-select: none;
 }
-/* Paragraph actions where no hover capsule reaches (popover, inline EPUB
-   companions): the same capsule, in the block's top-right corner. */
+/* Paragraph actions where no hover capsule reaches (popover): the same
+   capsule, in the block's top-right corner. */
 .translation-inline-tools {
   display: flex;
   justify-content: flex-end;
   margin-bottom: 2px;
 }
+/* Relative, not static: the ::before capsule must size to the buttons, not to
+   the nearest positioned ancestor (the whole reader). */
 .translation-inline-tools .block-actions {
-  position: static;
+  position: relative;
   padding: 2px 3px;
 }
 .translation-inline-tools .block-actions::before {
   inset: 0;
+  /* Inline buttons sit on a flat reading surface; avoid per-paragraph blur layers. */
+  backdrop-filter: none;
 }
 /* Stacked source text keeps the same line width as the translation below. */
 .epub-reading .translation-panes[data-stacked] .epub-web-reader {
@@ -434,7 +438,7 @@
 /* Reflowed text: each translation sits under its source paragraph. */
 .epub-reflow-translation {
   display: block;
-  margin-top: 0.35em;
+  margin-top: 0.8em;
   font-family: var(--reflow-translation-font, inherit);
   font-size: calc(1em * var(--reflow-translation-scale, 1));
   font-weight: var(--reflow-translation-weight, inherit);
