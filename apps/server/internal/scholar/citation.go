@@ -56,22 +56,23 @@ func StripCitationNumber(reference string) string {
 	return citationNumberPrefix.ReplaceAllString(strings.TrimSpace(reference), "")
 }
 
-func citationTitleQuery(reference string) string {
+// CitationTitle extracts a title from a recognized bibliography format.
+func CitationTitle(reference string) string {
 	// Quoted titles are common in IEEE bibliographies.
 	for _, quotes := range [][2]string{{"“", "”"}, {`"`, `"`}} {
 		if _, rest, ok := strings.Cut(reference, quotes[0]); ok {
-			if title, _, ok := strings.Cut(rest, quotes[1]); ok && len(strings.Fields(title)) >= 3 {
-				return title
+			if title, _, ok := strings.Cut(rest, quotes[1]); ok {
+				title = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(title), ","))
+				if len(strings.Fields(title)) >= 3 {
+					return title
+				}
 			}
 		}
 	}
 	text := StripCitationNumber(reference)
 	// In surname-first lists the last initial's period can also end the author list.
 	if authors := citationAuthorPrefix.FindStringIndex(text); authors != nil {
-		if title := citationTitleAfterAuthors(text[authors[1]:]); title != "" {
-			return title
-		}
-		return reference
+		return citationTitleAfterAuthors(text[authors[1]:])
 	}
 
 	// Skip initials in natural-order names, then the author sentence.
@@ -90,12 +91,15 @@ func citationTitleQuery(reference string) string {
 		}
 		offset = next + 2
 	}
-	return reference
+	return ""
 }
 
 func citationTitleAfterAuthors(tail string) string {
 	tail = citationYearPrefix.ReplaceAllString(strings.TrimSpace(tail), "")
-	title, _, _ := strings.Cut(tail, ". ")
+	title, _, hasVenue := strings.Cut(tail, ". ")
+	if !hasVenue {
+		title = strings.TrimSuffix(title, ".")
+	}
 	if len(strings.Fields(title)) >= 3 {
 		return title
 	}
@@ -109,7 +113,10 @@ func (c *Client) LookupCitation(ctx context.Context, reference string) (Metadata
 	if ids.ArXiv != "" || ids.DOI != "" {
 		return c.Lookup(ctx, ids)
 	}
-	query := citationTitleQuery(reference)
+	query := CitationTitle(reference)
+	if query == "" {
+		query = reference
+	}
 	p, err := c.s2Search(ctx, query)
 	if err != nil {
 		return Metadata{}, err

@@ -346,7 +346,11 @@ func (s *Server) lookupPaperReference(w http.ResponseWriter, r *http.Request) {
 		// A paper already in the library can supply its metadata offline.
 		ids := scholar.CitationIdentifiers(entry.text)
 		result.Metadata = PaperMetadata{DOI: ids.DOI, ArXiv: ids.ArXiv}
-		if d := matchReferenceDocument(result, docs); d.ID != "" {
+		candidate := result
+		if ids.DOI == "" && ids.ArXiv == "" {
+			candidate.Title = scholar.CitationTitle(entry.text)
+		}
+		if d := matchReferenceDocument(candidate, docs); d.ID != "" {
 			result.Title, result.Metadata = d.Title, d.Metadata
 		}
 		if result.Title == "" || result.Metadata.Abstract == "" {

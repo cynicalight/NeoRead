@@ -2,7 +2,6 @@ package scholar
 
 import (
 	"errors"
-	"strings"
 	"testing"
 )
 
@@ -43,13 +42,13 @@ func TestLookupCitationValidatesTitleAndNeverDownloadsPDF(t *testing.T) {
 	}
 }
 
-func TestCitationTitleQuery(t *testing.T) {
+func TestCitationTitle(t *testing.T) {
 	for _, reference := range []string{
 		"[1] Petar Veličković et al. Graph Attention Networks. ICLR, 2018.",
 		"Veličković, P. (2018). Graph Attention Networks. ICLR.",
 		"[1] P. Veličković, “Graph Attention Networks,” ICLR, 2018.",
 	} {
-		if title := strings.TrimSuffix(citationTitleQuery(reference), ","); title != "Graph Attention Networks" {
+		if title := CitationTitle(reference); title != "Graph Attention Networks" {
 			t.Fatalf("%q: %q", reference, title)
 		}
 	}

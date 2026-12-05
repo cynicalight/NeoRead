@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -113,6 +114,43 @@ func TestBibliographyAuthorYearWithNumericLabels(t *testing.T) {
 		if err != nil || entry.text != reference {
 			t.Errorf("%q: %+v, err=%v", prefix, entry, err)
 		}
+	}
+}
+
+func TestPaperReferenceLookupMatchesLocalTitleBeforeContactingScholar(t *testing.T) {
+	for _, test := range []struct {
+		name, reference string
+		localTitles     []string
+		wantLocal       bool
+	}{
+		{"matches one title", "10. Smith, A. 2024. Alpha Research Paper.", []string{"alpha research  paper"}, true},
+		{"matches quoted title", `[10] A. Smith, “Alpha Research Paper,” Journal, 2024.`, []string{"Alpha Research Paper"}, true},
+		{"leaves duplicate titles ambiguous", "[10] A. Smith. Alpha Research Paper. Journal, 2024.", []string{"Alpha Research Paper", "Alpha Research Paper"}, false},
+		{"leaves unidentified text unresolved", "[10] Unparsed bibliography text", []string{"Unparsed bibliography text"}, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := referenceFixture(t, test.reference)
+			hits := scholarFixture(t, s)
+			for index, title := range test.localTitles {
+				if _, err := s.Store.DB.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,metadata)
+ VALUES(?,'pdf',?,'',1,?,?,'papers',?)`, "local-"+strconv.Itoa(index), title, now(), now(), jsonText(PaperMetadata{Abstract: "Local abstract."})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w := request(t, s, "POST", "/api/documents/doc/references/lookup", strings.NewReader(`{"label":"10"}`))
+			var result paperReference
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil {
+				t.Fatalf("%d %s", w.Code, w.Body.String())
+			}
+			if test.wantLocal {
+				if result.DocumentID != "local-0" || result.Title != test.localTitles[0] ||
+					result.Metadata.Abstract != "Local abstract." || result.LookupError != "" || hits.Load() != 0 {
+					t.Fatalf("local lookup: %+v, upstream requests: %d", result, hits.Load())
+				}
+			} else if result.DocumentID != "" || result.Title != "" || result.LookupError == "" || hits.Load() == 0 {
+				t.Fatalf("unresolved lookup: %+v, upstream requests: %d", result, hits.Load())
+			}
+		})
 	}
 }
 
