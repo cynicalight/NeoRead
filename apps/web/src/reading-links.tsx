@@ -22,8 +22,16 @@ export function citationHref(blockId: string, label: string) {
 }
 
 const citationPattern = /\[(\d+(?:\s*[,，–-]\s*\d+)*)\]/g;
-const authorYearPattern =
-  /(?<![\p{L}\p{N}])([\p{Lu}][\p{L}\p{M}'’.-]+|[\p{Script=Han}]{1,8}?)(\s+et\s+al\.?|\s*等人?|\s*(?:&|and|和|与)\s*[\p{Lu}][\p{L}\p{M}'’.-]+)?\s*([,，(（])\s*((?:19|20)\d{2}[a-z]?)(?![\p{L}\p{N}])([)）])?/gu;
+const latinSurname = String.raw`[\p{Lu}][\p{L}\p{M}'’.-]+`;
+const commaSeparatedCoauthors = String.raw`(?:\s*[,，]\s*${latinSurname})+\s*(?:[,，]\s*)?(?:and\s+|&\s*)${latinSurname}`;
+// A sentence opener followed by a comma is outside the list of authors.
+const proseLeadIn = String.raw`(?:However|Therefore|Thus|Moreover|Furthermore|Nevertheless|Similarly|Instead)\s*[,，]\s*${latinSurname}`;
+const authorYearPattern = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])(?!${proseLeadIn})(${latinSurname}|[\p{Script=Han}]{1,8}?)` +
+    String.raw`(\s+et\s+al\.?|\s*等人?|\s*(?:&|and|和|与)\s*${latinSurname}|${commaSeparatedCoauthors})?` +
+    String.raw`\s*([,，(（])\s*((?:19|20)\d{2}[a-z]?)(?![\p{L}\p{N}])([)）])?`,
+  "gu",
+);
 
 function authorYearTokens(value: string) {
   const tokens: { text: string; label?: string }[] = [];

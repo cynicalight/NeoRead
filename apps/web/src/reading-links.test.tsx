@@ -44,6 +44,10 @@ it("links author-year citations in source and translated prose while preserving 
     ["(Smith, 2024; Wang, 2025)", ["author:Smith:2024", "author:Wang:2025"]],
     ["See ImageNet, 2025 examples; Smith (2025 samples).", []],
     ["(Smith, 20250)", []],
+    ["Smith, Jones, and Brown (2025)", ["author:Smith:2025"]],
+    ["Smith, Jones and Brown (2025)", ["author:Smith:2025"]],
+    ["(Smith, Jones, Brown, & Li, 2024b)", ["author:Smith:2024b"]],
+    ["However, Jones and Brown (2025).", ["author:Jones:2025"]],
     [
       "Smith and Jones (2024a); Wang & Li (2025).",
       ["author:Smith:2024a", "author:Wang:2025"],
