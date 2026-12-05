@@ -19,7 +19,7 @@ type completionToolCall struct {
 	} `json:"function"`
 }
 type toolCompletionMessage struct {
-	// ResponsesOutput and GeminiParts retain opaque protocol state in memory, never in generic JSON or logs.
+	// Opaque provider continuation fields are excluded from generic message JSON.
 	ResponsesOutput []json.RawMessage    `json:"-"`
 	GeminiParts     []json.RawMessage    `json:"-"`
 	PageImages      []documentPageImage  `json:"readerPageImages,omitempty"`

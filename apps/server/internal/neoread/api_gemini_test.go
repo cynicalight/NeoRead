@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -221,6 +222,89 @@ func TestGeminiDocumentToolRoundsAndThoughtSignatureReplay(t *testing.T) {
 	replay := jsonText(bodies[1]["contents"])
 	if !strings.Contains(replay, `"thoughtSignature":"`+signature+`"`) || !strings.Contains(replay, `"functionResponse":{"id":"call_1","name":"search_document","response":{"output":"{\"items\":[]}"}}`) {
 		t.Fatalf("second contents missing signature or functionResponse:\n%s", replay)
+	}
+}
+
+func TestGeminiDocumentConversationReplaysToolsAcrossRoundsAndReload(t *testing.T) {
+	for _, tc := range []struct {
+		name, model string
+		withID      bool
+	}{
+		{"Gemini 3 with server IDs", "gemini-3-flash-preview", true},
+		{"Gemini 2.5 without IDs", "gemini-2.5-flash", false},
+		{"Gemini 3 without IDs", "gemini-3-flash-preview", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const signature = "aW50ZWdyYXRpb24tc2lnbmF0dXJl"
+			wireIDs := [...]string{"tool:search/1", "tool:search/2", "tool:search/4"}
+			s, agent := prepareConversationFixture(t)
+			var requests atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Contents json.RawMessage `json:"contents"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				request := requests.Add(1)
+				contents := string(body.Contents)
+				prior := min(int(request)-1, 2)
+				if request == 5 {
+					prior++
+				}
+				for _, fragment := range []string{`"functionCall":`, `"functionResponse":`, `"thoughtSignature":"` + signature + `"`} {
+					if strings.Count(contents, fragment) != prior {
+						t.Errorf("request %d: want %d occurrences of %s in contents: %s", request, prior, fragment, contents)
+					}
+				}
+				wantIDs := 0
+				if tc.withID {
+					wantIDs = 2 * prior
+					for _, wireID := range wireIDs[:prior] {
+						if strings.Count(contents, `"id":"`+wireID+`"`) != 2 {
+							t.Errorf("request %d: missing matching wire ID %q in call and response", request, wireID)
+						}
+					}
+				}
+				if strings.Count(contents, `"id":`) != wantIDs {
+					t.Errorf("request %d: unexpected IDs in contents: %s", request, contents)
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				switch request {
+				case 1, 2, 4:
+					wireID := ""
+					if tc.withID {
+						wireID = wireIDs[prior]
+					}
+					io.WriteString(w, geminiFunctionCallWire(wireID, "search_document", map[string]any{"query": "COBALT-19"}, signature))
+				case 3, 5:
+					io.WriteString(w, geminiTestWire("查证完成"))
+				default:
+					t.Errorf("unexpected model request %d", request)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			t.Cleanup(upstream.Close)
+			conn := APIConnection{URL: upstream.URL, Protocol: "gemini"}
+			stream := func(question string) {
+				t.Helper()
+				input := AIInput{Prompt: question, Chat: &chatInput{Question: question, Agent: agent}}
+				result, err := streamAPIDocumentChat(t.Context(), conn, completionRequest{Model: tc.model, Tools: true}, input, nil)
+				if err != nil || result.Text != "查证完成" {
+					t.Fatalf("answer: %q, error: %v", result.Text, err)
+				}
+			}
+			stream("请查证原文")
+			if err := saveDocumentConversation(t.Context(), s.Store.DB, "doc", "api", *agent.conversation); err != nil {
+				t.Fatal(err)
+			}
+			stream("请继续查证")
+			if requests.Load() != 5 {
+				t.Fatalf("expected both turns to complete all tool calls, got %d requests", requests.Load())
+			}
+		})
 	}
 }
 

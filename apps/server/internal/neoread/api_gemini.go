@@ -412,7 +412,7 @@ func geminiToolInput(model string, messages []toolCompletionMessage) (string, []
 	var system []string
 	contents := []any{}
 	callNames := map[string]string{}
-	callWithID := map[string]bool{}
+	callWireIDs := map[string]string{}
 	includeIDByModel := requiresGeminiToolCallID(model)
 
 	for _, m := range messages {
@@ -431,20 +431,15 @@ func geminiToolInput(model string, messages []toolCompletionMessage) (string, []
 		case "assistant":
 			for _, call := range m.Calls {
 				callNames[call.ID] = call.Function.Name
-				if includeIDByModel {
-					callWithID[call.ID] = true
-				}
 			}
 			if len(m.GeminiParts) > 0 {
-				parts := make([]any, 0, len(m.GeminiParts))
 				for _, raw := range m.GeminiParts {
 					var p geminiStreamPart
 					if json.Unmarshal(raw, &p) == nil && p.FunctionCall != nil && p.FunctionCall.ID != "" {
-						callWithID[p.FunctionCall.ID] = true
+						callWireIDs[p.FunctionCall.ID] = p.FunctionCall.ID
 					}
-					parts = append(parts, raw)
 				}
-				contents = append(contents, map[string]any{"role": "model", "parts": parts})
+				contents = append(contents, map[string]any{"role": "model", "parts": m.GeminiParts})
 				continue
 			}
 			parts := []any{}
@@ -458,7 +453,9 @@ func geminiToolInput(model string, messages []toolCompletionMessage) (string, []
 				}
 				fc := map[string]any{"name": call.Function.Name, "args": args}
 				if includeIDByModel {
-					fc["id"] = normalizeGeminiToolCallID(call.ID)
+					wireID := normalizeGeminiToolCallID(call.ID)
+					fc["id"] = wireID
+					callWireIDs[call.ID] = wireID
 				}
 				parts = append(parts, map[string]any{"functionCall": fc})
 			}
@@ -475,8 +472,8 @@ func geminiToolInput(model string, messages []toolCompletionMessage) (string, []
 				"name":     name,
 				"response": map[string]any{"output": output},
 			}
-			if callWithID[m.CallID] {
-				fr["id"] = normalizeGeminiToolCallID(m.CallID)
+			if wireID, ok := callWireIDs[m.CallID]; ok {
+				fr["id"] = wireID
 			}
 			part := map[string]any{"functionResponse": fr}
 			if len(contents) > 0 {
@@ -589,7 +586,7 @@ func readGeminiToolStream(ctx context.Context, r io.Reader, c APIConnection, cal
 				}
 				callID := part.FunctionCall.ID
 				if callID == "" {
-					callID = fmt.Sprintf("call_%d", len(result.Calls)+1)
+					callID = "gemini_call_" + id()
 				}
 				if seen[callID] {
 					return invalid()
