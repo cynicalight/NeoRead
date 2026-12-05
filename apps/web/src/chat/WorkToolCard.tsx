@@ -55,8 +55,8 @@ function requestedTarget(work: WorkToolTrace) {
 }
 
 const diffTone = {
-  add: "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-  remove: "bg-destructive/10 text-destructive",
+  add: "text-emerald-700 dark:text-emerald-300",
+  remove: "text-destructive",
 };
 
 function DiffLines({ lines }: { lines: string[] }) {
@@ -68,7 +68,7 @@ function DiffLines({ lines }: { lines: string[] }) {
           ? diffTone.remove
           : "";
     return (
-      <span key={index} className={`block min-h-4 px-2.5 ${tone}`}>
+      <span key={index} className={`block min-h-4 ${tone}`}>
         {line}
       </span>
     );
@@ -104,19 +104,21 @@ function resultPreview(result: string): { text?: string; facts?: string[] } {
 function ToolSection({
   title,
   children,
-  diff = false,
+  preview = false,
 }: {
   title: string;
-  children: string;
-  diff?: boolean;
+  children: ReactNode;
+  preview?: boolean;
 }) {
   return (
-    <section className="min-w-0 space-y-1.5">
-      <h4 className="text-xs font-medium text-muted-foreground">{title}</h4>
+    <section className="min-w-0">
+      <h4 className="flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground before:w-2.5 before:border-t before:border-border/80 after:flex-1 after:border-t after:border-border/80">
+        {title}
+      </h4>
       <pre
-        className={`max-h-52 overflow-auto rounded-md border border-border/60 bg-muted/35 py-2 font-mono leading-relaxed whitespace-pre-wrap wrap-anywhere text-foreground/85 ${diff ? "" : "px-2.5"}`}
+        className={`px-2.5 py-0.5 font-mono leading-[1.45] whitespace-pre-wrap wrap-anywhere ${preview ? "max-h-[4.6em] overflow-hidden text-muted-foreground" : "max-h-52 overflow-auto text-foreground/85"}`}
       >
-        {diff ? <DiffLines lines={children.split("\n")} /> : children}
+        {children}
       </pre>
     </section>
   );
@@ -160,147 +162,93 @@ export function WorkToolCard({
       : undefined;
   const preview = work.output ?? result?.text;
   const previewRows =
-    !open && preview ? preview.trimEnd().split("\n").slice(-3) : [];
+    !open && preview
+      ? preview
+          .trimEnd()
+          .split("\n")
+          .slice(shell ? -3 : -2)
+      : [];
   const diffRows =
     !open && work.diff
-      ? work.diff.split("\n").filter((line) => /^[+-](?![+-])/.test(line))
+      ? work.diff
+          .split("\n")
+          .filter((line) => /^[+-](?![+-])/.test(line))
+          .slice(0, 3)
       : [];
-  const facts = result?.facts;
-  const additions = diffRows.filter((line) => line.startsWith("+")).length;
-  const removals = diffRows.length - additions;
+  const ms = work.durationMs;
   const time =
-    work.durationMs !== undefined
-      ? `${(work.durationMs / 1000).toFixed(1)} 秒`
-      : elapsed;
+    ms === undefined
+      ? elapsed
+      : ms < 1000
+        ? `${ms} ms`
+        : `${(ms / 1000).toFixed(1)} 秒`;
   return (
     <Collapsible
       open={open}
       onOpenChange={setOpen}
-      className={`min-w-0 overflow-hidden rounded-xl border text-xs ${failed ? "border-destructive/30 bg-destructive/3" : "border-border/75 bg-card/65"}`}
+      className="my-1 min-w-0 rounded-sm border border-border/85 text-xs"
     >
-      <CollapsibleTrigger className="group/work-call flex w-full min-w-0 items-center gap-2.5 px-3 py-2.5 text-left outline-none hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50">
-        <span
-          aria-hidden="true"
-          className={`grid size-7 shrink-0 place-items-center rounded-md [&_svg]:size-3.5 ${shell ? "bg-foreground/8 text-foreground/80" : work.diff ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-muted text-muted-foreground"}`}
-        >
+      <CollapsibleTrigger className="group/work-call relative -mt-2.5 ml-2 flex h-5 w-fit max-w-[calc(100%_-_1rem)] items-center gap-1.5 rounded-sm bg-background px-1.5 text-left text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+        <span aria-hidden="true" className="shrink-0 [&_svg]:size-3">
           {icon}
         </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate font-medium" title={mcpName ?? title}>
-            {mcpName ?? title}
-          </span>
-          {primary && !shell && (
-            <span className="truncate text-muted-foreground" title={primary}>
-              {primary}
-            </span>
-          )}
-        </span>
-        {diffRows.length > 0 && (
-          <span
-            className="flex shrink-0 items-center gap-1.5 font-mono tabular-nums"
-            aria-label={`${work.truncated ? "预览中" : ""}新增 ${additions} 行，删除 ${removals} 行`}
-          >
-            {additions > 0 && (
-              <span className="text-emerald-700 dark:text-emerald-300">
-                +{additions}
-              </span>
-            )}
-            {removals > 0 && (
-              <span className="text-destructive">−{removals}</span>
-            )}
-          </span>
-        )}
-        <span
-          className={`flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 [&_svg]:size-3 ${failed ? "bg-destructive/10 text-destructive" : running ? "bg-muted text-foreground/85" : "text-muted-foreground"}`}
-        >
-          <span aria-hidden="true">{statusIcon}</span>
-          <span
-            className={
-              tool.status === "completed" && time ? "sr-only" : undefined
-            }
-          >
-            {states[tool.status]}
-          </span>
-          {tool.status === "completed" && time && (
-            <span className="tabular-nums">{time}</span>
-          )}
+        <span className="truncate" title={mcpName ?? title}>
+          {mcpName ?? title}
         </span>
         <ChevronRight
           aria-hidden="true"
-          className="size-3.5 shrink-0 text-muted-foreground/75 motion-safe:transition-transform group-aria-expanded/work-call:rotate-90"
+          className="size-3 shrink-0 motion-safe:transition-transform group-aria-expanded/work-call:rotate-90"
         />
       </CollapsibleTrigger>
-      {shell && primary && (
-        <div className="mx-3 mb-2.5 min-w-0 overflow-hidden rounded-md border border-border/60 bg-muted/40 font-mono">
-          <div
-            className="flex min-w-0 items-baseline gap-2 px-2.5 py-2"
-            title={primary}
-          >
+      {primary && (
+        <div
+          className="flex min-w-0 items-start gap-1.5 px-2.5 pb-1 font-mono leading-[1.45] text-foreground/90"
+          title={primary}
+        >
+          {shell && (
             <span
               aria-hidden="true"
               className="shrink-0 select-none text-muted-foreground"
             >
               {tool.tool === "powershell" ? "PS>" : "$"}
             </span>
-            <code className="min-w-0 truncate text-foreground/90">
-              {primary}
-            </code>
-          </div>
-          {previewRows.length > 0 && (
-            <pre
-              aria-label="输出预览"
-              className="line-clamp-3 overflow-hidden border-t border-border/60 bg-background/65 px-2.5 py-2 leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground"
-            >
-              {previewRows.join("\n")}
-            </pre>
           )}
+          <code
+            className={
+              open && shell
+                ? "max-h-40 overflow-auto whitespace-pre-wrap wrap-anywhere"
+                : "line-clamp-2 min-w-0 wrap-anywhere"
+            }
+          >
+            {primary}
+          </code>
         </div>
       )}
-      {!shell && previewRows.length > 0 && (
-        <pre
-          aria-label="输出预览"
-          className="mx-3 mb-2.5 line-clamp-2 overflow-hidden font-mono leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground"
-        >
-          {previewRows.slice(-2).join("\n")}
-        </pre>
+      {previewRows.length > 0 && (
+        <ToolSection title={shell ? "输出" : "结果"} preview>
+          {previewRows.join("\n")}
+        </ToolSection>
       )}
       {diffRows.length > 0 && (
-        <pre
-          aria-label="文件改动预览"
-          className="mx-3 mb-2.5 overflow-hidden rounded-md border border-border/50 font-mono leading-relaxed whitespace-pre-wrap wrap-anywhere"
-        >
-          <DiffLines lines={diffRows.slice(0, 3)} />
-        </pre>
+        <ToolSection title="改动" preview>
+          <DiffLines lines={diffRows} />
+        </ToolSection>
       )}
-      {!!facts?.length && (
-        <div className="mx-3 mb-2.5 flex min-w-0 flex-wrap gap-1.5">
-          {facts.map((fact, index) => (
-            <span
-              key={index}
-              className="max-w-full truncate rounded bg-muted/65 px-1.5 py-0.5 font-mono text-muted-foreground"
-            >
-              {fact}
-            </span>
-          ))}
-        </div>
+      {!!result?.facts?.length && (
+        <ToolSection title="结果" preview>
+          {result.facts.join(" · ")}
+        </ToolSection>
       )}
       {failed && tool.detail && !open && (
-        <p className="mx-3 mb-2.5 wrap-anywhere text-destructive">
+        <p className="px-2.5 pb-1 wrap-anywhere text-destructive">
           {tool.detail}
         </p>
       )}
-      <CollapsibleContent className="space-y-3 border-t border-border/70 p-3">
-        <div className="flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground tabular-nums">
-          <span>{work.engine === "go" ? "NeoRead 工具" : "Pi 工具"}</span>
-          {time && tool.status !== "completed" && <span>{time}</span>}
-          {work.exitCode !== undefined && <span>退出码 {work.exitCode}</span>}
-          {work.truncated && <span>预览已截短</span>}
-        </div>
-        {tool.detail && <p>{tool.detail}</p>}
-        {work.request && (
-          <ToolSection title="请求参数">
-            {displayJSON(work.request)}
-          </ToolSection>
+      <CollapsibleContent className="min-w-0">
+        {tool.detail && (
+          <p className="px-2.5 pb-1 wrap-anywhere text-muted-foreground">
+            {tool.detail}
+          </p>
         )}
         {work.output && (
           <ToolSection title={running ? "实时输出" : "输出"}>
@@ -308,28 +256,45 @@ export function WorkToolCard({
           </ToolSection>
         )}
         {work.diff && (
-          <ToolSection title="文件改动" diff>
-            {work.diff}
+          <ToolSection title="文件改动">
+            <DiffLines lines={work.diff.split("\n")} />
           </ToolSection>
         )}
         {work.result && (
           <ToolSection title="结果">{displayJSON(work.result)}</ToolSection>
         )}
-        {tool.url && /^https?:\/\//i.test(tool.url) && (
-          <a
-            className="text-current underline underline-offset-2"
-            href={tool.url}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(event) => {
-              event.preventDefault();
-              void openExternalLink(event.currentTarget.href);
-            }}
-          >
-            打开网页
-          </a>
+        {work.request && (
+          <ToolSection title="请求参数">
+            {displayJSON(work.request)}
+          </ToolSection>
         )}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 pb-1 pt-0.5 text-[11px] text-muted-foreground">
+          <span>{work.engine === "go" ? "NeoRead 工具" : "Pi 工具"}</span>
+          {tool.url && /^https?:\/\//i.test(tool.url) && (
+            <a
+              className="text-current underline underline-offset-2"
+              href={tool.url}
+              target="_blank"
+              rel="noreferrer"
+              onClick={(event) => {
+                event.preventDefault();
+                void openExternalLink(event.currentTarget.href);
+              }}
+            >
+              打开网页
+            </a>
+          )}
+        </div>
       </CollapsibleContent>
+      <div
+        className={`relative -mb-2 ml-2 flex w-fit max-w-[calc(100%_-_1rem)] flex-wrap items-center gap-x-1.5 bg-background px-1.5 text-[11px] leading-4 tabular-nums [&_svg]:size-3 ${failed ? "text-destructive" : "text-muted-foreground"}`}
+      >
+        <span aria-hidden="true">{statusIcon}</span>
+        <span>{states[tool.status]}</span>
+        {time && <span>· {time}</span>}
+        {work.exitCode !== undefined && <span>· 退出码 {work.exitCode}</span>}
+        {work.truncated && <span>· 预览已截短</span>}
+      </div>
     </Collapsible>
   );
 }

@@ -144,7 +144,9 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
 
 export default function WorkTracePreview() {
   const [mode, setMode] = useState<Mode>("running");
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState(
+    () => new URLSearchParams(location.search).get("theme") === "dark",
+  );
   const [work, setWork] = useState(true);
   const [outputLines, setOutputLines] = useState(1);
   useEffect(() => {

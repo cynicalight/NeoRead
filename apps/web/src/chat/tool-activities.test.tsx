@@ -334,9 +334,10 @@ it("shows Work request and live output in the same expanded card through failure
     await act(async () =>
       root.render(<ToolActivities tools={[shell, file]} />),
     );
-    const [command, edit] = host.querySelectorAll("button");
-    expect(host.querySelector("code")?.textContent).toBe("printf start");
-    expect(edit.textContent).toContain("notes.md");
+    const command = host.querySelector("button")!;
+    expect(
+      Array.from(host.querySelectorAll("code"), (node) => node.textContent),
+    ).toEqual(["printf start", "notes.md"]);
     await act(async () => command.click());
     expect(host.textContent).toContain("请求参数");
     expect(host.textContent).toContain("实时输出");
