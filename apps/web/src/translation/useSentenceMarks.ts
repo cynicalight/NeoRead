@@ -41,6 +41,7 @@ import {
   paneCardLayer,
   rangeNoteEnds,
   visibleIn,
+  type NoteSide,
 } from "../readers/note-anchors";
 
 // Controls, block actions and annotation cards (rendered inside the reader
@@ -94,7 +95,9 @@ export function useSentenceMarks(
     document.head.append(style);
     let marks: Mark[] = [],
       names: string[] = [],
-      frame = 0;
+      frame = 0,
+      // Marks before this index sit in translated text, the rest in source.
+      translatedMarks = 0;
     // The EPUB adapter draws its own source marks; read them when hit-testing,
     // since it repaints on its own schedule.
     const allMarks = () => [...marks, ...(engine.annotationRanges?.() ?? [])];
@@ -206,6 +209,7 @@ export function useSentenceMarks(
       clearFormulaMarks(host, prefix);
       names = [];
       marks = translatedAnnotationRanges(host, annotations, translations);
+      translatedMarks = marks.length;
       for (const annotation of annotations)
         for (const range of pdfSourceMarkRanges(
           host,
@@ -591,16 +595,21 @@ export function useSentenceMarks(
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
     repaint.current = paint;
-    const ends = rangeNoteEnds(
-      (id) =>
-        marks
-          .filter(
-            (mark) => mark.annotation.id === id && mark.annotation.note?.trim(),
-          )
-          .at(-1)?.range,
-    );
-    const removeNoteAnchors = addNoteAnchorSource((id) => {
-      const element = ends(id);
+    // The last noted range of an annotation, in `side`'s pane when it has one.
+    const notedEnd = (id: string, side?: NoteSide) => {
+      let found: { range: Range; side: NoteSide } | undefined;
+      for (let index = 0; index < marks.length; index++) {
+        const { annotation, range } = marks[index];
+        if (annotation.id !== id || !annotation.note?.trim()) continue;
+        const at = index < translatedMarks ? "translation" : "source";
+        if (!found || found.side !== side || at === side)
+          found = { range, side: at };
+      }
+      return found;
+    };
+    const ends = rangeNoteEnds((id, side) => notedEnd(id, side)?.range);
+    const removeNoteAnchors = addNoteAnchorSource((id, side) => {
+      const element = ends(id, side);
       const visible =
         element && visibleIn(host, element.getBoundingClientRect());
       if (!element || !visible) return;
@@ -616,6 +625,7 @@ export function useSentenceMarks(
         scale: factor > 0 ? factor / (96 / 72) : 1,
         element,
         container: paneCardLayer(host),
+        side: notedEnd(id, side)?.side,
       };
     });
     paint();

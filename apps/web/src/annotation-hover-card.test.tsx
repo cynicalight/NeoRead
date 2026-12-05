@@ -16,8 +16,8 @@ const target: ReaderAnnotationTarget = {
   anchor: { x: 100, top: 80, bottom: 100 },
 };
 const annotations = [
-  { id: "a", note: "具体批注内容" },
-  { id: "b", note: "第二条批注" },
+  { id: "a", note: "具体批注内容", location: { type: "pdf", page: 1 } },
+  { id: "b", note: "第二条批注", location: { type: "pdf", page: 1 } },
 ] as Annotation[];
 const edit = vi.fn();
 const move = vi.fn();

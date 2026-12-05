@@ -10,6 +10,7 @@ import {
   addNoteAnchorSource,
   visibleIn,
   type NoteAnchorElement,
+  type NoteSide,
 } from "./note-anchors";
 import { overlap } from "./pdf-reading";
 
@@ -26,14 +27,23 @@ type Block = PDFBlock | EPUBReadingBlock;
 /** Marks the badge as a block control, so readers' block and mark handlers skip it. */
 export const figureNoteAttribute = "data-figure-note";
 
-export function figureSelection(block: Block): ReaderSelection {
+/** A figure note's selection; `pane` records a note added from translation. */
+export function figureSelection(
+  block: Block,
+  pane?: "translation",
+): ReaderSelection {
   const caption = ("caption" in block && block.caption) || block.text;
   return {
     // A figure without a caption has no quote; its image identifies it.
     text: caption?.trim() ?? "",
     location:
       "page" in block
-        ? { type: "pdf", page: block.page, rects: [block.bounds] }
+        ? {
+            type: "pdf",
+            page: block.page,
+            rects: [block.bounds],
+            ...(pane && { noteSide: pane }),
+          }
         : {
             type: "epub",
             href: block.location.href,
@@ -41,6 +51,7 @@ export function figureSelection(block: Block): ReaderSelection {
             blockId: block.id,
             start: 0,
             end: 0,
+            ...(pane && { noteSide: pane }),
           },
   };
 }
@@ -220,6 +231,7 @@ const badgeAnchors = new WeakMap<Element, NoteAnchorElement>();
 export function addFigureNoteAnchors(
   host: HTMLElement,
   layer: () => HTMLElement | undefined,
+  side: NoteSide,
 ) {
   return addNoteAnchorSource((id) => {
     const marker = host.querySelector(
@@ -235,6 +247,6 @@ export function addFigureNoteAnchors(
       };
       badgeAnchors.set(marker, element);
     }
-    return { rect, scale: 1, element, container: layer() };
+    return { rect, scale: 1, element, container: layer(), side };
   });
 }

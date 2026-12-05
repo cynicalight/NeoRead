@@ -148,8 +148,10 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     );
     signal.addEventListener(
       "abort",
-      addFigureNoteAnchors(container, () =>
-        cards.isConnected ? cards : undefined,
+      addFigureNoteAnchors(
+        container,
+        () => (cards.isConnected ? cards : undefined),
+        "source",
       ),
     );
     // A loading image has no size yet; place its badge once it has one.

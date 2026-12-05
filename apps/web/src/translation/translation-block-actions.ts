@@ -180,10 +180,11 @@ export function translationBlockAction<B extends Block>(
     block: B,
     action: PDFBlockAction,
     translation?: ReaderSelection,
+    pane?: "translation",
   ) => void,
 ) {
   if (block.image) {
-    forward(block, action);
+    forward(block, action, undefined, "translation");
     return;
   }
   if (action === "copy") {

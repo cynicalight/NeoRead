@@ -211,8 +211,7 @@ export function EPUBReadingView({
           block,
           action,
           live.current.translations.find((t) => t.blockId === block.id),
-          (b, a, translation) =>
-            live.current.events.epubBlockAction?.(b, a, translation),
+          (...args) => live.current.events.epubBlockAction?.(...args),
         ),
       () => rowEvents.leave(),
       // Retranslating lives in the paragraph's hover capsule.
@@ -598,7 +597,12 @@ export function EPUBReadingView({
   }, [chapter, mode]);
   useEffect(() => {
     const host = pane.current;
-    if (host) return addFigureNoteAnchors(host, () => paneCardLayer(host));
+    if (host)
+      return addFigureNoteAnchors(
+        host,
+        () => paneCardLayer(host),
+        "translation",
+      );
   }, [mode]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),

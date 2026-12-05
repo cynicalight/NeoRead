@@ -29,6 +29,7 @@ import {
 } from "@neoread/ui/components/tooltip";
 import {
   noteAnchor,
+  noteSide,
   subscribeNoteAnchors,
   type NoteAnchorElement,
 } from "./readers/note-anchors";
@@ -510,7 +511,7 @@ export function AnnotationHoverCard({
     ? annotations.flatMap((annotation) => {
         if (!annotation.note.trim() || annotation.id === editor?.annotationId)
           return [];
-        const found = noteAnchor(annotation.id);
+        const found = noteAnchor(annotation.id, noteSide(annotation));
         if (
           !found ||
           found.rect.bottom < 0 ||
@@ -528,7 +529,9 @@ export function AnnotationHoverCard({
             shown.ids.includes(a.id) && a.note.trim() && !covered.has(a.id),
         )
       : [];
-  const hoverAnchor = notes[0] ? noteAnchor(notes[0].id) : undefined;
+  const hoverAnchor = notes[0]
+    ? noteAnchor(notes[0].id, noteSide(notes[0]))
+    : undefined;
   const hoverSaved = notes[0] && layouts[notes[0].id];
   const hoverPlace: Placement =
     hoverAnchor?.element && hoverSaved
@@ -546,7 +549,8 @@ export function AnnotationHoverCard({
   // Layouts are stored in card units so they keep their place on the page
   // across zoom levels.
   const moved = (id: string, left: number, top: number, size?: CardBox) => {
-    const found = noteAnchor(id);
+    const annotation = annotations.find((item) => item.id === id);
+    const found = annotation && noteAnchor(id, noteSide(annotation));
     if (!found) return;
     const unit = (px: number) => Math.round((px / found.scale) * 10) / 10;
     const kept = box(id);

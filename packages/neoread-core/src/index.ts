@@ -44,6 +44,8 @@ export type PDFLocation = {
   /** Search-only paragraph context and UTF-16 offset of the selected match. */
   quoteContext?: { text: string; start: number };
   sentenceLink?: SentenceLink;
+  /** A figure note added from the translation pane; its card stays there. */
+  noteSide?: "translation";
   translation?: TranslationLocation;
   rects?: { x: number; y: number; width: number; height: number }[];
 };
@@ -89,6 +91,8 @@ export type EPUBLocation = {
   type: "epub";
   href: string;
   sentenceLink?: SentenceLink;
+  /** A figure note added from the translation pane; its card stays there. */
+  noteSide?: "translation";
   translation?: TranslationLocation;
   progression?: number;
   quote?: string;
@@ -597,12 +601,14 @@ export interface ReaderEvents {
   /**
    * The copy, ask-AI or preview button on a hovered EPUB paragraph.
    * `translation` quotes the paragraph's complete translation when the button
-   * belongs to the translation pane.
+   * belongs to the translation pane; `pane` names that pane for image blocks,
+   * which have no translation to quote.
    */
   epubBlockAction?: (
     block: EPUBReadingBlock,
     action: PDFBlockAction,
     translation?: ReaderSelection,
+    pane?: "translation",
   ) => void;
   /** Paragraph-specific actions for a hovered EPUB paragraph's toolbar. */
   epubBlockTools?: (block: EPUBReadingBlock) => ReaderBlockTool[];
@@ -622,6 +628,7 @@ export interface ReaderEvents {
     block: PDFBlock,
     action: PDFBlockAction,
     translation?: ReaderSelection,
+    pane?: "translation",
   ) => void;
   location: (location: DocumentLocation, percentage: number) => void;
   selection: (selection: ReaderSelection | null) => void;

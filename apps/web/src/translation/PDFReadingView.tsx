@@ -418,7 +418,12 @@ export function PDFReadingView({
   }, [mode, doc.id]);
   useEffect(() => {
     const host = pane.current;
-    if (host) return addFigureNoteAnchors(host, () => paneCardLayer(host));
+    if (host)
+      return addFigureNoteAnchors(
+        host,
+        () => paneCardLayer(host),
+        "translation",
+      );
   }, [mode, doc.id]);
   const translate = async (blockId: string, convert = false) => {
     try {
@@ -716,8 +721,7 @@ export function PDFReadingView({
           block,
           action,
           state.current.translations.find((t) => t.blockId === block.id),
-          (b, a, translation) =>
-            state.current.events.blockAction?.(b, a, translation),
+          (...args) => state.current.events.blockAction?.(...args),
         ),
       () => rowEvents.leave(),
       paragraphToolsFor,
