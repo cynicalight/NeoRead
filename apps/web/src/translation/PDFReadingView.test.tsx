@@ -57,6 +57,12 @@ vi.mock("@neoread/api", () => ({
       },
     ),
     translate: vi.fn(async () => ({ queued: true })),
+    lookupPaperReference: vi.fn(async () => ({
+      reference: "[6] Cited paper.",
+      title: "Cited paper",
+      metadata: { abstract: "Cited abstract." },
+      canTranslate: false,
+    })),
   },
   blockImageURL: () => "",
 }));
@@ -75,12 +81,15 @@ vi.mock("../chat/MessageMarkdown", () => ({
     const navigate = useContext(ReadingLinkNavigation);
     return (
       <p>
-        {content === "如图三" ? (
+        {content === "如图三" || content === "见论文六" ? (
           <a
-            href="#figure"
+            href={content === "如图三" ? "#figure" : "#citation-six"}
             onClick={(e) => {
               e.preventDefault();
-              navigate?.(citationBlockId!, "figure:3");
+              navigate?.(
+                citationBlockId!,
+                content === "如图三" ? "figure:3" : "6",
+              );
             }}
           >
             {content}
@@ -1171,6 +1180,20 @@ it("focuses the image from a translated figure reference even with sync disabled
   expect(adapter.focusBlock).toHaveBeenCalledExactlyOnceWith(
     "figure-3",
     "parallel",
+  );
+  expect(adapter.goTo).not.toHaveBeenCalled();
+});
+
+it("opens cited paper metadata from translated text and keeps the reading position", async () => {
+  fixture.translations[0].sentences[0].target = "见论文六";
+  await renderView(defaultTheme);
+  await click("对照");
+  vi.mocked(adapter.goTo).mockClear();
+  await act(async () =>
+    host.querySelector<HTMLAnchorElement>('a[href="#citation-six"]')!.click(),
+  );
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "Cited abstract.",
   );
   expect(adapter.goTo).not.toHaveBeenCalled();
 });

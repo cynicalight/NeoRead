@@ -4,6 +4,126 @@
   "security": [{ "session": [] }],
   "paths":
     {
+      "/api/documents/{id}/references/lookup":
+        {
+          "post":
+            {
+              "summary": "Look up a cited paper from the document bibliography without importing it",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string" },
+                  },
+                ],
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required": ["label"],
+                              "properties":
+                                {
+                                  "label":
+                                    {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 200,
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Reference entry and available paper metadata. lookupError describes a failed upstream lookup.",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/PaperReference" },
+                            },
+                        },
+                    },
+                  "400": { "description": "Invalid reference" },
+                  "404": { "description": "Document or reference not found" },
+                  "409": { "description": "Document parsing in progress" },
+                  "422": { "description": "Reference entry exceeds the supported length" },
+                  "500": { "description": "Library or metadata cache unavailable" },
+                },
+            },
+        },
+      "/api/documents/{id}/references/translate":
+        {
+          "post":
+            {
+              "summary": "Translate and cache the cited paper title and abstract",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string" },
+                  },
+                ],
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required": ["reference"],
+                              "properties":
+                                {
+                                  "reference":
+                                    {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 12000,
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Reference paper metadata",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/PaperReference" },
+                            },
+                        },
+                    },
+                  "400": { "description": "Invalid reference" },
+                  "404": { "description": "Document or cached reference not found" },
+                  "500": { "description": "Translation cache unavailable" },
+                  "502": { "description": "Translation could not be generated or saved" },
+                  "503": { "description": "Translation model unavailable" },
+                },
+            },
+        },
       "/api/documents/{id}/navigation":
         {
           "get":
@@ -6294,6 +6414,21 @@
       "securitySchemes": { "session": { "type": "http", "scheme": "bearer" } },
       "schemas":
         {
+          "PaperReference":
+            {
+              "type": "object",
+              "required": ["reference", "title", "metadata", "canTranslate"],
+              "properties":
+                {
+                  "reference": { "type": "string" },
+                  "title": { "type": "string" },
+                  "metadata": { "$ref": "#/components/schemas/PaperMetadata" },
+                  "translatedAbstract": { "type": "string" },
+                  "documentId": { "type": "string" },
+                  "lookupError": { "type": "string" },
+                  "canTranslate": { "type": "boolean" },
+                },
+            },
           "PaperRefreshProgress":
             {
               "type": "object",

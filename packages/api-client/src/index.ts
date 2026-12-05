@@ -56,6 +56,7 @@ let sessionToken = "";
 export type CustomPrompt = { id: string; description: string; prompt: string };
 export type SkillSummary = components["schemas"]["SkillSummary"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
+export type PaperReference = components["schemas"]["PaperReference"];
 export function configureAPI(token: string) {
   sessionToken = token;
 }
@@ -712,6 +713,20 @@ export const api = {
     request<Document>(
       `/api/documents/${encodeURIComponent(id)}/metadata/lookup`,
       { method: "POST" },
+    ),
+  lookupPaperReference: (id: string, label: string, signal: AbortSignal) =>
+    request<PaperReference>(
+      `/api/documents/${encodeURIComponent(id)}/references/lookup`,
+      { method: "POST", body: JSON.stringify({ label }), signal },
+    ),
+  translatePaperReference: (
+    id: string,
+    reference: string,
+    signal: AbortSignal,
+  ) =>
+    request<PaperReference>(
+      `/api/documents/${encodeURIComponent(id)}/references/translate`,
+      { method: "POST", body: JSON.stringify({ reference }), signal },
     ),
   removeDocument: (id: string) =>
     request<void>(`/api/documents/${encodeURIComponent(id)}`, {
