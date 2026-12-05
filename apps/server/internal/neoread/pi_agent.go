@@ -75,7 +75,6 @@ type piEvent struct {
 	ExitCode       *int                                                 `json:"exitCode,omitempty"`
 	DurationMs     *int64                                               `json:"durationMs,omitempty"`
 	Truncated      bool                                                 `json:"truncated,omitempty"`
-	WorkDiagnostic *piWorkDiagnostic                                    `json:"workDiagnostic,omitempty"`
 	Entries        json.RawMessage                                      `json:"entries"`
 	Model          string                                               `json:"model"`
 	Usage          struct{ Input, Output, CacheRead, CacheWrite int64 } `json:"usage"`
@@ -303,15 +302,6 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			if err = event(e); err != nil {
 				return piEvent{}, err
 			}
-		case "workspace_diagnostic":
-			if workspace == nil || event == nil || e.WorkDiagnostic == nil {
-				return piEvent{}, reject("unexpected_event", "pi 返回了无效的工作区诊断")
-			}
-			normalized := e.WorkDiagnostic.normalized()
-			e.WorkDiagnostic = &normalized
-			if err = event(e); err != nil {
-				return piEvent{}, err
-			}
 		case "draft", "reasoning", "activity", "usage":
 			if (e.Type == "draft" || e.Type == "reasoning") && e.Text != "" {
 				partialOutput = true
@@ -440,7 +430,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			permission = workFullAccess
 		}
 		work = &workRunDiagnostics{server: in.Chat.server, requestID: requestID(ctx), sessionID: in.Chat.SessionID, runID: request.RunID,
-			permission: permission, started: time.Now(), failures: map[piWorkDiagnostic]int{}}
+			permission: permission, started: time.Now()}
 		defer func() { work.finish(in.Chat.toolSnapshot(), err) }()
 	}
 	request.DurableCheckpoints = in.Chat.piCheckpoint != nil
@@ -641,10 +631,6 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 					work.rejected++
 				}
 				return in.Chat.recordRejectedWorkTool(e.Name, request.RunID+":"+e.ID, nil, piRequestHasTool(request, e.Name))
-			}
-		case "workspace_diagnostic":
-			if work != nil {
-				work.extensionFailure(*e.WorkDiagnostic)
 			}
 		case "error":
 			workerCanContinue = e.CanContinue

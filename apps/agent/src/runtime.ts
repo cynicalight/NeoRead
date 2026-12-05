@@ -1,7 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { realpathSync } from "node:fs";
-import { devNull } from "node:os";
-import { isAbsolute, relative } from "node:path";
+import { join } from "node:path";
 import { RunDiagnostics } from "./run-diagnostics";
 import { connectionRuntime, type PiConnection } from "./connections";
 import {
@@ -255,29 +253,6 @@ export async function runAgent(
   const workspace = input.workspace;
   const cwd = workspace?.directory ?? workDir;
   const agentDir = workspace?.agentDir ?? cwd;
-  // Diagnostics carry where an extension lives, never its path or message.
-  // Compare resolved paths: a workspace may be reached through a symlink.
-  const resolved = (path: string) => {
-    try {
-      return realpathSync(path);
-    } catch {
-      return path;
-    }
-  };
-  const extensionRoots = [
-    ["project", resolved(cwd)],
-    ["agent", resolved(agentDir)],
-  ] as const;
-  const extensionOrigin = (path: string) => {
-    if (!isAbsolute(path)) return "builtin";
-    const real = resolved(path);
-    for (const [origin, root] of extensionRoots) {
-      const inside = relative(root, real);
-      if (inside && !inside.startsWith("..") && !isAbsolute(inside))
-        return origin;
-    }
-    return "other";
-  };
   const sessionSettings = {
     retry: {
       enabled: !input.disableRetry,
@@ -340,7 +315,8 @@ export async function runAgent(
         systemPromptOverride: () => input.system,
         extensionFactories: [
           { name: "neoread-checkpoint", factory: checkpointExtension },
-          createMcpExtension({ logPath: devNull }),
+          // The host collects this file into diagnostics when the worker exits.
+          createMcpExtension({ logPath: join(workDir, "mcp.log") }),
           createCodemodeExtension({ mode: "on" }),
           createToolSearchExtension(),
         ],
@@ -364,15 +340,11 @@ export async function runAgent(
     });
     signal.throwIfAborted();
     const { errors } = resourceLoader.getExtensions();
+    // stderr is collected verbatim into the host's diagnostic log.
     for (const failure of errors)
-      emit({
-        type: "workspace_diagnostic",
-        workDiagnostic: {
-          stage: "extension_load",
-          origin: extensionOrigin(failure.path),
-          reasonCode: "load_failed",
-        },
-      });
+      console.error(
+        `[pi extension] load failed ${failure.path}: ${failure.error}`,
+      );
     if (errors.length > 0)
       emit({ type: "activity", message: "部分 Pi 工作区扩展加载失败" });
   }
@@ -613,17 +585,18 @@ export async function runAgent(
   try {
     signal.throwIfAborted();
     if (workspace) {
+      // Without a UI, Pi drops extension notices such as MCP servers that
+      // failed or need sign-in. Keep every other UI call as Pi's no-op.
+      const quiet = session.extensionRunner.getUIContext();
       await session.bindExtensions({
+        uiContext: Object.assign(Object.create(quiet), {
+          notify: (message: string, type = "info") =>
+            console.error(`[pi ${type}] ${message}`),
+        }),
         onError: (failure) => {
-          emit({
-            type: "workspace_diagnostic",
-            workDiagnostic: {
-              stage: "extension_runtime",
-              origin: extensionOrigin(failure.extensionPath),
-              hook: failure.event,
-              reasonCode: "hook_failed",
-            },
-          });
+          console.error(
+            `[pi extension] ${failure.event} failed ${failure.extensionPath}: ${failure.stack ?? failure.error}`,
+          );
           emit({ type: "activity", message: "Pi 工作区扩展执行出错" });
         },
       });

@@ -330,6 +330,10 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
           exposure: "direct",
           cwd: directory,
         },
+        missing: {
+          command: join(directory, "missing-mcp-server"),
+          exposure: "direct",
+        },
       },
     }),
   );
@@ -408,21 +412,14 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
       error: undefined,
     });
     expect(stderr).toContain("Work extension loaded");
-    const workDiagnostics = events
-      .filter((event) => event.type === "workspace_diagnostic")
-      .map((event) => event.workDiagnostic);
-    expect(workDiagnostics).toContainEqual({
-      stage: "extension_load",
-      origin: "project",
-      reasonCode: "load_failed",
-    });
-    expect(workDiagnostics).toContainEqual({
-      stage: "extension_runtime",
-      origin: "project",
-      hook: "turn_end",
-      reasonCode: "hook_failed",
-    });
-    expect(JSON.stringify(events)).not.toContain("PRIVATE_EXTENSION");
+    expect(stderr).toContain("[pi extension] load failed");
+    expect(stderr).toContain("PRIVATE_EXTENSION_LOAD");
+    expect(stderr).toMatch(
+      /\[pi extension\] turn_end failed .*PRIVATE_EXTENSION_HOOK/,
+    );
+    expect(stderr).toMatch(
+      /\[pi warning\] MCP servers need attention:\n\s+missing: failed/,
+    );
     expect(await readFile(join(directory, "mcp-closed.txt"), "utf8")).toBe(
       "closed",
     );

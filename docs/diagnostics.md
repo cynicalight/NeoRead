@@ -200,11 +200,11 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 `chat.session.mode_changed`、`chat.session.work_permission_changed` 记录会话切换 Work 与权限档位；`chat.workspace.default_failed / picker_failed` 记录默认工作区与目录选择失败。运行前的失败记录为 `chat.workspace.setup_failed`，`errorCode` 为 `create_config_directory`、`invalid_permission`、`open_workspace` 或 `tools_unsupported`，不记录工作区路径和系统错误文案。
 
-Pi 工作区扩展加载失败或扩展钩子抛错时，worker 发送私有的 `workspace_diagnostic` 事件，Go 按白名单校验后记录 `chat.work.extension_failed`：`stage`（`extension_load` / `extension_runtime`）、扩展来源 `origin`（`builtin`、`project`、`agent`、`other`）、失败的钩子名 `hook` 和 `reasonCode`，未知值归为 `unrecognized`。同一运行内相同的失败只记录首次，总次数并入运行汇总。扩展路径、异常文案和堆栈不进入日志。
+Pi、扩展和 MCP 服务器只以文本报告问题，因此 worker 的 stderr 与 MCP 服务器发来的日志按原文收集，作为上文“原始异常不进入诊断”的例外。每行记为一条 `pi.worker.log`：`pid`（与 `pi.worker.start` 关联运行）、`stream`（`stderr` 或 `mcp`）、`line` 和 `truncated`。单行超过 16 KiB 截断，每个进程最多保留 2000 行，超出的行数记为 `pi.worker.log_dropped`。`line` 只替换已配置的 API Key 等密钥，不做路径、URL 或凭据格式的通用脱敏，可能包含本机路径、命令输出、扩展或 MCP 返回的内容；Node 自身的运行时警告也会出现在这里。
 
-每次 Work 运行结束记录一条 `chat.work.finish`，带 `runId`、`sessionId`、权限档位、结局（`completed` 或错误类别）、耗时，以及 Pi 工具和 NeoRead 宿主工具调用数、完成/失败/取消/未结束数、被拒绝的工具调用数（同时计入失败数）和扩展失败总数。工具参数、输出和文件内容只保存在对话记录中，不写入日志。
+Work worker 会把以下信息写入 stderr：扩展加载失败（`[pi extension] load failed`，含路径和错误）、扩展钩子抛错（`[pi extension] <钩子> failed`，含路径和堆栈），以及 Pi 扩展的界面通知（`[pi info|warning|error]`）。MCP 服务器连接失败、需要登录等状态通过界面通知报告；其余界面调用仍按无界面处理，选择和确认不会等待用户。
 
-MCP 服务器的连接失败和需要登录目前没有结构化诊断：Pi 只通过扩展 UI 通知报告这些状态，SDK 模式下没有 UI，服务器日志也被丢弃。排查时以运行汇总中的工具调用和回答中的说明为准。
+每次 Work 运行结束记录一条 `chat.work.finish`，带 `runId`、`sessionId`、权限档位、结局（`completed` 或错误类别）、耗时，以及 Pi 工具和 NeoRead 宿主工具调用数、完成/失败/取消/未结束数和被拒绝的工具调用数（同时计入失败数）。工具参数、输出和文件内容只保存在对话记录中。
 
 ## 联网搜索配置与权限
 
