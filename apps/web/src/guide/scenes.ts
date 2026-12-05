@@ -2358,9 +2358,9 @@ const cli = scene({
 
 // Reading interaction settings, in the same order as the real settings panel.
 const interactionLabels = [
-  "多文档标签页",
   "自动复制选中文字",
   "原文译文悬停关联",
+  "原文重排显示",
   "点击段落聚焦",
 ];
 const interactionY = (i: number) => D.y + 130 + i * 44;
@@ -2515,7 +2515,7 @@ const autoCopy = scene({
   still: "copied",
   script: script({ x: 470, y: 360 })
     .wait(500)
-    .move(interactionToggle(1), 800)
+    .move(interactionToggle(0), 800)
     .click("on")
     .wait(600)
     .move(settingsClose, 600)
@@ -2541,7 +2541,7 @@ const autoCopy = scene({
     lines.forEach((line, i) => p.text(line, textX, lineY(i), { size: 11.5 }));
     assistantSide(f);
     sideHint(f);
-    readingSettings(f, 1);
+    readingSettings(f, 0);
     toast(
       f,
       "已复制",

@@ -1138,16 +1138,6 @@ export function Settings({
             >
               <h3 className="text-sm font-medium">阅读交互</h3>
               <div className="flex items-center justify-between gap-4 text-sm">
-                <span>多文档标签页</span>
-                <Switch
-                  aria-label="多文档标签页"
-                  checked={theme.documentTabs === true}
-                  onCheckedChange={(checked) =>
-                    setTheme({ documentTabs: !!checked })
-                  }
-                />
-              </div>
-              <div className="flex items-center justify-between gap-4 text-sm">
                 <span>自动复制选中文字</span>
                 <Switch
                   aria-label="自动复制选中文字"

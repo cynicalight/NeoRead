@@ -393,8 +393,6 @@ export interface ReaderLayout {
 export interface ReaderTheme {
   /** Ordered open documents and the selected document; null selects the library. */
   readingSession?: { documentIds: string[]; activeId: string | null };
-  /** Open documents in tabs; otherwise opening one replaces the current document. */
-  documentTabs?: boolean;
   /** App-controlled motion preference; independent of the operating system. */
   reducedMotion?: boolean;
   readerLayout?: Partial<ReaderLayout>;
@@ -508,7 +506,6 @@ export interface HighlightColor {
   label: string;
 }
 export const defaultTheme: ReaderTheme = {
-  documentTabs: true,
   reducedMotion: false,
   autoCopySelection: false,
   autoTranslatePDF: true,

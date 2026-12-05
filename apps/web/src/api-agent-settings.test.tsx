@@ -712,7 +712,6 @@ it("saves the last navigated ready agent when the previous save is still running
 });
 
 it.each([
-  ["多文档标签页", "documentTabs"],
   ["自动复制选中文字", "autoCopySelection"],
   ["原文译文悬停关联", "linkTranslationAnnotations"],
   ["点击段落聚焦", "blockFocus"],

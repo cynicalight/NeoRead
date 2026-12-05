@@ -317,6 +317,8 @@ func (s *Server) Handler() http.Handler {
 		}
 		// Confidence saved under the old key predates the 0.25 default.
 		delete(v, "layoutPanelConfidence")
+		// Documents always open in tabs; the old switch is no longer read.
+		delete(v, "documentTabs")
 		if value, exists := v["figurePanelConfidence"]; exists {
 			n, ok := value.(float64)
 			if !ok || n < minLayoutPanelConfidence || n > maxLayoutPanelConfidence {

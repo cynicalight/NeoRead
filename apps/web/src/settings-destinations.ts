@@ -120,7 +120,7 @@ export const settingsDestinations: SettingsDestination[] = [
     id: "settings-reading-interaction",
     tab: "reading",
     title: "阅读交互",
-    keywords: "标签页 tab 重排 reflow 复制 copy 悬停 hover 点击聚焦 focus",
+    keywords: "重排 reflow 复制 copy 悬停 hover 点击聚焦 focus",
   },
   {
     id: "settings-ocr",

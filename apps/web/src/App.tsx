@@ -478,7 +478,7 @@ export function App() {
       .then(refreshLibrary)
       .catch((e) => toast.error(e.message));
   };
-  const tabsShown = documentTabsShown({ theme, tabIds, closedTabGroups });
+  const tabsShown = documentTabsShown({ tabIds, closedTabGroups });
   const openDocuments = (docs: Document[]) => {
     if (!docs.length) return;
     useReaderStore.getState().openMany(docs);
@@ -742,7 +742,7 @@ export function App() {
             {nav && <LibrarySidebarResizer />}
             {papers ? (
               <PaperLibrary
-                openDocuments={theme.documentTabs ? openDocuments : undefined}
+                openDocuments={openDocuments}
                 documents={documents}
                 trash={trash}
                 jobs={jobsById}
@@ -887,9 +887,7 @@ export function App() {
                         />
                       ) : filtered.length ? (
                         <LibraryDocuments
-                          openDocuments={
-                            theme.documentTabs ? openDocuments : undefined
-                          }
+                          openDocuments={openDocuments}
                           key={JSON.stringify([filter, query, filters])}
                           documents={filtered}
                           libraryView={libraryView}
