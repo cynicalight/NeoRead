@@ -405,7 +405,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..ae6b41eb7c1d9acac3b1dcbf347444c4
        return;
      }
 diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
-index 29b3492cd9cb0869a906785739c34fc364ec1c17..f5ceca3e33128bea751424fde9e25d95b1f35159 100644
+index 29b3492cd9cb0869a906785739c34fc364ec1c17..6ec51a8d797c92d2307bd92ad19424bc1ffd02f7 100644
 --- a/web/pdf_viewer.mjs
 +++ b/web/pdf_viewer.mjs
 @@ -1814,6 +1814,7 @@ class AnnotationLayerBuilder {
@@ -953,15 +953,22 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..f5ceca3e33128bea751424fde9e25d95
      if (this.onIdle) {
        this.#idleTimeout = setTimeout(this.onIdle.bind(this), CLEANUP_TIMEOUT);
      }
-@@ -7969,6 +8223,7 @@ class PDFPageViewBuffer {
+@@ -7968,7 +8222,14 @@ class PDFPageViewBuffer {
+     this.#buf.delete(firstView);
    }
  }
++// Pages zoomed past maxCanvasPixels show a reduced canvas plus a detail
++// canvas for the visible area. PDF.js drops the detail canvas as soon as the
++// page scrolls out, so scrolling back repaints it. Keep it for the pages most
++// recently on screen; each detail canvas is bounded by maxCanvasPixels.
++const KEPT_DETAIL_VIEWS = 4;
  class PDFViewer {
++  #keptDetailViews = new Set();
 +  #canvasCache = null;
    #buffer = null;
    #altTextManager = null;
    #annotationEditorHighlightColors = null;
-@@ -8044,6 +8299,7 @@ class PDFViewer {
+@@ -8044,6 +8305,7 @@ class PDFViewer {
      this.enablePrintAutoRotate = options.enablePrintAutoRotate || false;
      this.removePageBorders = options.removePageBorders || false;
      this.maxCanvasPixels = options.maxCanvasPixels;
@@ -969,7 +976,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..f5ceca3e33128bea751424fde9e25d95
      this.maxCanvasDim = options.maxCanvasDim;
      this.capCanvasAreaFactor = options.capCanvasAreaFactor;
      this.enableDetailCanvas = options.enableDetailCanvas ?? true;
-@@ -8531,6 +8787,7 @@ class PDFViewer {
+@@ -8531,6 +8793,7 @@ class PDFViewer {
            annotationMode,
            imageResourcesPath: this.imageResourcesPath,
            maxCanvasPixels: this.maxCanvasPixels,
@@ -977,15 +984,16 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..f5ceca3e33128bea751424fde9e25d95
            maxCanvasDim: this.maxCanvasDim,
            capCanvasAreaFactor: this.capCanvasAreaFactor,
            enableDetailCanvas: this.enableDetailCanvas,
-@@ -8737,6 +8994,7 @@ class PDFViewer {
+@@ -8737,6 +9000,8 @@ class PDFViewer {
      }
    }
    _resetView() {
++    this.#keptDetailViews.clear();
 +    this.#canvasCache?.clear();
      this._pages = [];
      this._currentPageNumber = 1;
      this._currentScale = (/* inlined export .UNKNOWN_SCALE */0);
-@@ -9173,7 +9431,9 @@ class PDFViewer {
+@@ -9173,10 +9438,22 @@ class PDFViewer {
        view,
        visibleArea
      } of visiblePages) {
@@ -993,10 +1001,24 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..f5ceca3e33128bea751424fde9e25d95
 +      // Do not invalidate/recreate detail tiles on every animated zoom frame.
 +      // forceRendering already postpones detail rendering until this timer clears.
 +      if (this.#scaleTimeoutId === null) view.updateVisibleArea(visibleArea);
++      this.#keptDetailViews.delete(view);
      }
      for (const view of this.#buffer) {
-       if (!visible.ids.has(view.id)) {
-@@ -9644,9 +9904,11 @@ class PDFViewer {
+-      if (!visible.ids.has(view.id)) {
++      if (!visible.ids.has(view.id) && view.detailView) {
++        this.#keptDetailViews.add(view);
++      }
++    }
++    for (const view of this.#keptDetailViews) {
++      // Pages evicted from the buffer have already released their detail view.
++      if (!view.detailView) {
++        this.#keptDetailViews.delete(view);
++      } else if (this.#keptDetailViews.size > KEPT_DETAIL_VIEWS) {
++        this.#keptDetailViews.delete(view);
+         view.updateVisibleArea(null);
+       }
+     }
+@@ -9644,9 +9921,11 @@ class PDFViewer {
      });
    }
    #updateContainerHeightCss(height = this.container.clientHeight) {
