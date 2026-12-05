@@ -23,7 +23,7 @@ func TestSearchToolsCountQueryCharacters(t *testing.T) {
 		if err != nil || strings.Contains(string(response), "invalid_arguments") != wantInvalid {
 			t.Fatalf("document search rejected=%v: %s (%v)", wantInvalid, response, err)
 		}
-		response, err = chat.callLibraryTool(t.Context(), "library_search", args, "query", nil)
+		response, err = chat.callLibraryTool(t.Context(), "library_search", args, "query")
 		if err != nil || strings.Contains(string(response), "invalid_arguments") != wantInvalid {
 			t.Fatalf("library search rejected=%v: %s (%v)", wantInvalid, response, err)
 		}
