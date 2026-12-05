@@ -20,9 +20,9 @@ const labels: Record<OverviewJob["status"], string> = {
   missing: "尚未生成概要",
   queued: "等待生成概要",
   running: "正在生成概要",
-  waiting: "等待可用模型",
+  waiting: "请先在设置中配置 AI",
   complete: "概要已生成",
-  partial: "概要覆盖部分原文",
+  partial: "仅包含部分内容",
   failed: "概要生成失败",
   canceled: "概要生成已取消",
   stale: "原文已更新，概要需要重新生成",
@@ -279,7 +279,7 @@ export function DocumentOverviewDialog({
             )}
             {data.coverage.missingRanges?.length > 0 && (
               <p className="text-xs text-muted-foreground">
-                存在未解析的原文范围，概要不代表完整文档。
+                文档尚未全部识别，当前概要不完整。
               </p>
             )}
             {content && (

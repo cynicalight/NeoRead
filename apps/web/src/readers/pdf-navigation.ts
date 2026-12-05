@@ -187,8 +187,6 @@ export class PDFReadingNavigation {
       const element = this.viewer.viewer;
       if (!(element instanceof HTMLElement)) return false;
       const elementRect = element.getBoundingClientRect();
-      const width = this.host.clientWidth,
-        height = this.host.clientHeight;
       const originalTransform = element.style.transform;
       const originalOrigin = element.style.transformOrigin;
       const originalWillChange = element.style.willChange;
@@ -200,6 +198,12 @@ export class PDFReadingNavigation {
         const settle = () => {
           this.settleFocus = undefined;
           cancelAnimationFrame(animationFrame);
+          // Where the motion shows the block, including its final frame or the
+          // frame input interrupted. Committing the zoom must leave the block
+          // there: recomputing the target from the pre-zoom geometry drifted
+          // by page box rounding, the reading insets and the rounded zoom, so
+          // the page visibly jumped as the motion ended.
+          const shown = ease > 0 ? node.getBoundingClientRect() : undefined;
           element.style.transform = originalTransform;
           element.style.transformOrigin = originalOrigin;
           element.style.willChange = originalWillChange;
@@ -216,22 +220,16 @@ export class PDFReadingNavigation {
                 scaleFactor: zoom / this.viewer.currentScale,
                 drawingDelay: 300,
               });
-            const r = node.getBoundingClientRect(),
-              v = this.host.getBoundingClientRect();
-            const targetY = Math.max(
-              0,
-              (this.host.clientHeight - block.bounds.height * r.height) / 2,
-            );
+            const r = node.getBoundingClientRect();
+            const centerX = block.bounds.x + block.bounds.width / 2;
             this.host.scrollLeft +=
-              r.left -
-              v.left +
-              (block.bounds.x + block.bounds.width / 2) * r.width -
-              (fromX + (this.host.clientWidth / 2 - fromX) * ease);
+              r.left +
+              centerX * r.width -
+              (shown!.left + centerX * shown!.width);
             this.host.scrollTop +=
-              r.top -
-              v.top +
+              r.top +
               block.bounds.y * r.height -
-              (fromY + (targetY - fromY) * ease);
+              (shown!.top + block.bounds.y * shown!.height);
             if (zoomed) this.viewer.refresh();
           }
           resolve();
@@ -243,11 +241,11 @@ export class PDFReadingNavigation {
           started ??= now;
           const progress = reduced ? 1 : Math.min(1, (now - started) / 240);
           ease = 1 - (1 - progress) ** 3;
-          if (progress === 1) {
-            settle();
-            return;
-          }
           const zoom = initialScale + (scale - initialScale) * ease;
+          // Follow the live panel size: the commit keeps the block where the
+          // last frame shows it, so a resize mid-motion must already be in it.
+          const width = this.host.clientWidth,
+            height = this.host.clientHeight;
           const targetY = Math.max(
             0,
             (height -
@@ -255,6 +253,10 @@ export class PDFReadingNavigation {
               2,
           );
           element.style.transform = `translate(${(width / 2 - fromX) * ease}px, ${(targetY - fromY) * ease}px) scale(${zoom / initialScale})`;
+          if (progress === 1) {
+            settle();
+            return;
+          }
           animationFrame = requestAnimationFrame(frame);
         };
         animationFrame = requestAnimationFrame(frame);
@@ -545,7 +547,10 @@ export class PDFReadingNavigation {
       normalize(block.text),
       sources.map(normalize),
       expandLigatures(
-        block.text.toLowerCase().replace(/[\s\u00ad]/g, "").slice(0, startOffset),
+        block.text
+          .toLowerCase()
+          .replace(/[\s\u00ad]/g, "")
+          .slice(0, startOffset),
       ).length,
     )) {
       // PDF DOM order can interleave columns. Never let a Range bridge text

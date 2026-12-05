@@ -1,0 +1,45 @@
+diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
+index 6ec51a8d797c92d2307bd92ad19424bc1ffd02f7..47c454e9d2e31d07980681e8943b715061fbf412 100644
+--- a/web/pdf_viewer.mjs
++++ b/web/pdf_viewer.mjs
+@@ -6636,8 +6636,6 @@ class PDFPageView extends BasePDFPageView {
+   #needsRestrictedScaling = false;
+   #originalViewport = null;
+   #previousRotation = null;
+-  #scaleRoundX = 1;
+-  #scaleRoundY = 1;
+   #textLayerMode = TextLayerMode.ENABLE;
+   #userUnit = 1;
+   #useThumbnailCanvas = {
+@@ -7438,22 +7436,17 @@ class PDFPageView extends BasePDFPageView {
+       });
+       canvas.setAttribute("role", "presentation");
+       this.#hasRestrictedScaling = this.#needsRestrictedScaling;
+-      const sfx = approximateFraction(outputScale.sx);
+-      const sfy = approximateFraction(outputScale.sy);
+-      const canvasWidth = canvas.width = floorToDivide(calcRound(width * outputScale.sx), sfx[0]);
+-      const canvasHeight = canvas.height = floorToDivide(calcRound(height * outputScale.sy), sfy[0]);
+-      const pageWidth = floorToDivide(calcRound(width), sfx[1]);
+-      const pageHeight = floorToDivide(calcRound(height), sfy[1]);
++      // The page box is the viewport size rounded down to whole CSS pixels
++      // (--scale-round-x/y stay 1px). PDF.js rounded it to the denominator of
++      // the canvas resolution instead, set only when a draw started: the page
++      // resized by a few pixels as the sharp canvas replaced the scaled one,
++      // and every page above the viewport shifted the content.
++      const pageWidth = Math.max(1, Math.floor(width + 1e-3));
++      const pageHeight = Math.max(1, Math.floor(height + 1e-3));
++      const canvasWidth = canvas.width = Math.max(1, Math.round(pageWidth * outputScale.sx));
++      const canvasHeight = canvas.height = Math.max(1, Math.round(pageHeight * outputScale.sy));
+       outputScale.sx = canvasWidth / pageWidth;
+       outputScale.sy = canvasHeight / pageHeight;
+-      if (this.#scaleRoundX !== sfx[1]) {
+-        div.style.setProperty("--scale-round-x", `${sfx[1]}px`);
+-        this.#scaleRoundX = sfx[1];
+-      }
+-      if (this.#scaleRoundY !== sfy[1]) {
+-        div.style.setProperty("--scale-round-y", `${sfy[1]}px`);
+-        this.#scaleRoundY = sfy[1];
+-      }
+       const recordBBoxes = this.enableOptimizedPartialRendering && this.#hasRestrictedScaling && !this.recordedBBoxes;
+       const recordImages = this.imagesRightClickMinSize !== -1 && !this.imageCoordinates;
+       const transform = outputScale.scaled ? [outputScale.sx, 0, 0, outputScale.sy, 0, 0] : null;

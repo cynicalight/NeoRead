@@ -40,7 +40,7 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "detect",
         title: "检测模型连接",
-        body: "打开「设置 → Agent」连接模型服务。NeoRead 会检测文本推理和图片理解，检测通过后即可选用该连接。",
+        body: "打开「设置 → Agent」连接模型服务。NeoRead 会检测文本推理和图片理解，通过后即可使用。",
         scene: "detect",
       },
       {
@@ -52,13 +52,13 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "api",
         title: "或者填入 API Key",
-        body: "点击 API 卡片，填写 OpenAI 兼容接口的地址和 Key 并保存。NeoRead 会拉取模型列表并逐个检测，Key 只保存在本机。",
+        body: "点击 API 卡片，填写接口地址和 Key 并保存。NeoRead 会自动拉取并检测模型，Key 只保存在本机。",
         scene: "api",
       },
       {
         id: "task-models",
         title: "问答和翻译分开选模型",
-        body: "问答需要理解和推理，选能力强的模型。翻译调用量大，选最低档的快速模型即可，例如 Codex 的 Luna、Kimi 或 API 中的 Flash；Effort 也可以调到 Low。",
+        body: "问答建议选能力更强的模型；翻译消耗较多，选快速模型就行，思考强度也可以调低。",
         scene: "models",
       },
     ],
@@ -72,25 +72,25 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "link",
         title: "从链接导入",
-        body: "在论文库点击「导入论文」，粘贴论文页面或 PDF 链接，也可以输入 arXiv 编号、DOI 或完整标题。NeoRead 会下载 PDF 并补全论文信息。",
+        body: "在论文库点击「导入论文」，粘贴链接，或输入 arXiv 编号、DOI、论文标题，NeoRead 会自动下载 PDF 并补全信息。",
         scene: "link",
       },
       {
         id: "pdf",
         title: "导入本地 PDF",
-        body: "把 PDF 拖进窗口即可导入，也可以在「导入论文」中点「选择 PDF 文件」。论文导入后先在本地解析，默认不自动翻译，可随时点「翻译」开始。在「设置 → 论文库」调高页数阈值后，不超过阈值的论文会自动翻译。",
+        body: "把 PDF 拖进窗口，或在「导入论文」里选择本地文件即可导入。导入后会自动处理正文，默认不自动翻译，可随时点「翻译」开始；想让短论文自动翻译，可在「设置 → 论文库」调高自动翻译的页数上限。",
         scene: "pdf",
       },
       {
         id: "zotero",
         title: "从 Zotero 迁移",
-        body: "在「导入论文」中点击「从 Zotero 导入」，选择 Zotero 资料目录并扫描，预览后可导入 PDF、论文信息、分类、标签、笔记和可转换的批注。扫描前请完全退出 Zotero；Zotero 中的原数据保持不变。",
+        body: "在「导入论文」点「从 Zotero 导入」，选中 Zotero 数据目录即可扫描并迁移 PDF、论文信息、分类、标签、笔记和批注。扫描前请完全退出 Zotero，原数据不会被修改。",
         scene: "zotero",
       },
       {
         id: "connector",
         title: "从浏览器收录",
-        body: "在 Chrome 或 Edge 中，从 Chrome 网上应用店安装 NeoRead Connector；Edge 首次打开时需允许来自其他应用商店的扩展。在论文页面点击插件图标，选择分类和标签后即可把 PDF 收录到论文库。收录时需要保持 NeoRead 打开。",
+        body: "在 Chrome 或 Edge 中，从 Chrome 网上应用店安装 NeoRead Connector（Edge 首次需允许来自其他商店的扩展）。在论文页面点插件图标，选好分类和标签就能把 PDF 收录进论文库，收录时需保持 NeoRead 打开。",
         scene: "connector",
       },
     ],
@@ -115,14 +115,14 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "themes",
         title: "石墨与纯黑阅读",
-        body: "点击阅读工具栏中的「阅读外观」，可在浅色、纸张、石墨和纯黑之间切换，PDF 原文也会随之换色；选择「跟随系统」后，可分别指定系统浅色和深色时使用的配色。「版面」中的边距和行距作用于所有渲染文字，边距即文字与所在窗格两侧的距离；EPUB 原文、重排后的 PDF 原文、译文和 Agent 都可分别选择字体、字号和加粗，字体列表末尾可读取本机字体。按页面显示的 PDF 原文可调整缩放。深色模式下的图片处理方式可在「设置 → 显示」中选择。",
+        body: "点工具栏「阅读外观」可切换主题，并分别调整正文、译文和 AI 的字体、字号与行距。深色模式下的图片效果可在「设置 → 显示」里调整。",
         scene: "appearance",
       },
     ],
   },
   {
     id: "reading-interaction",
-    title: "沉浸式阅读",
+    title: "专注阅读",
     icon: MousePointerClick,
     action: { kind: "settings", label: "打开设置" },
     steps: [
@@ -135,13 +135,13 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "block-focus",
         title: "点击段落聚焦",
-        body: "点击正文段落，可聚焦当前段落及其对应译文。换一段点击即可切换；如果不喜欢，可在「设置 → 阅读」关闭「点击段落聚焦」。",
+        body: "点击正文段落可聚焦当前段及对应译文，点其他段落即可切换。不需要的话，可在「设置 → 阅读」关闭「点击段落聚焦」。",
         scene: "blockFocus",
       },
       {
         id: "auto-copy",
         title: "选中文字，自动复制",
-        body: "在「设置 → 阅读」开启「自动复制选中文字」。拖动选中正文，松开鼠标后便会自动复制，并显示「已复制」，可以直接粘贴到其他应用。",
+        body: "在「设置 → 阅读」开启「自动复制选中文字」后，拖选正文松开鼠标就会自动复制，直接粘贴即可。",
         scene: "autoCopy",
       },
     ],
@@ -154,19 +154,19 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "research",
         title: "AI 自主检索原文",
-        body: "使用支持工具调用的模型时，AI 会根据问题自己查看目录、检索原文并补读相关章节，侧栏会显示它正在检索的关键词和阅读位置。点击回答下方的「引用原文」，可以跳回原文并高亮对应段落。",
+        body: "使用支持工具调用的模型时，AI 会自己翻目录、搜原文并补读相关章节，侧栏会实时显示它在查什么。点回答下方的「引用原文」，可以直接跳回并高亮对应段落。",
         scene: "research",
       },
       {
         id: "pages",
         title: "查看 PDF 原图与思考过程",
-        body: "问到图表、表格或公式时，具备图片能力的模型会主动查看对应页的 PDF 原图再回答。API 模型返回的思考内容收在「思考过程」里，可展开查看，不混入回答正文。",
+        body: "问到图表、表格或公式时，支持图片理解的模型会直接看对应页的 PDF 原图再回答。模型的思考过程会收在折叠栏里，点开就能查看，不会混进正文。",
         scene: "pages",
       },
       {
         id: "overview",
         title: "生成文档概要",
-        body: "点击阅读工具栏的书本图标，或在书库中右键选择「文档概要」，即可生成概要、主要内容、限制和原文术语。长文档会分段汇总，结果会保存下来，AI 回答时可以复用。也可以在「设置 → 阅读」中开启导入后自动生成。",
+        body: "点阅读工具栏的书本图标，或在书库右键选「文档概要」，就能生成概要、主要内容、局限和核心术语。结果会保存下来供 AI 问答复用，也可以在「设置 → 阅读」开启导入后自动生成。",
         scene: "overview",
       },
     ],
@@ -179,13 +179,13 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "hover-note",
         title: "悬停查看批注",
-        body: "阅读 EPUB 原文或译文时，将鼠标移到带笔记的高亮上，旁边会直接显示笔记内容，点击铅笔图标即可编辑。",
+        body: "阅读 EPUB 时，把鼠标移到带笔记的高亮上，旁边会直接浮出笔记内容，点铅笔图标就能编辑。",
         scene: "hoverNote",
       },
       {
         id: "export-pdf",
         title: "导出带批注的 PDF",
-        body: "在图书库中右键 PDF，或在图书、论文的详情中打开更多操作，选择「导出…」，勾选「原文」和 PDF，高亮、划线、笔记和书签会写入原文副本。也可在同一弹窗导出独立的批注或 Agent 对话。",
+        body: "在书库右键 PDF，或在详情的更多操作里选「导出…」，勾选「原文」和 PDF 即可把高亮、划线、笔记和书签写入副本；也可以单独导出批注或对话记录。",
         scene: "exportPdf",
       },
     ],
@@ -199,13 +199,13 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "ranks",
         title: "在论文库查看期刊评级",
-        body: "在「设置 → 论文库」的期刊指标中填写 easyScholar SecretKey 并保存，论文标题旁就会显示 CCF、SCI 分区、中科院分区、影响因子等指标。可以只显示选中的指标，不需要时关闭即可。",
+        body: "在「设置 → 论文库」填入 easyScholar 密钥后，论文标题旁会显示 CCF、SCI 分区、中科院分区和影响因子等指标，可按需勾选要显示的项目。",
         scene: "ranks",
       },
       {
         id: "rank-table",
         title: "表格布局中的期刊指标",
-        body: "保存 easyScholar SecretKey 后，切换到论文库的表格布局，也能在标题下方查看期刊指标，例如 CCF A、SCI Q1、中科院 1区和影响因子。具体显示哪些指标，取决于论文出处与设置中勾选的项目。",
+        body: "配置 easyScholar 密钥后，切换到论文库表格视图，同样能在标题下方看到 CCF、SCI 分区、中科院分区和影响因子等指标。",
         scene: "rankTable",
       },
     ],
@@ -219,7 +219,7 @@ export const guideTopics: GuideTopic[] = [
       {
         id: "cli",
         title: "安装 neoread 命令",
-        body: "在「设置 → Agent → 命令行工具」中安装 neoread 命令后，可以在终端检索、阅读和导入书库中的文档，也可以让 Claude Code、Codex 等 Agent 直接调用。使用时需要保持 NeoRead 打开。",
+        body: "在「设置 → Agent → 命令行工具」安装 neoread 命令后，就能在终端检索、阅读和导入书库文档，或交给 Claude Code、Codex 等工具直接调用。使用时需保持 NeoRead 打开。",
         scene: "cli",
       },
     ],

@@ -1,0 +1,160 @@
+diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
+index 6f31dadc430e27828e67b39809aa7c9fe746a53b..5dc39a0b063f93e1e865631adefdac830a53cb40 100644
+--- a/web/pdf_viewer.mjs
++++ b/web/pdf_viewer.mjs
+@@ -6194,7 +6194,9 @@ class TextLayerBuilder {
+   #enablePermissions = false;
+   #onAppend = null;
+   #renderingDone = false;
++  #rendering = null;
+   #textLayer = null;
++  #viewport = null;
+   static #textLayers = new Map();
+   static #selectionChangeAC = null;
+   constructor({
+@@ -6228,7 +6230,25 @@ class TextLayerBuilder {
+       this.show();
+       return;
+     }
++    // Extracting a page's text can take the worker seconds on pages with large
++    // vector figures, and every other page waits behind it. A render already
++    // streaming keeps going and applies the latest viewport when it ends.
++    if (this.#rendering && !textContentParams) {
++      this.#viewport = viewport;
++      return this.#rendering;
++    }
+     this.cancel();
++    const rendering = this.#rendering = this.#render(viewport, images, textContentParams);
++    try {
++      await rendering;
++    } finally {
++      if (this.#rendering === rendering) {
++        this.#rendering = null;
++      }
++    }
++  }
++  async #render(viewport, images, textContentParams) {
++    this.#viewport = viewport;
+     this.#textLayer = new TextLayer({
+       textContentSource: this.pdfPage.streamTextContent(textContentParams || {
+         includeMarkedContent: true,
+@@ -6246,6 +6266,11 @@ class TextLayerBuilder {
+     this.accessibilityManager?.setTextMapping(textDivs);
+     await this.#textLayer.render();
+     this.#renderingDone = true;
++    if (this.#viewport !== viewport) {
++      this.#textLayer.update({
++        viewport: this.#viewport
++      });
++    }
+     const endOfContent = document.createElement("div");
+     endOfContent.className = "endOfContent";
+     this.div.append(endOfContent);
+@@ -6267,6 +6292,7 @@ class TextLayerBuilder {
+     }
+   }
+   cancel() {
++    this.#rendering = null;
+     this.#textLayer?.cancel();
+     this.#textLayer = null;
+     this.#renderingDone = false;
+@@ -7403,16 +7429,13 @@ class PDFPageView extends BasePDFPageView {
+       const transform = outputScale.scaled ? [outputScale.sx, 0, 0, outputScale.sy, 0, 0] : null;
+       drawStarted = performance.now();
+       drawn = this._drawCanvas(this._getRenderingContext(canvas, transform, recordBBoxes, recordImages), () => {
+-        if (this.pageColors?.mapColor && prevCanvas) {
+-          // A cancelled replacement must not discard the last completed frame.
++        if (prevCanvas) {
++          // A cancelled replacement keeps the last completed frame, scaled,
++          // instead of blanking the page until a later draw completes.
+           canvas.remove();
+           canvas.width = canvas.height = 0;
+           this.canvas = prevCanvas;
+         } else {
+-          if (prevCanvas) {
+-            prevCanvas.remove();
+-            this._retireCanvas(prevCanvas);
+-          }
+           this._resetCanvas();
+         }
+       }, renderTask => {
+@@ -7421,7 +7444,11 @@ class PDFPageView extends BasePDFPageView {
+         this.dispatchPageRendered(false, false);
+       });
+     }
+-    const resultPromise = drawn.then(async () => {
++    // The rendering queue moves on once the page is painted. Text and
++    // annotation layers finish in the background: extracting the text of a
++    // page with large vector figures can take the worker seconds, and waiting
++    // for it left every later page blank.
++    const layersRendered = drawn.then(async () => {
+       if (this.renderingState !== RenderingStates.FINISHED) {
+         return;
+       }
+@@ -7434,6 +7461,14 @@ class PDFPageView extends BasePDFPageView {
+           });
+         }
+       }
++      // The worker handles one request at a time; extracting text before
++      // other visible pages are painted would keep them blank.
++      if (this.renderingQueue) {
++        await this.renderingQueue.whenIdle();
++        if (this.renderingState !== RenderingStates.FINISHED || this.pdfPage !== pdfPage) {
++          return;
++        }
++      }
+       this.structTreeLayer ||= new StructTreeLayerBuilder(pdfPage, viewport.rawDims);
+       const textLayerPromise = this.textLayer ? this.#renderTextLayer() : null;
+       if (this.annotationLayer) {
+@@ -7469,6 +7504,9 @@ class PDFPageView extends BasePDFPageView {
+         });
+         this.#renderAnnotationEditorLayer();
+       }
++    }, () => {});
++    layersRendered.catch(reason => {
++      console.error("PDFPageView layers:", reason);
+     });
+     if (pdfPage.isPureXfa) {
+       if (!this.xfaLayer) {
+@@ -7486,7 +7524,7 @@ class PDFPageView extends BasePDFPageView {
+     }
+     div.setAttribute("data-loaded", true);
+     this.dispatchPageRender();
+-    return resultPromise;
++    return drawn;
+   }
+   setPageLabel(label) {
+     this.pageLabel = typeof label === "string" ? label : null;
+@@ -7957,6 +7995,7 @@ class PDFScriptingManagerComponents extends PDFScriptingManager {
+ const CLEANUP_TIMEOUT = 30000;
+ class PDFRenderingQueue {
+   #highestPriorityPage = null;
++  #idleWaiters = [];
+   #idleTimeout = null;
+   #pdfThumbnailViewer = null;
+   #pdfViewer = null;
+@@ -7974,6 +8013,12 @@ class PDFRenderingQueue {
+   setThumbnailViewer(pdfThumbnailViewer) {
+     this.#pdfThumbnailViewer = pdfThumbnailViewer;
+   }
++  // Resolves once no visible or pre-rendered page is waiting to be drawn.
++  whenIdle() {
++    return new Promise(resolve => {
++      this.#idleWaiters.push(resolve);
++    });
++  }
+   isHighestPriority(view) {
+     return this.#highestPriorityPage === view.renderingId;
+   }
+@@ -7991,6 +8036,11 @@ class PDFRenderingQueue {
+     if (this.printing) {
+       return;
+     }
++    const idleWaiters = this.#idleWaiters;
++    this.#idleWaiters = [];
++    for (const resolve of idleWaiters) {
++      resolve();
++    }
+     if (this.onIdle) {
+       this.#idleTimeout = setTimeout(this.onIdle.bind(this), CLEANUP_TIMEOUT);
+     }

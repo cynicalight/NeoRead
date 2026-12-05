@@ -39,8 +39,7 @@ export function ShortcutPanel() {
     <section className="space-y-4 min-w-0" aria-label="快捷键设置">
       <h2 className="text-base font-medium">快捷键</h2>
       <p className="text-sm text-muted-foreground">
-        点击组合键后按下新快捷键，按 Esc 取消。使用 {isMac() ? "Cmd" : "Ctrl"}{" "}
-        加字母、数字、逗号或方括号，或使用 F1、F2，可搭配 Shift。
+        点击快捷键后按下新的按键即可修改，按 Esc 取消。
       </p>
       <p className="text-sm text-muted-foreground">
         F1 默认打开设置中的首选书库，F2 打开另一个书库。

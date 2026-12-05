@@ -85,9 +85,9 @@ export function processingStages(job: Processing) {
       key: "learning",
       label: learned
         ? job.incomplete
-          ? "学习部分完成"
-          : "学习完成"
-        : "学习中",
+          ? "已处理部分"
+          : "处理完成"
+        : "处理中",
       icon: ScanLine,
       done: learned,
       active: !learned && job.status === "running",
@@ -98,7 +98,7 @@ export function processingStages(job: Processing) {
           : null,
       count: job.pagesTotal
         ? `${job.pagesDone} / ${job.pagesTotal} 页`
-        : "解析正文与版面",
+        : "正在识别正文",
     },
     {
       key: "translating",
@@ -115,7 +115,7 @@ export function processingStages(job: Processing) {
           : 0,
       count: learned
         ? `${job.translationsDone} / ${job.translationsTotal} 段`
-        : "等待解析完成",
+        : "等待处理完成",
     },
     // Image conversions run in their own queue and report separately.
     ...(job.conversionsTotal
@@ -124,10 +124,10 @@ export function processingStages(job: Processing) {
             key: "converting",
             label:
               job.converting?.status === "complete"
-                ? "转换完成"
+                ? "识别完成"
                 : job.converting?.status === "waiting"
-                  ? "等待识图模型"
-                  : "转换中",
+                  ? "等待识图功能就绪"
+                  : "识别中",
             icon: ImageIcon,
             done: job.converting?.status === "complete",
             active: job.converting?.status === "running",
@@ -164,12 +164,12 @@ export function CoverProcessing({
   job,
   onSettings,
   unavailable = false,
-  learningName = "学习",
+  learningName = "处理",
 }: {
   job: Processing;
   onSettings: () => void;
   unavailable?: boolean;
-  learningName?: "学习" | "解析";
+  learningName?: "处理" | "学习" | "解析";
 }) {
   const nextPhase = coverPhase(job);
   const [phase, setPhase] = useState(nextPhase);
@@ -239,7 +239,7 @@ export function CoverProcessing({
       {stages.map((stage) => {
         const state = status(stage.key, stage.done);
         const label = stageLabel(
-          stage.label.replace("学习", learningName),
+          stage.label.replace("处理", learningName),
           state,
           learningName,
         );
@@ -280,7 +280,7 @@ export function CoverProcessing({
                   size="xs"
                   variant="ghost"
                   className="cover-processing-action"
-                  aria-label={state === "waiting" ? "等待 AI 配置" : "重试翻译"}
+                  aria-label={state === "waiting" ? "需要先设置 AI" : "重试翻译"}
                   disabled={state === "failed" && (retrying || unavailable)}
                   onClick={state === "waiting" ? onSettings : retry}
                 >
@@ -325,7 +325,7 @@ export function CoverProcessing({
                 className="cover-processing-action"
                 onClick={onSettings}
               >
-                等待 AI 配置
+                需要先设置 AI
               </Button>
             )}
           </div>
@@ -335,10 +335,10 @@ export function CoverProcessing({
   );
 }
 const bookLayoutLabels = {
-  queued: "等待解析",
-  running: "解析中",
-  failed: "解析失败",
-  complete: "解析完成",
+  queued: "等待识别",
+  running: "识别中",
+  failed: "识别失败",
+  complete: "识别完成",
 };
 // Book PDFs parse their layout in the background; fade out once every page is parsed.
 function CoverBookLayout({
@@ -368,7 +368,7 @@ function CoverBookLayout({
       data-leaving={!active}
       title={
         layout.status === "failed"
-          ? "打开图书或重启应用后会重新解析"
+          ? "打开图书或重启应用后会重新识别"
           : undefined
       }
     >

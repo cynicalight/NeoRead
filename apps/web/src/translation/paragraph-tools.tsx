@@ -59,7 +59,7 @@ export function paragraphTools(
     )
       tools.push({
         action: "convert",
-        label: status === "failed" ? "重试公式" : "转换公式",
+        label: status === "failed" ? "重试公式" : "识别公式",
         icon: <Sigma />,
       });
     return tools;
@@ -76,7 +76,7 @@ export function paragraphTools(
       (converting !== "pending" && converting !== "running") ||
       (paused && converting === "pending")
     )
-      tools.push({ action: "convert", label: "转换表格", icon: <Table2 /> });
+      tools.push({ action: "convert", label: "识别表格", icon: <Table2 /> });
   }
   const asset =
     !!block.image ||

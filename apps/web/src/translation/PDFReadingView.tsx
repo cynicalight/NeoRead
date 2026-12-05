@@ -734,7 +734,7 @@ export function PDFReadingView({
     try {
       if (label.startsWith("figure:")) {
         const block = figureTarget(blocks, label.slice(7));
-        if (!block) throw new Error(`未找到图 ${label.slice(7)} 的图片位置`);
+        if (!block) throw new Error(`未找到图 ${label.slice(7)} 的位置`);
         if (facade.current) events.internalLink?.(facade.current.getLocation());
         focusBlock(block, "translation");
         return;
@@ -742,7 +742,7 @@ export function PDFReadingView({
       const target =
         (await engine?.resolveCitation?.(blockId, label)) ??
         numberedReference(blocks, label);
-      if (!target) throw new Error(`未找到参考论文 [${label}] 的跳转位置`);
+      if (!target) throw new Error(`未找到参考论文 [${label}] 的位置`);
       if (facade.current) events.internalLink?.(facade.current.getLocation());
       await go(target);
     } catch (e) {
@@ -1235,7 +1235,7 @@ export function PDFReadingView({
           <Button
             variant={syncEnabled ? "default" : "outline"}
             size="icon-sm"
-            aria-label={syncEnabled ? "取消同步效果" : "开启同步效果"}
+            aria-label={syncEnabled ? "关闭同步滚动" : "开启同步滚动"}
             aria-pressed={syncEnabled}
             disabled={reflow}
             onClick={toggleSync}
@@ -1245,7 +1245,7 @@ export function PDFReadingView({
         <Crosshair />
       </TooltipTrigger>
       <TooltipContent>
-        {syncEnabled ? "取消同步效果" : "开启同步效果"}
+        {syncEnabled ? "关闭同步滚动" : "开启同步滚动"}
       </TooltipContent>
     </Tooltip>
   );
@@ -1298,7 +1298,7 @@ export function PDFReadingView({
               bookChapter.toPage,
               retranslate,
             );
-            if (result.parsing) toast("正在解析本章，完成后开始翻译");
+            if (result.parsing) toast("正在识别本章，完成后开始翻译");
           }}
           onChange={refreshChapter}
         />
@@ -1598,8 +1598,8 @@ export function PDFReadingView({
               {!visibleBlocks.length && (
                 <p role="status">
                   {doc.library === "books" && !reflow
-                    ? "尚未翻译任何章节，可在工具栏翻译本章。"
-                    : "正文仍在解析中，完成的段落会在这里显示。"}
+                    ? "还没有译文，点上方按钮开始翻译。"
+                    : "正在识别正文，完成后会显示在这里。"}
                 </p>
               )}
               {visibleBlocks.map((block) => (
@@ -1759,8 +1759,8 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       {annotated && (
         <span
           className="translation-note-indicator"
-          title="此段有已保存的标注"
-          aria-label="此段有已保存的标注"
+          title="此段有批注"
+          aria-label="此段有批注"
         />
       )}
       {figureNotes && (

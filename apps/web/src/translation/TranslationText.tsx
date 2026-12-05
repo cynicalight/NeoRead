@@ -316,11 +316,11 @@ function TranslationContent({
   // capsule; the block shows only what is happening.
   const tableNote =
     tableStatus === "failed"
-      ? tableError || "表格转换失败"
+      ? tableError || "表格识别失败"
       : tableStatus === "pending" || tableStatus === "running"
         ? paused && tableStatus === "pending"
           ? "翻译已暂停"
-          : "表格转换中…"
+          : "表格识别中…"
         : "";
   const tableState =
     conversion && !conversion.markdown && showTranslation && tableNote ? (
@@ -334,7 +334,7 @@ function TranslationContent({
     (translation.sentences.length > 0 || translation.formulaMarkdown) ? (
       <div className="translation-pending" role="status">
         <span>
-          {translation.error || (formula ? "公式转换失败" : "此段翻译失败")}
+          {translation.error || (formula ? "公式识别失败" : "此段翻译失败")}
         </span>
       </div>
     ) : null;
@@ -377,10 +377,10 @@ function TranslationContent({
           <div className="translation-formula-status" role="status">
             <span>
               {translation?.status === "failed"
-                ? translation.error || "公式转换失败"
+                ? translation.error || "公式识别失败"
                 : halted
-                  ? "图片转换已暂停"
-                  : "公式转换中…"}
+                  ? "图片识别已暂停"
+                  : "公式识别中…"}
             </span>
           </div>
         )}
@@ -434,7 +434,7 @@ function TranslationContent({
                 ? "未翻译"
                 : halted
                   ? "翻译已暂停"
-                  : "正在翻译中…"}
+                  : "翻译中…"}
           </span>
         </div>
       )}

@@ -1,0 +1,64 @@
+diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
+index 5dc39a0b063f93e1e865631adefdac830a53cb40..f5ceca3e33128bea751424fde9e25d95b1f35159 100644
+--- a/web/pdf_viewer.mjs
++++ b/web/pdf_viewer.mjs
+@@ -1814,6 +1814,7 @@ class AnnotationLayerBuilder {
+   #onAppend = null;
+   #eventAC = null;
+   #linksInjected = false;
++  #rendering = null;
+   constructor({
+     pdfPage,
+     linkService,
+@@ -1870,6 +1871,32 @@ class AnnotationLayerBuilder {
+       });
+       return;
+     }
++    // Fetching annotations can take the worker as long as extracting the
++    // page's text, and requests run one at a time. Zoom steps that redraw the
++    // page before the first fetch returns wait for it instead of queueing
++    // more, then apply their viewport through the update above.
++    if (this.#rendering) {
++      await this.#rendering.catch(() => {});
++      if (this._cancelled) {
++        return;
++      }
++      return this.render({
++        viewport,
++        intent,
++        structTreeLayer,
++        optionalContentConfigPromise
++      });
++    }
++    const rendering = this.#rendering = this.#render(viewport, intent, structTreeLayer, optionalContentConfigPromise);
++    try {
++      await rendering;
++    } finally {
++      if (this.#rendering === rendering) {
++        this.#rendering = null;
++      }
++    }
++  }
++  async #render(viewport, intent, structTreeLayer, optionalContentConfigPromise) {
+     const [annotations, hasJSActions, fieldObjects, optionalContentConfig] = await Promise.all([this.pdfPage.getAnnotations({
+       intent
+     }), this._hasJSActionsPromise, this._fieldObjectsPromise, optionalContentConfigPromise]);
+@@ -1910,6 +1937,9 @@ class AnnotationLayerBuilder {
+       });
+     }
+   }
++  get isRendering() {
++    return !!this.#rendering;
++  }
+   #initAnnotationLayer(viewport, structTreeLayer) {
+     this.annotationLayer = new AnnotationLayer({
+       div: this.div,
+@@ -7189,7 +7219,7 @@ class PDFPageView extends BasePDFPageView {
+       this.textLayer.cancel();
+       this.textLayer = null;
+     }
+-    if (this.annotationLayer && (!keepAnnotationLayer || !this.annotationLayer.div)) {
++    if (this.annotationLayer && (!keepAnnotationLayer || !this.annotationLayer.div && !this.annotationLayer.isRendering)) {
+       this.annotationLayer.cancel();
+       this.annotationLayer = null;
+       this._annotationCanvasMap = null;

@@ -53,6 +53,6 @@ export async function readingContext(
       : [];
   }
   if (new TextEncoder().encode(context).length > chatContextBytes)
-    throw new Error("引用原文超过 256 KB，请减少引用内容或分开提问。");
+    throw new Error("引用的内容太长了，请少选一点或分开提问。");
   return { context, references, readingLocation };
 }

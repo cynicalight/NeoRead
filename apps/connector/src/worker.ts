@@ -12,7 +12,7 @@ import { createScienceDirectResume, type ImportResult } from "./scienceDirectRes
 // Remove a rule left by an interrupted service worker before handling requests.
 const ready = clearCNKIRequestRule().then(
   () => null,
-  () => "无法初始化知网下载规则，请重新加载插件",
+  () => "知网收录准备失败，请刷新插件重试",
 );
 const bridge = "http://127.0.0.1:17841";
 async function save(
@@ -52,7 +52,7 @@ async function save(
     const doi = metadata.doi;
     const copy = typeof doi === "string" && doi ? await findPublishedCopy(doi, attempt?.signal) : null;
     if (!copy) return { ok: false, code: "pdf-unavailable",
-      error: "未取得本篇 PDF，也未找到可核实的公开出版版。请从论文页重新打开 PDF，或导入已下载的文件。" };
+      error: "没能获取到 PDF，请在页面重新打开，或手动下载后导入。" };
     blob = copy.blob;
     copyURL = copy.url;
   }
@@ -85,7 +85,7 @@ async function save(
     .catch(() => ({ error: `收录失败 (${response.status})` }));
   return response.ok
     ? { ok: true, document: data.document, warnings: copyURL
-        ? [...(data.warnings ?? []), `PDF 来源：公开仓储的出版版（${copyURL}）`]
+        ? [...(data.warnings ?? []), `已自动获取公开版本（${copyURL}）`]
         : data.warnings }
     : {
         ok: false,
@@ -152,16 +152,16 @@ chrome.runtime.onMessage.addListener(
         return { ok: true, ...(await readCNKIPage(m.url, m.sourceUrl)) };
       }
       if (!m.candidate)
-        throw new ConnectorError("invalid-request", "收录请求缺少论文信息");
+        throw new ConnectorError("invalid-request", "缺少论文信息，请重试");
       if (m.viewerTabId !== undefined) {
         const source = scienceDirectArticleURL(m.candidate.sourceUrl);
         if (!source || !Number.isSafeInteger(m.viewerTabId) || m.viewerTabId < 0)
-          throw new ConnectorError("invalid-viewer", "无法确认当前标签页的论文编号");
+          throw new ConnectorError("invalid-viewer", "无法识别当前页面的论文");
         await scienceDirect.begin({
           candidate: m.candidate, folders: m.folders || [], tags: m.tags || [],
           allowLarge: false, library: "papers",
         }, source, m.viewerTabId).catch(() => {
-          throw new ConnectorError("viewer-changed", "无法在当前标签页开始收录，请重新打开插件");
+          throw new ConnectorError("viewer-changed", "当前页面已变化，请重新打开插件再试");
         });
         return scienceDirect.resume(m.viewerTabId);
       }

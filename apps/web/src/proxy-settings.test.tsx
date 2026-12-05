@@ -106,8 +106,8 @@ it("checks ChatGPT with the unsaved draft without calling save", async () => {
     port: 7897,
   });
   expect(save).not.toHaveBeenCalled();
-  expect(host.textContent).toContain("HTTP 403 · 18 ms · 经代理");
-  expect(host.textContent).toContain("不代表 ChatGPT");
+  expect(host.textContent).toContain("已连通（状态码 403） · 18 ms · 经代理");
+  expect(host.textContent).toContain("目标网站拒绝了请求");
   await type("代理端口", "7898");
   expect(host.querySelector('[role="status"]')).toBeNull();
 });
@@ -172,7 +172,7 @@ it.each([
   ["direct", "直连", 16, "无法解析目标地址"],
   ["proxy", "经代理", 90, "TLS 证书验证失败"],
   ["proxy", "经代理", 3, "代理要求身份认证"],
-  ["unknown", "路由未知", 5, "无法完成连接检测"],
+  ["unknown", "方式未知", 5, "无法完成连接检测"],
 ])(
   "shows route and duration for a failed %s probe: %s",
   async (route, label, elapsedMs, message) => {

@@ -99,9 +99,8 @@ export async function startUpdateService(window: BrowserWindow) {
   const offerRestart = async (version: string) => {
     const selected = await dialog.showMessageBox(window, {
       type: "info",
-      message: `NeoRead ${version} 已准备就绪`,
-      detail:
-        "重启 NeoRead 即可完成更新。选择“稍后”时，会在退出 NeoRead 后自动安装。",
+      message: `NeoRead ${version} 已下载好`,
+      detail: "重启即可更新；点「稍后」会在下次退出时自动安装。",
       buttons: ["立即重启", "稍后"],
       defaultId: 0,
       cancelId: 1,
@@ -175,11 +174,11 @@ export async function startUpdateService(window: BrowserWindow) {
             await dialog.showMessageBox(window, {
               message:
                 result.status === "pending"
-                  ? "新版本安装包正在准备中"
-                  : "当前已是最新正式版",
+                  ? "新版本马上就绪"
+                  : "当前已是最新版本",
               detail:
                 result.status === "pending"
-                  ? "安装包上传完成后会再次检查，你也可以稍后手动重试。"
+                  ? "新版本正在准备中，请稍后再试。"
                   : `当前版本：${app.getVersion()}`,
             });
           return;

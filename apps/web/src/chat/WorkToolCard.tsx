@@ -275,12 +275,12 @@ export function WorkToolCard({
           <ToolSection title="结果">{displayJSON(work.result)}</ToolSection>
         )}
         {work.request && (
-          <ToolSection title="请求参数">
+          <ToolSection title="参数">
             {displayJSON(work.request)}
           </ToolSection>
         )}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 pb-1 pt-0.5 text-[11px] text-muted-foreground">
-          <span>{work.engine === "go" ? "NeoRead 工具" : "Pi 工具"}</span>
+          <span>{work.engine === "go" ? "NeoRead 工具" : "内置工具"}</span>
           {tool.url && /^https?:\/\//i.test(tool.url) && (
             <a
               className="text-current underline underline-offset-2"

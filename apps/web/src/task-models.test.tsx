@@ -98,7 +98,7 @@ it("saves the translation effort without touching chat", async () => {
   config.translationModels = { claude: "fable" };
   useReaderStore.setState({ aiConfig: config });
   await act(async () => root.render(<TaskModels disabled={false} />));
-  await choose("翻译 Effort", "Low");
+  await choose("翻译思考强度", "低");
   expect(config.translationEfforts).toEqual({ claude: { fable: "low" } });
   expect(config.efforts).toEqual({ claude: { opus: "high" } });
 });
@@ -179,9 +179,9 @@ it("disables effort for fixed models and keeps tunable models selectable", async
     },
   ]);
   await act(async () => root.render(<TaskModels disabled={false} />));
-  expect(trigger("问答 Effort").disabled).toBe(true);
-  expect(trigger("问答 Effort").textContent).toContain("固定／自动");
-  expect(trigger("翻译 Effort").disabled).toBe(false);
+  expect(trigger("问答思考强度").disabled).toBe(true);
+  expect(trigger("问答思考强度").textContent).toContain("固定／自动");
+  expect(trigger("翻译思考强度").disabled).toBe(false);
 });
 it.each(["codex", "claude", "kimi"])(
   "checks expiry only when the settings picker opens for %s",

@@ -214,9 +214,25 @@ export class PDFReaderAdapter implements ReaderAdapter {
         pageNumber / (this.pdf?.numPages || 1),
       );
     });
+    // The loading spinner is only for pages with no completed frame. A page's
+    // first render can show a partly drawn canvas, so a canvas element alone
+    // does not count; redraws keep the previous frame on screen until done.
+    const markPainted = ({ source }: { source?: { div?: HTMLElement } }) => {
+      const div = source?.div;
+      div?.toggleAttribute(
+        "data-painted",
+        !!div.querySelector(":scope > .canvasWrapper > canvas"),
+      );
+    };
+    this.bus.on("pagerender", markPainted);
     this.bus.on(
       "pagerendered",
-      (event: { error?: unknown; isDetailView?: boolean }) => {
+      (event: {
+        error?: unknown;
+        isDetailView?: boolean;
+        source?: { div?: HTMLElement };
+      }) => {
+        markPainted(event);
         if (event?.error && !this.renderErrorReported) {
           this.renderErrorReported = true;
           reportDiagnostic({
@@ -225,6 +241,9 @@ export class PDFReaderAdapter implements ReaderAdapter {
             detail: `pipeline=${pdfObjectColors(this.theme) ? "object-colors" : "original"}; layer=${event.isDetailView ? "detail" : "page"}`,
           });
         }
+        // A detail canvas sharpens part of a page already laid out; overlays
+        // are positioned relative to the page and need no repaint.
+        if (event?.isDetailView) return;
         this.paintHighlights();
         this.locationHighlight.paint();
         this.navigation.repaint();
@@ -235,7 +254,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       // Scan lines join the text layer before anything searches its text.
       if (event?.pageNumber) this.ocrText.paint(event.pageNumber);
       this.navigation.repaint();
-      this.figureLinks.repaint();
+      this.figureLinks.repaint(event?.pageNumber);
       this.locationHighlight.paint();
     });
     document.addEventListener("mouseup", this.onMouseUp);

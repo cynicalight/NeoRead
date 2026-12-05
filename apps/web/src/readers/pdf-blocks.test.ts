@@ -202,7 +202,7 @@ it("lets a double click select PDF text before focusing", () => {
     vi.advanceTimersByTime(500);
     expect(focus).not.toHaveBeenCalled();
     click(1);
-    vi.advanceTimersByTime(149);
+    vi.advanceTimersByTime(74);
     expect(focus).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(focus).toHaveBeenCalledOnce();

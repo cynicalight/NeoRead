@@ -112,7 +112,7 @@ it("uses chronological status ordering for variable timestamp precision", async 
   });
   // A newer complete status replaces the older queued one: only retranslation remains.
   expect(host.querySelectorAll("button")).toHaveLength(1);
-  expect(host.querySelector('[aria-label="重新解析并翻译"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="重新识别并翻译"]')).not.toBeNull();
 });
 
 it("shows only retranslation once complete and confirms it", async () => {
@@ -127,11 +127,11 @@ it("shows only retranslation once complete and confirms it", async () => {
   await render(1, ready);
   expect(host.querySelectorAll("button")).toHaveLength(1);
   const restart = () =>
-    host.querySelector<HTMLButtonElement>('[aria-label="重新解析并翻译"]')!;
+    host.querySelector<HTMLButtonElement>('[aria-label="重新识别并翻译"]')!;
   await act(async () => restart().click());
   const dialog = document.querySelector('[role="alertdialog"]')?.textContent;
-  expect(dialog).toContain("重新解析并翻译全文？");
-  expect(dialog).toContain("不受自动翻译页数上限限制");
+  expect(dialog).toContain("重新识别并翻译全文？");
+  expect(dialog).toContain("不受自动翻译页数限制");
   expect(api.setAssistance).not.toHaveBeenCalled();
   const dialogButton = (text: string) =>
     [
@@ -146,7 +146,7 @@ it("shows only retranslation once complete and confirms it", async () => {
   });
   await act(async () => restart().click());
   vi.mocked(api.setAssistance).mockRejectedValueOnce(new Error("暂时无法开始"));
-  await act(async () => dialogButton("开始重新解析并翻译").click());
+  await act(async () => dialogButton("开始重新识别并翻译").click());
   expect(toast.error).toHaveBeenCalledWith("暂时无法开始");
   expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
   vi.mocked(api.setAssistance).mockResolvedValueOnce({
@@ -155,11 +155,11 @@ it("shows only retranslation once complete and confirms it", async () => {
     status: "queued",
     updatedAt: "2026-10-17T00:00:00Z",
   });
-  await act(async () => dialogButton("开始重新解析并翻译").click());
+  await act(async () => dialogButton("开始重新识别并翻译").click());
   expect(api.setAssistance).toHaveBeenLastCalledWith("book", "retranslate");
-  expect(toast.success).toHaveBeenCalledWith("已开始重新解析并翻译全文");
+  expect(toast.success).toHaveBeenCalledWith("已开始重新识别并翻译全文");
   expect(host.textContent).toContain("暂停重译");
-  expect(host.querySelector('[aria-label="重新解析并翻译"]')).toBeNull();
+  expect(host.querySelector('[aria-label="重新识别并翻译"]')).toBeNull();
 });
 
 it("offers continuation when an interrupted retranslation still has readable old text", async () => {
@@ -169,7 +169,7 @@ it("offers continuation when an interrupted retranslation still has readable old
     startedAt: "2026-10-17T00:00:00Z",
   });
   expect(host.textContent).toContain("继续重译");
-  expect(host.querySelector('[aria-label="重新解析并翻译"]')).toBeNull();
+  expect(host.querySelector('[aria-label="重新识别并翻译"]')).toBeNull();
 });
 
 it.each([
@@ -215,7 +215,7 @@ it.each(["queued", "running"] as const)(
   async (status) => {
     await render(1, { ...paused, phase: "learning", enabled: true, status });
     expect(host.textContent).toContain(
-      status === "queued" ? "等待解析" : "解析中",
+      status === "queued" ? "等待识别" : "识别中",
     );
     const button = host.querySelector<HTMLButtonElement>("button")!;
     expect(button.disabled).toBe(true);
@@ -232,7 +232,7 @@ it("retries paper parsing without labelling it as translation", async () => {
     status: "failed",
     autoTranslateMaxPages: 0,
   });
-  expect(host.textContent).toContain("重试解析");
+  expect(host.textContent).toContain("重试识别");
   await act(async () =>
     host.querySelector<HTMLButtonElement>("button")!.click(),
   );
