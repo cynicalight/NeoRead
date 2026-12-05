@@ -9,6 +9,13 @@ import {
   noteAnchorsChanged,
   visibleIn,
 } from "./note-anchors";
+import {
+  addFigureNoteAnchors,
+  createFigureNoteMarker,
+  figureNoteAttribute,
+  figureNotes,
+  setFigureNoteIds,
+} from "./figure-notes";
 import { api } from "@neoread/api";
 import type {
   Annotation,
@@ -68,6 +75,8 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   /** Last range of each annotation that has note text. */
   private noted: { id: string; range: Range; color: string }[] = [];
   private noteLayer = document.createElement("div");
+  /** Badges on noted images; images cannot hold children, so they sit here. */
+  private figureLayer = document.createElement("div");
   private focus: EPUBLocation[] = [];
   /**
    * One CSS highlight per mark style, named once. Per-annotation names made
@@ -125,6 +134,15 @@ export class EPUBReaderAdapter implements ReaderAdapter {
         const visible = visibleIn(container, rect);
         return visible && { rect: visible, scale: 1 };
       }),
+    );
+    signal.addEventListener("abort", addFigureNoteAnchors(container));
+    // A loading image has no size yet; place its badge once it has one.
+    container.addEventListener(
+      "load",
+      (event) => {
+        if (event.target instanceof HTMLImageElement) this.placeFigures();
+      },
+      { capture: true, signal },
     );
     container.addEventListener("scroll", this.onScroll, {
       passive: true,
@@ -300,7 +318,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     if (typeof ResizeObserver !== "undefined") {
       this.width = this.container.clientWidth;
       this.resize = new ResizeObserver(() => {
-        if (this.container.closest("[inert]")) return;
+        if (this.container.closest("[inert], [data-background]")) return;
         // Restore the scroll position before writing note markers so the
         // anchor read does not force a second layout.
         this.preserveAnchor();
@@ -915,6 +933,8 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   };
   private hoverAnnotation = (event: PointerEvent) => {
     const target = event.target instanceof Element ? event.target : null;
+    // The badge reports its own annotation hover.
+    if (target?.closest(`[${figureNoteAttribute}]`)) return;
     if (
       !target ||
       event.buttons ||
@@ -1098,9 +1118,52 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       ),
     ].join("\n");
   }
+  /** One badge in the top-right corner of each noted image. */
+  private placeFigures() {
+    const layer = this.figureLayer;
+    const figures = figureNotes(this.annotations, this.blocks);
+    if (!figures.size) {
+      if (layer.parentElement) {
+        layer.replaceChildren();
+        layer.remove();
+      }
+      return;
+    }
+    const stale = new Map<string, HTMLElement>();
+    for (const marker of layer.querySelectorAll<HTMLElement>(
+      ":scope > .figure-note-marker",
+    ))
+      stale.set(marker.dataset.blockId!, marker);
+    const view = this.container.getBoundingClientRect();
+    for (const [id, ids] of figures) {
+      const rect = epubBlockRect(this.container, id);
+      if (!rect) continue;
+      let marker = stale.get(id);
+      stale.delete(id);
+      if (marker) setFigureNoteIds(marker, ids);
+      else {
+        marker = createFigureNoteMarker(ids, () => ({
+          hover: this.events.annotationHover,
+          select: this.events.annotation,
+        }));
+        marker.dataset.blockId = id;
+        layer.append(marker);
+      }
+      marker.style.left = `${rect.left + rect.width - view.left + this.container.scrollLeft}px`;
+      marker.style.top = `${rect.top - view.top + this.container.scrollTop}px`;
+      marker.style.setProperty(
+        "--annotation-color",
+        this.annotations.find((a) => a.id === ids[0])?.color || "#facc15",
+      );
+    }
+    for (const marker of stale.values()) marker.remove();
+    layer.className = "epub-web-figure-layer";
+    if (layer.parentElement !== this.container) this.container.append(layer);
+  }
   /** Marks the end of each annotation that has a note. */
   private placeNotes() {
     const layer = this.noteLayer;
+    this.placeFigures();
     noteAnchorsChanged();
     // Measuring would force a layout on every repaint; skip it without notes.
     if (!this.noted.length) {

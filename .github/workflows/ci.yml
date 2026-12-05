@@ -32,6 +32,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test:go
+      - name: Fetch the pinned PDFium library for the rendering tests
+        run: node apps/processor/prepare-pdfium.mjs
       - name: Test shared and macOS code
         run: pnpm exec vitest run --exclude "apps/desktop/main/windows-proxy*.test.ts"
 
@@ -69,6 +71,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Test the Windows PATH installer
         run: pnpm exec vitest run apps/desktop/main/command-line.windows.test.ts
+      - name: Test Pi Work with native PowerShell
+        run: pnpm exec vitest run apps/agent/src/runtime.test.ts -t "Work exposes"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: apps/server/go.mod

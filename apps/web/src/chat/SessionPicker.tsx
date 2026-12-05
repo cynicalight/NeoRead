@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Check, LoaderCircle, Plus, Pencil, Trash2 } from "lucide-react";
 import { api } from "@neoread/api";
 import type { DocumentChatSession } from "@neoread/core";
+import { SessionModePicker } from "./SessionModePicker";
 import { createDocumentChatSession } from "./create-session";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -20,7 +21,6 @@ import {
 import {
   AlertDialog,
   AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -44,8 +44,11 @@ type SessionActions = {
   onDelete: (id: string) => Promise<void>;
 };
 type DocumentActions = {
+  current?: DocumentChatSession;
   documentId: string;
   provider: string;
+  running?: boolean;
+  workContext?: HTMLElement | null;
   onRefresh: () => Promise<void>;
 };
 type SessionPickerProps = {
@@ -196,6 +199,17 @@ export function SessionPicker(props: SessionPickerProps) {
             ))}
           </SelectContent>
         </Select>
+        {"documentId" in props && props.current && (
+          <SessionModePicker
+            key={props.current.id}
+            session={props.current}
+            workContext={props.workContext}
+            disabled={
+              props.running || saving || props.current.latestRun?.status === "running"
+            }
+            onRefresh={props.onRefresh}
+          />
+        )}
         <Button
           variant="ghost"
           size="icon-xs"
@@ -251,15 +265,14 @@ export function SessionPicker(props: SessionPickerProps) {
           if (!next && !saving) setDeleting(undefined);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent showCloseButton={!saving}>
           <AlertDialogHeader>
             <AlertDialogTitle>删除会话？</AlertDialogTitle>
             <AlertDialogDescription>
               “{deleting?.title}”中的所有对话将被删除，且无法恢复。
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={saving}>取消</AlertDialogCancel>
+          <AlertDialogFooter variant="action">
             <AlertDialogAction
               variant="destructive"
               disabled={saving}

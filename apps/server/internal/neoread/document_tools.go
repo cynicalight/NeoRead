@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 )
 
 type readingToolHandler func(*documentToolCall, context.Context, json.RawMessage) error
@@ -28,9 +29,11 @@ func readingTool(name, description, schema string, vision bool, handler readingT
 	}
 }
 
+const documentSearchQueryMaxLength = 512
+
 var readingTools = agentToolRegistry{
 	readingTool("get_outline", "Read the current document overview, original terms, sections, and coverage. Overview is derived navigation, not a verbatim source. Use sectionId or firstBlockId to inspect original text when needed.", `{"type":"object","properties":{"cursor":{"type":"string"}},"additionalProperties":false}`, false, (*documentToolCall).getOutline),
-	readingTool("search_document", "Search all extracted original text in the current document. Use short keywords; try alternate terms or languages when necessary. Returned excerpts are original evidence and may be cited directly as [blockId]; use read_passage only when more context or neighboring conditions are needed. Do not invent S labels. Omit limit for all matches or set it to the number you need.", `{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":512},"limit":{"type":"integer","minimum":1}},"required":["query"],"additionalProperties":false}`, false, (*documentToolCall).searchDocument),
+	readingTool("search_document", "Search all extracted original text in the current document. Use short keywords; try alternate terms or languages when necessary. Returned excerpts are original evidence and may be cited directly as [blockId]; use read_passage only when more context or neighboring conditions are needed. Do not invent S labels. Omit limit for all matches or set it to the number you need.", fmt.Sprintf(`{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":%d},"limit":{"type":"integer","minimum":1}},"required":["query"],"additionalProperties":false}`, documentSearchQueryMaxLength), false, (*documentToolCall).searchDocument),
 	readingTool("read_passage", "Read original text by exactly one selector: blockId (with neighbors), sectionId, PDF fromPage/toPage, or full=true. Ranges are returned in full source order; cursor can resume an explicitly selected range. Cite returned sourceId only. A short paper can be read in one call; a range may span many paragraphs.", `{"type":"object","properties":{"blockId":{"type":"string"},"before":{"type":"integer","minimum":0,"maximum":3},"after":{"type":"integer","minimum":0,"maximum":3},"sectionId":{"type":"string"},"fromPage":{"type":"integer","minimum":1},"toPage":{"type":"integer","minimum":1},"full":{"type":"boolean"},"cursor":{"type":"string"}},"additionalProperties":false}`, false, (*documentToolCall).readPassage),
 	readingTool("read_pdf_pages", "View original PDF pages as images to inspect figures, tables, formulas, scans and layout. Request one or several 1-based page numbers in pages. Images have page labels and source IDs. If remainingPages is nonempty, request those next. Use text tools for ordinary prose; never guess unread visual details.", `{"type":"object","properties":{"pages":{"type":"array","items":{"type":"integer","minimum":1},"minItems":1}},"required":["pages"],"additionalProperties":false}`, true, (*documentToolCall).readPDFPages),
 }
@@ -167,8 +170,29 @@ func (a *documentAgent) check(ctx context.Context) error {
 	}
 	return nil
 }
+
+const defaultToolArgumentMaxBytes = 4096
+
+// Keep the bridge and tool decoder on the same serialized-argument limit.
+func toolArgumentMaxBytes(name string) int {
+	if name == "workspace_write" || name == "workspace_edit" {
+		return workspaceToolArguments
+	}
+	switch name {
+	case "propose_paper_edits", "propose_note_update", "propose_annotation":
+		return proposalArgumentMaxBytes
+	case webFetchTool:
+		return webFetchArgumentMaxBytes
+	}
+	return defaultToolArgumentMaxBytes
+}
+
 func strictToolArguments(raw json.RawMessage, v any) error {
-	if len(raw) == 0 || len(raw) > 4096 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	return strictToolArgumentsWithin(raw, v, defaultToolArgumentMaxBytes)
+}
+
+func strictToolArgumentsWithin(raw json.RawMessage, v any, maxBytes int) error {
+	if len(raw) == 0 || len(raw) > maxBytes || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return fmt.Errorf("invalid arguments")
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
@@ -313,7 +337,7 @@ func (call *documentToolCall) searchDocument(ctx context.Context, args json.RawM
 		Query string `json:"query"`
 		Limit int    `json:"limit"`
 	}
-	if strictToolArguments(args, &q) != nil || len(q.Query) > 512 || strings.TrimSpace(q.Query) == "" || q.Limit < 0 {
+	if strictToolArguments(args, &q) != nil || utf8.RuneCountInString(q.Query) > documentSearchQueryMaxLength || strings.TrimSpace(q.Query) == "" || q.Limit < 0 {
 		return errInvalidReadingArguments
 	}
 	if q.Limit == 0 {

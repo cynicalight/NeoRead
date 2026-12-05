@@ -237,7 +237,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8
        return;
      }
 diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
-index 29b3492cd9cb0869a906785739c34fc364ec1c17..4915556821bf4fc13507e7488bb18ea1c2c1857d 100644
+index 29b3492cd9cb0869a906785739c34fc364ec1c17..0c67cec14063c3399c95738da0672aca5dae44ce 100644
 --- a/web/pdf_viewer.mjs
 +++ b/web/pdf_viewer.mjs
 @@ -5044,8 +5044,11 @@ class BasePDFPageView extends RenderableView {
@@ -333,3 +333,17 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..4915556821bf4fc13507e7488bb18ea1
      }
      for (const view of this.#buffer) {
        if (!visible.ids.has(view.id)) {
+@@ -9644,9 +9669,11 @@ class PDFViewer {
+     });
+   }
+   #updateContainerHeightCss(height = this.container.clientHeight) {
+-    if (height !== this.#previousContainerHeight) {
++    // NeoRead keeps hidden readers mounted. Writing the root element restyled
++    // every open document on each tab switch, and hidden viewers report 0.
++    if (height && height !== this.#previousContainerHeight) {
+       this.#previousContainerHeight = height;
+-      docStyle.setProperty("--viewer-container-height", `${height}px`);
++      this.container.style.setProperty("--viewer-container-height", `${height}px`);
+     }
+   }
+   #resizeObserverCallback(entries) {

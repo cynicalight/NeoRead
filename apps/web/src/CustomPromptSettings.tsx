@@ -5,6 +5,7 @@ import { Textarea } from "@neoread/ui/components/textarea";
 import { toast } from "sonner";
 import {
   Dialog,
+  DialogFooter,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -172,14 +173,7 @@ export function CustomPromptSettings() {
                 </p>
               )}
             </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setOpen(false)}
-              >
-                取消
-              </Button>
+            <DialogFooter variant="action">
               <Button
                 type="submit"
                 disabled={
@@ -188,7 +182,7 @@ export function CustomPromptSettings() {
               >
                 保存
               </Button>
-            </div>
+            </DialogFooter>
           </form>
         </DialogContent>
       </Dialog>

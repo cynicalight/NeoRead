@@ -54,6 +54,7 @@ vi.mock("@neoread/ui/components/dialog", () => {
     Dialog: ({ open, children }: { open: boolean; children: ReactNode }) =>
       open ? <div>{children}</div> : null,
     DialogContent: Content,
+    DialogFooter: Content,
     DialogHeader: Content,
     DialogTitle: Content,
     DialogDescription: Content,
@@ -711,7 +712,6 @@ it("saves the last navigated ready agent when the previous save is still running
 });
 
 it.each([
-  ["多文档标签页", "documentTabs"],
   ["自动复制选中文字", "autoCopySelection"],
   ["原文译文悬停关联", "linkTranslationAnnotations"],
   ["点击段落聚焦", "blockFocus"],

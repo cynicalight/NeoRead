@@ -120,6 +120,13 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 		fail(w, 409, "当前会话正在运行")
 		return
 	}
+	if session.WorkDirectory != "" {
+		if directory, err := resolveChatWorkDirectory(session.WorkDirectory); err != nil || directory != session.WorkDirectory {
+			s.chatMu.Unlock()
+			fail(w, 409, "工作区目录已变化或不可用，请重新选择")
+			return
+		}
+	}
 	if len(s.chatRuns) >= maxConcurrentChats {
 		s.chatMu.Unlock()
 		fail(w, 429, "最多同时运行 4 个会话，请等待一个会话结束")
@@ -182,7 +189,7 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 	s.chatRuns[sessionID] = run
 	s.chatMu.Unlock()
 	s.logSkillAttachment(ctx, skill)
-	chat := &chatInput{Mentions: user.Mentions, WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
+	chat := &chatInput{Mentions: user.Mentions, WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
 	chat.piRunID = record.ID
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }

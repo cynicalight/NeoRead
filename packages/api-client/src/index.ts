@@ -41,6 +41,7 @@ import type {
   OverviewJob,
   TagBoard,
   DocumentLocation,
+  LibraryResourceRef,
   Annotation,
   SearchResult,
   Provider,
@@ -946,6 +947,15 @@ export const api = {
     }),
   streamLibraryChat,
   streamLibraryChatRun,
+  chooseChatWorkDirectory: (signal?: AbortSignal) =>
+    request<{ directory: string }>("/api/chat-workspaces/choose-directory", {
+      method: "POST",
+      signal,
+    }),
+  chatWorkspaces: (signal?: AbortSignal) =>
+    request<components["schemas"]["ChatWorkspace"][]>("/api/chat-workspaces", {
+      signal,
+    }),
   chatSessions: (id: string, signal?: AbortSignal) =>
     request<DocumentChatSession[]>(`/api/documents/${id}/chat-sessions`, {
       signal,
@@ -958,7 +968,7 @@ export const api = {
   updateChatSession: (
     id: string,
     sessionId: string,
-    patch: { title?: string; provider?: string },
+    patch: components["schemas"]["UpdateDocumentChatSession"],
   ) =>
     request<DocumentChatSession>(
       `/api/documents/${id}/chat-sessions/${sessionId}`,
@@ -1015,6 +1025,19 @@ export const api = {
     request<SourceReference>(
       `/api/documents/${encodeURIComponent(id)}/chat-sessions/${encodeURIComponent(session)}/runs/${encodeURIComponent(run)}/read-sources/${encodeURIComponent(attempt)}/${encodeURIComponent(source)}`,
       { signal },
+    ),
+  resolveLibraryPassage: (resource: LibraryResourceRef) =>
+    request<DocumentLocation>(
+      `/api/documents/${encodeURIComponent(resource.documentId)}/library-passage`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          blockId: resource.blockId,
+          page: resource.page,
+          href: resource.href,
+          contentHash: resource.contentHash,
+        }),
+      },
     ),
   validateEvidence: (
     id: string,
@@ -1115,10 +1138,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ from, to, paperPreferences }),
     }),
-  changeLibraryTag: (library: LibraryMode, from: string, to?: string) =>
+  changeLibraryTag: (
+    library: LibraryMode,
+    from: string,
+    to?: string,
+    expectedDocumentIds?: string[],
+  ) =>
     request<{ changed: number }>(`/api/libraries/${library}/tags`, {
       method: "POST",
-      body: JSON.stringify(to === undefined ? { from } : { from, to }),
+      body: JSON.stringify({ from, to, expectedDocumentIds }),
     }),
   backfillPaperTitles: () =>
     request<{ translated: number; failed: number }>(

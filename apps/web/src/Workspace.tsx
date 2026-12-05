@@ -24,10 +24,12 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from "react";
+import { createPortal } from "react-dom";
 import {
   Languages,
   ArrowLeft,
   BookOpen,
+  FolderOpen,
   PanelLeft,
   ChevronLeft,
   ChevronRight,
@@ -108,6 +110,12 @@ import { ChatCommandInput } from "./chat/ChatCommandInput";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
 import { ImagePreview, imageLabel } from "./ImagePreview";
+import { takeBlockActionAnchor } from "./BlockActions";
+import {
+  figureBlock,
+  figureImages,
+  figureSelection,
+} from "./readers/figure-notes";
 import { readingContext } from "./chat/reading-context";
 import { referenceLabel } from "./references";
 import { ReferenceNavigation } from "./reference-navigation";
@@ -131,7 +139,7 @@ import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { EPUBReadingView } from "./translation/EPUBReadingView";
 import { PDFReadingView } from "./translation/PDFReadingView";
 import type { ReadingMode } from "./translation/reading-mode";
-import { useReaderStore } from "./store";
+import { documentTabsShown, useReaderStore } from "./store";
 import { scheduleProgress, flushProgress } from "./progress";
 import { pdfModeLocation, savePDFProgress } from "./pdf-progress";
 import { ReadingTextControls } from "./ReadingTextControls";
@@ -267,30 +275,34 @@ export function Workspace({
       ? pdfModeLocation(doc.progress, theme.textReflow === true)
       : doc.progress,
   );
-  const lastReadingLocation = useRef(doc.progress);
   const pdfProgress = useRef(
     doc.progress?.type === "pdf" ? doc.progress : undefined,
   );
-  const resumeReading = useRef(false);
+  // Background tabs keep their scroll position; only a PDF reflow switch made
+  // in another tab moves this reader to the other view's saved position.
+  const hiddenReflow = useRef<boolean | null>(null);
   useEffect(() => {
+    const reflow = theme.textReflow === true;
     if (!active) {
-      resumeReading.current = true;
+      hiddenReflow.current ??= reflow;
       return;
     }
-    const position =
-      doc.type === "pdf"
-        ? pdfModeLocation(pdfProgress.current, theme.textReflow === true)
-        : lastReadingLocation.current;
-    if (resumeReading.current && adapter) {
-      resumeReading.current = false;
-      if (position)
-        void adapter.goTo(position).catch((e) => toast.error(e.message));
-    }
+    const changed =
+      hiddenReflow.current !== null && hiddenReflow.current !== reflow;
+    hiddenReflow.current = null;
+    if (!changed || doc.type !== "pdf" || !adapter) return;
+    const position = pdfModeLocation(pdfProgress.current, reflow);
+    if (position)
+      void adapter.goTo(position).catch((e) => toast.error(e.message));
   }, [active, adapter, doc.type, theme.textReflow]);
   const [translationSelection, setTranslationSelection] =
     useState<ReaderSelection | null>(null);
   const [selection, setSelection] = useState<ReaderSelection | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const notedFigures = useMemo(
+    () => figureImages(annotations, blocks),
+    [annotations, blocks],
+  );
   const annotationSaving = useRef(false);
   const [noteSaving, setNoteSaving] = useState(false);
   const selectionClipboard = useSelectionClipboard(theme.autoCopySelection);
@@ -416,6 +428,8 @@ export function Workspace({
   }
   const currentSession =
     sessions.find((s) => s.id === preferred) ?? sessions[0];
+  const workMode = currentSession?.mode === "work";
+  const [workContext, setWorkContext] = useState<HTMLDivElement | null>(null);
   const provider = aiConfig?.primary ?? "";
   const webSearch = webSearchEnabled(provider, aiConfig?.webSearch);
   const sessionListSerial = useRef(0);
@@ -664,6 +678,13 @@ export function Workspace({
         setRight(true);
         setRightTab("notes");
       } else toast.info("这条批注已不存在，已打开文档");
+    } else if (linkTarget.location?.type === doc.type) {
+      const position = linkTarget.location;
+      void (
+        adapter.focusLocation
+          ? adapter.focusLocation(position)
+          : adapter.goTo(position)
+      ).catch(() => toast.info("原文位置无法打开，已打开文档"));
     } else if (linkTarget.page && doc.type === "pdf")
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })
@@ -679,7 +700,6 @@ export function Workspace({
   ]);
   const saveLocation = (next: DocumentLocation, percent: number) => {
     if (!active) return;
-    lastReadingLocation.current = next;
     setTranslationSelection(null);
     setLocation(next);
     if (navigationRef.current?.settle()) setReturnLocation(undefined);
@@ -1050,6 +1070,23 @@ export function Workspace({
         : "请解释这段原文的含义，区分原文结论与你的补充说明。",
       translation ? [source, translation] : [source],
     );
+  // A figure has one note: its badge's note opens for editing instead.
+  const noteFigure = (block: PDFBlock | EPUBReadingBlock) => {
+    const anchor = takeBlockActionAnchor();
+    if (!anchor) return;
+    const existing = annotations.find((a) => figureBlock(a, [block]));
+    if (existing) {
+      editAnnotationNote(existing, anchor);
+      return;
+    }
+    setHoveredAnnotation(null);
+    setNoteKind("note");
+    setEditingAnnotation(null);
+    setNoteSelection(figureSelection(block));
+    setNote("");
+    setNoteAnchor(anchor);
+    adapter?.clearSelection();
+  };
   const blockAction = (
     block: PDFBlock,
     action: PDFBlockAction,
@@ -1078,6 +1115,10 @@ export function Workspace({
           },
           translation,
         );
+      return;
+    }
+    if (action === "note") {
+      noteFigure(block);
       return;
     }
     const image: ImageAttachment = {
@@ -1139,6 +1180,10 @@ export function Workspace({
           },
           translation,
         );
+      return;
+    }
+    if (action === "note") {
+      noteFigure(block);
       return;
     }
     const image: ImageAttachment = {
@@ -1273,98 +1318,158 @@ export function Workspace({
     setAnnotationTarget(null);
     void flushProgress().catch((e) => toast.error(e.message));
   }, [active, adapter]);
+  const tabsShown = useReaderStore(documentTabsShown);
+  // With document tabs, the active reader's controls live in the tab bar.
+  const [tabHosts, setTabHosts] = useState<{
+    actions: HTMLElement;
+    nav: HTMLElement;
+    tab: HTMLElement;
+  } | null>(null);
+  useLayoutEffect(() => {
+    const actions =
+      active && tabsShown
+        ? document.getElementById("document-tabbar-actions")
+        : null;
+    const nav = actions && document.getElementById("document-tabbar-nav");
+    const tab = actions
+      ? document.getElementById(`document-tab-tools-${doc.id}`)
+      : null;
+    setTabHosts(actions && nav && tab ? { actions, nav, tab } : null);
+  }, [active, tabsShown, doc.id]);
+  const back = () => {
+    void flushProgress()
+      .then(onBack)
+      .catch((e) => toast.error(e.message));
+  };
+  const overviewLabel = "文档概要";
+  const actions = (
+    <div className="toolbar-actions">
+      {returnLocation && (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={referenceBusy}
+          title={`返回阅读位置（${label(bindings.returnLocation)}）`}
+          onClick={() => void returnFromReference()}
+        >
+          <ArrowLeft className="size-3" />
+          返回阅读位置
+        </Button>
+      )}
+      <div ref={setReadingToolbar} data-tour="reading-modes" />
+      <IconButton label="添加书签" onClick={() => void annotate("bookmark")}>
+        <BookmarkPlus />
+      </IconButton>
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button size="icon-sm" variant="ghost" aria-label="阅读外观" />
+          }
+        >
+          <Type />
+        </PopoverTrigger>
+        <PopoverContent className="w-80">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-medium">阅读外观</h3>
+            <div ref={setSourceAutoCenterToolbar} />
+          </div>
+          <div className="space-y-4">
+            <AppearancePicker theme={theme} setTheme={setTheme} />
+            <ReadingTextControls
+              theme={theme}
+              setTheme={setTheme}
+              docType={doc.type}
+              readingMode={readingMode}
+            />
+          </div>
+        </PopoverContent>
+      </Popover>
+      <span className="toolbar-divider" />
+      <IconButton
+        label="Agent 与批注"
+        active={right}
+        expanded={right}
+        onClick={() => setRight(!right)}
+      >
+        <Sparkles />
+      </IconButton>
+      <IconButton label="设置" onClick={onSettings}>
+        <Settings2 />
+      </IconButton>
+    </div>
+  );
   return (
     <div className="workspace">
-      <header className="neoread-toolbar">
-        <div className="neoread-title-group">
-          <IconButton
-            label="返回书库"
-            onClick={() => {
-              void flushProgress()
-                .then(onBack)
-                .catch((e) => toast.error(e.message));
-            }}
-          >
-            <ArrowLeft />
-          </IconButton>
-          <IconButton
-            label="目录与搜索"
-            active={left}
-            expanded={left}
-            onClick={() => setLeft(!left)}
-          >
-            <PanelLeft />
-          </IconButton>
-          <IconButton label="文档概要" onClick={() => setOverviewOpen(true)}>
-            <BookOpen />
-          </IconButton>
-          <span className="toolbar-divider" />
-          <span className="neoread-title" title={doc.title}>
-            {doc.title}
-          </span>
-          <Badge variant="secondary">{doc.type.toUpperCase()}</Badge>
-        </div>
-        <div className="toolbar-actions">
-          {returnLocation && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={referenceBusy}
-              title={`返回阅读位置（${label(bindings.returnLocation)}）`}
-              onClick={() => void returnFromReference()}
-            >
-              <ArrowLeft className="size-3" />
-              返回阅读位置
-            </Button>
+      {tabsShown ? (
+        <>
+          {/* Background readers keep their controls mounted but out of layout,
+              so the reading views keep a toolbar host. */}
+          {tabHosts ? (
+            createPortal(actions, tabHosts.actions)
+          ) : (
+            <div hidden>{actions}</div>
           )}
-          <div ref={setReadingToolbar} data-tour="reading-modes" />
-          <span className="toolbar-divider" />
-          <IconButton
-            label="添加书签"
-            onClick={() => void annotate("bookmark")}
-          >
-            <BookmarkPlus />
-          </IconButton>
-          <Popover>
-            <PopoverTrigger
-              render={
-                <Button size="icon-sm" variant="ghost" aria-label="阅读外观" />
-              }
+          {tabHosts &&
+            createPortal(
+              <Button
+                className="document-tab-tool"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={overviewLabel}
+                title={overviewLabel}
+                onClick={() => setOverviewOpen(true)}
+              >
+                <BookOpen className="size-3" />
+              </Button>,
+              tabHosts.tab,
+            )}
+          {tabHosts &&
+            createPortal(
+              <IconButton
+                label="目录与搜索"
+                active={left}
+                expanded={left}
+                onClick={() => setLeft(!left)}
+              >
+                <PanelLeft />
+              </IconButton>,
+              tabHosts.nav,
+            )}
+        </>
+      ) : (
+        <header className="neoread-toolbar">
+          <div className="neoread-title-group">
+            <IconButton label="返回书库" onClick={back}>
+              <ArrowLeft />
+            </IconButton>
+            <IconButton
+              label="目录与搜索"
+              active={left}
+              expanded={left}
+              onClick={() => setLeft(!left)}
             >
-              <Type />
-            </PopoverTrigger>
-            <PopoverContent className="w-80">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-medium">阅读外观</h3>
-                <div ref={setSourceAutoCenterToolbar} />
-              </div>
-              <div className="space-y-4">
-                <AppearancePicker theme={theme} setTheme={setTheme} />
-                <ReadingTextControls
-                  theme={theme}
-                  setTheme={setTheme}
-                  docType={doc.type}
-                  readingMode={readingMode}
-                />
-              </div>
-            </PopoverContent>
-          </Popover>
-          <IconButton
-            label="Agent 与批注"
-            active={right}
-            expanded={right}
-            onClick={() => setRight(!right)}
-          >
-            <Sparkles />
-          </IconButton>
-          <IconButton label="设置" onClick={onSettings}>
-            <Settings2 />
-          </IconButton>
-        </div>
-      </header>
+              <PanelLeft />
+            </IconButton>
+            <IconButton
+              label={overviewLabel}
+              onClick={() => setOverviewOpen(true)}
+            >
+              <BookOpen />
+            </IconButton>
+            <span className="toolbar-divider" />
+            <span className="neoread-title" title={doc.title}>
+              {doc.title}
+            </span>
+            <Badge variant="secondary">{doc.type.toUpperCase()}</Badge>
+          </div>
+          {actions}
+        </header>
+      )}
       <ResizablePanelGroup
         orientation="horizontal"
         className="neoread-panels"
+        // react-resizable-panels clips the group, cutting the tray shadows.
+        style={{ overflow: "visible" }}
         elementRef={panelGroup}
         defaultLayout={initialLayout.current}
         onLayoutChanged={(sizes, { isUserInteraction }) => {
@@ -1707,7 +1812,8 @@ export function Workspace({
                   sessions={sessions}
                   current={currentSession}
                   provider={provider}
-
+                  running={sending}
+                  workContext={workContext}
                   onChange={selectSession}
                   onRefresh={refreshSessions}
                 />
@@ -1765,46 +1871,79 @@ export function Workspace({
                     </LiveSourceReferences>
                   )}
                   empty={
-                    <div className="chat-empty">
-                      <Button
-                        variant="outline"
-                        className="suggestion"
-                        disabled={!adapter}
-                        onClick={() =>
-                          void send(
-                            doc.type === "epub"
-                              ? "请总结当前章节的核心内容，并列出值得思考的问题。"
-                              : "请总结当前 PDF 页的主要内容，保留重要术语。",
-                            [],
-                            true,
-                          )
-                        }
-                      >
-                        <BookOpen />
-                        总结当前{doc.type === "epub" ? "章节" : "页面"}
-                        <ArrowLeft className="ml-auto rotate-180" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        className="suggestion"
-                        disabled={!adapter}
-                        onClick={() =>
-                          void send(
-                            "请找出当前内容的核心概念，并用简明的语言解释。",
-                            [],
-                            true,
-                          )
-                        }
-                      >
-                        <MessageSquare />
-                        解释核心概念
-                        <ArrowLeft className="ml-auto rotate-180" />
-                      </Button>
-                      <CustomPrompts
-                        disabled={!adapter || sending || aiModelSaving}
-                        onSend={(prompt) => void send(prompt, [], true)}
-                      />
-                    </div>
+                    workMode ? (
+                      <div className="chat-empty work-quick-actions">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={sending}
+                          onClick={() => {
+                            setPrompt(
+                              "列出当前工作区的顶层文件和文件夹，并简要说明它们的用途。",
+                            );
+                            composeInput.current?.focus();
+                          }}
+                        >
+                          <FolderOpen />
+                          查看工作区文件
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={!adapter || sending}
+                          onClick={() => {
+                            setPrompt(
+                              "阅读当前文档，将主要内容整理成 Markdown 笔记并保存到工作区。",
+                            );
+                            composeInput.current?.focus();
+                          }}
+                        >
+                          <BookOpen />
+                          整理文档笔记
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="chat-empty">
+                        <Button
+                          variant="outline"
+                          className="suggestion"
+                          disabled={!adapter}
+                          onClick={() =>
+                            void send(
+                              doc.type === "epub"
+                                ? "请总结当前章节的核心内容，并列出值得思考的问题。"
+                                : "请总结当前 PDF 页的主要内容，保留重要术语。",
+                              [],
+                              true,
+                            )
+                          }
+                        >
+                          <BookOpen />
+                          总结当前{doc.type === "epub" ? "章节" : "页面"}
+                          <ArrowLeft className="ml-auto rotate-180" />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          className="suggestion"
+                          disabled={!adapter}
+                          onClick={() =>
+                            void send(
+                              "请找出当前内容的核心概念，并用简明的语言解释。",
+                              [],
+                              true,
+                            )
+                          }
+                        >
+                          <MessageSquare />
+                          解释核心概念
+                          <ArrowLeft className="ml-auto rotate-180" />
+                        </Button>
+                        <CustomPrompts
+                          disabled={!adapter || sending || aiModelSaving}
+                          onSend={(prompt) => void send(prompt, [], true)}
+                        />
+                      </div>
+                    )
                   }
                   extras={(message) => (
                     <>
@@ -1832,7 +1971,11 @@ export function Workspace({
                     </>
                   )}
                 />
-                <div className="chat-compose" data-tour="compose">
+                <div
+                  className="chat-compose"
+                  data-tour="compose"
+                  data-mode={workMode ? "work" : undefined}
+                >
                   {quotes.length > 0 && (
                     <div className="quote-chips">
                       {quotes.map((q, i) => (
@@ -1862,6 +2005,7 @@ export function Workspace({
                     sessionId={currentSession?.id}
                     inputRef={composeInput}
                     value={prompt}
+                    work={workMode}
                     onChange={setPrompt}
                     skill={skill}
                     onSkillChange={setSkill}
@@ -1872,6 +2016,12 @@ export function Workspace({
                     }}
                   />
                   <div className="compose-footer">
+                    {workMode && (
+                      <div
+                        ref={setWorkContext}
+                        className="work-compose-context"
+                      />
+                    )}
                     <ModelSelector
                       key={provider}
                       disabled={sending || !currentSession}
@@ -1881,6 +2031,7 @@ export function Workspace({
                       <Button
                         size="icon-sm"
                         variant="secondary"
+                        className="compose-submit"
                         aria-label="停止回答"
                         onClick={() => {
                           abort.current?.abort();
@@ -1892,7 +2043,8 @@ export function Workspace({
                     ) : (
                       <Button
                         size="icon-sm"
-                        aria-label="发送问题"
+                        className="compose-submit"
+                        aria-label={workMode ? "发送任务" : "发送问题"}
                         disabled={
                           !adapter ||
                           aiModelSaving ||
@@ -1921,6 +2073,7 @@ export function Workspace({
                   onResolve={(a, resolved) => void resolveQuestion(a, resolved)}
                   onShowAnswer={showAnswer}
                   onExport={() => setExportingNotes(true)}
+                  figures={notedFigures}
                 />
               </TabsContent>
               <TabsContent

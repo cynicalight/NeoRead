@@ -51,9 +51,14 @@ type chatInput struct {
 	WebSources             []WebSource
 	toolMu                 sync.Mutex
 	toolEvent              func(ToolActivity) error
+	timeline               workTimeline
+	libraryResources       map[libraryResourceKey]LibraryResource
+	libraryResourceSeq     int
 	piConversation         *documentConversation
 	piProvider             string
 	SessionID              string
+	WorkDirectory          string
+	WorkPermission         string
 	server                 *Server
 	ReadingLocation        json.RawMessage
 	Skill                  *chatSkill

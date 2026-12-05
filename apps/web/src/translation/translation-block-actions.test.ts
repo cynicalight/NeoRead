@@ -50,6 +50,7 @@ it("shows and refreshes a paragraph's tools in the hover capsule", async () => {
   expect(label()).toEqual([
     "重试表格",
     "重新翻译此段",
+    "批注此图",
     "放大查看原图",
     "复制图片",
     "AI 解释此图",

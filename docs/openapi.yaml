@@ -2521,6 +2521,46 @@
                 ],
             },
         },
+      "/api/documents/{id}/library-passage":
+        {
+          "post":
+            {
+              "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required": ["blockId", "contentHash"],
+                              "properties":
+                                {
+                                  "blockId": { "type": "string" },
+                                  "contentHash": { "type": "string" },
+                                  "page": { "type": "integer", "minimum": 1 },
+                                  "href": { "type": "string" },
+                                },
+                            },
+                        },
+                    },
+                },
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Verified passage location",
+                      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DocumentLocation" } } },
+                    },
+                  "400": { "description": "Invalid passage reference" },
+                  "404": { "description": "Document no longer available" },
+                  "409": { "description": "Passage location is no longer valid" },
+                },
+            },
+        },
       "/api/search":
         {
           "get":
@@ -5159,6 +5199,12 @@
                               "properties":
                                 {
                                   "from": { "type": "string", "minLength": 1 },
+                                  "expectedDocumentIds":
+                                    {
+                                      "type": "array",
+                                      "items": { "type": "string" },
+                                      "description": "For paper tag removal, return 409 without changing any document if the affected document IDs differ from the preview.",
+                                    },
                                   "to":
                                     {
                                       "type": "string",
@@ -5972,6 +6018,57 @@
           }
         }
       },
+      "/api/chat-workspaces":
+        {
+          "get":
+            {
+              "summary": "List local Work directories",
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Registered workspaces",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "array",
+                                  "items": { "$ref": "#/components/schemas/ChatWorkspace" },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
+      "/api/chat-workspaces/choose-directory":
+        {
+          "post":
+            {
+              "summary": "Open the local host’s native folder chooser",
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Selected directory, or an empty string when cancelled",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "object",
+                                  "required": ["directory"],
+                                  "properties": { "directory": { "type": "string" } },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        },
       "/api/documents/{id}/chat-sessions":
         {
           "get":
@@ -6093,7 +6190,7 @@
         {
           "patch":
             {
-              "summary": "Rename a session or change its backend while idle",
+              "summary": "Rename a session or change its backend or mode while idle",
               "parameters":
                 [
                   {
@@ -6117,20 +6214,7 @@
                       "application/json":
                         {
                           "schema":
-                            {
-                              "type": "object",
-                              "additionalProperties": false,
-                              "properties":
-                                {
-                                  "title":
-                                    { "type": "string", "maxLength": 80 },
-                                  "provider":
-                                    {
-                                      "enum":
-                                        ["api", "codex", "claude", "kimi"],
-                                    },
-                                },
-                            },
+                            { "$ref": "#/components/schemas/UpdateDocumentChatSession" },
                         },
                     },
                 },
@@ -7021,7 +7105,6 @@
               "type": "object",
               "properties":
                 {
-                  "originalModified": { "type": "boolean" },
                   "category": { "enum": ["book", "article", "paper"] },
                   "categorySource": { "enum": ["default", "ai", "manual"] },
                   "classificationStatus":
@@ -7614,6 +7697,11 @@
                       "type": "array",
                       "items": { "$ref": "#/components/schemas/ToolActivity" },
                     },
+                  "workTimeline":
+                    {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/WorkTimelinePart" },
+                    },
                   "webSources":
                     {
                       "type": "array",
@@ -7743,6 +7831,7 @@
                               {
                                 "text": { "type": "string" },
                                 "reset": { "type": "boolean" },
+                                "keep": { "type": "boolean" },
                               },
                           },
                       },
@@ -7765,6 +7854,11 @@
                                   {
                                     "type": "string",
                                     "enum": ["reading", "reading-image"],
+                                  },
+                                "workTimeline":
+                                  {
+                                    "type": "array",
+                                    "items": { "$ref": "#/components/schemas/WorkTimelinePart" },
                                   },
                               },
                           },
@@ -8094,7 +8188,7 @@
                     {
                       "type": "string",
                       "description": "openai is Chat Completions. Responses return the protocol in use; auto is accepted only for configurations saved before the explicit choice.",
-                      "enum": ["openai", "responses", "anthropic", "auto"],
+                      "enum": ["openai", "responses", "anthropic", "gemini", "auto"],
                       "default": "openai",
                     },
                   "url": { "type": "string" },
@@ -8114,7 +8208,7 @@
                   "protocol":
                     {
                       "type": "string",
-                      "enum": ["openai", "responses", "anthropic", "auto"],
+                      "enum": ["openai", "responses", "anthropic", "gemini", "auto"],
                     },
                   "url": { "type": "string" },
                   "key": { "type": "string", "writeOnly": true },
@@ -9065,6 +9159,41 @@
               }
             ]
           },
+          "ChatWorkspace":
+            {
+              "type": "object",
+              "required": ["id", "directory", "name", "isDefault"],
+              "properties":
+                {
+                  "id": { "type": "string" },
+                  "directory": { "type": "string" },
+                  "name": { "type": "string" },
+                  "isDefault": { "type": "boolean" },
+                },
+            },
+          "WorkPermission": { "enum": ["read-only", "workspace-write", "full-access"] },
+          "UpdateDocumentChatSession":
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties":
+                {
+                  "title": { "type": "string", "maxLength": 80 },
+                  "provider": { "enum": ["api", "codex", "claude", "kimi"] },
+                  "mode": { "enum": ["chat", "work"] },
+                  "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
+                  "workspaceId":
+                    {
+                      "type": "string",
+                      "description": "Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default.",
+                    },
+                  "workDirectory":
+                    {
+                      "type": "string",
+                      "description": "An existing absolute directory selected by a native picker. Registers and selects it in Work mode.",
+                    },
+                },
+            },
           "DocumentChatSession":
             {
               "type": "object",
@@ -9074,8 +9203,10 @@
                   "documentId",
                   "title",
                   "provider",
+                  "mode",
                   "createdAt",
                   "updatedAt",
+                  "workPermission",
                 ],
               "properties":
                 {
@@ -9083,9 +9214,62 @@
                   "documentId": { "type": "string" },
                   "title": { "type": "string" },
                   "provider": { "type": "string" },
+                  "mode": { "enum": ["chat", "work"] },
+                  "workDirectory": { "type": "string" },
+                  "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
                   "createdAt": { "type": "string" },
                   "updatedAt": { "type": "string" },
                   "latestRun": { "$ref": "#/components/schemas/ChatRun" },
+                },
+            },
+          "WorkTimelinePart":
+            {
+              "oneOf":
+                [
+                  {
+                    "type": "object",
+                    "required": ["kind", "toolId"],
+                    "properties": { "kind": { "const": "tool" }, "toolId": { "type": "string" } },
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "text"],
+                    "properties": { "kind": { "enum": ["reasoning", "commentary"] }, "text": { "type": "string" } },
+                  },
+                ],
+            },
+          "WorkToolTrace":
+            {
+              "type": "object",
+              "required": ["engine"],
+              "properties":
+                {
+                  "engine": { "enum": ["pi", "go"] },
+                  "request": { "type": "string" },
+                  "output": { "type": "string" },
+                  "result": { "type": "string" },
+                  "diff": { "type": "string" },
+                  "exitCode": { "type": "integer" },
+                  "durationMs": { "type": "integer" },
+                  "truncated": { "type": "boolean" },
+                },
+            },
+          "LibraryResourceRef":
+            {
+              "type": "object",
+              "required": ["id", "kind", "documentId", "title"],
+              "properties":
+                {
+                  "id": { "type": "string" },
+                  "kind": { "enum": ["document", "passage", "annotation"] },
+                  "documentId": { "type": "string" },
+                  "title": { "type": "string" },
+                  "label": { "type": "string" },
+                  "blockId": { "type": "string" },
+                  "page": { "type": "integer" },
+                  "href": { "type": "string" },
+                  "annotationId": { "type": "string" },
+                  "contentHash": { "type": "string" },
                 },
             },
           "ToolActivity":
@@ -9106,6 +9290,8 @@
                   "detail": { "type": "string" },
                   "startedAt": { "type": "string" },
                   "finishedAt": { "type": "string" },
+                  "work": { "$ref": "#/components/schemas/WorkToolTrace" },
+                  "resources": { "type": "array", "items": { "$ref": "#/components/schemas/LibraryResourceRef" } },
                 },
             },
           "WebSource":

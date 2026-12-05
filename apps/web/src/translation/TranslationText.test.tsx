@@ -172,8 +172,7 @@ it("inserts the formula-only Markdown at the formula block", async () => {
   }
   expect(host.querySelector(".katex-display")).not.toBeNull();
   expect(host.querySelector(".katex-error")).toBeNull();
-  expect(host.querySelector("details img")).not.toBeNull();
-  expect(host.querySelector("details")?.open).toBe(false);
+  expect(host.querySelector("img")).toBeNull();
 });
 it("retains the original formula image for invalid LaTeX", async () => {
   await render(
@@ -331,7 +330,7 @@ it.each(["text", "display_formula"])(
         host.querySelector(".translation-sentences")?.textContent,
       ).toContain("旧译文");
     } else {
-      expect(host.querySelector(".translation-formula .katex")).not.toBeNull();
+      expect(host.querySelector(".katex")).not.toBeNull();
     }
     expect(host.querySelector('[role="status"]')?.textContent).toContain(
       "重译失败",
@@ -662,3 +661,67 @@ it("resizes one table column from its handle", async () => {
   expect(host.querySelector("table")?.style.tableLayout).toBe("fixed");
   expect(host.querySelector("table")?.hasAttribute("data-resized")).toBe(true);
 });
+
+it.each([
+  ["complete", { source: "image", status: "complete", markdown: tableMarkdown }],
+  ["failed", { source: "image", status: "failed", error: "表格识别失败" }],
+] as const)(
+  "shows the %s table's original image when tables show originals",
+  async (_, table) => {
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={{ ...base, caption: "Table 2. Results." }}
+          translation={{
+            blockId: base.id,
+            sourceHash: "caption",
+            status: "complete",
+            sentences: [{ source: "Table 2. Results.", target: "表 2. 结果。" }],
+            table,
+          }}
+          documentId="doc"
+          retry={() => {}}
+          tableOriginal
+        />,
+      ),
+    );
+    expect(host.querySelector("img")).not.toBeNull();
+    expect(host.querySelector(".translation-table")).toBeNull();
+    expect(host.querySelector(".translation-table-status")).toBeNull();
+    expect(host.querySelector('button[aria-label="重试表格"]')).toBeNull();
+    expect(host.textContent).toContain("表 2. 结果。");
+  },
+);
+
+it.each([
+  ["complete", "$$\nx=1\n\\tag*{(3)}\n$$\n"],
+  ["failed", undefined],
+] as const)(
+  "shows the %s formula's original image when formulas show originals",
+  async (status, formulaMarkdown) => {
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={{ ...base, label: "display_formula" }}
+          translation={{
+            blockId: base.id,
+            sourceHash: "formula",
+            status,
+            sentences: [],
+            formulaMarkdown,
+            error: status === "failed" ? "公式识别失败" : undefined,
+          }}
+          documentId="doc"
+          formulaNumber="(9)"
+          retry={() => {}}
+          formulaOriginal
+        />,
+      ),
+    );
+    expect(host.querySelector("img")).not.toBeNull();
+    expect(host.querySelector(".katex")).toBeNull();
+    expect(host.textContent).not.toContain("公式识别失败");
+    expect(host.querySelector('button[aria-label="重试公式"]')).toBeNull();
+    expect(host.textContent).toContain(status === "complete" ? "(3)" : "(9)");
+  },
+);

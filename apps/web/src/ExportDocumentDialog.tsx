@@ -34,6 +34,7 @@ import {
   type ExportFormat,
   type ExportTarget,
 } from "./document-export";
+import { pickedStyle } from "./picked";
 
 const targetLabels = {
   original: "原文",
@@ -49,8 +50,7 @@ const formatLabels = {
   markdown: "Markdown",
   zip: "含图ZIP",
 } satisfies Record<ExportFormat | "zip", string>;
-const pressedStyle =
-  "flex-1 aria-pressed:border-emerald-300 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-900 dark:aria-pressed:border-emerald-500/40 dark:aria-pressed:bg-emerald-500/20 dark:aria-pressed:text-emerald-200";
+const pressedStyle = `flex-1 ${pickedStyle}`;
 type DialogFormat = keyof typeof formatLabels;
 const isSource = (target: ExportTarget): target is "original" | "translation" =>
   target === "original" || target === "translation";
@@ -89,6 +89,7 @@ export function ExportDocumentDialog({
   const [kinds, setKinds] = useState(savedKinds);
   const [targets, setTargets] = useState<ExportTarget[]>(["original"]);
   const [formats, setFormats] = useState<DialogFormat[]>(["markdown"]);
+  const [originalAnnotations, setOriginalAnnotations] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sessions, setSessions] = useState<DocumentChatSession[]>();
@@ -325,7 +326,12 @@ export function ExportDocumentDialog({
                   controller.signal,
                 );
               } else if (selection === "original")
-                delivery = await exportOriginal(doc, format, controller.signal);
+                delivery = await exportOriginal(
+                  doc,
+                  format,
+                  controller.signal,
+                  originalAnnotations,
+                );
               else if (selection === "translation") {
                 if (format === "pdf")
                   delivery = (
@@ -547,6 +553,18 @@ export function ExportDocumentDialog({
             </Toggle>
           ))}
         </div>
+        {targets.includes("original") &&
+          formats.includes("pdf") &&
+          documents.some((d) => d.type === "pdf") && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={originalAnnotations}
+                disabled={!!busy}
+                onCheckedChange={(checked) => setOriginalAnnotations(!!checked)}
+              />
+              原文 PDF 包含批注
+            </label>
+          )}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}

@@ -8,7 +8,7 @@ import type {
   Processing,
   ReadingStatus,
 } from "@neoread/core";
-import { matchTagBoard } from "../library";
+import { matchTagBoard, sameTag, tagKey } from "../library";
 import {
   paperCreators,
   creatorName,
@@ -112,6 +112,7 @@ export const defaultColumns: PaperColumn[] = [
   "year",
   "venue",
   "status",
+  "opened",
   "remark",
 ];
 /** The sort a column header applies. */
@@ -157,9 +158,10 @@ export function withinCategory(tag: string, name: string) {
   return a === b || a.startsWith(`${b}/`);
 }
 
-const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+export const sameCategory = (a: string, b: string) =>
+  a.toLowerCase() === b.toLowerCase();
 export const hasTag = (doc: Pick<Document, "tags">, name: string) =>
-  doc.tags.some((tag) => sameName(tag, name));
+  doc.tags.some((tag) => sameTag(tag, name));
 
 /** A smart category holds the papers that carry every one of its tags. */
 export const inSmartCategory = (
@@ -183,7 +185,7 @@ export function matchesView(
     const name = view.slice(7);
     return doc.folders.some((folder) =>
       context.subcategories === false
-        ? sameName(folder, name)
+        ? sameCategory(folder, name)
         : withinCategory(folder, name),
     );
   }
@@ -253,7 +255,8 @@ export function sortPapers(docs: Document[], sort: PaperSort, reverse = false) {
   const numeric: Partial<
     Record<PaperSort, (doc: Document) => number | undefined>
   > = {
-    opened: (d) => (wasOpened(d) ? Date.parse(d.lastOpenedAt) : undefined),
+    // Importing counts as the first open, so new imports lead until another paper is opened.
+    opened: (d) => Date.parse(wasOpened(d) ? d.lastOpenedAt : d.createdAt),
     added: (d) => Date.parse(d.createdAt),
     year: (d) => publicationDate(d.metadata.date)?.year,
     published: (d) => publicationDate(d.metadata.date)?.key,
@@ -584,7 +587,7 @@ export function categoryDrop(
   if (withinCategory(target, from))
     throw new Error("不能将分类移到自身或其子分类中");
   const parent = placement === "inside" ? target : categoryParent(target);
-  const path = sameName(parent, categoryParent(from))
+  const path = sameCategory(parent, categoryParent(from))
     ? from
     : [parent, categoryLeaf(from)].filter(Boolean).join("/");
   const ordered = flattenCategories(categoryTree(categories)).map(
@@ -662,14 +665,14 @@ export function recentPapers(docs: Document[], pinned: string[], limit = 10) {
     .slice(0, limit);
 }
 
-export { paperYear };
+export { paperYear, tagKey };
 
 /** Every tag used by the papers, A–Z, keeping the first spelling seen. */
 export function paperTags(docs: Pick<Document, "tags">[]) {
   const seen = new Map<string, string>();
   for (const doc of docs)
     for (const tag of doc.tags)
-      if (!seen.has(tag.toLowerCase())) seen.set(tag.toLowerCase(), tag);
+      if (!seen.has(tagKey(tag))) seen.set(tagKey(tag), tag);
   return [...seen.values()].sort((a, b) => a.localeCompare(b, "zh"));
 }
 

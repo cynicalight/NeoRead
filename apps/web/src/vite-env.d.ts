@@ -52,6 +52,7 @@ interface Window {
     }>;
     cancelEndNoteSearch?: (id: string) => Promise<void>;
     chooseEndNoteLibrary?: (directory?: boolean) => Promise<string | null>;
+    chooseChatWorkDirectory?: () => Promise<string | null>;
     chooseZoteroDirectory?: () => Promise<string | null>;
     importFiles: (
       library: "books" | "papers",

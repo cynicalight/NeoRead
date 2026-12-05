@@ -61,7 +61,10 @@ export class SentenceHover {
         range.startContainer.nodeType === Node.TEXT_NODE
           ? range.startContainer.parentElement
           : (range.startContainer as Element);
-      return this.host.contains(element) && !element?.closest("[inert]");
+      return (
+        this.host.contains(element) &&
+        !element?.closest("[inert], [data-background]")
+      );
     });
     if (!visible.length) {
       this.clear();
@@ -85,6 +88,8 @@ export class SentenceHover {
       to: 0,
       start: 0,
     };
+    // Below saved marks (priority 1), so their colors stay on top.
+    layer.highlight.priority = 0;
     this.setRanges(layer, visible);
     this.current = layer;
     this.fade(layer, 1);

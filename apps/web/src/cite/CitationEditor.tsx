@@ -364,10 +364,7 @@ export function CitationEditor({
             </span>
           </p>
         )}
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onDone(null)}>
-            取消
-          </Button>
+        <DialogFooter variant="action">
           <Button disabled={!items.length} onClick={submit}>
             {initial ? "更新" : "插入"}
           </Button>

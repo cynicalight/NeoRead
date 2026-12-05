@@ -1,8 +1,12 @@
+import {
+  LibraryResourceScope,
+  withEarlierResources,
+} from "./LibraryResourceLinks";
 import { ToolActivities } from "./ToolActivities";
 import { lazy, Suspense, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
-import type { ActionProposal, Annotation, Message } from "@neoread/core";
+import type { ActionProposal, Annotation, Message, ToolActivity } from "@neoread/core";
 import { api, RequestError } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
@@ -23,7 +27,6 @@ import { AnswerActions } from "./AnswerActions";
 import { MentionChips } from "./MentionChips";
 import { ProposalCard } from "./ProposalCard";
 import { applyProposal } from "./proposal-actions";
-import { Thinking } from "./Thinking";
 const MessageMarkdown = lazy(() =>
   import("./MessageMarkdown").then((module) => ({
     default: module.MessageMarkdown,
@@ -124,6 +127,8 @@ export function AssistantPanel({
       throw error;
     }
   }
+  // Rows render in order, so each answer also sees earlier turns' resources.
+  let resourceTools: ToolActivity[] = [];
   return (
     <div className="chat-thread">
       <ScrollArea className="chat-scroll" viewportRef={scroll.viewportRef}>
@@ -143,10 +148,20 @@ export function AssistantPanel({
               message?.reasoning ??
               ""
             ).trim();
+            const tools = answer?.tools ?? message?.tools;
+            resourceTools = withEarlierResources(resourceTools, tools);
+            const scopedTools = resourceTools;
+            const timeline =
+              answer?.workTimeline?.filter((part) => part.kind !== "draft") ??
+              message?.workTimeline;
             const waiting =
               answer?.phase === "generating" &&
               !content &&
-              (!reasoning || !!answer.activity);
+              !reasoning &&
+              !timeline?.some(
+                (part) => part.kind === "reasoning" && !!part.text.trim(),
+              ) &&
+              !tools?.some((tool) => tool.status === "running");
             const proposals = message ? message.proposals : answer?.proposals;
             const timestamp = message?.createdAt
               ? new Date(message.createdAt)
@@ -157,10 +172,12 @@ export function AssistantPanel({
                   <div style={{ whiteSpace: "pre-wrap" }}>{content}</div>
                 }
               >
-                <MessageMarkdown
-                  content={content}
-                  generating={answer?.phase === "generating"}
-                />
+                <LibraryResourceScope tools={scopedTools}>
+                  <MessageMarkdown
+                    content={content}
+                    generating={answer?.phase === "generating"}
+                  />
+                </LibraryResourceScope>
               </Suspense>
             );
             return (
@@ -170,8 +187,22 @@ export function AssistantPanel({
                 className={`chat-message ${assistant ? "assistant" : "user"}`}
               >
                 <ToolActivities
-                  tools={answer?.tools ?? message?.tools}
+                  tools={tools}
                   sources={message?.webSources}
+                  timeline={timeline}
+                  thinking={
+                    assistant && !timeline && reasoning
+                      ? {
+                          text: reasoning,
+                          active: answer?.phase === "generating" && !content,
+                          incomplete:
+                            !!answer &&
+                            ["incomplete", "unconfirmed", "cancelled"].includes(
+                              answer.phase,
+                            ),
+                        }
+                      : undefined
+                  }
                 />
                 {(waiting || answer?.activity) && (
                   <Trace className="mb-2" role="status">
@@ -196,18 +227,6 @@ export function AssistantPanel({
                       </TraceTitle>
                     </TraceLine>
                   </Trace>
-                )}
-                {assistant && reasoning && (
-                  <Thinking
-                    text={reasoning}
-                    active={answer?.phase === "generating" && !content}
-                    incomplete={
-                      !!answer &&
-                      ["incomplete", "unconfirmed", "cancelled"].includes(
-                        answer.phase,
-                      )
-                    }
-                  />
                 )}
                 {assistant ? (
                   message ? (

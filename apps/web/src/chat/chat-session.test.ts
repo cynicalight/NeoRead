@@ -283,6 +283,53 @@ describe("chat request lifecycle", () => {
       phase: "cancelled",
     });
   });
+  it("keeps Work commentary and thought on either side of a tool while committing the final answer once", async () => {
+    const h = setup();
+    await h.session.load();
+    const send = h.session.send(input);
+    h.emit({ event: "status", data: { status: "reading", workTimeline: [] } });
+    h.emit({ event: "reasoning", data: { text: "确认材料" } });
+    h.emit({ event: "draft", data: { text: "我先检查原文。", reset: false } });
+    h.emit({ event: "draft", data: { text: "", reset: true, keep: true } });
+    const tool = {
+      id: "read",
+      kind: "tool",
+      title: "读取文件",
+      tool: "workspace_read",
+      status: "running",
+      startedAt: "2026-10-05",
+    } as const;
+    h.emit({ event: "tool", data: tool });
+    h.emit({ event: "reasoning", data: { text: "核对返回的段落" } });
+    h.emit({ event: "tool", data: { ...tool, status: "completed" } });
+    h.emit({ event: "draft", data: { text: "最终答案", reset: false } });
+    h.emit({ event: "delta", data: { text: "最终答案" } });
+    const timeline: Message["workTimeline"] = [
+      { kind: "reasoning", text: "确认材料" },
+      { kind: "commentary", text: "我先检查原文。" },
+      { kind: "tool", toolId: "read" },
+      { kind: "reasoning", text: "核对返回的段落" },
+    ];
+    await vi.waitFor(() =>
+      expect(h.session.getSnapshot().pending?.workTimeline).toEqual(timeline),
+    );
+    h.messages.mockResolvedValue([
+      message(
+        h.session.getSnapshot().pending!.input.userMessageId!,
+        "user",
+        "question",
+      ),
+      { ...message("answer", "assistant", "最终答案"), workTimeline: timeline },
+    ]);
+    h.emit({ event: "done", data: { ok: true } });
+    h.wait.resolve();
+    await send;
+    expect(h.session.getSnapshot().messages[1]).toMatchObject({
+      content: "最终答案",
+      workTimeline: timeline,
+    });
+    h.session.dispose();
+  });
   it("streams a candidate then commits the answer without duplicate text", async () => {
     const h = setup();
     await h.session.load();

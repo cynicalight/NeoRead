@@ -20,7 +20,6 @@ import { Progress } from "@neoread/ui/components/progress";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -34,7 +33,6 @@ import {
 } from "@neoread/ui/components/dropdown-menu";
 import {
   AlertDialog,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -448,7 +446,7 @@ export function PaperAttachments({
           if (!open && !busy) setEditing(null);
         }}
       >
-        <DialogContent className="sm:max-w-sm">
+        <DialogContent className="sm:max-w-sm" showCloseButton={!busy}>
           <form
             onSubmit={(event) => void save(event)}
             className="grid min-w-0 gap-4"
@@ -457,16 +455,12 @@ export function PaperAttachments({
               <DialogTitle>
                 {editing === "link" ? "添加附件链接" : "重命名附件"}
               </DialogTitle>
-              <DialogDescription>
-                {editing === "link"
-                  ? "保存论文的补充材料或相关网页链接。"
-                  : "修改附件的显示名称，下载时保留原文件名。"}
-              </DialogDescription>
             </DialogHeader>
             <label className="grid gap-1.5 text-sm">
-              名称
+              {editing === "link" && "名称"}
               <Input
                 autoFocus
+                aria-label={editing === "link" ? undefined : "附件名称"}
                 value={title}
                 maxLength={255}
                 required={editing !== "link"}
@@ -496,15 +490,7 @@ export function PaperAttachments({
                 {editError}
               </p>
             )}
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={() => setEditing(null)}
-              >
-                取消
-              </Button>
+            <DialogFooter variant="action">
               <Button
                 type="submit"
                 disabled={
@@ -523,7 +509,7 @@ export function PaperAttachments({
           if (!open && !busy) setRemoving(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent showCloseButton={!busy}>
           <AlertDialogHeader>
             <AlertDialogTitle>移除附件？</AlertDialogTitle>
             <AlertDialogDescription className="break-words">
@@ -533,8 +519,7 @@ export function PaperAttachments({
                 : "已保存的链接将被删除。"}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+          <AlertDialogFooter variant="action">
             <Button
               variant="destructive"
               disabled={busy}
