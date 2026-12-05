@@ -140,8 +140,10 @@
   justify-content: flex-end;
   margin-bottom: 2px;
 }
+/* Relative, not static: the ::before capsule must size to the buttons, not to
+   the nearest positioned ancestor (the whole reader). */
 .translation-inline-tools .block-actions {
-  position: static;
+  position: relative;
   padding: 2px 3px;
 }
 .translation-inline-tools .block-actions::before {
