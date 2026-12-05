@@ -90,6 +90,10 @@ export function useSentenceMarks(
     if (!host || !engine || typeof Highlight === "undefined" || !CSS.highlights)
       return;
     const registry = CSS.highlights;
+    // Rules apply only inside this reader: global ::highlight() rules cost
+    // every element in the app a pseudo-style per name on each recalc.
+    host.dataset.sentenceMarks = prefix;
+    const scope = `[data-sentence-marks="${prefix}"]`;
     const style = document.createElement("style");
     document.head.append(style);
     let marks: Mark[] = [],
@@ -137,7 +141,7 @@ export function useSentenceMarks(
     };
     const hover = host.classList.contains("pdf-reading")
       ? new PDFSentenceHover(host)
-      : new SentenceHover(host, `${prefix}-hover`);
+      : new SentenceHover(host, `${prefix}-hover`, scope);
     let enterTimer: ReturnType<typeof setTimeout> | undefined;
     let leaveTimer: ReturnType<typeof setTimeout> | undefined;
     let anchor: { x: number; y: number } | undefined;
@@ -226,26 +230,31 @@ export function useSentenceMarks(
         if (!groups.has(name)) {
           groups.set(name, []);
           rules.push(
-            `::highlight(${name}) { ${kind === "underline" ? `text-decoration: underline 2px ${color};` : `background-color: ${color}66;`} }`,
+            `${scope}::highlight(${name}), ${scope} ::highlight(${name}) { ${kind === "underline" ? `text-decoration: underline 2px ${color};` : `background-color: ${color}66;`} }`,
           );
-          rules.push(`.textLayer ::highlight(${name}) { color: transparent; }`);
+          rules.push(
+            `${scope} .textLayer ::highlight(${name}) { color: transparent; }`,
+          );
           rules.push(
             ...formulaHighlightRules(
               name,
               kind === "underline"
                 ? { underline: color }
                 : { background: `${color}66` },
+              scope,
             ),
           );
         }
         groups.get(name)!.push(mark.range);
       }
       rules.push(
-        `::highlight(${searchName}) { background-color: color-mix(in srgb, var(--primary) 25%, transparent); }`,
-        `.textLayer ::highlight(${searchName}) { color: transparent; }`,
-        ...formulaHighlightRules(searchName, {
-          background: "color-mix(in srgb, var(--primary) 25%, transparent)",
-        }),
+        `${scope}::highlight(${searchName}), ${scope} ::highlight(${searchName}) { background-color: color-mix(in srgb, var(--primary) 25%, transparent); }`,
+        `${scope} .textLayer ::highlight(${searchName}) { color: transparent; }`,
+        ...formulaHighlightRules(
+          searchName,
+          { background: "color-mix(in srgb, var(--primary) 25%, transparent)" },
+          scope,
+        ),
       );
       const css = rules.join("\n");
       if (style.textContent !== css) style.textContent = css;
@@ -716,6 +725,7 @@ export function useSentenceMarks(
       registry.delete(searchName);
       clearFormulaMarks(host, prefix);
       style.remove();
+      delete host.dataset.sentenceMarks;
     };
   }, [root, engine, linked, mode, prefix]);
   useEffect(() => {
