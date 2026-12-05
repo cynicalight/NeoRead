@@ -29,6 +29,7 @@ import {
   Languages,
   ArrowLeft,
   BookOpen,
+  FolderOpen,
   PanelLeft,
   ChevronLeft,
   ChevronRight,
@@ -114,10 +115,19 @@ import {
   downloadAnswerMarkdown,
   formatAnswerWithNeoReadLinks,
 } from "./chat/answer-export";
-import { contextWindowSummary, formatCompactTokens } from "./chat/context-meter";
+import {
+  contextWindowSummary,
+  formatCompactTokens,
+} from "./chat/context-meter";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
 import { ImagePreview, imageLabel } from "./ImagePreview";
+import { takeBlockActionAnchor } from "./BlockActions";
+import {
+  figureBlock,
+  figureImages,
+  figureSelection,
+} from "./readers/figure-notes";
 import { readingContext } from "./chat/reading-context";
 import { referenceLabel } from "./references";
 import { ReferenceNavigation } from "./reference-navigation";
@@ -311,6 +321,10 @@ export function Workspace({
     useState<ReaderSelection | null>(null);
   const [selection, setSelection] = useState<ReaderSelection | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const notedFigures = useMemo(
+    () => figureImages(annotations, blocks),
+    [annotations, blocks],
+  );
   const annotationSaving = useRef(false);
   const [noteSaving, setNoteSaving] = useState(false);
   const selectionClipboard = useSelectionClipboard(theme.autoCopySelection);
@@ -436,6 +450,8 @@ export function Workspace({
   }
   const currentSession =
     sessions.find((s) => s.id === preferred) ?? sessions[0];
+  const workMode = currentSession?.mode === "work";
+  const [workContext, setWorkContext] = useState<HTMLDivElement | null>(null);
   const provider = aiConfig?.primary ?? "";
   const webSearch = webSearchEnabled(provider, aiConfig?.webSearch);
   const sessionListSerial = useRef(0);
@@ -450,12 +466,15 @@ export function Workspace({
       setSessionError("");
     }
   }, [doc.id]);
-  const selectSession = useCallback((id: string) => {
-    setSelectedSession({ documentId: doc.id, id });
-    try {
-      localStorage.setItem(`neoread.chat-session.${doc.id}`, id);
-    } catch {}
-  }, [doc.id]);
+  const selectSession = useCallback(
+    (id: string) => {
+      setSelectedSession({ documentId: doc.id, id });
+      try {
+        localStorage.setItem(`neoread.chat-session.${doc.id}`, id);
+      } catch {}
+    },
+    [doc.id],
+  );
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -562,10 +581,7 @@ export function Workspace({
       toast.error((error as Error).message);
     }
   };
-  const forkFromMessage = async (
-    message: Message,
-    excludeMessage = false,
-  ) => {
+  const forkFromMessage = async (message: Message, excludeMessage = false) => {
     if (!currentSession || sending || chat.busy) return undefined;
     const forked = await api.forkChatSession(doc.id, currentSession.id, {
       upToMessageId: message.id,
@@ -622,7 +638,7 @@ export function Workspace({
     try {
       await session.steer(prompt.trim());
       if (activeComposer.current === composerKey)
-        setPrompt((value) => value === prompt ? "" : value);
+        setPrompt((value) => (value === prompt ? "" : value));
       toast.success("纠偏指令已接收");
     } catch (error) {
       toast.error((error as Error).message);
@@ -755,6 +771,13 @@ export function Workspace({
         setRight(true);
         setRightTab("notes");
       } else toast.info("这条批注已不存在，已打开文档");
+    } else if (linkTarget.location?.type === doc.type) {
+      const position = linkTarget.location;
+      void (
+        adapter.focusLocation
+          ? adapter.focusLocation(position)
+          : adapter.goTo(position)
+      ).catch(() => toast.info("原文位置无法打开，已打开文档"));
     } else if (linkTarget.page && doc.type === "pdf")
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })
@@ -1173,13 +1196,33 @@ export function Workspace({
     }
   };
   // Requests from the translation pane quote the translation after its source.
-  const explainBlock = (source: ReaderSelection, translation?: ReaderSelection) =>
+  const explainBlock = (
+    source: ReaderSelection,
+    translation?: ReaderSelection,
+  ) =>
     void send(
       translation
         ? "请解释这段原文的含义，引用依次为原文及其译文；区分原文结论与你的补充说明。"
         : "请解释这段原文的含义，区分原文结论与你的补充说明。",
       translation ? [source, translation] : [source],
     );
+  // A figure has one note: its badge's note opens for editing instead.
+  const noteFigure = (block: PDFBlock | EPUBReadingBlock) => {
+    const anchor = takeBlockActionAnchor();
+    if (!anchor) return;
+    const existing = annotations.find((a) => figureBlock(a, [block]));
+    if (existing) {
+      editAnnotationNote(existing, anchor);
+      return;
+    }
+    setHoveredAnnotation(null);
+    setNoteKind("note");
+    setEditingAnnotation(null);
+    setNoteSelection(figureSelection(block));
+    setNote("");
+    setNoteAnchor(anchor);
+    adapter?.clearSelection();
+  };
   const blockAction = (
     block: PDFBlock,
     action: PDFBlockAction,
@@ -1208,6 +1251,10 @@ export function Workspace({
           },
           translation,
         );
+      return;
+    }
+    if (action === "note") {
+      noteFigure(block);
       return;
     }
     const image: ImageAttachment = {
@@ -1269,6 +1316,10 @@ export function Workspace({
           },
           translation,
         );
+      return;
+    }
+    if (action === "note") {
+      noteFigure(block);
       return;
     }
     const image: ImageAttachment = {
@@ -1407,6 +1458,7 @@ export function Workspace({
   // With document tabs, the active reader's controls live in the tab bar.
   const [tabHosts, setTabHosts] = useState<{
     actions: HTMLElement;
+    nav: HTMLElement;
     tab: HTMLElement;
   } | null>(null);
   useLayoutEffect(() => {
@@ -1414,10 +1466,11 @@ export function Workspace({
       active && tabsShown
         ? document.getElementById("document-tabbar-actions")
         : null;
+    const nav = actions && document.getElementById("document-tabbar-nav");
     const tab = actions
       ? document.getElementById(`document-tab-tools-${doc.id}`)
       : null;
-    setTabHosts(actions && tab ? { actions, tab } : null);
+    setTabHosts(actions && nav && tab ? { actions, nav, tab } : null);
   }, [active, tabsShown, doc.id]);
   const back = () => {
     void flushProgress()
@@ -1440,7 +1493,6 @@ export function Workspace({
         </Button>
       )}
       <div ref={setReadingToolbar} data-tour="reading-modes" />
-      <span className="toolbar-divider" />
       <IconButton label="添加书签" onClick={() => void annotate("bookmark")}>
         <BookmarkPlus />
       </IconButton>
@@ -1468,6 +1520,7 @@ export function Workspace({
           </div>
         </PopoverContent>
       </Popover>
+      <span className="toolbar-divider" />
       <IconButton
         label="Agent 与批注"
         active={right}
@@ -1506,6 +1559,18 @@ export function Workspace({
               </Button>,
               tabHosts.tab,
             )}
+          {tabHosts &&
+            createPortal(
+              <IconButton
+                label="目录与搜索"
+                active={left}
+                expanded={left}
+                onClick={() => setLeft(!left)}
+              >
+                <PanelLeft />
+              </IconButton>,
+              tabHosts.nav,
+            )}
         </>
       ) : (
         <header className="neoread-toolbar">
@@ -1539,6 +1604,8 @@ export function Workspace({
       <ResizablePanelGroup
         orientation="horizontal"
         className="neoread-panels"
+        // react-resizable-panels clips the group, cutting the tray shadows.
+        style={{ overflow: "visible" }}
         elementRef={panelGroup}
         defaultLayout={initialLayout.current}
         onLayoutChanged={(sizes, { isUserInteraction }) => {
@@ -1686,17 +1753,6 @@ export function Workspace({
               });
             }}
           >
-            {tabsShown && (
-              <div className="reader-edge-nav">
-                <IconButton
-                  label="目录与搜索"
-                  expanded={left}
-                  onClick={() => setLeft(!left)}
-                >
-                  <PanelLeft />
-                </IconButton>
-              </div>
-            )}
             {(() => {
               const ReadingView =
                 doc.type === "pdf" ? PDFReadingView : EPUBReadingView;
@@ -1892,7 +1948,8 @@ export function Workspace({
                   sessions={sessions}
                   current={currentSession}
                   provider={provider}
-
+                  running={sending}
+                  workContext={workContext}
                   onChange={selectSession}
                   onRefresh={refreshSessions}
                 />
@@ -1958,7 +2015,8 @@ export function Workspace({
                   onForkMessage={async (message) => {
                     try {
                       const forked = await forkFromMessage(message, false);
-                      if (forked) toast.success(`已创建分支会话：${forked.title}`);
+                      if (forked)
+                        toast.success(`已创建分支会话：${forked.title}`);
                     } catch (error) {
                       toast.error((error as Error).message);
                     }
@@ -1993,7 +2051,9 @@ export function Workspace({
                       (item) => item.documentId === currentDocument.current,
                     );
                     if (saved.length)
-                      setAnnotations((items) => saved.reduce(applySavedAnnotation, items));
+                      setAnnotations((items) =>
+                        saved.reduce(applySavedAnnotation, items),
+                      );
                   }}
                   regenerateDisabled={aiModelSaving || sending}
                   renderAnswer={(message, content) => (
@@ -2019,46 +2079,79 @@ export function Workspace({
                     </LiveSourceReferences>
                   )}
                   empty={
-                    <div className="chat-empty">
-                      <Button
-                        variant="outline"
-                        className="suggestion"
-                        disabled={!adapter}
-                        onClick={() =>
-                          void send(
-                            doc.type === "epub"
-                              ? "请总结当前章节的核心内容，并列出值得思考的问题。"
-                              : "请总结当前 PDF 页的主要内容，保留重要术语。",
-                            [],
-                            true,
-                          )
-                        }
-                      >
-                        <BookOpen />
-                        总结当前{doc.type === "epub" ? "章节" : "页面"}
-                        <ArrowLeft className="ml-auto rotate-180" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        className="suggestion"
-                        disabled={!adapter}
-                        onClick={() =>
-                          void send(
-                            "请找出当前内容的核心概念，并用简明的语言解释。",
-                            [],
-                            true,
-                          )
-                        }
-                      >
-                        <MessageSquare />
-                        解释核心概念
-                        <ArrowLeft className="ml-auto rotate-180" />
-                      </Button>
-                      <CustomPrompts
-                        disabled={!adapter || sending || aiModelSaving}
-                        onSend={(prompt) => void send(prompt, [], true)}
-                      />
-                    </div>
+                    workMode ? (
+                      <div className="chat-empty work-quick-actions">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={sending}
+                          onClick={() => {
+                            setPrompt(
+                              "列出当前工作区的顶层文件和文件夹，并简要说明它们的用途。",
+                            );
+                            composeInput.current?.focus();
+                          }}
+                        >
+                          <FolderOpen />
+                          查看工作区文件
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={!adapter || sending}
+                          onClick={() => {
+                            setPrompt(
+                              "阅读当前文档，将主要内容整理成 Markdown 笔记并保存到工作区。",
+                            );
+                            composeInput.current?.focus();
+                          }}
+                        >
+                          <BookOpen />
+                          整理文档笔记
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="chat-empty">
+                        <Button
+                          variant="outline"
+                          className="suggestion"
+                          disabled={!adapter}
+                          onClick={() =>
+                            void send(
+                              doc.type === "epub"
+                                ? "请总结当前章节的核心内容，并列出值得思考的问题。"
+                                : "请总结当前 PDF 页的主要内容，保留重要术语。",
+                              [],
+                              true,
+                            )
+                          }
+                        >
+                          <BookOpen />
+                          总结当前{doc.type === "epub" ? "章节" : "页面"}
+                          <ArrowLeft className="ml-auto rotate-180" />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          className="suggestion"
+                          disabled={!adapter}
+                          onClick={() =>
+                            void send(
+                              "请找出当前内容的核心概念，并用简明的语言解释。",
+                              [],
+                              true,
+                            )
+                          }
+                        >
+                          <MessageSquare />
+                          解释核心概念
+                          <ArrowLeft className="ml-auto rotate-180" />
+                        </Button>
+                        <CustomPrompts
+                          disabled={!adapter || sending || aiModelSaving}
+                          onSend={(prompt) => void send(prompt, [], true)}
+                        />
+                      </div>
+                    )
                   }
                   extras={(message) => (
                     <>
@@ -2086,7 +2179,11 @@ export function Workspace({
                     </>
                   )}
                 />
-                <div className="chat-compose" data-tour="compose">
+                <div
+                  className="chat-compose"
+                  data-tour="compose"
+                  data-mode={workMode ? "work" : undefined}
+                >
                   {quotes.length > 0 && (
                     <div className="quote-chips">
                       {quotes.map((q, i) => (
@@ -2116,6 +2213,7 @@ export function Workspace({
                     sessionId={currentSession?.id}
                     inputRef={composeInput}
                     value={prompt}
+                    work={workMode}
                     onChange={setPrompt}
                     skill={skill}
                     onSkillChange={setSkill}
@@ -2148,6 +2246,12 @@ export function Workspace({
                     </div>
                   )}
                   <div className="compose-footer">
+                    {workMode && (
+                      <div
+                        ref={setWorkContext}
+                        className="work-compose-context"
+                      />
+                    )}
                     <div className="flex min-w-0 items-center gap-1.5">
                       <ModelSelector
                         key={provider}
@@ -2196,7 +2300,8 @@ export function Workspace({
                     ) : (
                       <Button
                         size="icon-sm"
-                        aria-label="发送问题"
+                        className="compose-submit"
+                        aria-label={workMode ? "发送任务" : "发送问题"}
                         disabled={
                           !adapter ||
                           aiModelSaving ||
@@ -2225,6 +2330,7 @@ export function Workspace({
                   onResolve={(a, resolved) => void resolveQuestion(a, resolved)}
                   onShowAnswer={showAnswer}
                   onExport={() => setExportingNotes(true)}
+                  figures={notedFigures}
                 />
               </TabsContent>
               <TabsContent

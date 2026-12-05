@@ -88,7 +88,7 @@ import type { BookMenuActions } from "./BookMenu";
 import { DocumentOverviewDialog } from "./DocumentOverview";
 import { ProcessingUsageDialog } from "./ProcessingUsage";
 import { trashWithUndo } from "./library-actions";
-import { filterDocuments, initialFilters } from "./library";
+import { filterDocuments, initialFilters, tagKey } from "./library";
 import { GuideHost } from "./guide/GuideHost";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
@@ -480,7 +480,7 @@ export function App() {
       .then(refreshLibrary)
       .catch((e) => toast.error(e.message));
   };
-  const tabsShown = documentTabsShown({ theme, tabIds, closedTabGroups });
+  const tabsShown = documentTabsShown({ tabIds, closedTabGroups });
   const openDocuments = (docs: Document[]) => {
     if (!docs.length) return;
     useReaderStore.getState().openMany(docs);
@@ -744,7 +744,7 @@ export function App() {
             {nav && <LibrarySidebarResizer />}
             {papers ? (
               <PaperLibrary
-                openDocuments={theme.documentTabs ? openDocuments : undefined}
+                openDocuments={openDocuments}
                 documents={documents}
                 trash={trash}
                 jobs={jobsById}
@@ -889,9 +889,7 @@ export function App() {
                         />
                       ) : filtered.length ? (
                         <LibraryDocuments
-                          openDocuments={
-                            theme.documentTabs ? openDocuments : undefined
-                          }
+                          openDocuments={openDocuments}
                           key={JSON.stringify([filter, query, filters])}
                           documents={filtered}
                           libraryView={libraryView}
@@ -976,7 +974,7 @@ export function App() {
                           setFilter("all");
                           setFilters({
                             ...initialFilters,
-                            tags: [tag.toLowerCase()],
+                            tags: [tagKey(tag)],
                           });
                         }}
                         pages={

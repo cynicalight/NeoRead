@@ -34,6 +34,7 @@ import {
   type ExportFormat,
   type ExportTarget,
 } from "./document-export";
+import { pickedStyle } from "./picked";
 
 const targetLabels = {
   original: "原文",
@@ -49,8 +50,7 @@ const formatLabels = {
   markdown: "Markdown",
   zip: "含图ZIP",
 } satisfies Record<ExportFormat | "zip", string>;
-const pressedStyle =
-  "flex-1 aria-pressed:border-emerald-300 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-900 dark:aria-pressed:border-emerald-500/40 dark:aria-pressed:bg-emerald-500/20 dark:aria-pressed:text-emerald-200";
+const pressedStyle = `flex-1 ${pickedStyle}`;
 type DialogFormat = keyof typeof formatLabels;
 const isSource = (target: ExportTarget): target is "original" | "translation" =>
   target === "original" || target === "translation";

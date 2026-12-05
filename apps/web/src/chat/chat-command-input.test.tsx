@@ -271,7 +271,13 @@ it("asks before overwriting and shows the saved skill on the next slash", async 
   await clickDialogButton("保存技能");
   expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("覆盖技能？");
   expect(api.saveSkill).toHaveBeenCalledExactlyOnceWith({ ...exampleDraft, overwrite: false });
-  await clickDialogButton("取消覆盖");
+  await act(async () =>
+    document
+      .querySelector<HTMLButtonElement>(
+        '[role="alertdialog"] [data-slot="alert-dialog-close"]',
+      )!
+      .click(),
+  );
   expect(api.saveSkill).toHaveBeenCalledOnce();
   expect(draftFields()[0].value).toBe(exampleDraft.name);
   await clickDialogButton("保存技能");

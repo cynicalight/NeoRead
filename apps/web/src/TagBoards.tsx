@@ -27,7 +27,16 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFooter,
 } from "@neoread/ui/components/dialog";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@neoread/ui/components/alert-dialog";
 import {
   ContextMenu,
   ContextMenuTrigger,
@@ -41,6 +50,8 @@ import {
   initialFilters,
   libraryTags,
   matchTagBoard,
+  sameTag,
+  tagKey,
 } from "./library";
 
 export function TagBoards({
@@ -112,12 +123,11 @@ export function TagBoards({
   const changed =
     active &&
     (active.match !== match ||
-      JSON.stringify(active.tags.map((t) => t.toLowerCase()).sort()) !==
+      JSON.stringify(active.tags.map(tagKey).sort()) !==
         JSON.stringify([...tags].sort()));
   const options = libraryTags(documents);
   for (const tag of [...tags, ...(editor?.tags ?? [])])
-    if (!options.some((t) => t.toLowerCase() === tag.toLowerCase()))
-      options.push(tag);
+    if (!options.some((t) => sameTag(t, tag))) options.push(tag);
   const filtered = filterDocuments(
     matchTagBoard(documents, { tags, match }),
     "all",
@@ -126,7 +136,7 @@ export function TagBoards({
   );
   const choose = (board: TagBoard) => {
     setActiveId(board.id);
-    setTags(board.tags.map((t) => t.toLowerCase()));
+    setTags(board.tags.map(tagKey));
     setMatch(board.match);
   };
   const reset = () => {
@@ -193,7 +203,7 @@ export function TagBoards({
       <SelectContent>
         {options.length ? (
           options.map((tag) => (
-            <SelectItem key={tag.toLowerCase()} value={tag.toLowerCase()}>
+            <SelectItem key={tagKey(tag)} value={tagKey(tag)}>
               {tag}
             </SelectItem>
           ))
@@ -280,7 +290,7 @@ export function TagBoards({
                               onClick={() =>
                                 setEditor({
                                   ...board,
-                                  tags: board.tags.map((t) => t.toLowerCase()),
+                                  tags: board.tags.map(tagKey),
                                 })
                               }
                             >
@@ -298,7 +308,7 @@ export function TagBoards({
                         </div>
                         <div className="document-badges">
                           {board.tags.map((tag) => (
-                            <Badge key={tag.toLowerCase()} variant="secondary">
+                            <Badge key={tagKey(tag)} variant="secondary">
                               {tag}
                             </Badge>
                           ))}
@@ -323,7 +333,7 @@ export function TagBoards({
                           onClick={() =>
                             setEditor({
                               ...board,
-                              tags: board.tags.map((t) => t.toLowerCase()),
+                              tags: board.tags.map(tagKey),
                             })
                           }
                         >
@@ -439,7 +449,7 @@ export function TagBoards({
           <div className="document-badges my-3">
             {tags.map((tag) => (
               <Badge key={tag} variant="secondary">
-                {options.find((t) => t.toLowerCase() === tag) ?? tag}
+                {options.find((t) => tagKey(t) === tag) ?? tag}
               </Badge>
             ))}
           </div>
@@ -475,7 +485,7 @@ export function TagBoards({
           if (!open && !busy) setEditor(null);
         }}
       >
-        <DialogContent>
+        <DialogContent showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>
               {editor?.id ? "编辑标签看板" : "保存标签看板"}
@@ -519,10 +529,7 @@ export function TagBoards({
               <p className="text-sm text-muted-foreground">
                 匹配 {matchTagBoard(documents, editor).length} 份文档
               </p>
-              <div className="flex justify-end gap-2">
-                <Button variant="ghost" onClick={() => setEditor(null)}>
-                  取消
-                </Button>
+              <DialogFooter variant="action">
                 <Button
                   disabled={
                     busy ||
@@ -534,32 +541,25 @@ export function TagBoards({
                 >
                   {busy ? "保存中…" : "保存"}
                 </Button>
-              </div>
+              </DialogFooter>
             </fieldset>
           )}
         </DialogContent>
       </Dialog>
-      <Dialog
+      <AlertDialog
         open={!!removing}
         onOpenChange={(open) => {
           if (!open && !busy) setRemoving(null);
         }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>删除看板“{removing?.name}”？</DialogTitle>
-            <DialogDescription>
+        <AlertDialogContent showCloseButton={!busy}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除看板“{removing?.name}”？</AlertDialogTitle>
+            <AlertDialogDescription>
               仅删除此标签组合，文档和标签会保留。
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex justify-end gap-2">
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() => setRemoving(null)}
-            >
-              取消
-            </Button>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter variant="action">
             <Button
               variant="destructive"
               disabled={busy}
@@ -567,9 +567,9 @@ export function TagBoards({
             >
               {busy ? "删除中…" : "删除看板"}
             </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

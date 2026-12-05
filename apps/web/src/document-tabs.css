@@ -9,9 +9,10 @@
   flex-direction: row;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border);
-  background: var(--muted);
+  /* Controls sit on the bottom edge, a tray gap above the reader's trays. */
+  padding: 6px 8px var(--tray-gap);
+  /* Transparent so the shell colour and its dark-theme grain run through. */
+  background: transparent;
   -webkit-app-region: drag;
 }
 .document-tabs-scroll {
@@ -22,7 +23,12 @@
   gap: var(--document-tab-gap);
   flex: 1;
   min-width: 0;
-  height: 100%;
+  /* overflow-x also clips vertically, and the first tab's shadow at the
+     start edge: room on every side keeps it whole. Negative margins leave
+     the layout where it was. */
+  height: calc(100% + 8px);
+  margin: -4px -4px -4px -4px;
+  padding: 4px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -176,10 +182,6 @@
 }
 .document-tabbar-actions [data-slot="tabs-list"] {
   height: 26px;
-  border-radius: 999px;
-}
-.document-tabbar-actions [data-slot="tabs-trigger"] {
-  border-radius: 999px;
 }
 .document-tabbar-actions button[data-slot="button"] {
   border-radius: 999px;
@@ -187,31 +189,18 @@
 .document-tabbar-actions .toolbar-divider {
   height: 16px;
 }
-/* The contents toggle floats as a half-disc on the reading pane's left edge,
-   which is the contents sidebar's right edge while it is open. */
-.reader-edge-nav {
-  position: absolute;
-  top: 12px;
-  left: 0;
-  z-index: 30;
+/* The active reader's contents toggle, beside the library tab. */
+.document-tabbar-nav {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 2px 2px 2px 1px;
-  border: 1px solid var(--border);
-  border-left: none;
-  border-radius: 0 999px 999px 0;
-  background: var(--background);
-  box-shadow: 1px 1px 4px rgb(0 0 0 / 8%);
+  flex: none;
+  -webkit-app-region: no-drag;
 }
-.reader-edge-nav button[data-slot="button"] {
-  width: 26px;
-  height: 26px;
-  border-radius: 999px;
+.document-tabbar-nav:empty {
+  display: none;
 }
-/* The half-disc already shows the toggle; expanded state adds no fill. */
-.reader-edge-nav button[aria-expanded="true"]:not(:hover) {
-  background: transparent;
+.document-tabbar-nav button[data-slot="button"] {
+  width: 30px;
+  height: 30px;
 }
 /* Narrow resting tabs give their room to the title, then to the icon. */
 @container document-tab (width < 84px) {
@@ -242,7 +231,7 @@
   flex: none;
   align-items: center;
   margin-left: 2px;
-  background: var(--muted);
+  background: var(--app-chrome);
 }
 .document-tab-new > button {
   border-radius: 50%;
@@ -252,7 +241,7 @@
   position: absolute;
   inset: 0 100% 0 auto;
   width: 12px;
-  background: linear-gradient(to right, transparent, var(--muted));
+  background: linear-gradient(to right, transparent, var(--app-chrome));
   pointer-events: none;
 }
 .document-tabs-scroll[data-dragging] .document-tab {
@@ -318,6 +307,14 @@
 }
 .app[data-has-tabs] .reader-tab-panel[data-background] {
   top: 44px;
+}
+/* The tab bar already leaves a tray gap below its controls, as the reader's
+   toolbar does: the library tray starts right under it, like the reader's. */
+.app[data-has-tabs] .library-main {
+  margin-top: 0;
+}
+.app[data-has-tabs] .library-sidebar-resizer {
+  top: 0;
 }
 .app[data-platform="darwin"][data-has-tabs] .document-tabbar {
   padding-left: 104px;

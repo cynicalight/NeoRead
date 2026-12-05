@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BookOpen, FileText, RotateCcw, Trash2 } from "lucide-react";
 import type { Document } from "@neoread/core";
 import { api } from "@neoread/api";
@@ -7,7 +7,6 @@ import { Button } from "@neoread/ui/components/button";
 import {
   AlertDialog,
   AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -31,7 +30,17 @@ const deletedLabel = (value?: string) => {
       });
 };
 
-export function TrashView({ documents }: { documents: Document[] }) {
+export function TrashView({
+  documents,
+  focusedId,
+}: {
+  documents: Document[];
+  focusedId?: string | null;
+}) {
+  const target = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    target.current?.focus();
+  }, [focusedId]);
   const mode = useReaderStore((s) => libraryMode(s.libraryPreferences));
   const [purging, setPurging] = useState<Document[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -80,7 +89,13 @@ export function TrashView({ documents }: { documents: Document[] }) {
       )}
       <ul className="trash-list">
         {documents.map((d) => (
-          <li key={d.id} className="trash-row">
+          <li
+            key={d.id}
+            className="trash-row focus:bg-muted"
+            data-trash-id={d.id}
+            tabIndex={focusedId === d.id ? -1 : undefined}
+            ref={focusedId === d.id ? target : undefined}
+          >
             {d.type === "epub" ? <BookOpen /> : <FileText />}
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm" title={d.title}>
@@ -120,7 +135,7 @@ export function TrashView({ documents }: { documents: Document[] }) {
           if (!open && !busy) setPurging(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent showCloseButton={!busy}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               彻底删除 {purging?.length ?? 0} 份？
@@ -129,8 +144,7 @@ export function TrashView({ documents }: { documents: Document[] }) {
               将删除书库中的副本、附件、批注、笔记、对话和阅读记录，无法恢复。导入前的原始文件不受影响。
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+          <AlertDialogFooter variant="action">
             <AlertDialogAction
               variant="destructive"
               disabled={busy}

@@ -4,6 +4,10 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
+import { pdfiumLibrary } from "./test-pdfium";
+
+// These tests draw with PDFium; see test-pdfium.ts for when they skip.
+const test = it.skipIf(!pdfiumLibrary);
 
 function vectorPDF(pages: number) {
   const objects = [
@@ -36,7 +40,7 @@ function vectorPDF(pages: number) {
   );
 }
 
-it("renders every requested PDF page beyond the former eight-page limit", async () => {
+test("renders every requested PDF page beyond the former eight-page limit", async () => {
   const root = dirname(fileURLToPath(import.meta.url));
   const directory = await mkdtemp(join(root, ".render-pages-test-"));
   try {
@@ -64,7 +68,11 @@ it("renders every requested PDF page beyond the former eight-page limit", async 
         "--pages",
         "10,9,8,7,6,5,4,3,2,1",
       ],
-      { encoding: "utf8", timeout: 20000 },
+      {
+        encoding: "utf8",
+        timeout: 20000,
+        env: { ...process.env, NEOREAD_PDFIUM: pdfiumLibrary },
+      },
     );
     expect(child.error).toBeUndefined();
     expect(child.status, child.stderr).toBe(0);
@@ -88,7 +96,7 @@ it("renders every requested PDF page beyond the former eight-page limit", async 
   }
 }, 30000);
 
-it("writes complete rendered PNGs beyond the former per-image and total byte limits", async () => {
+test("writes complete rendered PNGs beyond the former per-image and total byte limits", async () => {
   const root = dirname(fileURLToPath(import.meta.url));
   const directory = await mkdtemp(join(root, ".render-pages-test-"));
   try {
@@ -163,7 +171,11 @@ it("writes complete rendered PNGs beyond the former per-image and total byte lim
     const child = spawnSync(
       process.execPath,
       [entry, "--input", input, "--output", output, "--pages", "1,2,3,4"],
-      { encoding: "utf8", timeout: 30000 },
+      {
+        encoding: "utf8",
+        timeout: 30000,
+        env: { ...process.env, NEOREAD_PDFIUM: pdfiumLibrary },
+      },
     );
     expect(child.error).toBeUndefined();
     expect(child.status, child.stderr).toBe(0);

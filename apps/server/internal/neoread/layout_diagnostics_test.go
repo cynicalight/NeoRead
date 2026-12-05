@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -27,6 +28,31 @@ func init() {
 		fmt.Fprintln(os.Stderr, "[crashpad_client_win.cc:868] not connected")
 		fmt.Fprintln(os.Stderr, "C:\\Users\\PRIVATE\\secret.pdf PRIVATE_PDF_TEXT")
 		os.Exit(23)
+	}
+	if os.Getenv("NEOREAD_LAYOUT_TEST_CHILD") == "killed" {
+		fmt.Println(`{"event":"diagnostic","stage":"page_inference","status":"start","page":2}`)
+		if process, err := os.FindProcess(os.Getpid()); err == nil {
+			_ = process.Kill()
+		}
+		select {}
+	}
+	// The parser dies drawing the first of these pages it was not told to skip.
+	if bad := os.Getenv("NEOREAD_LAYOUT_TEST_RENDER_CRASH"); bad != "" {
+		skipped := ""
+		if i := slices.Index(os.Args, "--skip-render"); i >= 0 && i+1 < len(os.Args) {
+			skipped = os.Args[i+1]
+		}
+		for _, page := range strings.Split(bad, ",") {
+			if slices.Contains(strings.Split(skipped, ","), page) {
+				continue
+			}
+			fmt.Printf(`{"event":"diagnostic","stage":"page_render","status":"start","page":%s}`+"\n", page)
+			if process, err := os.FindProcess(os.Getpid()); err == nil {
+				_ = process.Kill()
+			}
+			select {}
+		}
+		os.Exit(0)
 	}
 }
 
@@ -65,6 +91,9 @@ func TestLayoutFailureDiagnostics(t *testing.T) {
 	if err == nil {
 		t.Fatal("child failure was lost")
 	}
+	if kind := errorKind(err); kind != ErrorLocalParse {
+		t.Fatalf("a parser failure was classified as %q", kind)
+	}
 	files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
 	var all strings.Builder
 	for _, file := range files {
@@ -79,6 +108,92 @@ func TestLayoutFailureDiagnostics(t *testing.T) {
 	}
 	if strings.Contains(output, "PRIVATE") || strings.Contains(output, "secret.pdf") {
 		t.Fatal("private child output leaked")
+	}
+}
+
+func TestLayoutRecordsTheSignalThatEndedTheParser(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows reports a crash as an exit code")
+	}
+	s := testServer(t)
+	directory := filepath.Join(s.Store.Root, "logs")
+	logs, err := diagnostics.New(directory, "layout-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetDiagnostics(logs)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NEOREAD_NODE", executable)
+	t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
+	t.Setenv("NEOREAD_LAYOUT_TEST_CHILD", "killed")
+	err = s.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{})
+	if kind := errorKind(err); kind != ErrorLocalParse {
+		t.Fatalf("a killed parser was classified as %q (%v)", kind, err)
+	}
+	files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
+	var all strings.Builder
+	for _, file := range files {
+		b, _ := os.ReadFile(file)
+		all.Write(b)
+	}
+	for _, want := range []string{`"signal":"killed"`, `"exitCode":-1`, `"stage":"page_inference"`} {
+		if !strings.Contains(all.String(), want) {
+			t.Errorf("missing %s in %s", want, all.String())
+		}
+	}
+}
+
+func TestLayoutSkipsPagesWhoseRenderingKillsTheParser(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test child dies by signal")
+	}
+	for _, c := range []struct {
+		name, bad string
+		runs      int
+		finishes  bool
+	}{
+		{"one page", "2", 2, true},
+		{"as many pages as allowed", "2,5,9", 4, true},
+		{"too many pages", "2,5,9,11", 4, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := testServer(t)
+			directory := filepath.Join(s.Store.Root, "logs")
+			logs, err := diagnostics.New(directory, "layout-test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.SetDiagnostics(logs)
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("NEOREAD_NODE", executable)
+			t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
+			t.Setenv("NEOREAD_LAYOUT_TEST_RENDER_CRASH", c.bad)
+			err = s.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{})
+			if c.finishes && err != nil {
+				t.Fatalf("the parse did not recover: %v", err)
+			}
+			if !c.finishes && errorKind(err) != ErrorLocalParse {
+				t.Fatalf("an unrecoverable parse returned %v", err)
+			}
+			files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
+			var all strings.Builder
+			for _, file := range files {
+				b, _ := os.ReadFile(file)
+				all.Write(b)
+			}
+			if runs := strings.Count(all.String(), `"event":"pdf.parse.start"`); runs != c.runs {
+				t.Fatalf("parser ran %d times, want %d: %s", runs, c.runs, all.String())
+			}
+			if c.finishes && !strings.Contains(all.String(), `"skipRenderPages":[`+c.bad+`]`) {
+				t.Fatalf("the final run did not skip pages %s: %s", c.bad, all.String())
+			}
+		})
 	}
 }
 

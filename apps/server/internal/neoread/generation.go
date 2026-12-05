@@ -29,6 +29,8 @@ const (
 	ErrorTimeout        ErrorKind = "timeout"
 	ErrorCanceled       ErrorKind = "canceled"
 	ErrorSave           ErrorKind = "save"
+	// The local PDF parser failed; no provider was involved.
+	ErrorLocalParse ErrorKind = "local_parse"
 )
 
 type GenerationError struct {
@@ -56,6 +58,7 @@ type ProviderEvent struct {
 	Reasoning  string
 	Draft      string
 	ResetDraft bool
+	KeepDraft  bool
 	Text       string
 	Fallback   string
 	Metrics    []ModelTokens
@@ -102,8 +105,8 @@ func (s *Server) taskGenerationService(config AIConfig, task modelTask) *Generat
 	}
 	g.recheck = s.recheckAfterFailure
 	g.connections["api"] = generationConnection{s.apiAgentAdapter(config, task), apiCapable(config, task, false), apiCapable(config, task, true), true}
-	g.connections["text-api"] = generationConnection{piFallbackAdapter{s.Store.Root, config.TextAPI}, capable(config, "text-api", false), false, true}
-	g.connections["image-api"] = generationConnection{piFallbackAdapter{s.Store.Root, config.ImageAPI}, capable(config, "image-api", false), capable(config, "image-api", true), true}
+	g.connections["text-api"] = generationConnection{piFallbackAdapter{s, config.TextAPI}, capable(config, "text-api", false), false, true}
+	g.connections["image-api"] = generationConnection{piFallbackAdapter{s, config.ImageAPI}, capable(config, "image-api", false), capable(config, "image-api", true), true}
 	return g
 }
 
@@ -271,7 +274,8 @@ func (g *GenerationService) generate(ctx context.Context, in AIInput, interactiv
 	if adapter, ok := primary.Adapter.(piProviderAdapter); ok && adapter.config.piConnections[g.primary].pi != nil {
 		return AIResult{}, err
 	}
-	if visible || in.Chat != nil && (in.Chat.WebSearch || len(in.Chat.proposalSnapshot()) > 0) {
+	// Work tools can have side effects before the first visible answer.
+	if visible || in.Chat != nil && (in.Chat.WebSearch || in.Chat.WorkDirectory != "" || len(in.Chat.proposalSnapshot()) > 0) {
 		return AIResult{}, err
 	}
 	target := "text-api"

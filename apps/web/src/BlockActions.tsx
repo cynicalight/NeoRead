@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { Expand, Sparkles } from "lucide-react";
+import { Expand, MessageSquarePlus, Sparkles } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
-import type { PDFBlockAction } from "@neoread/core";
+import type { PDFBlockAction, SelectionAnchor } from "@neoread/core";
 import { CopyButton } from "./CopyButton";
 /**
  * After the pointer leaves a block, its toolbar stays clickable this long, so
@@ -9,6 +9,16 @@ import { CopyButton } from "./CopyButton";
  * again keeps it; another block takes over at once.
  */
 export const blockActionsHold = 320;
+let actionAnchor: SelectionAnchor | undefined;
+/**
+ * The button of the block action being handled. Actions pass through several
+ * reader layers without event objects; the note editor opens beside it.
+ */
+export function takeBlockActionAnchor() {
+  const anchor = actionAnchor;
+  actionAnchor = undefined;
+  return anchor;
+}
 /** A block-specific icon action shown before the shared ones. */
 export type BlockTool = {
   action: string;
@@ -38,7 +48,14 @@ export function BlockActions<Block extends { image?: string }>({
       title={label}
       onClick={(event) => {
         event.stopPropagation();
+        const rect = event.currentTarget.getBoundingClientRect();
+        actionAnchor = {
+          x: rect.left + rect.width / 2,
+          top: rect.top,
+          bottom: rect.bottom,
+        };
         onAction(block, name);
+        actionAnchor = undefined;
       }}
     >
       {icon}
@@ -62,6 +79,9 @@ export function BlockActions<Block extends { image?: string }>({
           {tool.icon}
         </Button>
       ))}
+      {shared &&
+        block.image &&
+        action("note", "批注此图", <MessageSquarePlus />)}
       {shared && block.image && action("preview", "放大查看原图", <Expand />)}
       {shared && (
         <CopyButton

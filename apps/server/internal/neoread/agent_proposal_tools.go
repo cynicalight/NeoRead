@@ -95,18 +95,10 @@ func proposalItem(kind ActionProposalKind, docID, summary, reason string, payloa
 		Payload: json.RawMessage(jsonText(payload)), Before: json.RawMessage(jsonText(before)), After: json.RawMessage(jsonText(after))}
 }
 
-// The three proposal tools can carry a full note or a batch of metadata edits.
-func toolArgumentLimit(name string) int {
-	switch name {
-	case "propose_paper_edits", "propose_note_update", "propose_annotation":
-		return 1 << 20
-	default:
-		return 4096
-	}
-}
+const proposalArgumentMaxBytes = 1 << 20
 
 func decodeProposalArgs(raw json.RawMessage, v any) error {
-	if len(raw) > 1<<20 || !json.Valid(raw) {
+	if len(raw) > proposalArgumentMaxBytes || !json.Valid(raw) {
 		return invalidProposalArgs
 	}
 	// JSON null is not an omitted field, especially for documentId and selection.

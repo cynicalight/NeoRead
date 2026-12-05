@@ -243,7 +243,7 @@ func filterPapers(ctx context.Context, t agentToolContext, args json.RawMessage)
 		return nil, errUserDataDocument
 	}
 	q := paperFilter{TagMatch: "all", IncludeSubfolders: true, Limit: 50}
-	if len(args) > toolArgumentLimit("filter_papers") || decodeProposalArgs(args, &q) != nil || q.Limit < 1 || q.Limit > 200 ||
+	if len(args) > toolArgumentMaxBytes("filter_papers") || decodeProposalArgs(args, &q) != nil || q.Limit < 1 || q.Limit > 200 ||
 		(q.TagMatch != "all" && q.TagMatch != "any") || (q.ReadingStatus != nil && !validReadingStatus(*q.ReadingStatus)) ||
 		(q.YearFrom != nil && q.YearTo != nil && *q.YearFrom > *q.YearTo) {
 		return nil, errUserDataArguments

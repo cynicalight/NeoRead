@@ -35,6 +35,7 @@ type Server struct {
 	processingReady        <-chan struct{}
 	chatReservations       map[string]bool
 	chatMu                 sync.Mutex
+	workspaceWriteMu       sync.Mutex
 	chatRuns               map[string]*chatRun
 	Diagnostics            *diagnostics.Store
 	connectorMu            sync.Mutex
@@ -64,33 +65,35 @@ type Server struct {
 	importMu               sync.Mutex
 	configMu               sync.Mutex
 	piLogins               sync.Map
+	piWorker               piResidentWorker
+	workWorkers            piWorkWorkers
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
 	// conversionMu guards conversionRuns, the image conversions in flight.
-	conversionMu           sync.Mutex
-	conversionRuns         map[string]map[*conversionRun]struct{}
-	processingMu           sync.Mutex
+	conversionMu   sync.Mutex
+	conversionRuns map[string]map[*conversionRun]struct{}
+	processingMu   sync.Mutex
 	// processingWakes counts wakeProcessing runs, so work that hit a provider
 	// rejection can tell whether the user changed a connection meanwhile.
-	processingWakes        atomic.Uint64
-	bookLayout             bookLayoutState
-	ocrDownload            ocrDownload
-	ocrProbes              ocrProbes
-	processingControlMu    sync.Mutex
-	activeProcessing       map[string]*documentTask
-	blockedProcessing      map[string]bool
-	modelMu                sync.Mutex
-	modelCache             map[string]modelCatalogEntry
-	modelLoads             map[string]*modelCatalogLoad
-	paperRefresh           paperRefreshState
-	paperTitleBackfill      atomic.Bool
-	scholarMu              sync.Mutex
-	scholar                *scholar.Client
-	journalRankMu          sync.Mutex
-	journalRankLast        time.Time
-	journalRankRequests    singleflight.Group
-	capabilityRecheckMu    sync.Mutex
-	capabilityRechecks     map[string]capabilityRecheck
+	processingWakes     atomic.Uint64
+	bookLayout          bookLayoutState
+	ocrDownload         ocrDownload
+	ocrProbes           ocrProbes
+	processingControlMu sync.Mutex
+	activeProcessing    map[string]*documentTask
+	blockedProcessing   map[string]bool
+	modelMu             sync.Mutex
+	modelCache          map[string]modelCatalogEntry
+	modelLoads          map[string]*modelCatalogLoad
+	paperRefresh        paperRefreshState
+	paperTitleBackfill  atomic.Bool
+	scholarMu           sync.Mutex
+	scholar             *scholar.Client
+	journalRankMu       sync.Mutex
+	journalRankLast     time.Time
+	journalRankRequests singleflight.Group
+	capabilityRecheckMu sync.Mutex
+	capabilityRechecks  map[string]capabilityRecheck
 }
 
 func NewServer(s *Store, token, web string) *Server { return &Server{Store: s, Token: token, Web: web} }
@@ -235,6 +238,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/documents/{id}/search", s.search)
 	mux.HandleFunc("GET /api/documents/{id}/text", s.documentText)
+	mux.HandleFunc("POST /api/documents/{id}/library-passage", s.resolveLibraryPassage)
 	mux.HandleFunc("GET /api/search", s.librarySearch)
 	mux.HandleFunc("GET /api/skills", s.listSkills)
 	mux.HandleFunc("POST /api/skills", s.saveSkill)
@@ -255,6 +259,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/library/chat-sessions/{session}/fork", s.forkLibraryChatSession)
 	mux.HandleFunc("POST /api/library/chat-sessions/{session}/compact", s.compactLibraryChatSession)
 	mux.HandleFunc("GET /api/library/chat-runs/{run}/stream", s.libraryRunStream)
+	mux.HandleFunc("GET /api/chat-workspaces", s.listChatWorkspaces)
+	mux.HandleFunc("POST /api/chat-workspaces/choose-directory", s.chooseChatWorkspaceDirectory)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions", s.listChatSessions)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions", s.createChatSession)
 	mux.HandleFunc("PATCH /api/documents/{id}/chat-sessions/{session}", s.updateChatSession)
@@ -327,7 +333,11 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if value, exists := v["layoutPanelConfidence"]; exists {
+		// Confidence saved under the old key predates the 0.25 default.
+		delete(v, "layoutPanelConfidence")
+		// Documents always open in tabs; the old switch is no longer read.
+		delete(v, "documentTabs")
+		if value, exists := v["figurePanelConfidence"]; exists {
 			n, ok := value.(float64)
 			if !ok || n < minLayoutPanelConfidence || n > maxLayoutPanelConfidence {
 				fail(w, 400, "子图置信度须在 0.2—0.5 之间")
@@ -1162,6 +1172,8 @@ func (s *Server) Close() {
 		}
 	}
 	s.documentMu.Unlock()
+	s.piWorker.close()
+	s.workWorkers.close()
 	for _, task := range tasks {
 		<-task.done
 	}

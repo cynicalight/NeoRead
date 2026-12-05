@@ -10,6 +10,7 @@ import type {
   ImageAttachment,
   Message,
   SourceReference,
+  WorkTimelinePart,
 } from "@neoread/core";
 import { refreshAIConfig } from "../store";
 export type ChatInput = {
@@ -39,10 +40,13 @@ export type ContinueRunOptions = {
   prompt?: string;
   allowProviderSwitch?: boolean;
 };
+type LiveWorkPart = WorkTimelinePart | { kind: "draft"; text: string };
+
 export type PendingAnswer = {
   proposals?: ActionProposal[];
   usage?: ChatTurnUsage;
   tools?: ToolActivity[];
+  workTimeline?: LiveWorkPart[];
   reasoning?: string;
   draft?: string;
   key: string;
@@ -70,6 +74,21 @@ export type PendingAnswer = {
   readSources?: LiveReadSources;
   controller: AbortController;
 };
+
+function appendWorkText(
+  parts: LiveWorkPart[],
+  kind: "reasoning" | "draft",
+  text: string,
+  separate: boolean,
+) {
+  if (!text) return;
+  const last = parts.at(-1);
+  if (!separate && last?.kind === kind) {
+    parts[parts.length - 1] = { kind, text: last.text + text };
+  } else {
+    parts.push({ kind, text });
+  }
+}
 export type ChatSnapshot = {
   messages: Message[];
   messageKeys: Record<string, string>;
@@ -177,7 +196,9 @@ export class ChatSession {
   }
   getSnapshot = () => this.state;
   updateProposal(messageId: string, proposal: ActionProposal) {
-    const owner = this.state.messages.find((message) => message.id === messageId);
+    const owner = this.state.messages.find(
+      (message) => message.id === messageId,
+    );
     if (!owner?.proposals?.some((item) => item.id === proposal.id)) return;
     const proposals = owner.proposals.map((item) =>
       item.id === proposal.id ? proposal : item,
@@ -200,7 +221,9 @@ export class ChatSession {
     this.state = {
       ...this.state,
       ...patch,
-      pending: this.active ? { ...this.active } : undefined,
+      pending: this.active
+        ? { ...this.active, workTimeline: this.active.workTimeline?.slice() }
+        : undefined,
     };
     for (const listener of this.listeners) listener();
   }
@@ -333,6 +356,9 @@ export class ChatSession {
             ["completed", "unavailable", "deferred"].includes(tool.status),
           )
         : undefined,
+      workTimeline: continuing
+        ? replacing?.workTimeline?.filter((part) => part.kind !== "draft")
+        : undefined,
       fallback: "",
       input,
       controller,
@@ -349,6 +375,7 @@ export class ChatSession {
     });
     let terminal = false,
       received = false;
+    let nextWorkBlock = false;
     const emit = (event: ChatStreamEvent) => {
       if (!this.current(serial) || controller.signal.aborted || terminal)
         return;
@@ -388,19 +415,56 @@ export class ChatSession {
         const index = tools.findIndex((t) => t.id === event.data.id);
         if (index < 0) {
           tools.push(event.data);
+          if (
+            pending.workTimeline &&
+            !pending.workTimeline.some(
+              (part) => part.kind === "tool" && part.toolId === event.data.id,
+            )
+          ) {
+            pending.workTimeline.push({ kind: "tool", toolId: event.data.id });
+          }
         } else tools[index] = event.data;
         pending.tools = tools;
         this.flush();
         return;
       }
       if (event.event === "reasoning") {
-        pending.reasoning = (pending.reasoning || "") + event.data.text;
+        if (pending.workTimeline) {
+          appendWorkText(
+            pending.workTimeline,
+            "reasoning",
+            event.data.text,
+            nextWorkBlock,
+          );
+          if (event.data.text) nextWorkBlock = false;
+        } else pending.reasoning = (pending.reasoning || "") + event.data.text;
         pending.notice = "";
         pending.activity = undefined;
         if (!this.frame) this.frame = requestAnimationFrame(this.flush);
         return;
       }
       if (event.event === "draft") {
+        if (pending.workTimeline) {
+          if (event.data.reset) {
+            nextWorkBlock = true;
+            pending.workTimeline = pending.workTimeline.flatMap<LiveWorkPart>(
+              (part) =>
+                part.kind !== "draft"
+                  ? [part]
+                  : event.data.keep && part.text.trim()
+                    ? [{ kind: "commentary", text: part.text }]
+                    : [],
+            );
+          } else {
+            appendWorkText(
+              pending.workTimeline,
+              "draft",
+              event.data.text,
+              nextWorkBlock,
+            );
+            if (event.data.text) nextWorkBlock = false;
+          }
+        }
         pending.draft = event.data.reset
           ? ""
           : (pending.draft || "") + event.data.text;
@@ -412,6 +476,10 @@ export class ChatSession {
         return;
       }
       if (event.event === "delta") {
+        if (pending.draft && pending.workTimeline)
+          pending.workTimeline = pending.workTimeline.filter(
+            (part) => part.kind !== "draft",
+          );
         pending.draft = "";
         pending.content += event.data.text;
         pending.notice = "";
@@ -420,6 +488,10 @@ export class ChatSession {
         return;
       }
       if (event.event === "status") {
+        if (event.data.workTimeline) {
+          pending.workTimeline = [...event.data.workTimeline];
+          nextWorkBlock = true;
+        }
         pending.activity = undefined;
         pending.notice =
           event.data.status === "reading-image"
@@ -512,6 +584,7 @@ export class ChatSession {
           pending.content = replacing.content;
           pending.draft = replacing.draft;
           pending.reasoning = replacing.reasoning;
+          pending.workTimeline = replacing.workTimeline;
           pending.readSources = replacing.readSources;
           pending.proposals = replacing.proposals;
         }
@@ -682,9 +755,11 @@ export class ChatSession {
   ) {
     const pending = this.active;
     const allowRejectedSwitch =
-      !!continueOptions?.allowProviderSwitch && !!pending?.configSwitchAvailable;
+      !!continueOptions?.allowProviderSwitch &&
+      !!pending?.configSwitchAvailable;
     if (
-      (continueOptions?.allowProviderSwitch && !this.io.supportsProviderSwitch) ||
+      (continueOptions?.allowProviderSwitch &&
+        !this.io.supportsProviderSwitch) ||
       !this.alive ||
       this.state.busy ||
       !this.state.loaded ||
@@ -804,6 +879,7 @@ export class ChatSession {
         pending.tools = assistant.tools;
         pending.usage = assistant.usage;
         pending.proposals = assistant.proposals;
+        pending.workTimeline = assistant.workTimeline;
         pending.draft = "";
         pending.phase = "saved";
         pending.notice = "";

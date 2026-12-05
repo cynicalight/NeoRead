@@ -56,25 +56,26 @@ type Annotation struct {
 	Tags []string `json:"tags,omitempty"`
 }
 type Message struct {
-	LibraryScopeKey string            `json:"libraryScopeKey,omitempty"`
-	Mentions        []ChatMention     `json:"mentions,omitempty"`
-	Proposals       []ActionProposal  `json:"proposals,omitempty"`
-	Usage           *ChatTurnUsage    `json:"usage,omitempty"`
-	WebSearch       bool              `json:"webSearch,omitempty"`
-	Skill           string            `json:"skill,omitempty"`
-	Tools           []ToolActivity    `json:"tools,omitempty"`
-	WebSources      []WebSource       `json:"webSources,omitempty"`
-	SessionID       string            `json:"sessionId,omitempty"`
-	Reasoning       string            `json:"reasoning,omitempty"`
-	ReadingLocation json.RawMessage   `json:"readingLocation,omitempty"`
-	Attachments     []ImageAttachment `json:"attachments,omitempty"`
-	Context         string            `json:"context,omitempty"`
-	References      json.RawMessage   `json:"references,omitempty"`
-	ID              string            `json:"id"`
-	DocumentID      string            `json:"documentId"`
-	Role            string            `json:"role"`
-	Content         string            `json:"content"`
-	CreatedAt       string            `json:"createdAt"`
+	LibraryScopeKey string             `json:"libraryScopeKey,omitempty"`
+	Mentions        []ChatMention      `json:"mentions,omitempty"`
+	Proposals       []ActionProposal   `json:"proposals,omitempty"`
+	Usage           *ChatTurnUsage     `json:"usage,omitempty"`
+	WebSearch       bool               `json:"webSearch,omitempty"`
+	Skill           string             `json:"skill,omitempty"`
+	Tools           []ToolActivity     `json:"tools,omitempty"`
+	WorkTimeline    []WorkTimelinePart `json:"workTimeline,omitempty"`
+	WebSources      []WebSource        `json:"webSources,omitempty"`
+	SessionID       string             `json:"sessionId,omitempty"`
+	Reasoning       string             `json:"reasoning,omitempty"`
+	ReadingLocation json.RawMessage    `json:"readingLocation,omitempty"`
+	Attachments     []ImageAttachment  `json:"attachments,omitempty"`
+	Context         string             `json:"context,omitempty"`
+	References      json.RawMessage    `json:"references,omitempty"`
+	ID              string             `json:"id"`
+	DocumentID      string             `json:"documentId"`
+	Role            string             `json:"role"`
+	Content         string             `json:"content"`
+	CreatedAt       string             `json:"createdAt"`
 }
 type Store struct {
 	processingWriteMu sync.Mutex
@@ -141,6 +142,11 @@ func OpenStore(root string) (*Store, error) {
  CREATE TRIGGER IF NOT EXISTS document_overview_delete AFTER DELETE ON document_overviews BEGIN DELETE FROM document_overviews_fts WHERE document_id=old.document_id; END;
  CREATE TABLE IF NOT EXISTS document_conversations(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,provider TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(document_id,provider));
  CREATE TABLE IF NOT EXISTS chat_sessions(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,title TEXT NOT NULL,provider TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS chat_work_permissions(session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,permission TEXT NOT NULL CHECK(permission IN ('read-only','workspace-write','full-access')));
+ CREATE TABLE IF NOT EXISTS chat_workspaces(session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,directory TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS chat_workspace_registry(id TEXT PRIMARY KEY,directory TEXT NOT NULL UNIQUE,is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)));
+ CREATE UNIQUE INDEX IF NOT EXISTS chat_workspaces_default ON chat_workspace_registry(is_default) WHERE is_default=1;
+ INSERT OR IGNORE INTO chat_workspace_registry(id,directory) SELECT lower(hex(randomblob(16))),directory FROM chat_workspaces WHERE directory NOT IN (SELECT directory FROM chat_workspace_registry) GROUP BY directory;
  CREATE INDEX IF NOT EXISTS chat_sessions_document ON chat_sessions(document_id);
  CREATE INDEX IF NOT EXISTS messages_session ON messages(document_id,json_extract(body,'$.sessionId'));
  CREATE TABLE IF NOT EXISTS chat_runs(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL);

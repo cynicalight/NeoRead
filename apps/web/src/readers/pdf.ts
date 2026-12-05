@@ -136,8 +136,10 @@ export class PDFReaderAdapter implements ReaderAdapter {
       },
     );
     this.locationHighlight = new PDFLocationHighlight(container);
-    this.annotationLayer = new PDFAnnotationLayer(container, (target) =>
-      this.events.annotation?.(target),
+    this.annotationLayer = new PDFAnnotationLayer(
+      container,
+      (target) => this.events.annotation?.(target),
+      (target) => this.events.annotationHover?.(target),
     );
     this.linkPreview = new PDFLinkPreview(
       container,
@@ -678,6 +680,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.blocks.setBlocks(blocks);
     this.ocrText.setBlocks(blocks);
     this.figureLinks.repaint();
+    this.annotationLayer.setBlocks(blocks);
   }
   async focusReference(location: DocumentLocation, text: string) {
     this.viewport.cancelAnimation();

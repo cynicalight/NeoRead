@@ -7,20 +7,23 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ToolActivity is a presentation-safe execution record, never raw RPC data.
 type ToolActivity struct {
-	ID         string `json:"id"`
-	Kind       string `json:"kind"`
-	Tool       string `json:"tool"`
-	Title      string `json:"title"`
-	Target     string `json:"target,omitempty"`
-	URL        string `json:"url,omitempty"`
-	Status     string `json:"status"`
-	Detail     string `json:"detail,omitempty"`
-	StartedAt  string `json:"startedAt"`
-	FinishedAt string `json:"finishedAt,omitempty"`
+	ID         string            `json:"id"`
+	Kind       string            `json:"kind"`
+	Tool       string            `json:"tool"`
+	Title      string            `json:"title"`
+	Target     string            `json:"target,omitempty"`
+	URL        string            `json:"url,omitempty"`
+	Status     string            `json:"status"`
+	Detail     string            `json:"detail,omitempty"`
+	StartedAt  string            `json:"startedAt"`
+	FinishedAt string            `json:"finishedAt,omitempty"`
+	Work       *WorkToolTrace    `json:"work,omitempty"`
+	Resources  []LibraryResource `json:"resources,omitempty"`
 }
 type WebSource struct {
 	ID          string `json:"id"`
@@ -39,7 +42,7 @@ func safeToolText(text string) string {
 	return documentActivityLabel(toolSecretPattern.ReplaceAllString(text, "[redacted]"))
 }
 func publicWebURL(raw string) string {
-	if len(raw) > 8192 {
+	if utf8.RuneCountInString(raw) > webURLMaxLength {
 		return ""
 	}
 	u, e := url.Parse(raw)
@@ -113,6 +116,22 @@ func (c *chatInput) recordTool(v ToolActivity) error {
 			if v.Detail == "" {
 				v.Detail = old.Detail
 			}
+			if old.Work != nil && v.Work != nil && v.Work != old.Work {
+				trace := *v.Work
+				if trace.Request == "" {
+					trace.Request = old.Work.Request
+				}
+				if trace.Output == "" {
+					trace.Output = old.Work.Output
+				}
+				trace.Truncated = trace.Truncated || old.Work.Truncated
+				v.Work = &trace
+			} else if v.Work == nil {
+				v.Work = old.Work
+			}
+			if v.Resources == nil {
+				v.Resources = old.Resources
+			}
 			v.StartedAt = old.StartedAt
 			break
 		}
@@ -131,6 +150,9 @@ func (c *chatInput) recordTool(v ToolActivity) error {
 	}
 	if index < 0 {
 		c.Tools = append(c.Tools, v)
+		if c.WorkDirectory != "" {
+			c.timeline.tool(v.ID)
+		}
 	} else {
 		c.Tools[index] = v
 	}
@@ -203,7 +225,7 @@ func (c *chatInput) addWebSource(v WebSource) WebSource {
 
 func deepSeekSearchConnection(c APIConnection) bool {
 	u, e := url.Parse(strings.TrimRight(c.URL, "/"))
-	return e == nil && u.Scheme == "https" && strings.EqualFold(u.Host, "api.deepseek.com") && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/v1" || u.Path == "/beta") && c.Key != "" && c.Protocol != "anthropic"
+	return e == nil && u.Scheme == "https" && strings.EqualFold(u.Host, "api.deepseek.com") && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/v1" || u.Path == "/beta") && c.Key != "" && c.Protocol != "anthropic" && c.Protocol != "gemini"
 }
 func validateWebSearchConfig(c AIConfig) error {
 	if webSearchEnabled(c, c.Primary) {

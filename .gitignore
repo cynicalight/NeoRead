@@ -12,6 +12,7 @@ apps/web/public/pdf-assets/
 
 apps/desktop/staging/
 apps/processor/models/
+apps/processor/pdfium/
 release/
 .claude/
 /.agents/skills/*

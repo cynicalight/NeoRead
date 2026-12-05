@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, FileSearch, Pause, RotateCcw, Languages } from "lucide-react";
+import { FileSearch, Pause, RotateCcw, Languages } from "lucide-react";
 import type { Document, Processing } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
@@ -11,7 +11,6 @@ import {
   AlertDialogTitle,
   AlertDialogDescription,
   AlertDialogFooter,
-  AlertDialogCancel,
 } from "@neoread/ui/components/alert-dialog";
 import { toast } from "sonner";
 import { trackReparsePublication } from "../reparse-document";
@@ -88,44 +87,39 @@ export function AssistanceControls({
   const run = () => api.setAssistance(documentId, action);
   return (
     <div className="assistance-controls">
-      <Button
-        variant="ghost"
-        size={finished ? "icon-sm" : "sm"}
-        aria-label={actionLabel}
-        disabled={busy || !job || finished || parsingPending}
-        title={
-          finished
-            ? "翻译完成"
-            : job?.enabled
-              ? job.detail
-              : "使用当前 AI 连接翻译全文与公式"
-        }
-        onClick={async () => {
-          const operation = ++serial.current;
-          setBusy(true);
-          try {
-            const next = await run();
-            if (next && operation === serial.current) setSaved(next);
-          } catch (e) {
-            if (operation === serial.current) toast.error((e as Error).message);
-          } finally {
-            if (operation === serial.current) setBusy(false);
-          }
-        }}
-      >
-        {paperParsing ? (
-          <FileSearch />
-        ) : finished ? (
-          <Check aria-hidden="true" />
-        ) : action === "pause" ? (
-          <Pause />
-        ) : action === "resume" && job?.status === "failed" ? (
-          <RotateCcw aria-hidden="true" />
-        ) : (
-          <Languages />
-        )}
-        {!finished && actionLabel}
-      </Button>
+      {!finished && (
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label={actionLabel}
+          disabled={busy || !job || parsingPending}
+          title={job?.enabled ? job.detail : "使用当前 AI 连接翻译全文与公式"}
+          onClick={async () => {
+            const operation = ++serial.current;
+            setBusy(true);
+            try {
+              const next = await run();
+              if (next && operation === serial.current) setSaved(next);
+            } catch (e) {
+              if (operation === serial.current)
+                toast.error((e as Error).message);
+            } finally {
+              if (operation === serial.current) setBusy(false);
+            }
+          }}
+        >
+          {paperParsing ? (
+            <FileSearch />
+          ) : action === "pause" ? (
+            <Pause />
+          ) : action === "resume" && job?.status === "failed" ? (
+            <RotateCcw aria-hidden="true" />
+          ) : (
+            <Languages />
+          )}
+          {actionLabel}
+        </Button>
+      )}
       {finished && (
         <AlertDialog open={confirming} onOpenChange={setConfirming}>
           <AlertDialogTrigger
@@ -141,7 +135,7 @@ export function AssistanceControls({
           >
             <RotateCcw aria-hidden="true" />
           </AlertDialogTrigger>
-          <AlertDialogContent>
+          <AlertDialogContent showCloseButton={!busy}>
             <AlertDialogHeader>
               <AlertDialogTitle>重新解析并翻译全文？</AlertDialogTitle>
               <AlertDialogDescription>
@@ -149,8 +143,7 @@ export function AssistanceControls({
                 翻译模型和已保存的翻译提示词翻译新版的所有段落，包括未变化的段落。这是手动翻译请求，不受自动翻译页数上限限制。解析成功前保留现有内容；仍能对应原文的旧译文会在新结果完成后逐段替换。
               </AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+            <AlertDialogFooter variant="action">
               <Button
                 disabled={busy}
                 onClick={async () => {

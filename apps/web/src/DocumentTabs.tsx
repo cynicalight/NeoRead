@@ -68,13 +68,10 @@ export function DocumentTabs({
     closeTabs,
     moveTab,
     closedTabGroups,
-    theme,
-    setTheme,
     libraryPreferences,
   } = useReaderStore();
   const mode = libraryMode(libraryPreferences);
   const library = libraryModes[mode];
-  const enabled = theme.documentTabs === true;
   const [confirming, setConfirming] = useState<string[] | null>(null);
   const [closing, setClosing] = useState(false);
   const [leaving, setLeaving] = useState<string[]>([]);
@@ -123,7 +120,6 @@ export function DocumentTabs({
       closeTabs(ids);
       void refreshLibrary().catch((e) => toast.error(e.message));
     } catch (error) {
-      keepTabs();
       toast.error(
         `阅读进度保存失败，标签页已保留：${(error as Error).message}`,
       );
@@ -132,11 +128,6 @@ export function DocumentTabs({
       setClosing(false);
       setLeaving([]);
     }
-  };
-  // Turning tabs off closes the others; keeping any of them keeps tabs on.
-  const keepTabs = () => {
-    if (useReaderStore.getState().theme.documentTabs !== true)
-      setTheme({ documentTabs: true });
   };
   const requestClose = (requested: string[]) => {
     if (pendingClose.current) return;
@@ -154,16 +145,9 @@ export function DocumentTabs({
     if (doc) onSelect(doc);
     else restoreFocus.current = false;
   };
-  const extra = enabled
-    ? ""
-    : JSON.stringify(tabIds.filter((id) => id !== active?.id));
-  useEffect(() => {
-    if (!enabled && extra !== "[]") requestClose(JSON.parse(extra));
-  }, [enabled, extra]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (
-        !enabled ||
         event.defaultPrevented ||
         event.repeat ||
         document.querySelector(
@@ -225,14 +209,14 @@ export function DocumentTabs({
   }, [active?.id, tabOrder]);
   useEffect(() => {
     void window.neoreadDesktop
-      ?.setDocumentTabActive?.(enabled && !!active)
+      ?.setDocumentTabActive?.(!!active)
       .catch((e: Error) => toast.error(e.message));
-  }, [active?.id, enabled]);
+  }, [active?.id]);
   useEffect(() => {
     for (const id of tabIds) known.current!.add(id);
   });
   // Fade the strip's start edge only where tabs are scrolled out of view.
-  const hasTabs = documentTabsShown({ theme, tabIds, closedTabGroups });
+  const hasTabs = documentTabsShown({ tabIds, closedTabGroups });
   useEffect(() => {
     const element = strip.current;
     if (!element) return;
@@ -301,6 +285,8 @@ export function DocumentTabs({
           >
             <LibraryIcon library={mode} className="size-3.5" />
           </TabsTrigger>
+          {/* The active reader portals its contents toggle here. */}
+          <div id="document-tabbar-nav" className="document-tabbar-nav" />
           <div
             className="document-tabs-scroll"
             ref={strip}
@@ -480,7 +466,6 @@ export function DocumentTabs({
         onOpenChange={(open) => {
           if (open || closing) return;
           setConfirming(null);
-          keepTabs();
         }}
       >
         <AlertDialogContent>

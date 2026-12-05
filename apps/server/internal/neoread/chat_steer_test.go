@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,11 +113,11 @@ lines.on("line", line => {
 	hooked := make(chan steerHandler, 1)
 	done := make(chan error, 1)
 	go func() {
-		_, err := runPiWorker(ctx, root, piRequest{Version: 1, RunID: "steer-test"}, nil, nil, func(handler steerHandler) {
+		_, err := runPiWorker(ctx, root, piRequest{Version: 1, RunID: "steer-test", bindSteer: func(handler steerHandler) {
 			if handler != nil {
 				hooked <- handler
 			}
-		})
+		}}, nil, nil)
 		done <- err
 	}()
 	var steer steerHandler
@@ -134,5 +135,71 @@ lines.on("line", line => {
 	}
 	if first == nil || second != nil {
 		t.Fatalf("steer before ready: %v, accepted: %v", first, second)
+	}
+}
+
+func TestSteerStaysWithItsResidentRun(t *testing.T) {
+	piTestRuntime(t)
+	s, _ := prepareConversationFixture(t)
+	s.StartPiWorker(t.Context())
+	t.Cleanup(s.piWorker.close)
+	worker := awaitResidentPi(t, &s.piWorker, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+
+	const instruction = "focus on the methods"
+	bound := make(chan steerHandler, 1)
+	received := make(chan bool, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Messages []toolCompletionMessage }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+			return
+		}
+		if strings.Contains(jsonText(payload.Messages), instruction) {
+			received <- true
+		} else {
+			select {
+			case steer := <-bound:
+				if err := steer(ctx, instruction); err != nil {
+					t.Error(err)
+				}
+			case <-ctx.Done():
+				t.Error(ctx.Err())
+			}
+		}
+		writeConversationReply(w, "done", "")
+	}))
+	defer upstream.Close()
+	req, _, _ := newPiRequest(APIConnection{URL: upstream.URL, Key: "test-key"}, completionRequest{Model: "test"})
+	req.Prompt, req.DisableRetry = "read the first paper", true
+	var previous steerHandler
+	req.bindSteer = func(fn steerHandler) {
+		if fn != nil {
+			previous = fn
+			bound <- fn
+		}
+	}
+	if _, err := s.runPiGeneration(ctx, req, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-received:
+	default:
+		t.Fatal("the active model did not receive the instruction")
+	}
+	if err := previous(ctx, "too late"); err == nil {
+		t.Fatal("finished run accepted a steer")
+	}
+
+	// A steer already in the pipe can arrive after the worker emitted completion.
+	if err := json.NewEncoder(worker.input).Encode(map[string]string{"type": "steer", "runId": req.RunID, "id": "late", "text": "too late"}); err != nil {
+		t.Fatal(err)
+	}
+	assertRealResidentPiRun(t, s, "next-key", "private-prompt-next", false, nil)
+	if next := s.piWorker.acquire(); next != worker {
+		t.Fatal("late steer interrupted the resident worker")
+	} else {
+		s.piWorker.release(next)
 	}
 }

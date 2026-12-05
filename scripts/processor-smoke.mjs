@@ -37,14 +37,6 @@ const task = getDocument({
 });
 const pdf = await task.promise;
 assert.ok(pdf.numPages > 0);
-const page = await pdf.getPage(1);
-const viewport = page.getViewport({ scale: 0.5 });
-const canvas = createCanvas(
-  Math.ceil(viewport.width),
-  Math.ceil(viewport.height),
-);
-await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
-assert.ok(canvas.toBuffer("image/png").length > 100);
 await task.destroy();
 
 if (process.platform === "darwin") {
@@ -89,6 +81,11 @@ assert.ok(
   (await readFile(join(base, "models/NOTICE.md"), "utf8")).includes(
     model.sha256,
   ),
+);
+// The offline worker runs below draw every page with the bundled PDFium.
+assert.match(
+  await readFile(join(base, "pdfium/licenses/pdfium.txt"), "utf8"),
+  /PDFium Authors/,
 );
 const temporary = await mkdtemp(join(tmpdir(), "neoread-offline-layout-"));
 try {
@@ -213,4 +210,6 @@ Socket.prototype.connect = denyNetwork;
 } finally {
   await rm(temporary, { recursive: true, force: true });
 }
-console.log("Packaged PDF.js, canvas and real layout-model inference passed.");
+console.log(
+  "Packaged PDF.js, PDFium, canvas and real layout-model inference passed.",
+);

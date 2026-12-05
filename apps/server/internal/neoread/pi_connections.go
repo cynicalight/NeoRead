@@ -418,12 +418,12 @@ func (a piProviderAdapter) Stream(ctx context.Context, req GenerateRequest, emit
 	if req.Input.Chat != nil {
 		return streamPiChat(ctx, c, completion, req.Input, emit)
 	}
-	return streamPiPrompt(ctx, a.server.Store.Root, c, completion, req.Input, emit)
+	return a.server.streamPiPrompt(ctx, c, completion, req.Input, emit)
 }
 
 type piAPIAdapter struct {
 	apiAgentAdapter
-	root string
+	server *Server
 }
 
 func (a piAPIAdapter) Stream(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
@@ -447,12 +447,12 @@ func (a piAPIAdapter) Stream(ctx context.Context, req GenerateRequest, emit func
 		}
 		return streamPiChat(ctx, a.conn, completion, req.Input, emit)
 	}
-	return streamPiPrompt(ctx, a.root, a.conn, completion, req.Input, emit)
+	return a.server.streamPiPrompt(ctx, a.conn, completion, req.Input, emit)
 }
 
 type piFallbackAdapter struct {
-	root string
-	conn APIConnection
+	server *Server
+	conn   APIConnection
 }
 
 func (a piFallbackAdapter) Stream(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
@@ -463,5 +463,5 @@ func (a piFallbackAdapter) Stream(ctx context.Context, req GenerateRequest, emit
 	if req.Input.Chat != nil {
 		return streamPiChat(ctx, a.conn, completion, req.Input, emit)
 	}
-	return streamPiPrompt(ctx, a.root, a.conn, completion, req.Input, emit)
+	return a.server.streamPiPrompt(ctx, a.conn, completion, req.Input, emit)
 }

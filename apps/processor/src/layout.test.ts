@@ -597,3 +597,124 @@ it("marks scripts in content blocks, which are split per line", () => {
   );
   expect(blocks[1].mathText).toBeUndefined();
 });
+describe("reference lists", () => {
+  const line = (text: string, x: number, y: number) => ({
+    text,
+    bounds: { x, y, width: 0.3, height: 0.02 },
+  });
+  const references = (spans: ReturnType<typeof line>[]) =>
+    readingRegions(
+      [
+        {
+          label: "reference_content",
+          confidence: 1,
+          order: 0,
+          bounds: { x: 0, y: 0, width: 1, height: 1 },
+        },
+      ],
+      spans,
+    ).blocks;
+
+  it("splits a numbered bibliography into one block per entry", () => {
+    const blocks = references([
+      line("pp. 11181–11195.", 0.13, 0.05),
+      line("[22] Y. Zhang, Making large", 0.1, 0.1),
+      line("models, 2024.", 0.13, 0.13),
+      line("[23] R. Yang, GS-KGC:", 0.1, 0.16),
+      line("117. Information Fusion.", 0.13, 0.19),
+      line("[24] W. Guo, ReaLM.", 0.1, 0.22),
+    ]);
+    expect(blocks.map((b) => b.text)).toEqual([
+      "pp. 11181–11195.",
+      "[22] Y. Zhang, Making large models, 2024.",
+      "[23] R. Yang, GS-KGC: 117. Information Fusion.",
+      "[24] W. Guo, ReaLM.",
+    ]);
+    const { x, y, width, height } = blocks[1].bounds;
+    expect([x, y, width, height].map((n) => +n.toFixed(6))).toEqual([
+      0.1, 0.1, 0.33, 0.05,
+    ]);
+  });
+
+  it("splits an author–year list at its hanging indents", () => {
+    const blocks = references([
+      line("Chen, L. FrugalGPT: How to", 0.1, 0.1),
+      line("reduce cost. 2024.", 0.12, 0.13),
+      line("Ding, D. Hybrid LLM: routing.", 0.1, 0.16),
+      line("ICLR, 2024.", 0.12, 0.19),
+    ]);
+    expect(blocks.map((b) => b.text)).toEqual([
+      "Chen, L. FrugalGPT: How to reduce cost. 2024.",
+      "Ding, D. Hybrid LLM: routing. ICLR, 2024.",
+    ]);
+  });
+
+  it("keeps a region without entry structure whole", () => {
+    const blocks = references([
+      line("Chen, L. FrugalGPT: How to", 0.1, 0.1),
+      line("reduce cost. 2024. Ding, D.", 0.1, 0.13),
+      line("Hybrid LLM: routing. ICLR,", 0.1, 0.16),
+      line("2024.", 0.12, 0.19),
+    ]);
+    expect(blocks.map((b) => b.text)).toEqual([
+      "Chen, L. FrugalGPT: How to reduce cost. 2024. Ding, D. Hybrid LLM: routing. ICLR, 2024.",
+    ]);
+  });
+
+  it("keeps right-aligned labels such as [9] above [10] as entries", () => {
+    const blocks = references([
+      line("[9] A. First, wrapped", 0.105, 0.1),
+      line("onto a second line.", 0.14, 0.13),
+      line("[10] B. Second, wrapped", 0.1, 0.16),
+      line("onto a second line.", 0.14, 0.19),
+      line("[11] C. Third.", 0.1, 0.22),
+    ]);
+    expect(blocks.map((b) => b.text)).toEqual([
+      "[9] A. First, wrapped onto a second line.",
+      "[10] B. Second, wrapped onto a second line.",
+      "[11] C. Third.",
+    ]);
+  });
+
+  it("reads the model's entry boxes in place, with the lines they missed", () => {
+    const box = (
+      label: string,
+      order: number,
+      y: number,
+      height: number,
+      width = 0.35,
+    ) => ({
+      label,
+      confidence: 1,
+      order,
+      bounds: { x: 0.1, y, width, height },
+    });
+    const { blocks } = readingRegions(
+      [
+        box("reference", 0, 0.1, 0.2, 0.4),
+        // Reading order swaps the first two entries; [3] has no box.
+        box("reference_content", 2, 0.1, 0.05),
+        box("reference_content", 1, 0.15, 0.05),
+        box("reference_content", 3, 0.25, 0.05),
+      ],
+      [
+        line("[1] Alpha.", 0.1, 0.11),
+        // A period inside the outer box, past its entry box's right edge.
+        {
+          text: ".",
+          bounds: { x: 0.46, y: 0.11, width: 0.01, height: 0.02 },
+        },
+        line("[2] Beta.", 0.1, 0.16),
+        line("[3] Gamma.", 0.1, 0.21),
+        line("[4] Delta.", 0.1, 0.26),
+      ],
+    );
+    // The outer box is not a block; its leftover line is an entry.
+    expect(blocks.map((b) => [b.label, b.text])).toEqual([
+      ["reference_content", "[1] Alpha. ."],
+      ["reference_content", "[2] Beta."],
+      ["reference_content", "[3] Gamma."],
+      ["reference_content", "[4] Delta."],
+    ]);
+  });
+});

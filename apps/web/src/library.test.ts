@@ -5,6 +5,7 @@ import {
   initialFilters,
   libraryTags,
   matchTagBoard,
+  tagKey,
 } from "./library";
 const makeDoc = (patch: Partial<Document>): Document => ({
   id: "1",
@@ -114,4 +115,11 @@ it("matches saved tag combinations in all/any mode and updates when document tag
     matchTagBoard(documents, { tags: ["deleted-tag"], match: "all" }),
   ).toEqual([]);
   expect(board.tags).toEqual(["WEB", "安全"]);
+});
+
+it("folds tag case like the server", () => {
+  // Go's strings.ToLower has no final sigma and maps İ to i.
+  expect(tagKey("ΟΣ")).toBe(tagKey("οσ"));
+  expect(tagKey("ΟΣ")).not.toBe(tagKey("ος"));
+  expect(tagKey("İ")).toBe("i");
 });

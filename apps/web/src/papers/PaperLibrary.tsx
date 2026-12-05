@@ -98,7 +98,7 @@ import {
   createCategory,
   importReference,
   looksLikeReference,
-  addTag,
+  addTags,
   removeFromCategory,
   savePaperPreferences,
   toggleTagFor,
@@ -128,6 +128,7 @@ import {
   pairKey,
   paperCategories,
   paperTags,
+  tagKey,
   saveSmartCategory,
   paperColors,
   sortLabels,
@@ -371,8 +372,13 @@ export function PaperLibrary({
   }, []);
   useEffect(() => {
     // A paper that left the library (trash, move) cannot stay selected.
-    if (selectedId && !selected) ui.select(null);
-  }, [selectedId, selected, ui]);
+    if (
+      selectedId &&
+      !selected &&
+      !(view === "trash" && trash.some((doc) => doc.id === selectedId))
+    )
+      ui.select(null);
+  }, [selectedId, selected, view, trash, ui]);
   const mainRef = useRef<HTMLElement>(null);
   const [libraryBody, setLibraryBody] = useState<HTMLDivElement | null>(null);
   const clickIntent = useClickIntent(selectedId);
@@ -730,9 +736,7 @@ export function PaperLibrary({
         onFilterTag={(tag) =>
           ui.setTagFilter({
             match: "all",
-            tags: tagFilter.tags.some(
-              (item) => item.toLowerCase() === tag.toLowerCase(),
-            )
+            tags: tagFilter.tags.some((item) => tagKey(item) === tagKey(tag))
               ? tagFilter.tags
               : [...tagFilter.tags, tag],
           })
@@ -788,7 +792,7 @@ export function PaperLibrary({
               <span>{tagFilter.match === "all" ? "全部 AND" : "任一 OR"}</span>
               {tagFilter.tags.map((tag) => (
                 <Button
-                  key={tag.toLowerCase()}
+                  key={tagKey(tag)}
                   variant="secondary"
                   size="xs"
                   title={tag}
@@ -900,7 +904,7 @@ export function PaperLibrary({
       <div className="flex min-h-0 flex-1">
       {view === "trash" ? (
         <div className="library-content">
-          <TrashView documents={trash} />
+          <TrashView documents={trash} focusedId={selectedId} />
         </div>
       ) : (
         <div className="paper-library-body" ref={setLibraryBody}>
@@ -1012,6 +1016,24 @@ export function PaperLibrary({
                                   <PaperTagFilterButton
                                     documents={documents}
                                     jobs={jobs}
+                                    trash={trash}
+                                    onLocate={(doc, trashed) => {
+                                      ui.stopPicking();
+                                      useAttachments.setState({
+                                        selected: null,
+                                      });
+                                      if (trashed) ui.setView("trash");
+                                      else if (!visibleIds.includes(doc.id)) {
+                                        ui.setView("all");
+                                        ui.setQuery("");
+                                        ui.setTagFilter({
+                                          ...tagFilter,
+                                          tags: [],
+                                        });
+                                      }
+                                      ui.select(doc.id);
+                                      if (!trashed) focusRow(doc.id);
+                                    }}
                                     trigger={columnControls.handle(c)}
                                   />
                                 ) : (
@@ -1367,15 +1389,10 @@ export function PaperLibrary({
             ),
           )}
           onClose={() => setTagging(null)}
-          onSave={async (name) => {
-            const tag = name.trim().replace(/^#/, "");
-            if (!tag || [...tag].length > 40) {
-              toast.error("标签须为 1–40 个字符");
-              return false;
-            }
-            await addTag(
+          onSave={async (names) => {
+            await addTags(
               documents.filter((d) => tagging.includes(d.id)),
-              tag,
+              names,
             );
             return true;
           }}
@@ -1401,7 +1418,7 @@ export function PaperLibrary({
           count={naming.length}
           parent={ui.namingParent}
           onClose={() => ui.setNaming(null)}
-          onSave={(name) =>
+          onSave={([name]) =>
             createCategory(
               name,
               documents.filter((d) => naming.includes(d.id)),
@@ -1796,7 +1813,9 @@ function PaperRow({
         data-picked={picked || undefined}
         tabIndex={0}
         draggable
-        aria-label={translated ? `${doc.title}，译名：${translated}` : doc.title}
+        aria-label={
+          translated ? `${doc.title}，译名：${translated}` : doc.title
+        }
         onDragStart={(e) => {
           const ids = dragIds();
           e.dataTransfer.setData(PAPER_DRAG_TYPE, JSON.stringify(ids));

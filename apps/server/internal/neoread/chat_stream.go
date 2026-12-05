@@ -117,13 +117,25 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 	if len(in.images()) > 0 {
 		status = "reading-image"
 	}
-	if finalErr = out.send("status", map[string]string{"status": status}); finalErr != nil {
+	start := map[string]any{"status": status}
+	work := in.Chat != nil && in.Chat.WorkDirectory != ""
+	if work {
+		start["workTimeline"] = in.Chat.workTimelineSnapshot()
+	}
+	if finalErr = out.send("status", start); finalErr != nil {
 		return
 	}
 	// A continued run starts a fresh replay log at its saved checkpoint.
 	for _, proposal := range in.Chat.proposalSnapshot() {
 		if finalErr = out.proposal(proposal); finalErr != nil {
 			return
+		}
+	}
+	if work {
+		for _, tool := range in.Chat.toolSnapshot() {
+			if finalErr = out.send("tool", tool); finalErr != nil {
+				return
+			}
 		}
 	}
 	contextWarning := ""
@@ -195,6 +207,7 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 	}
 	citations := &webCitationStream{normalize: func(text string) string { return in.Chat.normalizeWebCitations(text) }}
 	result, err := service.Generate(ctx, in, true, func(e ProviderEvent) error {
+		in.Chat.recordWorkModel(e)
 		if e.Reasoning != "" {
 			return out.send("reasoning", map[string]string{"text": e.Reasoning})
 		}
@@ -202,7 +215,11 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			if firstText.IsZero() && e.Draft != "" {
 				firstText = time.Now()
 			}
-			return out.send("draft", map[string]any{"text": e.Draft, "reset": e.ResetDraft})
+			frame := map[string]any{"text": e.Draft, "reset": e.ResetDraft}
+			if work && e.ResetDraft && e.KeepDraft {
+				frame["keep"] = true
+			}
+			return out.send("draft", frame)
 		}
 		if e.Fallback != "" {
 			return out.send("fallback", map[string]string{"message": e.Fallback})

@@ -165,3 +165,27 @@ it("quotes annotations into the paper note once, in reading order", () => {
   );
   expect(annotationDigest(marks, digest, link, date)).toBe("");
 });
+
+it("exports a figure note without a caption as its note only", () => {
+  const md = notesMarkdown(
+    doc,
+    {
+      ...data,
+      annotations: [
+        mark({
+          id: "fig",
+          kind: "note",
+          note: "看这张图",
+          location: {
+            type: "pdf",
+            page: 2,
+            rects: [{ x: 0.1, y: 0.1, width: 0.5, height: 0.3 }],
+          },
+        }),
+      ],
+    },
+    ["notes"],
+  );
+  expect(md).toContain("### 第 2 页 · 批注\n\n看这张图");
+  expect(md).not.toContain("> ");
+});

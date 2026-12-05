@@ -267,7 +267,7 @@ func TestUserDataProviderDispatch(t *testing.T) {
 				if running.ID == "" || running.ID != finished.ID || running.Status != "running" || running.StartedAt == "" || running.FinishedAt != "" {
 					t.Fatalf("%s start: %+v", step.tool, running)
 				}
-				if finished.Tool != step.tool || finished.Kind != "tool" || finished.Title != step.title || finished.Status != step.status || finished.Target != "" || finished.Detail != "" || finished.FinishedAt == "" || chat.Tools[i] != finished {
+				if finished.Tool != step.tool || finished.Kind != "tool" || finished.Title != step.title || finished.Status != step.status || finished.Target != "" || finished.Detail != "" || finished.FinishedAt == "" || !reflect.DeepEqual(chat.Tools[i], finished) {
 					t.Fatalf("%s finish: %+v", step.tool, finished)
 				}
 			}

@@ -26,6 +26,7 @@ import type {
   PDFReadingAnchor,
   Processing,
   ReaderAdapter,
+  ReaderAnnotationTarget,
   ReaderEvents,
   ReaderSelection,
   ReaderTheme,
@@ -63,6 +64,8 @@ import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
 import { blockImageCache } from "./block-images";
 import { useSentenceMarks } from "./useSentenceMarks";
+import { addFigureNoteAnchors, figureNotes } from "../readers/figure-notes";
+import { FigureNoteMarker } from "./FigureNoteMarker";
 import {
   selectedSideText,
   translatedSelection as captureTranslationSelection,
@@ -76,7 +79,7 @@ import "./translation.css";
 
 import { AssistanceControls } from "./AssistanceControls";
 import { BookChapterControls } from "./BookChapterControls";
-import { chapterRange, chapterTitle, headingPages } from "./chapters";
+import { chapterRange, headingPages } from "./chapters";
 import { useChapterTranslation } from "./chapterTranslation";
 import { searchPDFBlocks } from "./pdf-search";
 import {
@@ -402,11 +405,18 @@ export function PDFReadingView({
     }
     return ids;
   }, [annotations, byId]);
+  const figures = useMemo(
+    () => figureNotes(annotations, blocks),
+    [annotations, blocks],
+  );
   useEffect(() => {
     engine?.setSearchBlocks?.(searchBlockIds);
   }, [engine, searchBlockIds]);
   useEffect(() => {
     if (pane.current) return installTranslationSelectionHighlight(pane.current);
+  }, [mode, doc.id]);
+  useEffect(() => {
+    if (pane.current) return addFigureNoteAnchors(pane.current);
   }, [mode, doc.id]);
   const translate = async (blockId: string, convert = false) => {
     try {
@@ -1280,7 +1290,6 @@ export function PDFReadingView({
           processing={processing}
           status={chapterStatus}
           stale={chapterStale}
-          title={bookChapter && chapterTitle(outline.current, bookChapter)}
           onRequest={async (retranslate = false) => {
             if (!bookChapter) return;
             const result = await api.translateRange(
@@ -1322,6 +1331,10 @@ export function PDFReadingView({
       void visitCitation(blockId, label),
     retry: (blockId: string) => void translate(blockId),
     convertTable: (blockId: string) => void translate(blockId, true),
+    figureHover: (target: ReaderAnnotationTarget | null) =>
+      events.annotationHover?.(target),
+    figureSelect: (target: ReaderAnnotationTarget) =>
+      events.annotation?.(target),
     click: (event: ReactMouseEvent<HTMLElement>, block: PDFBlock) => {
       const pressed = pressedBlock.current;
       pressedBlock.current = undefined;
@@ -1599,6 +1612,7 @@ export function PDFReadingView({
                   focused={focusedBlock === block.id}
                   searchHit={searchHits.has(block.id)}
                   annotated={annotatedIds.has(block.id)}
+                  figureNotes={figures.get(block.id)?.join(" ")}
                   formulaNumber={equationNumbers.byFormula.get(block.id)}
                   documentId={doc.id}
                   renderImage={blockImages?.url}
@@ -1669,6 +1683,8 @@ type PDFRowEvents = {
   citation: (blockId: string, label: string) => void;
   retry: (blockId: string) => void;
   convertTable: (blockId: string) => void;
+  figureHover: (target: ReaderAnnotationTarget | null) => void;
+  figureSelect: (target: ReaderAnnotationTarget) => void;
   click: (event: ReactMouseEvent<HTMLElement>, block: PDFBlock) => void;
   keyDown: (event: ReactKeyboardEvent<HTMLElement>, block: PDFBlock) => void;
   pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => void;
@@ -1687,6 +1703,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   focused,
   searchHit,
   annotated,
+  figureNotes,
   formulaNumber,
   documentId,
   renderImage,
@@ -1703,6 +1720,8 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   focused: boolean;
   searchHit: boolean;
   annotated: boolean;
+  /** Space-separated IDs of the notes on this image block. */
+  figureNotes?: string;
   formulaNumber?: string;
   documentId: string;
   renderImage: ComponentProps<typeof TranslationText>["renderImage"];
@@ -1735,12 +1754,22 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       inlineTools={false}
     />
   );
-  const indicator = annotated && (
-    <span
-      className="translation-note-indicator"
-      title="此段有已保存的标注"
-      aria-label="此段有已保存的标注"
-    />
+  const indicator = (
+    <>
+      {annotated && (
+        <span
+          className="translation-note-indicator"
+          title="此段有已保存的标注"
+          aria-label="此段有已保存的标注"
+        />
+      )}
+      {figureNotes && (
+        <FigureNoteMarker
+          ids={figureNotes}
+          events={{ hover: events.figureHover, select: events.figureSelect }}
+        />
+      )}
+    </>
   );
   if (reflow)
     return (

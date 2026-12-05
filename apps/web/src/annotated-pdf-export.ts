@@ -4,6 +4,7 @@ import type { Document } from "@neoread/core";
 import { api, publicationURL } from "@neoread/api";
 import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { annotatedPDF } from "./readers/pdf-export";
+import { figureNotes } from "./readers/figure-notes";
 
 /** A copy of the PDF with NeoRead's annotations and navigation written into it. */
 export async function annotatedPDFBlob(doc: Document, signal: AbortSignal) {
@@ -33,6 +34,7 @@ export async function annotatedPDFBlob(doc: Document, signal: AbortSignal) {
     marks,
     {
       answers: Object.fromEntries(messages.map((m) => [m.id, m.content])),
+      figures: new Set([...figureNotes(marks, blocks).values()].flat()),
       navigation: async (pdf) =>
         buildNavigation(
           await readPDFOutline(pdf),
