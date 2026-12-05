@@ -153,6 +153,15 @@ func (s *Server) forkChatSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "无法创建分支会话")
 		return
 	}
+	for _, query := range []string{
+		"INSERT INTO chat_workspaces(session_id,directory) SELECT ?,directory FROM chat_workspaces WHERE session_id=?",
+		"INSERT INTO chat_work_permissions(session_id,permission) SELECT ?,permission FROM chat_work_permissions WHERE session_id=?",
+	} {
+		if _, err = tx.ExecContext(r.Context(), query, newID, sourceID); err != nil {
+			fail(w, 500, "无法复制会话工作区设置")
+			return
+		}
+	}
 	messageIDs := make(map[string]string, len(sliced))
 	for _, m := range sliced {
 		cloned := cloneMessageForFork(m, newID)
@@ -192,18 +201,16 @@ func (s *Server) forkChatSession(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	var fork ChatSession
+	if err = fork.scan(tx.QueryRowContext(r.Context(), "SELECT "+chatSessionColumns+chatSessionTables+" WHERE c.id=?", newID)); err != nil {
+		fail(w, 500, "无法读取分支会话")
+		return
+	}
 	if err = tx.Commit(); err != nil {
 		fail(w, 500, "无法保存分支会话")
 		return
 	}
-	respond(w, 201, ChatSession{
-		ID:         newID,
-		DocumentID: doc.ID,
-		Title:      title,
-		Provider:   source.Provider,
-		CreatedAt:  stamp,
-		UpdatedAt:  stamp,
-	})
+	respond(w, 201, fork)
 }
 
 func (s *Server) forkLibraryChatSession(w http.ResponseWriter, r *http.Request) {

@@ -83,6 +83,35 @@ func TestForkAndCompactDocumentChatSession(t *testing.T) {
 	}
 }
 
+func TestForkKeepsWorkSettings(t *testing.T) {
+	s, _ := prepareConversationFixture(t)
+	session := createSessionTest(t, s)
+	path := "/api/documents/doc/chat-sessions/" + session.ID
+	for _, settings := range []map[string]string{
+		{"mode": "work", "workDirectory": t.TempDir(), "workPermission": workReadOnly},
+		{"mode": "chat"},
+	} {
+		var source, fork ChatSession
+		updated := request(t, s, "PATCH", path, strings.NewReader(jsonText(settings)))
+		if updated.Code != http.StatusOK || json.Unmarshal(updated.Body.Bytes(), &source) != nil {
+			t.Fatal(updated.Code, updated.Body.String())
+		}
+		out := request(t, s, "POST", path+"/fork", nil)
+		if out.Code != http.StatusCreated || json.Unmarshal(out.Body.Bytes(), &fork) != nil {
+			t.Fatal(out.Code, out.Body.String())
+		}
+		stored, err := s.Store.chatSession("doc", fork.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, got := range []ChatSession{fork, stored} {
+			if got.Mode != source.Mode || got.WorkDirectory != source.WorkDirectory || got.WorkPermission != workReadOnly {
+				t.Fatalf("fork of %s lost source settings: %+v", source.Mode, got)
+			}
+		}
+	}
+}
+
 func TestForkAndCompactLibraryChatSession(t *testing.T) {
 	s, _, _ := libraryFixture(t)
 	lib := createLibraryTest(t, s, `{"title":"书库对比","scope":{"mode":"all"}}`)
