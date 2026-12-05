@@ -1259,6 +1259,12 @@ kbd {
   background: var(--pdf-dark-paper, #2f2c2f);
   box-shadow: 0 1px 8px #00000050;
 }
+/* PDF.js overlays its 24px GIF spinner whenever any layer of a page renders,
+   including the detail canvas that sharpens a page already shown at lower
+   resolution. Keep it only for pages with nothing painted yet. */
+.pdf-container .pdfViewer .page:has(> .canvasWrapper > canvas)::after {
+  display: none;
+}
 /* Keep every page canvas inside a single stacking context below the text,
    search and NeoRead annotation layers. Native PDF.js selection lives inside it. */
 .pdf-container .canvasWrapper {
