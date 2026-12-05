@@ -45,6 +45,27 @@ it("links references split across PDF spans without changing text or transforms"
     .dispatchEvent(new MouseEvent("click", { bubbles: true }));
   expect(focus).toHaveBeenCalledTimes(1);
 });
+it("relinks only the page whose text layer rendered", () => {
+  const host = document.createElement("div");
+  host.innerHTML = [1, 2]
+    .map(
+      (n) =>
+        `<div class="page" data-page-number="${n}"><div class="textLayer"><span>See Figure 3.</span></div></div>`,
+    )
+    .join("");
+  document.body.append(host);
+  const links = new PDFFigureLinks(host, () => [image], vi.fn());
+  links.repaint(2);
+  const linked = (n: number) =>
+    host.querySelectorAll(`.page[data-page-number="${n}"] a`).length;
+  expect([linked(1), linked(2)]).toEqual([0, 1]);
+  const link = host.querySelector(".page[data-page-number='2'] a");
+  links.repaint(1);
+  expect([linked(1), linked(2)]).toEqual([1, 1]);
+  // Page 2's link node survives a repaint of page 1.
+  expect(host.querySelector(".page[data-page-number='2'] a")).toBe(link);
+  links.destroy();
+});
 it("routes native annotations covering figure text through figure focus", () => {
   const host = document.createElement("div");
   host.innerHTML =
