@@ -35,10 +35,10 @@ vi.mock("@neoread/ui/components/dialog", () => {
     Dialog: ({ open, children }: { open: boolean; children: ReactNode }) =>
       open ? <div>{children}</div> : null,
     DialogContent: Content,
+    DialogFooter: Content,
     DialogHeader: Content,
     DialogTitle: Content,
     DialogDescription: Content,
-    DialogFooter: Content,
   };
 });
 // These tests cover Agent requests and configuration, not hidden appearance or

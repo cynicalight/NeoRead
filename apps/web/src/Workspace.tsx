@@ -29,6 +29,7 @@ import {
   Languages,
   ArrowLeft,
   BookOpen,
+  FolderOpen,
   PanelLeft,
   ChevronLeft,
   ChevronRight,
@@ -427,6 +428,8 @@ export function Workspace({
   }
   const currentSession =
     sessions.find((s) => s.id === preferred) ?? sessions[0];
+  const workMode = currentSession?.mode === "work";
+  const [workContext, setWorkContext] = useState<HTMLDivElement | null>(null);
   const provider = aiConfig?.primary ?? "";
   const webSearch = webSearchEnabled(provider, aiConfig?.webSearch);
   const sessionListSerial = useRef(0);
@@ -653,7 +656,12 @@ export function Workspace({
   };
   useEffect(() => {
     // Follow a neoread:// link once the reader and annotations are ready.
-    if (linkTarget?.id !== doc.id || !adapter || !annotationsLoaded) return;
+    if (
+      linkTarget?.id !== doc.id ||
+      !adapter ||
+      (linkTarget.annotation && !annotationsLoaded)
+    )
+      return;
     useReaderStore.getState().setLinkTarget(null);
     if (linkTarget.annotation) {
       const target = annotations.find((a) => a.id === linkTarget.annotation);
@@ -662,6 +670,13 @@ export function Workspace({
         setRight(true);
         setRightTab("notes");
       } else toast.info("这条批注已不存在，已打开文档");
+    } else if (linkTarget.location?.type === doc.type) {
+      const position = linkTarget.location;
+      void (
+        adapter.focusLocation
+          ? adapter.focusLocation(position)
+          : adapter.goTo(position)
+      ).catch(() => toast.info("原文位置无法打开，已打开文档"));
     } else if (linkTarget.page && doc.type === "pdf")
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })
@@ -1781,7 +1796,8 @@ export function Workspace({
                   sessions={sessions}
                   current={currentSession}
                   provider={provider}
-
+                  running={sending}
+                  workContext={workContext}
                   onChange={selectSession}
                   onRefresh={refreshSessions}
                 />
@@ -1832,46 +1848,79 @@ export function Workspace({
                     </LiveSourceReferences>
                   )}
                   empty={
-                    <div className="chat-empty">
-                      <Button
-                        variant="outline"
-                        className="suggestion"
-                        disabled={!adapter}
-                        onClick={() =>
-                          void send(
-                            doc.type === "epub"
-                              ? "请总结当前章节的核心内容，并列出值得思考的问题。"
-                              : "请总结当前 PDF 页的主要内容，保留重要术语。",
-                            [],
-                            true,
-                          )
-                        }
-                      >
-                        <BookOpen />
-                        总结当前{doc.type === "epub" ? "章节" : "页面"}
-                        <ArrowLeft className="ml-auto rotate-180" />
-                      </Button>
-                      <Button
-                        variant="outline"
-                        className="suggestion"
-                        disabled={!adapter}
-                        onClick={() =>
-                          void send(
-                            "请找出当前内容的核心概念，并用简明的语言解释。",
-                            [],
-                            true,
-                          )
-                        }
-                      >
-                        <MessageSquare />
-                        解释核心概念
-                        <ArrowLeft className="ml-auto rotate-180" />
-                      </Button>
-                      <CustomPrompts
-                        disabled={!adapter || sending || aiModelSaving}
-                        onSend={(prompt) => void send(prompt, [], true)}
-                      />
-                    </div>
+                    workMode ? (
+                      <div className="chat-empty work-quick-actions">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={sending}
+                          onClick={() => {
+                            setPrompt(
+                              "列出当前工作区的顶层文件和文件夹，并简要说明它们的用途。",
+                            );
+                            composeInput.current?.focus();
+                          }}
+                        >
+                          <FolderOpen />
+                          查看工作区文件
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={!adapter || sending}
+                          onClick={() => {
+                            setPrompt(
+                              "阅读当前文档，将主要内容整理成 Markdown 笔记并保存到工作区。",
+                            );
+                            composeInput.current?.focus();
+                          }}
+                        >
+                          <BookOpen />
+                          整理文档笔记
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="chat-empty">
+                        <Button
+                          variant="outline"
+                          className="suggestion"
+                          disabled={!adapter}
+                          onClick={() =>
+                            void send(
+                              doc.type === "epub"
+                                ? "请总结当前章节的核心内容，并列出值得思考的问题。"
+                                : "请总结当前 PDF 页的主要内容，保留重要术语。",
+                              [],
+                              true,
+                            )
+                          }
+                        >
+                          <BookOpen />
+                          总结当前{doc.type === "epub" ? "章节" : "页面"}
+                          <ArrowLeft className="ml-auto rotate-180" />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          className="suggestion"
+                          disabled={!adapter}
+                          onClick={() =>
+                            void send(
+                              "请找出当前内容的核心概念，并用简明的语言解释。",
+                              [],
+                              true,
+                            )
+                          }
+                        >
+                          <MessageSquare />
+                          解释核心概念
+                          <ArrowLeft className="ml-auto rotate-180" />
+                        </Button>
+                        <CustomPrompts
+                          disabled={!adapter || sending || aiModelSaving}
+                          onSend={(prompt) => void send(prompt, [], true)}
+                        />
+                      </div>
+                    )
                   }
                   extras={(message) => (
                     <>
@@ -1899,7 +1948,11 @@ export function Workspace({
                     </>
                   )}
                 />
-                <div className="chat-compose" data-tour="compose">
+                <div
+                  className="chat-compose"
+                  data-tour="compose"
+                  data-mode={workMode ? "work" : undefined}
+                >
                   {quotes.length > 0 && (
                     <div className="quote-chips">
                       {quotes.map((q, i) => (
@@ -1929,6 +1982,7 @@ export function Workspace({
                     sessionId={currentSession?.id}
                     inputRef={composeInput}
                     value={prompt}
+                    work={workMode}
                     onChange={setPrompt}
                     skill={skill}
                     onSkillChange={setSkill}
@@ -1939,6 +1993,12 @@ export function Workspace({
                     }}
                   />
                   <div className="compose-footer">
+                    {workMode && (
+                      <div
+                        ref={setWorkContext}
+                        className="work-compose-context"
+                      />
+                    )}
                     <ModelSelector
                       key={provider}
                       disabled={sending || !currentSession}
@@ -1948,6 +2008,7 @@ export function Workspace({
                       <Button
                         size="icon-sm"
                         variant="secondary"
+                        className="compose-submit"
                         aria-label="停止回答"
                         onClick={() => {
                           abort.current?.abort();
@@ -1959,7 +2020,8 @@ export function Workspace({
                     ) : (
                       <Button
                         size="icon-sm"
-                        aria-label="发送问题"
+                        className="compose-submit"
+                        aria-label={workMode ? "发送任务" : "发送问题"}
                         disabled={
                           !adapter ||
                           aiModelSaving ||

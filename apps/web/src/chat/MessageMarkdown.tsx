@@ -37,7 +37,7 @@ import {
 } from "../reading-links";
 import "./markdown.css";
 import { remarkLatex } from "./remark-latex";
-import { ChatCitationNavigation, remarkChatCitations } from "./citations";
+import { useConversationCitations, remarkChatCitations } from "./citations";
 import { isNoteImagePath } from "@neoread/api";
 import { NoteImage } from "../NoteImage";
 import { ResizableTable } from "./ResizableTable";
@@ -89,7 +89,7 @@ function MarkdownLink({
   children?: ReactNode;
 }) {
   const navigate = useContext(ReadingLinkNavigation);
-  const evidence = useContext(ChatCitationNavigation);
+  const evidence = useConversationCitations();
   const [previewOpen, setPreviewOpen] = useState(false);
   if (href?.startsWith("#neoread-evidence?")) {
     const sourceIds = [
@@ -114,8 +114,10 @@ function MarkdownLink({
               className="chat-source-jump"
               aria-label={
                 multiple
-                  ? `查看 ${sourceIds.length} 处原文引用`
-                  : `跳转到原文段落 ${sourceIds[0]}`
+                  ? `查看 ${sourceIds.length} 处${sourceIds.some((id) => id.startsWith("R")) ? "" : "原文"}引用`
+                  : /^R[1-9][0-9]*$/.test(sourceIds[0])
+                    ? `打开书库资源 ${sourceIds[0]}`
+                    : `跳转到原文段落 ${sourceIds[0]}`
               }
               onClick={() =>
                 multiple
@@ -144,7 +146,11 @@ function MarkdownLink({
                   <Button
                     variant="ghost"
                     className="chat-source-preview-card"
-                    aria-label={`跳转到原文段落 ${sourceId}`}
+                    aria-label={
+                      sourceId.startsWith("R")
+                        ? `打开书库资源 ${sourceId}`
+                        : `跳转到原文段落 ${sourceId}`
+                    }
                     onClick={() => {
                       setPreviewOpen(false);
                       evidence.navigate(sourceId);
@@ -288,7 +294,7 @@ const StaticBlock = memo(function StaticBlock({
   generating: boolean;
   literalHtml: boolean;
 }) {
-  const evidence = useContext(ChatCitationNavigation);
+  const evidence = useConversationCitations();
   const options = useMemo<
     Pick<ComponentProps<typeof CachedMarkdown>, "remarkPlugins">
   >(
@@ -380,7 +386,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   resizableTables?: boolean;
 }) {
   const reduced = useMotionPreference();
-  const evidence = useContext(ChatCitationNavigation);
+  const evidence = useConversationCitations();
   const streamingPlugins = useMemo<
     ComponentProps<typeof CachedMarkdown>["remarkPlugins"]
   >(

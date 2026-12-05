@@ -35,6 +35,7 @@ type Server struct {
 	processingReady        <-chan struct{}
 	chatReservations       map[string]bool
 	chatMu                 sync.Mutex
+	workspaceWriteMu       sync.Mutex
 	chatRuns               map[string]*chatRun
 	Diagnostics            *diagnostics.Store
 	connectorMu            sync.Mutex
@@ -65,6 +66,7 @@ type Server struct {
 	configMu               sync.Mutex
 	piLogins               sync.Map
 	piWorker               piResidentWorker
+	workWorkers            piWorkWorkers
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
 	// conversionMu guards conversionRuns, the image conversions in flight.
@@ -233,6 +235,7 @@ func (s *Server) Handler() http.Handler {
 	}))
 	mux.HandleFunc("GET /api/documents/{id}/search", s.search)
 	mux.HandleFunc("GET /api/documents/{id}/text", s.documentText)
+	mux.HandleFunc("POST /api/documents/{id}/library-passage", s.resolveLibraryPassage)
 	mux.HandleFunc("GET /api/search", s.librarySearch)
 	mux.HandleFunc("GET /api/skills", s.listSkills)
 	mux.HandleFunc("POST /api/skills", s.saveSkill)
@@ -240,6 +243,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/messages", s.messages)
 	mux.HandleFunc("GET /api/documents/{id}/messages/{message}/sources/{source}", s.validateChatEvidence)
 	mux.HandleFunc("POST /api/documents/{id}/chat", s.chat)
+	mux.HandleFunc("GET /api/chat-workspaces", s.listChatWorkspaces)
+	mux.HandleFunc("POST /api/chat-workspaces/choose-directory", s.chooseChatWorkspaceDirectory)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions", s.listChatSessions)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions", s.createChatSession)
 	mux.HandleFunc("PATCH /api/documents/{id}/chat-sessions/{session}", s.updateChatSession)
@@ -1146,6 +1151,7 @@ func (s *Server) Close() {
 	}
 	s.documentMu.Unlock()
 	s.piWorker.close()
+	s.workWorkers.close()
 	for _, task := range tasks {
 		<-task.done
 	}

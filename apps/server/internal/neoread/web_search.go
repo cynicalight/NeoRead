@@ -249,7 +249,11 @@ func (c *chatInput) webRequest(ctx context.Context, conn APIConnection, path, ta
 	return deepSeekWebRequest(ctx, conn, path, payload, c.webTransport)
 }
 
-func (c *chatInput) callWebTool(ctx context.Context, conn APIConnection, name string, args json.RawMessage) (result json.RawMessage, err error) {
+func (c *chatInput) callWebTool(ctx context.Context, conn APIConnection, name string, args json.RawMessage) (json.RawMessage, error) {
+	return c.callWebToolID(ctx, conn, name, args, "")
+}
+
+func (c *chatInput) callWebToolID(ctx context.Context, conn APIConnection, name string, args json.RawMessage, toolID string) (result json.RawMessage, err error) {
 	if !c.WebSearch || !isWebTool(name) || !validSearchConnection(conn) {
 		return nil, generationError(ErrorPermission, "本轮没有授权网页工具")
 	}
@@ -274,14 +278,19 @@ func (c *chatInput) callWebTool(ctx context.Context, conn APIConnection, name st
 		Query string `json:"query"`
 		URL   string `json:"url"`
 	}
-	if strictToolArgumentsWithin(args, &q, toolArgumentMaxBytes(name)) != nil ||
+	invalid := strictToolArgumentsWithin(args, &q, toolArgumentMaxBytes(name)) != nil ||
 		name == "web_search" && (q.URL != "" || strings.TrimSpace(q.Query) == "" || utf8.RuneCountInString(q.Query) > webSearchQueryMaxLength) ||
-		name == "web_fetch" && (q.Query != "" || q.URL == "" || utf8.RuneCountInString(q.URL) > webURLMaxLength) {
+		name == "web_fetch" && (q.Query != "" || q.URL == "" || utf8.RuneCountInString(q.URL) > webURLMaxLength)
+	trace := c.hostToolTrace(args)
+	if invalid && trace == nil {
 		return json.RawMessage(`{"error":"invalid_arguments","message":"Check the tool schema and use valid arguments or available evidence."}`), nil
 	}
 	requestCtx, cancelRequest := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancelRequest()
-	v := ToolActivity{ID: id(), Kind: "search", Tool: name, Title: "搜索网页", Target: q.Query, Status: "running"}
+	v := ToolActivity{ID: id(), Kind: "search", Tool: name, Title: "搜索网页", Target: q.Query, Status: "running", Work: trace}
+	if trace != nil && toolID != "" {
+		v.ID = toolID
+	}
 	if name == "web_fetch" {
 		v.Kind = "web"
 		v.Title = "读取网页"
@@ -302,10 +311,15 @@ func (c *chatInput) callWebTool(ctx context.Context, conn APIConnection, name st
 		if ctx.Err() != nil {
 			v.Status = "cancelled"
 		}
+		v.workResult(result)
 		if e := c.recordTool(v); e != nil && err == nil {
 			err = generationError(ErrorSave, "无法保存工具执行状态")
 		}
 	}()
+	if invalid {
+		v.Status, v.Detail = "failed", "网页工具参数无效"
+		return json.RawMessage(`{"error":"invalid_arguments","message":"Check the tool schema and use valid arguments or available evidence."}`), nil
+	}
 	failed := func(e error) (json.RawMessage, error) {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

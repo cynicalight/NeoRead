@@ -148,16 +148,25 @@ func TestPiResidentWorkerReusesRealRuntime(t *testing.T) {
 		{"key-b", "private-prompt-b", true},
 		{"key-c", "private-prompt-c", false},
 	} {
-		assertRealResidentPiRun(t, s, tc.key, tc.prompt, tc.rejected)
+		assertRealResidentPiRun(t, s, tc.key, tc.prompt, tc.rejected, nil)
 		if p := s.piWorker.acquire(); p != worker {
 			t.Fatal("a settled model request replaced the resident process")
 		} else {
 			s.piWorker.release(p)
 		}
 	}
+	assertRealResidentPiRun(t, s, "key-work", "private-prompt-work", false, &piWorkspace{
+		Directory: t.TempDir(),
+		AgentDir:  t.TempDir(),
+	})
+	if reused := s.piWorker.acquire(); reused != worker {
+		t.Fatal("a Work run replaced the resident process")
+	} else {
+		s.piWorker.release(reused)
+	}
 }
 
-func assertRealResidentPiRun(t *testing.T, s *Server, key, prompt string, rejected bool) {
+func assertRealResidentPiRun(t *testing.T, s *Server, key, prompt string, rejected bool, workspace *piWorkspace) {
 	t.Helper()
 	requests := make(chan struct{}, 3)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -191,6 +200,7 @@ func assertRealResidentPiRun(t *testing.T, s *Server, key, prompt string, reject
 	defer cancel()
 	request, _, _ := newPiRequest(APIConnection{URL: upstream.URL, Key: key}, completionRequest{Model: "test"})
 	request.Prompt, request.System, request.DisableRetry = prompt, "Reply to the user", true
+	request.Workspace = workspace
 	result, err := s.runPiGeneration(ctx, request, nil, nil)
 	if rejected {
 		if err == nil || errorKind(err) != ErrorPermission {

@@ -733,6 +733,29 @@ export interface ImageAttachment {
   label: string;
   caption?: string;
 }
+export interface WorkToolTrace {
+  engine: "pi" | "go";
+  request?: string;
+  output?: string;
+  result?: string;
+  diff?: string;
+  exitCode?: number;
+  durationMs?: number;
+  truncated?: boolean;
+}
+export interface LibraryResourceRef {
+  id: string;
+  kind: "document" | "passage" | "annotation";
+  documentId: string;
+  title: string;
+  label?: string;
+  blockId?: string;
+  page?: number;
+  href?: string;
+  annotationId?: string;
+  contentHash?: string;
+}
+
 export interface ToolActivity {
   id: string;
   kind: "search" | "web" | "tool";
@@ -750,6 +773,8 @@ export interface ToolActivity {
   detail?: string;
   startedAt: string;
   finishedAt?: string;
+  work?: WorkToolTrace;
+  resources?: LibraryResourceRef[];
 }
 export interface WebSource {
   id: string;
@@ -761,11 +786,16 @@ export interface WebSource {
   publishedAt?: string;
   truncated?: boolean;
 }
+export type WorkTimelinePart =
+  | { kind: "reasoning" | "commentary"; text: string }
+  | { kind: "tool"; toolId: string };
+
 export interface Message {
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
   webSearch?: boolean;
   tools?: ToolActivity[];
+  workTimeline?: WorkTimelinePart[];
   webSources?: WebSource[];
   sessionId?: string;
   /** Provider-returned thinking, displayed separately and never added to answer context. */
@@ -1090,7 +1120,12 @@ export interface ChatRun {
   startedAt: string;
   finishedAt?: string;
 }
+export type ChatSessionMode = "chat" | "work";
+export type WorkPermission = "read-only" | "workspace-write" | "full-access";
 export interface DocumentChatSession {
+  mode?: ChatSessionMode;
+  workDirectory?: string;
+  workPermission?: WorkPermission;
   id: string;
   documentId: string;
   title: string;

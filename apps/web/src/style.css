@@ -1657,6 +1657,30 @@ kbd {
 .compose-footer > [data-slot="button"] {
   border-radius: 9999px;
 }
+.chat-compose[data-mode="work"] {
+  box-shadow:
+    0 0 0 1px var(--border),
+    0 2px 8px color-mix(in oklab, var(--foreground) 7%, transparent);
+}
+.chat-compose[data-mode="work"] .compose-footer {
+  align-items: center;
+  justify-content: flex-start;
+}
+.chat-compose[data-mode="work"] .compose-footer > .compose-submit {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.work-compose-context {
+  min-width: 0;
+  max-width: min(48%, 11rem);
+  flex: 0 1 auto;
+}
+.work-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .compose-footer .model-select-trigger {
   width: max-content;
   min-width: 0;

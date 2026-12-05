@@ -28,9 +28,16 @@ func (s *Server) StartPiWorker(ctx context.Context) {
 	s.piWorker.start(ctx, s.Store.Root)
 }
 
-func (s *Server) runPiGeneration(ctx context.Context, request piRequest, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error)) (piEvent, error) {
+func (s *Server) runPiGeneration(ctx context.Context, request piRequest, event func(piEvent) error, tool piToolHandler) (piEvent, error) {
 	if err := ctx.Err(); err != nil {
 		return piEvent{}, err
+	}
+	if request.Workspace != nil {
+		// Work can load project code and launch MCP servers. Keep it out of the shared process.
+		if request.workSession != "" {
+			return s.runWorkGeneration(ctx, request, event, tool)
+		}
+		return runPiWorker(ctx, s.Store.Root, request, event, tool)
 	}
 	process := s.piWorker.acquire()
 	if process == nil {
@@ -90,7 +97,7 @@ func (r *piResidentWorker) supervise(ctx context.Context, root string, done chan
 	delay := time.Second
 	for ctx.Err() == nil {
 		started := time.Now()
-		p, err := startPiWorkerProcess(ctx, root, "--resident")
+		p, err := startPiWorkerProcess(ctx, root, nil, "--resident")
 		if err == nil {
 			readyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			line, readErr := p.frames.next(readyCtx)

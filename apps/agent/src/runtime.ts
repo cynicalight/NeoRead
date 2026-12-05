@@ -1,7 +1,15 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import { join } from "node:path";
 import { RunDiagnostics } from "./run-diagnostics";
 import { connectionRuntime, type PiConnection } from "./connections";
 import {
   createAgentSession,
+  type AgentSession,
+  createCodemodeExtension,
+  createMcpExtension,
+  createToolSearchExtension,
+  DefaultResourceLoader,
+  type ExtensionFactory,
   createExtensionRuntime,
   ModelRuntime,
   SessionManager,
@@ -27,6 +35,7 @@ import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.l
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
 import { Type } from "typebox";
+import { traceJSON, traceResult } from "./work-trace";
 
 export interface AgentRequest {
   version: 1;
@@ -34,6 +43,8 @@ export interface AgentRequest {
   prompt: string;
   mode?: "prompt" | "continue";
   durableCheckpoints?: boolean;
+  workspace?: { directory: string; agentDir: string };
+  workTrace?: boolean;
   disableRetry?: boolean;
   system: string;
   model: Model<Api>;
@@ -97,52 +108,92 @@ function canContinueSession(manager: SessionManager): boolean {
   );
 }
 
+// Keep provider key/origin enforcement scoped to model traffic in Work sessions.
+export const modelFetchScope = new AsyncLocalStorage<boolean>();
+
 export type AgentEvent = { type: string; [key: string]: unknown };
 
-// Pi 1.3 兼容缺失/进行中的终态；NeoRead 只接受明确 completed，避免保存不完整回答。
-function responsesApi(diagnostics: RunDiagnostics): ProviderStreams {
-  const native = openAIResponsesApi();
-  const checkedOptions = <T extends StreamOptions>(options?: T) => ({
-    ...options,
-    maxRetries: 0,
-    onProviderStreamEvent: async (event: unknown, model: Model<Api>) => {
-      diagnostics.provider(event);
-      const value = event as { type?: string; response?: { status?: string } };
-      if (
-        value.type === "response.completed" &&
-        value.response?.status !== "completed"
-      )
-        throw new Error("Responses 未返回有效完成状态");
-      if (
-        value.type === "response.incomplete" &&
-        value.response?.status !== "incomplete"
-      )
-        throw new Error("Responses 返回无效中止状态");
-      await options?.onProviderStreamEvent?.(event, model);
-    },
-  });
-  return {
-    stream: (model, context, options) =>
-      native.stream(model, context, checkedOptions(options)),
-    streamSimple: (model, context, options) =>
-      native.streamSimple(model, context, checkedOptions(options)),
-  };
+type CallTool = (
+  name: string,
+  args: unknown,
+  signal?: AbortSignal,
+  toolCallID?: string,
+) => Promise<ToolResult>;
+
+/** What one run hands to a session that may outlive it. */
+type RunBinding = {
+  input: AgentRequest;
+  emit: (event: AgentEvent) => void;
+  callTool: CallTool;
+  signal: AbortSignal;
+  diagnostics: RunDiagnostics;
+  checkpointBarrier: Promise<void>;
+  checkpointFailure?: Error;
+  beforeTool?: (abort?: AbortSignal) => Promise<void>;
+};
+
+type AgentState = {
+  binding: { run?: RunBinding };
+  workspace: boolean;
+  session: AgentSession;
+  manager: SessionManager;
+  modelRuntime: ModelRuntime;
+  connected: boolean;
+  extensionsBound: boolean;
+  reuse?: string;
+  entries?: string;
+  leaf?: string | null;
+};
+
+// A Work process keeps its Pi session between runs, as an interactive pi does,
+// so extensions and MCP connections stay up. A run continues it while the
+// host's saved entries still end where the previous run left the session.
+let kept: AgentState | undefined;
+
+/** Ends the kept Work session; its extensions close their MCP servers. */
+export async function closeKeptSession() {
+  const state = kept;
+  kept = undefined;
+  if (state) await disposeState(state);
 }
 
-/** The host owns the accepted entry tree. No user configuration or files are discovered. */
+async function disposeState(state: AgentState) {
+  try {
+    if (state.workspace)
+      await state.session.extensionRunner.emit({
+        type: "session_shutdown",
+        reason: "quit",
+      });
+  } finally {
+    state.session.dispose();
+  }
+}
+
+function reuseKey(input: AgentRequest) {
+  return JSON.stringify([
+    input.model,
+    input.connection,
+    input.payload,
+    input.effort,
+    input.system,
+    input.tools,
+    input.workspace,
+    input.disableRetry,
+    input.workTrace,
+    input.durableCheckpoints,
+  ]);
+}
+
+/** The host owns the accepted entry tree. Only explicit Work sessions discover workspace resources. */
 export async function runAgent(
   input: AgentRequest,
   emit: (event: AgentEvent) => void,
-  callTool: (
-    name: string,
-    args: unknown,
-    signal?: AbortSignal,
-    toolCallID?: string,
-  ) => Promise<ToolResult>,
+  callTool: CallTool,
   signal: AbortSignal,
   saveCheckpoint?: (checkpoint: AgentCheckpoint) => Promise<void>,
   diagnostics = new RunDiagnostics(),
   workDir = process.cwd(),
+  keep = false,
 ) {
   if (
     input.version !== 1 ||
@@ -162,148 +213,35 @@ export async function runAgent(
     ].includes(model.api)
   )
     throw new Error("不支持的模型协议");
-  const connected = input.connection
-    ? await connectionRuntime(input.connection, signal)
-    : undefined;
-  const modelRuntime =
-    connected?.runtime ??
-    (await ModelRuntime.create({
-      credentials: new InMemoryCredentialStore(),
-      modelsStore: new InMemoryModelsStore(),
-      modelsPath: null,
-      refreshOnCreate: false,
-      allowModelNetwork: false,
-      signal,
-    }));
-  let checkpointBarrier = Promise.resolve();
-  let checkpointFailure: Error | undefined;
-  const native =
-    model.api === "anthropic-messages"
-      ? anthropicMessagesApi()
-      : model.api === "google-generative-ai"
-        ? googleGenerativeAIApi()
-        : model.api === "openai-responses"
-          ? responsesApi(diagnostics)
-          : openAICompletionsApi();
-  // SDK 在自己的重试/压缩循环中发起下一次请求；只在请求边界等待宿主持久化。
-  const withCheckpoint = <T extends StreamOptions>(options?: T) => ({
-    ...options,
-    onProviderStreamEvent: async (event: unknown, currentModel: Model<Api>) => {
-      if (model.api !== "openai-responses") diagnostics.provider(event);
-      await options?.onProviderStreamEvent?.(event, currentModel);
-    },
-    onPayload: async (payload: unknown, currentModel: Model<Api>) => {
-      await checkpointBarrier;
-      signal.throwIfAborted();
-      return options?.onPayload?.(payload, currentModel);
-    },
-  });
-  const api: ProviderStreams = {
-    stream: (model, context, options) =>
-      native.stream(model, context, withCheckpoint(options)),
-    streamSimple: (model, context, options) =>
-      native.streamSimple(model, context, withCheckpoint(options)),
+  const run: RunBinding = {
+    input,
+    emit,
+    callTool,
+    signal,
+    diagnostics,
+    checkpointBarrier: Promise.resolve(),
   };
-  const provider = createProvider({
-    id: model.provider,
-    name: "NeoRead",
-    baseUrl: model.baseUrl,
-    models: [model],
-    auth: connected?.provider.auth ?? {
-      apiKey: {
-        name: "NeoRead API",
-        resolve: async () => ({
-          auth: { apiKey: input.key || "neoread-keyless" },
-        }),
-      },
-    },
-    api,
-  });
-  modelRuntime.registerNativeProvider(provider);
-  if (!connected) {
-    await modelRuntime.setRuntimeApiKey(
-      model.provider,
-      input.key || "neoread-keyless",
-    );
-  } else if (
-    !(await modelRuntime.listCredentials({ signal })).some(
-      (credential) =>
-        credential.providerId === model.provider && credential.type === "oauth",
-    )
+  const reuse =
+    keep && input.workspace && input.mode !== "continue"
+      ? reuseKey(input)
+      : undefined;
+  let state: AgentState;
+  if (
+    kept &&
+    reuse === kept.reuse &&
+    kept.manager.getLeafId() === kept.leaf &&
+    JSON.stringify(input.entries ?? []) === kept.entries
   ) {
-    throw new Error("请先连接模型服务");
+    state = kept;
+    kept = undefined;
+    state.binding.run = run;
+  } else {
+    await closeKeptSession();
+    state = await createState(run, workDir);
   }
-  const resourceLoader: ResourceLoader = {
-    getExtensions: () => ({
-      extensions: [],
-      errors: [],
-      runtime: createExtensionRuntime(),
-    }),
-    getSkills: () => ({ skills: [], diagnostics: [] }),
-    getPrompts: () => ({ prompts: [], diagnostics: [] }),
-    getThemes: () => ({ themes: [], diagnostics: [] }),
-    getAgentsFiles: () => ({ agentsFiles: [] }),
-    getSystemPrompt: () => input.system,
-    getSystemPromptSource: () => undefined,
-    getAppendSystemPrompt: () => [],
-    getAppendSystemPromptSources: () => [],
-    extendResources: () => {},
-    reload: async () => {},
-  };
-  const tools: ToolDefinition[] = input.tools.map((tool) => ({
-    name: tool.name,
-    label: tool.name,
-    description: tool.description,
-    parameters: Type.Unsafe(tool.schema),
-    execute: async (id, args, abort) => {
-      // 工具执行前先使旧 checkpoint 不可续接，进程中断不能重跑结果未知的工具。
-      checkpoint(false);
-      await checkpointBarrier;
-      signal.throwIfAborted();
-      abort?.throwIfAborted();
-      return callTool(tool.name, args, abort, id);
-    },
-  }));
-  const manager = SessionManager.inMemory(workDir, {}, input.entries);
-  if (input.mode === "continue") {
-    if (!input.entries?.length || !canContinueSession(manager))
-      throw new AgentRunError("当前记录没有可安全继续的模型请求", false);
-    const last = manager.buildSessionProjection().entries.at(-1);
-    if (
-      last?.sourceEntry.type === "message" &&
-      last.sourceEntry.message.role === "assistant" &&
-      last.sourceEntry.message.stopReason === "error"
-    )
-      manager.appendContextEdit(last.sourceEntry.id, null);
-  }
-  const { session } = await createAgentSession({
-    cwd: workDir,
-    agentDir: workDir,
-    model,
-    modelRuntime,
-    resourceLoader,
-    sessionManager: manager,
-    thinkingLevel: input.effort,
-    settingsManager: SettingsManager.inMemory({
-      retry: {
-        enabled: !input.disableRetry,
-        maxRetries: 2,
-        baseDelayMs: 500,
-        maxAgentDelayMs: 2000,
-        provider: { maxRetries: 0 },
-      },
-      cacheWarming: "off",
-      compaction: {
-        enabled: true,
-        // SDK 使用严格 >；预留 20% 向上取整，使整数用量超过 80% 时压缩。
-        reserveTokens: Math.ceil(model.contextWindow * 0.2),
-        keepRecentTokens: Math.min(12000, Math.floor(model.contextWindow / 3)),
-      },
-    }),
-    tools: tools.map((tool) => tool.name),
-    customTools: tools,
-    noTools: "builtin",
-  });
+  const { session, manager } = state;
+  const workspace = input.workspace;
+  const bridgedTools = new Set(input.tools.map((tool) => tool.name));
   const snapshot = (): FileEntry[] => {
     const entries = JSON.parse(
       JSON.stringify([manager.getHeader(), ...manager.getEntries()]),
@@ -334,14 +272,24 @@ export async function runAgent(
   const checkpoint = (
     canContinue = !signal.aborted && canContinueSession(manager),
   ) => {
-    if (!input.durableCheckpoints || !saveCheckpoint || checkpointFailure)
+    if (!input.durableCheckpoints || !saveCheckpoint || run.checkpointFailure)
       return;
     const value = { entries: snapshot(), canContinue };
-    checkpointBarrier = checkpointBarrier.then(() => saveCheckpoint(value));
-    void checkpointBarrier.catch(() => {
-      if (!signal.aborted) checkpointFailure = new Error("会话进度保存失败");
+    run.checkpointBarrier = run.checkpointBarrier.then(() =>
+      saveCheckpoint(value),
+    );
+    void run.checkpointBarrier.catch(() => {
+      if (!signal.aborted)
+        run.checkpointFailure = new Error("会话进度保存失败");
       void session.abort();
     });
+  };
+  run.beforeTool = async (abort?: AbortSignal) => {
+    // Invalidate the saved position before executing anything that might have side effects.
+    checkpoint(false);
+    await run.checkpointBarrier;
+    signal.throwIfAborted();
+    abort?.throwIfAborted();
   };
   const maxToolRounds = 255;
   let rounds = 0;
@@ -353,13 +301,61 @@ export async function runAgent(
   const hasLibraryTools = input.tools.some((tool) =>
     tool.name.startsWith("library_"),
   );
+  const lastToolPreview = new Map<string, number>();
   const unsubscribe = session.subscribe((event) => {
     if (
-      hasLibraryTools &&
+      workspace &&
+      !signal.aborted &&
+      (event.type === "tool_execution_start" ||
+        event.type === "tool_execution_update" ||
+        event.type === "tool_execution_end") &&
+      !bridgedTools.has(event.toolName)
+    ) {
+      if (event.type === "tool_execution_start") {
+        const args = traceJSON(event.args);
+        emit({
+          type: "workspace_tool",
+          id: event.toolCallId,
+          name: event.toolName,
+          status: "running",
+          args: args.value,
+          truncated: args.truncated,
+        });
+      } else if (event.type === "tool_execution_update") {
+        const now = performance.now();
+        if (now - (lastToolPreview.get(event.toolCallId) ?? -Infinity) >= 125) {
+          const preview = traceResult(event.partialResult, event.toolName);
+          if (preview.text || preview.result !== undefined || preview.diff) {
+            lastToolPreview.set(event.toolCallId, now);
+            emit({
+              type: "workspace_tool",
+              id: event.toolCallId,
+              name: event.toolName,
+              status: "running",
+              ...preview,
+            });
+          }
+        }
+      } else if (event.type === "tool_execution_end") {
+        lastToolPreview.delete(event.toolCallId);
+        emit({
+          type: "workspace_tool",
+          id: event.toolCallId,
+          name: event.toolName,
+          status: event.isError ? "failed" : "completed",
+          durationMs: event.durationMs,
+          ...traceResult(event.result, event.toolName),
+        });
+      }
+    }
+    if (
+      (hasLibraryTools || input.workTrace) &&
       event.type === "tool_execution_end" &&
       event.isError &&
       event.durationMs === undefined &&
-      event.toolName.startsWith("library_") &&
+      (event.toolName.startsWith("library_") ||
+        (input.workTrace &&
+          (!workspace || bridgedTools.has(event.toolName)))) &&
       !signal.aborted
     ) {
       // Pi can reject a tool before execute() sends anything to Go. Do not
@@ -439,7 +435,13 @@ export async function runAgent(
               : "complete",
       });
       if (m.content.some((part) => part.type === "toolCall"))
-        emit({ type: "draft", reset: true, text: "" });
+        emit({
+          type: "draft",
+          reset: true,
+          text: "",
+          keep:
+            input.workTrace && m.stopReason === "toolUse" ? true : undefined,
+        });
     }
     if (event.type === "compaction_end" && event.result?.usage) {
       emit({ type: "usage", model: model.id, usage: event.result.usage });
@@ -449,6 +451,33 @@ export async function runAgent(
   });
   try {
     signal.throwIfAborted();
+    if (!state.connected)
+      await state.modelRuntime.setRuntimeApiKey(
+        input.model.provider,
+        input.key || "neoread-keyless",
+      );
+    if (workspace && !state.extensionsBound) {
+      // Without a UI, Pi drops extension notices such as MCP servers that
+      // failed or need sign-in. Keep every other UI call as Pi's no-op.
+      const quiet = session.extensionRunner.getUIContext();
+      await session.bindExtensions({
+        uiContext: Object.assign(Object.create(quiet), {
+          notify: (message: string, type = "info") =>
+            console.error(`[pi ${type}] ${message}`),
+        }),
+        onError: (failure) => {
+          console.error(
+            `[pi extension] ${failure.event} failed ${failure.extensionPath}: ${failure.stack ?? failure.error}`,
+          );
+          state.binding.run?.emit({
+            type: "activity",
+            message: "Pi 工作区扩展执行出错",
+          });
+        },
+      });
+      state.extensionsBound = true;
+      signal.throwIfAborted();
+    }
     if (input.mode === "continue") {
       await session.sendCustomMessage(
         {
@@ -461,7 +490,7 @@ export async function runAgent(
     } else {
       await session.prompt(input.prompt, {
         images: input.images,
-        expandPromptTemplates: false,
+        expandPromptTemplates: Boolean(workspace),
       });
     }
     await session.waitForIdle();
@@ -486,12 +515,28 @@ export async function runAgent(
       diagnostics.failure("empty_answer");
       throw new Error("模型未返回回答");
     }
-    await checkpointBarrier;
-    if (checkpointFailure) throw checkpointFailure;
-    return { text, entries: snapshot() };
+    await run.checkpointBarrier;
+    if (run.checkpointFailure) throw run.checkpointFailure;
+    const entries = snapshot();
+    // Redacted entries are authoritative; don't retain an unredacted session.
+    if (
+      reuse &&
+      !entries.some(
+        (entry) =>
+          entry.type === "message" &&
+          entry.message.role === "assistant" &&
+          entry.message.errorMessage,
+      )
+    ) {
+      state.reuse = reuse;
+      state.entries = JSON.stringify(entries);
+      state.leaf = manager.getLeafId();
+      kept = state;
+    }
+    return { text, entries };
   } catch (error) {
     const canContinue =
-      !signal.aborted && !checkpointFailure && canContinueSession(manager);
+      !signal.aborted && !run.checkpointFailure && canContinueSession(manager);
     if (canContinue) {
       const projected = manager.buildSessionProjection().entries;
       const last = [...projected]
@@ -506,20 +551,269 @@ export async function runAgent(
     }
     if (!signal.aborted) checkpoint(canContinue);
     try {
-      await checkpointBarrier;
+      await run.checkpointBarrier;
     } catch {
       /* 持久化失败不能宣称可续接。 */
     }
     if (signal.aborted) diagnostics.failure("cancelled");
-    if (checkpointFailure) diagnostics.failure("checkpoint_failed");
+    if (run.checkpointFailure) diagnostics.failure("checkpoint_failed");
     throw new AgentRunError(
-      checkpointFailure?.message ??
+      run.checkpointFailure?.message ??
         (error instanceof Error ? error.message : "Agent 运行失败"),
-      canContinue && !checkpointFailure && !signal.aborted,
+      canContinue && !run.checkpointFailure && !signal.aborted,
     );
   } finally {
     signal.removeEventListener("abort", stop);
     unsubscribe();
-    session.dispose();
+    state.binding.run = undefined;
+    if (kept !== state) await disposeState(state);
   }
+}
+
+async function createState(
+  run: RunBinding,
+  workDir: string,
+): Promise<AgentState> {
+  const { input, signal } = run;
+  const model = input.model;
+  const connected = input.connection
+    ? await connectionRuntime(input.connection, signal)
+    : undefined;
+  const modelRuntime =
+    connected?.runtime ??
+    (await ModelRuntime.create({
+      credentials: new InMemoryCredentialStore(),
+      modelsStore: new InMemoryModelsStore(),
+      modelsPath: null,
+      refreshOnCreate: false,
+      allowModelNetwork: false,
+      signal,
+    }));
+  // Closures below read the current run: a kept session outlives this one.
+  const binding: AgentState["binding"] = { run };
+  const currentRun = () => {
+    const current = binding.run;
+    if (!current) throw new Error("运行已结束");
+    current.signal.throwIfAborted();
+    return current;
+  };
+  const native =
+    model.api === "anthropic-messages"
+      ? anthropicMessagesApi()
+      : model.api === "google-generative-ai"
+        ? googleGenerativeAIApi()
+        : model.api === "openai-responses"
+          ? openAIResponsesApi()
+          : openAICompletionsApi();
+  // SDK 在自己的重试/压缩循环中发起下一次请求；只在请求边界等待宿主持久化。
+  const withCheckpoint = <T extends StreamOptions>(
+    current: RunBinding,
+    options?: T,
+  ) => ({
+    ...options,
+    ...(model.api === "openai-responses" && { maxRetries: 0 }),
+    onProviderStreamEvent: async (event: unknown, currentModel: Model<Api>) => {
+      current.diagnostics.provider(event);
+      // NeoRead only accepts an explicit, matching Responses terminal status.
+      if (model.api === "openai-responses") {
+        const value = event as { type?: string; response?: { status?: string } };
+        if (
+          value.type === "response.completed" &&
+          value.response?.status !== "completed"
+        )
+          throw new Error("Responses 未返回有效完成状态");
+        if (
+          value.type === "response.incomplete" &&
+          value.response?.status !== "incomplete"
+        )
+          throw new Error("Responses 返回无效中止状态");
+      }
+      await options?.onProviderStreamEvent?.(event, currentModel);
+    },
+    onPayload: async (payload: unknown, currentModel: Model<Api>) => {
+      await current.checkpointBarrier;
+      current.signal.throwIfAborted();
+      return options?.onPayload?.(payload, currentModel);
+    },
+  });
+  const api: ProviderStreams = {
+    stream: (model, context, options) => {
+      const current = currentRun();
+      return modelFetchScope.run(true, () =>
+        native.stream(model, context, withCheckpoint(current, options)),
+      );
+    },
+    streamSimple: (model, context, options) => {
+      const current = currentRun();
+      return modelFetchScope.run(true, () =>
+        native.streamSimple(model, context, withCheckpoint(current, options)),
+      );
+    },
+  };
+  const provider = createProvider({
+    id: model.provider,
+    name: "NeoRead",
+    baseUrl: model.baseUrl,
+    models: [model],
+    auth: connected?.provider.auth ?? {
+      apiKey: {
+        name: "NeoRead API",
+        resolve: async () => ({
+          auth: { apiKey: currentRun().input.key || "neoread-keyless" },
+        }),
+      },
+    },
+    api,
+  });
+  modelRuntime.registerNativeProvider(provider);
+  if (
+    connected &&
+    !(await modelRuntime.listCredentials({ signal })).some(
+      (credential) =>
+        credential.providerId === model.provider && credential.type === "oauth",
+    )
+  ) {
+    throw new Error("请先连接模型服务");
+  }
+  const workspace = input.workspace;
+  const cwd = workspace?.directory ?? workDir;
+  const agentDir = workspace?.agentDir ?? cwd;
+  const sessionSettings = {
+    retry: {
+      enabled: !input.disableRetry,
+      maxRetries: 2,
+      baseDelayMs: 500,
+      maxAgentDelayMs: 2000,
+      provider: { maxRetries: 0 },
+    },
+    cacheWarming: "off",
+    compaction: {
+      enabled: true,
+      // SDK 使用严格 >，预留 20% 使整数用量超过 80% 时压缩。
+      reserveTokens: Math.ceil(model.contextWindow * 0.2),
+      keepRecentTokens: Math.min(12000, Math.floor(model.contextWindow / 3)),
+    },
+  } as const;
+  const settings = workspace
+    ? SettingsManager.create(cwd, agentDir, { projectTrusted: true })
+    : SettingsManager.inMemory(sessionSettings);
+  const readingResources: ResourceLoader = {
+    getExtensions: () => ({
+      extensions: [],
+      errors: [],
+      runtime: createExtensionRuntime(),
+    }),
+    getSkills: () => ({ skills: [], diagnostics: [] }),
+    getPrompts: () => ({ prompts: [], diagnostics: [] }),
+    getThemes: () => ({ themes: [], diagnostics: [] }),
+    getAgentsFiles: () => ({ agentsFiles: [] }),
+    getSystemPrompt: () => input.system,
+    getSystemPromptSource: () => undefined,
+    getAppendSystemPrompt: () => [],
+    getAppendSystemPromptSources: () => [],
+    extendResources: () => {},
+    reload: async () => {},
+  };
+  const bridgedTools = new Set(input.tools.map((tool) => tool.name));
+  const checkpointExtension: ExtensionFactory = (pi) => {
+    pi.on("tool_call", async (event) => {
+      if (bridgedTools.has(event.toolName)) return;
+      try {
+        const beforeTool = currentRun().beforeTool;
+        if (!beforeTool) throw new Error("运行尚未开始");
+        await beforeTool();
+      } catch {
+        return { block: true, reason: "工作区工具已取消或无法保存运行进度" };
+      }
+    });
+  };
+  const resourceLoader = workspace
+    ? new DefaultResourceLoader({
+        cwd,
+        agentDir,
+        settingsManager: settings,
+        systemPromptOverride: () => input.system,
+        extensionFactories: [
+          { name: "neoread-checkpoint", factory: checkpointExtension },
+          // The host collects this file into diagnostics when the worker exits.
+          createMcpExtension({ logPath: join(process.cwd(), "mcp.log") }),
+          createCodemodeExtension({ mode: "on" }),
+          createToolSearchExtension(),
+        ],
+      })
+    : readingResources;
+  if (resourceLoader instanceof DefaultResourceLoader) {
+    await resourceLoader.reload();
+    settings.applyOverrides({
+      ...sessionSettings,
+      defaultTools: [
+        "read",
+        "write",
+        "edit",
+        "find",
+        "grep",
+        "ls",
+        "codemode",
+        "tool_search",
+        process.platform === "win32" ? "powershell" : "bash",
+      ],
+    });
+    signal.throwIfAborted();
+    const { errors } = resourceLoader.getExtensions();
+    // stderr is collected verbatim into the host's diagnostic log.
+    for (const failure of errors)
+      console.error(
+        `[pi extension] load failed ${failure.path}: ${failure.error}`,
+      );
+    if (errors.length > 0)
+      run.emit({ type: "activity", message: "部分 Pi 工作区扩展加载失败" });
+  }
+  const tools: ToolDefinition[] = input.tools.map((tool) => ({
+    name: tool.name,
+    label: tool.name,
+    description: tool.description,
+    parameters: Type.Unsafe(tool.schema),
+    execute: async (id, args, abort) => {
+      const current = currentRun();
+      if (!current.beforeTool) throw new Error("运行尚未开始");
+      await current.beforeTool(abort);
+      return current.callTool(tool.name, args, abort, id);
+    },
+  }));
+  const manager = SessionManager.inMemory(cwd, {}, input.entries);
+  if (input.mode === "continue") {
+    if (!input.entries?.length || !canContinueSession(manager))
+      throw new AgentRunError("当前记录没有可安全继续的模型请求", false);
+    const last = manager.buildSessionProjection().entries.at(-1);
+    if (
+      last?.sourceEntry.type === "message" &&
+      last.sourceEntry.message.role === "assistant" &&
+      last.sourceEntry.message.stopReason === "error"
+    )
+      manager.appendContextEdit(last.sourceEntry.id, null);
+  }
+  const { session } = await createAgentSession({
+    cwd,
+    agentDir,
+    model,
+    modelRuntime,
+    resourceLoader,
+    sessionManager: manager,
+    thinkingLevel: input.effort,
+    settingsManager: settings,
+    customTools: tools,
+    ...(!workspace && {
+      tools: tools.map((tool) => tool.name),
+      noTools: "builtin" as const,
+    }),
+  });
+  return {
+    binding,
+    session,
+    manager,
+    modelRuntime,
+    workspace: Boolean(workspace),
+    connected: Boolean(connected),
+    extensionsBound: false,
+  };
 }

@@ -105,6 +105,55 @@ func TestChatSessionMigrationPreservesEvidence(t *testing.T) {
 		t.Fatal("migration not idempotent", count)
 	}
 }
+func TestChatWorkspaceModeIsLocalToSessionAndClearsResume(t *testing.T) {
+	s, _ := prepareConversationFixture(t)
+	a, b := createSessionTest(t, s), createSessionTest(t, s)
+	if a.Mode != "chat" || b.Mode != "chat" {
+		t.Fatalf("new sessions should use Chat: %s, %s", a.Mode, b.Mode)
+	}
+	patch := func(p any) *httptest.ResponseRecorder {
+		return request(t, s, "PATCH", "/api/documents/doc/chat-sessions/"+a.ID, strings.NewReader(jsonText(p)))
+	}
+	if out := patch(map[string]string{"mode": "work", "workDirectory": "relative"}); out.Code != 400 {
+		t.Fatal(out.Code, out.Body.String())
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := chatRunRecord{ChatRun: ChatRun{ID: "old-run", SessionID: a.ID, Status: "failed"}, Checkpoint: &piCheckpoint{CanContinue: true}}
+	if _, err = s.Store.DB.Exec("INSERT INTO chat_runs(id,session_id,body) VALUES(?,?,?)", run.ID, a.ID, jsonText(run)); err != nil {
+		t.Fatal(err)
+	}
+	if out := patch(map[string]string{"mode": "work", "workDirectory": dir}); out.Code != 200 {
+		t.Fatal(out.Code, out.Body.String())
+	}
+	saved, err := s.Store.chatSession("doc", a.ID)
+	if err != nil || saved.Mode != "work" || saved.WorkDirectory != dir {
+		t.Fatal(saved, err)
+	}
+	other, err := s.Store.chatSession("doc", b.ID)
+	if err != nil || other.Mode != "chat" || other.WorkDirectory != "" {
+		t.Fatal(other, err)
+	}
+	latest, err := s.Store.latestChatRun(a.ID)
+	if err != nil || latest.Resumable {
+		t.Fatal(latest, err)
+	}
+	s.chatReservations = map[string]bool{a.ID: true}
+	if out := patch(map[string]string{"mode": "chat"}); out.Code != 409 {
+		t.Fatal(out.Code, out.Body.String())
+	}
+	delete(s.chatReservations, a.ID)
+	if out := patch(map[string]string{"mode": "chat"}); out.Code != 200 {
+		t.Fatal(out.Code, out.Body.String())
+	}
+	saved, err = s.Store.chatSession("doc", a.ID)
+	if err != nil || saved.Mode != "chat" || saved.WorkDirectory != "" {
+		t.Fatal(saved, err)
+	}
+}
+
 func TestPiSessionsConcurrentCancelAndDetachedSubscriber(t *testing.T) {
 	piTestRuntime(t)
 	s, _ := prepareConversationFixture(t)

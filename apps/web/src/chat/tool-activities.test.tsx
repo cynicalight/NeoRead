@@ -79,8 +79,8 @@ it("keeps real execution states and saved web evidence accessible", async () => 
   try {
     await act(async () => root.render(<ToolActivities tools={[tool]} />));
     const button = host.querySelector("button")!;
-    expect(button.textContent).toContain("执行记录");
-    await act(async () => button.click());
+    expect(button.textContent).toBe("正在读取网页 · example.com/docs");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(host.textContent).toContain("执行中");
     await act(async () =>
       root.render(
@@ -99,6 +99,9 @@ it("keeps real execution states and saved web evidence accessible", async () => 
         />,
       ),
     );
+    expect(button.textContent).toBe("读取网页 1 次 · 1 个网页来源");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => button.click());
     expect(host.textContent).not.toContain("已完成");
     expect(host.textContent).toContain("Evidence snapshot");
     expect(
@@ -129,14 +132,16 @@ it("preserves tool details across updates and parent folding, and distinguishes 
   };
   try {
     await act(async () => root.render(<ToolActivities tools={[tool]} />));
-    const summary = host.querySelector("button")!;
-    await act(async () => summary.click());
-    expect(host.querySelectorAll("button")).toHaveLength(1);
+    const [summary, step] = host.querySelectorAll("button");
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(step.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => step.click());
     expect(host.textContent).toContain("原文段落");
     expect(host.querySelector("a")).toBeNull();
     await act(async () => summary.click());
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
     await act(async () => summary.click());
-    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(step.getAttribute("aria-expanded")).toBe("true");
     await act(async () =>
       root.render(
         <ToolActivities
@@ -197,7 +202,7 @@ it("shows an unavailable fetch as a neutral result while preserving service fail
         />,
       ),
     );
-    expect(host.textContent).toContain("有失败");
+    expect(host.textContent).toContain("1 项失败");
     expect(host.querySelector('[data-status="error"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -234,6 +239,183 @@ it("keeps exhausted temporary web failures neutral without exposing HTTP errors"
     expect(host.querySelectorAll("button")).toHaveLength(1);
     expect(host.textContent).not.toMatch(/有失败|503|服务暂不可用|已完成/);
     expect(host.querySelector('[data-status="error"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps one live record for parallel calls and preserves a manually expanded thought", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const tool: ToolActivity = {
+    id: "file",
+    kind: "tool",
+    tool: "workspace_read",
+    title: "workspace_read",
+    target: "research/chapters/notes.md",
+    status: "running",
+    startedAt: "2026-10-23T00:00:00Z",
+  };
+  const another = { ...tool, id: "another", target: "reading\\draft.md" };
+  try {
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          tools={[tool, another]}
+          thinking={{ text: "核对原文", active: true }}
+        />,
+      ),
+    );
+    const [summary, thinking] = host.querySelectorAll("button");
+    expect(summary.textContent).toContain("正在读取文件 · draft.md");
+    expect(summary.textContent).toContain("2 项进行中");
+    await act(async () => thinking.click());
+    await act(async () => summary.click());
+    await act(async () => summary.click());
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          tools={[
+            { ...tool, status: "completed" },
+            { ...another, status: "completed" },
+          ]}
+          thinking={{ text: "核对原文与笔记", active: false }}
+        />,
+      ),
+    );
+    expect(summary.textContent).toBe("读取文件 2 次");
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(thinking.getAttribute("aria-expanded")).toBe("true");
+    expect(host.textContent).toContain("核对原文与笔记");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("shows Work request and live output in the same expanded card through failure and a saved reload", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const shell: ToolActivity = {
+    id: "run:shell",
+    kind: "tool",
+    tool: "bash",
+    title: "bash",
+    status: "running",
+    startedAt: "2026-12-04T00:00:00Z",
+    work: {
+      engine: "pi",
+      request: '{"command":"printf start","timeout":30}',
+      output: "start",
+    },
+  };
+  const file: ToolActivity = {
+    id: "run:edit",
+    kind: "tool",
+    tool: "workspace_edit",
+    title: "workspace_edit",
+    status: "completed",
+    startedAt: "2026-12-04T00:00:01Z",
+    work: {
+      engine: "go",
+      request: '{"path":"notes.md"}',
+      diff: "-draft\n+reviewed",
+      result: '{"saved":true}',
+    },
+  };
+  try {
+    await act(async () =>
+      root.render(<ToolActivities tools={[shell, file]} />),
+    );
+    const command = host.querySelector("button")!;
+    expect(
+      Array.from(host.querySelectorAll("code"), (node) => node.textContent),
+    ).toEqual(["printf start", "notes.md"]);
+    await act(async () => command.click());
+    expect(host.textContent).toContain("请求参数");
+    expect(host.textContent).toContain("实时输出");
+    const failed: ToolActivity = {
+      ...shell,
+      status: "failed",
+      work: { ...shell.work!, output: "missing file", exitCode: 1 },
+    };
+    await act(async () =>
+      root.render(<ToolActivities tools={[failed, file]} />),
+    );
+    expect(command.getAttribute("aria-expanded")).toBe("true");
+    expect(host.textContent).toContain("missing file");
+    expect(host.textContent).toContain("退出码 1");
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          key="reload"
+          tools={JSON.parse(JSON.stringify([failed, file]))}
+        />,
+      ),
+    );
+    const reloaded = host.querySelectorAll("button")[1];
+    await act(async () => reloaded.click());
+    expect(host.textContent).toContain("文件改动");
+    expect(host.textContent).toContain("+reviewed");
+    expect(host.textContent).toContain('"saved": true');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps Work prose and thinking between tool rows instead of showing the merged reasoning block", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const tool: ToolActivity = {
+    id: "one",
+    kind: "tool",
+    tool: "workspace_read",
+    title: "workspace_read",
+    target: "first.txt",
+    status: "completed",
+    startedAt: "2026-12-04T00:00:00Z",
+    work: { engine: "go" },
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          tools={[{ ...tool, id: "two", target: "second.txt" }, tool]}
+          thinking={{ text: "旧的合并思考", active: false }}
+          timeline={[
+            { kind: "tool", toolId: "one" },
+            { kind: "reasoning", text: "**核对引文**" },
+            { kind: "commentary", text: "再读取第二份文件。" },
+            { kind: "tool", toolId: "two" },
+          ]}
+        />,
+      ),
+    );
+    const text = host.textContent ?? "";
+    const ordered = [
+      "first.txt",
+      "核对引文",
+      "再读取第二份文件。",
+      "second.txt",
+    ].map((part) => text.indexOf(part));
+    expect(
+      ordered.every(
+        (at, index) => at >= 0 && (index === 0 || at > ordered[index - 1]),
+      ),
+    ).toBe(true);
+    expect(host.querySelector("[data-work-kind=reasoning]")).not.toBeNull();
+    expect(text).not.toContain("旧的合并思考");
   } finally {
     await act(async () => root.unmount());
     host.remove();
