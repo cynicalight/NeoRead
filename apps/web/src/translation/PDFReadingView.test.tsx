@@ -373,7 +373,7 @@ it("keeps the translated selection and navigation metadata without marking the o
   const prepared = await fixture.ready!.prepareAnnotation!(selected);
   expect(prepared.location.translation).toEqual(selected.location.translation);
   expect(prepared.location.sentenceLink).toBeUndefined();
-  await click("取消同步效果");
+  await click("关闭同步滚动");
   vi.mocked(adapter.focusBlock!).mockClear();
   await act(async () => fixture.ready!.focusLocation!(prepared.location));
   expect(adapter.focusBlock).toHaveBeenCalledExactlyOnceWith(
@@ -456,7 +456,7 @@ it("renders an incoming paragraph while the subscription remains open", async ()
       data: [{ ...block, status: "pending", sentences: [] }],
     }),
   );
-  expect(host.textContent).toContain("正在翻译中");
+  expect(host.textContent).toContain("翻译中");
   expect(host.textContent).not.toContain("优先翻译");
   await act(async () => fixture.push!({ event: "translation", data: block }));
   expect(host.textContent).toContain("第一句。");
@@ -619,13 +619,13 @@ it("can disable automatic original centering while reading the translation", asy
   await click("对照");
   vi.mocked(adapter.focusBlock!).mockClear();
   const centerButton = host.querySelector<HTMLButtonElement>(
-    '[aria-label="取消同步效果"]',
+    '[aria-label="关闭同步滚动"]',
   )!;
   expect(centerButton.getAttribute("aria-pressed")).toBe("true");
   await act(async () => centerButton.click());
   expect(
     host
-      .querySelector('[aria-label="开启同步效果"]')
+      .querySelector('[aria-label="开启同步滚动"]')
       ?.getAttribute("aria-pressed"),
   ).toBe("false");
   const pane = host.querySelector<HTMLElement>(".translation-document")!;
@@ -645,7 +645,7 @@ it("can disable automatic original centering while reading the translation", asy
   expect(adapter.followBlock).not.toHaveBeenCalled();
   await act(async () => {
     host
-      .querySelector<HTMLButtonElement>('[aria-label="开启同步效果"]')!
+      .querySelector<HTMLButtonElement>('[aria-label="开启同步滚动"]')!
       .click();
   });
   await act(async () => {
@@ -659,7 +659,7 @@ it("can disable automatic original centering while reading the translation", asy
   });
   await act(async () => {
     host
-      .querySelector<HTMLButtonElement>('[aria-label="取消同步效果"]')!
+      .querySelector<HTMLButtonElement>('[aria-label="关闭同步滚动"]')!
       .click();
   });
   const translatedBlock = host.querySelector<HTMLElement>(
@@ -729,7 +729,7 @@ it.each([false, true])(
       await new Promise(requestAnimationFrame);
     });
     expect(adapter.followBlock).not.toHaveBeenCalled();
-    await click("取消同步效果");
+    await click("关闭同步滚动");
     await act(async () => {
       pane.dispatchEvent(
         new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
@@ -1073,14 +1073,14 @@ it.each(["mode", "wheel"])(
 it("disables source following and smoothly resynchronizes from the source when enabled", async () => {
   await click("对照");
   const { pane } = translationGeometry();
-  await click("取消同步效果");
+  await click("关闭同步滚动");
   await act(async () =>
     fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.5 }),
   );
   expect(pane.scrollTop).toBe(0);
   vi.useFakeTimers();
   try {
-    await click("开启同步效果");
+    await click("开启同步滚动");
     expect(pane.scrollTop).toBe(0);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(96);
@@ -1099,7 +1099,7 @@ it("disables source following and smoothly resynchronizes from the source when e
 it("disables translation following and resynchronizes from the last manually scrolled translation", async () => {
   await click("对照");
   const { pane } = translationGeometry();
-  await click("取消同步效果");
+  await click("关闭同步滚动");
   vi.mocked(adapter.followBlock!).mockClear();
   vi.useFakeTimers();
   try {
@@ -1112,7 +1112,7 @@ it("disables translation following and resynchronizes from the last manually scr
       await vi.advanceTimersByTimeAsync(32);
     });
     expect(adapter.followBlock).not.toHaveBeenCalled();
-    await click("开启同步效果");
+    await click("开启同步滚动");
     expect(adapter.followBlock).toHaveBeenLastCalledWith({
       blockId: "p1-b1",
       fraction: 0.5,
@@ -1127,7 +1127,7 @@ it.each(["原文", "对照"])(
   "keeps annotation and search focus available with sync disabled in %s",
   async (mode) => {
     if (mode === "对照") await click(mode);
-    await click("取消同步效果");
+    await click("关闭同步滚动");
     vi.mocked(adapter.focusBlock!).mockClear();
     await act(async () => {
       void fixture.ready!.focusLocation?.({
@@ -1143,7 +1143,7 @@ it.each(["原文", "对照"])(
     );
     expect(
       host
-        .querySelector('[aria-label="开启同步效果"]')
+        .querySelector('[aria-label="开启同步滚动"]')
         ?.getAttribute("aria-pressed"),
     ).toBe("false");
   },
@@ -1163,7 +1163,7 @@ it("focuses the image from a translated figure reference even with sync disabled
     },
   ]);
   await click("对照");
-  await click("取消同步效果");
+  await click("关闭同步滚动");
   vi.mocked(adapter.focusBlock!).mockClear();
   await act(async () =>
     host.querySelector<HTMLAnchorElement>('a[href="#figure"]')!.click(),
@@ -1274,7 +1274,7 @@ it("strips legacy cross-side links when preparing a mark without losing its posi
     rects: location.rects,
   });
   await click("对照");
-  await click("取消同步效果");
+  await click("关闭同步滚动");
   vi.mocked(adapter.focusBlock!).mockClear();
   await act(async () => fixture.ready!.focusLocation!(prepared.location));
   expect(adapter.focusBlock).toHaveBeenCalledExactlyOnceWith(
@@ -1322,7 +1322,7 @@ it("offers exactly four controlled modes with bilingual content only in reflow",
   );
   expect(host.querySelector('[aria-label="交换原文和译文"]')).toBeNull();
   expect(
-    host.querySelector<HTMLButtonElement>('[aria-label="取消同步效果"]')!
+    host.querySelector<HTMLButtonElement>('[aria-label="关闭同步滚动"]')!
       .disabled,
   ).toBe(true);
   expect(host.querySelector(".translation-source")?.hasAttribute("inert")).toBe(
@@ -1859,7 +1859,7 @@ it.each(["原文", "对照", "译文"])(
       });
     try {
       await renderView(defaultTheme, [later]);
-      await click("取消同步效果");
+      await click("关闭同步滚动");
       await act(async () =>
         fixture.events!.readingAnchor?.({ blockId: "p1-b1", fraction: 0.2 }),
       );
@@ -1878,7 +1878,7 @@ it.each(["原文", "对照", "译文"])(
           host.querySelector<HTMLElement>(".translation-document")!.scrollTop,
         ).toBe(1300);
       const button = host.querySelector<HTMLButtonElement>(
-        '[aria-label="开启同步效果"]',
+        '[aria-label="开启同步滚动"]',
       )!;
       expect(button.disabled).toBe(false);
       expect(button.getAttribute("aria-pressed")).toBe("false");
@@ -2136,7 +2136,7 @@ it("restores a late parsed paragraph in native mode without reviving an older pa
   await act(async () =>
     fixture.events!.readingAnchor?.({ blockId: "p4-b1", fraction: 0.1 }),
   );
-  await click("取消同步效果");
+  await click("关闭同步滚动");
   await click("重排");
   await click("原文");
   vi.mocked(adapter.followBlock!).mockClear();
@@ -2367,7 +2367,7 @@ it("captures zoom before leaving source and restores it after source geometry co
 });
 
 it("does not save source zoom when switching with synchronization disabled", async () => {
-  await click("取消同步效果");
+  await click("关闭同步滚动");
   await click("对照");
   expect(adapter.captureSourceZoom).not.toHaveBeenCalled();
 });

@@ -110,5 +110,5 @@ it("keeps long explicit quotations intact and rejects oversized UTF-8 input", as
       false,
       false,
     ),
-  ).rejects.toThrow("256 KB");
+  ).rejects.toThrow("引用的内容太长了");
 });

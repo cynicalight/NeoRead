@@ -256,7 +256,7 @@ it("replaces the formula image placeholder when an asynchronous result arrives",
     "(6)",
   );
   expect(host.querySelector(".translation-formula-row img")).not.toBeNull();
-  expect(host.textContent).toContain("公式转换中");
+  expect(host.textContent).toContain("公式识别中");
   await render(
     block,
     {
@@ -270,7 +270,7 @@ it("replaces the formula image placeholder when an asynchronous result arrives",
   );
   expect(host.querySelector(".translation-formula-row .katex")).not.toBeNull();
   expect(host.querySelector(".translation-formula-row img")).toBeNull();
-  expect(host.textContent).not.toContain("公式转换中");
+  expect(host.textContent).not.toContain("公式识别中");
   expect(host.querySelector(".translation-formula-number")?.textContent).toBe(
     "(6)",
   );
@@ -464,7 +464,7 @@ it.each([
     expect(host.querySelector('[role="status"]')?.textContent).toContain(
       mismatch,
     );
-    expect(host.textContent).not.toMatch(/正在翻译中|公式转换中/);
+    expect(host.textContent).not.toMatch(/翻译中|公式识别中/);
     // The action is an icon in the paragraph's capsule, named by its label.
     const button = host.querySelector<HTMLButtonElement>("button")!;
     expect(button.getAttribute("aria-label")).toBe(label);
@@ -615,8 +615,8 @@ it("keeps a captioned table's conversion status apart from its caption", async (
 });
 
 it.each([
-  ["pending", "表格转换中…", undefined],
-  ["idle", "", "转换表格"],
+  ["pending", "表格识别中…", undefined],
+  ["idle", "", "识别表格"],
 ] as const)(
   "shows a captionless %s table by its record status",
   async (status, text, button) => {
@@ -631,7 +631,7 @@ it.each([
     expect(host.querySelector(".translation-table-status")?.textContent).toBe(
       text || undefined,
     );
-    expect(host.querySelector(`button[aria-label="转换表格"]`) !== null).toBe(
+    expect(host.querySelector(`button[aria-label="识别表格"]`) !== null).toBe(
       !!button,
     );
   },

@@ -43,7 +43,7 @@ export async function watchRunWithReconnect(
         if (position < accepted.length) {
           if (accepted[position++] !== signature)
             throw new ChatStreamError(
-              "运行记录已变化，请重新读取对话。",
+              "回答状态已更新，请重新加载对话。",
               "protocol",
             );
           return;
@@ -54,7 +54,7 @@ export async function watchRunWithReconnect(
         emit(event);
       });
       if (terminal) return;
-      throw new ChatStreamError("运行连接中断", "unconfirmed");
+      throw new ChatStreamError("连接中断", "unconfirmed");
     } catch (error) {
       signal.throwIfAborted();
       if (
@@ -85,7 +85,7 @@ export async function watchRunWithReconnect(
           current.userMessageId !== run.userMessageId
         )
           throw new ChatStreamError(
-            "运行记录已变化，请重新读取对话。",
+            "回答状态已更新，请重新加载对话。",
             "protocol",
           );
         run = current;

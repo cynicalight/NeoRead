@@ -180,7 +180,7 @@ export function ReaderView({
       {loading && (
         <div className="neoread-loading">
           <Loader2 className="animate-spin" />
-          <p>正在排版，准备阅读…</p>
+          <p>正在打开…</p>
         </div>
       )}
       {error && (
