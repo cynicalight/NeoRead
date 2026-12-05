@@ -1,4 +1,4 @@
-import type { ToolActivity } from "@neoread/core";
+import type { ToolActivity, WorkTimelinePart } from "@neoread/core";
 /** Decoded frozen wire contract. No provider-native events enter the renderer. */
 export type ChatStreamEvent =
   | { event: "tool"; data: ToolActivity }
@@ -14,10 +14,16 @@ export type ChatStreamEvent =
         tool?: string;
       };
     }
-  | { event: "status"; data: { status: "reading" | "reading-image" } }
+  | {
+      event: "status";
+      data: {
+        status: "reading" | "reading-image";
+        workTimeline?: WorkTimelinePart[];
+      };
+    }
   | { event: "delta"; data: { text: string } }
   | { event: "reasoning"; data: { text: string } }
-  | { event: "draft"; data: { text: string; reset: boolean } }
+  | { event: "draft"; data: { text: string; reset: boolean; keep?: boolean } }
   | { event: "fallback"; data: { message: string } }
   | { event: "error"; data: { error: string } }
   | { event: "done"; data: { ok: true } };
@@ -100,7 +106,10 @@ export function decodeFrame(frame: string): ChatStreamEvent | undefined {
           typeof parsed.message === "string" &&
           (parsed.tool === undefined || typeof parsed.tool === "string")
         : event === "draft"
-          ? typeof parsed.text === "string" && typeof parsed.reset === "boolean"
+          ? typeof parsed.text === "string" &&
+            typeof parsed.reset === "boolean" &&
+            (parsed.keep === undefined ||
+              (parsed.reset === true && typeof parsed.keep === "boolean"))
           : event === "delta" || event === "reasoning"
             ? typeof parsed.text === "string"
             : event === "fallback"
@@ -109,8 +118,20 @@ export function decodeFrame(frame: string): ChatStreamEvent | undefined {
                 ? typeof parsed.error === "string"
                 : event === "done"
                   ? parsed.ok === true
-                  : parsed.status === "reading" ||
-                    parsed.status === "reading-image";
+                  : (parsed.status === "reading" ||
+                      parsed.status === "reading-image") &&
+                    (parsed.workTimeline === undefined ||
+                      (Array.isArray(parsed.workTimeline) &&
+                        parsed.workTimeline.every(
+                          (part) =>
+                            part &&
+                            typeof part === "object" &&
+                            (part.kind === "tool"
+                              ? typeof part.toolId === "string"
+                              : (part.kind === "reasoning" ||
+                                  part.kind === "commentary") &&
+                                typeof part.text === "string"),
+                        )));
   if (!valid)
     throw new ChatStreamError("AI 事件字段无效，完成状态未确认", "protocol");
   return { event, data: parsed } as ChatStreamEvent;

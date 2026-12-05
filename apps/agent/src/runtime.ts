@@ -555,7 +555,13 @@ export async function runAgent(
               : "complete",
       });
       if (m.content.some((part) => part.type === "toolCall"))
-        emit({ type: "draft", reset: true, text: "" });
+        emit({
+          type: "draft",
+          reset: true,
+          text: "",
+          keep:
+            input.workTrace && m.stopReason === "toolUse" ? true : undefined,
+        });
     }
     if (event.type === "compaction_end" && event.result?.usage) {
       emit({ type: "usage", model: model.id, usage: event.result.usage });

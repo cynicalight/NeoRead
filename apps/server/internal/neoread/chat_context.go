@@ -44,6 +44,7 @@ type chatInput struct {
 	WebSources             []WebSource
 	toolMu                 sync.Mutex
 	toolEvent              func(ToolActivity) error
+	timeline               workTimeline
 	piConversation         *documentConversation
 	piProvider             string
 	SessionID              string

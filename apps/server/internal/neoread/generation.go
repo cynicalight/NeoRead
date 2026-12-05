@@ -58,6 +58,7 @@ type ProviderEvent struct {
 	Reasoning  string
 	Draft      string
 	ResetDraft bool
+	KeepDraft  bool
 	Text       string
 	Fallback   string
 	Metrics    []ModelTokens

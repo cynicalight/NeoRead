@@ -397,6 +397,7 @@ func (s *Server) sessionMessages(w http.ResponseWriter, r *http.Request) {
 	if messages == nil {
 		messages = []Message{}
 	}
+	s.Store.restoreWorkTimelines(r.Context(), v.ID, messages)
 	respond(w, 200, messages)
 }
 func conversationProvider(session, provider string) string {
@@ -426,7 +427,7 @@ func visibleReasoning(reasoning string) string {
 }
 
 func (s *Store) saveChatAnswer(ctx context.Context, chat *chatInput, text, reasoning string) error {
-	message := Message{ID: id(), CreatedAt: now(), DocumentID: chat.DocumentID, SessionID: chat.SessionID, Role: "assistant", Content: text, Reasoning: visibleReasoning(reasoning), Tools: chat.toolSnapshot(), WebSources: chat.webSourcesSnapshot()}
+	message := Message{ID: id(), CreatedAt: now(), DocumentID: chat.DocumentID, SessionID: chat.SessionID, Role: "assistant", Content: text, Reasoning: visibleReasoning(reasoning), Tools: chat.toolSnapshot(), WebSources: chat.webSourcesSnapshot(), WorkTimeline: chat.workTimelineSnapshot()}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err

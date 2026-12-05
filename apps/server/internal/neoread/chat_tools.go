@@ -146,6 +146,9 @@ func (c *chatInput) recordTool(v ToolActivity) error {
 	}
 	if index < 0 {
 		c.Tools = append(c.Tools, v)
+		if c.WorkDirectory != "" {
+			c.timeline.tool(v.ID)
+		}
 	} else {
 		c.Tools[index] = v
 	}

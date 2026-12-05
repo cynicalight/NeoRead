@@ -65,6 +65,7 @@ type piEvent struct {
 	Type           string                                               `json:"type"`
 	Text           string                                               `json:"text"`
 	Reset          bool                                                 `json:"reset"`
+	Keep           bool                                                 `json:"keep,omitempty"`
 	Message        string                                               `json:"message"`
 	ID             string                                               `json:"id"`
 	Name           string                                               `json:"name"`
@@ -621,7 +622,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				in.Chat.piInvalidateCheckpoint()
 			}
 		case "checkpoint":
-			cp := &piCheckpoint{RunID: request.RunID, Binding: binding, Model: req.Model, Entries: e.Entries, CanContinue: e.CanContinue, Tools: in.Chat.toolSnapshot(), WebSources: in.Chat.webSourcesSnapshot()}
+			cp := &piCheckpoint{RunID: request.RunID, Binding: binding, Model: req.Model, Entries: e.Entries, CanContinue: e.CanContinue, Tools: in.Chat.toolSnapshot(), WebSources: in.Chat.webSourcesSnapshot(), WorkTimeline: in.Chat.workTimelineSnapshot()}
 			doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
 			if err != nil {
 				return generationError(ErrorSave, "无法核对继续位置的文档")
@@ -658,7 +659,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return in.Chat.piCheckpoint(snapshot)
 		case "draft":
 			if emit != nil {
-				return emit(ProviderEvent{Draft: e.Text, ResetDraft: e.Reset})
+				return emit(ProviderEvent{Draft: e.Text, ResetDraft: e.Reset, KeepDraft: request.WorkTrace && e.Reset && e.Keep})
 			}
 		case "reasoning":
 			if emit != nil {

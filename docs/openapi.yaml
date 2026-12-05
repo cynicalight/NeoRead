@@ -7199,6 +7199,11 @@
                       "type": "array",
                       "items": { "$ref": "#/components/schemas/ToolActivity" },
                     },
+                  "workTimeline":
+                    {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/WorkTimelinePart" },
+                    },
                   "webSources":
                     {
                       "type": "array",
@@ -7312,6 +7317,7 @@
                               {
                                 "text": { "type": "string" },
                                 "reset": { "type": "boolean" },
+                                "keep": { "type": "boolean" },
                               },
                           },
                       },
@@ -7334,6 +7340,11 @@
                                   {
                                     "type": "string",
                                     "enum": ["reading", "reading-image"],
+                                  },
+                                "workTimeline":
+                                  {
+                                    "type": "array",
+                                    "items": { "$ref": "#/components/schemas/WorkTimelinePart" },
                                   },
                               },
                           },
@@ -8512,6 +8523,22 @@
                   "updatedAt": { "type": "string" },
                   "latestRun": { "$ref": "#/components/schemas/ChatRun" },
                 },
+            },
+          "WorkTimelinePart":
+            {
+              "oneOf":
+                [
+                  {
+                    "type": "object",
+                    "required": ["kind", "toolId"],
+                    "properties": { "kind": { "const": "tool" }, "toolId": { "type": "string" } },
+                  },
+                  {
+                    "type": "object",
+                    "required": ["kind", "text"],
+                    "properties": { "kind": { "enum": ["reasoning", "commentary"] }, "text": { "type": "string" } },
+                  },
+                ],
             },
           "WorkToolTrace":
             {

@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from "react";
+import { lazy, Suspense, useState, type ComponentProps } from "react";
 import {
   ArrowUpRight,
   BookOpen,
@@ -14,7 +14,7 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
-import type { ToolActivity, WebSource } from "@neoread/core";
+import type { ToolActivity, WebSource, WorkTimelinePart } from "@neoread/core";
 import {
   Trace,
   TraceCollapsible,
@@ -28,6 +28,12 @@ import {
 import { openExternalLink } from "../reading-links";
 import { Thinking } from "./Thinking";
 import { WorkToolCard } from "./WorkToolCard";
+
+const TimelineMarkdown = lazy(() =>
+  import("./MessageMarkdown").then(({ MessageMarkdown }) => ({
+    default: MessageMarkdown,
+  })),
+);
 
 const states: Record<ToolActivity["status"], string | undefined> = {
   running: "执行中",
@@ -160,31 +166,48 @@ export function ToolActivities({
   tools = [],
   sources = [],
   thinking,
+  timeline,
 }: {
   tools?: ToolActivity[];
   sources?: WebSource[];
   thinking?: ComponentProps<typeof Thinking>;
+  timeline?: readonly WorkTimelinePart[];
 }) {
   const [open, setOpen] = useState<boolean>();
-  if (tools.some((tool) => tool.work)) {
+  if (timeline || tools.some((tool) => tool.work)) {
+    const steps = new Map(tools.map((tool) => [tool.id, tool]));
+    const blocks = timeline?.map((part, index) => {
+      if (part.kind === "tool") {
+        const tool = steps.get(part.toolId);
+        steps.delete(part.toolId);
+        return tool && <ToolStep key={tool.id} tool={tool} />;
+      }
+      if (!part.text.trim()) return null;
+      return (
+        <div
+          key={index}
+          data-work-kind={part.kind}
+          className={`min-w-0 text-sm ${part.kind === "reasoning" ? "italic text-muted-foreground" : ""}`}
+        >
+          <Suspense
+            fallback={
+              <div className="whitespace-pre-wrap wrap-anywhere">
+                {part.text}
+              </div>
+            }
+          >
+            <TimelineMarkdown content={part.text} />
+          </Suspense>
+        </div>
+      );
+    });
     return (
       <Trace className="mb-3">
-        {thinking && <Thinking {...thinking} />}
-        {tools.map((tool) =>
-          tool.work ? (
-            <WorkToolCard
-              key={tool.id}
-              tool={tool}
-              work={tool.work}
-              title={action(tool)}
-              target={displayTarget(tool)}
-              icon={<ToolIcon tool={tool} />}
-              elapsed={duration(tool)}
-            />
-          ) : (
-            <ToolStep key={tool.id} tool={tool} />
-          ),
-        )}
+        {!timeline && thinking && <Thinking {...thinking} />}
+        {blocks}
+        {Array.from(steps.values(), (tool) => (
+          <ToolStep key={tool.id} tool={tool} />
+        ))}
         {sources.map((source) => (
           <WebLink
             key={source.id}
@@ -285,6 +308,18 @@ export function ToolActivities({
 }
 
 function ToolStep({ tool }: { tool: ToolActivity }) {
+  if (tool.work) {
+    return (
+      <WorkToolCard
+        tool={tool}
+        work={tool.work}
+        title={action(tool)}
+        target={displayTarget(tool)}
+        icon={<ToolIcon tool={tool} />}
+        elapsed={duration(tool)}
+      />
+    );
+  }
   const target = displayTarget(tool);
   const name = targetName(tool, target);
   const elapsed = duration(tool);

@@ -55,21 +55,22 @@ type Annotation struct {
 	Tags []string `json:"tags,omitempty"`
 }
 type Message struct {
-	WebSearch       bool              `json:"webSearch,omitempty"`
-	Skill           string            `json:"skill,omitempty"`
-	Tools           []ToolActivity    `json:"tools,omitempty"`
-	WebSources      []WebSource       `json:"webSources,omitempty"`
-	SessionID       string            `json:"sessionId,omitempty"`
-	Reasoning       string            `json:"reasoning,omitempty"`
-	ReadingLocation json.RawMessage   `json:"readingLocation,omitempty"`
-	Attachments     []ImageAttachment `json:"attachments,omitempty"`
-	Context         string            `json:"context,omitempty"`
-	References      json.RawMessage   `json:"references,omitempty"`
-	ID              string            `json:"id"`
-	DocumentID      string            `json:"documentId"`
-	Role            string            `json:"role"`
-	Content         string            `json:"content"`
-	CreatedAt       string            `json:"createdAt"`
+	WebSearch       bool               `json:"webSearch,omitempty"`
+	Skill           string             `json:"skill,omitempty"`
+	Tools           []ToolActivity     `json:"tools,omitempty"`
+	WorkTimeline    []WorkTimelinePart `json:"workTimeline,omitempty"`
+	WebSources      []WebSource        `json:"webSources,omitempty"`
+	SessionID       string             `json:"sessionId,omitempty"`
+	Reasoning       string             `json:"reasoning,omitempty"`
+	ReadingLocation json.RawMessage    `json:"readingLocation,omitempty"`
+	Attachments     []ImageAttachment  `json:"attachments,omitempty"`
+	Context         string             `json:"context,omitempty"`
+	References      json.RawMessage    `json:"references,omitempty"`
+	ID              string             `json:"id"`
+	DocumentID      string             `json:"documentId"`
+	Role            string             `json:"role"`
+	Content         string             `json:"content"`
+	CreatedAt       string             `json:"createdAt"`
 }
 type Store struct {
 	processingWriteMu sync.Mutex

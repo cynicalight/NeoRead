@@ -126,11 +126,13 @@ func TestWorkToolTraceGoDocumentBridge(t *testing.T) {
 				if !strings.Contains(jsonText(message.Content), "COBALT-19") {
 					t.Error("reading result did not reach the model")
 				}
-				writeConversationReply(w, "COBALT-19 [S2].", "")
+				writeConversationReply(w, "COBALT-19 [S2].", "核对已返回的原文")
 				return
 			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"reasoning_content":"定位材料"},"finish_reason":null}]}`+"\n\n")
+		fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"content":"我先读取当前文档。"},"finish_reason":null}]}`+"\n\n")
 		fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"read-1","type":"function","function":{"name":"read_passage","arguments":"{\"full\":true}"}}]},"finish_reason":"tool_calls"}]}`+"\n\ndata: [DONE]\n\n")
 	}))
 	defer upstream.Close()
@@ -152,5 +154,20 @@ func TestWorkToolTraceGoDocumentBridge(t *testing.T) {
 	read := messages[1].Tools[0]
 	if read.ID != run.ID+":read-1" || read.Work == nil || read.Work.Engine != "go" || !strings.Contains(read.Work.Request, `"full":true`) || !strings.Contains(read.Work.Result, "COBALT-19") {
 		t.Fatal(jsonText(read))
+	}
+	expected := []WorkTimelinePart{
+		{Kind: "reasoning", Text: "定位材料"},
+		{Kind: "commentary", Text: "我先读取当前文档。"},
+		{Kind: "tool", ToolID: read.ID},
+		{Kind: "reasoning", Text: "核对已返回的原文"},
+	}
+	if answer := messages[1]; jsonText(answer.WorkTimeline) != jsonText(expected) || strings.Contains(answer.Content, "我先读取") {
+		t.Fatal(jsonText(answer))
+	}
+	// A message written before timelines existed can still be laid out from its saved events.
+	messages[1].WorkTimeline = nil
+	s.Store.restoreWorkTimelines(t.Context(), session.ID, messages)
+	if got := messages[1].WorkTimeline; len(got) != 3 || got[0].Text != "定位材料" || got[1].ToolID != read.ID || got[2].Text != "核对已返回的原文" {
+		t.Fatal(jsonText(got))
 	}
 }

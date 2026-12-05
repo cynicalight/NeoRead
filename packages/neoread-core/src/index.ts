@@ -772,11 +772,16 @@ export interface WebSource {
   publishedAt?: string;
   truncated?: boolean;
 }
+export type WorkTimelinePart =
+  | { kind: "reasoning" | "commentary"; text: string }
+  | { kind: "tool"; toolId: string };
+
 export interface Message {
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
   webSearch?: boolean;
   tools?: ToolActivity[];
+  workTimeline?: WorkTimelinePart[];
   webSources?: WebSource[];
   sessionId?: string;
   /** Provider-returned thinking, displayed separately and never added to answer context. */

@@ -22,6 +22,7 @@ type piCheckpoint struct {
 	Traces              []documentToolTrace         `json:"traces,omitempty"`
 	Tools               []ToolActivity              `json:"tools,omitempty"`
 	WebSources          []WebSource                 `json:"webSources,omitempty"`
+	WorkTimeline        []WorkTimelinePart          `json:"workTimeline,omitempty"`
 	CanContinue         bool                        `json:"canContinue"`
 }
 type chatRunInput struct {
@@ -194,6 +195,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	s.chatRuns[session.ID] = run
 	// Continuation reuses the original prompt from the checkpoint.
 	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
+	chat.timeline.parts = append([]WorkTimelinePart(nil), checkpoint.WorkTimeline...)
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }
 	go func() {

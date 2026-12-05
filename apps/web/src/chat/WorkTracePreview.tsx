@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
-import type { ToolActivity, WorkToolTrace } from "@neoread/core";
+import type {
+  ToolActivity,
+  WorkTimelinePart,
+  WorkToolTrace,
+} from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { ToolActivities } from "./ToolActivities";
 
@@ -155,6 +159,19 @@ export default function WorkTracePreview() {
     return () => window.clearTimeout(id);
   }, [mode, outputLines]);
   const tools = examples(mode, outputLines);
+  const timeline: WorkTimelinePart[] = [
+    {
+      kind: "reasoning",
+      text: "**核对引用位置**\n\n先找到笔记和原文里对应的段落。",
+    },
+    { kind: "commentary", text: "我先检查现有笔记里的引用。" },
+    ...tools.flatMap<WorkTimelinePart>((tool, index) => [
+      { kind: "tool", toolId: tool.id },
+      ...(index === 2
+        ? [{ kind: "reasoning" as const, text: "**比对原文与书库资料**" }]
+        : []),
+    ]),
+  ];
   return (
     <main
       className={`${dark ? "dark " : ""}min-h-screen bg-background px-5 py-8 text-foreground`}
@@ -211,6 +228,7 @@ export default function WorkTracePreview() {
             tools={
               work ? tools : tools.map((tool) => ({ ...tool, work: undefined }))
             }
+            timeline={work ? timeline : undefined}
             thinking={{
               text: "先检查阅读笔记，再对照文档原文和书库资料。",
               active: false,

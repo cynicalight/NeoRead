@@ -6093,6 +6093,7 @@ export interface components {
             /** @default false */
             webSearch: boolean;
             tools?: components["schemas"]["ToolActivity"][];
+            workTimeline?: components["schemas"]["WorkTimelinePart"][];
             webSources?: components["schemas"]["WebSource"][];
         };
         Provider: {
@@ -6148,6 +6149,7 @@ export interface components {
             data: {
                 text: string;
                 reset: boolean;
+                keep?: boolean;
             };
         } | {
             /** @enum {string} */
@@ -6155,6 +6157,7 @@ export interface components {
             data: {
                 /** @enum {string} */
                 status: "reading" | "reading-image";
+                workTimeline?: components["schemas"]["WorkTimelinePart"][];
             };
         } | {
             /** @enum {string} */
@@ -6653,6 +6656,15 @@ export interface components {
             createdAt: string;
             updatedAt: string;
             latestRun?: components["schemas"]["ChatRun"];
+        };
+        WorkTimelinePart: {
+            /** @constant */
+            kind: "tool";
+            toolId: string;
+        } | {
+            /** @enum {unknown} */
+            kind: "reasoning" | "commentary";
+            text: string;
         };
         WorkToolTrace: {
             /** @enum {unknown} */

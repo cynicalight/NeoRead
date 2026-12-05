@@ -116,10 +116,16 @@ export function AssistantPanel({
               ""
             ).trim();
             const tools = answer?.tools ?? message?.tools;
+            const timeline =
+              answer?.workTimeline?.filter((part) => part.kind !== "draft") ??
+              message?.workTimeline;
             const waiting =
               answer?.phase === "generating" &&
               !content &&
               !reasoning &&
+              !timeline?.some(
+                (part) => part.kind === "reasoning" && !!part.text.trim(),
+              ) &&
               !tools?.some((tool) => tool.status === "running");
             const timestamp = message?.createdAt
               ? new Date(message.createdAt)
@@ -145,8 +151,9 @@ export function AssistantPanel({
                 <ToolActivities
                   tools={tools}
                   sources={message?.webSources}
+                  timeline={timeline}
                   thinking={
-                    assistant && reasoning
+                    assistant && !timeline && reasoning
                       ? {
                           text: reasoning,
                           active: answer?.phase === "generating" && !content,

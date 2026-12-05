@@ -371,3 +371,54 @@ it("shows Work request and live output in the same expanded card through failure
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps Work prose and thinking between tool rows instead of showing the merged reasoning block", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const tool: ToolActivity = {
+    id: "one",
+    kind: "tool",
+    tool: "workspace_read",
+    title: "workspace_read",
+    target: "first.txt",
+    status: "completed",
+    startedAt: "2026-12-04T00:00:00Z",
+    work: { engine: "go" },
+  };
+  try {
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          tools={[{ ...tool, id: "two", target: "second.txt" }, tool]}
+          thinking={{ text: "旧的合并思考", active: false }}
+          timeline={[
+            { kind: "tool", toolId: "one" },
+            { kind: "reasoning", text: "**核对引文**" },
+            { kind: "commentary", text: "再读取第二份文件。" },
+            { kind: "tool", toolId: "two" },
+          ]}
+        />,
+      ),
+    );
+    const text = host.textContent ?? "";
+    const ordered = [
+      "first.txt",
+      "核对引文",
+      "再读取第二份文件。",
+      "second.txt",
+    ].map((part) => text.indexOf(part));
+    expect(
+      ordered.every(
+        (at, index) => at >= 0 && (index === 0 || at > ordered[index - 1]),
+      ),
+    ).toBe(true);
+    expect(host.querySelector("[data-work-kind=reasoning]")).not.toBeNull();
+    expect(text).not.toContain("旧的合并思考");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
