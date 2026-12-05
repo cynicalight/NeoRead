@@ -1,12 +1,5 @@
 import type { Document, TagBoard } from "@neoread/core";
 
-/** Fold case like the server's Go strings.ToLower, which has no final sigma. */
-export const tagKey = (name: string) =>
-  name
-    .replace(/[\u03a3\u0130]/g, (c) => (c === "\u03a3" ? "σ" : "i"))
-    .toLowerCase();
-export const sameTag = (a: string, b: string) => tagKey(a) === tagKey(b);
-
 export function displayTitleTranslation(doc: Document) {
   const translation = doc.metadata.translatedTitle?.trim();
   if (!translation) return;
@@ -31,7 +24,7 @@ export function libraryTags(documents: Document[]) {
   const tags = new Map<string, string>();
   for (const d of documents)
     for (const tag of d.tags)
-      if (!tags.has(tagKey(tag))) tags.set(tagKey(tag), tag);
+      if (!tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
   return [...tags.values()].sort((a, b) => a.localeCompare(b, "zh"));
 }
 export function filterDocuments(
@@ -43,7 +36,7 @@ export function filterDocuments(
   const text = query.trim().toLocaleLowerCase();
   return documents
     .filter((d) => {
-      const tags = d.tags.map(tagKey);
+      const tags = d.tags.map((tag) => tag.toLowerCase());
       return (
         (view !== "favorites" || d.favorite) &&
         (filters.format === "all" || d.type === filters.format) &&
@@ -53,7 +46,7 @@ export function filterDocuments(
             : filters.reading === "finished"
               ? d.percentage >= 1
               : d.percentage > 0 && d.percentage < 1)) &&
-        filters.tags.every((tag) => tags.includes(tagKey(tag))) &&
+        filters.tags.every((tag) => tags.includes(tag.toLowerCase())) &&
         `${d.title} ${d.author} ${d.tags.join(" ")} ${d.metadata.translatedTitle ?? ""}`
           .toLocaleLowerCase()
           .includes(text)
@@ -71,11 +64,12 @@ export function filterDocuments(
 export function matchTagBoard(
   documents: Document[],
   board: Pick<TagBoard, "tags" | "match">,
+  keyForTag = (tag: string) => tag.toLowerCase(),
 ) {
   if (!board.tags.length) return documents;
   return documents.filter((document) => {
-    const tags = new Set(document.tags.map(tagKey));
-    const matches = (tag: string) => tags.has(tagKey(tag));
+    const tags = new Set(document.tags.map(keyForTag));
+    const matches = (tag: string) => tags.has(keyForTag(tag));
     return board.match === "any"
       ? board.tags.some(matches)
       : board.tags.every(matches);

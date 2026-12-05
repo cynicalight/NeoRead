@@ -3336,8 +3336,12 @@ kbd {
   border-radius: 2px;
   background: var(--primary);
 }
-.paper-nav-node[data-placement="before"]::after { top: 0; }
-.paper-nav-node[data-placement="after"]::after { bottom: 0; }
+.paper-nav-node[data-placement="before"]::after {
+  top: 0;
+}
+.paper-nav-node[data-placement="after"]::after {
+  bottom: 0;
+}
 .paper-nav-node > .nav-item.paper-nav-item {
   width: 100%;
   padding-left: calc(12px + var(--depth, 0) * 14px);
@@ -4766,7 +4770,7 @@ textarea.citation-preview {
 .paper-tag-options {
   align-content: flex-start;
   max-height: 200px;
-  padding-block-start: 5px;
+  padding-block: 5px;
   padding-inline-end: 5px;
   overflow-y: auto;
   scrollbar-width: none;
@@ -4785,10 +4789,9 @@ textarea.citation-preview {
   min-width: 0;
   flex-shrink: 1;
 }
-.paper-tag-remove {
+.paper-tag-action {
   position: absolute;
   z-index: 20;
-  inset-block-start: -4px;
   inset-inline-end: -4px;
   width: 18px;
   height: 18px;
@@ -4797,13 +4800,27 @@ textarea.citation-preview {
   background: transparent;
   color: var(--muted-foreground);
 }
-.paper-tag-remove::before {
+.paper-tag-action::before {
   content: "";
   position: absolute;
   inset: 2px;
   border: 1px solid var(--border);
   border-radius: 50%;
   background: var(--background);
+}
+.paper-tag-remove {
+  inset-block-start: -4px;
+}
+/* Sits to the left of the remove control so the two never overlap. */
+.paper-tag-rename {
+  inset-block-start: -4px;
+  inset-inline-end: 12px;
+}
+.paper-tag-rename:is(:hover, :focus-visible) {
+  color: var(--foreground);
+}
+.paper-tag-rename:is(:hover, :focus-visible)::before {
+  background: var(--muted);
 }
 .paper-tag-remove:is(:hover, :focus-visible) {
   color: color-mix(in oklch, var(--destructive) 70%, var(--foreground));
@@ -4813,12 +4830,12 @@ textarea.citation-preview {
   background: color-mix(in oklch, var(--destructive) 12%, var(--background));
 }
 @media (hover: hover) {
-  .paper-tag-remove {
+  .paper-tag-action {
     opacity: 0;
     pointer-events: none;
   }
-  .paper-tag-actions:hover .paper-tag-remove,
-  .paper-tag-actions:focus-within .paper-tag-remove {
+  .paper-tag-actions:hover .paper-tag-action,
+  .paper-tag-actions:focus-within .paper-tag-action {
     opacity: 1;
     pointer-events: auto;
   }

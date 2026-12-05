@@ -5231,11 +5231,12 @@
                               "properties":
                                 {
                                   "from": { "type": "string", "minLength": 1 },
+                                  "paperPreferences": { "type": "object", "additionalProperties": true, "description": "With expectedDocumentIds and to, persist the paper library preferences (smart categories using the new name) in the same transaction." },
                                   "expectedDocumentIds":
                                     {
                                       "type": "array",
                                       "items": { "type": "string" },
-                                      "description": "For paper tag removal, return 409 without changing any document if the affected document IDs differ from the preview.",
+                                      "description": "For confirmed paper tag changes, return 409 if the affected document IDs differ from the preview or the new tag name is already in use.",
                                     },
                                   "to":
                                     {

@@ -5,7 +5,7 @@ import {
   type ReactElement,
   type ComponentProps,
 } from "react";
-import { X } from "lucide-react";
+import { Pencil, X } from "lucide-react";
 import type { Document, Processing } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -20,7 +20,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@neoread/ui/components/popover";
-import { PaperTagCleanup } from "./PaperTagCleanup";
+import { PaperTagCleanup, type PaperTagChange } from "./PaperTagCleanup";
 import { usePaperUI } from "./state";
 import { pickedStyle } from "../picked";
 
@@ -36,8 +36,8 @@ function PaperTagFilter({
   documents,
   jobs,
   trash,
-  onRemove,
-}: Omit<Props, "onLocate"> & { onRemove: (tag: string) => void }) {
+  onEdit,
+}: Omit<Props, "onLocate"> & { onEdit: (change: PaperTagChange) => void }) {
   const [allTags, setAllTags] = useState(false);
   const { tagFilter, setTagFilter, view, query: textQuery } = usePaperUI();
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
@@ -55,7 +55,7 @@ function PaperTagFilter({
   ]);
   const optionsByKey = new Map(options.map((tag) => [tagKey(tag), tag]));
   const counted =
-    tagFilter.match === "all" ? matchTagBoard(scope, tagFilter) : scope;
+    tagFilter.match === "all" ? matchTagBoard(scope, tagFilter, tagKey) : scope;
   const counts = new Map<string, number>();
   for (const doc of counted)
     for (const tag of new Set(doc.tags.map((tag) => tagKey(tag))))
@@ -133,17 +133,30 @@ function PaperTagFilter({
                 </span>
               </ToggleGroupItem>
               {libraryKeys.has(key) && (
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost"
-                  className="paper-tag-remove"
-                  aria-label={`从论文库移除标签 #${tag}`}
-                  title={`从论文库移除标签 #${tag}`}
-                  onClick={() => onRemove(tag)}
-                >
-                  <X aria-hidden="true" className="relative size-2" />
-                </Button>
+                <>
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    className="paper-tag-action paper-tag-remove"
+                    aria-label={`从论文库移除标签 #${tag}`}
+                    title={`从论文库移除标签 #${tag}`}
+                    onClick={() => onEdit({ tag, kind: "remove" })}
+                  >
+                    <X aria-hidden="true" className="relative size-2" />
+                  </Button>
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    className="paper-tag-action paper-tag-rename"
+                    aria-label={`重命名标签 #${tag}`}
+                    title={`重命名标签 #${tag}`}
+                    onClick={() => onEdit({ tag, kind: "rename" })}
+                  >
+                    <Pencil aria-hidden="true" className="relative size-2" />
+                  </Button>
+                </>
               )}
             </div>
           );
@@ -168,7 +181,7 @@ export function PaperTagFilterButton({
   trigger?: ReactElement<ComponentProps<typeof Button>>;
 }) {
   const [open, setOpen] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
+  const [editing, setEditing] = useState<PaperTagChange | null>(null);
   const locating = useRef(false);
   const column = useRef<HTMLButtonElement>(null);
   const count = usePaperUI((s) => s.tagFilter.tags.length);
@@ -200,16 +213,16 @@ export function PaperTagFilterButton({
           align="start"
           className="w-64"
           aria-label="标签筛选条件"
-          finalFocus={removing ? false : undefined}
+          finalFocus={editing ? false : undefined}
         >
           <PaperTagFilter
             documents={documents}
             jobs={jobs}
             trash={trash}
-            onRemove={(tag) => {
+            onEdit={(change) => {
               locating.current = false;
               setOpen(false);
-              setRemoving(tag);
+              setEditing(change);
             }}
           />
         </PopoverContent>
@@ -217,11 +230,11 @@ export function PaperTagFilterButton({
       <PaperTagCleanup
         documents={documents}
         trash={trash}
-        tag={removing}
-        onClose={() => setRemoving(null)}
+        change={editing}
+        onClose={() => setEditing(null)}
         onLocate={(doc, trashed) => {
           locating.current = true;
-          setRemoving(null);
+          setEditing(null);
           onLocate(doc, trashed);
         }}
         finalFocus={() =>
