@@ -52,7 +52,11 @@ func startPiWorkerProcess(ctx context.Context, root string, workspace *piWorkspa
 	if bypass == "" {
 		bypass = os.Getenv("NO_PROXY")
 	}
-	bypass = strings.Trim(bypass+",localhost,127.0.0.1,[::1]", ",")
+	bypass = strings.TrimSpace(bypass)
+	// Node's fetch recognizes the all-hosts bypass only as a standalone "*".
+	if bypass != "*" {
+		bypass = strings.Trim(bypass+",localhost,127.0.0.1,[::1]", ",")
+	}
 	cmd.Dir, cmd.Stderr = work, io.Discard
 	cmd.Env = append(os.Environ(),
 		"ELECTRON_RUN_AS_NODE=1",

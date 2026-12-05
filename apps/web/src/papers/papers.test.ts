@@ -238,6 +238,16 @@ it("nests categories by slash and lists implied parents", () => {
   expect(validCategory("ML/Vision")).toBe(true);
 });
 
+it("keeps category matching consistent when subcategories are toggled", () => {
+  const doc = paper({ folders: ["ος"], tags: ["ος"] });
+  const jobs = new Map();
+  expect(matchesView(doc, "folder:ΟΣ", jobs)).toBe(true);
+  expect(matchesView(doc, "folder:ΟΣ", jobs, { subcategories: false })).toBe(
+    true,
+  );
+  expect(matchesView(doc, "tag:ΟΣ", jobs)).toBe(false);
+});
+
 it("moves, renames and removes a category with its subcategories", () => {
   const categories = ["A", "A/x", "A/y", "B", "B/z"];
   expect(moveCategory(categories, "B", -1)).toEqual([

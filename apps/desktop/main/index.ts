@@ -713,7 +713,8 @@ app
         ...(process.platform === "darwin"
           ? {
               titleBarStyle: "hidden" as const,
-              trafficLightPosition: { x: 20, y: 20 },
+              // Centres the buttons on the 44px top bar's controls (y 6–38).
+              trafficLightPosition: { x: 20, y: 14 },
             }
           : { autoHideMenuBar: true }),
         backgroundColor: windowBackground(appearance, preferences),

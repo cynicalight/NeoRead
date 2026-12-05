@@ -192,6 +192,7 @@ function startAgent(
     if (!input.key && !input.connection) {
       headers.delete("authorization");
       headers.delete("x-api-key");
+      headers.delete("x-goog-api-key");
     }
     let body = init?.body;
     if (input.payload && typeof body === "string") {
@@ -212,6 +213,12 @@ function startAgent(
         if (typeof part.text === "string")
           part.text = part.text.replace(cwd, "").trimEnd();
       }
+      for (const part of Array.isArray(payload.systemInstruction?.parts)
+        ? payload.systemInstruction.parts
+        : []) {
+        if (typeof part.text === "string")
+          part.text = part.text.replace(cwd, "").trimEnd();
+      }
       for (const field of [
         "reasoning_effort",
         "reasoning",
@@ -223,7 +230,24 @@ function startAgent(
         "max_output_tokens",
       ])
         delete payload[field];
-      Object.assign(payload, input.payload);
+      if (input.model.api === "google-generative-ai") {
+        const generationConfig =
+          payload.generationConfig &&
+          typeof payload.generationConfig === "object"
+            ? payload.generationConfig
+            : {};
+        delete generationConfig.thinkingConfig;
+        delete generationConfig.maxOutputTokens;
+        Object.assign(payload, input.payload);
+        const overrides = input.payload.generationConfig;
+        if (overrides && typeof overrides === "object")
+          Object.assign(generationConfig, overrides);
+        if (Object.keys(generationConfig).length > 0)
+          payload.generationConfig = generationConfig;
+        else delete payload.generationConfig;
+      } else {
+        Object.assign(payload, input.payload);
+      }
       if (
         !input.connection &&
         input.model.api === "openai-completions" &&

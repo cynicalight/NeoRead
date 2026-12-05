@@ -4878,6 +4878,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         from: string;
+                        /** @description For paper tag removal, return 409 without changing any document if the affected document IDs differ from the preview. */
+                        expectedDocumentIds?: string[];
                         to?: string;
                     };
                 };
@@ -6368,7 +6370,7 @@ export interface components {
              * @default openai
              * @enum {string}
              */
-            protocol: "openai" | "responses" | "anthropic" | "auto";
+            protocol: "openai" | "responses" | "anthropic" | "gemini" | "auto";
             url: string;
             model: string;
             key?: string;
@@ -6378,7 +6380,7 @@ export interface components {
             id: string;
             name: string;
             /** @enum {string} */
-            protocol?: "openai" | "responses" | "anthropic" | "auto";
+            protocol?: "openai" | "responses" | "anthropic" | "gemini" | "auto";
             url: string;
             key?: string;
             hasKey: boolean;

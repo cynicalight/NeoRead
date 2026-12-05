@@ -28,6 +28,12 @@ type documentConversation struct {
 	Compactions     int                     `json:"compactions"`
 }
 
+// Only the database representation includes Gemini's opaque continuation parts.
+type storedDocumentConversation struct {
+	documentConversation
+	GeminiParts map[int][]json.RawMessage `json:"geminiParts,omitempty"`
+}
+
 func (s *Store) documentConversation(ctx context.Context, documentID, provider, key string) (documentConversation, error) {
 	var c documentConversation
 	var raw string
@@ -36,8 +42,15 @@ func (s *Store) documentConversation(ctx context.Context, documentID, provider, 
 		return c, err
 	}
 	if err == nil {
-		if err = json.Unmarshal([]byte(raw), &c); err != nil {
+		var stored storedDocumentConversation
+		if err = json.Unmarshal([]byte(raw), &stored); err != nil {
 			return c, err
+		}
+		c = stored.documentConversation
+		if len(stored.GeminiParts) > 0 {
+			for i := range c.Messages {
+				c.Messages[i].GeminiParts = stored.GeminiParts[i]
+			}
 		}
 	}
 	if c.ID == "" || c.ConnectionKey != key {
@@ -48,7 +61,16 @@ func (s *Store) documentConversation(ctx context.Context, documentID, provider, 
 func saveDocumentConversation(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, documentID, provider string, c documentConversation) error {
-	raw, err := json.Marshal(c)
+	stored := storedDocumentConversation{documentConversation: c}
+	for i, message := range c.Messages {
+		if len(message.GeminiParts) > 0 {
+			if stored.GeminiParts == nil {
+				stored.GeminiParts = make(map[int][]json.RawMessage)
+			}
+			stored.GeminiParts[i] = message.GeminiParts
+		}
+	}
+	raw, err := json.Marshal(stored)
 	if err != nil {
 		return err
 	}

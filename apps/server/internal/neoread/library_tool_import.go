@@ -49,7 +49,7 @@ var paperImportNotAuthorized = libraryToolError{
 }
 
 // Check only the latest user message, without document, search or chat history.
-func (s *Server) authorizeChatPaperImport(ctx context.Context, c APIConnection, req completionRequest, question string, usage func(UsageCall) error, provider string) error {
+func authorizeChatPaperImport(ctx context.Context, s *Server, c APIConnection, req completionRequest, question string, usage func(UsageCall) error, provider string) error {
 	in := AIInput{Prompt: jsonText(question), SystemPrompt: paperImportIntentPrompt}
 	result, err := s.streamPiPrompt(ctx, c, req, in, func(e ProviderEvent) error {
 		if usage == nil {
