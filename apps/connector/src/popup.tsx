@@ -21,7 +21,7 @@ function isScienceDirectTab(value?: string) {
     host === "pdf.sciencedirectassets.com";
 }
 const bridge = "http://127.0.0.1:17841";
-const outdatedAppMessage = "请重启 pnpm desktop，更新本机分类和标签接口";
+const outdatedAppMessage = "请更新或重启 NeoRead 后重试";
 function App() {
   const [secret, setSecret] = useState("");
   const [items, setItems] = useState<Candidate[]>([]);
@@ -63,7 +63,7 @@ function App() {
           });
         }
         if (response.status === 404) throw Error(outdatedAppMessage);
-        if (!response.ok) throw Error("无法读取 NeoRead 论文库");
+        if (!response.ok) throw Error("无法连接到 NeoRead");
         const labels = (await response.json()) as {
           folders: string[];
           tags: string[];
@@ -106,7 +106,7 @@ function App() {
         }
         const publisherTab = isScienceDirectTab(tab.url);
         if (publisherTab && tab.url && new URL(tab.url).hostname === "pdf.sciencedirectassets.com")
-          throw Error("此 ScienceDirect 文件地址中没有可识别的论文编号。");
+          throw Error("当前页面无法识别为论文。");
         if (tab.url?.toLowerCase().includes(".pdf") && !publisherTab) {
           setItems([pdfTabCandidate(tab.url, tab.title || "PDF")]);
           setSelected([0]);
@@ -136,7 +136,7 @@ function App() {
           // The worker validates the PDF signature before sending anything to NeoRead.
           setItems([pdfTabCandidate(tab.url, tab.title || "PDF")]);
           setSelected([0]);
-          setMessage("无法读取页面内容；如果当前标签页是 PDF，仍可尝试收录。");
+          setMessage("暂时无法读取页面，如果是 PDF 仍可尝试收录。");
           setMessageTone("neutral");
         } else {
           setMessage((error as Error).message || "无法读取此页面");
@@ -159,7 +159,7 @@ function App() {
       const allowed = await chrome.permissions.request({
         origins: ["https://*/*", "http://*/*"],
       });
-      if (!allowed) throw Error("需要网站访问权限才能读取论文页面和 PDF");
+      if (!allowed) throw Error("需要允许访问当前网站，才能收录论文和 PDF");
       for (const index of selected) {
         const item = items[index];
         let label = item.title.trim() || item.sourceUrl;
@@ -222,7 +222,7 @@ function App() {
         }
       }
       setMessage(
-        `已收录 ${success} 篇，失败 ${failures.length} 篇${warnings.length ? "\n提醒：" + warnings.join("\n") : ""}`,
+        `已收录 ${success} 篇${failures.length ? `，失败 ${failures.length} 篇` : ""}${warnings.length ? "\n提醒：" + warnings.join("\n") : ""}`,
       );
       setMessageTone(failures.length ? "error" : "success");
       setOutcomes(completed);
@@ -237,17 +237,17 @@ function App() {
   if (largeConfirmation)
     return (
       <main>
-        <h1>检测到 PDF 过大</h1>
-        <p>请确认是否是论文？如果是图书类，请导入图书库。</p>
+        <h1>这份 PDF 页数较多</h1>
+        <p>这是一本书吗？如果是书，建议放到图书库。</p>
         <div className="row">
           <button onClick={() => largeConfirmation.resolve("books")}>
-            不是论文，导入图书库
+            放入图书库
           </button>
           <button
             className="primary"
             onClick={() => largeConfirmation.resolve("papers")}
           >
-            确认是论文，仍然导入论文库
+            放入论文库
           </button>
         </div>
       </main>
@@ -263,7 +263,7 @@ function App() {
             <p>
               {items.length > 1
                 ? `识别到 ${items.length} 篇，选择要收录的论文。`
-                : "保存当前页面的 PDF 论文。"}
+                : "收录当前页面的 PDF。"}
             </p>
             {items.map((item, i) => (
               <label className="item" key={item.sourceUrl + i}>
@@ -282,7 +282,7 @@ function App() {
                   <strong>{item.title.trim() || item.sourceUrl}</strong>
                   <small>
                     {viewerTabId !== undefined ? "从当前标签页收录 PDF" :
-                      item.pdfUrl ? "已发现 PDF" : "将尝试在论文页面查找 PDF"}
+                      item.pdfUrl ? "已发现 PDF" : "会自动查找这篇论文的 PDF"}
                   </small>
                 </span>
               </label>
@@ -308,8 +308,7 @@ function App() {
               disabled={busy}
             />
             <p className="muted">
-              首次收录时，Chrome 会请求网站访问权限，用于读取所选页面、PDF
-              和快照图片。
+              首次收录时，浏览器会请求访问当前网站的权限。
             </p>
           </>
         )}
