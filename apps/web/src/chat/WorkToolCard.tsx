@@ -13,6 +13,7 @@ import {
   CollapsibleTrigger,
 } from "@neoread/ui/components/collapsible";
 import { openExternalLink } from "../reading-links";
+import { LibraryResourceLinks } from "./LibraryResourceLinks";
 
 const states = {
   running: "运行中",
@@ -224,7 +225,7 @@ export function WorkToolCard({
           </code>
         </div>
       )}
-      {previewRows.length > 0 && (
+      {previewRows.length > 0 && !tool.resources?.length && (
         <ToolSection title={shell ? "输出" : "结果"} preview>
           {previewRows.join("\n")}
         </ToolSection>
@@ -234,10 +235,15 @@ export function WorkToolCard({
           <DiffLines lines={diffRows} />
         </ToolSection>
       )}
-      {!!result?.facts?.length && (
+      {!!result?.facts?.length && !tool.resources?.length && (
         <ToolSection title="结果" preview>
           {result.facts.join(" · ")}
         </ToolSection>
+      )}
+      {!open && !!tool.resources?.length && (
+        <div className="px-1.5 pb-1">
+          <LibraryResourceLinks resources={tool.resources} limit={2} />
+        </div>
       )}
       {failed && tool.detail && !open && (
         <p className="px-2.5 pb-1 wrap-anywhere text-destructive">
@@ -245,6 +251,11 @@ export function WorkToolCard({
         </p>
       )}
       <CollapsibleContent className="min-w-0">
+        {!!tool.resources?.length && (
+          <div className="px-1.5 pb-1">
+            <LibraryResourceLinks resources={tool.resources} />
+          </div>
+        )}
         {tool.detail && (
           <p className="px-2.5 pb-1 wrap-anywhere text-muted-foreground">
             {tool.detail}

@@ -743,6 +743,19 @@ export interface WorkToolTrace {
   durationMs?: number;
   truncated?: boolean;
 }
+export interface LibraryResourceRef {
+  id: string;
+  kind: "document" | "passage" | "annotation";
+  documentId: string;
+  title: string;
+  label?: string;
+  blockId?: string;
+  page?: number;
+  href?: string;
+  annotationId?: string;
+  contentHash?: string;
+}
+
 export interface ToolActivity {
   id: string;
   kind: "search" | "web" | "tool";
@@ -761,6 +774,7 @@ export interface ToolActivity {
   startedAt: string;
   finishedAt?: string;
   work?: WorkToolTrace;
+  resources?: LibraryResourceRef[];
 }
 export interface WebSource {
   id: string;

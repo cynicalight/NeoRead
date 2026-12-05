@@ -12,17 +12,18 @@ import (
 
 // ToolActivity is a presentation-safe execution record, never raw RPC data.
 type ToolActivity struct {
-	ID         string         `json:"id"`
-	Kind       string         `json:"kind"`
-	Tool       string         `json:"tool"`
-	Title      string         `json:"title"`
-	Target     string         `json:"target,omitempty"`
-	URL        string         `json:"url,omitempty"`
-	Status     string         `json:"status"`
-	Detail     string         `json:"detail,omitempty"`
-	StartedAt  string         `json:"startedAt"`
-	FinishedAt string         `json:"finishedAt,omitempty"`
-	Work       *WorkToolTrace `json:"work,omitempty"`
+	ID         string            `json:"id"`
+	Kind       string            `json:"kind"`
+	Tool       string            `json:"tool"`
+	Title      string            `json:"title"`
+	Target     string            `json:"target,omitempty"`
+	URL        string            `json:"url,omitempty"`
+	Status     string            `json:"status"`
+	Detail     string            `json:"detail,omitempty"`
+	StartedAt  string            `json:"startedAt"`
+	FinishedAt string            `json:"finishedAt,omitempty"`
+	Work       *WorkToolTrace    `json:"work,omitempty"`
+	Resources  []LibraryResource `json:"resources,omitempty"`
 }
 type WebSource struct {
 	ID          string `json:"id"`
@@ -127,6 +128,9 @@ func (c *chatInput) recordTool(v ToolActivity) error {
 				v.Work = &trace
 			} else if v.Work == nil {
 				v.Work = old.Work
+			}
+			if v.Resources == nil {
+				v.Resources = old.Resources
 			}
 			v.StartedAt = old.StartedAt
 			break

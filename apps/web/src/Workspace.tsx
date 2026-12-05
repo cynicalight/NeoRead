@@ -656,7 +656,12 @@ export function Workspace({
   };
   useEffect(() => {
     // Follow a neoread:// link once the reader and annotations are ready.
-    if (linkTarget?.id !== doc.id || !adapter || !annotationsLoaded) return;
+    if (
+      linkTarget?.id !== doc.id ||
+      !adapter ||
+      (linkTarget.annotation && !annotationsLoaded)
+    )
+      return;
     useReaderStore.getState().setLinkTarget(null);
     if (linkTarget.annotation) {
       const target = annotations.find((a) => a.id === linkTarget.annotation);
@@ -665,6 +670,13 @@ export function Workspace({
         setRight(true);
         setRightTab("notes");
       } else toast.info("这条批注已不存在，已打开文档");
+    } else if (linkTarget.location?.type === doc.type) {
+      const position = linkTarget.location;
+      void (
+        adapter.focusLocation
+          ? adapter.focusLocation(position)
+          : adapter.goTo(position)
+      ).catch(() => toast.info("原文位置无法打开，已打开文档"));
     } else if (linkTarget.page && doc.type === "pdf")
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })

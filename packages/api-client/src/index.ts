@@ -31,6 +31,7 @@ import type {
   OverviewJob,
   TagBoard,
   DocumentLocation,
+  LibraryResourceRef,
   Annotation,
   SearchResult,
   Provider,
@@ -959,6 +960,19 @@ export const api = {
     request<SourceReference>(
       `/api/documents/${encodeURIComponent(id)}/chat-sessions/${encodeURIComponent(session)}/runs/${encodeURIComponent(run)}/read-sources/${encodeURIComponent(attempt)}/${encodeURIComponent(source)}`,
       { signal },
+    ),
+  resolveLibraryPassage: (resource: LibraryResourceRef) =>
+    request<DocumentLocation>(
+      `/api/documents/${encodeURIComponent(resource.documentId)}/library-passage`,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          blockId: resource.blockId,
+          page: resource.page,
+          href: resource.href,
+          contentHash: resource.contentHash,
+        }),
+      },
     ),
   validateEvidence: (id: string, message: string, source: string) =>
     request<{ valid: boolean }>(

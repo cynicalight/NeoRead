@@ -2507,6 +2507,46 @@
                 ],
             },
         },
+      "/api/documents/{id}/library-passage":
+        {
+          "post":
+            {
+              "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "required": ["blockId", "contentHash"],
+                              "properties":
+                                {
+                                  "blockId": { "type": "string" },
+                                  "contentHash": { "type": "string" },
+                                  "page": { "type": "integer", "minimum": 1 },
+                                  "href": { "type": "string" },
+                                },
+                            },
+                        },
+                    },
+                },
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Verified passage location",
+                      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DocumentLocation" } } },
+                    },
+                  "400": { "description": "Invalid passage reference" },
+                  "404": { "description": "Document no longer available" },
+                  "409": { "description": "Passage location is no longer valid" },
+                },
+            },
+        },
       "/api/search":
         {
           "get":
@@ -8556,6 +8596,24 @@
                   "truncated": { "type": "boolean" },
                 },
             },
+          "LibraryResourceRef":
+            {
+              "type": "object",
+              "required": ["id", "kind", "documentId", "title"],
+              "properties":
+                {
+                  "id": { "type": "string" },
+                  "kind": { "enum": ["document", "passage", "annotation"] },
+                  "documentId": { "type": "string" },
+                  "title": { "type": "string" },
+                  "label": { "type": "string" },
+                  "blockId": { "type": "string" },
+                  "page": { "type": "integer" },
+                  "href": { "type": "string" },
+                  "annotationId": { "type": "string" },
+                  "contentHash": { "type": "string" },
+                },
+            },
           "ToolActivity":
             {
               "type": "object",
@@ -8575,6 +8633,7 @@
                   "startedAt": { "type": "string" },
                   "finishedAt": { "type": "string" },
                   "work": { "$ref": "#/components/schemas/WorkToolTrace" },
+                  "resources": { "type": "array", "items": { "$ref": "#/components/schemas/LibraryResourceRef" } },
                 },
             },
           "WebSource":

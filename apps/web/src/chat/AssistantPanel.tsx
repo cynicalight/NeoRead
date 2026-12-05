@@ -1,3 +1,4 @@
+import { LibraryResourceScope } from "./LibraryResourceLinks";
 import { ToolActivities } from "./ToolActivities";
 import { lazy, Suspense, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
@@ -136,10 +137,12 @@ export function AssistantPanel({
                   <div style={{ whiteSpace: "pre-wrap" }}>{content}</div>
                 }
               >
-                <MessageMarkdown
-                  content={content}
-                  generating={answer?.phase === "generating"}
-                />
+                <LibraryResourceScope tools={tools}>
+                  <MessageMarkdown
+                    content={content}
+                    generating={answer?.phase === "generating"}
+                  />
+                </LibraryResourceScope>
               </Suspense>
             );
             return (

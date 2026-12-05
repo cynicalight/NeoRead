@@ -6,6 +6,8 @@ import type {
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { ToolActivities } from "./ToolActivities";
+import { LibraryResourceScope } from "./LibraryResourceLinks";
+import { MessageMarkdown } from "./MessageMarkdown";
 
 const modes = ["running", "completed", "failed", "cancelled"] as const;
 const labels = {
@@ -126,7 +128,18 @@ function examples(mode: Mode, outputLines: number): ToolActivity[] {
           total: 1,
         }),
       },
-      { title: "搜索书库正文", target: "encoder" },
+      {
+        title: "搜索书库正文",
+        target: "encoder",
+        resources: [
+          {
+            id: "R1",
+            kind: "document",
+            documentId: "0123456789abcdef0123456789abcdef",
+            title: "Attention Is All You Need",
+          },
+        ],
+      },
     ),
     step(
       "web_fetch",
@@ -235,7 +248,9 @@ export default function WorkTracePreview() {
             }}
           />
           {mode === "completed" && (
-            <p className="text-sm">已核对 12 条引用，并更新阅读笔记。</p>
+            <LibraryResourceScope tools={tools}>
+              <MessageMarkdown content="已核对 12 条引用，并更新阅读笔记。参考文档 [R1]。" />
+            </LibraryResourceScope>
           )}
         </section>
       </div>

@@ -1,4 +1,4 @@
-import { createContext } from "react";
+import { createContext, useContext, useMemo } from "react";
 import type { Link, PhrasingContent, Root, Text } from "mdast";
 import { SKIP, visit } from "unist-util-visit";
 
@@ -6,14 +6,34 @@ import { SKIP, visit } from "unist-util-visit";
 // blockId of a search_document passage cited directly), or, before an answer
 // is saved, the keys of passages its current attempt has actually read.
 // Providers keep `sourceIds` referentially stable until the keys change.
+type CitationNavigation = {
+  sourceIds: readonly string[];
+  previews?: Record<string, { text: string; label: string }>;
+  navigate: (sourceId: string) => void;
+};
+
 export const ChatCitationNavigation = createContext<
-  | {
-      sourceIds: readonly string[];
-      previews?: Record<string, { text: string; label: string }>;
-      navigate: (sourceId: string) => void;
-    }
-  | undefined
+  CitationNavigation | undefined
 >(undefined);
+export const LibraryCitationNavigation = createContext<
+  CitationNavigation | undefined
+>(undefined);
+
+export function useConversationCitations() {
+  const document = useContext(ChatCitationNavigation);
+  const library = useContext(LibraryCitationNavigation);
+  return useMemo(() => {
+    if (!document || !library) return document ?? library;
+    return {
+      sourceIds: [...document.sourceIds, ...library.sourceIds],
+      previews: { ...document.previews, ...library.previews },
+      navigate: (sourceId: string) => {
+        if (library.sourceIds.includes(sourceId)) library.navigate(sourceId);
+        else document.navigate(sourceId);
+      },
+    };
+  }, [document, library]);
+}
 
 // Streaming re-parses the tail block on every reveal; build each key set once.
 const keySets = new WeakMap<readonly string[], ReadonlySet<string>>();
@@ -27,7 +47,7 @@ export function citationKeySet(sourceIds: readonly string[]) {
 // Block IDs (corpus revision prefix may start with a digit) come first so
 // "S1-x" is read as one key rather than "S1".
 const blockKey = String.raw`[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)+`;
-const sourceKey = String.raw`${blockKey}|S[1-9][0-9]*`;
+const sourceKey = String.raw`${blockKey}|[SR][1-9][0-9]*`;
 const sourceList = String.raw`(?:${sourceKey})(?:[ \t]*[,，、;；][ \t]*(?:${sourceKey}))*`;
 const nativeCitation = String.raw`\[${sourceList}\]|【${sourceList}】|［${sourceList}］|（${sourceList}）|\(${sourceList}\)`;
 const describedCitation = String.raw`\[([^\[\]\r\n]*?)\bblockId(?:[ \t]+|[ \t]*[:：=][ \t]*)(${blockKey})[ \t]*\]`;

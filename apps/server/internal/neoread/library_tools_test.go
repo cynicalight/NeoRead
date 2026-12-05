@@ -85,6 +85,11 @@ func TestPiChatLibraryToolsWithoutCurrentCorpus(t *testing.T) {
 			if content, ok := last.Content.(string); last.Role != "tool" || !ok || !strings.Contains(content, steps[calls-1].result) {
 				t.Errorf("missing tool result for %s: %+v", steps[calls-1].tool, last)
 			}
+			if calls >= 2 && calls <= 6 {
+				if content, _ := last.Content.(string); !strings.Contains(content, `"resources":[{"id":"R`) {
+					t.Errorf("missing registered references for %s", steps[calls-1].tool)
+				}
+			}
 		}
 		if calls < len(steps) {
 			step := steps[calls]
@@ -117,6 +122,12 @@ func TestPiChatLibraryToolsWithoutCurrentCorpus(t *testing.T) {
 		if tool.Tool != steps[i].tool || tool.Status != "completed" {
 			t.Fatalf("unexpected tool activity: %+v", tool)
 		}
+	}
+	tools := history[1].Tools
+	if len(tools[1].Resources) != 1 || len(tools[2].Resources) != 1 || tools[1].Resources[0].ID != tools[2].Resources[0].ID ||
+		len(tools[3].Resources) == 0 || len(tools[4].Resources) == 0 ||
+		len(tools[5].Resources) != 1 || tools[5].Resources[0].AnnotationID != "question" || tools[5].Resources[0].DocumentID != otherID {
+		t.Fatalf("missing saved references: %s", jsonText(tools))
 	}
 }
 

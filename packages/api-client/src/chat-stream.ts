@@ -82,6 +82,7 @@ export function decodeFrame(frame: string): ChatStreamEvent | undefined {
       throw new ChatStreamError("原文来源事件字段无效", "protocol");
     return { event, data: { runId, attemptId, keys } };
   }
+  const resources = parsed.resources;
   const valid =
     event === "tool"
       ? typeof parsed.id === "string" &&
@@ -100,7 +101,25 @@ export function decodeFrame(frame: string): ChatStreamEvent | undefined {
         typeof parsed.startedAt === "string" &&
         ["target", "url", "detail", "finishedAt"].every(
           (k) => parsed[k] === undefined || typeof parsed[k] === "string",
-        )
+        ) &&
+        (resources === undefined ||
+          (Array.isArray(resources) &&
+            resources.every(
+              (item) =>
+                item &&
+                typeof item.id === "string" &&
+                /^R[1-9][0-9]*$/.test(item.id) &&
+                typeof item.documentId === "string" &&
+                typeof item.title === "string" &&
+                (item.kind === "document" ||
+                  (item.kind === "annotation" &&
+                    typeof item.annotationId === "string") ||
+                  (item.kind === "passage" &&
+                    typeof item.blockId === "string" &&
+                    typeof item.contentHash === "string" &&
+                    (typeof item.href === "string" ||
+                      Number.isInteger(item.page)))),
+            )))
       : event === "activity"
         ? ["indexing", "reading", "writing"].includes(String(parsed.phase)) &&
           typeof parsed.message === "string" &&

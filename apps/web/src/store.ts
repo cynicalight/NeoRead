@@ -7,6 +7,7 @@ import {
   type LibraryMode,
   type LibraryPreferences,
   type NeoReadLinkTarget,
+  type DocumentLocation,
 } from "@neoread/core";
 import { api } from "@neoread/api";
 import { readingSession } from "./reading-session";
@@ -67,8 +68,8 @@ export const useReaderStore = create<{
   trash: Document[];
   setTrash: (trash: Document[]) => void;
   /** A neoread:// target waiting for its document to open. */
-  linkTarget: NeoReadLinkTarget | null;
-  setLinkTarget: (target: NeoReadLinkTarget | null) => void;
+  linkTarget: ReaderLinkTarget | null;
+  setLinkTarget: (target: ReaderLinkTarget | null) => void;
   setLibraryPreferences: (preferences: LibraryPreferences) => void;
   setAIConfig: (config: AIConfig) => void;
   setAIModelSaving: (saving: boolean) => void;
@@ -345,10 +346,12 @@ export async function refreshTrash() {
   const trash = await api.trash(libraryMode(state.libraryPreferences));
   if (revision === trashRevision) useReaderStore.getState().setTrash(trash);
 }
+type ReaderLinkTarget = NeoReadLinkTarget & { location?: DocumentLocation };
+
 /** Check the persisted parsing stage before entering a paper reader. */
 export async function openLibraryDocument(
   doc: Document,
-  target?: NeoReadLinkTarget,
+  target?: ReaderLinkTarget,
 ) {
   const revision = ++openRevision;
   if (doc.library === "papers") {
@@ -367,15 +370,14 @@ export async function openLibraryDocument(
 }
 
 /** Open the document a neoread:// link points to, in its own library. */
-export async function openLinkTarget(target: NeoReadLinkTarget) {
+export async function openLinkTarget(target: ReaderLinkTarget) {
   let doc = useReaderStore.getState().documents.find((d) => d.id === target.id);
   if (!doc) {
     await refreshLibrary();
     doc = useReaderStore.getState().documents.find((d) => d.id === target.id);
   }
   if (!doc) return false;
-  await openLibraryDocument(doc, target);
-  return true;
+  return openLibraryDocument(doc, target);
 }
 
 let parsedRevision = 0;
