@@ -73,6 +73,7 @@ import { selectSentence } from "../readers/sentence-selection";
 import { installCitationHover } from "../readers/citation-hover";
 import { numberedReference } from "../readers/pdf-citations";
 import { PaperReferenceDialog } from "../papers/PaperReferenceDialog";
+import { isAuthorYearCitationLabel } from "../reading-links";
 import "./translation.css";
 
 import { AssistanceControls } from "./AssistanceControls";
@@ -602,7 +603,7 @@ export function PDFReadingView({
     return installCitationHover(
       root.current,
       async (blockId, label) => {
-        if (label.startsWith("author:")) return undefined;
+        if (isAuthorYearCitationLabel(label)) return undefined;
         if (label.startsWith("figure:")) {
           const block = figureTarget(blocks, label.slice(7));
           return block

@@ -24,10 +24,9 @@ export function citationHref(blockId: string, label: string) {
 const citationPattern = /\[(\d+(?:\s*[,，–-]\s*\d+)*)\]/g;
 const latinSurname = String.raw`[\p{Lu}][\p{L}\p{M}'’.-]+`;
 const commaSeparatedCoauthors = String.raw`(?:\s*[,，]\s*${latinSurname})+\s*(?:[,，]\s*)?(?:and\s+|&\s*)${latinSurname}`;
-// A sentence opener followed by a comma is outside the list of authors.
-const proseLeadIn = String.raw`(?:However|Therefore|Thus|Moreover|Furthermore|Nevertheless|Similarly|Instead)\s*[,，]\s*${latinSurname}`;
+const latinSurnamePattern = new RegExp(latinSurname, "gu");
 const authorYearPattern = new RegExp(
-  String.raw`(?<![\p{L}\p{N}])(?!${proseLeadIn})(${latinSurname}|[\p{Script=Han}]{1,8}?)` +
+  String.raw`(?<![\p{L}\p{N}])(${latinSurname}|[\p{Script=Han}]{1,8}?)` +
     String.raw`(\s+et\s+al\.?|\s*等人?|\s*(?:&|and|和|与)\s*${latinSurname}|${commaSeparatedCoauthors})?` +
     String.raw`\s*([,，(（])\s*((?:19|20)\d{2}[a-z]?)(?![\p{L}\p{N}])([)）])?`,
   "gu",
@@ -50,9 +49,17 @@ function authorYearTokens(value: string) {
     }
     if (match.index > start)
       tokens.push({ text: value.slice(start, match.index) });
+    // A comma-delimited prefix may be prose or a surname. Send the list so
+    // bibliography lookup can verify the cited names against the entry.
+    const coauthors = /^[,，]/.test(qualifier?.trimStart() ?? "")
+      ? qualifier.match(latinSurnamePattern)
+      : undefined;
+    const label = coauthors
+      ? `author-list:${[author, ...coauthors].join(",")}:${year}`
+      : `author:${author}:${year}`;
     tokens.push({
       text: match[0],
-      label: `author:${author}:${year}`,
+      label: label.length <= 200 ? label : undefined,
     });
     start = match.index + match[0].length;
   }
@@ -60,10 +67,14 @@ function authorYearTokens(value: string) {
   return tokens;
 }
 
+export function isAuthorYearCitationLabel(label: string) {
+  return label.startsWith("author:") || label.startsWith("author-list:");
+}
+
 /** Recover a translated surname from its aligned source sentence when the
  * source has exactly one citation for that year. Ambiguous years stay explicit. */
 export function sourceCitationLabel(source: string, label: string) {
-  if (!label.startsWith("author:")) return label;
+  if (!isAuthorYearCitationLabel(label)) return label;
   const year = label.split(":").at(-1);
   const candidates = [
     ...new Set(

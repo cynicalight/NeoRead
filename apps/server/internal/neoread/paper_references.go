@@ -199,20 +199,55 @@ func bibliographyAuthorsAndYear(body string) (authors, year string) {
 	return authors, ""
 }
 
+func matchesBibliographyAuthorList(authors string, cited []string) bool {
+	var names [][]string
+	for _, part := range bibliographyAuthorSeparator.Split(authors, -1) {
+		words := referenceWords(part)
+		if slices.ContainsFunc(words, func(word string) bool { return utf8.RuneCountInString(word) > 1 }) {
+			names = append(names, words)
+		}
+	}
+	if len(names) < 2 || len(names) > len(cited) {
+		return false
+	}
+	// A capitalized prose lead-in may precede a list after a comma.
+	// Compare the citation's suffix against the full bibliography author order.
+	cited = cited[len(cited)-len(names):]
+	for i, name := range names {
+		if !slices.Contains(name, cited[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func findBibliographyEntry(entries []bibliographyEntry, label string) (bibliographyEntry, error) {
 	authorLabel, authorYear := strings.CutPrefix(label, "author:")
+	listLabel, authorList := strings.CutPrefix(label, "author-list:")
+	if authorList {
+		authorLabel = listLabel
+	}
 	author, year, _ := strings.Cut(authorLabel, ":")
+	author = strings.ToLower(author)
+	cited := strings.Split(author, ",")
 	var found []bibliographyEntry
 	for _, entry := range entries {
 		match := entry.label == label
-		if authorYear {
+		if authorYear || authorList {
 			body := entry.text
 			if entry.label != "" {
 				body = scholar.StripCitationNumber(body)
 			}
 			authors, publicationYear := bibliographyAuthorsAndYear(body)
-			firstAuthor := bibliographyAuthorSeparator.Split(authors, 2)[0]
-			match = publicationYear == year && slices.Contains(referenceWords(firstAuthor), strings.ToLower(author))
+			if publicationYear != year {
+				continue
+			}
+			if authorList {
+				match = matchesBibliographyAuthorList(authors, cited)
+			} else {
+				firstAuthor := bibliographyAuthorSeparator.Split(authors, 2)[0]
+				match = slices.Contains(referenceWords(firstAuthor), author)
+			}
 		}
 		if match {
 			found = append(found, entry)

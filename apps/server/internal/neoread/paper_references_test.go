@@ -123,6 +123,30 @@ func TestBibliographyKeepsUnnumberedVenueContinuations(t *testing.T) {
 	}
 }
 
+func TestBibliographyResolvesAuthorListsAgainstKnownAuthors(t *testing.T) {
+	const smithJones = "Smith, A., and Jones, B. (2025). Learning Graphs at Scale."
+	const smithJonesBrown = "Alex Smith, Jane Jones, and Charlie Brown. 2025. Methods for Graph Research."
+	for _, test := range []struct {
+		label, want string
+		references  []string
+	}{
+		{"author-list:Notably,Smith,Jones:2025", smithJones, []string{smithJones}},
+		{"author-list:Smith,Jones,Brown:2025", smithJonesBrown, []string{smithJones, smithJonesBrown}},
+		{"author-list:Indeed,Smith,Jones,Brown:2025", smithJonesBrown, []string{smithJonesBrown}},
+		{"author-list:Indeed,Smith,Jones,Brown:2025", "", []string{smithJonesBrown, "Indeed, P., Smith, A., Jones, B., and Brown, C. 2025. Other Study Methods."}},
+		{"author-list:Smith,Jones,Brown:2025", "", []string{"Brown, C. 2025. A Single Author.", "Smith, A., Brown, C., and Jones, B. 2025. Different Author Order."}},
+	} {
+		blocks := make([]PDFBlock, 0, len(test.references))
+		for _, reference := range test.references {
+			blocks = append(blocks, PDFBlock{Label: "reference", Text: reference})
+		}
+		entry, err := findBibliographyEntry(bibliographyEntries(blocks), test.label)
+		if entry.text != test.want || (err != nil) != (test.want == "") {
+			t.Errorf("%q: got %q, err=%v; want %q", test.label, entry.text, err, test.want)
+		}
+	}
+}
+
 func TestBibliographyAuthorYearWithNumericLabels(t *testing.T) {
 	for _, prefix := range []string{"9.", "10.", "[10]"} {
 		reference := prefix + " Smith, A. 2024. Alpha Research Paper."
