@@ -112,6 +112,30 @@ assets/            # 应用图标与社区二维码
 
 **当前尚未支持之处**：目前主要面向无 DRM 加密、横排从左到右排版的 EPUB 与 PDF。受密码保护的 PDF、PDF 页面缩略图侧栏、后台全库 PDF 全文索引、Ollama 专用接入以及阅读统计暂未支持；跨页的复杂 PDF 选区暂不生成高亮，固定版式 EPUB、竖排、从右向左排版与复杂脚注仍在用更多真实书籍持续打磨。后续规划可查看[路线图](docs/roadmap.md)。
 
+## 性能
+
+读理工科或生物医学论文时，常会遇到包含上万个半透明散点或复杂矢量图层的页面，在不少阅读器里翻到这类大图页往往要卡顿好几秒。NeoRead 对底层 PDF.js 渲染引擎做了针对性优化（补丁说明见 [`scripts/pdfjs-patches`](scripts/pdfjs-patches/README.md)），专门改善复杂图表页的绘制速度。
+
+以 3 篇图表密集的生物学论文为例，与 Zotero 10.0.9 自带的渲染引擎相比，**NeoRead 全文渲染总耗时从 9.20 秒降至 3.90 秒（耗时缩短 58%，速度约为 2.4 倍）**；遇到最复杂的单页大图时，等待时间可从 **3.23 秒缩短至 0.53 秒**：
+
+| 测试论文 | Zotero 10.0.9 全文耗时 | NeoRead 全文耗时 | 全文提速效果 | 最慢单页耗时（Zotero → NeoRead） |
+| --- | --- | --- | --- | --- |
+| *Nature Neuroscience*（35 页） | 4.24 秒 | **1.12 秒** | **耗时缩短 74%**（约 3.8 倍速） | 3.23 秒 → **0.53 秒**（缩短 84%） |
+| *Science*（17 页） | 1.79 秒 | **1.60 秒** | **耗时缩短 11%** | 0.99 秒 → **0.82 秒**（缩短 17%） |
+| *Molecular Cell*（29 页） | 3.17 秒 | **1.18 秒** | **耗时缩短 63%**（约 2.7 倍速） | 2.62 秒 → **0.68 秒**（缩短 74%） |
+| **三篇合计（81 页）** | 9.20 秒 | **3.90 秒** | **总耗时缩短 58%**（约 2.4 倍速） | — |
+
+普通纯文字页两边每页都只需约 16 毫秒，日常翻阅几乎没有差别；差距主要集中在含大量半透明矢量散点的复杂图页上。若直接使用未经修改的原版 PDF.js 6.3.289，渲染完这 3 篇论文共需 41.4 秒，说明速度提升来自补丁优化，而非单纯升级依赖版本。
+
+以上数据在 Apple M3 Pro（Electron 44 / Chromium 152，100% 缩放、2 倍视网膜屏）下实测，每篇连续运行 5 轮并取每页中位数。为保证对比一致，测试将两套 PDF.js 引擎放在同一环境中仅测量页面绘制耗时（Zotero 桌面端实际运行在 Firefox 内核上，且此处未计入 NeoRead 阅读器层面的缩放缓存与渲染调度优化）。本地复现命令：
+
+```sh
+unzip -q /Applications/Zotero.app/Contents/Resources/app/omni.ja 'resource/reader/pdf/*' -d zotero
+pnpm bench:pdf-engine --pdf paper.pdf --rounds 5 \
+  --engine zotero=zotero/resource/reader/pdf \
+  --engine neoread=apps/web/node_modules/pdfjs-dist
+```
+
 ## Star History
 
 <a href="https://www.star-history.com/?repos=cynicalight%2FNeoRead&amp;type=date&amp;legend=top-left">
@@ -135,28 +159,6 @@ assets/            # 应用图标与社区二维码
 <img width="360" alt="NeoRead 微信交流群二维码" src="assets/community/wechat-group.png" />
 
 抖音搜 `bu44er` 有 500 人反馈大群。
-
-## 性能
-
-PDF 用 PDF.js 渲染，并针对矢量图密集的页面打了补丁（见 [`scripts/pdfjs-patches`](scripts/pdfjs-patches/README.md)）。用 3 篇生物学论文和 Zotero 10.0.9 自带的 PDF.js 对比渲染速度：
-
-| 论文 | 全文渲染（Zotero → NeoRead） | 最慢一页（Zotero → NeoRead） |
-| --- | --- | --- |
-| Nature Neuroscience，35 页 | 4.24 → 1.12 s（−74%） | 3.23 → 0.53 s（−84%） |
-| Science，17 页 | 1.79 → 1.60 s（−11%） | 0.99 → 0.82 s（−17%） |
-| Molecular Cell，29 页 | 3.17 → 1.18 s（−63%） | 2.62 → 0.68 s（−74%） |
-| 合计 | 9.20 → 3.90 s（−58%） | |
-
-渲染耗时指把每页画到 canvas 的总时间（100% 缩放、2 倍屏）。差距集中在含上万个半透明矢量散点的图页；普通文字页两边每页都约 16 ms。原版 PDF.js 6.3.289 在这些图页上更慢（3 篇合计 41.4 s），提速来自补丁，不是版本升级。
-
-测试环境为 Apple M3 Pro、Electron 44（Chromium 152），每个引擎跑 5 轮，每页取中位数。Zotero 实际运行在 Firefox 内核上，这里只比较 PDF.js 引擎本身；阅读器层面的缩放缓存、渲染调度等优化不在测试范围内。复现方法：
-
-```sh
-unzip -q /Applications/Zotero.app/Contents/Resources/app/omni.ja 'resource/reader/pdf/*' -d zotero
-pnpm bench:pdf-engine --pdf paper.pdf --rounds 5 \
-  --engine zotero=zotero/resource/reader/pdf \
-  --engine neoread=apps/web/node_modules/pdfjs-dist
-```
 
 ---
 

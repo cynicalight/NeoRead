@@ -107,6 +107,30 @@ website/           # Static project website and README screenshots
 assets/            # Logo sources and app icons
 ```
 
+## Performance
+
+Scientific and biomedical papers often contain pages packed with tens of thousands of semi-transparent scatter points or layered vector graphics, which can stall for several seconds in many PDF readers. NeoRead applies targeted rendering patches to PDF.js (see [`scripts/pdfjs-patches` (Chinese)](scripts/pdfjs-patches/README.md)) to eliminate bottlenecks on dense vector-figure pages.
+
+Across 3 figure-heavy biology papers compared head-to-head against the PDF.js engine bundled in Zotero 10.0.9, **NeoRead cuts total whole-document rendering time from 9.20 s down to 3.90 s (58% less time, ~2.4× faster)**, and drops the slowest single figure page from **3.23 s down to 0.53 s**:
+
+| Test Paper | Zotero 10.0.9 (Full Doc) | NeoRead (Full Doc) | Full-Doc Speedup | Slowest Single Page (Zotero → NeoRead) |
+| --- | --- | --- | --- | --- |
+| *Nature Neuroscience* (35 pp.) | 4.24 s | **1.12 s** | **74% less time** (~3.8× speed) | 3.23 s → **0.53 s** (84% less time) |
+| *Science* (17 pp.) | 1.79 s | **1.60 s** | **11% less time** | 0.99 s → **0.82 s** (17% less time) |
+| *Molecular Cell* (29 pp.) | 3.17 s | **1.18 s** | **63% less time** (~2.7× speed) | 2.62 s → **0.68 s** (74% less time) |
+| **Total (81 pp.)** | 9.20 s | **3.90 s** | **58% less time** (~2.4× speed) | — |
+
+Plain text pages render in ~16 ms in both engines; the gap comes from pages with dense semi-transparent vector scatter plots. Unpatched upstream PDF.js 6.3.289 takes 41.4 s in total across the same 3 papers, confirming that the speedup comes from NeoRead's rendering patches rather than a version bump alone.
+
+Measured on Apple M3 Pro (Electron 44 / Chromium 152, 100% zoom, 2× Retina display), taking the per-page median over 5 rounds. Both PDF.js builds are benchmarked side by side in the same Chromium environment to isolate raw page drawing (desktop Zotero runs on Gecko/Firefox, and reader-level zoom caching and scheduling in NeoRead are excluded here). To reproduce locally:
+
+```sh
+unzip -q /Applications/Zotero.app/Contents/Resources/app/omni.ja 'resource/reader/pdf/*' -d zotero
+pnpm bench:pdf-engine --pdf paper.pdf --rounds 5 \
+  --engine zotero=zotero/resource/reader/pdf \
+  --engine neoread=apps/web/node_modules/pdfjs-dist
+```
+
 ## Current limitations
 
 Currently focused on DRM-free, horizontal left-to-right reflowable EPUBs and PDFs. Password-protected PDF input, a PDF page-thumbnail sidebar, background library-wide PDF full-text indexing, dedicated Ollama integration, and reading statistics are not yet supported; complex cross-page PDF selections do not create highlights. Fixed-layout EPUBs, vertical text, RTL, and complex footnotes still need more real-world testing.
