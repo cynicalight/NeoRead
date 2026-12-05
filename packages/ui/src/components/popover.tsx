@@ -20,6 +20,7 @@ function PopoverContent({
   sideOffset = 4,
   anchor,
   collisionAvoidance,
+  collisionBoundary,
   container,
   ...props
 }: PopoverPrimitive.Popup.Props &
@@ -32,12 +33,14 @@ function PopoverContent({
     | "sideOffset"
     | "anchor"
     | "collisionAvoidance"
+    | "collisionBoundary"
   >) {
   return (
     <PopoverPrimitive.Portal container={container}>
       <PopoverPrimitive.Positioner
         anchor={anchor}
         collisionAvoidance={collisionAvoidance}
+        collisionBoundary={collisionBoundary}
         align={align}
         alignOffset={alignOffset}
         side={side}

@@ -80,9 +80,13 @@ const shiftOnly = {
   align: "shift",
   fallbackAxisSide: "none",
 } as const;
-// Cards pinned to a PDF marker stay at their page position, like page content.
+// Cards pinned to an annotation end stay at their page position, like page
+// content, except sideways: an offset saved in a narrower view (the PDF page
+// beside its margin) would put them past a full-width pane (reflow), where the
+// pane clips them. Shifting against their card layer, which scrolls with the
+// text, keeps them inside without moving them while reading scrolls.
 const atMarker = {
-  side: "none",
+  side: "shift",
   align: "none",
   fallbackAxisSide: "none",
 } as const;
@@ -352,6 +356,7 @@ function NoteCard({
         }
         alignOffset={element ? element.y * scale + delta.y : 0}
         collisionAvoidance={element ? atMarker : point ? shiftOnly : undefined}
+        collisionBoundary={element && container ? container : undefined}
         initialFocus={false}
         finalFocus={false}
         // `zoom` scales size, text and padding with the document.
