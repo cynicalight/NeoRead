@@ -62,9 +62,9 @@ it("never represents missing or historical usage as zero tokens", () => {
     partialCalls: 0,
   };
   const text = renderToStaticMarkup(<UsageDetails report={unknown} />);
-  expect(text).toContain("历史用量未记录");
+  expect(text).toContain("仅统计近期开启记录后的用量");
   expect(text).toContain("用量未知");
-  expect(text).toContain("模型未返回");
+  expect(text).toContain("未知模型");
   expect(text).not.toContain("0 tokens");
 });
 

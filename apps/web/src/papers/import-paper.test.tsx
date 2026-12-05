@@ -220,7 +220,7 @@ it.each(["papers", "books"] as const)(
       result = importReference("1706.03762", "smart:web");
       await Promise.resolve();
     });
-    expect(document.body.textContent).toContain("检测到 PDF 过大");
+    expect(document.body.textContent).toContain("这份 PDF 页数较多");
     expect(api.resolveDocument).toHaveBeenCalledTimes(1);
     const label = library === "papers" ? "仍导入论文库" : "导入图书库";
     const choice = Array.from(document.querySelectorAll("button")).find(

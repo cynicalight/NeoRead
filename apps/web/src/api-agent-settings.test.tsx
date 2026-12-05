@@ -301,7 +301,7 @@ it("groups proxy settings and log export under diagnostics without a network tab
   const panel = input("代理地址").closest('[role="tabpanel"]')!;
   expect(panel.getAttribute("aria-labelledby")).toBe(diagnostics.id);
   expect(panel.textContent).toContain("chatgpt.com/robots.txt");
-  expect(panel.textContent).toContain("重新识别论文标题，并查找论文信息");
+  expect(panel.textContent).toContain("刷新论文信息");
   const startButton = Array.from(
     panel.querySelectorAll<HTMLButtonElement>("button"),
   ).find((button) => button.textContent === "开始")!;
@@ -530,9 +530,9 @@ it("shows the latest first-output observations including zero, without inventing
   await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
   await openAPI();
   const rows = host.querySelectorAll(".api-model-list li");
-  expect(rows[0].textContent).toContain("文本首输出 0.00 s");
-  expect(rows[0].textContent).toContain("图片首输出 1.25 s");
-  expect(rows[1].textContent).not.toContain("首输出");
+  expect(rows[0].textContent).toContain("文字响应 0.00 秒");
+  expect(rows[0].textContent).toContain("图片响应 1.25 秒");
+  expect(rows[1].textContent).not.toContain("响应");
   expect(rows[1].textContent).toContain("连接失败");
 });
 
@@ -571,10 +571,10 @@ it.each(["text", "vision"] as const)(
     );
     const row = host.querySelector(".api-model-list li")!;
     expect(row.textContent).toContain("Failed to fetch");
-    expect(row.textContent).not.toContain("1.23 s");
-    expect(row.textContent).not.toContain("2.35 s");
-    if (failedStage === "text") expect(row.textContent).not.toContain("首输出");
-    else expect(row.textContent).toContain("文本首输出 0.10 s");
+    expect(row.textContent).not.toContain("1.23 秒");
+    expect(row.textContent).not.toContain("2.35 秒");
+    if (failedStage === "text") expect(row.textContent).not.toContain("响应");
+    else expect(row.textContent).toContain("文字响应 0.10 秒");
   },
 );
 
@@ -713,7 +713,7 @@ it("saves the last navigated ready agent when the previous save is still running
 
 it.each([
   ["自动复制选中文字", "autoCopySelection"],
-  ["原文译文悬停关联", "linkTranslationAnnotations"],
+  ["悬停时对照原文和译文", "linkTranslationAnnotations"],
   ["点击段落聚焦", "blockFocus"],
 ] as const)("changes %s only when its switch is clicked", async (name, key) => {
   const theme = useReaderStore.getState().theme;

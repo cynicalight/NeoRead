@@ -21,7 +21,7 @@ it("keeps the large-paper choice after verification and displays completion for 
   const root = createRoot(element);
   try {
     await act(async () => root.render(<ScienceDirectProgress tabId={23} initial={initial} />));
-    const books = Array.from(element.querySelectorAll("button")).find(b => b.textContent === "导入图书库");
+    const books = Array.from(element.querySelectorAll("button")).find(b => b.textContent === "放入图书库");
     expect(books).toBeDefined();
     await act(async () => books!.click());
     expect(element.querySelector('[role="status"]')?.textContent).toContain("已收录");

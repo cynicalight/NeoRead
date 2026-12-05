@@ -676,7 +676,7 @@ export function Workspace({
         adapter.focusLocation
           ? adapter.focusLocation(position)
           : adapter.goTo(position)
-      ).catch(() => toast.info("原文位置无法打开，已打开文档"));
+      ).catch(() => toast.info("已打开文档，但没找到对应的原文位置"));
     } else if (linkTarget.page && doc.type === "pdf")
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })
@@ -885,7 +885,7 @@ export function Workspace({
     setAnswering((ids) => new Set(ids).add(annotation.id));
     try {
       const answerId = await send(
-        `请回答我在阅读时提出的问题：${annotation.note}\n回答时区分原文依据与你的推断。`,
+        `回答一下我阅读时的这个问题：${annotation.note}`,
         annotation.quote
           ? [{ text: annotation.quote, location: annotation.location }]
           : [],
@@ -962,15 +962,15 @@ export function Workspace({
   ) => {
     if (abort.current || session.getSnapshot().busy || aiModelSaving) return;
     if (!provider) {
-      toast.info("请先在设置中选择 Agent SDK");
+      toast.info("请先在设置中配置 AI");
       onSettings();
       return;
     }
     if (!question.trim() && attachments.length)
-      question = "请解释附件中的图表或公式。";
+      question = "解释一下这张图或公式。";
     if (!question.trim()) return;
     if (!session.getSnapshot().loaded) {
-      toast.error("对话记录尚未加载，请重新加载。");
+      toast.error("对话还没加载好，请重试。");
       return;
     }
     setSending(true);
@@ -1049,9 +1049,7 @@ export function Workspace({
   // Requests from the translation pane quote the translation after its source.
   const explainBlock = (source: ReaderSelection, translation?: ReaderSelection) =>
     void send(
-      translation
-        ? "请解释这段原文的含义，引用依次为原文及其译文；区分原文结论与你的补充说明。"
-        : "请解释这段原文的含义，区分原文结论与你的补充说明。",
+      "解释一下这段内容。",
       translation ? [source, translation] : [source],
     );
   // A figure has one note: its badge's note opens for editing instead.
@@ -1123,7 +1121,7 @@ export function Workspace({
     setRightTab("ai");
     if (action === "explain") {
       void send(
-        "请详细解释这张图表或公式，说明图中信息、符号及其在原文中的含义，区分事实与推断。",
+        "解释一下这张图和里面的符号在文中的意思。",
         [],
         false,
         [image],
@@ -1188,7 +1186,7 @@ export function Workspace({
     setRight(true);
     setRightTab("ai");
     void send(
-      "请详细解释这张插图，说明图中信息及其在书中的含义，区分事实与推断。",
+      "解释一下这张图。",
       [],
       false,
       [image],
@@ -1287,7 +1285,7 @@ export function Workspace({
         if (closeState.current.busy || closeState.current.draft)
           return {
             message:
-              "关闭后会清除未发送的问题、附件和未保存的批注。已保存的阅读记录与对话会保留，后台回答会继续，可重新打开查看。",
+              "关闭会丢弃未发送的内容和未保存的批注，已保存的记录不会受影响。",
           };
         return null;
       }),
@@ -1709,14 +1707,14 @@ export function Workspace({
                   label="问 AI"
                   onClick={() =>
                     void send(
-                      "请解释这段文字的含义，区分原文结论与你的补充说明。",
+                      "解释一下这段内容。",
                       [selection],
                     )
                   }
                 >
                   <Sparkles />
                 </IconButton>
-                <IconButton label="引用到对话" onClick={addQuote}>
+                <IconButton label="加入对话" onClick={addQuote}>
                   <Quote />
                 </IconButton>
                 {!sourceReflow && (
@@ -1856,7 +1854,7 @@ export function Workspace({
                           disabled={sending}
                           onClick={() => {
                             setPrompt(
-                              "列出当前工作区的顶层文件和文件夹，并简要说明它们的用途。",
+                              "看看工作区里有哪些文件和文件夹，简单介绍一下各自的用途。",
                             );
                             composeInput.current?.focus();
                           }}
@@ -1870,7 +1868,7 @@ export function Workspace({
                           disabled={!adapter || sending}
                           onClick={() => {
                             setPrompt(
-                              "阅读当前文档，将主要内容整理成 Markdown 笔记并保存到工作区。",
+                              "读一下当前文档，把主要内容整理成 Markdown 笔记存到工作区。",
                             );
                             composeInput.current?.focus();
                           }}
@@ -1888,8 +1886,8 @@ export function Workspace({
                           onClick={() =>
                             void send(
                               doc.type === "epub"
-                                ? "请总结当前章节的核心内容，并列出值得思考的问题。"
-                                : "请总结当前 PDF 页的主要内容，保留重要术语。",
+                                ? "总结一下这一章讲了什么。"
+                                : "总结一下这一页讲了什么。",
                               [],
                               true,
                             )
@@ -1905,7 +1903,7 @@ export function Workspace({
                           disabled={!adapter}
                           onClick={() =>
                             void send(
-                              "请找出当前内容的核心概念，并用简明的语言解释。",
+                              "这一段有哪些关键概念？帮我解释一下。",
                               [],
                               true,
                             )

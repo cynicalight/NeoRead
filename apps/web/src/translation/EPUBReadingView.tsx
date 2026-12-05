@@ -1202,8 +1202,8 @@ export function EPUBReadingView({
             {!blocks.length && (
               <p className="translation-warning">
                 {processing?.status === "complete"
-                  ? "此书没有可翻译的正文文字"
-                  : "正在读取正文段落…"}
+                  ? "这本书没有可翻译的正文"
+                  : "正在加载正文…"}
               </p>
             )}
             {/* The pane is collapsed in source mode; skip its paragraphs. */}

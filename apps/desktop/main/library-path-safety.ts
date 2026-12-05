@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import path from "node:path";
 
 const libraryPathSafetyMessage =
-  "书库不能放在应用安装目录内，也不能包含应用安装目录。应用与数据分开保存是保护数据的规范安全做法，可避免升级或卸载时误删书库。请选择独立位置，例如 E:\\NeoReadLibrary。";
+  "书库不能放在软件安装目录里，以免升级或卸载时被误删。请换一个独立文件夹，例如 E:\\NeoReadLibrary。";
 
 export function pathsOverlap(
   library: string,

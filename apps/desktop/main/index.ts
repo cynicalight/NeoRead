@@ -1047,7 +1047,7 @@ app
       try {
         const selected = await dialog.showOpenDialog(window!, {
           title:
-            "选择已有书库（包含 neoread.sqlite 或 reader.sqlite 的文件夹）",
+            "选择已有的 NeoRead 书库文件夹",
           properties: ["openDirectory"],
         });
         if (selected.canceled || !selected.filePaths[0]) return false;
@@ -1061,7 +1061,7 @@ app
         const confirmed = await dialog.showMessageBox(window!, {
           type: "question",
           message: "导入已有书库并重启 NeoRead？",
-          detail: `书库位置：${destination}\n将直接打开此书库，不复制或合并数据。当前书库保留。`,
+          detail: `书库位置：${destination}\n将直接切换到这个书库，原来的书库会保留，不会合并数据。`,
           buttons: ["打开并重启", "取消"],
           defaultId: 0,
           cancelId: 1,
@@ -1507,7 +1507,7 @@ app
       )
         throw new Error("Invalid sender");
       const selected = await dialog.showOpenDialog(window, {
-        title: "选择 Pi 工作区目录",
+        title: "选择工作目录",
         properties: ["openDirectory", "createDirectory"],
       });
       return selected.canceled ? null : selected.filePaths[0] || null;

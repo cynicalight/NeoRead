@@ -13,7 +13,7 @@ export const shortcutActions = [
   },
   { id: "libraryLeft", name: "主界面－左侧栏", scope: "library", key: "l" },
   { id: "primaryLibrary", name: "首选书库", scope: "all", key: "f1" },
-  { id: "secondaryLibrary", name: "第二书库", scope: "all", key: "f2" },
+  { id: "secondaryLibrary", name: "另一个书库", scope: "all", key: "f2" },
   { id: "search", name: "搜索", scope: "all", key: "f" },
   { id: "settings", name: "打开设置", scope: "all", key: "," },
 ] as const;

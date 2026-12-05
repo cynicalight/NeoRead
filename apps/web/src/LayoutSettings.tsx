@@ -13,19 +13,19 @@ export function LayoutSettings({
   return (
     <section className="space-y-3">
       <div>
-        <h3 className="text-sm font-medium">版面解析</h3>
+        <h3 className="text-sm font-medium">图片识别</h3>
         <p className="text-xs leading-5 text-muted-foreground">
-          置信度降低可以识别到更多可能的子图
+          调低更容易识别出小图，但也可能误判
         </p>
       </div>
       <div className="flex items-center justify-between gap-4 text-sm">
-        <span>子图置信度</span>
+        <span>小图识别灵敏度</span>
         <span className="rounded bg-muted px-2 py-0.5 tabular-nums">
           {confidence.toFixed(2)}
         </span>
       </div>
       <Slider
-        thumbLabel="子图置信度"
+        thumbLabel="小图识别灵敏度"
         thumbAlignment="center"
         min={0.2}
         max={0.5}

@@ -16,7 +16,7 @@ it("finds a block by its name and by an English term only settings use", () => {
 
 it("ranks blocks of a named tab after blocks that match the words", () => {
   const [first] = ids("阅读");
-  expect(first).toBe("settings-reading-interaction");
+  expect(first).toBe("settings-document-context");
   expect(ids("阅读")).not.toContain("settings-agent-connection");
 });
 

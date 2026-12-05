@@ -18,7 +18,7 @@ import {
 export const usageStageLabels: Record<string, string> = {
   chat: "聊天",
   overview: "概要生成",
-  settling: "沉淀／图片解析",
+  settling: "图片识别",
   translating: "正文翻译",
 };
 const providers: Record<string, string> = {
@@ -110,14 +110,14 @@ export function UsageDetails({ report }: { report: ProcessingUsage }) {
           <dd>{known ? count(report.total.outputTokens) : "—"}</dd>
         </div>
         <div>
-          <dt>累计执行耗时</dt>
+          <dt>累计耗时</dt>
           <dd>
             {report.elapsedMs ? usageDuration(report.elapsedMs) : "未记录"}
           </dd>
         </div>
       </dl>
       {!report.historyComplete && (
-        <p className="usage-note">历史用量未记录；仅统计启用功能后的调用。</p>
+        <p className="usage-note">仅统计近期开启记录后的用量。</p>
       )}
       {!!report.unknownCalls && (
         <p className="usage-note">
@@ -181,11 +181,11 @@ export function UsageDetails({ report }: { report: ProcessingUsage }) {
         </table>
       </div>
       <p className="usage-note">
-        调用 {report.calls.length} 次 · 未成功 {report.failedCalls}{" "}
-        次。总量包含失败、重试及备用连接调用。
+        共请求 {report.calls.length} 次（失败 {report.failedCalls}{" "}
+        次），含重试。
       </p>
       <p className="usage-note">
-        缓存与推理是输入或输出的细分项，不重复计入总量。
+        缓存与思考部分已包含在总量内，不重复计算。
       </p>
     </div>
   );
@@ -270,10 +270,10 @@ function StageRows({
                   <section
                     className="usage-model"
                     key={`${group.provider}:${group.model}`}
-                    aria-label={`${group.model || "模型未返回"} 调用统计`}
+                    aria-label={`${group.model || "未知模型"} 调用统计`}
                   >
                     <div className="usage-model-heading">
-                      <strong>{group.model || "模型未返回"}</strong>
+                      <strong>{group.model || "未知模型"}</strong>
                       <span>{providers[group.provider] || group.provider}</span>
                     </div>
                     <dl className="usage-model-metrics">

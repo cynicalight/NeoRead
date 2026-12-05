@@ -249,7 +249,7 @@ export function PiConnectionPanel({
           <p className="text-sm text-muted-foreground">
             {phase === "cancelled"
               ? "已取消登录"
-              : `使用 ${label} 账号登录后即可在 NeoRead 中使用`}
+              : `使用 ${label} 账号登录后即可使用`}
           </p>
         )}
         {error && (

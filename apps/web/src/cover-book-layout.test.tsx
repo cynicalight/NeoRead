@@ -39,20 +39,20 @@ afterEach(() => {
 
 it("shows background layout progress on book covers", () => {
   render(book({ status: "running", pagesDone: 12, pagesTotal: 48 }));
-  expect(host.textContent).toContain("解析中");
+  expect(host.textContent).toContain("识别中");
   expect(host.textContent).toContain("12 / 48 页");
   expect(host.querySelector('[role="progressbar"]')).not.toBeNull();
   render(book({ status: "queued", pagesDone: 0, pagesTotal: 48 }));
-  expect(host.textContent).toContain("等待解析");
+  expect(host.textContent).toContain("等待识别");
   render(book({ status: "failed", pagesDone: 12, pagesTotal: 48 }));
-  expect(host.textContent).toContain("解析失败");
+  expect(host.textContent).toContain("识别失败");
 });
 
 it("fades out once every page is parsed", () => {
   vi.useFakeTimers();
   render(book({ status: "running", pagesDone: 47, pagesTotal: 48 }));
   render(book({ status: "complete", pagesDone: 48, pagesTotal: 48 }));
-  expect(host.textContent).toContain("解析完成");
+  expect(host.textContent).toContain("识别完成");
   act(() => vi.advanceTimersByTime(750));
   expect(host.textContent).toBe("");
 });

@@ -30,9 +30,9 @@ type Attempt = { signal: AbortSignal; pdfUrl: string; repositoryOnly?: boolean }
 type Retry = { allowLarge?: boolean; library?: Library };
 type Reply = { pending?: ScienceDirectPending; ok?: boolean; error?: string };
 type Started = { controller: AbortController; pdfUrl: string; repositoryOnly: boolean; title: string; request: SaveRequest };
-const noPDF = "请在此标签页打开该论文的 PDF 并等待加载完成，再重试";
-const downloadFailed = "插件无法下载此 PDF；请在网站确认能正常打开后重试，或手动下载后导入";
-const interrupted = "上一次收录已中断；请先检查 NeoRead 中是否已收录，再重试";
+const noPDF = "请在这个页面打开 PDF 后重试";
+const downloadFailed = "无法自动下载 PDF，请确认页面能正常打开，或手动下载后导入";
+const interrupted = "上次收录已中断，请先看看 NeoRead 里是否已经收录，再决定是否重试";
 
 // Session storage survives MV3 worker suspension, but not a browser restart.
 // Keys are per verification tab, and only public article data and selections

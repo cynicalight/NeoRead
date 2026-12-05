@@ -16,7 +16,7 @@ export function systemProxyEnvironment(
     throw new Error("系统代理返回了无效配置");
   const config = settings as Record<string, unknown>;
   if (config.ProxyAutoConfigEnable || config.ProxyAutoDiscoveryEnable)
-    throw new Error("暂不支持将 PAC 或自动发现代理传递给 Pi worker");
+    throw new Error("暂不支持 PAC 自动代理，请改用手动代理。");
   const env = { ...inherited };
   for (const key of Object.keys(env))
     if (/^(http|https|all|no)_proxy$/i.test(key)) delete env[key];
@@ -25,7 +25,7 @@ export function systemProxyEnvironment(
   if (!config.HTTPEnable && !config.HTTPSEnable && !config.SOCKSEnable)
     return env;
   if (config.ExcludeSimpleHostnames)
-    throw new Error("暂不支持将简单主机名直连规则传递给 Pi worker");
+    throw new Error("暂不支持简单主机名直连规则，请改用手动代理。");
 
   for (const [kind, variable, scheme] of [
     ["HTTP", "HTTP_PROXY", "http"],
@@ -101,10 +101,10 @@ export async function resolveSystemProxyEnvironment(
   } catch {
     // Proxy conversion is optional at startup. Native command failures may
     // contain private configuration, so keep the diagnostic free of raw output.
-    console.warn("无法应用系统代理，NeoRead 将沿用启动环境。");
+    console.warn("无法读取系统代理设置，请改用手动代理。");
     return {
       env: { ...inherited },
-      warning: "无法读取或转换系统代理，当前沿用启动环境。可改用手动代理。",
+      warning: "无法读取系统代理设置，请改用手动代理。",
     };
   }
 }
