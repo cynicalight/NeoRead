@@ -25,6 +25,11 @@ func TestLookupCitationValidatesTitleAndNeverDownloadsPDF(t *testing.T) {
 	if err != nil || got.Title != "Graph Attention Networks" {
 		t.Fatalf("%+v %v", got, err)
 	}
+	got, err = c.LookupCitation(t.Context(),
+		"1. Veličković, P., Cucurull, G., and Bengio, Y. Graph Attention Networks. International Conference on Learning Representations, 2018.")
+	if err != nil || got.Title != "Graph Attention Networks" {
+		t.Fatalf("author initials at end of list: %+v %v", got, err)
+	}
 	// The fixture returns a plausible but unrelated paper; it must be rejected.
 	if _, err := c.LookupCitation(t.Context(), "Alex Smith. Another Research Paper. 2025."); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("accepted unrelated title: %v", err)

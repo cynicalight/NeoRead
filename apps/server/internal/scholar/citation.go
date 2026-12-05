@@ -8,7 +8,14 @@ import (
 )
 
 var citationArXiv = regexp.MustCompile(`(?i)(?:arxiv(?:\s*:\s*|\.org/(?:abs|pdf)/)|abs/|10\.48550/arxiv\.)(` + arxivNew + `|` + arxivOld + `)`)
-var citationYearPrefix = regexp.MustCompile(`^\(?[12][0-9]{3}[a-z]?\)?[.,]?\s+`)
+var citationYearPrefix = regexp.MustCompile(`^,?\s*\(?[12][0-9]{3}[a-z]?\)?[.,]?\s+`)
+var citationNumberPrefix = regexp.MustCompile(`^(?:\[[0-9]{1,4}\]|[0-9]{1,4}\.)\s*`)
+
+const citationSurnameInitials = `[\p{Lu}][\p{L}\p{M}'’-]*(?:[ \t]+[\p{L}\p{M}'’-]+)*,[ \t]*\p{Lu}\.(?:[ \t-]*\p{Lu}\.)*`
+const citationInitialsAuthors = citationSurnameInitials +
+	`(?:(?:\s*,\s*(?:(?:and|&)\s+)?|\s+(?:and|&)\s+)` + citationSurnameInitials + `)*(?:\s+et al\.)?`
+
+var citationAuthorPrefix = regexp.MustCompile(`^` + citationInitialsAuthors)
 
 // CitationIdentifiers recognizes identifiers in bibliography entries, including
 // CoRR's abs/ form and arXiv DOIs, using the same resolver as paper imports.
@@ -38,18 +45,25 @@ func citationTitleQuery(reference string) string {
 			}
 		}
 	}
-	// Skip author initials, then the author sentence (and optional APA year).
-	for offset := 0; offset < len(reference); {
-		next := strings.Index(reference[offset:], ". ")
+	text := citationNumberPrefix.ReplaceAllString(strings.TrimSpace(reference), "")
+	// In surname-first lists the last initial's period can also end the author list.
+	if authors := citationAuthorPrefix.FindStringIndex(text); authors != nil {
+		if title := citationTitleAfterAuthors(text[authors[1]:]); title != "" {
+			return title
+		}
+		return reference
+	}
+
+	// Skip initials in natural-order names, then the author sentence.
+	for offset := 0; offset < len(text); {
+		next := strings.Index(text[offset:], ". ")
 		if next < 0 {
 			break
 		}
 		next += offset
-		words := strings.Fields(reference[:next])
+		words := strings.Fields(text[:next])
 		if len(words) > 0 && len([]rune(strings.Trim(words[len(words)-1], ",()"))) > 1 {
-			tail := citationYearPrefix.ReplaceAllString(strings.TrimSpace(reference[next+2:]), "")
-			title, _, _ := strings.Cut(tail, ". ")
-			if len(strings.Fields(title)) >= 3 {
+			if title := citationTitleAfterAuthors(text[next+2:]); title != "" {
 				return title
 			}
 			break
@@ -57,6 +71,15 @@ func citationTitleQuery(reference string) string {
 		offset = next + 2
 	}
 	return reference
+}
+
+func citationTitleAfterAuthors(tail string) string {
+	tail = citationYearPrefix.ReplaceAllString(strings.TrimSpace(tail), "")
+	title, _, _ := strings.Cut(tail, ". ")
+	if len(strings.Fields(title)) >= 3 {
+		return title
+	}
+	return ""
 }
 
 // LookupCitation retrieves metadata only. Title-search results must actually
