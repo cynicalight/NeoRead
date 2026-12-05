@@ -75,6 +75,7 @@ type piEvent struct {
 	ExitCode       *int                                                 `json:"exitCode,omitempty"`
 	DurationMs     *int64                                               `json:"durationMs,omitempty"`
 	Truncated      bool                                                 `json:"truncated,omitempty"`
+	WorkDiagnostic *piWorkDiagnostic                                    `json:"workDiagnostic,omitempty"`
 	Entries        json.RawMessage                                      `json:"entries"`
 	Model          string                                               `json:"model"`
 	Usage          struct{ Input, Output, CacheRead, CacheWrite int64 } `json:"usage"`
@@ -302,6 +303,15 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			if err = event(e); err != nil {
 				return piEvent{}, err
 			}
+		case "workspace_diagnostic":
+			if workspace == nil || event == nil || e.WorkDiagnostic == nil {
+				return piEvent{}, reject("unexpected_event", "pi 返回了无效的工作区诊断")
+			}
+			normalized := e.WorkDiagnostic.normalized()
+			e.WorkDiagnostic = &normalized
+			if err = event(e); err != nil {
+				return piEvent{}, err
+			}
 		case "draft", "reasoning", "activity", "usage":
 			if (e.Type == "draft" || e.Type == "reasoning") && e.Text != "" {
 				partialOutput = true
@@ -338,7 +348,7 @@ func piRequestHasTool(request piRequest, name string) bool {
 	return false
 }
 
-func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
+func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (result GenerateResult, err error) {
 	binding := piResumeBinding(c, req)
 	if cp := in.Chat.piResume; cp != nil && (cp.Binding != binding || cp.RunID != in.Chat.piRunID) {
 		return GenerateResult{}, generationError(ErrorConfiguration, "API 配置或模型已改变，无法继续此运行")
@@ -367,16 +377,19 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	var scopedWorkspace *os.Root
 	if workDirectory != "" && workPermission != "" && workPermission != workFullAccess {
 		if !validWorkPermission(workPermission) {
+			in.Chat.server.diagnosticEvent(slog.LevelError, "chat.workspace.setup_failed", "sessionId", in.Chat.SessionID, "errorCode", "invalid_permission")
 			return GenerateResult{}, generationError(ErrorConfiguration, "Work 权限无效")
 		}
 		var err error
 		scopedWorkspace, err = openScopedWorkspace(workDirectory)
 		if err != nil {
+			in.Chat.server.diagnosticEvent(slog.LevelError, "chat.workspace.setup_failed", "sessionId", in.Chat.SessionID, "errorCode", "open_workspace", "permission", workPermission)
 			return GenerateResult{}, generationError(ErrorConfiguration, err.Error())
 		}
 		defer scopedWorkspace.Close()
 	}
 	if workDirectory != "" && !req.Tools {
+		in.Chat.server.diagnosticEvent(slog.LevelError, "chat.workspace.setup_failed", "sessionId", in.Chat.SessionID, "errorCode", "tools_unsupported")
 		return GenerateResult{}, generationError(ErrorCapability, "Work 模式需要支持工具调用的聊天模型")
 	}
 	useLibrary := req.Tools && in.Chat.SessionID != ""
@@ -419,6 +432,16 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 	if in.Chat.piRunID != "" {
 		request.RunID = in.Chat.piRunID
+	}
+	var work *workRunDiagnostics
+	if workDirectory != "" {
+		permission := workPermission
+		if permission == "" {
+			permission = workFullAccess
+		}
+		work = &workRunDiagnostics{server: in.Chat.server, requestID: requestID(ctx), sessionID: in.Chat.SessionID, runID: request.RunID,
+			permission: permission, started: time.Now(), failures: map[piWorkDiagnostic]int{}}
+		defer func() { work.finish(in.Chat.toolSnapshot(), err) }()
 	}
 	request.DurableCheckpoints = in.Chat.piCheckpoint != nil
 	request.DisableRetry = in.Chat.SessionID == ""
@@ -614,7 +637,14 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				return err
 			}
 			if request.WorkTrace {
+				if work != nil {
+					work.rejected++
+				}
 				return in.Chat.recordRejectedWorkTool(e.Name, request.RunID+":"+e.ID, nil, piRequestHasTool(request, e.Name))
+			}
+		case "workspace_diagnostic":
+			if work != nil {
+				work.extensionFailure(*e.WorkDiagnostic)
 			}
 		case "error":
 			workerCanContinue = e.CanContinue
@@ -790,7 +820,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return GenerateResult{}, err
 		}
 	}
-	result := GenerateResult{Text: complete.Text, FinishReason: "stop"}
+	result = GenerateResult{Text: complete.Text, FinishReason: "stop"}
 	if a != nil {
 		return a.finishDocumentAnswer(ctx, result, emit)
 	}

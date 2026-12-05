@@ -196,6 +196,16 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 宿主独立持续读取 worker 的 stdout，再按原顺序处理事件。这样在回传 PDF 图片等大工具结果时，worker 同时发送的检查点仍能被接收，避免 Windows 双向管道背压互相等待。常驻 worker 清理本轮会话后发送终态，再接收下一轮；一次性 worker 还须读到 stdout EOF 并确认进程正常退出。取消或协议失败时宿主关闭管道并回收进程，常驻 worker 由 Go 重新启动。Provider 完成及本地保存后才确认回答完成。
 
+## Work 诊断
+
+`chat.session.mode_changed`、`chat.session.work_permission_changed` 记录会话切换 Work 与权限档位；`chat.workspace.default_failed / picker_failed` 记录默认工作区与目录选择失败。运行前的失败记录为 `chat.workspace.setup_failed`，`errorCode` 为 `create_config_directory`、`invalid_permission`、`open_workspace` 或 `tools_unsupported`，不记录工作区路径和系统错误文案。
+
+Pi 工作区扩展加载失败或扩展钩子抛错时，worker 发送私有的 `workspace_diagnostic` 事件，Go 按白名单校验后记录 `chat.work.extension_failed`：`stage`（`extension_load` / `extension_runtime`）、扩展来源 `origin`（`builtin`、`project`、`agent`、`other`）、失败的钩子名 `hook` 和 `reasonCode`，未知值归为 `unrecognized`。同一运行内相同的失败只记录首次，总次数并入运行汇总。扩展路径、异常文案和堆栈不进入日志。
+
+每次 Work 运行结束记录一条 `chat.work.finish`，带 `runId`、`sessionId`、权限档位、结局（`completed` 或错误类别）、耗时，以及 Pi 工具和 NeoRead 宿主工具调用数、完成/失败/取消/未结束数、被拒绝的工具调用数（同时计入失败数）和扩展失败总数。工具参数、输出和文件内容只保存在对话记录中，不写入日志。
+
+MCP 服务器的连接失败和需要登录目前没有结构化诊断：Pi 只通过扩展 UI 通知报告这些状态，SDK 模式下没有 UI，服务器日志也被丢弃。排查时以运行汇总中的工具调用和回答中的说明为准。
+
 ## 联网搜索配置与权限
 
 `web.search.config_saved / config_rejected` 记录保存结果、搜索服务类型和是否配置密钥；`web.search.permissions` 记录一次提问请求的提供方、请求的联网状态及设置核验后的授权结果，均带 `requestId`。不采集搜索服务地址、任何 Key、搜索词、网页内容或问题正文。

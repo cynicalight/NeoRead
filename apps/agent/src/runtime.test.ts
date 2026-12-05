@@ -177,6 +177,18 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
     }
   `,
   );
+  await writeFile(
+    join(project, "extensions", "broken.ts"),
+    `throw new Error("PRIVATE_EXTENSION_LOAD");`,
+  );
+  await writeFile(
+    join(project, "extensions", "failing-hook.ts"),
+    `
+    export default function (pi) {
+      pi.on("turn_end", () => { throw new Error("PRIVATE_EXTENSION_HOOK"); });
+    }
+  `,
+  );
 
   const stdioServer = join(directory, "fixture-mcp.mjs");
   await writeFile(
@@ -396,6 +408,21 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
       error: undefined,
     });
     expect(stderr).toContain("Work extension loaded");
+    const workDiagnostics = events
+      .filter((event) => event.type === "workspace_diagnostic")
+      .map((event) => event.workDiagnostic);
+    expect(workDiagnostics).toContainEqual({
+      stage: "extension_load",
+      origin: "project",
+      reasonCode: "load_failed",
+    });
+    expect(workDiagnostics).toContainEqual({
+      stage: "extension_runtime",
+      origin: "project",
+      hook: "turn_end",
+      reasonCode: "hook_failed",
+    });
+    expect(JSON.stringify(events)).not.toContain("PRIVATE_EXTENSION");
     expect(await readFile(join(directory, "mcp-closed.txt"), "utf8")).toBe(
       "closed",
     );

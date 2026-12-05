@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { realpathSync } from "node:fs";
 import { devNull } from "node:os";
+import { isAbsolute, relative } from "node:path";
 import { RunDiagnostics } from "./run-diagnostics";
 import { connectionRuntime, type PiConnection } from "./connections";
 import {
@@ -253,6 +255,29 @@ export async function runAgent(
   const workspace = input.workspace;
   const cwd = workspace?.directory ?? workDir;
   const agentDir = workspace?.agentDir ?? cwd;
+  // Diagnostics carry where an extension lives, never its path or message.
+  // Compare resolved paths: a workspace may be reached through a symlink.
+  const resolved = (path: string) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return path;
+    }
+  };
+  const extensionRoots = [
+    ["project", resolved(cwd)],
+    ["agent", resolved(agentDir)],
+  ] as const;
+  const extensionOrigin = (path: string) => {
+    if (!isAbsolute(path)) return "builtin";
+    const real = resolved(path);
+    for (const [origin, root] of extensionRoots) {
+      const inside = relative(root, real);
+      if (inside && !inside.startsWith("..") && !isAbsolute(inside))
+        return origin;
+    }
+    return "other";
+  };
   const sessionSettings = {
     retry: {
       enabled: !input.disableRetry,
@@ -338,7 +363,17 @@ export async function runAgent(
       ],
     });
     signal.throwIfAborted();
-    if (resourceLoader.getExtensions().errors.length > 0)
+    const { errors } = resourceLoader.getExtensions();
+    for (const failure of errors)
+      emit({
+        type: "workspace_diagnostic",
+        workDiagnostic: {
+          stage: "extension_load",
+          origin: extensionOrigin(failure.path),
+          reasonCode: "load_failed",
+        },
+      });
+    if (errors.length > 0)
       emit({ type: "activity", message: "部分 Pi 工作区扩展加载失败" });
   }
   const tools: ToolDefinition[] = input.tools.map((tool) => ({
@@ -579,8 +614,18 @@ export async function runAgent(
     signal.throwIfAborted();
     if (workspace) {
       await session.bindExtensions({
-        onError: () =>
-          emit({ type: "activity", message: "Pi 工作区扩展执行出错" }),
+        onError: (failure) => {
+          emit({
+            type: "workspace_diagnostic",
+            workDiagnostic: {
+              stage: "extension_runtime",
+              origin: extensionOrigin(failure.extensionPath),
+              hook: failure.event,
+              reasonCode: "hook_failed",
+            },
+          });
+          emit({ type: "activity", message: "Pi 工作区扩展执行出错" });
+        },
       });
       signal.throwIfAborted();
     }
