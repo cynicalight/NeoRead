@@ -148,6 +148,8 @@
 }
 .translation-inline-tools .block-actions::before {
   inset: 0;
+  /* Inline buttons sit on a flat reading surface; avoid per-paragraph blur layers. */
+  backdrop-filter: none;
 }
 /* Stacked source text keeps the same line width as the translation below. */
 .epub-reading .translation-panes[data-stacked] .epub-web-reader {
