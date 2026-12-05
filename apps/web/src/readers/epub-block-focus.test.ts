@@ -135,7 +135,7 @@ it("defers mouse focus and cancels it for a double click or a selection", () => 
     vi.advanceTimersByTime(500);
     expect(onFocus).not.toHaveBeenCalled();
     click(1);
-    vi.advanceTimersByTime(149);
+    vi.advanceTimersByTime(74);
     expect(onFocus).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(onFocus).toHaveBeenCalledOnce();
