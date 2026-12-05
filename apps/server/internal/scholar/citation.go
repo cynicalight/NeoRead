@@ -11,11 +11,14 @@ var citationArXiv = regexp.MustCompile(`(?i)(?:arxiv(?:\s*:\s*|\.org/(?:abs|pdf)
 var citationYearPrefix = regexp.MustCompile(`^,?\s*\(?[12][0-9]{3}[a-z]?\)?[.,]?\s+`)
 var citationNumberPrefix = regexp.MustCompile(`^(?:\[[0-9]{1,4}\]\s*|[0-9]{1,4}\.\s+)`)
 
-const citationSurnameInitials = `[\p{Lu}][\p{L}\p{M}'’-]*(?:[ \t]+[\p{L}\p{M}'’-]+)*,[ \t]*\p{Lu}\.(?:[ \t-]*\p{Lu}\.)*`
+const citationSurname = `[\p{Lu}][\p{L}\p{M}'’-]*(?:[ \t]+[\p{L}\p{M}'’-]+)*`
+const citationInitialsAfterSurname = `,[ \t]*\p{Lu}\.(?:[ \t\p{Pd}]*\p{Lu}\.)*`
+const citationSurnameInitials = citationSurname + citationInitialsAfterSurname
 const citationInitialsAuthors = citationSurnameInitials +
 	`(?:(?:\s*,\s*(?:(?:and|&)\s+)?|\s+(?:and|&)\s+)` + citationSurnameInitials + `)*(?:\s+et al\.)?`
 
 var citationAuthorPrefix = regexp.MustCompile(`^` + citationInitialsAuthors)
+var citationSurnamePattern = regexp.MustCompile(`(` + citationSurname + `)` + citationInitialsAfterSurname)
 
 var citationAuthorDate = regexp.MustCompile(`[.!?][ \t]+(` + citationInitialsAuthors +
 	`)[ \t]*,?[ \t]*\(?(?:19|20)[0-9]{2}[a-z]?\b`)
@@ -59,6 +62,18 @@ func StripCitationNumber(reference string) string {
 // CitationInitialsAuthors returns the leading surname-first author list.
 func CitationInitialsAuthors(reference string) string {
 	return citationAuthorPrefix.FindString(reference)
+}
+
+// CitationInitialsSurnames returns surnames in a complete surname-first author list.
+func CitationInitialsSurnames(authors string) []string {
+	if CitationInitialsAuthors(authors) != authors {
+		return nil
+	}
+	var surnames []string
+	for _, match := range citationSurnamePattern.FindAllStringSubmatch(authors, -1) {
+		surnames = append(surnames, match[1])
+	}
+	return surnames
 }
 
 // CitationTitle extracts a title from a recognized bibliography format.

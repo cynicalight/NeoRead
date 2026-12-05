@@ -200,8 +200,12 @@ func bibliographyAuthorsAndYear(body string) (authors, year string) {
 }
 
 func matchesBibliographyAuthorList(authors string, cited []string) bool {
+	parts := scholar.CitationInitialsSurnames(authors)
+	if len(parts) == 0 {
+		parts = bibliographyAuthorSeparator.Split(authors, -1)
+	}
 	var names [][]string
-	for _, part := range bibliographyAuthorSeparator.Split(authors, -1) {
+	for _, part := range parts {
 		words := referenceWords(part)
 		if slices.ContainsFunc(words, func(word string) bool { return utf8.RuneCountInString(word) > 1 }) {
 			names = append(names, words)

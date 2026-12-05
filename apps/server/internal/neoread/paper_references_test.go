@@ -126,6 +126,8 @@ func TestBibliographyKeepsUnnumberedVenueContinuations(t *testing.T) {
 func TestBibliographyResolvesAuthorListsAgainstKnownAuthors(t *testing.T) {
 	const smithJones = "Smith, A., and Jones, B. (2025). Learning Graphs at Scale."
 	const smithJonesBrown = "Alex Smith, Jane Jones, and Charlie Brown. 2025. Methods for Graph Research."
+	const smithHyphenatedInitials = "Smith, A.-B., Jones, C., and Brown, D. 2025. Methods for Graph Research."
+	const smithNonbreakingHyphen = "Smith, A.‑B., Jones, C., and Brown, D. 2025. Methods for Graph Research."
 	for _, test := range []struct {
 		label, want string
 		references  []string
@@ -133,6 +135,8 @@ func TestBibliographyResolvesAuthorListsAgainstKnownAuthors(t *testing.T) {
 		{"author-list:Notably,Smith,Jones:2025", smithJones, []string{smithJones}},
 		{"author-list:Smith,Jones,Brown:2025", smithJonesBrown, []string{smithJones, smithJonesBrown}},
 		{"author-list:Indeed,Smith,Jones,Brown:2025", smithJonesBrown, []string{smithJonesBrown}},
+		{"author-list:Smith,Jones,Brown:2025", smithHyphenatedInitials, []string{smithHyphenatedInitials}},
+		{"author-list:Smith,Jones,Brown:2025", smithNonbreakingHyphen, []string{smithNonbreakingHyphen}},
 		{"author-list:Indeed,Smith,Jones,Brown:2025", "", []string{smithJonesBrown, "Indeed, P., Smith, A., Jones, B., and Brown, C. 2025. Other Study Methods."}},
 		{"author-list:Smith,Jones,Brown:2025", "", []string{"Brown, C. 2025. A Single Author.", "Smith, A., Brown, C., and Jones, B. 2025. Different Author Order."}},
 	} {
