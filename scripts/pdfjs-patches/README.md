@@ -39,4 +39,10 @@ pnpm bench:pdf --pdf <文件.pdf> --page <慢页页码> --out after.json [--base
 
 在隐藏的 Electron 窗口里用阅读器的 `PDFViewer` 参数打开 PDF，测这几项从操作到可见页面（含局部高清图）都画完的毫秒数：首页出图、滚到慢页、在慢页上来回缩放、放大到 285% 后上下滚动。`stallMs` 是期间主线程最长卡顿。`--pdfjs` 指向用 `npm pack pdfjs-dist@<版本>` 解出的原版目录，可以和打了补丁的版本对比；`--baseline` 输出两次结果的对照表。
 
+```sh
+pnpm bench:pdf-engine --pdf <文件.pdf> [--pdf ...] --engine <名称>=<pdf.js 目录> [--engine ...] [--rounds 5] [--scale 2] [--out result.json]
+```
+
+不经过阅读器，直接比较几套 pdf.js 引擎处理整篇文档的耗时：打开文档、逐页 `getOperatorList`（解析内容流）、逐页 `getTextContent`、首页出图，以及缓存操作列表后每页重画一次的纯绘制时间。每轮都给每个引擎开新的渲染进程，每页取各轮中位数。`--engine` 的目录里需要有 `build/pdf.mjs`；Zotero 的 pdf.js 可以用 `unzip -q /Applications/Zotero.app/Contents/Resources/app/omni.ja 'resource/reader/pdf/*' -d zotero` 解出，目录是 `zotero/resource/reader/pdf`。
+
 仓库里不放测试 PDF。慢页样本用矢量图密集的论文页，例如 Nature Neuroscience《A neural architecture for imagined and overt speech motor dynamics》（doi:10.1038/s41593-026-02456-0）第 3 页。
