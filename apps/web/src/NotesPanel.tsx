@@ -1,3 +1,10 @@
+import { api } from "@neoread/api";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@neoread/ui/components/dialog";
 import { AnnotationQuote } from "./AnnotationQuote";
 import { useEffect, useRef, useState } from "react";
 import { registerTabCloseGuard } from "./document-tab-guards";
@@ -88,6 +95,48 @@ const plain = (markdown: string) =>
     .replace(/\s+/g, " ")
     .trim();
 
+function LinkedAnswerDialog({
+  annotation,
+  close,
+}: {
+  annotation: Annotation;
+  close: () => void;
+}) {
+  const [answer, setAnswer] = useState<Message>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .annotationAnswer(annotation.documentId, annotation.id, controller.signal)
+      .then((message) => {
+        if (!controller.signal.aborted) setAnswer(message);
+      })
+      .catch((err: Error) => {
+        if (!controller.signal.aborted) setError(err.message);
+      });
+    return () => controller.abort();
+  }, [annotation.documentId, annotation.id]);
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && close()}>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>批注回答</DialogTitle>
+        </DialogHeader>
+        {answer ? (
+          <div className="max-h-[65vh] overflow-y-auto">
+            <MessageMarkdown content={answer.content} animated={false} />
+          </div>
+        ) : (
+          <p role="status" className="text-sm text-muted-foreground">
+            {error || "正在读取回答…"}
+          </p>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function NoteCard({
   annotation: a,
   answer,
@@ -114,6 +163,7 @@ function NoteCard({
   onResolve: (resolved: boolean) => void;
   onShowAnswer: (id: string) => void;
 }) {
+  const [viewingAnswer, setViewingAnswer] = useState(false);
   // A figure card shows its image in place of the caption quote.
   const [failedImage, setFailedImage] = useState<string>();
   const image = figure && failedImage !== figure.id ? figure : undefined;
@@ -264,7 +314,10 @@ function NoteCard({
             <Button
               variant="ghost"
               className="note-answer"
-              onClick={() => onShowAnswer(a.answerId!)}
+              onClick={() => {
+                if (answer) onShowAnswer(answer.id);
+                else setViewingAnswer(true);
+              }}
             >
               <Sparkles className="size-3" />
               <span>
@@ -296,6 +349,13 @@ function NoteCard({
             </>
           )}
         </div>
+      )}
+      {viewingAnswer && a.answerId && (
+        <LinkedAnswerDialog
+          key={a.answerId}
+          annotation={a}
+          close={() => setViewingAnswer(false)}
+        />
       )}
     </article>
   );

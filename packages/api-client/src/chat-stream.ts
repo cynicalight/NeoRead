@@ -1,6 +1,15 @@
-import type { ToolActivity, WorkTimelinePart } from "@neoread/core";
+import type {
+  ActionProposal,
+  ActionProposalItem,
+  ActionProposalKind,
+  ChatTurnUsage,
+  ToolActivity,
+  WorkTimelinePart,
+} from "@neoread/core";
 /** Decoded frozen wire contract. No provider-native events enter the renderer. */
 export type ChatStreamEvent =
+  | { event: "proposal"; data: ActionProposal }
+  | { event: "usage"; data: ChatTurnUsage }
   | { event: "tool"; data: ToolActivity }
   | {
       event: "read_sources";
@@ -37,6 +46,8 @@ export class ChatStreamError extends Error {
 }
 const known = new Set([
   "status",
+  "usage",
+  "proposal",
   "activity",
   "tool",
   "read_sources",
@@ -47,6 +58,112 @@ const known = new Set([
   "error",
   "done",
 ]);
+function isTurnUsage(
+  data: Record<string, unknown>,
+): data is Record<string, unknown> & ChatTurnUsage {
+  const count = (value: unknown) =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  const required = ["inputTokens", "outputTokens", "totalTokens"];
+  const optional = [
+    "cachedInputTokens",
+    "cacheWriteInputTokens",
+    "calls",
+    "elapsedMs",
+  ];
+  return (
+    required.every((key) => count(data[key])) &&
+    Object.entries(data).every(([key, value]) =>
+      key === "model"
+        ? typeof value === "string"
+        : required.includes(key) || (optional.includes(key) && count(value)),
+    )
+  );
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isProposalKind(value: unknown): value is ActionProposalKind {
+  return (
+    value === "paper_edits" || value === "note_update" || value === "annotation"
+  );
+}
+
+function nonemptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function optionalString(value: unknown) {
+  return value === undefined || typeof value === "string";
+}
+
+function isProposalItem(item: unknown): item is ActionProposalItem {
+  if (!isRecord(item)) return false;
+  const {
+    id,
+    documentId,
+    kind,
+    status,
+    summary,
+    reason,
+    payload,
+    before,
+    after,
+    current,
+    error,
+    ...extra
+  } = item;
+  return (
+    Object.keys(extra).length === 0 &&
+    nonemptyString(id) &&
+    nonemptyString(documentId) &&
+    isProposalKind(kind) &&
+    (status === undefined ||
+      status === "pending" ||
+      status === "applied" ||
+      status === "skipped" ||
+      status === "failed") &&
+    typeof summary === "string" &&
+    optionalString(reason) &&
+    optionalString(error) &&
+    isRecord(payload) &&
+    (before === undefined || isRecord(before)) &&
+    (after === undefined || isRecord(after)) &&
+    (current === undefined || isRecord(current))
+  );
+}
+
+function isProposal(value: unknown): value is ActionProposal {
+  if (!isRecord(value)) return false;
+  const {
+    id,
+    kind,
+    status,
+    title,
+    items,
+    createdAt,
+    appliedAt,
+    error,
+    ...extra
+  } = value;
+  return (
+    Object.keys(extra).length === 0 &&
+    nonemptyString(id) &&
+    isProposalKind(kind) &&
+    (status === "pending" ||
+      status === "applied" ||
+      status === "partial" ||
+      status === "dismissed") &&
+    Array.isArray(items) &&
+    items.every(isProposalItem) &&
+    nonemptyString(createdAt) &&
+    optionalString(title) &&
+    optionalString(appliedAt) &&
+    optionalString(error)
+  );
+}
+
 export function decodeFrame(frame: string): ChatStreamEvent | undefined {
   let event = "message";
   const data: string[] = [];
@@ -81,6 +198,16 @@ export function decodeFrame(frame: string): ChatStreamEvent | undefined {
     )
       throw new ChatStreamError("原文来源事件字段无效", "protocol");
     return { event, data: { runId, attemptId, keys } };
+  }
+  if (event === "proposal") {
+    if (!isProposal(parsed))
+      throw new ChatStreamError("提案事件字段无效", "protocol");
+    return { event, data: parsed };
+  }
+  if (event === "usage") {
+    if (!isTurnUsage(parsed))
+      throw new ChatStreamError("本轮用量事件字段无效", "protocol");
+    return { event, data: parsed };
   }
   const resources = parsed.resources;
   const valid =

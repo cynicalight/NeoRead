@@ -285,8 +285,8 @@ func TestPiSaveFailureKeepsAcceptedState(t *testing.T) {
 		t.Fatal("partial assistant committed", messages)
 	}
 	for _, e := range failed.Events {
-		if e.Event == "done" {
-			t.Fatal("reported persisted success on save failure")
+		if e.Event == "done" || e.Event == "usage" {
+			t.Fatal("reported persisted success on save failure", e.Event)
 		}
 	}
 }
@@ -313,7 +313,7 @@ func TestPiReadingToolsAndAcceptedContinuation(t *testing.T) {
 			return
 		}
 		requests++
-		if len(payload.Tools) != len(documentTextToolDefinitions)+len(libraryToolDefinitions) {
+		if len(payload.Tools) != len(documentTextToolDefinitions)+len(userDataReadTools)+len(proposalTools)+len(libraryToolDefinitions) {
 			t.Errorf("unexpected tools: %s", jsonText(payload.Tools))
 		}
 		if requests == 1 {

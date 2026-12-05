@@ -1,12 +1,17 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import {
+  useEffect, useId, useRef, useState,
+  type KeyboardEventHandler, type ReactNode, type RefObject,
+} from "react";
 import { ChevronRight, X } from "lucide-react";
 import { api, type SkillDraft, type SkillSummary } from "@neoread/api";
+import type { ChatMention } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Popover } from "@neoread/ui/components/popover";
 import { PopoverListbox } from "@neoread/ui/components/popover-listbox";
 import { Textarea } from "@neoread/ui/components/textarea";
 import { toast } from "sonner";
 import { CreateSkillDialog } from "./CreateSkillDialog";
+import { MentionChips } from "./MentionChips";
 import type { CustomPrompt } from "./custom-prompts";
 import { useCustomPrompts } from "./custom-prompts";
 
@@ -38,9 +43,15 @@ export function ChatCommandInput({
   onNew,
   onExit,
   onSend,
+  mentions,
+  onRemoveMention,
+  mentionPopover,
+  onMentionKeyDown,
+  onMentionCaretChange,
+  mentionListbox,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
-  documentId: string;
+  documentId?: string;
   sessionId?: string;
   value: string;
   work?: boolean;
@@ -50,6 +61,14 @@ export function ChatCommandInput({
   onNew: () => void;
   onExit: () => void;
   onSend: () => void;
+  mentions?: ChatMention[];
+  onRemoveMention?: (index: number) => void;
+  /** Caller-controlled picker anchored to inputRef; slash commands take precedence. */
+  mentionPopover?: ReactNode;
+  /** Prevent the default to consume a picker key without sending the question. */
+  onMentionKeyDown?: KeyboardEventHandler<HTMLTextAreaElement>;
+  onMentionCaretChange?: (input: HTMLTextAreaElement | null) => void;
+  mentionListbox?: { id: string; activeDescendant?: string };
 }) {
   const listId = useId();
   const [mode, setMode] = useState<"commands" | "prompts" | null>(null);
@@ -108,9 +127,9 @@ export function ChatCommandInput({
   const createSkill = async () => {
     if (draftRequest.current) return;
     const request = createRequest?.trim();
-    if (!request) {
+    if (!request || !documentId) {
       onChange("");
-      setSkillDraft({ name: "", description: "", body: "" });
+      setSkillDraft({ name: "", description: request ?? "", body: "" });
       return;
     }
     const controller = new AbortController();
@@ -164,6 +183,8 @@ export function ChatCommandInput({
     else onExit();
   };
 
+  const mentionList = !commandMode && !promptMode ? mentionListbox : undefined;
+  const controls = open ? listId : mentionList?.id;
   return (
     <Popover
       open={open}
@@ -171,6 +192,13 @@ export function ChatCommandInput({
         if (!next) close();
       }}
     >
+      <MentionChips
+        mentions={mentions}
+        onRemove={onRemoveMention && ((index) => {
+          onRemoveMention(index);
+          inputRef.current?.focus();
+        })}
+      />
       {skill && (
         <div className="quote-chips">
           <div>
@@ -190,10 +218,10 @@ export function ChatCommandInput({
         </div>
       )}
       <div
-        role={mode ? "combobox" : undefined}
-        aria-label={mode ? "命令选择" : undefined}
-        aria-expanded={mode ? open : undefined}
-        aria-controls={open ? listId : undefined}
+        role={mode || mentionList ? "combobox" : undefined}
+        aria-label={mode ? "命令选择" : mentionList ? "选择提及" : undefined}
+        aria-expanded={mode ? open : mentionList ? true : undefined}
+        aria-controls={controls}
       >
         <Textarea
           ref={inputRef}
@@ -201,16 +229,22 @@ export function ChatCommandInput({
           placeholder={
             work ? "描述要在工作区完成的任务…" : "问一个问题，或引用选中的文字…"
           }
-          aria-autocomplete={mode ? "list" : undefined}
-          aria-haspopup={open ? "listbox" : undefined}
-          aria-controls={open ? listId : undefined}
-          aria-activedescendant={selected >= 0 ? optionId(selected) : undefined}
+          aria-autocomplete={mode || mentionList ? "list" : undefined}
+          aria-haspopup={controls ? "listbox" : undefined}
+          aria-controls={controls}
+          aria-activedescendant={selected >= 0 ? optionId(selected) : mentionList?.activeDescendant}
           value={value}
           aria-busy={drafting || undefined}
-          onBlur={close}
+          onFocus={(event) => onMentionCaretChange?.(event.currentTarget)}
+          onSelect={(event) => onMentionCaretChange?.(event.currentTarget)}
+          onBlur={() => {
+            close();
+            onMentionCaretChange?.(null);
+          }}
           onChange={(event) => {
             const next = event.currentTarget.value;
             onChange(next);
+            onMentionCaretChange?.(event.currentTarget);
             setActive(0);
             if (promptMode && next.startsWith(promptPrefix) && !next.includes("\n"))
               return;
@@ -220,13 +254,17 @@ export function ChatCommandInput({
           onKeyDown={(event) => {
             const { key, shiftKey, altKey } = event;
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
-              if (mode && key === "Escape") event.stopPropagation();
+              if ((mode || mentionPopover) && key === "Escape") event.stopPropagation();
               return;
             }
             const enter = key === "Enter" && !shiftKey && !altKey;
             if (drafting && enter) {
               event.preventDefault();
               return;
+            }
+            if (!commandMode && !promptMode && mentionPopover) {
+              onMentionKeyDown?.(event);
+              if (event.defaultPrevented) return;
             }
             if (key === "Escape" && mode) {
               event.preventDefault();
@@ -322,6 +360,7 @@ export function ChatCommandInput({
           </div>
         )}
       </PopoverListbox>
+      {!commandMode && !promptMode && mentionPopover}
       {skillDraft && (
         <CreateSkillDialog
           draft={skillDraft}

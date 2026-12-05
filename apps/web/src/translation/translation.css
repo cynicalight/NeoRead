@@ -184,11 +184,11 @@
   background-color: color-mix(in srgb, AccentColor 30%, transparent);
 }
 /* Same transient color as the PDF pane's .neoread-location-highlight. */
-.translation-document ::highlight(neoread-reference-flash) {
+:is(.translation-document, .epub-web-reader) ::highlight(neoread-reference-flash) {
   background-color: rgb(0 90 255 / 24%);
 }
-.pdf-reading[data-theme="dark"]
-  .translation-document
+:is(.pdf-reading, .epub-reading)[data-theme="dark"]
+  :is(.translation-document, .epub-web-reader)
   ::highlight(neoread-reference-flash) {
   background-color: rgb(100 170 255 / 36%);
 }

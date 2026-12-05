@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	_ "modernc.org/sqlite"
@@ -55,6 +56,10 @@ type Annotation struct {
 	Tags []string `json:"tags,omitempty"`
 }
 type Message struct {
+	LibraryScopeKey string             `json:"libraryScopeKey,omitempty"`
+	Mentions        []ChatMention      `json:"mentions,omitempty"`
+	Proposals       []ActionProposal   `json:"proposals,omitempty"`
+	Usage           *ChatTurnUsage     `json:"usage,omitempty"`
 	WebSearch       bool               `json:"webSearch,omitempty"`
 	Skill           string             `json:"skill,omitempty"`
 	Tools           []ToolActivity     `json:"tools,omitempty"`
@@ -146,12 +151,26 @@ func OpenStore(root string) (*Store, error) {
  CREATE INDEX IF NOT EXISTS messages_session ON messages(document_id,json_extract(body,'$.sessionId'));
  CREATE TABLE IF NOT EXISTS chat_runs(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS chat_runs_session ON chat_runs(session_id);
+ CREATE TABLE IF NOT EXISTS library_chat_sessions(id TEXT PRIMARY KEY,title TEXT NOT NULL,provider TEXT NOT NULL,scope_json TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS library_chat_creations(session_id TEXT PRIMARY KEY REFERENCES library_chat_sessions(id) ON DELETE CASCADE,token TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS library_chat_messages(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES library_chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL,created_at TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS library_chat_messages_session ON library_chat_messages(session_id);
+ CREATE TRIGGER IF NOT EXISTS clear_library_question_answers BEFORE DELETE ON library_chat_sessions BEGIN
+ UPDATE annotations SET body=json_remove(body,'$.answerId') WHERE body->>'$.answerId' IN
+ (SELECT id FROM library_chat_messages WHERE session_id=OLD.id AND body->>'$.role'='assistant'); END;
+ CREATE TABLE IF NOT EXISTS library_chat_runs(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES library_chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS library_chat_runs_session ON library_chat_runs(session_id);
+ CREATE TABLE IF NOT EXISTS library_chat_conversations(session_id TEXT NOT NULL REFERENCES library_chat_sessions(id) ON DELETE CASCADE,connection_key TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(session_id,connection_key));
  CREATE TABLE IF NOT EXISTS chat_agent_runs(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL);`)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
 	store := &Store{DB: db, Root: root}
+	if err = store.installChatProposalIndex(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = store.installNoteImageSchema(); err != nil {
 		db.Close()
 		return nil, err
@@ -167,6 +186,13 @@ func OpenStore(root string) (*Store, error) {
 	// A process restart cannot resume an in-flight provider call. Preserve the
 	// transcript; the UI may explicitly retry the unanswered question.
 	if _, err = db.Exec(`UPDATE chat_runs SET body=json_set(body,'$.status',CASE WHEN EXISTS(SELECT 1 FROM messages m WHERE m.document_id=json_extract(chat_runs.body,'$.documentId') AND json_extract(m.body,'$.sessionId')=chat_runs.session_id AND m.rowid>(SELECT rowid FROM messages WHERE id=json_extract(chat_runs.body,'$.userMessageId')) AND json_extract(m.body,'$.role')='assistant') THEN 'completed' ELSE 'interrupted' END,'$.error','应用已重启，请同步会话记录') WHERE json_extract(body,'$.status')='running'`); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err = db.Exec(`UPDATE library_chat_runs AS r SET body=json_set(body,'$.status',CASE WHEN EXISTS(
+ SELECT 1 FROM library_chat_messages m JOIN library_chat_messages u ON u.id=r.body->>'$.userMessageId'
+ WHERE m.session_id=r.session_id AND u.session_id=m.session_id AND m.rowid>u.rowid AND m.body->>'$.role'='assistant')
+ THEN 'completed' ELSE 'interrupted' END,'$.error','应用已重启，请同步会话记录') WHERE body->>'$.status'='running'`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -221,7 +247,10 @@ func (s *Store) Documents() ([]Document, error) {
 	return docs, rows.Err()
 }
 func (s *Store) Document(id string) (Document, error) {
-	return scanDocument(s.DB.QueryRow(`SELECT `+documentColumns+` FROM documents WHERE id=?`, id))
+	return s.documentContext(context.Background(), id)
+}
+func (s *Store) documentContext(ctx context.Context, id string) (Document, error) {
+	return scanDocument(s.DB.QueryRowContext(ctx, `SELECT `+documentColumns+` FROM documents WHERE id=?`, id))
 }
 func (s *Store) File(d Document) string {
 	dir := "books"
