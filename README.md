@@ -10,9 +10,7 @@
 
 > NeoRead的命名灵感完全来源于NeoVim，纪念那个离我渐渐远去的古法编辑器。
 
-<p align="center">
-  本地优先的 EPUB / PDF 阅读器，面向长篇书籍与短篇文献，兼顾原版排版、双语对照与可溯源的 AI 助读。
-</p>
+本地优先的 EPUB / PDF 阅读器，面向长篇书籍与短篇文献，兼顾原版排版、双语对照与可溯源的 AI 助读。
 
 <p align="center">
   <img src="website/assets/screenshots/bilingual-reading-ai.webp" alt="NeoRead 双语对照阅读界面：顶部多文档标签页与阅读模式切换，中间原文与译文段落联动对照，右侧 Agent 溯源问答" />
