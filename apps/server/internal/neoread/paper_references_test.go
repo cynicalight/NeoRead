@@ -105,6 +105,17 @@ func TestBibliographyAuthorYearAndAmbiguity(t *testing.T) {
 	}
 }
 
+func TestBibliographyAuthorYearWithNumericLabels(t *testing.T) {
+	for _, prefix := range []string{"9.", "10.", "[10]"} {
+		reference := prefix + " Smith, A. 2024. Alpha Research Paper."
+		entries := bibliographyEntries([]PDFBlock{{Label: "reference_content", Text: reference}})
+		entry, err := findBibliographyEntry(entries, "author:Smith:2024")
+		if err != nil || entry.text != reference {
+			t.Errorf("%q: %+v, err=%v", prefix, entry, err)
+		}
+	}
+}
+
 func TestPaperReferenceLookupCachesWithoutImportAndTracksLibraryMembership(t *testing.T) {
 	s := referenceFixture(t, "[81] Vaswani et al. Attention Is All You Need. arXiv:1706.03762.")
 	hits := scholarFixture(t, s)

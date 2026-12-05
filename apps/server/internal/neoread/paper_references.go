@@ -167,14 +167,18 @@ func findBibliographyEntry(entries []bibliographyEntry, label string) (bibliogra
 	for _, entry := range entries {
 		match := entry.label == label
 		if authorYear {
-			authors := bibliographyAuthors(entry.text)
+			body := entry.text
+			if entry.label != "" {
+				body = scholar.StripCitationNumber(body)
+			}
+			authors := bibliographyAuthors(body)
 			firstAuthor := bibliographyAuthorSeparator.Split(authors, 2)[0]
 			var publicationYear string
 			if date := bibliographyDateAfterAuthor.FindStringSubmatch(authors); date != nil {
 				publicationYear = date[1]
 			} else {
 				// In numbered styles the publication year generally follows the title.
-				years := bibliographyYear.FindAllString(bibliographyIdentifier.ReplaceAllString(entry.text, ""), -1)
+				years := bibliographyYear.FindAllString(bibliographyIdentifier.ReplaceAllString(body, ""), -1)
 				if len(years) > 0 {
 					publicationYear = years[len(years)-1]
 				}

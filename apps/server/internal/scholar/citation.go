@@ -9,7 +9,7 @@ import (
 
 var citationArXiv = regexp.MustCompile(`(?i)(?:arxiv(?:\s*:\s*|\.org/(?:abs|pdf)/)|abs/|10\.48550/arxiv\.)(` + arxivNew + `|` + arxivOld + `)`)
 var citationYearPrefix = regexp.MustCompile(`^,?\s*\(?[12][0-9]{3}[a-z]?\)?[.,]?\s+`)
-var citationNumberPrefix = regexp.MustCompile(`^(?:\[[0-9]{1,4}\]|[0-9]{1,4}\.)\s*`)
+var citationNumberPrefix = regexp.MustCompile(`^(?:\[[0-9]{1,4}\]\s*|[0-9]{1,4}\.\s+)`)
 
 const citationSurnameInitials = `[\p{Lu}][\p{L}\p{M}'’-]*(?:[ \t]+[\p{L}\p{M}'’-]+)*,[ \t]*\p{Lu}\.(?:[ \t-]*\p{Lu}\.)*`
 const citationInitialsAuthors = citationSurnameInitials +
@@ -51,6 +51,11 @@ func citationTitleText(text string) string {
 	}, text)
 }
 
+// StripCitationNumber removes a bracketed or dot-numbered bibliography label.
+func StripCitationNumber(reference string) string {
+	return citationNumberPrefix.ReplaceAllString(strings.TrimSpace(reference), "")
+}
+
 func citationTitleQuery(reference string) string {
 	// Quoted titles are common in IEEE bibliographies.
 	for _, quotes := range [][2]string{{"“", "”"}, {`"`, `"`}} {
@@ -60,7 +65,7 @@ func citationTitleQuery(reference string) string {
 			}
 		}
 	}
-	text := citationNumberPrefix.ReplaceAllString(strings.TrimSpace(reference), "")
+	text := StripCitationNumber(reference)
 	// In surname-first lists the last initial's period can also end the author list.
 	if authors := citationAuthorPrefix.FindStringIndex(text); authors != nil {
 		if title := citationTitleAfterAuthors(text[authors[1]:]); title != "" {
