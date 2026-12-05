@@ -29,7 +29,7 @@ const Base = new Function(
   Cancelled,
 );
 const cancelStart = source.indexOf(
-  "const resultPromise = this._drawCanvas(this._getRenderingContext(canvas,",
+  "drawn = this._drawCanvas(this._getRenderingContext(canvas,",
 );
 const cancelBody = source.slice(
   source.indexOf("() => {", cancelStart) + 7,
