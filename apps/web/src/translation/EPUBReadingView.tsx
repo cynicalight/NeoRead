@@ -60,7 +60,6 @@ import {
 import { originalAssets, paragraphTools } from "./paragraph-tools";
 import { useStableHandlers } from "./useStableHandlers";
 import { addFigureNoteAnchors, figureNotes } from "../readers/figure-notes";
-import { paneCardLayer } from "../readers/note-anchors";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
 
@@ -596,13 +595,7 @@ export function EPUBReadingView({
     return installTranslationSelectionHighlight(host);
   }, [chapter, mode]);
   useEffect(() => {
-    const host = pane.current;
-    if (host)
-      return addFigureNoteAnchors(
-        host,
-        () => paneCardLayer(host),
-        "translation",
-      );
+    if (pane.current) return addFigureNoteAnchors(pane.current, "translation");
   }, [mode]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),
@@ -1151,6 +1144,7 @@ export function EPUBReadingView({
           <div
             ref={pane}
             className="translation-document"
+            data-card-host=""
             style={{
               fontSize: `${theme.translationFontSize ?? 1}rem`,
               fontFamily: translationFont(theme.translationFontFamily),
@@ -1248,6 +1242,7 @@ export function EPUBReadingView({
                   events={rowEvents}
                 />
               ))}
+            <div className="neoread-card-layer" />
           </div>
         }
       />

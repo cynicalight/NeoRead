@@ -47,7 +47,8 @@ export class PDFAnnotationLayer {
     host.addEventListener("pointerdown", this.press);
     host.addEventListener("click", this.click, true);
     host.addEventListener("scroll", this.clear, { passive: true });
-    this.cardLayer = createCardLayer(host.parentElement);
+    this.cardLayer = createCardLayer(host);
+    host.append(this.cardLayer);
     this.removeNoteAnchors = addNoteAnchorSource((id) => {
       const end = this.noteEnd(id);
       const rect = end && visibleIn(host, end.anchor.getBoundingClientRect());
@@ -56,11 +57,15 @@ export class PDFAnnotationLayer {
       const factor = parseFloat(
         getComputedStyle(end.page).getPropertyValue("--scale-factor"),
       );
+      // Zoomed pages scroll sideways; the layer clips cards at their width.
+      const width = `${host.querySelector(":scope > .pdfViewer")?.scrollWidth ?? 0}px`;
+      if (this.cardLayer.style.minWidth !== width)
+        this.cardLayer.style.minWidth = width;
       return {
         rect,
         scale: factor > 0 ? factor / (96 / 72) : 1,
         element: end.anchor,
-        container: this.cardLayer.isConnected ? this.cardLayer : undefined,
+        container: this.cardLayer,
       };
     });
   }

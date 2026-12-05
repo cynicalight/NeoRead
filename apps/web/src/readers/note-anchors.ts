@@ -20,12 +20,12 @@ export interface NoteAnchor {
    * embedded in it; 1 where the document does not zoom.
    */
   scale: number;
-  /**
-   * The annotation end, read live. Cards anchor to it so positioning tracks
-   * the reader's scroll container in the same frame.
-   */
+  /** The annotation end, read live, that positions the card. */
   element?: NoteAnchorElement;
-  /** Cards render here, clipped to the reader viewport, instead of the body. */
+  /**
+   * The card layer inside the scroll container of this end; cards there
+   * scroll with the page. The body otherwise.
+   */
   container?: HTMLElement;
   /** The pane this end sits in; the source pane when omitted. */
   side?: NoteSide;
@@ -88,12 +88,15 @@ export function noteAnchor(id: string, side: NoteSide = "source") {
   return fallback;
 }
 
-/** `rect` when it has size and overlaps the visible part of `pane`. */
+/**
+ * `rect` when it has size and lies within one pane height of the visible part
+ * of `pane`, so cards stay mounted while they can still reach into view.
+ */
 export function visibleIn(pane: Element, rect: DOMRect | undefined) {
   if (!rect || (!rect.width && !rect.height)) return;
   const view = pane.getBoundingClientRect();
-  return rect.bottom > view.top &&
-    rect.top < view.bottom &&
+  return rect.bottom > view.top - view.height &&
+    rect.top < view.bottom + view.height &&
     rect.right > view.left &&
     rect.left < view.right
     ? rect
@@ -136,24 +139,23 @@ export function rangeNoteEnds(
 }
 
 /**
- * A layer that clips annotation cards to the reader viewport, appended to the
- * positioned parent of a scroll container. It passes pointer input through,
- * and the reader's own listeners on the scroll container never see the cards.
+ * A layer for annotation cards, to append inside the scroll container
+ * `scroller`. The cards are then page content: they scroll with the text on
+ * the compositor, with no script per frame, and the container clips them. The
+ * container is marked so anchors find the layer of the pane they sit in.
  */
-export function createCardLayer(parent: Element | null | undefined) {
+export function createCardLayer(scroller: HTMLElement) {
   const layer = document.createElement("div");
   layer.className = "neoread-card-layer";
-  parent?.append(layer);
+  scroller.dataset.cardHost = "";
   return layer;
 }
 
-/** The card layer of the translation panes around or inside `element`. */
-export function paneCardLayer(element: Element) {
-  const panes =
-    element.closest(".translation-panes") ??
-    element.querySelector(".translation-panes");
+/** The card layer of the scroll container `element` sits in. */
+export function cardLayerFor(element: Element) {
   return (
-    panes?.querySelector<HTMLElement>(":scope > .neoread-card-layer") ??
-    undefined
+    element
+      .closest("[data-card-host]")
+      ?.querySelector<HTMLElement>(":scope > .neoread-card-layer") ?? undefined
   );
 }

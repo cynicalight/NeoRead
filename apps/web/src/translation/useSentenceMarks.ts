@@ -38,7 +38,7 @@ import { figureNoteAttribute } from "../readers/figure-notes";
 import {
   addNoteAnchorSource,
   noteAnchorsChanged,
-  paneCardLayer,
+  cardLayerFor,
   rangeNoteEnds,
   visibleIn,
   type NoteSide,
@@ -624,7 +624,7 @@ export function useSentenceMarks(
         rect: visible,
         scale: factor > 0 ? factor / (96 / 72) : 1,
         element,
-        container: paneCardLayer(host),
+        container: cardLayerFor(element.contextElement),
         side: notedEnd(id, side)?.side,
       };
     });

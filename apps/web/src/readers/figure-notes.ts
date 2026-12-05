@@ -8,6 +8,7 @@ import type {
 } from "@neoread/core";
 import {
   addNoteAnchorSource,
+  cardLayerFor,
   visibleIn,
   type NoteAnchorElement,
   type NoteSide,
@@ -225,14 +226,10 @@ export function setFigureNoteIds(marker: Element, ids: string[]) {
 const badgeAnchors = new WeakMap<Element, NoteAnchorElement>();
 
 /**
- * Always-shown note cards sit beside the badge of their figure, follow it in
- * the same frame as scrolling and render in `layer`, clipped to the reader.
+ * Always-shown note cards sit beside the badge of their figure, in the card
+ * layer of the scroll container the badge sits in.
  */
-export function addFigureNoteAnchors(
-  host: HTMLElement,
-  layer: () => HTMLElement | undefined,
-  side: NoteSide,
-) {
+export function addFigureNoteAnchors(host: HTMLElement, side: NoteSide) {
   return addNoteAnchorSource((id) => {
     const marker = host.querySelector(
       `[${figureNoteAttribute}~="${CSS.escape(id)}"]`,
@@ -247,6 +244,12 @@ export function addFigureNoteAnchors(
       };
       badgeAnchors.set(marker, element);
     }
-    return { rect, scale: 1, element, container: layer(), side };
+    return {
+      rect,
+      scale: 1,
+      element,
+      container: cardLayerFor(marker),
+      side,
+    };
   });
 }

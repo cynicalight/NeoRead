@@ -76,6 +76,8 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private noteLayer = document.createElement("div");
   /** Badges on noted images; images cannot hold children, so they sit here. */
   private figureLayer = document.createElement("div");
+  /** Annotation cards; attached only while the reader shows notes. */
+  private cardLayer: HTMLElement;
   private focus: EPUBLocation[] = [];
   /**
    * One CSS highlight per mark style, named once. Per-annotation names made
@@ -125,7 +127,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       (block) => (this.events.epubBlockTools?.(block) ?? []) as BlockTool[],
     );
     const signal = this.abort.signal;
-    const cards = createCardLayer(container.parentElement);
+    const cards = (this.cardLayer = createCardLayer(container));
     signal.addEventListener("abort", () => cards.remove());
     const ends = rangeNoteEnds(
       (id) => this.noted.find((note) => note.id === id)?.range,
@@ -137,23 +139,11 @@ export class EPUBReaderAdapter implements ReaderAdapter {
         const visible =
           element && visibleIn(container, element.getBoundingClientRect());
         return (
-          visible && {
-            rect: visible,
-            scale: 1,
-            element,
-            container: cards.isConnected ? cards : undefined,
-          }
+          visible && { rect: visible, scale: 1, element, container: cards }
         );
       }),
     );
-    signal.addEventListener(
-      "abort",
-      addFigureNoteAnchors(
-        container,
-        () => (cards.isConnected ? cards : undefined),
-        "source",
-      ),
-    );
+    signal.addEventListener("abort", addFigureNoteAnchors(container, "source"));
     // A loading image has no size yet; place its badge once it has one.
     container.addEventListener(
       "load",
@@ -957,7 +947,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       !target ||
       event.buttons ||
       window.getSelection()?.toString().trim() ||
-      target.closest("a,button,input,textarea")
+      target.closest("a,button,input,textarea,[data-annotation-preview]")
     ) {
       this.events.annotationHover?.(null);
       return;
@@ -984,6 +974,12 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     );
   };
   private click = (event: MouseEvent) => {
+    // Annotation cards scroll inside the reader and handle their own input.
+    if (
+      event.target instanceof Element &&
+      event.target.closest("[data-annotation-preview]")
+    )
+      return;
     const link =
       event.target instanceof Element ? event.target.closest("a") : null;
     if (link && this.container.contains(link)) {
@@ -1182,6 +1178,11 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private placeNotes() {
     const layer = this.noteLayer;
     this.placeFigures();
+    // Like the note layer, cards attach only while there are notes.
+    if (this.noted.length || this.figureLayer.parentElement) {
+      if (this.cardLayer.parentElement !== this.container)
+        this.container.append(this.cardLayer);
+    } else this.cardLayer.remove();
     noteAnchorsChanged();
     // Measuring would force a layout on every repaint; skip it without notes.
     if (!this.noted.length) {

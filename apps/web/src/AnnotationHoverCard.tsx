@@ -404,6 +404,18 @@ function NoteCard({
   );
 }
 
+/**
+ * Noted annotations whose end a reader places near the view, except the one
+ * being edited; sources bound the distance, so cards mount before they show.
+ */
+function alwaysShown(annotations: Annotation[], editing?: string) {
+  return annotations.flatMap((annotation) => {
+    if (!annotation.note.trim() || annotation.id === editing) return [];
+    const found = noteAnchor(annotation.id, noteSide(annotation));
+    return found ? [{ annotation, ...found }] : [];
+  });
+}
+
 // Floating cards preview notes on highlights and edit them in place.
 export function AnnotationHoverCard({
   target,
@@ -468,24 +480,40 @@ export function AnnotationHoverCard({
       window.removeEventListener("resize", interrupt);
     };
   }, []);
-  // Always-shown cards follow their annotations while reading scrolls.
+  // Always-shown cards are page content and scroll with it; scrolling only
+  // mounts and unmounts cards as their annotations come near the view.
   const [, setFrame] = useState(0);
+  const shownIds = useRef("");
+  const latest = useRef({ annotations, editing: editor?.annotationId });
+  latest.current = { annotations, editing: editor?.annotationId };
   useEffect(() => {
     if (!alwaysShow) return;
     let frame = 0;
-    const update = () => {
+    const schedule = (refresh: () => void) => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setFrame((n) => n + 1));
+      frame = requestAnimationFrame(refresh);
     };
-    const unsubscribe = subscribeNoteAnchors(update);
-    window.addEventListener("scroll", update, { capture: true, passive: true });
-    window.addEventListener("resize", update);
-    update();
+    const rerender = () => schedule(() => setFrame((n) => n + 1));
+    const scrolled = () =>
+      schedule(() => {
+        const { annotations, editing } = latest.current;
+        const ids = alwaysShown(annotations, editing)
+          .map(({ annotation }) => annotation.id)
+          .join(" ");
+        if (ids !== shownIds.current) setFrame((n) => n + 1);
+      });
+    const unsubscribe = subscribeNoteAnchors(rerender);
+    window.addEventListener("scroll", scrolled, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("resize", rerender);
+    rerender();
     return () => {
       unsubscribe();
       cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", scrolled, true);
+      window.removeEventListener("resize", rerender);
     };
   }, [alwaysShow]);
 
@@ -508,19 +536,9 @@ export function AnnotationHoverCard({
     return w && h ? { w, h } : undefined;
   };
   const always = alwaysShow
-    ? annotations.flatMap((annotation) => {
-        if (!annotation.note.trim() || annotation.id === editor?.annotationId)
-          return [];
-        const found = noteAnchor(annotation.id, noteSide(annotation));
-        if (
-          !found ||
-          found.rect.bottom < 0 ||
-          found.rect.top > window.innerHeight
-        )
-          return [];
-        return [{ annotation, ...found }];
-      })
+    ? alwaysShown(annotations, editor?.annotationId)
     : [];
+  shownIds.current = always.map(({ annotation }) => annotation.id).join(" ");
   const covered = new Set(always.map(({ annotation }) => annotation.id));
   const notes =
     !editor && shown
