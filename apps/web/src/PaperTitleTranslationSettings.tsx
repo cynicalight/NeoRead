@@ -27,7 +27,7 @@ export function PaperTitleTranslationSettings() {
         <div className="min-w-0 flex-1 space-y-2">
           <h3 className="text-sm font-medium">补译论文标题</h3>
           <p className="text-xs leading-5 text-muted-foreground">
-            为论文库中缺少译名的论文生成简体中文译名，不覆盖已有译名。
+            为还没有中文标题的论文补上译名，已有的不变。
           </p>
         </div>
         <Button

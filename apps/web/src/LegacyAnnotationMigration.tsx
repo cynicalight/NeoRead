@@ -11,9 +11,9 @@ export function LegacyAnnotationMigration() {
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-2">
-          <h3 className="text-sm font-medium">旧版批注数据迁移</h3>
+          <h3 className="text-sm font-medium">旧版批注迁移</h3>
           <p className="text-xs leading-5 text-muted-foreground">
-            手动迁移书籍和论文中的旧版批注，并为能匹配原文段落的 EPUB 批注补齐排序。打开文档不会执行此操作。
+            迁移旧版批注，并修复旧 EPUB 批注的显示顺序。
           </p>
         </div>
         <Button

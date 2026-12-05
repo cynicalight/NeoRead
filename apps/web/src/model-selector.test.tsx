@@ -43,7 +43,7 @@ async function open() {
     await act(async () =>
       (
         host.querySelector(
-          '[aria-label="选择模型和 Effort"]',
+          '[aria-label="选择模型和思考强度"]',
         ) as HTMLButtonElement
       ).click(),
     );
@@ -172,7 +172,7 @@ async function openEffort() {
   await act(async () =>
     (
       host.querySelector(
-        '[aria-label="选择模型和 Effort"]',
+        '[aria-label="选择模型和思考强度"]',
       ) as HTMLButtonElement
     ).click(),
   );
@@ -198,13 +198,13 @@ it.each(["codex", "claude", "kimi"])(
     const slider = document.querySelector('input[type="range"]')!;
     expect(slider.getAttribute("min")).toBe("0");
     expect(slider.getAttribute("max")).toBe("3");
-    expect(slider.getAttribute("aria-valuetext")).toBe("Medium");
+    expect(slider.getAttribute("aria-valuetext")).toBe("中");
     await effortKey("End");
     expect(api.saveAIConfig).toHaveBeenCalledWith({
       ...config,
       efforts: { [provider]: { "model-a": "max" } },
     });
-    expect(document.querySelector(".effort-title")?.textContent).toBe("Max");
+    expect(document.querySelector(".effort-title")?.textContent).toBe("最高");
   },
 );
 it("restores the previous effort if saving fails", async () => {
@@ -214,7 +214,7 @@ it("restores the previous effort if saving fails", async () => {
   await render();
   await openEffort();
   await effortKey("Home");
-  expect(document.querySelector(".effort-title")?.textContent).toBe("High");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("高");
   expect(useReaderStore.getState().aiModelSaving).toBe(false);
 });
 it("resets to Medium while preserving other model preferences", async () => {
@@ -231,7 +231,7 @@ it("resets to Medium while preserving other model preferences", async () => {
   await act(async () =>
     (
       document.querySelector(
-        '[aria-label="恢复默认 Effort"]',
+        '[aria-label="恢复默认思考强度"]',
       ) as HTMLButtonElement
     ).click(),
   );
@@ -242,7 +242,7 @@ it("resets to Medium while preserving other model preferences", async () => {
       codex: { "model-a": "medium", "model-b": "low" },
     },
   });
-  expect(document.querySelector(".effort-title")?.textContent).toBe("Medium");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("中");
 });
 it("does not save effort to a model that changed elsewhere", async () => {
   await render();
@@ -293,12 +293,12 @@ it("drags the thumb through effort levels and saves only on release", async () =
   await act(async () => {
     document.dispatchEvent(pointer("pointermove", 196));
   });
-  expect(document.querySelector(".effort-title")?.textContent).toBe("High");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("高");
   expect(api.saveAIConfig).not.toHaveBeenCalled();
   await act(async () => {
     document.dispatchEvent(pointer("pointermove", 287));
   });
-  expect(document.querySelector(".effort-title")?.textContent).toBe("Max");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("最高");
   await act(async () => {
     document.dispatchEvent(pointer("pointerup", 287, 0));
   });
@@ -327,7 +327,7 @@ it("keeps the slider interactive during saving and persists the latest choice", 
   ).toBe(false);
   expect(document.querySelector(".effort-panel")).toBe(panel);
   await effortKey("Home");
-  expect(document.querySelector(".effort-title")?.textContent).toBe("Low");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("低");
   expect(api.saveAIConfig).toHaveBeenCalledTimes(1);
   await act(async () =>
     finish({ ...config, efforts: { codex: { "model-a": "max" } } }),
@@ -336,7 +336,7 @@ it("keeps the slider interactive during saving and persists the latest choice", 
   expect(useReaderStore.getState().aiConfig?.efforts?.codex?.["model-a"]).toBe(
     "low",
   );
-  expect(document.querySelector(".effort-title")?.textContent).toBe("Low");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("低");
   expect(useReaderStore.getState().aiModelSaving).toBe(false);
 });
 it("reads only cached models and does not reload on open or capability changes", async () => {
@@ -353,7 +353,7 @@ it("reads only cached models and does not reload on open or capability changes",
     act(async () => {
       (
         host.querySelector(
-          '[aria-label="选择模型和 Effort"]',
+          '[aria-label="选择模型和思考强度"]',
         ) as HTMLButtonElement
       ).click();
     });

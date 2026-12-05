@@ -67,10 +67,10 @@ export function PaperRefreshSettings({ open }: { open: boolean }) {
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-2">
           <h3 className="text-sm font-medium">
-            重新识别论文标题，并查找论文信息
+            刷新论文信息
           </h3>
           <p className="text-xs leading-5 text-muted-foreground">
-            重新查询论文库中的所有 PDF。查到的信息会更新已有值，包括手动编辑；未查到的字段保留。
+            重新查询库中所有论文的标题、作者等信息。注意：查到的内容会覆盖你手动改过的信息，未查到的保留。
           </p>
         </div>
         <Button

@@ -114,7 +114,7 @@ export function TaskModels({
       const latest = await api.aiConfig();
       if (latest.primary !== provider) {
         setAIConfig(latest);
-        throw new Error("Agent SDK 已改变，请重新选择模型");
+        throw new Error("AI 连接已改变，请重新选择模型");
       }
       setAIConfig(await api.saveAIConfig(change(latest)));
     } catch (error) {
@@ -138,7 +138,7 @@ export function TaskModels({
   ) =>
     save((latest) => {
       if ((latest[fields[task].models]?.[provider] ?? "") !== model)
-        throw new Error("模型已改变，请重新选择 Effort");
+        throw new Error("模型已改变，请重新选择思考强度");
       const key = fields[task].efforts;
       return {
         ...latest,
@@ -262,7 +262,7 @@ export function TaskModels({
                   value && void chooseEffort(task, model, value)
                 }
               >
-                <SelectTrigger className="w-28" aria-label={`${label} Effort`}>
+                <SelectTrigger className="w-28" aria-label={`${label}思考强度`}>
                   <SelectValue>
                     {fixedEffort ? "固定／自动" : effortLabel(effort)}
                   </SelectValue>
@@ -281,7 +281,7 @@ export function TaskModels({
       })}
       {noVision && (
         <p className="text-xs text-muted-foreground" role="status">
-          此 API Key 没有通过图片理解检测的模型，公式转换与图片提问不可用。
+          此 API Key 没有通过图片理解检测的模型，公式识别与图片提问不可用。
         </p>
       )}
     </div>
