@@ -7,7 +7,9 @@ import {
 } from "../translation/annotation-hover";
 import {
   addNoteAnchorSource,
+  createCardLayer,
   noteAnchorsChanged,
+  rangeNoteEnds,
   visibleIn,
 } from "./note-anchors";
 import {
@@ -123,18 +125,33 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       (block) => (this.events.epubBlockTools?.(block) ?? []) as BlockTool[],
     );
     const signal = this.abort.signal;
+    const cards = createCardLayer(container.parentElement);
+    signal.addEventListener("abort", () => cards.remove());
+    const ends = rangeNoteEnds(
+      (id) => this.noted.find((note) => note.id === id)?.range,
+    );
     signal.addEventListener(
       "abort",
       addNoteAnchorSource((id) => {
-        const range = this.noted.find((note) => note.id === id)?.range;
-        const rect = Array.from(range?.getClientRects?.() ?? [])
-          .filter((r) => r.width > 0 && r.height > 0)
-          .at(-1);
-        const visible = visibleIn(container, rect);
-        return visible && { rect: visible, scale: 1 };
+        const element = ends(id);
+        const visible =
+          element && visibleIn(container, element.getBoundingClientRect());
+        return (
+          visible && {
+            rect: visible,
+            scale: 1,
+            element,
+            container: cards.isConnected ? cards : undefined,
+          }
+        );
       }),
     );
-    signal.addEventListener("abort", addFigureNoteAnchors(container));
+    signal.addEventListener(
+      "abort",
+      addFigureNoteAnchors(container, () =>
+        cards.isConnected ? cards : undefined,
+      ),
+    );
     // A loading image has no size yet; place its badge once it has one.
     container.addEventListener(
       "load",

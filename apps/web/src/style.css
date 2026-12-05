@@ -1231,8 +1231,8 @@ kbd {
   inset: 0;
   overflow: hidden;
 }
-/* Annotation cards over a PDF: the reader viewport clips them, so they never
-   cover the toolbar; the layer itself passes pointer input to the PDF. */
+/* Annotation cards over a reader: the reader viewport clips them, so they never
+   cover the toolbar; the layer itself passes pointer input to the document. */
 .neoread-card-layer {
   position: absolute;
   inset: 0;

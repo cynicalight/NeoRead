@@ -6,7 +6,11 @@ import type {
   ReaderAnnotationTarget,
   ReaderSelection,
 } from "@neoread/core";
-import { addNoteAnchorSource, visibleIn } from "./note-anchors";
+import {
+  addNoteAnchorSource,
+  visibleIn,
+  type NoteAnchorElement,
+} from "./note-anchors";
 import { overlap } from "./pdf-reading";
 
 /**
@@ -206,13 +210,31 @@ export function setFigureNoteIds(marker: Element, ids: string[]) {
     marker.setAttribute(figureNoteAttribute, value);
 }
 
-/** Always-shown note cards sit beside the badge of their figure. */
-export function addFigureNoteAnchors(host: HTMLElement) {
+/** One live anchor per badge, so positioning keeps its scroll subscriptions. */
+const badgeAnchors = new WeakMap<Element, NoteAnchorElement>();
+
+/**
+ * Always-shown note cards sit beside the badge of their figure, follow it in
+ * the same frame as scrolling and render in `layer`, clipped to the reader.
+ */
+export function addFigureNoteAnchors(
+  host: HTMLElement,
+  layer: () => HTMLElement | undefined,
+) {
   return addNoteAnchorSource((id) => {
     const marker = host.querySelector(
       `[${figureNoteAttribute}~="${CSS.escape(id)}"]`,
     );
     const rect = visibleIn(host, marker?.getBoundingClientRect());
-    return rect && { rect, scale: 1 };
+    if (!marker || !rect) return;
+    let element = badgeAnchors.get(marker);
+    if (!element) {
+      element = {
+        contextElement: marker,
+        getBoundingClientRect: () => marker.getBoundingClientRect(),
+      };
+      badgeAnchors.set(marker, element);
+    }
+    return { rect, scale: 1, element, container: layer() };
   });
 }

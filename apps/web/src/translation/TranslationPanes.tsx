@@ -150,6 +150,8 @@ export function TranslationPanes({
       >
         {panels}
       </ResizablePanelGroup>
+      {/* Annotation cards over the panes: clipped to them, below the toolbar. */}
+      <div className="neoread-card-layer" />
       {/* Overlay the divider outside the group so its capture-phase drag handler
           does not consume pointer events intended for these buttons. */}
       {parallel && (

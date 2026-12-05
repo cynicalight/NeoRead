@@ -17,8 +17,8 @@ export interface NoteAnchor {
    */
   scale: number;
   /**
-   * The PDF annotation end, read live. Cards anchor to it so positioning
-   * tracks the PDF scroll container in the same frame.
+   * The annotation end, read live. Cards anchor to it so positioning tracks
+   * the reader's scroll container in the same frame.
    */
   element?: NoteAnchorElement;
   /** Cards render here, clipped to the reader viewport, instead of the body. */
@@ -66,4 +66,58 @@ export function visibleIn(pane: Element, rect: DOMRect | undefined) {
     rect.left < view.right
     ? rect
     : undefined;
+}
+
+/** The last painted box of `range`, where its note marker sits. */
+export function lastClientRect(range: Range | undefined) {
+  return Array.from(range?.getClientRects?.() ?? [])
+    .filter((rect) => rect.width > 0 && rect.height > 0)
+    .at(-1);
+}
+
+/**
+ * Live ends of noted ranges. Each stays the same object per annotation while
+ * its end element is unchanged, so positioning keeps its scroll subscriptions
+ * between reads; the range itself is looked up on every read because readers
+ * rebuild it on repaint.
+ */
+export function rangeNoteEnds(find: (id: string) => Range | undefined) {
+  const ends = new Map<string, NoteAnchorElement>();
+  return (id: string) => {
+    const node = find(id)?.endContainer;
+    const element = node instanceof Element ? node : node?.parentElement;
+    if (!element) return;
+    let end = ends.get(id);
+    if (end?.contextElement !== element) {
+      end = {
+        contextElement: element,
+        getBoundingClientRect: () => lastClientRect(find(id)) ?? new DOMRect(),
+      };
+      ends.set(id, end);
+    }
+    return end;
+  };
+}
+
+/**
+ * A layer that clips annotation cards to the reader viewport, appended to the
+ * positioned parent of a scroll container. It passes pointer input through,
+ * and the reader's own listeners on the scroll container never see the cards.
+ */
+export function createCardLayer(parent: Element | null | undefined) {
+  const layer = document.createElement("div");
+  layer.className = "neoread-card-layer";
+  parent?.append(layer);
+  return layer;
+}
+
+/** The card layer of the translation panes around or inside `element`. */
+export function paneCardLayer(element: Element) {
+  const panes =
+    element.closest(".translation-panes") ??
+    element.querySelector(".translation-panes");
+  return (
+    panes?.querySelector<HTMLElement>(":scope > .neoread-card-layer") ??
+    undefined
+  );
 }

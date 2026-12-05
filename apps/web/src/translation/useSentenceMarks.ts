@@ -38,6 +38,8 @@ import { figureNoteAttribute } from "../readers/figure-notes";
 import {
   addNoteAnchorSource,
   noteAnchorsChanged,
+  paneCardLayer,
+  rangeNoteEnds,
   visibleIn,
 } from "../readers/note-anchors";
 
@@ -589,26 +591,32 @@ export function useSentenceMarks(
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
     repaint.current = paint;
+    const ends = rangeNoteEnds(
+      (id) =>
+        marks
+          .filter(
+            (mark) => mark.annotation.id === id && mark.annotation.note?.trim(),
+          )
+          .at(-1)?.range,
+    );
     const removeNoteAnchors = addNoteAnchorSource((id) => {
-      const range = marks
-        .filter(
-          (mark) => mark.annotation.id === id && mark.annotation.note?.trim(),
-        )
-        .at(-1)?.range;
-      const rect = Array.from(range?.getClientRects() ?? [])
-        .filter((r) => r.width > 0 && r.height > 0)
-        .at(-1);
-      const visible = visibleIn(host, rect);
-      if (!visible || !range) return;
+      const element = ends(id);
+      const visible =
+        element && visibleIn(host, element.getBoundingClientRect());
+      if (!element || !visible) return;
       // PDF text layers inherit PDF.js --scale-factor (zoom × 96/72); reflowed
       // and translated text does not zoom.
-      const node = range.endContainer;
       const factor = parseFloat(
-        getComputedStyle(
-          node instanceof Element ? node : node.parentElement!,
-        ).getPropertyValue("--scale-factor"),
+        getComputedStyle(element.contextElement).getPropertyValue(
+          "--scale-factor",
+        ),
       );
-      return { rect: visible, scale: factor > 0 ? factor / (96 / 72) : 1 };
+      return {
+        rect: visible,
+        scale: factor > 0 ? factor / (96 / 72) : 1,
+        element,
+        container: paneCardLayer(host),
+      };
     });
     paint();
     host.addEventListener("pointermove", move);

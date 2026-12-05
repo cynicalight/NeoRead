@@ -65,6 +65,7 @@ import { DeferredBlockFocus } from "../readers/deferred-block-focus";
 import { blockImageCache } from "./block-images";
 import { useSentenceMarks } from "./useSentenceMarks";
 import { addFigureNoteAnchors, figureNotes } from "../readers/figure-notes";
+import { paneCardLayer } from "../readers/note-anchors";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import {
   selectedSideText,
@@ -416,7 +417,8 @@ export function PDFReadingView({
     if (pane.current) return installTranslationSelectionHighlight(pane.current);
   }, [mode, doc.id]);
   useEffect(() => {
-    if (pane.current) return addFigureNoteAnchors(pane.current);
+    const host = pane.current;
+    if (host) return addFigureNoteAnchors(host, () => paneCardLayer(host));
   }, [mode, doc.id]);
   const translate = async (blockId: string, convert = false) => {
     try {

@@ -10,6 +10,7 @@ import {
 } from "./figure-notes";
 import {
   addNoteAnchorSource,
+  createCardLayer,
   noteAnchorsChanged,
   visibleIn,
   type NoteAnchorElement,
@@ -29,11 +30,8 @@ export class PDFAnnotationLayer {
     { input: string; cssText: string }
   >();
   private removeNoteAnchors: () => void;
-  /**
-   * Cards are clipped to the reader viewport by this layer beside the scroll
-   * container; PDF.js never clears it and reader listeners never see it.
-   */
-  private cardLayer = document.createElement("div");
+  /** Clips cards to the reader viewport; PDF.js never clears it. */
+  private cardLayer: HTMLElement;
   /** Live annotation ends, stable per annotation so positioning can subscribe. */
   private noteEnds = new Map<
     string,
@@ -49,8 +47,7 @@ export class PDFAnnotationLayer {
     host.addEventListener("pointerdown", this.press);
     host.addEventListener("click", this.click, true);
     host.addEventListener("scroll", this.clear, { passive: true });
-    this.cardLayer.className = "neoread-card-layer";
-    host.parentElement?.append(this.cardLayer);
+    this.cardLayer = createCardLayer(host.parentElement);
     this.removeNoteAnchors = addNoteAnchorSource((id) => {
       const end = this.noteEnd(id);
       const rect = end && visibleIn(host, end.anchor.getBoundingClientRect());

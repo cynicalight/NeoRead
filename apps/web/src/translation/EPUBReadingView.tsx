@@ -60,6 +60,7 @@ import {
 import { originalAssets, paragraphTools } from "./paragraph-tools";
 import { useStableHandlers } from "./useStableHandlers";
 import { addFigureNoteAnchors, figureNotes } from "../readers/figure-notes";
+import { paneCardLayer } from "../readers/note-anchors";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
 
@@ -596,7 +597,8 @@ export function EPUBReadingView({
     return installTranslationSelectionHighlight(host);
   }, [chapter, mode]);
   useEffect(() => {
-    if (pane.current) return addFigureNoteAnchors(pane.current);
+    const host = pane.current;
+    if (host) return addFigureNoteAnchors(host, () => paneCardLayer(host));
   }, [mode]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),
