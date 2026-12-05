@@ -355,7 +355,7 @@ describe("tour steps", () => {
       libraryTarget,
     }).view;
     expect(view?.body).toContain("Attention Is All You Need");
-    expect(view?.body).toContain("已完成解析和中文翻译");
+    expect(view?.body).toContain("正文和中文译文都已准备好");
     expect(view?.click).toEqual([libraryTarget]);
     expect(view?.pointer).toMatchObject({
       gesture: "double",
