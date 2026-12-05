@@ -79,3 +79,34 @@ func TestLibraryResourceLinksResolvePDFEPUBAndStaleBlocks(t *testing.T) {
 		t.Fatal(missing.Code, missing.Body.String())
 	}
 }
+
+// Pi keeps earlier tool results in the model context, so a later turn must not
+// reissue R1 for a different resource.
+func TestLibraryResourceIDsContinueAcrossSessionTurns(t *testing.T) {
+	s := textFixture(t)
+	first := &chatInput{server: s, DocumentID: "doc"}
+	call := func(chat *chatInput, name, arguments string) LibraryResource {
+		t.Helper()
+		result, err := chat.callLibraryTool(t.Context(), name, json.RawMessage(arguments), id(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resources := decodeBody[struct{ Resources []LibraryResource }](t, result).Resources
+		if len(resources) != 1 {
+			t.Fatalf("%s: expected one reference, got %s", name, result)
+		}
+		return resources[0]
+	}
+	doc := call(first, "library_list", `{"limit":1}`)
+	earlier := LibraryResource{ID: "R5", Kind: "annotation", DocumentID: "other", AnnotationID: "note"}
+	second := &chatInput{server: s, DocumentID: "doc", History: []Message{
+		{Role: "user", Content: "first question"},
+		{Role: "assistant", Tools: []ToolActivity{{ID: "run:1", Title: "library_list", Resources: []LibraryResource{doc, earlier}}}},
+	}}
+	if again := call(second, "library_list", `{"limit":1}`); again.ID != doc.ID {
+		t.Fatalf("the same document got %s, want %s", again.ID, doc.ID)
+	}
+	if passage := call(second, "library_search", `{"query":"长事务"}`); passage.ID != "R6" {
+		t.Fatalf("a new resource got %s, want R6 after the session's R5", passage.ID)
+	}
+}

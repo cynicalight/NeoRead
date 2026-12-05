@@ -1,9 +1,12 @@
-import { LibraryResourceScope } from "./LibraryResourceLinks";
+import {
+  LibraryResourceScope,
+  withEarlierResources,
+} from "./LibraryResourceLinks";
 import { ToolActivities } from "./ToolActivities";
 import { lazy, Suspense, useSyncExternalStore, type ReactNode } from "react";
 import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
-import type { Message } from "@neoread/core";
+import type { Message, ToolActivity } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
 import { ScrollArea } from "@neoread/ui/components/scroll-area";
@@ -97,6 +100,8 @@ export function AssistantPanel({
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
   const regenerable = retryAction === "regenerate";
+  // Rows render in order, so each answer also sees earlier turns' resources.
+  let resourceTools: ToolActivity[] = [];
   return (
     <div className="chat-thread">
       <ScrollArea className="chat-scroll" viewportRef={scroll.viewportRef}>
@@ -117,6 +122,8 @@ export function AssistantPanel({
               ""
             ).trim();
             const tools = answer?.tools ?? message?.tools;
+            resourceTools = withEarlierResources(resourceTools, tools);
+            const scopedTools = resourceTools;
             const timeline =
               answer?.workTimeline?.filter((part) => part.kind !== "draft") ??
               message?.workTimeline;
@@ -137,7 +144,7 @@ export function AssistantPanel({
                   <div style={{ whiteSpace: "pre-wrap" }}>{content}</div>
                 }
               >
-                <LibraryResourceScope tools={tools}>
+                <LibraryResourceScope tools={scopedTools}>
                   <MessageMarkdown
                     content={content}
                     generating={answer?.phase === "generating"}

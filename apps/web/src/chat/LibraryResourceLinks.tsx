@@ -43,6 +43,18 @@ async function navigateResource(resource: LibraryResourceRef) {
   }
 }
 
+/**
+ * Library resource IDs are unique within a session and Pi keeps earlier tool
+ * results in context, so an answer may cite resources from earlier turns.
+ */
+export function withEarlierResources(
+  earlier: ToolActivity[],
+  tools?: ToolActivity[],
+) {
+  const own = tools?.filter((tool) => tool.resources?.length) ?? [];
+  return own.length ? [...earlier, ...own] : earlier;
+}
+
 export function LibraryResourceScope({
   tools,
   children,

@@ -10,7 +10,9 @@ import (
 )
 
 // LibraryResource is issued by a successful library tool, not parsed from model prose.
-// IDs are local to the answer, with tool records preserving them across checkpoints.
+// IDs are unique within a chat session: Pi keeps earlier tool results in the
+// model context, so a later turn continues the numbering and reuses an ID for
+// the same resource instead of restarting at R1.
 type LibraryResource struct {
 	ID           string `json:"id"`
 	Kind         string `json:"kind"`
@@ -54,11 +56,14 @@ func (c *chatInput) registerLibraryResources(items []LibraryResource) []LibraryR
 	defer c.toolMu.Unlock()
 	if c.libraryResources == nil {
 		c.libraryResources = make(map[libraryResourceKey]LibraryResource)
-		for _, tool := range c.Tools {
-			for _, resource := range tool.Resources {
-				c.libraryResources[resource.key()] = resource
-				n, _ := strconv.Atoi(strings.TrimPrefix(resource.ID, "R"))
-				c.libraryResourceSeq = max(c.libraryResourceSeq, n)
+		// Saved answers first, then the tools of a resumed run.
+		for _, tools := range append(sessionToolLists(c.History), c.Tools) {
+			for _, tool := range tools {
+				for _, resource := range tool.Resources {
+					c.libraryResources[resource.key()] = resource
+					n, _ := strconv.Atoi(strings.TrimPrefix(resource.ID, "R"))
+					c.libraryResourceSeq = max(c.libraryResourceSeq, n)
+				}
 			}
 		}
 	}
@@ -83,6 +88,16 @@ func (c *chatInput) registerLibraryResources(items []LibraryResource) []LibraryR
 		resources = append(resources, resource)
 	}
 	return resources
+}
+
+func sessionToolLists(history []Message) [][]ToolActivity {
+	lists := make([][]ToolActivity, 0, len(history)+1)
+	for _, message := range history {
+		if len(message.Tools) > 0 {
+			lists = append(lists, message.Tools)
+		}
+	}
+	return lists
 }
 
 func (s *Server) resolveLibraryPassage(w http.ResponseWriter, r *http.Request) {

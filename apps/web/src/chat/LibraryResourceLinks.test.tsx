@@ -6,7 +6,10 @@ import { api, RequestError } from "@neoread/api";
 import type { LibraryResourceRef, ToolActivity } from "@neoread/core";
 import { toast } from "sonner";
 import { openLinkTarget } from "../store";
-import { LibraryResourceScope } from "./LibraryResourceLinks";
+import {
+  LibraryResourceScope,
+  withEarlierResources,
+} from "./LibraryResourceLinks";
 import { MessageMarkdown } from "./MessageMarkdown";
 import { ToolActivities } from "./ToolActivities";
 
@@ -138,6 +141,50 @@ it("opens the document without a stale position and explains the fallback", asyn
     expect(toast.info).toHaveBeenCalledExactlyOnceWith(
       "原文位置已失效，已打开文档",
     );
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("lets a later answer open a resource returned in an earlier turn", async () => {
+  const later: ToolActivity = {
+    ...tool,
+    id: "later",
+    resources: [{ ...annotation, id: "R3", annotationId: "mark-3" }],
+  };
+  const plain: ToolActivity = { ...tool, id: "plain", resources: undefined };
+  const earlier = withEarlierResources([], [tool]);
+  expect(withEarlierResources(earlier, [plain])).toBe(earlier);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <LibraryResourceScope tools={withEarlierResources(earlier, [later])}>
+          <MessageMarkdown content="上轮的 [R2]，本轮的 [R3]。" />
+        </LibraryResourceScope>,
+      ),
+    );
+    for (const [id, annotationId] of [
+      ["R2", "mark-1"],
+      ["R3", "mark-3"],
+    ]) {
+      await act(async () =>
+        host
+          .querySelector<HTMLButtonElement>(
+            `button[aria-label="打开书库资源 ${id}"]`,
+          )!
+          .click(),
+      );
+      expect(openLinkTarget).toHaveBeenLastCalledWith({
+        id: annotation.documentId,
+        annotation: annotationId,
+        location: undefined,
+      });
+    }
   } finally {
     await act(async () => root.unmount());
     host.remove();
