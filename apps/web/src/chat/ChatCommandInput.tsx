@@ -1,12 +1,17 @@
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import {
+  useEffect, useId, useRef, useState,
+  type KeyboardEventHandler, type ReactNode, type RefObject,
+} from "react";
 import { ChevronRight, X } from "lucide-react";
 import { api, type SkillDraft, type SkillSummary } from "@neoread/api";
+import type { ChatMention } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Popover } from "@neoread/ui/components/popover";
 import { PopoverListbox } from "@neoread/ui/components/popover-listbox";
 import { Textarea } from "@neoread/ui/components/textarea";
 import { toast } from "sonner";
 import { CreateSkillDialog } from "./CreateSkillDialog";
+import { MentionChips } from "./MentionChips";
 import type { CustomPrompt } from "./custom-prompts";
 import { useCustomPrompts } from "./custom-prompts";
 
@@ -38,6 +43,10 @@ export function ChatCommandInput({
   onNew,
   onExit,
   onSend,
+  mentions,
+  onRemoveMention,
+  mentionPopover,
+  onMentionKeyDown,
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
   documentId: string;
@@ -50,6 +59,12 @@ export function ChatCommandInput({
   onNew: () => void;
   onExit: () => void;
   onSend: () => void;
+  mentions?: ChatMention[];
+  onRemoveMention?: (index: number) => void;
+  /** Caller-controlled picker anchored to inputRef; slash commands take precedence. */
+  mentionPopover?: ReactNode;
+  /** Prevent the default to consume a picker key without sending the question. */
+  onMentionKeyDown?: KeyboardEventHandler<HTMLTextAreaElement>;
 }) {
   const listId = useId();
   const [mode, setMode] = useState<"commands" | "prompts" | null>(null);
@@ -171,6 +186,13 @@ export function ChatCommandInput({
         if (!next) close();
       }}
     >
+      <MentionChips
+        mentions={mentions}
+        onRemove={onRemoveMention && ((index) => {
+          onRemoveMention(index);
+          inputRef.current?.focus();
+        })}
+      />
       {skill && (
         <div className="quote-chips">
           <div>
@@ -227,6 +249,10 @@ export function ChatCommandInput({
             if (drafting && enter) {
               event.preventDefault();
               return;
+            }
+            if (!commandMode && !promptMode && mentionPopover) {
+              onMentionKeyDown?.(event);
+              if (event.defaultPrevented) return;
             }
             if (key === "Escape" && mode) {
               event.preventDefault();
@@ -322,6 +348,7 @@ export function ChatCommandInput({
           </div>
         )}
       </PopoverListbox>
+      {!commandMode && !promptMode && mentionPopover}
       {skillDraft && (
         <CreateSkillDialog
           draft={skillDraft}

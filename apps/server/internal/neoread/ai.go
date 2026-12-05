@@ -41,19 +41,26 @@ func apiProvider(c APIConnection) Provider {
 
 var chatMessageIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
+type ChatRequest struct {
+	Mentions        []ChatMention   `json:"mentions,omitempty"`
+	WebSearch       *bool           `json:"webSearch,omitempty"`
+	UserMessageID   string          `json:"userMessageId,omitempty"`
+	Provider        string          `json:"provider"`
+	Prompt          string          `json:"prompt"`
+	Skill           string          `json:"skill,omitempty"`
+	Context         *string         `json:"context"`
+	ReadingLocation json.RawMessage `json:"readingLocation,omitempty"`
+	References      json.RawMessage `json:"references,omitempty"`
+	Attachments     []string        `json:"attachments,omitempty"`
+}
+
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		WebSearch       *bool           `json:"webSearch"`
-		UserMessageID   string          `json:"userMessageId"`
-		Provider        string          `json:"provider"`
-		Prompt          string          `json:"prompt"`
-		Skill           string          `json:"skill"`
-		Context         *string         `json:"context"`
-		ReadingLocation json.RawMessage `json:"readingLocation"`
-		References      json.RawMessage `json:"references"`
-		Attachments     []string        `json:"attachments"`
-	}
+	var req ChatRequest
 	if !decode(w, r, &req) {
+		return
+	}
+	if !validChatMentions(req.Mentions) {
+		fail(w, 400, "提及对象的类型、标签或长度无效")
 		return
 	}
 	if req.Context == nil {
@@ -100,9 +107,5 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			r.SetPathValue("legacy", "true")
 		}
 	}
-	var search []bool
-	if req.WebSearch != nil {
-		search = []bool{*req.WebSearch}
-	}
-	s.chatDocument(w, r, d, req.Provider, req.Prompt, *req.Context, req.References, req.Attachments, req.ReadingLocation, req.UserMessageID, skill, search...)
+	s.chatDocument(w, r, d, req, skill)
 }

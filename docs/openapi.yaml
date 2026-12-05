@@ -2778,7 +2778,7 @@
                 {
                   "200":
                     {
-                      "description": "SSE v1: status, delta, fallback, error, done. See ChatStreamEvent. done is sent once only after confirmed upstream completion and successful assistant persistence. Fallback is allowed only before the first text delta. Disconnect cancels upstream; missing done requires checking messages, never automatic POST replay.",
+                      "description": "SSE v1: status, delta, fallback, optional proposal and usage events, error, done. See ChatStreamEvent. done is sent once only after confirmed upstream completion and successful assistant persistence. Fallback is allowed only before the first text delta. Disconnect cancels upstream; missing done requires checking messages, never automatic POST replay.",
                       "content":
                         {
                           "text/event-stream":
@@ -2832,93 +2832,7 @@
                       "application/json":
                         {
                           "schema":
-                            {
-                              "type": "object",
-                              "properties":
-                                {
-                                  "provider":
-                                    {
-                                      "enum":
-                                        ["codex", "claude", "kimi", "api"],
-                                    },
-                                  "attachments":
-                                    {
-                                      "type": "array",
-                                      "maxItems": 4,
-                                      "items":
-                                        {
-                                          "type": "string",
-                                          "pattern": "^p[1-9][0-9]*-b[1-9][0-9]*$",
-                                        },
-                                    },
-                                  "userMessageId":
-                                    {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{32}$",
-                                      "description": "Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients.",
-                                    },
-                                  "prompt": { "type": "string" },
-                                  "skill":
-                                    {
-                                      "type": "string",
-                                      "description": "Name from GET /api/skills, without the leading slash. Applies to this question only.",
-                                    },
-                                  "context": { "type": "string" },
-                                  "readingLocation":
-                                    {
-                                      "$ref": "#/components/schemas/DocumentLocation",
-                                      "description": "Reading position captured when sending the question. Navigation context only; does not attach page text or establish evidence.",
-                                    },
-                                  "references":
-                                    {
-                                      "type": "array",
-                                      "items":
-                                        {
-                                          "type": "object",
-                                          "properties":
-                                            {
-                                              "text": { "type": "string" },
-                                              "kind":
-                                                {
-                                                  "enum":
-                                                    ["selection", "section"],
-                                                },
-                                              "location":
-                                                {
-                                                  "$ref": "#/components/schemas/DocumentLocation",
-                                                },
-                                              "sourceId": { "type": "string" },
-                                              "blockId": { "type": "string" },
-                                              "pageImage":
-                                                {
-                                                  "$ref": "#/components/schemas/PageImageEvidence",
-                                                },
-                                              "corpusRevision":
-                                                { "type": "string" },
-                                              "contentHash":
-                                                { "type": "string" },
-                                              "precision":
-                                                {
-                                                  "type": "string",
-                                                  "enum":
-                                                    [
-                                                      "page",
-                                                      "block",
-                                                      "paragraph",
-                                                    ],
-                                                },
-                                            },
-                                          "required": ["text", "location"],
-                                        },
-                                    },
-                                  "webSearch":
-                                    {
-                                      "type": "boolean",
-                                      "description": "Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration.",
-                                    },
-                                },
-                              "required": ["provider", "prompt", "context"],
-                            },
+                            { "$ref": "#/components/schemas/ChatRequest" },
                         },
                     },
                 },
@@ -5582,6 +5496,7 @@
                                 {
                                   "body":
                                     { "type": "string", "maxLength": 100000 },
+                                  "expectedUpdatedAt": { "type": "string", "description": "Last observed note timestamp, or an empty string if no note exists yet." },
                                 },
                               "required": ["body"],
                             },
@@ -5614,6 +5529,26 @@
                             },
                         },
                     },
+                  "409": {
+                    "description": "The note changed since the supplied timestamp",
+                    "content": {
+                      "application/json": {
+                        "schema": {
+                          "type": "object",
+                          "required": ["error", "code", "note"],
+                          "properties": {
+                            "error": { "type": "string" },
+                            "code": { "const": "note_conflict" },
+                            "note": {
+                              "type": "object",
+                              "required": ["body", "updatedAt"],
+                              "properties": { "body": { "type": "string" }, "updatedAt": { "type": "string" } }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
                   "default":
                     {
                       "description": "Error",
@@ -5629,6 +5564,49 @@
                 },
             },
         },
+      "/api/chat/proposals/{proposalId}/apply": {
+        "parameters": [{"name": "proposalId", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "post": {
+          "summary": "Apply selected proposal items",
+          "requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApplyChatProposalRequest"}}}},
+          "responses": {
+            "200": {
+              "description": "Confirmation result. Item conflicts are recorded in the proposal.",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApplyChatProposalResult"}}}
+            },
+            "404": {
+              "description": "Unknown proposal",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+            },
+            "409": {
+              "description": "Proposal already processed",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+            },
+            "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          }
+        }
+      },
+      "/api/chat/proposals/{proposalId}/dismiss": {
+        "parameters": [{"name": "proposalId", "in": "path", "required": true, "schema": {"type": "string"}}],
+        "post": {
+          "summary": "Dismiss a pending proposal or the remaining items of a partially applied proposal",
+          "responses": {
+            "200": {
+              "description": "Dismissed proposal",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DismissChatProposalResult"}}}
+            },
+            "404": {
+              "description": "Unknown proposal",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+            },
+            "409": {
+              "description": "Proposal already processed",
+              "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+            },
+            "default": {"description": "Error", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}}
+          }
+        }
+      },
       "/api/documents/{id}/messages/{message}/sources/{source}":
         {
           "get":
@@ -6075,93 +6053,7 @@
                       "application/json":
                         {
                           "schema":
-                            {
-                              "type": "object",
-                              "properties":
-                                {
-                                  "provider":
-                                    {
-                                      "enum":
-                                        ["codex", "claude", "kimi", "api"],
-                                    },
-                                  "attachments":
-                                    {
-                                      "type": "array",
-                                      "maxItems": 4,
-                                      "items":
-                                        {
-                                          "type": "string",
-                                          "pattern": "^p[1-9][0-9]*-b[1-9][0-9]*$",
-                                        },
-                                    },
-                                  "userMessageId":
-                                    {
-                                      "type": "string",
-                                      "pattern": "^[a-f0-9]{32}$",
-                                      "description": "Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients.",
-                                    },
-                                  "prompt": { "type": "string" },
-                                  "skill":
-                                    {
-                                      "type": "string",
-                                      "description": "Name from GET /api/skills, without the leading slash. Applies to this question only.",
-                                    },
-                                  "context": { "type": "string" },
-                                  "readingLocation":
-                                    {
-                                      "$ref": "#/components/schemas/DocumentLocation",
-                                      "description": "Reading position captured when sending the question. Navigation context only; does not attach page text or establish evidence.",
-                                    },
-                                  "references":
-                                    {
-                                      "type": "array",
-                                      "items":
-                                        {
-                                          "type": "object",
-                                          "properties":
-                                            {
-                                              "text": { "type": "string" },
-                                              "kind":
-                                                {
-                                                  "enum":
-                                                    ["selection", "section"],
-                                                },
-                                              "location":
-                                                {
-                                                  "$ref": "#/components/schemas/DocumentLocation",
-                                                },
-                                              "sourceId": { "type": "string" },
-                                              "blockId": { "type": "string" },
-                                              "pageImage":
-                                                {
-                                                  "$ref": "#/components/schemas/PageImageEvidence",
-                                                },
-                                              "corpusRevision":
-                                                { "type": "string" },
-                                              "contentHash":
-                                                { "type": "string" },
-                                              "precision":
-                                                {
-                                                  "type": "string",
-                                                  "enum":
-                                                    [
-                                                      "page",
-                                                      "block",
-                                                      "paragraph",
-                                                    ],
-                                                },
-                                            },
-                                          "required": ["text", "location"],
-                                        },
-                                    },
-                                  "webSearch":
-                                    {
-                                      "type": "boolean",
-                                      "description": "Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration.",
-                                    },
-                                },
-                              "required": ["provider", "prompt", "context"],
-                            },
+                            { "$ref": "#/components/schemas/ChatRequest" },
                         },
                     },
                 },
@@ -7161,6 +7053,204 @@
               }
             ]
           },
+          "ChatRequest":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "mentions": { "type": "array", "maxItems": 32, "items": { "$ref": "#/components/schemas/ChatMention" } },
+                  "provider":
+                    {
+                      "enum":
+                        ["codex", "claude", "kimi", "api"],
+                    },
+                  "attachments":
+                    {
+                      "type": "array",
+                      "maxItems": 4,
+                      "items":
+                        {
+                          "type": "string",
+                          "pattern": "^p[1-9][0-9]*-b[1-9][0-9]*$",
+                        },
+                    },
+                  "userMessageId":
+                    {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{32}$",
+                      "description": "Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, mentions, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients.",
+                    },
+                  "prompt": { "type": "string" },
+                  "skill":
+                    {
+                      "type": "string",
+                      "description": "Name from GET /api/skills, without the leading slash. Applies to this question only.",
+                    },
+                  "context": { "type": "string" },
+                  "readingLocation":
+                    {
+                      "$ref": "#/components/schemas/DocumentLocation",
+                      "description": "Reading position captured when sending the question. Navigation context only; does not attach page text or establish evidence.",
+                    },
+                  "references":
+                    {
+                      "type": "array",
+                      "items":
+                        {
+                          "type": "object",
+                          "properties":
+                            {
+                              "text": { "type": "string" },
+                              "kind":
+                                {
+                                  "enum":
+                                    ["selection", "section"],
+                                },
+                              "location":
+                                {
+                                  "$ref": "#/components/schemas/DocumentLocation",
+                                },
+                              "sourceId": { "type": "string" },
+                              "blockId": { "type": "string" },
+                              "pageImage":
+                                {
+                                  "$ref": "#/components/schemas/PageImageEvidence",
+                                },
+                              "corpusRevision":
+                                { "type": "string" },
+                              "contentHash":
+                                { "type": "string" },
+                              "precision":
+                                {
+                                  "type": "string",
+                                  "enum":
+                                    [
+                                      "page",
+                                      "block",
+                                      "paragraph",
+                                    ],
+                                },
+                            },
+                          "required": ["text", "location"],
+                        },
+                    },
+                  "webSearch":
+                    {
+                      "type": "boolean",
+                      "description": "Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration.",
+                    },
+                },
+              "required": ["provider", "prompt", "context"],
+            },
+          "ChatMention": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "label"],
+            "description": "A user-selected reference. Text fields exclude control characters. Limits count Unicode code points.",
+            "properties": {
+              "kind": { "type": "string", "enum": ["document", "folder", "tag", "smart_category"] },
+              "id": { "type": "string", "maxLength": 256 },
+              "value": { "type": "string", "maxLength": 512 },
+              "label": { "type": "string", "minLength": 1, "maxLength": 256, "pattern": "\\S" }
+            }
+          },
+          "ApplyChatProposalRequest": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "selectedItemIds": {
+                "type": "array",
+                "items": {"type": "string"},
+                "uniqueItems": true,
+                "description": "Omit to confirm pending items. Explicitly select a skipped or failed item to retry it."
+              },
+              "forceNoteOverwrite": {
+                "type": "boolean",
+                "description": "Explicitly overwrite a concurrently changed note using the reviewed body."
+              }
+            }
+          },
+          "ApplyChatProposalResult": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["proposal", "updatedDocuments", "updatedNotes", "updatedAnnotations"],
+            "properties": {
+              "proposal": {"$ref": "#/components/schemas/ActionProposal"},
+              "updatedDocuments": {"type": "array", "items": {"$ref": "#/components/schemas/Document"}},
+              "updatedNotes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["documentId", "body", "updatedAt"],
+                  "properties": {
+                    "documentId": {"type": "string"},
+                    "body": {"type": "string", "maxLength": 100000},
+                    "updatedAt": {"type": "string"}
+                  }
+                }
+              },
+              "updatedAnnotations": {"type": "array", "items": {"$ref": "#/components/schemas/Annotation"}}
+            }
+          },
+          "DismissChatProposalResult": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["proposal"],
+            "properties": {"proposal": {"$ref": "#/components/schemas/ActionProposal"}}
+          },
+          "ActionProposalKind": { "type": "string", "enum": ["paper_edits", "note_update", "annotation"] },
+          "ActionProposalStatus": { "type": "string", "enum": ["pending", "applied", "partial", "dismissed"] },
+          "ActionProposalItem": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "documentId", "kind", "summary", "payload"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "documentId": { "type": "string", "minLength": 1 },
+              "kind": { "$ref": "#/components/schemas/ActionProposalKind" },
+              "status": { "type": "string", "enum": ["pending", "applied", "skipped", "failed"] },
+              "summary": { "type": "string" },
+              "reason": { "type": "string" },
+              "payload": { "type": "object", "additionalProperties": true },
+              "before": { "type": "object", "additionalProperties": true },
+              "after": { "type": "object", "additionalProperties": true },
+              "current": { "type": "object", "additionalProperties": true, "description": "Values of conflicting fields at the last confirmation attempt." },
+              "error": { "type": "string" }
+            }
+          },
+          "ActionProposal": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "kind", "status", "items", "createdAt"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "kind": { "$ref": "#/components/schemas/ActionProposalKind" },
+              "status": { "$ref": "#/components/schemas/ActionProposalStatus" },
+              "title": { "type": "string" },
+              "items": { "type": "array", "items": { "$ref": "#/components/schemas/ActionProposalItem" } },
+              "createdAt": { "type": "string", "minLength": 1 },
+              "appliedAt": { "type": "string" },
+              "error": { "type": "string" }
+            }
+          },
+          "ChatTurnUsage":
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["inputTokens", "outputTokens", "totalTokens"],
+              "properties":
+                {
+                  "model": { "type": "string" },
+                  "inputTokens": { "type": "integer", "minimum": 0, "description": "Includes cache reads and writes." },
+                  "outputTokens": { "type": "integer", "minimum": 0 },
+                  "totalTokens": { "type": "integer", "minimum": 0 },
+                  "cachedInputTokens": { "type": "integer", "minimum": 0 },
+                  "cacheWriteInputTokens": { "type": "integer", "minimum": 0 },
+                  "calls": { "type": "integer", "minimum": 0 },
+                  "elapsedMs": { "type": "integer", "minimum": 0 },
+                },
+            },
           "Message":
             {
               "type": "object",
@@ -7169,6 +7259,9 @@
                   "id": { "type": "string" },
                   "documentId": { "type": "string" },
                   "role": { "enum": ["user", "assistant"] },
+                  "mentions": { "type": "array", "maxItems": 32, "items": { "$ref": "#/components/schemas/ChatMention" } },
+                  "proposals": { "type": "array", "items": { "$ref": "#/components/schemas/ActionProposal" } },
+                  "usage": { "$ref": "#/components/schemas/ChatTurnUsage" },
                   "content": { "type": "string" },
                   "skill":
                     {
@@ -7319,6 +7412,22 @@
               "description": "Decoded SSE event union for documentation and generated types only. Wire uses event: NAME and data: JSON lines; no envelope is transmitted. Append delta text verbatim. Only done confirms successful persistence. EOF is not completion. After error/done ignore late data. No automatic POST replay.",
               "oneOf":
                 [
+                  {
+                    "type": "object",
+                    "required": ["event", "data"],
+                    "properties": {
+                      "event": { "const": "proposal" },
+                      "data": { "$ref": "#/components/schemas/ActionProposal" }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["event", "data"],
+                    "properties": {
+                      "event": { "const": "usage" },
+                      "data": { "$ref": "#/components/schemas/ChatTurnUsage" }
+                    }
+                  },
                   {
                     "type": "object",
                     "required": ["event", "data"],

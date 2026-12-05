@@ -511,6 +511,7 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
 test.each(["truncated", "anthropic", "refusal"])(
   "validates %s provider termination",
   async (mode) => {
+    let systemBlocks: unknown;
     const upstream = createServer(async (req, res) => {
       let raw = "";
       for await (const chunk of req) raw += chunk;
@@ -524,6 +525,7 @@ test.each(["truncated", "anthropic", "refusal"])(
         return;
       }
       expect(req.url).toBe("/relay/messages");
+      systemBlocks = request.system;
       for (const [event, data] of [
         [
           "message_start",
@@ -578,7 +580,10 @@ test.each(["truncated", "anthropic", "refusal"])(
       upstream.listen(0, "127.0.0.1", resolve),
     );
     const base = `http://127.0.0.1:${(upstream.address() as { port: number }).port}/relay`;
-    const child = spawn(process.execPath, ["dist/main.mjs"], { cwd: root });
+    const child = spawn(process.execPath, ["dist/main.mjs"], {
+      cwd: root,
+      env: { ...process.env, PI_CACHE_RETENTION: "long" },
+    });
     const events: any[] = [];
     let stderr = "";
     child.stderr.on("data", (chunk) => (stderr += chunk));
@@ -591,6 +596,7 @@ test.each(["truncated", "anthropic", "refusal"])(
         input: {
           version: 1,
           runId: "protocol",
+          cacheRetention: mode === "anthropic" ? "long" : undefined,
           prompt: "hello",
           system: "read",
           key: "",
@@ -627,6 +633,7 @@ test.each(["truncated", "anthropic", "refusal"])(
         ).toBe(true);
         expect(events.some((e) => e.type === "complete")).toBe(false);
       } else if (mode === "refusal") {
+        expect(JSON.stringify(systemBlocks)).not.toContain('"ttl"');
         expect(code).toBe(1);
         expect(
           events.find((e) => e.type === "error").diagnostics,
@@ -639,6 +646,13 @@ test.each(["truncated", "anthropic", "refusal"])(
       } else {
         expect({ code, error: events.find((e) => e.type === "error") }).toEqual(
           { code: 0, error: undefined },
+        );
+        expect(systemBlocks).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              cache_control: { type: "ephemeral", ttl: "1h" },
+            }),
+          ]),
         );
         expect(events.at(-1).text).toBe("anthropic complete");
       }
@@ -1184,6 +1198,9 @@ test("Responses preserves SDK context-overflow compaction and recovery", async (
     } as ReturnType<typeof responsesInput>);
     expect(result.code).toBe(0);
     expect(requests).toBe(4);
+    expect(
+      result.events.filter((event) => event.type === "compacted"),
+    ).toHaveLength(1);
     expect(result.events.at(-1)).toMatchObject({
       type: "complete",
       text: "查证结果是 42 [W1]。",

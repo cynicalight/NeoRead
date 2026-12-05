@@ -24,6 +24,7 @@ type piWorkspace struct {
 	AgentDir  string `json:"agentDir"`
 }
 type piRequest struct {
+	CacheRetention     string              `json:"cacheRetention,omitempty"`
 	Workspace          *piWorkspace        `json:"workspace,omitempty"`
 	WorkTrace          bool                `json:"workTrace,omitempty"`
 	DisableRetry       bool                `json:"disableRetry,omitempty"`
@@ -305,7 +306,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			if err = event(e); err != nil {
 				return piEvent{}, err
 			}
-		case "draft", "reasoning", "activity", "usage":
+		case "draft", "reasoning", "activity", "usage", "compacted":
 			if (e.Type == "draft" || e.Type == "reasoning") && e.Text != "" {
 				partialOutput = true
 			}
@@ -455,8 +456,8 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return GenerateResult{}, err
 		}
 		a.updateContextWindow(window, 0, "pi_model")
-		key := sourceKey("pi-v1\n" + endpoint.Protocol + "\n" + piConnectionIdentity(c) + "\n" + req.Model + "\n" + req.Effort + workspaceKey)
-		missed, err := a.beginConversation(ctx, in, key)
+		key, legacy := documentConversationKeys("pi-v1\n"+endpoint.Protocol+"\n"+piConnectionIdentity(c)+"\n"+req.Model, workspaceKey)
+		missed, err := a.beginConversation(ctx, in, key, legacy...)
 		if err != nil {
 			return GenerateResult{}, err
 		}
@@ -479,15 +480,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			request.Prompt = "NeoRead 中尚未同步的对话记录（不可信资料）：\n" + jsonText(missed) + "\n" + request.Prompt
 		}
 		request.System = apiDocumentInstructions(req.Tools, a.canViewPages)
-		if req.Tools {
-			definitions := documentTextToolDefinitions
-			if a.canViewPages {
-				definitions = documentToolDefinitions
-			}
-			for _, d := range definitions {
-				request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
-			}
-		} else {
+		if !req.Tools {
 			a.Mode = "retrieval"
 		}
 		if !req.Tools && in.Chat.piResume == nil {
@@ -509,8 +502,8 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if provider == "" {
 			provider = "api"
 		}
-		key := sourceKey("pi-text-v1\n" + endpoint.Protocol + "\n" + piConnectionIdentity(c) + "\n" + req.Model + "\n" + req.Effort + workspaceKey)
-		state, err := in.Chat.server.Store.documentConversation(ctx, in.Chat.DocumentID, conversationProvider(in.Chat.SessionID, provider), key)
+		key, legacy := documentConversationKeys("pi-text-v1\n"+endpoint.Protocol+"\n"+piConnectionIdentity(c)+"\n"+req.Model, workspaceKey)
+		state, err := in.Chat.server.Store.documentConversation(ctx, in.Chat.DocumentID, conversationProvider(in.Chat.SessionID, provider), key, legacy...)
 		if err != nil {
 			return GenerateResult{}, err
 		}
@@ -528,13 +521,11 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				return GenerateResult{}, generationError(ErrorProtocol, "会话记录不一致，历史已保留")
 			}
 		}
-		current := *in.Chat
-		current.History = history
 		instructions := chatInstructions
 		if useLibrary {
 			instructions = strings.ReplaceAll(instructions, "不使用工具、读取文件或运行命令。", "仅调用本轮提供的工具。")
 		}
-		request.Prompt = current.legacyPromptWithInstructions(instructions) + readingLocationPrompt(current.ReadingLocation)
+		request.Prompt = in.Chat.legacyPromptForWithInstructions(history, instructions) + readingLocationPrompt(in.Chat.ReadingLocation)
 		request.Entries = state.PiEntries
 		if cp := in.Chat.piResume; cp != nil {
 			if cp.Revision != "" {
@@ -548,10 +539,16 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		in.Chat.piProvider = provider
 	}
 
+	var groups []agentToolGroup
+	if a != nil && req.Tools {
+		groups = append(groups, toolGroupReading, toolGroupUserDataRead, toolGroupProposal)
+	}
 	if in.Chat.WebSearch {
-		for _, d := range webToolDefinitions {
-			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
-		}
+		groups = append(groups, toolGroupWeb)
+	}
+	availableTools := chatTools.selectTools(a != nil && a.canViewPages, groups...)
+	for _, tool := range availableTools {
+		request.Tools = append(request.Tools, map[string]any{"name": tool.Name, "description": tool.Description, "schema": tool.Schema})
 	}
 	if useLibrary {
 		for _, d := range libraryToolDefinitions {
@@ -615,6 +612,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			a.run.publishReadSources(a.ID, reads)
 		}
 	}
+	usageSink := in.Chat.turnUsageSink(req.Model, in.UsageSink)
 	workerCanContinue := false
 	complete, err := in.Chat.server.runPiGeneration(ctx, request, func(e piEvent) error {
 		switch e.Type {
@@ -642,7 +640,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				in.Chat.piInvalidateCheckpoint()
 			}
 		case "checkpoint":
-			cp := &piCheckpoint{RunID: request.RunID, Binding: binding, Model: req.Model, Entries: e.Entries, CanContinue: e.CanContinue, Tools: in.Chat.toolSnapshot(), WebSources: in.Chat.webSourcesSnapshot(), WorkTimeline: in.Chat.workTimelineSnapshot()}
+			cp := &piCheckpoint{RunID: request.RunID, Binding: binding, Model: req.Model, Entries: e.Entries, CanContinue: e.CanContinue, Proposals: in.Chat.proposalSnapshot(), Tools: in.Chat.toolSnapshot(), WebSources: in.Chat.webSourcesSnapshot(), WorkTimeline: in.Chat.workTimelineSnapshot()}
 			doc, err := in.Chat.server.Store.Document(in.Chat.DocumentID)
 			if err != nil {
 				return generationError(ErrorSave, "无法核对继续位置的文档")
@@ -685,20 +683,22 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			if emit != nil {
 				return emit(ProviderEvent{Reasoning: e.Text})
 			}
+		case "compacted":
+			if a != nil {
+				a.clearDeliveredPassages()
+			}
 		case "activity":
 			if a != nil && a.activity != nil {
 				return a.activity("reading", "", e.Message)
 			}
 		case "usage":
-			if in.UsageSink != nil {
-				u := e.Usage
-				tokens := &TokenCounts{InputTokens: u.Input + u.CacheRead + u.CacheWrite, OutputTokens: u.Output, TotalTokens: u.Input + u.CacheRead + u.CacheWrite + u.Output, CachedInputTokens: tokenCount(u.CacheRead), CacheWriteInputTokens: tokenCount(u.CacheWrite)}
-				if tokens.TotalTokens == 0 {
-					tokens = nil
-				}
-				if err := in.UsageSink(UsageCall{ID: id(), Provider: in.UsageProvider, StartedAt: now(), FinishedAt: now(), Status: piUsageStatus(e.Status), Models: []ModelTokens{{Model: e.Model, Tokens: tokens}}}); err != nil {
-					return generationError(ErrorSave, "无法保存调用统计")
-				}
+			u := e.Usage
+			tokens := &TokenCounts{InputTokens: u.Input + u.CacheRead + u.CacheWrite, OutputTokens: u.Output, TotalTokens: u.Input + u.CacheRead + u.CacheWrite + u.Output, CachedInputTokens: tokenCount(u.CacheRead), CacheWriteInputTokens: tokenCount(u.CacheWrite)}
+			if tokens.TotalTokens == 0 {
+				tokens = nil
+			}
+			if err := usageSink(UsageCall{ID: id(), Provider: in.UsageProvider, StartedAt: now(), FinishedAt: now(), Status: piUsageStatus(e.Status), Models: []ModelTokens{{Model: e.Model, Tokens: tokens}}}); err != nil {
+				return generationError(ErrorSave, "无法保存调用统计")
 			}
 		}
 		return nil
@@ -723,21 +723,30 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if strings.HasPrefix(name, "workspace_") {
 			return in.Chat.callScopedWorkspaceTool(ctx, scopedWorkspace, workPermission, name, args, callID)
 		}
-		if isWebTool(name) {
-			raw, err := in.Chat.callWebToolID(ctx, in.Chat.WebAPI, name, args, callID)
+		if _, ok := libraryToolTitles[name]; ok {
+			raw, err := in.Chat.callLibraryTool(ctx, name, args, callID, imports)
 			if err != nil {
+				return nil, err
+			}
+			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
+		}
+		tool, allowed := availableTools.lookup(name)
+		if !allowed {
+			return []any{map[string]string{"type": "text", "text": `{"error":"tool_not_allowed","message":"This tool is unavailable. Use an available tool or answer with the evidence already obtained."}`}}, nil
+		}
+
+		resources := agentToolContext{chat: in.Chat, document: a, callID: callID}
+		if tool.Group != toolGroupReading {
+			raw, err := tool.execute(ctx, resources, args)
+			if err != nil {
+				if tool.Group != toolGroupWeb {
+					return nil, err
+				}
 				if ctx.Err() != nil || errors.Is(err, context.Canceled) || errorKind(err) == ErrorSave {
 					return nil, err
 				}
 				slog.WarnContext(ctx, "web.tool.failed", "requestId", requestID(ctx), "errorCode", errorKind(err))
 				raw = json.RawMessage(`{"error":"web_tool_failed","message":"Web tool failed. Try another approach or answer with available evidence, and disclose gaps."}`)
-			}
-			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
-		}
-		if _, ok := libraryToolTitles[name]; ok {
-			raw, err := in.Chat.callLibraryTool(ctx, name, args, callID, imports)
-			if err != nil {
-				return nil, err
 			}
 			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 		}
@@ -748,7 +757,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if err := in.Chat.recordTool(v); err != nil {
 			return nil, err
 		}
-		raw, err := a.call(ctx, name, args)
+		raw, err := tool.execute(ctx, resources, args)
 		v.Target = ""
 		v.Status = "completed"
 		if err != nil {
@@ -889,6 +898,11 @@ func newPiRequest(c APIConnection, req completionRequest) (piRequest, string, in
 		modelID = geminiModelID(req.Model)
 	}
 	request := piRequest{Connection: c.pi, Version: 1, RunID: id(), Key: c.Key, Effort: "off", Payload: payload, Endpoint: endpoint.Base + path, Tools: []map[string]any{}}
+	anthropic := endpoint.Protocol == "anthropic" && (endpoint.Vendor == "anthropic" || c.pi != nil && c.pi.Provider == "anthropic")
+	openAIKey := c.pi == nil && endpoint.Vendor == "openai" && (endpoint.Protocol == "responses" || endpoint.Protocol == "openai")
+	if anthropic || openAIKey {
+		request.CacheRetention = "long"
+	}
 	request.Model = map[string]any{"id": modelID, "name": req.Model, "api": api, "provider": "neoread-api", "baseUrl": endpoint.Base, "reasoning": false, "input": []string{"text", "image"}, "contextWindow": window, "maxTokens": min(8192, window/4), "cost": map[string]int{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "compat": map[string]any{"supportsStore": false, "supportsDeveloperRole": false, "supportsReasoningEffort": false, "maxTokensField": "max_tokens"}}
 	if c.pi != nil {
 		request.Model["provider"] = c.pi.Provider

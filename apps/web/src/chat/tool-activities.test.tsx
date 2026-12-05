@@ -62,6 +62,46 @@ it("shows the same concise document reading record for API and Codex", async () 
     vi.unstubAllGlobals();
   }
 });
+it("labels document and proposal tools without exposing RPC names", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const cases = [
+    ["get_paper_metadata", "查看论文信息", "file-text"],
+    ["get_paper_note", "读取论文笔记", "notebook-pen"],
+    ["list_annotations", "查看论文批注", "highlighter"],
+    ["propose_paper_edits", "生成论文修改提案", "file-text"],
+    ["propose_note_update", "生成笔记更新提案", "notebook-pen"],
+    ["propose_annotation", "生成批注提案", "highlighter"],
+    ["list_related_papers", "查看关联论文", "link-2"],
+  ];
+  try {
+    for (const prefix of ["", "neoread_document/"]) {
+      const tools: ToolActivity[] = cases.map(([name]) => ({
+        id: name,
+        kind: "tool",
+        tool: prefix + name,
+        target: name,
+        title: name,
+        status: "running",
+        startedAt: "2026-12-01T00:00:00Z",
+      }));
+      await act(async () => root.render(<ToolActivities tools={tools} />));
+      if (!prefix) await act(async () => host.querySelector("button")!.click());
+      for (const [name, title, icon] of cases) {
+        expect(host.textContent).toContain(`执行中 · ${title}`);
+        expect(host.textContent).not.toContain(name);
+        expect(host.querySelector(`.lucide-${icon}`)).toBeTruthy();
+      }
+    }
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("keeps real execution states and saved web evidence accessible", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");

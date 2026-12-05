@@ -64,7 +64,10 @@ func conversationImageBytes(messages []toolCompletionMessage) int {
 }
 
 func compactAPIConversation(ctx context.Context, c APIConnection, req completionRequest, a *documentAgent, messages []toolCompletionMessage) ([]toolCompletionMessage, error) {
-	limit := a.inputTokenLimit() - estimateDocumentTokens(jsonText(documentAPITools(a.canViewPages))) - 1024
+	limit := a.inputTokenLimit() - 1024
+	if req.Tools {
+		limit -= estimateDocumentTokens(jsonText(documentAPITools(a.canViewPages)))
+	}
 	if conversationTokens(messages) < limit && !a.needsCompaction {
 		return messages, nil
 	}
@@ -177,6 +180,7 @@ func compactAPIConversation(ctx context.Context, c APIConnection, req completion
 	if conversationTokens(next) >= limit {
 		return nil, generationError(ErrorLimit, "压缩后仍超过模型窗口，历史已保留")
 	}
+	a.clearDeliveredPassages()
 	a.needsCompaction = false
 	a.conversation.SeenSources = map[string]bool{}
 	a.conversation.Compactions++
