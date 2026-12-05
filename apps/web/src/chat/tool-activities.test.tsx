@@ -79,8 +79,8 @@ it("keeps real execution states and saved web evidence accessible", async () => 
   try {
     await act(async () => root.render(<ToolActivities tools={[tool]} />));
     const button = host.querySelector("button")!;
-    expect(button.textContent).toContain("执行记录");
-    await act(async () => button.click());
+    expect(button.textContent).toBe("正在读取网页 · example.com/docs");
+    expect(button.getAttribute("aria-expanded")).toBe("true");
     expect(host.textContent).toContain("执行中");
     await act(async () =>
       root.render(
@@ -99,6 +99,9 @@ it("keeps real execution states and saved web evidence accessible", async () => 
         />,
       ),
     );
+    expect(button.textContent).toBe("读取网页 1 次 · 1 个网页来源");
+    expect(button.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => button.click());
     expect(host.textContent).not.toContain("已完成");
     expect(host.textContent).toContain("Evidence snapshot");
     expect(
@@ -129,14 +132,16 @@ it("preserves tool details across updates and parent folding, and distinguishes 
   };
   try {
     await act(async () => root.render(<ToolActivities tools={[tool]} />));
-    const summary = host.querySelector("button")!;
-    await act(async () => summary.click());
-    expect(host.querySelectorAll("button")).toHaveLength(1);
+    const [summary, step] = host.querySelectorAll("button");
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(step.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => step.click());
     expect(host.textContent).toContain("原文段落");
     expect(host.querySelector("a")).toBeNull();
     await act(async () => summary.click());
+    expect(summary.getAttribute("aria-expanded")).toBe("false");
     await act(async () => summary.click());
-    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(step.getAttribute("aria-expanded")).toBe("true");
     await act(async () =>
       root.render(
         <ToolActivities
@@ -197,7 +202,7 @@ it("shows an unavailable fetch as a neutral result while preserving service fail
         />,
       ),
     );
-    expect(host.textContent).toContain("有失败");
+    expect(host.textContent).toContain("1 项失败");
     expect(host.querySelector('[data-status="error"]')).not.toBeNull();
   } finally {
     await act(async () => root.unmount());
@@ -234,6 +239,58 @@ it("keeps exhausted temporary web failures neutral without exposing HTTP errors"
     expect(host.querySelectorAll("button")).toHaveLength(1);
     expect(host.textContent).not.toMatch(/有失败|503|服务暂不可用|已完成/);
     expect(host.querySelector('[data-status="error"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps one live record for parallel calls and preserves a manually expanded thought", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const tool: ToolActivity = {
+    id: "file",
+    kind: "tool",
+    tool: "workspace_read",
+    title: "workspace_read",
+    target: "research/chapters/notes.md",
+    status: "running",
+    startedAt: "2026-10-23T00:00:00Z",
+  };
+  const another = { ...tool, id: "another", target: "reading\\draft.md" };
+  try {
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          tools={[tool, another]}
+          thinking={{ text: "核对原文", active: true }}
+        />,
+      ),
+    );
+    const [summary, thinking] = host.querySelectorAll("button");
+    expect(summary.textContent).toContain("正在读取文件 · draft.md");
+    expect(summary.textContent).toContain("2 项进行中");
+    await act(async () => thinking.click());
+    await act(async () => summary.click());
+    await act(async () => summary.click());
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          tools={[
+            { ...tool, status: "completed" },
+            { ...another, status: "completed" },
+          ]}
+          thinking={{ text: "核对原文与笔记", active: false }}
+        />,
+      ),
+    );
+    expect(summary.textContent).toBe("读取文件 2 次");
+    expect(summary.getAttribute("aria-expanded")).toBe("true");
+    expect(thinking.getAttribute("aria-expanded")).toBe("true");
+    expect(host.textContent).toContain("核对原文与笔记");
   } finally {
     await act(async () => root.unmount());
     host.remove();

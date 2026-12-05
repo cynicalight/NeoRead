@@ -19,7 +19,6 @@ import {
   type PendingAnswer,
 } from "./chat-session";
 import { AnswerActions } from "./AnswerActions";
-import { Thinking } from "./Thinking";
 const MessageMarkdown = lazy(() =>
   import("./MessageMarkdown").then((module) => ({
     default: module.MessageMarkdown,
@@ -116,10 +115,12 @@ export function AssistantPanel({
               message?.reasoning ??
               ""
             ).trim();
+            const tools = answer?.tools ?? message?.tools;
             const waiting =
               answer?.phase === "generating" &&
               !content &&
-              (!reasoning || !!answer.activity);
+              !reasoning &&
+              !tools?.some((tool) => tool.status === "running");
             const timestamp = message?.createdAt
               ? new Date(message.createdAt)
               : undefined;
@@ -142,8 +143,21 @@ export function AssistantPanel({
                 className={`chat-message ${assistant ? "assistant" : "user"}`}
               >
                 <ToolActivities
-                  tools={answer?.tools ?? message?.tools}
+                  tools={tools}
                   sources={message?.webSources}
+                  thinking={
+                    assistant && reasoning
+                      ? {
+                          text: reasoning,
+                          active: answer?.phase === "generating" && !content,
+                          incomplete:
+                            !!answer &&
+                            ["incomplete", "unconfirmed", "cancelled"].includes(
+                              answer.phase,
+                            ),
+                        }
+                      : undefined
+                  }
                 />
                 {(waiting || answer?.activity) && (
                   <Trace className="mb-2" role="status">
@@ -168,18 +182,6 @@ export function AssistantPanel({
                       </TraceTitle>
                     </TraceLine>
                   </Trace>
-                )}
-                {assistant && reasoning && (
-                  <Thinking
-                    text={reasoning}
-                    active={answer?.phase === "generating" && !content}
-                    incomplete={
-                      !!answer &&
-                      ["incomplete", "unconfirmed", "cancelled"].includes(
-                        answer.phase,
-                      )
-                    }
-                  />
                 )}
                 {assistant ? (
                   message ? (

@@ -3,11 +3,17 @@ import { Button } from "@neoread/ui/components/button";
 import type { ToolActivity, WebSource, WebSearchConfig } from "@neoread/core";
 import { ToolActivities } from "./ToolActivities";
 import { WebSearchSettings } from "../WebSearchSettings";
-import { Thinking } from "./Thinking";
 import { MessageMarkdown } from "./MessageMarkdown";
+
+const states = {
+  running: "运行中",
+  completed: "完成",
+  failed: "失败",
+  cancelled: "取消",
+} as const;
 export default function WebSearchPreview() {
   const [dark, setDark] = useState(false),
-    [state, setState] = useState<ToolActivity["status"]>("running");
+    [state, setState] = useState<keyof typeof states>("running");
   const [searchConfig, setSearchConfig] = useState<WebSearchConfig>({
     provider: "",
     url: "https://api.deepseek.com",
@@ -22,6 +28,17 @@ export default function WebSearchPreview() {
       target: "NeoRead document tools official documentation",
       status: "completed",
       startedAt: "2026-10-23T00:00:00Z",
+    },
+    {
+      id: "file",
+      kind: "tool",
+      tool: "workspace_read",
+      title: "workspace_read",
+      target: "research/transformer/reading-notes/attention-notes.md",
+      detail: "已读取笔记中的问题列表与待核对引用。",
+      status: "completed",
+      startedAt: "2026-10-23T00:00:00Z",
+      finishedAt: "2026-10-23T00:00:01Z",
     },
     {
       id: "page",
@@ -76,14 +93,19 @@ export default function WebSearchPreview() {
         <Button variant="outline" onClick={() => setDark((v) => !v)}>
           切换明暗
         </Button>
-        {(["running", "completed", "failed", "cancelled"] as const).map((s) => (
-          <Button key={s} variant="outline" onClick={() => setState(s)}>
-            {s}
+        {(Object.keys(states) as (keyof typeof states)[]).map((s) => (
+          <Button
+            key={s}
+            variant={state === s ? "secondary" : "outline"}
+            aria-pressed={state === s}
+            onClick={() => setState(s)}
+          >
+            {states[s]}
           </Button>
         ))}
       </div>
       <p className="text-sm text-muted-foreground mb-4">
-        Agent Trace 预览 · PDF 查询、网页工具与思考的合成示例
+        Work 过程区预览 · 工作区文件、PDF 和网页工具的示例数据
       </p>
       <section
         style={{
@@ -96,11 +118,14 @@ export default function WebSearchPreview() {
           borderRadius: 8,
         }}
       >
-        <ToolActivities tools={tools} sources={sources} />
-        <Thinking
-          text="先确认文档中的作者署名，再检索作者的官方主页并核对来源。"
-          active={state === "running"}
-          incomplete={state === "cancelled" || state === "failed"}
+        <ToolActivities
+          tools={tools}
+          sources={sources}
+          thinking={{
+            text: "先查看工作区里的阅读笔记，再核对 PDF 原文和网页来源。",
+            active: state === "running",
+            incomplete: state === "cancelled" || state === "failed",
+          }}
         />
         {state === "completed" && (
           <MessageMarkdown content="根据当前文档原文和[公开网页资料](https://example.com/docs)，可以分别核对两类依据。" />
