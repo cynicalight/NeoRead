@@ -24,6 +24,7 @@ type piWorkspace struct {
 }
 type piRequest struct {
 	Workspace          *piWorkspace        `json:"workspace,omitempty"`
+	WorkTrace          bool                `json:"workTrace,omitempty"`
 	DisableRetry       bool                `json:"disableRetry,omitempty"`
 	Connection         *piConnection       `json:"connection,omitempty"`
 	Mode               string              `json:"mode,omitempty"`
@@ -68,6 +69,11 @@ type piEvent struct {
 	ID             string                                               `json:"id"`
 	Name           string                                               `json:"name"`
 	Args           json.RawMessage                                      `json:"args"`
+	Result         json.RawMessage                                      `json:"result,omitempty"`
+	Diff           string                                               `json:"diff,omitempty"`
+	ExitCode       *int                                                 `json:"exitCode,omitempty"`
+	DurationMs     *int64                                               `json:"durationMs,omitempty"`
+	Truncated      bool                                                 `json:"truncated,omitempty"`
 	Entries        json.RawMessage                                      `json:"entries"`
 	Model          string                                               `json:"model"`
 	Usage          struct{ Input, Output, CacheRead, CacheWrite int64 } `json:"usage"`
@@ -77,7 +83,9 @@ func piImage(data []byte) map[string]string {
 	return map[string]string{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(data)}
 }
 
-func runPiWorker(ctx context.Context, root string, request piRequest, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error)) (piEvent, error) {
+type piToolHandler func(name string, args json.RawMessage, callID string) ([]any, error)
+
+func runPiWorker(ctx context.Context, root string, request piRequest, event func(piEvent) error, tool piToolHandler) (piEvent, error) {
 	return runPiOperation(ctx, root, "start", request.RunID, request, request.DurableCheckpoints, event, tool)
 }
 
@@ -85,11 +93,11 @@ var piRuntimePaths = func() (node, worker string, err error) {
 	return os.Getenv("NEOREAD_NODE"), os.Getenv("NEOREAD_AGENT"), nil
 }
 
-func runPiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error)) (piEvent, error) {
+func runPiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool piToolHandler) (piEvent, error) {
 	return exchangePiOperation(ctx, root, operation, runID, request, durable, event, tool, nil)
 }
 
-func exchangePiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error), process *piWorkerProcess) (result piEvent, err error) {
+func exchangePiOperation(ctx context.Context, root, operation, runID string, request any, durable bool, event func(piEvent) error, tool piToolHandler, process *piWorkerProcess) (result piEvent, err error) {
 	started := time.Now()
 	failure := piFailureDiagnostics{Phase: "worker_start", ReasonCode: "worker_failed"}
 	partialOutput, canContinue := false, false
@@ -112,8 +120,10 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 		return generationError(ErrorProtocol, message)
 	}
 	var workspace *piWorkspace
+	var workTrace bool
 	if input, ok := request.(piRequest); ok {
 		workspace = input.Workspace
+		workTrace = input.WorkTrace
 	}
 	message := map[string]any{"type": operation, "input": request}
 	resident := process != nil
@@ -198,12 +208,17 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			seen[e.ID] = true
 			if _, libraryTool := libraryToolTitles[e.Name]; len(e.Args) > toolArgumentMaxBytes(e.Name) && !libraryTool {
 				content := []any{map[string]string{"type": "text", "text": `{"error":"invalid_arguments","message":"Tool arguments exceed the size limit. Use shorter arguments or available evidence."}`}}
+				if workTrace && event != nil {
+					if err = event(piEvent{Type: "tool_rejected", ID: e.ID, Name: e.Name}); err != nil {
+						return piEvent{}, err
+					}
+				}
 				if err = send("toolResult", map[string]any{"type": "toolResult", "runId": runID, "id": e.ID, "content": content}); err != nil {
 					return piEvent{}, err
 				}
 				continue
 			}
-			content, callErr := tool(e.Name, e.Args)
+			content, callErr := tool(e.Name, e.Args, e.ID)
 			if callErr != nil {
 				return piEvent{}, callErr
 			}
@@ -271,7 +286,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 				return piEvent{}, err
 			}
 		case "tool_rejected":
-			if _, known := libraryToolTitles[e.Name]; !known || e.ID == "" || seen[e.ID] || event == nil {
+			if _, known := libraryToolTitles[e.Name]; (!known && !workTrace) || e.ID == "" || e.Name == "" || seen[e.ID] || event == nil {
 				continue
 			}
 			seen[e.ID] = true
@@ -540,6 +555,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		request.Entries = cp.Entries
 	}
 	request.System = webInstructions(request.System, in.Chat.WebSearch)
+	request.WorkTrace = in.Chat.WorkDirectory != ""
 	if scopedWorkspace != nil {
 		tools := workspaceReadTools
 		request.System += "\n当前 Work 可使用受限工作区工具及阅读工具，不能运行命令或导入资料。"
@@ -585,10 +601,20 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	complete, err := in.Chat.server.runPiGeneration(ctx, request, func(e piEvent) error {
 		switch e.Type {
 		case "workspace_tool":
-			return in.Chat.recordTool(ToolActivity{ID: request.RunID + ":" + e.ID, Kind: "tool", Tool: e.Name, Title: e.Name, Status: e.Status})
+			trace := &WorkToolTrace{Engine: "pi", ExitCode: e.ExitCode, DurationMs: e.DurationMs, Truncated: e.Truncated}
+			trace.Request = trace.jsonPreview(e.Args)
+			trace.Output = trace.preview(e.Text)
+			trace.Result = trace.jsonPreview(e.Result)
+			trace.Diff = trace.preview(e.Diff)
+			return in.Chat.recordTool(ToolActivity{ID: request.RunID + ":" + e.ID, Kind: "tool", Tool: e.Name, Title: e.Name, Status: e.Status, Work: trace})
 		case "tool_rejected":
-			_, err := in.Chat.logRejectedLibraryTool(ctx, e.Name, request.RunID+":"+e.ID, piRequestHasTool(request, e.Name))
-			return err
+			if _, known := libraryToolTitles[e.Name]; known {
+				_, err := in.Chat.logRejectedLibraryTool(ctx, e.Name, request.RunID+":"+e.ID, piRequestHasTool(request, e.Name))
+				return err
+			}
+			if request.WorkTrace {
+				return in.Chat.recordRejectedWorkTool(e.Name, request.RunID+":"+e.ID, nil, piRequestHasTool(request, e.Name))
+			}
 		case "error":
 			workerCanContinue = e.CanContinue
 			if !e.CanContinue && in.Chat.piInvalidateCheckpoint != nil {
@@ -655,23 +681,29 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 		}
 		return nil
-	}, func(name string, args json.RawMessage) ([]any, error) {
+	}, func(name string, args json.RawMessage, toolID string) ([]any, error) {
+		callID := request.RunID + ":" + toolID
 		if !piRequestHasTool(request, name) {
 			if _, known := libraryToolTitles[name]; known {
-				raw, err := in.Chat.logRejectedLibraryTool(ctx, name, id(), false)
+				raw, err := in.Chat.logRejectedLibraryTool(ctx, name, callID, false)
 				if err != nil {
 					return nil, err
 				}
 				return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 			}
+			if request.WorkTrace {
+				if err := in.Chat.recordRejectedWorkTool(name, callID, args, false); err != nil {
+					return nil, err
+				}
+			}
 			return []any{map[string]string{"type": "text", "text": `{"error":"tool_not_allowed","message":"This tool is unavailable. Use an available tool or answer with the evidence already obtained."}`}}, nil
 		}
 
 		if strings.HasPrefix(name, "workspace_") {
-			return in.Chat.callScopedWorkspaceTool(ctx, scopedWorkspace, workPermission, name, args)
+			return in.Chat.callScopedWorkspaceTool(ctx, scopedWorkspace, workPermission, name, args, callID)
 		}
 		if isWebTool(name) {
-			raw, err := in.Chat.callWebTool(ctx, in.Chat.WebAPI, name, args)
+			raw, err := in.Chat.callWebToolID(ctx, in.Chat.WebAPI, name, args, callID)
 			if err != nil {
 				if ctx.Err() != nil || errors.Is(err, context.Canceled) || errorKind(err) == ErrorSave {
 					return nil, err
@@ -682,7 +714,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 		}
 		if _, ok := libraryToolTitles[name]; ok {
-			raw, err := in.Chat.callLibraryTool(ctx, name, args, id(), imports)
+			raw, err := in.Chat.callLibraryTool(ctx, name, args, callID, imports)
 			if err != nil {
 				return nil, err
 			}
@@ -691,7 +723,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if a == nil {
 			return []any{map[string]string{"type": "text", "text": `{"error":"tool_unavailable","message":"Document tools are unavailable in this session."}`}}, nil
 		}
-		v := ToolActivity{ID: id(), Kind: "tool", Tool: name, Title: "读取文档", Target: name, Status: "running"}
+		v := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: "读取文档", Target: name, Status: "running", Work: in.Chat.hostToolTrace(args)}
 		if err := in.Chat.recordTool(v); err != nil {
 			return nil, err
 		}
@@ -704,6 +736,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 		if ctx.Err() != nil {
 			v.Status = "cancelled"
+		}
+		if err == nil {
+			v.workResult(raw)
 		}
 		if e := in.Chat.recordTool(v); e != nil {
 			return nil, e

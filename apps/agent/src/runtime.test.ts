@@ -12,6 +12,7 @@ import {
   SessionManager,
   type FileEntry,
 } from "@earendil-works/pi-coding-agent";
+import { traceResult } from "./work-trace";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const testImage = {
@@ -20,6 +21,19 @@ const testImage = {
   data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC",
 };
 beforeAll(() => execFileSync(process.execPath, ["build.mjs"], { cwd: root }));
+
+test("Work trace summarizes image results without duplicating image bytes", () => {
+  const trace = traceResult(
+    {
+      content: [testImage, { type: "text", text: "Rendered page one" }],
+      structuredContent: testImage,
+    },
+    "read",
+  );
+  expect(trace.result).toEqual({ type: "image", mimeType: "image/png" });
+  expect(trace.text).toBe("Rendered page one");
+  expect(JSON.stringify(trace)).not.toContain(testImage.data);
+});
 
 test("SDK worker bridges only registered tools and resumes accepted history", async () => {
   const requests: any[] = [];
@@ -215,7 +229,14 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
                 },
               ],
             }
-          : { content: [{ type: "text", text: "mcp-ok" }] };
+          : {
+              content: [
+                {
+                  type: "text",
+                  text: JSON.stringify({ status: "mcp-ok", items: [1, 2] }),
+                },
+              ],
+            };
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
   });
@@ -227,8 +248,15 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
       args: {
         command:
           process.platform === "win32"
-            ? "Get-Content -LiteralPath result.txt"
-            : "cat result.txt",
+            ? "Get-Content -LiteralPath result.txt; Start-Sleep -Milliseconds 350; Write-Output done"
+            : "cat result.txt; sleep 0.35; printf '\\ndone\\n'",
+      },
+    },
+    {
+      name: "edit",
+      args: {
+        path: "result.txt",
+        edits: [{ oldText: "workspace-ok", newText: "workspace-reviewed" }],
       },
     },
     { name: "work_marker", args: {} },
@@ -372,7 +400,7 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
       "closed",
     );
     expect(await readFile(join(directory, "result.txt"), "utf8")).toBe(
-      "workspace-ok",
+      "workspace-reviewed",
     );
     const registered = modelRequests[0].tools.map(
       (tool: any) => tool.function.name,
@@ -400,11 +428,45 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
     ])
       expect(finalContext).toContain(value);
     const workStarts = events.filter(
-      (event) => event.type === "workspace_tool" && event.status === "running",
+      (event) =>
+        event.type === "workspace_tool" &&
+        event.status === "running" &&
+        event.args !== undefined,
     );
     expect(workStarts.map((event) => event.name)).toEqual(
       calls.slice(0, -1).map(({ name }) => name),
     );
+    expect(workStarts[0].args).toMatchObject({ path: "result.txt" });
+    const shellEvents = events.filter(
+      (event) => event.type === "workspace_tool" && event.name === shell,
+    );
+    expect(
+      shellEvents.some(
+        (event) =>
+          event.status === "running" && event.text?.includes("workspace-ok"),
+      ),
+    ).toBe(true);
+    expect(shellEvents.at(-1)).toMatchObject({
+      id: shellEvents[0].id,
+      status: "completed",
+      exitCode: 0,
+      text: expect.stringContaining("done"),
+    });
+    expect(
+      events.find(
+        (event) =>
+          event.type === "workspace_tool" &&
+          event.name === "mcp__fixture__ping" &&
+          event.status === "completed",
+      )?.result,
+    ).toEqual({ status: "mcp-ok", items: [1, 2] });
+    const edit = events.find(
+      (event) =>
+        event.type === "workspace_tool" &&
+        event.name === "edit" &&
+        event.status === "completed",
+    );
+    expect(edit?.diff).toContain("workspace-reviewed");
     expect(
       events.some((event) => event.type === "checkpoint" && !event.canContinue),
     ).toBe(true);

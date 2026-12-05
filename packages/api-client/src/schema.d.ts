@@ -6654,6 +6654,17 @@ export interface components {
             updatedAt: string;
             latestRun?: components["schemas"]["ChatRun"];
         };
+        WorkToolTrace: {
+            /** @enum {unknown} */
+            engine: "pi" | "go";
+            request?: string;
+            output?: string;
+            result?: string;
+            diff?: string;
+            exitCode?: number;
+            durationMs?: number;
+            truncated?: boolean;
+        };
         ToolActivity: {
             id: string;
             /** @enum {unknown} */
@@ -6668,6 +6679,7 @@ export interface components {
             detail?: string;
             startedAt: string;
             finishedAt?: string;
+            work?: components["schemas"]["WorkToolTrace"];
         };
         WebSource: {
             id: string;

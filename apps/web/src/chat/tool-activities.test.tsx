@@ -297,3 +297,76 @@ it("keeps one live record for parallel calls and preserves a manually expanded t
     vi.unstubAllGlobals();
   }
 });
+
+it("shows Work request and live output in the same expanded card through failure and a saved reload", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const shell: ToolActivity = {
+    id: "run:shell",
+    kind: "tool",
+    tool: "bash",
+    title: "bash",
+    status: "running",
+    startedAt: "2026-12-04T00:00:00Z",
+    work: {
+      engine: "pi",
+      request: '{"command":"printf start","timeout":30}',
+      output: "start",
+    },
+  };
+  const file: ToolActivity = {
+    id: "run:edit",
+    kind: "tool",
+    tool: "workspace_edit",
+    title: "workspace_edit",
+    status: "completed",
+    startedAt: "2026-12-04T00:00:01Z",
+    work: {
+      engine: "go",
+      request: '{"path":"notes.md"}',
+      diff: "-draft\n+reviewed",
+      result: '{"saved":true}',
+    },
+  };
+  try {
+    await act(async () =>
+      root.render(<ToolActivities tools={[shell, file]} />),
+    );
+    const [command, edit] = host.querySelectorAll("button");
+    expect(command.textContent).toContain("printf start");
+    expect(edit.textContent).toContain("notes.md");
+    await act(async () => command.click());
+    expect(host.textContent).toContain("请求参数");
+    expect(host.textContent).toContain("实时输出");
+    const failed: ToolActivity = {
+      ...shell,
+      status: "failed",
+      work: { ...shell.work!, output: "missing file", exitCode: 1 },
+    };
+    await act(async () =>
+      root.render(<ToolActivities tools={[failed, file]} />),
+    );
+    expect(command.getAttribute("aria-expanded")).toBe("true");
+    expect(host.textContent).toContain("missing file");
+    expect(host.textContent).toContain("退出码 1");
+    await act(async () =>
+      root.render(
+        <ToolActivities
+          key="reload"
+          tools={JSON.parse(JSON.stringify([failed, file]))}
+        />,
+      ),
+    );
+    const reloaded = host.querySelectorAll("button")[1];
+    await act(async () => reloaded.click());
+    expect(host.textContent).toContain("文件改动");
+    expect(host.textContent).toContain("+reviewed");
+    expect(host.textContent).toContain('"saved": true');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

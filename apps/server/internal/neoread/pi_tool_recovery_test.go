@@ -54,7 +54,7 @@ func TestPiOversizedArgumentsReturnResultWithoutExecuting(t *testing.T) {
 	}
 	t.Setenv("NEOREAD_AGENT", worker)
 	executed := 0
-	result, err := runPiWorker(t.Context(), root, piRequest{Version: 1, RunID: "run"}, nil, func(string, json.RawMessage) ([]any, error) { executed++; return nil, nil })
+	result, err := runPiWorker(t.Context(), root, piRequest{Version: 1, RunID: "run"}, nil, func(string, json.RawMessage, string) ([]any, error) { executed++; return nil, nil })
 	if err != nil || result.Text != "done" || executed != 0 {
 		t.Fatalf("result=%+v err=%v executed=%d", result, err, executed)
 	}
@@ -74,7 +74,7 @@ func TestPiWorkerCorrelationFailuresRemainFatal(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("NEOREAD_AGENT", worker)
-			_, err := runPiWorker(t.Context(), root, piRequest{Version: 1, RunID: "run"}, nil, func(string, json.RawMessage) ([]any, error) {
+			_, err := runPiWorker(t.Context(), root, piRequest{Version: 1, RunID: "run"}, nil, func(string, json.RawMessage, string) ([]any, error) {
 				return []any{map[string]string{"type": "text", "text": "ok"}}, nil
 			})
 			if errorKind(err) != ErrorProtocol {

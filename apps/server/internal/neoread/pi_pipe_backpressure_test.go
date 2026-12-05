@@ -61,7 +61,7 @@ rl.on('line', line => {
 			checkpoints++
 		}
 		return nil
-	}, func(string, json.RawMessage) ([]any, error) {
+	}, func(string, json.RawMessage, string) ([]any, error) {
 		tools++
 		return []any{map[string]string{"type": "text", "text": strings.Repeat("p", 2<<20)}}, nil
 	})

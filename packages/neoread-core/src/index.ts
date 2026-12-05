@@ -733,6 +733,16 @@ export interface ImageAttachment {
   label: string;
   caption?: string;
 }
+export interface WorkToolTrace {
+  engine: "pi" | "go";
+  request?: string;
+  output?: string;
+  result?: string;
+  diff?: string;
+  exitCode?: number;
+  durationMs?: number;
+  truncated?: boolean;
+}
 export interface ToolActivity {
   id: string;
   kind: "search" | "web" | "tool";
@@ -750,6 +760,7 @@ export interface ToolActivity {
   detail?: string;
   startedAt: string;
   finishedAt?: string;
+  work?: WorkToolTrace;
 }
 export interface WebSource {
   id: string;

@@ -8513,6 +8513,22 @@
                   "latestRun": { "$ref": "#/components/schemas/ChatRun" },
                 },
             },
+          "WorkToolTrace":
+            {
+              "type": "object",
+              "required": ["engine"],
+              "properties":
+                {
+                  "engine": { "enum": ["pi", "go"] },
+                  "request": { "type": "string" },
+                  "output": { "type": "string" },
+                  "result": { "type": "string" },
+                  "diff": { "type": "string" },
+                  "exitCode": { "type": "integer" },
+                  "durationMs": { "type": "integer" },
+                  "truncated": { "type": "boolean" },
+                },
+            },
           "ToolActivity":
             {
               "type": "object",
@@ -8531,6 +8547,7 @@
                   "detail": { "type": "string" },
                   "startedAt": { "type": "string" },
                   "finishedAt": { "type": "string" },
+                  "work": { "$ref": "#/components/schemas/WorkToolTrace" },
                 },
             },
           "WebSource":

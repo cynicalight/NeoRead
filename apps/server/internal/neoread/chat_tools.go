@@ -12,16 +12,17 @@ import (
 
 // ToolActivity is a presentation-safe execution record, never raw RPC data.
 type ToolActivity struct {
-	ID         string `json:"id"`
-	Kind       string `json:"kind"`
-	Tool       string `json:"tool"`
-	Title      string `json:"title"`
-	Target     string `json:"target,omitempty"`
-	URL        string `json:"url,omitempty"`
-	Status     string `json:"status"`
-	Detail     string `json:"detail,omitempty"`
-	StartedAt  string `json:"startedAt"`
-	FinishedAt string `json:"finishedAt,omitempty"`
+	ID         string         `json:"id"`
+	Kind       string         `json:"kind"`
+	Tool       string         `json:"tool"`
+	Title      string         `json:"title"`
+	Target     string         `json:"target,omitempty"`
+	URL        string         `json:"url,omitempty"`
+	Status     string         `json:"status"`
+	Detail     string         `json:"detail,omitempty"`
+	StartedAt  string         `json:"startedAt"`
+	FinishedAt string         `json:"finishedAt,omitempty"`
+	Work       *WorkToolTrace `json:"work,omitempty"`
 }
 type WebSource struct {
 	ID          string `json:"id"`
@@ -113,6 +114,19 @@ func (c *chatInput) recordTool(v ToolActivity) error {
 			}
 			if v.Detail == "" {
 				v.Detail = old.Detail
+			}
+			if old.Work != nil && v.Work != nil && v.Work != old.Work {
+				trace := *v.Work
+				if trace.Request == "" {
+					trace.Request = old.Work.Request
+				}
+				if trace.Output == "" {
+					trace.Output = old.Work.Output
+				}
+				trace.Truncated = trace.Truncated || old.Work.Truncated
+				v.Work = &trace
+			} else if v.Work == nil {
+				v.Work = old.Work
 			}
 			v.StartedAt = old.StartedAt
 			break

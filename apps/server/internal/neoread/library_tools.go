@@ -115,7 +115,7 @@ func libraryScope(library string) string {
 }
 
 func (c *chatInput) callLibraryTool(ctx context.Context, name string, args json.RawMessage, callID string, imports *libraryImportRequest) (json.RawMessage, error) {
-	return c.executeLibraryTool(ctx, name, callID, func(report *libraryToolReport) (any, error) {
+	return c.executeLibraryTool(ctx, name, callID, args, func(report *libraryToolReport) (any, error) {
 		report.add("argumentBytes", len(args))
 		if len(args) > defaultToolArgumentMaxBytes {
 			return nil, invalidLibraryArgs("arguments_too_large", "工具参数过长，请缩短搜索词或文档引用。")
@@ -125,7 +125,7 @@ func (c *chatInput) callLibraryTool(ctx context.Context, name string, args json.
 }
 
 func (c *chatInput) logRejectedLibraryTool(ctx context.Context, name, callID string, registered bool) (json.RawMessage, error) {
-	return c.executeLibraryTool(ctx, name, callID, func(_ *libraryToolReport) (any, error) {
+	return c.executeLibraryTool(ctx, name, callID, nil, func(_ *libraryToolReport) (any, error) {
 		if registered {
 			return nil, invalidLibraryArgs("worker_rejected_arguments", "工具参数未通过校验，请检查必填项、参数类型和取值。")
 		}
@@ -139,8 +139,8 @@ func (c *chatInput) logRejectedLibraryTool(ctx context.Context, name, callID str
 	})
 }
 
-func (c *chatInput) executeLibraryTool(ctx context.Context, name, callID string, execute func(*libraryToolReport) (any, error)) (json.RawMessage, error) {
-	activity := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: libraryToolTitles[name], Status: "running"}
+func (c *chatInput) executeLibraryTool(ctx context.Context, name, callID string, args json.RawMessage, execute func(*libraryToolReport) (any, error)) (json.RawMessage, error) {
+	activity := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: libraryToolTitles[name], Status: "running", Work: c.hostToolTrace(args)}
 	if err := c.recordTool(activity); err != nil {
 		return nil, err
 	}
@@ -186,6 +186,7 @@ func (c *chatInput) executeLibraryTool(ctx context.Context, name, callID string,
 	fields := report.logFields("status", outcome, "phase", phase, "reasonCode", reason, "errorCode", code,
 		"durationMs", time.Since(started).Milliseconds())
 	c.server.diagnosticEvent(level, "chat.library_tool.finish", append(fields, report.fields...)...)
+	activity.workResult(raw)
 	if err := c.recordTool(activity); err != nil {
 		return nil, err
 	}

@@ -28,7 +28,7 @@ func (s *Server) StartPiWorker(ctx context.Context) {
 	s.piWorker.start(ctx, s.Store.Root)
 }
 
-func (s *Server) runPiGeneration(ctx context.Context, request piRequest, event func(piEvent) error, tool func(string, json.RawMessage) ([]any, error)) (piEvent, error) {
+func (s *Server) runPiGeneration(ctx context.Context, request piRequest, event func(piEvent) error, tool piToolHandler) (piEvent, error) {
 	if err := ctx.Err(); err != nil {
 		return piEvent{}, err
 	}

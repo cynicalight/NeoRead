@@ -70,6 +70,10 @@ if (
   void import("./chat/WebSearchPreview").then(({ default: Preview }) =>
     root.render(<Preview />),
   );
+} else if (import.meta.env.DEV && location.pathname === "/__work-trace") {
+  void import("./chat/WorkTracePreview").then(({ default: Preview }) =>
+    root.render(<Preview />),
+  );
 } else if (import.meta.env.DEV && location.pathname === "/__link-preview") {
   void import("./LinkPreviewDemo").then(({ default: Preview }) =>
     root.render(<Preview />),

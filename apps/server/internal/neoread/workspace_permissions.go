@@ -238,8 +238,8 @@ func replaceWorkspaceText(root *os.Root, path, content string) error {
 	return nil
 }
 
-func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name string, args json.RawMessage) ([]any, error) {
-	activity := ToolActivity{ID: id(), Kind: "tool", Tool: name, Title: name, Status: "running"}
+func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name string, args json.RawMessage, callID string) ([]any, error) {
+	activity := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: name, Status: "running", Work: c.hostToolTrace(args)}
 	if err := c.recordTool(activity); err != nil {
 		return nil, err
 	}
@@ -260,11 +260,23 @@ func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, 
 	if ctx.Err() != nil {
 		activity.Status = "cancelled"
 	}
+	raw := json.RawMessage(jsonText(result))
+	activity.workResult(raw)
+	if activity.Work != nil && name == "workspace_edit" && err == nil {
+		var edit workspaceFileArgs
+		if json.Unmarshal(args, &edit) == nil && edit.NewText != nil {
+			// These ranges were validated and actually replaced by the tool.
+			change := "-" + strings.ReplaceAll(edit.OldText, "\n", "\n-") + "\n+" + strings.ReplaceAll(*edit.NewText, "\n", "\n+")
+			trace := *activity.Work
+			trace.Diff = trace.preview(change)
+			activity.Work = &trace
+		}
+	}
 	if err := c.recordTool(activity); err != nil {
 		return nil, err
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return []any{map[string]string{"type": "text", "text": jsonText(result)}}, nil
+	return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 }

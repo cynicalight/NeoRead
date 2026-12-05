@@ -33,6 +33,7 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { Type } from "typebox";
+import { traceJSON, traceResult } from "./work-trace";
 
 export interface AgentRequest {
   version: 1;
@@ -41,6 +42,7 @@ export interface AgentRequest {
   mode?: "prompt" | "continue";
   durableCheckpoints?: boolean;
   workspace?: { directory: string; agentDir: string };
+  workTrace?: boolean;
   disableRetry?: boolean;
   system: string;
   model: Model<Api>;
@@ -419,31 +421,61 @@ export async function runAgent(
   const hasLibraryTools = input.tools.some((tool) =>
     tool.name.startsWith("library_"),
   );
+  const lastToolPreview = new Map<string, number>();
   const unsubscribe = session.subscribe((event) => {
     if (
       workspace &&
+      !signal.aborted &&
       (event.type === "tool_execution_start" ||
+        event.type === "tool_execution_update" ||
         event.type === "tool_execution_end") &&
       !bridgedTools.has(event.toolName)
     ) {
-      emit({
-        type: "workspace_tool",
-        id: event.toolCallId,
-        name: event.toolName,
-        status:
-          event.type === "tool_execution_start"
-            ? "running"
-            : event.isError
-              ? "failed"
-              : "completed",
-      });
+      if (event.type === "tool_execution_start") {
+        const args = traceJSON(event.args);
+        emit({
+          type: "workspace_tool",
+          id: event.toolCallId,
+          name: event.toolName,
+          status: "running",
+          args: args.value,
+          truncated: args.truncated,
+        });
+      } else if (event.type === "tool_execution_update") {
+        const now = performance.now();
+        if (now - (lastToolPreview.get(event.toolCallId) ?? -Infinity) >= 125) {
+          const preview = traceResult(event.partialResult, event.toolName);
+          if (preview.text || preview.result !== undefined || preview.diff) {
+            lastToolPreview.set(event.toolCallId, now);
+            emit({
+              type: "workspace_tool",
+              id: event.toolCallId,
+              name: event.toolName,
+              status: "running",
+              ...preview,
+            });
+          }
+        }
+      } else if (event.type === "tool_execution_end") {
+        lastToolPreview.delete(event.toolCallId);
+        emit({
+          type: "workspace_tool",
+          id: event.toolCallId,
+          name: event.toolName,
+          status: event.isError ? "failed" : "completed",
+          durationMs: event.durationMs,
+          ...traceResult(event.result, event.toolName),
+        });
+      }
     }
     if (
-      hasLibraryTools &&
+      (hasLibraryTools || input.workTrace) &&
       event.type === "tool_execution_end" &&
       event.isError &&
       event.durationMs === undefined &&
-      event.toolName.startsWith("library_") &&
+      (event.toolName.startsWith("library_") ||
+        (input.workTrace &&
+          (!workspace || bridgedTools.has(event.toolName)))) &&
       !signal.aborted
     ) {
       // Pi can reject a tool before execute() sends anything to Go. Do not

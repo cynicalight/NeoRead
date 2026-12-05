@@ -27,6 +27,7 @@ import {
 } from "@neoread/ui/components/trace";
 import { openExternalLink } from "../reading-links";
 import { Thinking } from "./Thinking";
+import { WorkToolCard } from "./WorkToolCard";
 
 const states: Record<ToolActivity["status"], string | undefined> = {
   running: "执行中",
@@ -163,6 +164,35 @@ export function ToolActivities({
   thinking?: ComponentProps<typeof Thinking>;
 }) {
   const [open, setOpen] = useState<boolean>();
+  if (tools.some((tool) => tool.work)) {
+    return (
+      <Trace className="mb-3">
+        {thinking && <Thinking {...thinking} />}
+        {tools.map((tool) =>
+          tool.work ? (
+            <WorkToolCard
+              key={tool.id}
+              tool={tool}
+              work={tool.work}
+              title={action(tool)}
+              target={displayTarget(tool)}
+              icon={<ToolIcon tool={tool} />}
+              elapsed={duration(tool)}
+            />
+          ) : (
+            <ToolStep key={tool.id} tool={tool} />
+          ),
+        )}
+        {sources.map((source) => (
+          <WebLink
+            key={source.id}
+            url={source.url}
+            title={source.title || source.url}
+          />
+        ))}
+      </Trace>
+    );
+  }
   const counts = new Map<string, number>();
   const finished = new Map<ToolActivity["status"], number>();
   let current: ToolActivity | undefined;
