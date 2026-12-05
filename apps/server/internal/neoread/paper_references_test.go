@@ -106,6 +106,23 @@ func TestBibliographyAuthorYearAndAmbiguity(t *testing.T) {
 	}
 }
 
+func TestBibliographyKeepsUnnumberedVenueContinuations(t *testing.T) {
+	for _, label := range []string{"reference", "reference_content"} {
+		t.Run(label, func(t *testing.T) {
+			blocks := []PDFBlock{
+				{Label: label, Text: "Smith, A. Learning Graphs at Scale."},
+				{Label: label, Text: "International Conference on Learning Representations, 2024."},
+				{Label: label, Text: "Jane Jones and Alex Brown. 2025. Other Topics in Graphs."},
+			}
+			entries := bibliographyEntries(blocks)
+			entry, err := findBibliographyEntry(entries, "author:Smith:2024")
+			if len(entries) != 2 || err != nil || entry.text != blocks[0].Text+" "+blocks[1].Text {
+				t.Fatalf("entries: %+v, match: %+v, err: %v", entries, entry, err)
+			}
+		})
+	}
+}
+
 func TestBibliographyAuthorYearWithNumericLabels(t *testing.T) {
 	for _, prefix := range []string{"9.", "10.", "[10]"} {
 		reference := prefix + " Smith, A. 2024. Alpha Research Paper."

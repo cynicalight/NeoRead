@@ -35,7 +35,12 @@ type bibliographyEntry struct {
 var bibliographyNumber = regexp.MustCompile(`(?:^|\s)\[([0-9]{1,4})\]|(?m:^|[ \t]+)([0-9]{1,4})\.`)
 var bibliographyYear = regexp.MustCompile(`\b(?:19|20)[0-9]{2}[a-z]?\b`)
 var bibliographyDateAfterAuthor = regexp.MustCompile(`(?:\.\s+|\(\s*)((?:19|20)[0-9]{2}[a-z]?)\b`)
-var bibliographyAuthorLine = regexp.MustCompile(`^[\p{L}][\p{L}\p{M}'’.-]*(?:,|\s+[\p{L}])`)
+var bibliographyLeadingDate = regexp.MustCompile(`^[ .,\t]*\(?((?:19|20)[0-9]{2}[a-z]?)\b`)
+
+const bibliographyNaturalName = `[\p{L}][\p{L}\p{M}'’.-]*(?:[ \t]+[\p{L}][\p{L}\p{M}'’.-]*){0,3}`
+
+var bibliographyNaturalAuthors = regexp.MustCompile(`^` + bibliographyNaturalName +
+	`(?:(?:\s*,\s*(?:(?:and|&)\s+)?|\s+(?:and|&)\s+)` + bibliographyNaturalName + `)*(?:\s+et al)?$`)
 var bibliographyAuthorSeparator = regexp.MustCompile(`(?i),|\s+(?:and|et\s+al\.?)\b|\s+&\s+`)
 var bibliographyIdentifier = regexp.MustCompile(`(?i)\b(?:https?://|arxiv\s*:|doi\s*:)\S+`)
 var referenceArXivVersion = regexp.MustCompile(`(?i)v[0-9]+$`)
@@ -130,7 +135,7 @@ func bibliographyEntries(blocks []PDFBlock) []bibliographyEntry {
 			for i, part := range scholar.SplitAuthorDateReferences(line) {
 				// Explicit author/date boundaries start new entries. Otherwise,
 				// continuation lines stay attached to their preceding entry.
-				start := i > 0 || bibliographyAuthorLine.MatchString(part) && bibliographyYear.MatchString(part)
+				start := i > 0 || startsUnnumberedBibliographyEntry(part)
 				appendText(part, "", start)
 			}
 		}
@@ -138,7 +143,19 @@ func bibliographyEntries(blocks []PDFBlock) []bibliographyEntry {
 	return entries
 }
 
-func bibliographyAuthors(text string) string {
+func startsUnnumberedBibliographyEntry(text string) bool {
+	text = strings.TrimSpace(text)
+	if scholar.CitationInitialsAuthors(text) != "" {
+		return true
+	}
+	authors, remainder := bibliographyNaturalAuthorPrefix(text)
+	if date := bibliographyDateAfterAuthor.FindStringIndex(authors); date != nil {
+		return bibliographyNaturalAuthors.MatchString(strings.TrimSpace(authors[:date[0]]))
+	}
+	return remainder != "" && bibliographyYear.MatchString(text) && bibliographyNaturalAuthors.MatchString(authors)
+}
+
+func bibliographyNaturalAuthorPrefix(text string) (authors, remainder string) {
 	for offset := 0; offset < len(text); {
 		next := strings.Index(text[offset:], ". ")
 		if next < 0 {
@@ -147,17 +164,39 @@ func bibliographyAuthors(text string) string {
 		next += offset
 		words := referenceWords(text[:next])
 		if len(words) > 0 && utf8.RuneCountInString(words[len(words)-1]) > 1 {
-			return text[:next]
+			return text[:next], text[next+1:]
 		}
 		offset = next + 2
 	}
-	return text
+	return text, ""
 }
 
 func referenceWords(text string) []string {
 	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsMark(r) && !unicode.IsNumber(r) && !strings.ContainsRune("-'’", r)
 	})
+}
+
+func bibliographyAuthorsAndYear(body string) (authors, year string) {
+	authors = scholar.CitationInitialsAuthors(body)
+	var remainder string
+	if authors != "" {
+		remainder = body[len(authors):]
+	} else {
+		authors, remainder = bibliographyNaturalAuthorPrefix(body)
+	}
+	if date := bibliographyDateAfterAuthor.FindStringSubmatch(authors); date != nil {
+		return authors, date[1]
+	}
+	if date := bibliographyLeadingDate.FindStringSubmatch(remainder); date != nil {
+		return authors, date[1]
+	}
+	// Some styles place the publication year after the title or venue.
+	years := bibliographyYear.FindAllString(bibliographyIdentifier.ReplaceAllString(body, ""), -1)
+	if len(years) > 0 {
+		return authors, years[len(years)-1]
+	}
+	return authors, ""
 }
 
 func findBibliographyEntry(entries []bibliographyEntry, label string) (bibliographyEntry, error) {
@@ -171,18 +210,8 @@ func findBibliographyEntry(entries []bibliographyEntry, label string) (bibliogra
 			if entry.label != "" {
 				body = scholar.StripCitationNumber(body)
 			}
-			authors := bibliographyAuthors(body)
+			authors, publicationYear := bibliographyAuthorsAndYear(body)
 			firstAuthor := bibliographyAuthorSeparator.Split(authors, 2)[0]
-			var publicationYear string
-			if date := bibliographyDateAfterAuthor.FindStringSubmatch(authors); date != nil {
-				publicationYear = date[1]
-			} else {
-				// In numbered styles the publication year generally follows the title.
-				years := bibliographyYear.FindAllString(bibliographyIdentifier.ReplaceAllString(body, ""), -1)
-				if len(years) > 0 {
-					publicationYear = years[len(years)-1]
-				}
-			}
 			match = publicationYear == year && slices.Contains(referenceWords(firstAuthor), strings.ToLower(author))
 		}
 		if match {

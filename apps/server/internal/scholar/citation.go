@@ -56,6 +56,11 @@ func StripCitationNumber(reference string) string {
 	return citationNumberPrefix.ReplaceAllString(strings.TrimSpace(reference), "")
 }
 
+// CitationInitialsAuthors returns the leading surname-first author list.
+func CitationInitialsAuthors(reference string) string {
+	return citationAuthorPrefix.FindString(reference)
+}
+
 // CitationTitle extracts a title from a recognized bibliography format.
 func CitationTitle(reference string) string {
 	// Quoted titles are common in IEEE bibliographies.
@@ -71,8 +76,8 @@ func CitationTitle(reference string) string {
 	}
 	text := StripCitationNumber(reference)
 	// In surname-first lists the last initial's period can also end the author list.
-	if authors := citationAuthorPrefix.FindStringIndex(text); authors != nil {
-		return citationTitleAfterAuthors(text[authors[1]:])
+	if authors := CitationInitialsAuthors(text); authors != "" {
+		return citationTitleAfterAuthors(text[len(authors):])
 	}
 
 	// Skip initials in natural-order names, then the author sentence.
