@@ -7,7 +7,7 @@ import {
   type DocumentChatSession,
   type Message,
 } from "@neoread/core";
-import { api } from "@neoread/api";
+import { api, RequestError } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { Toggle } from "@neoread/ui/components/toggle";
 import { Separator } from "@neoread/ui/components/separator";
@@ -182,12 +182,20 @@ export function ExportDocumentDialog({
       const histories = await Promise.all(
         allSessions.map(({ id }) => messagesFor(id)),
       );
-      return [
-        marks,
-        histories.flatMap((history) =>
-          history.filter((message) => answerIds.has(message.id)),
-        ),
-      ];
+      const answers = histories.flatMap((history) =>
+        history.filter((message) => answerIds.has(message.id)),
+      );
+      for (const answer of answers) answerIds.delete(answer.id);
+      for (const mark of marks) {
+        if (!mark.answerId || !answerIds.delete(mark.answerId)) continue;
+        try {
+          answers.push(await api.annotationAnswer(doc.id, mark.id, signal));
+        } catch (error) {
+          if (!(error instanceof RequestError && error.status === 404))
+            throw error;
+        }
+      }
+      return [marks, answers];
     };
     const loadChat = async () => {
       const chosen = selectedSessions ?? (await sessionsOf());

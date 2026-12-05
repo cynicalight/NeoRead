@@ -41,11 +41,7 @@ type toolCompletionResult struct {
 
 func documentAPITools(vision ...bool) []any {
 	var tools []any
-	definitions := documentTextToolDefinitions
-	if len(vision) > 0 && vision[0] {
-		definitions = documentToolDefinitions
-	}
-	for _, d := range definitions {
+	for _, d := range chatTools.selectTools(len(vision) > 0 && vision[0], toolGroupReading, toolGroupUserDataRead, toolGroupProposal) {
 		tools = append(tools, map[string]any{"type": "function", "function": map[string]any{"name": d.Name, "description": d.Description, "parameters": d.Schema}})
 	}
 	return tools
@@ -194,7 +190,7 @@ func readToolCompletionWithConnection(ctx context.Context, r io.Reader, c APICon
 				}
 				if !c.InvalidArguments {
 					c.Function.Arguments += part.Function.Arguments
-					if len(c.Function.Arguments) > 4096 {
+					if len(c.Function.Arguments) > toolArgumentMaxBytes(c.Function.Name) {
 						c.InvalidArguments = true
 						c.Function.Arguments = "{}"
 					}
@@ -272,6 +268,7 @@ func toolCompletion(ctx context.Context, c APIConnection, req completionRequest,
 }
 func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
 	a := in.Chat.Agent
+	a.chat = in.Chat
 	provider := in.UsageProvider
 	if provider == "" {
 		provider = "api"
@@ -280,16 +277,18 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 	a.canViewPages = req.Vision && req.Tools
 	req.PageImageData = a.pageImageData
 	a.Mode = "agent"
-	a.usageSink = in.UsageSink
 	if err := a.prepareReading(ctx, in); err != nil {
 		return GenerateResult{}, err
 	}
 	a.updateContextWindow(req.ContextWindow, 0, "api_models")
-	key := "document-api-v3\n" + resolveAPIEndpoint(c).Protocol + "\n" + c.URL + "\n" + c.Key + "\n" + req.Model + "\n" + req.Effort
+	a.usageSink = in.Chat.turnUsageSink(req.Model, a.contextTokens, in.UsageSink)
+	base := "document-api-v3\n" + resolveAPIEndpoint(c).Protocol + "\n" + piConnectionIdentity(c) + "\n" + req.Model
+	suffix := ""
 	if req.Vision {
-		key += "\nvision"
+		suffix = "\nvision"
 	}
-	missed, err := a.beginConversation(ctx, in, sourceKey(key))
+	key, legacy := documentConversationKeys(base, suffix)
+	missed, err := a.beginConversation(ctx, in, key, legacy...)
 	if err != nil {
 		return GenerateResult{}, err
 	}
@@ -348,7 +347,7 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 		}
 		var response toolCompletionResult
 		roundReasoning := false
-		_, err = trackModelUsage(UsageCall{Provider: provider}, in.UsageSink, nil, func(send func(ProviderEvent) error) (GenerateResult, error) {
+		_, err = trackModelUsage(UsageCall{Provider: provider}, a.usageSink, nil, func(send func(ProviderEvent) error) (GenerateResult, error) {
 			var e error
 			response, e = toolCompletion(ctx, c, req, messages, tools, toolStreamCallbacks{Draft: func(text string, reset bool) error {
 				if emit == nil {
@@ -407,6 +406,11 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 				budget := a.readingBudget()
 				a.mu.Unlock()
 				raw = json.RawMessage(jsonText(map[string]any{"error": "invalid_arguments", "message": "Tool arguments were invalid or exceeded the size limit. Correct or shorten them, or use available evidence.", "budget": budget}))
+			} else if tool, ok := chatTools.lookup(call.Function.Name); ok && (tool.Group == toolGroupUserDataRead || tool.Group == toolGroupProposal) {
+				raw, err = tool.execute(ctx, agentToolContext{chat: in.Chat, document: a}, json.RawMessage(call.Function.Arguments))
+				if err != nil {
+					return GenerateResult{}, err
+				}
 			} else {
 				raw, e = a.call(ctx, call.Function.Name, json.RawMessage(call.Function.Arguments))
 			}

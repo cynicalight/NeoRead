@@ -30,3 +30,44 @@ it("posts continuation to the original run without resending question or history
   controller.abort();
   expect(init.signal.aborted).toBe(true);
 });
+
+it("authenticates library turns and replays the same event contract by run ID", async () => {
+  configureAPI("library-token");
+  const signal = new AbortController().signal;
+  const fetch = vi.fn(
+    async () => new Response('event: done\ndata: {"ok":true}\n\n'),
+  );
+  vi.stubGlobal("fetch", fetch);
+  const input = {
+    question: "compare",
+    mentions: [{ kind: "document" as const, id: "doc", label: "Paper" }],
+  };
+  const emit = vi.fn();
+  await api.streamLibraryChat("session/1", input, signal, emit);
+  await api.streamLibraryChatRun("run/1", signal, emit);
+  expect(fetch).toHaveBeenNthCalledWith(
+    1,
+    "/api/library/chat-sessions/session%2F1/chat",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+      headers: {
+        Authorization: "Bearer library-token",
+        "Content-Type": "application/json",
+      },
+      signal,
+    },
+  );
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    "/api/library/chat-runs/run%2F1/stream",
+    {
+      headers: { Authorization: "Bearer library-token" },
+      signal,
+    },
+  );
+  expect(emit.mock.calls).toEqual([
+    [{ event: "done", data: { ok: true } }],
+    [{ event: "done", data: { ok: true } }],
+  ]);
+});

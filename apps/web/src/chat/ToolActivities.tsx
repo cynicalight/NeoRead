@@ -5,10 +5,15 @@ import {
   Check,
   CircleSlash,
   CircleX,
-  Globe,
   FileText,
-  Folder,
+  FolderTree,
+  Globe,
+  Highlighter,
+  Link2,
   ListChecks,
+  ListFilter,
+  NotebookPen,
+  Folder,
   Plug,
   Search,
   Terminal,
@@ -43,23 +48,28 @@ const states: Record<ToolActivity["status"], string | undefined> = {
   unavailable: "此网址无法读取",
   deferred: "暂未取得结果",
 };
-const documentTools = new Set([
-  "get_outline",
-  "search_document",
-  "read_passage",
-  "read_pdf_pages",
+const readingTool = { title: "读取文档", Icon: BookOpen };
+const documentTools = new Map([
+  ["get_outline", readingTool],
+  ["search_document", readingTool],
+  ["read_passage", readingTool],
+  ["read_pdf_pages", readingTool],
+  ["list_library_taxonomy", { title: "查看书库分类与标签", Icon: FolderTree }],
+  ["filter_papers", { title: "按条件筛选论文", Icon: ListFilter }],
+  ["get_paper_metadata", { title: "查看论文信息", Icon: FileText }],
+  ["get_paper_note", { title: "读取论文笔记", Icon: NotebookPen }],
+  ["list_annotations", { title: "查看论文批注", Icon: Highlighter }],
+  ["propose_paper_edits", { title: "生成论文修改提案", Icon: FileText }],
+  ["propose_note_update", { title: "生成笔记更新提案", Icon: NotebookPen }],
+  ["propose_annotation", { title: "生成批注提案", Icon: Highlighter }],
+  ["list_related_papers", { title: "查看关联论文", Icon: Link2 }],
 ]);
-function isDocumentTool(tool: ToolActivity) {
-  const parts = tool.tool.split("/");
-  return (
-    tool.kind === "tool" &&
-    (parts.length === 1 ||
-      (parts.length === 2 && parts[0] === "neoread_document")) &&
-    documentTools.has(parts.at(-1)!)
-  );
+function documentTool(tool: ToolActivity) {
+  if (tool.kind === "tool")
+    return documentTools.get(tool.tool.replace(/^neoread_document\//, ""));
 }
 function displayTarget(tool: ToolActivity) {
-  if (!isDocumentTool(tool)) {
+  if (!documentTool(tool)) {
     if (tool.target) return tool.target;
     if (tool.kind === "web" && tool.url && /^https?:\/\//i.test(tool.url)) {
       try {
@@ -71,7 +81,11 @@ function displayTarget(tool: ToolActivity) {
     }
     return undefined;
   }
-  if (!tool.target || documentTools.has(tool.target)) return undefined;
+  if (
+    !tool.target ||
+    documentTools.has(tool.target.replace(/^neoread_document\//, ""))
+  )
+    return undefined;
   return tool.target
     .split(" · ")[0]
     .replace(/第\s*(\d+)\s*[-–—]\s*(\d+)\s*页/g, (match, first, last) =>
@@ -113,7 +127,7 @@ function workspaceToolTitle(tool: ToolActivity) {
 }
 
 const action = (tool: ToolActivity) =>
-  isDocumentTool(tool) ? "读取文档" : (workspaceToolTitle(tool) ?? tool.title);
+  documentTool(tool)?.title ?? workspaceToolTitle(tool) ?? tool.title;
 
 function toolLabel(tool: ToolActivity, target: string | undefined) {
   return [states[tool.status], action(tool), target]
@@ -141,6 +155,8 @@ function ToolIcon({ tool }: { tool: ToolActivity }) {
   }
   if (tool.kind === "search") return <Search />;
   if (tool.kind === "web") return <Globe />;
+  const Icon = documentTool(tool)?.Icon;
+  if (Icon) return <Icon />;
   if (workspaceToolTitle(tool)) {
     if (tool.tool === "bash" || tool.tool === "powershell") return <Terminal />;
     if (tool.tool.startsWith("mcp__")) return <Plug />;

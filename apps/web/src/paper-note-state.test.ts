@@ -4,6 +4,9 @@ import { reportDiagnostic } from "./diagnostics";
 import { api } from "@neoread/api";
 import {
   getPaperNote,
+  hasUnsavedPaperNote,
+  syncExternalPaperNote,
+  withExternalPaperNoteWrites,
   importWithPaperNotes,
   flushPaperNotes,
   hasPendingPaperNotes,
@@ -49,6 +52,121 @@ beforeEach(() => {
   takePaperNoteSaveWarning();
 });
 afterEach(() => vi.useRealTimers());
+it("checks and syncs unloaded notes without fetching, and updates a subscribed editor", async () => {
+  syncExternalPaperNote("unopened", { body: "external" });
+  expect(hasUnsavedPaperNote("unopened")).toBe(false);
+  expect(api.documentNote).not.toHaveBeenCalled();
+  const { entry, release } = await note();
+  const listener = vi.fn();
+  const unsubscribe = entry.subscribe(listener);
+  syncExternalPaperNote(entry.id, { body: "external" });
+  expect(entry.getSnapshot()).toMatchObject({
+    body: "external",
+    status: "saved",
+  });
+  expect(listener).toHaveBeenCalledOnce();
+  entry.edit("draft");
+  expect(hasUnsavedPaperNote(entry.id)).toBe(true);
+  syncExternalPaperNote(entry.id, { body: "updated" });
+  expect(entry.getSnapshot()).toMatchObject({ body: "draft", status: "dirty" });
+  entry.edit("updated");
+  expect(hasUnsavedPaperNote(entry.id)).toBe(false);
+  entry.edit("another draft");
+  syncExternalPaperNote(entry.id, { body: "confirmed" }, { force: true });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(entry.getSnapshot()).toMatchObject({
+    body: "confirmed",
+    status: "saved",
+  });
+  expect(api.saveDocumentNote).not.toHaveBeenCalled();
+  unsubscribe();
+  release();
+});
+it("keeps a newer external snapshot when an earlier initial fetch returns", async () => {
+  const request = deferred();
+  vi.mocked(api.documentNote).mockReturnValueOnce(request.promise);
+  const entry = getPaperNote("loading-" + ++id);
+  const release = entry.subscribe(() => {});
+  const loading = entry.load();
+  syncExternalPaperNote(entry.id, { body: "confirmed" });
+  request.resolve("stale");
+  await loading;
+  expect(entry.getSnapshot().body).toBe("confirmed");
+  release();
+});
+it("does not restore a stale pre-proposal note when a recovery read finishes later", async () => {
+  const { entry, release } = await note();
+  vi.mocked(api.documentNote).mockRejectedValueOnce(new Error("offline"));
+  await entry.synchronize(async () => {});
+  const request = deferred();
+  vi.mocked(api.documentNote).mockReturnValueOnce(request.promise);
+  const refreshing = entry.load();
+  syncExternalPaperNote(entry.id, { body: "new" });
+  request.resolve("a much longer stale snapshot");
+  await refreshing;
+  expect(entry.getSnapshot()).toMatchObject({ body: "new", status: "saved" });
+  release();
+});
+it("orders a forced apply after an in-flight save and protects edits typed after confirmation", async () => {
+  const { entry, release } = await note();
+  const saving = deferred(),
+    proposal = deferred();
+  vi.mocked(api.saveDocumentNote).mockReturnValueOnce(saving.promise);
+  entry.edit("old draft");
+  const write = entry.flush();
+  const apply = vi.fn(async () => {
+    const result = await proposal.promise;
+    syncExternalPaperNote(entry.id, result, { force: true });
+  });
+  const applying = withExternalPaperNoteWrites([entry.id], apply);
+  expect(hasUnsavedPaperNote(entry.id)).toBe(true);
+  expect(apply).not.toHaveBeenCalled();
+  saving.resolve("old draft");
+  await write;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(apply).toHaveBeenCalledOnce();
+  entry.edit("typed during confirmation");
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(api.saveDocumentNote).toHaveBeenCalledTimes(1);
+  proposal.resolve("forced");
+  await applying;
+  expect(entry.getSnapshot()).toMatchObject({
+    body: "typed during confirmation",
+    status: "dirty",
+  });
+  await entry.flush();
+  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(
+    entry.id,
+    "typed during confirmation",
+  );
+  release();
+});
+it("preserves edits to a second selected note while the first note is still saving", async () => {
+  const a = await note(),
+    b = await note();
+  const saving = deferred();
+  vi.mocked(api.saveDocumentNote).mockReturnValueOnce(saving.promise);
+  a.entry.edit("saving");
+  const write = a.entry.flush();
+  const applying = withExternalPaperNoteWrites(
+    [a.entry.id, b.entry.id],
+    async () => {
+      for (const id of [a.entry.id, b.entry.id])
+        syncExternalPaperNote(id, { body: "proposal" }, { force: true });
+    },
+  );
+  b.entry.edit("after the click");
+  saving.resolve("saving");
+  await write;
+  await applying;
+  expect(b.entry.getSnapshot()).toMatchObject({
+    body: "after the click",
+    status: "dirty",
+  });
+  await b.entry.flush();
+  a.release();
+  b.release();
+});
 it("automatically saves the latest text every five seconds", async () => {
   const { entry, release } = await note();
   entry.edit("one");

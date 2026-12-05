@@ -3,12 +3,19 @@ package neoread
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // piCheckpoint 只写本地运行记录，不作为回答或已接受的对话发布。
 type piCheckpoint struct {
+	LibraryEvidence     map[string]libraryEvidence  `json:"libraryEvidence,omitempty"`
+	LibraryUsage        *ChatTurnUsage              `json:"libraryUsage,omitempty"`
+	Proposals           []ActionProposal            `json:"proposals,omitempty"`
 	RunID               string                      `json:"runId"`
 	Binding             string                      `json:"binding"`
 	Model               string                      `json:"model"`
@@ -26,15 +33,19 @@ type piCheckpoint struct {
 	CanContinue         bool                        `json:"canContinue"`
 }
 type chatRunInput struct {
-	QuestionKey string   `json:"questionKey"`
-	Text        string   `json:"text"`
-	Images      [][]byte `json:"images,omitempty"`
-	Skill       string   `json:"skill,omitempty"`
-	ConfigKey   string   `json:"configKey"`
+	LibraryVersions map[string][2]string `json:"libraryVersions,omitempty"`
+	LibraryScope    *LibraryChatScope    `json:"libraryScope,omitempty"`
+	Effort          string               `json:"effort,omitempty"`
+	QuestionKey     string               `json:"questionKey"`
+	Text            string               `json:"text"`
+	Images          [][]byte             `json:"images,omitempty"`
+	Skill           string               `json:"skill,omitempty"`
+	ConfigKey       string               `json:"configKey"`
 }
 
 func chatRunQuestionKey(user Message) string {
 	user.CreatedAt = ""
+	user.LibraryScopeKey = ""
 	return sourceKey(jsonText(user))
 }
 func chatRunConfigKey(config AIConfig) string {
@@ -61,7 +72,7 @@ func (s *Server) checkpointChat(run *chatRun, checkpoint *piCheckpoint) error {
 	next.Checkpoint = checkpoint
 	next.Resumable = checkpoint.CanContinue
 	next.Events = append([]chatRunEvent(nil), run.events...)
-	saved, err := s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(next), next.ID, next.SessionID)
+	saved, err := s.Store.DB.Exec("UPDATE "+run.table()+" SET body=? WHERE id=? AND session_id=?", jsonText(next), next.ID, next.SessionID)
 	if err != nil {
 		return generationError(ErrorSave, "无法保存继续位置，当前生成已停止")
 	}
@@ -83,10 +94,32 @@ func (s *Server) invalidateChatCheckpoint(run *chatRun) {
 	}
 	run.record.Resumable = false
 	// 主错误路径仍会保存终态；这里先撤销继续资格，避免旧检查点被误用。
-	_, _ = s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(run.record), run.record.ID, run.record.SessionID)
+	_, _ = s.Store.DB.Exec("UPDATE "+run.table()+" SET body=? WHERE id=? AND session_id=?", jsonText(run.record), run.record.ID, run.record.SessionID)
 }
 
 func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
+	var options struct {
+		Prompt              string `json:"prompt"`
+		AllowProviderSwitch bool   `json:"allowProviderSwitch"`
+	}
+	if r.Body != nil {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil {
+			fail(w, 400, "续跑参数无效")
+			return
+		}
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			if json.Unmarshal(raw, &options) != nil {
+				fail(w, 400, "续跑参数无效")
+				return
+			}
+		}
+	}
+	resumePrompt := strings.TrimSpace(options.Prompt)
+	if utf8.RuneCountInString(resumePrompt) > 4000 {
+		fail(w, 400, "补充问题最多 4000 个字符")
+		return
+	}
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
 	document, err := s.Store.Document(r.PathValue("id"))
@@ -124,9 +157,14 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	config := s.aiConfig()
-	config.Primary = record.Provider
-	if session.Provider != record.Provider || chatRunConfigKey(config) != record.Input.ConfigKey {
-		fail(w, 409, "API 配置或模型已改变，无法继续此运行")
+	if !options.AllowProviderSwitch {
+		config.Primary = record.Provider
+		if session.Provider != record.Provider || chatRunConfigKey(config) != record.Input.ConfigKey {
+			fail(w, 409, "API 配置或模型已改变，无法继续此运行")
+			return
+		}
+	} else if config.Primary == "" {
+		fail(w, 400, "请先选择可用的备用模型或连接")
 		return
 	}
 	history, err := s.Store.chatHistory(document.ID, session.ID)
@@ -159,16 +197,21 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if config.Models == nil {
-		config.Models = map[string]string{}
-	}
-	if len(record.Input.Images) > 0 && record.Provider == "api" {
-		if config.VisionModels == nil {
-			config.VisionModels = map[string]string{}
+	if !options.AllowProviderSwitch {
+		if config.Models == nil {
+			config.Models = map[string]string{}
 		}
-		config.VisionModels[record.Provider] = record.Checkpoint.Model
+		if len(record.Input.Images) > 0 && record.Provider == "api" {
+			if config.VisionModels == nil {
+				config.VisionModels = map[string]string{}
+			}
+			config.VisionModels[record.Provider] = record.Checkpoint.Model
+		} else {
+			config.Models[record.Provider] = record.Checkpoint.Model
+		}
 	} else {
-		config.Models[record.Provider] = record.Checkpoint.Model
+		record.Provider = config.Primary
+		record.Input.ConfigKey = chatRunConfigKey(config)
 	}
 	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context())), time.Hour)
 	ctx, finish, err := s.beginDocumentTask(ctx, document.ID)
@@ -194,7 +237,8 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	}
 	s.chatRuns[session.ID] = run
 	// Continuation reuses the original prompt from the checkpoint.
-	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
+	chat := &chatInput{proposals: slices.Clone(checkpoint.Proposals), Mentions: user.Mentions, WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint, piResumePrompt: resumePrompt, piAllowProviderSwitch: options.AllowProviderSwitch}
+	chat.piBindSteer = run.setSteer
 	chat.timeline.parts = append([]WorkTimelinePart(nil), checkpoint.WorkTimeline...)
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }

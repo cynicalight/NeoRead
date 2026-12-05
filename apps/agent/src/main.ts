@@ -141,6 +141,7 @@ type Run = {
     type: string;
     id: string;
     error?: boolean;
+    text?: string;
     content: ToolResult["content"];
   }) => void;
   cancel: () => void;
@@ -162,6 +163,7 @@ function startAgent(
     { resolve: () => void; reject: (error: Error) => void }
   >();
   let checkpointCounter = 0;
+  let steer: ((text: string) => boolean) | undefined;
   const send = sender(input.runId);
   const cancel = () => {
     controller.abort();
@@ -343,6 +345,9 @@ function startAgent(
           diagnostics,
           workDir,
           work,
+          (handler) => {
+            steer = handler;
+          },
         ),
       );
       return { type: "complete", ...result };
@@ -379,6 +384,13 @@ function startAgent(
         if (!entry) throw new Error("工具结果编号不匹配");
         pending.delete(message.id);
         entry.resolve({ content: message.content, details: undefined });
+      } else if (
+        message.type === "steer" &&
+        typeof message.id === "string" &&
+        typeof message.text === "string"
+      ) {
+        const accepted = steer?.(message.text) ?? false;
+        send({ type: "steerAck", id: message.id, accepted });
       } else if (message.type === "cancel") {
         cancel();
       } else {
@@ -413,6 +425,9 @@ lines.on("line", (line) => {
   if (closing) return;
   try {
     const message = JSON.parse(line);
+    // A steer can cross a terminal event on the pipes of a resident worker.
+    if (message.type === "steer" && (!active || message.runId !== active.id))
+      return;
     if (active) {
       if (message.runId !== active.id) throw new Error("运行编号不匹配");
       active.receive(message);

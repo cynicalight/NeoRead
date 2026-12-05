@@ -50,3 +50,22 @@ it("bounds total concurrent keepalive bytes and releases the budget after failur
   await api.saveDocumentNote("three", "c".repeat(40000));
   expect(fetch.mock.calls[2][1].keepalive).toBe(true);
 });
+
+it("keeps the server note available to resolve an optimistic save conflict", async () => {
+  const note = { body: "newer text", updatedAt: "current" };
+  const fetch = vi.fn(async () =>
+    Response.json({ code: "note_conflict", error: "changed", note }, { status: 409 }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await expect(api.saveDocumentNote("doc", "draft", "old")).rejects.toMatchObject({
+    status: 409,
+    code: "note_conflict",
+    note,
+  });
+  expect(fetch).toHaveBeenCalledWith(
+    "/api/documents/doc/note",
+    expect.objectContaining({
+      body: JSON.stringify({ body: "draft", expectedUpdatedAt: "old" }),
+    }),
+  );
+});
