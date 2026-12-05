@@ -194,11 +194,15 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 `pi.worker.start` 记录本次操作的 `runId`、操作类别、进程号及是否复用常驻 worker。常驻进程单独记录 `pi.resident.ready`、`pi.resident.exit` 和启动失败，便于区分单轮模型错误与进程退出。`pi.worker.send` 对发送给 worker 的 `start`、`toolResult`、`checkpointAck` 等消息记录 `phase=start/finish`、耗时和安全 `errorCode`，不记录提示词、令牌、工具参数或结果正文。某次发送只有开始而没有结束时，可定位到宿主向 worker 写入管道的等待；仍需结合 worker 进程、工具活动和模型终态区分后续等待位置。
 
-宿主独立持续读取 worker 的 stdout，再按原顺序处理事件。这样在回传 PDF 图片等大工具结果时，worker 同时发送的检查点仍能被接收，避免 Windows 双向管道背压互相等待。常驻 worker 清理本轮会话后发送终态，再接收下一轮；一次性 worker 还须读到 stdout EOF 并确认进程正常退出。取消或协议失败时宿主关闭管道并回收进程，常驻 worker 由 Go 重新启动。Provider 完成及本地保存后才确认回答完成。
+宿主独立持续读取 worker 的 stdout，再按原顺序处理事件。这样在回传 PDF 图片等大工具结果时，worker 同时发送的检查点仍能被接收，避免 Windows 双向管道背压互相等待。常驻 worker 发送终态后再接收下一轮；一次性 worker 还须读到 stdout EOF 并确认进程正常退出。取消或协议失败时宿主关闭管道并回收进程。Provider 完成及本地保存后才确认回答完成。
 
 ## Work 诊断
 
 `chat.session.mode_changed`、`chat.session.work_permission_changed` 记录会话切换 Work 与权限档位；`chat.workspace.default_failed / picker_failed` 记录默认工作区与目录选择失败。运行前的失败记录为 `chat.workspace.setup_failed`，`errorCode` 为 `create_config_directory`、`invalid_permission`、`open_workspace` 或 `tools_unsupported`，不记录工作区路径和系统错误文案。
+
+完全权限的 Work 使用按会话常驻的独立 worker。`pi.work.ready / not_ready / exit` 可通过进程号与 `pi.worker.start` 关联，区分首次启动、单轮失败和进程关闭。Windows 无法绑定进程组时记录 `pi.worker.process_group_failed` 并拒绝启动。MCP 服务器发送的日志在会话进程退出时收集；连接问题的界面通知仍实时写入 stderr。
+
+桌面退出时先关闭服务的标准输入，再等待后端清理 Work 和其他运行中的任务。优雅关闭失败时记录 `server.stop_failed`，再请求结束后端进程。
 
 Pi、扩展和 MCP 服务器只以文本报告问题，因此 worker 的 stderr 与 MCP 服务器发来的日志按原文收集，作为上文“原始异常不进入诊断”的例外。每行记为一条 `pi.worker.log`：`pid`（与 `pi.worker.start` 关联运行）、`stream`（`stderr` 或 `mcp`）、`line` 和 `truncated`。单行超过 16 KiB 截断，每个进程最多保留 2000 行，超出的行数记为 `pi.worker.log_dropped`。`line` 只替换已配置的 API Key 等密钥，不做路径、URL 或凭据格式的通用脱敏，可能包含本机路径、命令输出、扩展或 MCP 返回的内容；Node 自身的运行时警告也会出现在这里。
 

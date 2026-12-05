@@ -33,7 +33,10 @@ func (s *Server) runPiGeneration(ctx context.Context, request piRequest, event f
 		return piEvent{}, err
 	}
 	if request.Workspace != nil {
-		// A Work run can load project code and MCP processes.
+		// Work can load project code and launch MCP servers. Keep it out of the shared process.
+		if request.workSession != "" {
+			return s.runWorkGeneration(ctx, request, event, tool)
+		}
 		return runPiWorker(ctx, s.Store.Root, request, event, tool)
 	}
 	process := s.piWorker.acquire()

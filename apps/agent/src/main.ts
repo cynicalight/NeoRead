@@ -11,6 +11,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createInterface } from "node:readline";
 import {
   runAgent,
+  closeKeptSession,
   modelFetchScope,
   AgentRunError,
   type AgentRequest,
@@ -44,17 +45,22 @@ type Send = (
 ) => void;
 
 const resident = process.argv.includes("--resident");
+// A Work process serves one Work session and keeps its Pi session between runs.
+const work = resident && process.argv.includes("--work");
 const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const nativeFetch = globalThis.fetch;
 const fetchScope = new AsyncLocalStorage<{ request?: typeof fetch }>();
 globalThis.fetch = (url, init) => {
   const scope = fetchScope.getStore();
-  if (!scope) return nativeFetch(url, init);
+  if (!scope || (work && !scope.request && !modelFetchScope.getStore()))
+    return nativeFetch(url, init);
   if (!scope.request) return Promise.reject(new Error("运行已结束"));
   return scope.request(url, init);
 };
 
 const writeFrame = process.stdout.write.bind(process.stdout);
+// Keep extension output out of the worker protocol pipe.
+if (work) process.stdout.write = process.stderr.write.bind(process.stderr);
 
 function sender(runId: string): Send {
   return (event, flushed) => {
@@ -138,6 +144,7 @@ type Run = {
     content: ToolResult["content"];
   }) => void;
   cancel: () => void;
+  done: Promise<void>;
 };
 
 function startAgent(
@@ -335,6 +342,7 @@ function startAgent(
             : undefined,
           diagnostics,
           workDir,
+          work,
         ),
       );
       return { type: "complete", ...result };
@@ -354,10 +362,11 @@ function startAgent(
     }
   }
 
-  void execute().then(finish);
+  const done = execute().then(finish);
   return {
     id: input.runId,
     cancel,
+    done,
     receive(message) {
       if (message.type === "checkpointAck") {
         const ack = checkpointAcks.get(message.id);
@@ -383,10 +392,19 @@ let active: Run | undefined;
 let account: AbortController | undefined;
 let closing = false;
 const close = () => {
+  if (closing) return;
   closing = true;
-  active?.cancel();
+  const running = active;
+  running?.cancel();
   account?.abort();
-  if (resident) process.exit(process.exitCode ?? 0);
+  if (!resident) return;
+  const exit = () => process.exit(process.exitCode ?? 0);
+  if (!work) exit();
+  // Let the kept Pi session close its MCP servers; the host kills what remains.
+  setTimeout(exit, 2000);
+  void Promise.resolve(running?.done)
+    .then(closeKeptSession)
+    .finally(exit);
 };
 process.on("SIGINT", close);
 process.on("SIGTERM", close);
@@ -403,11 +421,11 @@ lines.on("line", (line) => {
       const workDir = resident ? message.workDir : process.cwd();
       if (!input?.runId || typeof workDir !== "string" || !workDir)
         throw new Error("不兼容的 Agent 请求");
-      if (input.workspace) {
-        if (resident) throw new Error("Work 需要独立的 Agent 进程");
+      if (input.workspace ? resident && !work : work)
+        throw new Error("Work 需要独立的 Agent 进程");
+      if (input.workspace && !work)
         // Keep extension output out of the worker protocol pipe.
         process.stdout.write = process.stderr.write.bind(process.stderr);
-      }
       active = startAgent(input, workDir, (event) => {
         if (closing) return;
         active = undefined;

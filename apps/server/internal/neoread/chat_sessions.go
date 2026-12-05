@@ -284,6 +284,10 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	if oldDirectory != v.WorkDirectory {
 		s.diagnosticEvent(slog.LevelInfo, "chat.session.mode_changed", "requestId", requestID(r.Context()), "documentId", v.DocumentID, "sessionId", v.ID, "mode", v.Mode)
 	}
+	if oldDirectory != v.WorkDirectory || oldPermission != v.WorkPermission {
+		// The Work process belongs to the old workspace and permission.
+		s.workWorkers.closeSession(v.ID)
+	}
 	if oldPermission != v.WorkPermission {
 		s.diagnosticEvent(slog.LevelInfo, "chat.session.work_permission_changed", "requestId", requestID(r.Context()), "sessionId", v.ID, "permission", v.WorkPermission)
 	}
@@ -354,6 +358,7 @@ func (s *Server) deleteChatSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.diagnosticEvent(slog.LevelInfo, "chat.session.deleted", "documentId", v.DocumentID, "sessionId", v.ID)
+	s.workWorkers.closeSession(v.ID)
 	respond(w, 200, map[string]bool{"ok": true})
 }
 

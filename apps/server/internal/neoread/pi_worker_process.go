@@ -26,6 +26,9 @@ type piWorkerProcess struct {
 	frames *piOutputReader
 	reaped chan struct{}
 	log    *piWorkerLog
+	// Work reaps the worker separately from stdout so inherited handles cannot
+	// keep an exited worker in the registry.
+	exited <-chan error
 }
 
 const (
@@ -149,10 +152,18 @@ func startPiWorkerProcess(ctx context.Context, root string, workspace *piWorkspa
 		return nil, err
 	}
 	if workspace != nil {
-		// Let the one-shot worker stop Shell and MCP before force-kill.
+		// Let the Work worker close its Shell and MCP processes before force-kill.
 		cmd.Cancel = process.input.Close
+		isolatePiProcess(cmd)
+		var reader, writer *os.File
+		reader, writer, err = os.Pipe()
+		if err == nil {
+			defer writer.Close()
+			process.output, cmd.Stdout = reader, writer
+		}
+	} else {
+		process.output, err = cmd.StdoutPipe()
 	}
-	process.output, err = cmd.StdoutPipe()
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +173,32 @@ func startPiWorkerProcess(ctx context.Context, root string, workspace *piWorkspa
 	process.log.mu.Lock()
 	process.log.pid = cmd.Process.Pid
 	process.log.mu.Unlock()
-	process.frames = newPiOutputReader(process.output)
+	if workspace != nil {
+		group, err := attachPiProcessGroup(cmd)
+		if err != nil {
+			process.abort()
+			_ = cmd.Wait()
+			slog.Warn("pi.worker.process_group_failed", "pid", cmd.Process.Pid)
+			return nil, generationError(ErrorConfiguration, "无法隔离 Work 进程组")
+		}
+		process.frames = newPiOutputReader(process.output)
+		exited := make(chan error, 1)
+		process.exited = exited
+		go func() {
+			err := cmd.Wait()
+			group.kill()
+			// Allow pending frames to drain, then close any pipe still held
+			// open by a detached process outside the group.
+			select {
+			case <-process.frames.done:
+			case <-time.After(250 * time.Millisecond):
+				_ = process.output.Close()
+			}
+			exited <- err
+		}()
+	} else {
+		process.frames = newPiOutputReader(process.output)
+	}
 	started = true
 	return process, nil
 }
@@ -182,9 +218,15 @@ func (p *piWorkerProcess) wait() error {
 	defer close(p.reaped)
 	defer p.cancel()
 	defer os.RemoveAll(p.work)
+	defer p.output.Close()
 	<-p.frames.done
 	_ = p.input.Close()
-	err := p.cmd.Wait()
+	var err error
+	if p.exited != nil {
+		err = <-p.exited
+	} else {
+		err = p.cmd.Wait()
+	}
 	p.log.finish(p.work)
 	return err
 }

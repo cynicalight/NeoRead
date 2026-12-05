@@ -16,8 +16,9 @@ import (
 )
 
 // pi owns the model/tool loop; NeoRead owns tools, credentials and accepted state.
-// Each run has isolated session state. Only a successful, settled result is returned
-// for the caller's message + continuation transaction.
+// Each run starts from the entries it sends; a Work worker keeps its Pi session
+// only while those entries continue it. Only a successful, settled result is
+// returned for the caller's message + continuation transaction.
 type piWorkspace struct {
 	Directory string `json:"directory"`
 	AgentDir  string `json:"agentDir"`
@@ -41,6 +42,8 @@ type piRequest struct {
 	Entries            json.RawMessage     `json:"entries,omitempty"`
 	Images             []map[string]string `json:"images,omitempty"`
 	Tools              []map[string]any    `json:"tools"`
+	// The Work session and document that own the worker of a Work run.
+	workSession, workDocument string
 }
 type piCatalogModel struct {
 	AgentModel
@@ -409,6 +412,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return GenerateResult{}, generationError(ErrorConfiguration, "无法创建 Pi 工作区配置目录")
 		}
 		request.Workspace = &piWorkspace{Directory: workDirectory, AgentDir: agentDir}
+		request.workSession, request.workDocument = in.Chat.SessionID, in.Chat.DocumentID
 	}
 	workspaceKey := ""
 	if workDirectory != "" {
