@@ -2,6 +2,8 @@ package scholar
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -39,6 +41,28 @@ func TestLookupCitationValidatesTitleAndNeverDownloadsPDF(t *testing.T) {
 	got, err = c.LookupCitation(t.Context(), "Vaswani et al. Attention Is All You Need. arXiv:1706.03762.")
 	if err != nil || got.Abstract == "" {
 		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestLookupCitationRetainsSearchAbstractDuringDOIEnrichment(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/s2/search/match":
+			_, _ = w.Write([]byte(`{"data":[{"title":"Graph Attention Networks","abstract":"Search abstract.","externalIds":{"DOI":"10.1234/graphs"},"authors":[{"name":"Petar Veličković"}]}]}`))
+		case "/crossref/10.1234/graphs":
+			_, _ = w.Write([]byte(`{"message":{"title":["Graph Attention Networks"],"container-title":["Published Venue"]}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	c := New(1 << 20)
+	c.AllowPrivateHosts = true
+	c.SemanticScholar, c.Crossref = upstream.URL+"/s2/", upstream.URL+"/crossref/"
+	m, err := c.LookupCitation(t.Context(), "Veličković, P. Graph Attention Networks. ICLR, 2018.")
+	if err != nil || m.Abstract != "Search abstract." || m.Venue != "Published Venue" ||
+		m.DOI != "10.1234/graphs" || len(m.Creators) != 1 {
+		t.Fatalf("enriched metadata: %+v, err=%v", m, err)
 	}
 }
 

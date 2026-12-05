@@ -133,7 +133,7 @@ func (c *Client) LookupCitation(ctx context.Context, reference string) (Metadata
 	}
 	if p.ExternalIDs.DOI != "" {
 		if m, _, e := c.doiMetadata(ctx, p.ExternalIDs.DOI); e == nil && citationTitleText(m.Title) == title {
-			return m, nil
+			return overlay(p.metadata(), m), nil
 		}
 	}
 	return p.metadata(), nil
