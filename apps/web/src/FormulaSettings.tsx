@@ -1,5 +1,6 @@
 import type { ReaderTheme } from "@neoread/core";
 import { Slider } from "@neoread/ui/components/slider";
+import { Switch } from "@neoread/ui/components/switch";
 
 /** Image conversion and text translation run in separate queues. */
 export function FormulaSettings({
@@ -52,6 +53,22 @@ export function FormulaSettings({
         getAriaValueText={(_, v) => imageLabel(v)}
         onValueChange={(v) => setTheme({ formulaConcurrency: value(v) })}
       />
+      <div className="flex items-center justify-between gap-4 pt-2 text-sm">
+        <span>译文公式显示原图</span>
+        <Switch
+          aria-label="译文公式显示原图"
+          checked={theme.formulaOriginal === true}
+          onCheckedChange={(checked) => setTheme({ formulaOriginal: !!checked })}
+        />
+      </div>
+      <div className="flex items-center justify-between gap-4 text-sm">
+        <span>译文表格显示原图</span>
+        <Switch
+          aria-label="译文表格显示原图"
+          checked={theme.tableOriginal !== false}
+          onCheckedChange={(checked) => setTheme({ tableOriginal: !!checked })}
+        />
+      </div>
     </section>
   );
 }

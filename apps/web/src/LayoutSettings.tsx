@@ -9,7 +9,7 @@ export function LayoutSettings({
   theme: ReaderTheme;
   setTheme: (patch: Partial<ReaderTheme>) => void;
 }) {
-  const confidence = theme.layoutPanelConfidence ?? 0.35;
+  const confidence = theme.figurePanelConfidence ?? 0.25;
   return (
     <section className="space-y-3">
       <div>
@@ -34,7 +34,7 @@ export function LayoutSettings({
         onValueChange={(value) => {
           const next = Array.isArray(value) ? value[0] : value;
           // Avoid float steps such as 0.35000000000000003 reaching the setting.
-          setTheme({ layoutPanelConfidence: Math.round(next * 100) / 100 });
+          setTheme({ figurePanelConfidence: Math.round(next * 100) / 100 });
         }}
       />
     </section>

@@ -76,6 +76,30 @@ func TestDeepSeekWebFetchBoundsAndCancel(t *testing.T) {
 		t.Fatal(err, c.Tools)
 	}
 }
+func TestWebFetchURLCharacterLimit(t *testing.T) {
+	const base = "https://1.1.1.1/"
+	atLimit := base + strings.Repeat("文", webURLMaxLength-len(base))
+	calls := 0
+	conn := APIConnection{URL: "https://api.deepseek.com", Key: "test"}
+	chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		var payload struct{ URL string }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.URL != atLimit {
+			t.Fatalf("expected the original long URL, bytes=%d, error=%v", len(payload.URL), err)
+		}
+		return webJSON(200, `{"title":"Page","content":"Verified public page text"}`), nil
+	})}
+	call := func(target string) (json.RawMessage, error) {
+		return chat.callWebTool(t.Context(), conn, "web_fetch", json.RawMessage(jsonText(map[string]string{"url": target})))
+	}
+	if raw, err := call(atLimit); err != nil || !strings.Contains(string(raw), "Verified public page text") || calls != 1 {
+		t.Fatalf("valid URL rejected: calls=%d, error=%v", calls, err)
+	}
+	if raw, err := call(atLimit + "字"); err != nil || !strings.Contains(string(raw), "invalid_arguments") || calls != 1 {
+		t.Fatalf("oversized URL reached the fetch service: calls=%d, error=%v", calls, err)
+	}
+}
+
 func TestKeenableWebSearchKeylessAndKeyed(t *testing.T) {
 	conn := APIConnection{Protocol: "keenable", URL: keenableSearchURL}
 	requests := []string{}
@@ -147,12 +171,15 @@ func TestPiDeepSeekWebToolsBridge(t *testing.T) {
 	piTestRuntime(t)
 	s, a := originalDocumentFixture(t)
 	preload := filepath.Join(t.TempDir(), "mock-model.cjs")
-	script := `globalThis.fetch=async function(url,init){
+	pageURL := "https://1.1.1.1/docs?q="
+	pageURL += strings.Repeat("x", webURLMaxLength-len(pageURL))
+	script := `const pageURL = ` + jsonText(pageURL) + `;
+globalThis.fetch=async function(url,init){
  if(new Headers(init.headers).get('authorization')!=='Bearer model-secret')throw new Error('model credential missing');
  const p=JSON.parse(init.body),tools=p.messages.filter(m=>m.role==='tool');
  if(init.body.includes('search-secret'))throw new Error('search key leaked to model');
  if(!p.tools?.some(t=>t.function.name==='web_search'))throw new Error('web tool missing');
- const call=tools.length===0?{name:'web_search',arguments:JSON.stringify({query:'official docs'})}:tools.length===1?{name:'web_fetch',arguments:JSON.stringify({url:'https://1.1.1.1/docs'})}:null;
+ const call=tools.length===0?{name:'web_search',arguments:JSON.stringify({query:'official docs'})}:tools.length===1?{name:'web_fetch',arguments:JSON.stringify({url:pageURL})}:null;
  const delta=call?{tool_calls:[{index:0,id:'tool-'+tools.length,type:'function',function:call}]}:{content:'See [Official](https://1.1.1.1/docs).'};
  let out='';for(const choice of [{delta,finish_reason:null},{delta:{},finish_reason:call?'tool_calls':'stop'}])out+='data: '+JSON.stringify({id:'test',object:'chat.completion.chunk',model:'test',choices:[{index:0,...choice}]})+'\n\n';
  return new Response(out+'data: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
@@ -168,7 +195,11 @@ func TestPiDeepSeekWebToolsBridge(t *testing.T) {
 		}
 		calls = append(calls, r.URL.Path)
 		if strings.HasSuffix(r.URL.Path, "search") {
-			return webJSON(200, `{"results":[{"title":"Official","url":"https://1.1.1.1/docs","summary":"Search candidate"}]}`), nil
+			return webJSON(200, `{"results":[{"title":"Official","url":`+jsonText(pageURL)+`,"summary":"Search candidate"}]}`), nil
+		}
+		var payload struct{ URL string }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.URL != pageURL {
+			t.Fatalf("the complete fetch URL did not reach the search service: bytes=%d, error=%v", len(payload.URL), err)
 		}
 		return webJSON(200, `{"title":"Official","content":"Verified public page text"}`), nil
 	})}

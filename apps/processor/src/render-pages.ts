@@ -1,8 +1,8 @@
 import { DOMMatrix, ImageData, Path2D } from "@napi-rs/canvas";
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { PDFiumDocument } from "./pdfium";
 import { renderPage } from "./render-page";
 
 Object.assign(globalThis, { DOMMatrix, ImageData, Path2D });
@@ -18,26 +18,21 @@ if (!values.input || !values.output || !values.pages)
 const selected = [...new Set(values.pages.split(",").map(Number))];
 if (!selected.length || selected.some((p) => !Number.isInteger(p) || p < 1))
   throw new Error("Invalid pages");
-const require = createRequire(import.meta.url);
-const assets = dirname(require.resolve("pdfjs-dist/package.json"));
+// PDF.js picks up the canvas globals while it loads, so it loads after them.
 const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
 const data = await readFile(values.input);
 if (data.byteLength > 512 * 1024 * 1024) throw new Error("PDF exceeds 512 MB");
-const task = getDocument({
-  data: new Uint8Array(data),
-  useSystemFonts: true,
-  cMapUrl: join(assets, "cmaps") + "/",
-  cMapPacked: true,
-  standardFontDataUrl: join(assets, "standard_fonts") + "/",
-  wasmUrl: join(assets, "wasm") + "/",
-});
+// PDF.js only measures the pages here, as it does for layout analysis.
+const task = getDocument({ data: new Uint8Array(data) });
+let pdfium: PDFiumDocument | undefined;
 try {
   const pdf = await task.promise;
   if (selected.some((p) => p > pdf.numPages))
     throw new Error("Page outside PDF");
+  pdfium = new PDFiumDocument(data);
   for (const number of selected) {
     const page = await pdf.getPage(number);
-    const { canvas } = await renderPage(page);
+    const { canvas } = renderPage(page, pdfium);
     const image = canvas.toBuffer("image/png");
     await writeFile(join(values.output, `page-${number}.png`), image, {
       flag: "wx",
@@ -47,5 +42,6 @@ try {
     page.cleanup();
   }
 } finally {
+  pdfium?.close();
   await task.destroy();
 }

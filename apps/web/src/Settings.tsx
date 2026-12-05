@@ -19,7 +19,6 @@ import {
   Bot,
   CircleCheck,
   Highlighter,
-  Library,
   LoaderCircle,
   Monitor,
   Pencil,
@@ -79,7 +78,7 @@ import {
   updateLibraryPreferences,
   useReaderStore,
 } from "./store";
-import { libraryModes } from "./LibraryModeSwitcher";
+import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
 import { Checkbox } from "@neoread/ui/components/checkbox";
 import { toast } from "sonner";
 import { savePaperPreferences } from "./papers/actions";
@@ -882,7 +881,7 @@ export function Settings({
               诊断
             </TabsTrigger>
             <TabsTrigger value="papers">
-              <Library />
+              <LibraryIcon library={currentLibrary} />
               {libraryModes[currentLibrary].label}
             </TabsTrigger>
           </TabsList>
@@ -1139,16 +1138,6 @@ export function Settings({
             >
               <h3 className="text-sm font-medium">阅读交互</h3>
               <div className="flex items-center justify-between gap-4 text-sm">
-                <span>多文档标签页</span>
-                <Switch
-                  aria-label="多文档标签页"
-                  checked={theme.documentTabs === true}
-                  onCheckedChange={(checked) =>
-                    setTheme({ documentTabs: !!checked })
-                  }
-                />
-              </div>
-              <div className="flex items-center justify-between gap-4 text-sm">
                 <span>自动复制选中文字</span>
                 <Switch
                   aria-label="自动复制选中文字"
@@ -1382,21 +1371,6 @@ export function Settings({
                           </label>
                         ))}
                       </div>
-                      {journalRank.hasKey && (
-                        <Button
-                          className="mt-4"
-                          size="sm"
-                          variant="outline"
-                          onClick={() =>
-                            window.dispatchEvent(
-                              new Event("neoread:journal-rank-refresh"),
-                            )
-                          }
-                        >
-                          <RefreshCw />
-                          刷新当前列表的期刊指标
-                        </Button>
-                      )}
                     </>
                   )}
                 </section>

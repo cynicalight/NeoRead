@@ -1,9 +1,8 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Plus } from "lucide-react";
 import type { AIConfig, APIProfile } from "@neoread/core";
 import {
   AlertDialog,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -25,12 +24,14 @@ const protocols = {
   openai: "OpenAI Chat Completions",
   responses: "OpenAI Responses",
   anthropic: "Anthropic Messages",
+  gemini: "Google Gemini",
 } as const;
 type Protocol = keyof typeof protocols;
 const tabLabels: Record<Protocol, string> = {
   openai: "Chat",
   responses: "Responses",
   anthropic: "Anthropic",
+  gemini: "Gemini",
 };
 const isProtocol = (value: unknown): value is Protocol =>
   typeof value === "string" && value in protocols;
@@ -64,7 +65,6 @@ export function APIProfilesForm({
 }) {
   const [adding, setAdding] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const cancelDelete = useRef<HTMLButtonElement>(null);
   const profiles = config.apiProfiles ?? [];
   const active = profiles.find(({ id }) => id === config.activeAPIProfile);
   const profile = adding || !active ? emptyProfile : active;
@@ -116,19 +116,20 @@ export function APIProfilesForm({
               </Button>
               <AlertDialog open={confirming} onOpenChange={setConfirming}>
                 <AlertDialogTrigger
-                  render={<Button type="button" variant="ghost" disabled={disabled} />}
+                  render={
+                    <Button type="button" variant="ghost" disabled={disabled} />
+                  }
                 >
                   删除
                 </AlertDialogTrigger>
-                <AlertDialogContent initialFocus={cancelDelete}>
+                <AlertDialogContent showCloseButton>
                   <AlertDialogHeader>
                     <AlertDialogTitle>删除 API 连接模板？</AlertDialogTitle>
                     <AlertDialogDescription>
                       将删除「{active.name}」及其保存的 API Key。
                     </AlertDialogDescription>
                   </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel ref={cancelDelete}>取消</AlertDialogCancel>
+                  <AlertDialogFooter variant="action">
                     <Button
                       type="button"
                       variant="destructive"
@@ -138,7 +139,9 @@ export function APIProfilesForm({
                           (latest) => ({
                             ...latest,
                             apiProfiles:
-                              latest.apiProfiles?.filter(({ id }) => id !== active.id) ?? [],
+                              latest.apiProfiles?.filter(
+                                ({ id }) => id !== active.id,
+                              ) ?? [],
                           }),
                           true,
                         );

@@ -64,9 +64,6 @@ vi.mock("./chat/AssistantPanel", () => ({ AssistantPanel: () => null }));
 vi.mock("./ModelSelector", () => ({ ModelSelector: () => null }));
 vi.mock("./DocumentOverview", () => ({ DocumentOverviewDialog: () => null }));
 vi.mock("./ProcessingUsage", () => ({ ProcessingUsageDialog: () => null }));
-vi.mock("./annotated-pdf-export", () => ({
-  exportAnnotatedPDFWithToast: vi.fn(),
-}));
 vi.mock("./PaperNote", () => ({
   PaperNote: ({ active }: { active: boolean }) => (
     <div data-testid="paper-note" data-active={active} />

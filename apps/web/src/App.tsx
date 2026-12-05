@@ -88,11 +88,10 @@ import type { BookMenuActions } from "./BookMenu";
 import { DocumentOverviewDialog } from "./DocumentOverview";
 import { ProcessingUsageDialog } from "./ProcessingUsage";
 import { trashWithUndo } from "./library-actions";
-import { filterDocuments, initialFilters } from "./library";
+import { filterDocuments, initialFilters, tagKey } from "./library";
 import { GuideHost } from "./guide/GuideHost";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
-import { useModifiedOriginalNotice } from "./original-integrity";
 // Scan detection may finish without changing processing rows, so every poll
 // re-reads OCR notices; refreshOCR coalesces the requests.
 const pollOCR = () => void refreshOCR();
@@ -128,7 +127,6 @@ export function App() {
   const { jobs, error: processingError } = useProcessing(pollOCR);
   useEffect(() => observeReparsedLayouts(jobs), [jobs]);
   useUpdateProgress();
-  useModifiedOriginalNotice(allDocuments);
   const jobsById = useMemo(
     () => new Map(jobs.map((job) => [job.documentId, job])),
     [jobs],
@@ -480,7 +478,7 @@ export function App() {
       .then(refreshLibrary)
       .catch((e) => toast.error(e.message));
   };
-  const tabsShown = documentTabsShown({ theme, tabIds, closedTabGroups });
+  const tabsShown = documentTabsShown({ tabIds, closedTabGroups });
   const openDocuments = (docs: Document[]) => {
     if (!docs.length) return;
     useReaderStore.getState().openMany(docs);
@@ -744,7 +742,7 @@ export function App() {
             {nav && <LibrarySidebarResizer />}
             {papers ? (
               <PaperLibrary
-                openDocuments={theme.documentTabs ? openDocuments : undefined}
+                openDocuments={openDocuments}
                 documents={documents}
                 trash={trash}
                 jobs={jobsById}
@@ -889,9 +887,7 @@ export function App() {
                         />
                       ) : filtered.length ? (
                         <LibraryDocuments
-                          openDocuments={
-                            theme.documentTabs ? openDocuments : undefined
-                          }
+                          openDocuments={openDocuments}
                           key={JSON.stringify([filter, query, filters])}
                           documents={filtered}
                           libraryView={libraryView}
@@ -976,7 +972,7 @@ export function App() {
                           setFilter("all");
                           setFilters({
                             ...initialFilters,
-                            tags: [tag.toLowerCase()],
+                            tags: [tagKey(tag)],
                           });
                         }}
                         pages={
@@ -1079,6 +1075,9 @@ export function App() {
               <DialogTitle className="flex items-center gap-2">
                 <Command size={18} />
                 快速查找
+                <kbd className="rounded border border-border bg-muted px-1.5 font-sans text-xs font-normal text-muted-foreground">
+                  {isMac() ? "⌘ K" : "Ctrl K"}
+                </kbd>
               </DialogTitle>
               <DialogDescription>
                 搜索书库与设置，或打开常用操作。

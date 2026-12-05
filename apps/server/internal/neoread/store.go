@@ -12,8 +12,6 @@ import (
 )
 
 type Document struct {
-	// OriginalModified marks a stored original edited after import.
-	OriginalModified     bool     `json:"originalModified,omitempty"`
 	Category             string   `json:"category"`
 	CategorySource       string   `json:"categorySource"`
 	ClassificationStatus string   `json:"classificationStatus"`
@@ -58,24 +56,25 @@ type Annotation struct {
 	Tags []string `json:"tags,omitempty"`
 }
 type Message struct {
-	Mentions        []ChatMention     `json:"mentions,omitempty"`
-	Proposals       []ActionProposal  `json:"proposals,omitempty"`
-	Usage           *ChatTurnUsage    `json:"usage,omitempty"`
-	WebSearch       bool              `json:"webSearch,omitempty"`
-	Skill           string            `json:"skill,omitempty"`
-	Tools           []ToolActivity    `json:"tools,omitempty"`
-	WebSources      []WebSource       `json:"webSources,omitempty"`
-	SessionID       string            `json:"sessionId,omitempty"`
-	Reasoning       string            `json:"reasoning,omitempty"`
-	ReadingLocation json.RawMessage   `json:"readingLocation,omitempty"`
-	Attachments     []ImageAttachment `json:"attachments,omitempty"`
-	Context         string            `json:"context,omitempty"`
-	References      json.RawMessage   `json:"references,omitempty"`
-	ID              string            `json:"id"`
-	DocumentID      string            `json:"documentId"`
-	Role            string            `json:"role"`
-	Content         string            `json:"content"`
-	CreatedAt       string            `json:"createdAt"`
+	Mentions        []ChatMention      `json:"mentions,omitempty"`
+	Proposals       []ActionProposal   `json:"proposals,omitempty"`
+	Usage           *ChatTurnUsage     `json:"usage,omitempty"`
+	WebSearch       bool               `json:"webSearch,omitempty"`
+	Skill           string             `json:"skill,omitempty"`
+	Tools           []ToolActivity     `json:"tools,omitempty"`
+	WorkTimeline    []WorkTimelinePart `json:"workTimeline,omitempty"`
+	WebSources      []WebSource        `json:"webSources,omitempty"`
+	SessionID       string             `json:"sessionId,omitempty"`
+	Reasoning       string             `json:"reasoning,omitempty"`
+	ReadingLocation json.RawMessage    `json:"readingLocation,omitempty"`
+	Attachments     []ImageAttachment  `json:"attachments,omitempty"`
+	Context         string             `json:"context,omitempty"`
+	References      json.RawMessage    `json:"references,omitempty"`
+	ID              string             `json:"id"`
+	DocumentID      string             `json:"documentId"`
+	Role            string             `json:"role"`
+	Content         string             `json:"content"`
+	CreatedAt       string             `json:"createdAt"`
 }
 type Store struct {
 	processingWriteMu sync.Mutex
@@ -104,7 +103,7 @@ func OpenStore(root string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS endnote_imports(source_id TEXT NOT NULL,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,source_hash TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(source_id,document_id));
  CREATE TABLE IF NOT EXISTS zotero_imports(source_id TEXT NOT NULL,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(source_id,document_id));
  CREATE TABLE IF NOT EXISTS zotero_note_imports(source_id TEXT NOT NULL,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,PRIMARY KEY(source_id,document_id));
- CREATE TABLE IF NOT EXISTS document_integrity(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,size INTEGER NOT NULL,mtime INTEGER NOT NULL,modified INTEGER NOT NULL);
+ DROP TABLE IF EXISTS document_integrity;
  CREATE TABLE IF NOT EXISTS document_navigation(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,revision INTEGER NOT NULL,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS annotations(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,body TEXT NOT NULL,created_at TEXT NOT NULL);
@@ -142,6 +141,11 @@ func OpenStore(root string) (*Store, error) {
  CREATE TRIGGER IF NOT EXISTS document_overview_delete AFTER DELETE ON document_overviews BEGIN DELETE FROM document_overviews_fts WHERE document_id=old.document_id; END;
  CREATE TABLE IF NOT EXISTS document_conversations(document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,provider TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(document_id,provider));
  CREATE TABLE IF NOT EXISTS chat_sessions(id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,title TEXT NOT NULL,provider TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS chat_work_permissions(session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,permission TEXT NOT NULL CHECK(permission IN ('read-only','workspace-write','full-access')));
+ CREATE TABLE IF NOT EXISTS chat_workspaces(session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,directory TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS chat_workspace_registry(id TEXT PRIMARY KEY,directory TEXT NOT NULL UNIQUE,is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)));
+ CREATE UNIQUE INDEX IF NOT EXISTS chat_workspaces_default ON chat_workspace_registry(is_default) WHERE is_default=1;
+ INSERT OR IGNORE INTO chat_workspace_registry(id,directory) SELECT lower(hex(randomblob(16))),directory FROM chat_workspaces WHERE directory NOT IN (SELECT directory FROM chat_workspace_registry) GROUP BY directory;
  CREATE INDEX IF NOT EXISTS chat_sessions_document ON chat_sessions(document_id);
  CREATE INDEX IF NOT EXISTS messages_session ON messages(document_id,json_extract(body,'$.sessionId'));
  CREATE TABLE IF NOT EXISTS chat_runs(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,body TEXT NOT NULL);
@@ -183,15 +187,14 @@ const documentColumns = `id,type,title,author,size,created_at,last_opened_at,fav
 	`(SELECT count(*) FROM annotations a WHERE a.document_id=documents.id AND json_extract(a.body,'$.kind') IN ('highlight','underline')),` +
 	`(SELECT count(*) FROM annotations a WHERE a.document_id=documents.id AND json_extract(a.body,'$.kind')='question' AND COALESCE(json_extract(a.body,'$.answerId'),'')='' AND NOT COALESCE(json_extract(a.body,'$.resolved'),0)),` +
 	`(SELECT json_group_array(CASE WHEN r.a=documents.id THEN r.b ELSE r.a END) FROM document_relations r WHERE r.a=documents.id OR r.b=documents.id),` +
-	`(SELECT count(*) FROM paper_attachments a WHERE a.document_id=documents.id),` +
-	`EXISTS(SELECT 1 FROM document_integrity i WHERE i.document_id=documents.id AND i.modified=1)`
+	`(SELECT count(*) FROM paper_attachments a WHERE a.document_id=documents.id)`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanDocument(row rowScanner) (Document, error) {
 	var d Document
 	var progress, tags, folders, metadata, related string
-	err := row.Scan(&d.ID, &d.Type, &d.Title, &d.Author, &d.Size, &d.CreatedAt, &d.LastOpenedAt, &d.Favorite, &progress, &d.Percentage, &d.Category, &d.CategorySource, &d.ClassificationStatus, &d.ClassificationError, &tags, &folders, &d.Library, &d.DeletedAt, &metadata, &d.ReadingStatus, &d.NoteCount, &d.HighlightCount, &d.OpenQuestionCount, &related, &d.AttachmentCount, &d.OriginalModified)
+	err := row.Scan(&d.ID, &d.Type, &d.Title, &d.Author, &d.Size, &d.CreatedAt, &d.LastOpenedAt, &d.Favorite, &progress, &d.Percentage, &d.Category, &d.CategorySource, &d.ClassificationStatus, &d.ClassificationError, &tags, &folders, &d.Library, &d.DeletedAt, &metadata, &d.ReadingStatus, &d.NoteCount, &d.HighlightCount, &d.OpenQuestionCount, &related, &d.AttachmentCount)
 	if err == nil {
 		err = json.Unmarshal([]byte(tags), &d.Tags)
 	}

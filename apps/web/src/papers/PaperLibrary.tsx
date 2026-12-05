@@ -1,5 +1,3 @@
-import { TriangleAlert } from "lucide-react";
-import { modifiedOriginalLabel } from "../original-integrity";
 import { usePaperColumns } from "./PaperColumns";
 import { setPaperDragImage } from "./paper-drag-image";
 import type { TableColumn } from "./columns";
@@ -98,7 +96,7 @@ import {
   createCategory,
   importReference,
   looksLikeReference,
-  addTag,
+  addTags,
   removeFromCategory,
   savePaperPreferences,
   toggleTagFor,
@@ -128,6 +126,7 @@ import {
   pairKey,
   paperCategories,
   paperTags,
+  tagKey,
   saveSmartCategory,
   paperColors,
   sortLabels,
@@ -196,8 +195,8 @@ export function PaperLibrary({
   onSettings,
 }: PaperLibraryProps) {
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
-  // Default to import order, newest first, so new papers appear at the top.
-  const sort: PaperSort = prefs.sort || "added";
+  // Default to recent activity, newest first; an import counts as the first open.
+  const sort: PaperSort = prefs.sort || "opened";
   const reverse = !!prefs.sortReverse;
   const columnControls = usePaperColumns(prefs);
   const ui = usePaperUI();
@@ -252,7 +251,6 @@ export function PaperLibrary({
   const [tagging, setTagging] = useState<string[] | null>(null);
   const [journalRankConfig, setJournalRankConfig] =
     useState<JournalRankConfig | null>(null);
-  const [journalRankRefresh, setJournalRankRefresh] = useState(0);
   useEffect(() => {
     let mounted = true;
     const load = () =>
@@ -262,14 +260,11 @@ export function PaperLibrary({
           if (mounted) setJournalRankConfig(value);
         })
         .catch(() => {});
-    const refresh = () => setJournalRankRefresh((value) => value + 1);
     load();
     window.addEventListener("neoread:journal-rank-config", load);
-    window.addEventListener("neoread:journal-rank-refresh", refresh);
     return () => {
       mounted = false;
       window.removeEventListener("neoread:journal-rank-config", load);
-      window.removeEventListener("neoread:journal-rank-refresh", refresh);
     };
   }, []);
   const tags = paperTags(documents);
@@ -292,7 +287,7 @@ export function PaperLibrary({
     void savePaperPreferences((p) => ({
       ...p,
       sort: next,
-      sortReverse: (p.sort || "added") === next ? !p.sortReverse : false,
+      sortReverse: (p.sort || "opened") === next ? !p.sortReverse : false,
     }));
   const groups = useMemo(() => {
     if (view !== "duplicates") return [];
@@ -374,8 +369,13 @@ export function PaperLibrary({
   }, []);
   useEffect(() => {
     // A paper that left the library (trash, move) cannot stay selected.
-    if (selectedId && !selected) ui.select(null);
-  }, [selectedId, selected, ui]);
+    if (
+      selectedId &&
+      !selected &&
+      !(view === "trash" && trash.some((doc) => doc.id === selectedId))
+    )
+      ui.select(null);
+  }, [selectedId, selected, view, trash, ui]);
   const mainRef = useRef<HTMLElement>(null);
   const [libraryBody, setLibraryBody] = useState<HTMLDivElement | null>(null);
   const clickIntent = useClickIntent(selectedId);
@@ -706,7 +706,6 @@ export function PaperLibrary({
         picked={picked.has(doc.id)}
         colors={paperColors(doc, prefs.colorCategories)}
         journalRankConfig={journalRankConfig}
-        journalRankRefresh={journalRankRefresh}
         dragIds={() => (picked.has(doc.id) ? [...picked] : [doc.id])}
         onActivate={(e) => {
           if (picking || e.metaKey || e.ctrlKey || e.shiftKey)
@@ -734,9 +733,7 @@ export function PaperLibrary({
         onFilterTag={(tag) =>
           ui.setTagFilter({
             match: "all",
-            tags: tagFilter.tags.some(
-              (item) => item.toLowerCase() === tag.toLowerCase(),
-            )
+            tags: tagFilter.tags.some((item) => tagKey(item) === tagKey(tag))
               ? tagFilter.tags
               : [...tagFilter.tags, tag],
           })
@@ -792,7 +789,7 @@ export function PaperLibrary({
               <span>{tagFilter.match === "all" ? "全部 AND" : "任一 OR"}</span>
               {tagFilter.tags.map((tag) => (
                 <Button
-                  key={tag.toLowerCase()}
+                  key={tagKey(tag)}
                   variant="secondary"
                   size="xs"
                   title={tag}
@@ -891,7 +888,7 @@ export function PaperLibrary({
       </header>
       {view === "trash" ? (
         <div className="library-content">
-          <TrashView documents={trash} />
+          <TrashView documents={trash} focusedId={selectedId} />
         </div>
       ) : (
         <div className="paper-library-body" ref={setLibraryBody}>
@@ -1003,6 +1000,24 @@ export function PaperLibrary({
                                   <PaperTagFilterButton
                                     documents={documents}
                                     jobs={jobs}
+                                    trash={trash}
+                                    onLocate={(doc, trashed) => {
+                                      ui.stopPicking();
+                                      useAttachments.setState({
+                                        selected: null,
+                                      });
+                                      if (trashed) ui.setView("trash");
+                                      else if (!visibleIds.includes(doc.id)) {
+                                        ui.setView("all");
+                                        ui.setQuery("");
+                                        ui.setTagFilter({
+                                          ...tagFilter,
+                                          tags: [],
+                                        });
+                                      }
+                                      ui.select(doc.id);
+                                      if (!trashed) focusRow(doc.id);
+                                    }}
                                     trigger={columnControls.handle(c)}
                                   />
                                 ) : (
@@ -1328,15 +1343,10 @@ export function PaperLibrary({
             ),
           )}
           onClose={() => setTagging(null)}
-          onSave={async (name) => {
-            const tag = name.trim().replace(/^#/, "");
-            if (!tag || [...tag].length > 40) {
-              toast.error("标签须为 1–40 个字符");
-              return false;
-            }
-            await addTag(
+          onSave={async (names) => {
+            await addTags(
               documents.filter((d) => tagging.includes(d.id)),
-              tag,
+              names,
             );
             return true;
           }}
@@ -1362,7 +1372,7 @@ export function PaperLibrary({
           count={naming.length}
           parent={ui.namingParent}
           onClose={() => ui.setNaming(null)}
-          onSave={(name) =>
+          onSave={([name]) =>
             createCategory(
               name,
               documents.filter((d) => naming.includes(d.id)),
@@ -1509,7 +1519,6 @@ function PaperRow({
   picked,
   colors,
   journalRankConfig,
-  journalRankRefresh,
   columns,
   card,
   showAuthors,
@@ -1532,7 +1541,6 @@ function PaperRow({
   picked: boolean;
   colors: { name: string; color: string }[];
   journalRankConfig: JournalRankConfig | null;
-  journalRankRefresh: number;
   /** Table columns; the row renders as a list row without them. */
   columns?: TableColumn[];
   /** Render as a cover card in the paper grid. */
@@ -1610,14 +1618,6 @@ function PaperRow({
         )}
         {doc.favorite && (
           <Star className="mr-1 inline size-3 fill-current text-amber-500" />
-        )}
-        {doc.originalModified && (
-          <span
-            aria-label={modifiedOriginalLabel}
-            title={modifiedOriginalLabel}
-          >
-            <TriangleAlert className="mr-1 inline size-3.5 text-destructive" />
-          </span>
         )}
         {doc.title}
       </span>
@@ -1767,7 +1767,9 @@ function PaperRow({
         data-picked={picked || undefined}
         tabIndex={0}
         draggable
-        aria-label={translated ? `${doc.title}，译名：${translated}` : doc.title}
+        aria-label={
+          translated ? `${doc.title}，译名：${translated}` : doc.title
+        }
         onDragStart={(e) => {
           const ids = dragIds();
           e.dataTransfer.setData(PAPER_DRAG_TYPE, JSON.stringify(ids));
@@ -1845,7 +1847,6 @@ function PaperRow({
                       venue={doc.metadata.venue || ""}
                       venueShort={doc.metadata.venueShort}
                       config={journalRankConfig}
-                      refreshRevision={journalRankRefresh}
                     />
                   </div>
                 </TableCell>
@@ -1942,7 +1943,6 @@ function PaperRow({
                 venue={doc.metadata.venue || ""}
                 venueShort={doc.metadata.venueShort}
                 config={journalRankConfig}
-                refreshRevision={journalRankRefresh}
               />
             </div>
             <div className="paper-row-meta">

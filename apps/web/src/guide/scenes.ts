@@ -2048,7 +2048,7 @@ const contextItems = [
   "复制阅读链接",
   "打开论文主页",
   "在访达中显示",
-  "导出带批注的 PDF",
+  "导出…",
   "移到图书库",
 ];
 
@@ -2099,7 +2099,7 @@ function annotatedPage(f: Frame, r: Rect) {
     { x: r.x + r.w - 14, y: r.y + 92, w: 10, h: 10 },
     { fill: "#facc15", radius: 2 },
   );
-  p.text("Scaling Laws…-批注.pdf", r.x + r.w / 2, r.y + r.h + 14, {
+  p.text("Scaling Laws…-原文.pdf", r.x + r.w / 2, r.y + r.h + 14, {
     size: 10,
     align: "center",
     color: c.foreground,
@@ -2134,12 +2134,12 @@ const exportPdf = scene({
     if (f.between("export", "exported"))
       toast(
         f,
-        "正在导出带批注的 PDF…",
+        "正在导出原文 PDF…",
         f.progress("export", 200, 100),
         "loading",
       );
     if (f.after("exported"))
-      toast(f, "已导出 12 条批注", 1 - f.progress("exported", 300, 2600));
+      toast(f, "已保存 1 个文件", 1 - f.progress("exported", 300, 2600));
     if (f.after("preview")) {
       const k = f.progress("preview", 400);
       f.p.alpha(k, () =>
@@ -2358,9 +2358,9 @@ const cli = scene({
 
 // Reading interaction settings, in the same order as the real settings panel.
 const interactionLabels = [
-  "多文档标签页",
   "自动复制选中文字",
   "原文译文悬停关联",
+  "原文重排显示",
   "点击段落聚焦",
 ];
 const interactionY = (i: number) => D.y + 130 + i * 44;
@@ -2515,7 +2515,7 @@ const autoCopy = scene({
   still: "copied",
   script: script({ x: 470, y: 360 })
     .wait(500)
-    .move(interactionToggle(1), 800)
+    .move(interactionToggle(0), 800)
     .click("on")
     .wait(600)
     .move(settingsClose, 600)
@@ -2541,7 +2541,7 @@ const autoCopy = scene({
     lines.forEach((line, i) => p.text(line, textX, lineY(i), { size: 11.5 }));
     assistantSide(f);
     sideHint(f);
-    readingSettings(f, 1);
+    readingSettings(f, 0);
     toast(
       f,
       "已复制",

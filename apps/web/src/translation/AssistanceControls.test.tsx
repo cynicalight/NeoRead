@@ -110,11 +110,12 @@ it("uses chronological status ordering for variable timestamp precision", async 
     status: "complete",
     updatedAt: "2026-10-08T00:00:00.123Z",
   });
-  expect(host.querySelector('[aria-label="翻译完成"]')?.textContent).toBe("");
-  expect(host.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
+  // A newer complete status replaces the older queued one: only retranslation remains.
+  expect(host.querySelectorAll("button")).toHaveLength(1);
+  expect(host.querySelector('[aria-label="重新解析并翻译"]')).not.toBeNull();
 });
 
-it("keeps completion visible and requires confirmation before retranslation", async () => {
+it("shows only retranslation once complete and confirms it", async () => {
   const ready: Processing = {
     ...paused,
     enabled: true,
@@ -124,7 +125,7 @@ it("keeps completion visible and requires confirmation before retranslation", as
     translationsTotal: 2,
   };
   await render(1, ready);
-  expect(host.querySelector('[aria-label="翻译完成"]')?.textContent).toBe("");
+  expect(host.querySelectorAll("button")).toHaveLength(1);
   const restart = () =>
     host.querySelector<HTMLButtonElement>('[aria-label="重新解析并翻译"]')!;
   await act(async () => restart().click());
@@ -138,7 +139,7 @@ it("keeps completion visible and requires confirmation before retranslation", as
         '[role="alertdialog"] button',
       ),
     ].find((b) => b.textContent === text)!;
-  await act(async () => dialogButton("取消").click());
+  await act(async () => dialogButton("Close").click());
   expect(api.setAssistance).not.toHaveBeenCalled();
   await act(async () => {
     await vi.runAllTimersAsync();
@@ -146,7 +147,6 @@ it("keeps completion visible and requires confirmation before retranslation", as
   await act(async () => restart().click());
   vi.mocked(api.setAssistance).mockRejectedValueOnce(new Error("暂时无法开始"));
   await act(async () => dialogButton("开始重新解析并翻译").click());
-  expect(host.querySelector('[aria-label="翻译完成"]')?.textContent).toBe("");
   expect(toast.error).toHaveBeenCalledWith("暂时无法开始");
   expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
   vi.mocked(api.setAssistance).mockResolvedValueOnce({

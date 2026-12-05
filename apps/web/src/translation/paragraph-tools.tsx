@@ -1,4 +1,4 @@
-import type { PDFBlock, TranslationBlock } from "@neoread/core";
+import type { PDFBlock, ReaderTheme, TranslationBlock } from "@neoread/core";
 import { Languages, RotateCcw, Sigma, Table2 } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -24,20 +24,39 @@ export type ParagraphTool = {
   icon: ReactNode;
 };
 
+/** Whether translation panes show a formula's or table's image, not its conversion. */
+export function originalAssets(
+  theme: Pick<ReaderTheme, "formulaOriginal" | "tableOriginal">,
+) {
+  return {
+    formulaOriginal: theme.formulaOriginal === true,
+    tableOriginal: theme.tableOriginal !== false,
+  };
+}
+
 type ToolBlock = Pick<PDFBlock, "label" | "image" | "caption">;
 
 /** The actions a paragraph offers for its current translation state. */
 export function paragraphTools(
   block: ToolBlock,
   translation: TranslationBlock | undefined,
-  { paused = false, showTranslation = true } = {},
+  {
+    paused = false,
+    showTranslation = true,
+    formulaOriginal = false,
+    tableOriginal = false,
+  } = {},
 ): ParagraphTool[] {
   if (!showTranslation) return [];
   const tools: ParagraphTool[] = [];
   const status = translation?.status;
   const halted = paused && status === "pending";
   if (["display_formula", "inline_formula"].includes(block.label)) {
-    if (block.image && (status === "failed" || status === "idle" || halted))
+    if (
+      block.image &&
+      !formulaOriginal &&
+      (status === "failed" || status === "idle" || halted)
+    )
       tools.push({
         action: "convert",
         label: status === "failed" ? "重试公式" : "转换公式",
@@ -49,7 +68,7 @@ export function paragraphTools(
   // conversion keeps its own.
   const conversion =
     block.label === "table" && block.image ? translation?.table : undefined;
-  if (conversion && !conversion.markdown) {
+  if (conversion && !conversion.markdown && !tableOriginal) {
     const converting = block.caption?.trim() ? conversion.status : status;
     if (converting === "failed")
       tools.push({ action: "convert", label: "重试表格", icon: <Table2 /> });

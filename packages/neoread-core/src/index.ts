@@ -277,8 +277,6 @@ export interface TagBoard {
   match: "all" | "any";
 }
 export interface Document {
-  /** The stored original was edited after import and must be imported again. */
-  originalModified?: boolean;
   category: DocumentCategory;
   categorySource: "default" | "ai" | "manual";
   classificationStatus: "idle" | "pending" | "running" | "failed" | "done";
@@ -395,8 +393,6 @@ export interface ReaderLayout {
 export interface ReaderTheme {
   /** Ordered open documents and the selected document; null selects the library. */
   readingSession?: { documentIds: string[]; activeId: string | null };
-  /** Open documents in tabs; otherwise opening one replaces the current document. */
-  documentTabs?: boolean;
   /** App-controlled motion preference; independent of the operating system. */
   reducedMotion?: boolean;
   readerLayout?: Partial<ReaderLayout>;
@@ -408,7 +404,7 @@ export interface ReaderTheme {
   /** 0 means manual only; otherwise auto translate papers up to this many pages. */
   autoTranslateMaxPages?: number;
   /** Minimum layout score for figure panels, 0.2–0.5; lower finds more subfigures. */
-  layoutPanelConfidence?: number;
+  figurePanelConfidence?: number;
   /** Concurrent formula and table image conversions, 1–5. */
   formulaConcurrency?: number;
   /** Concurrent text translation batches, 1–5. */
@@ -459,6 +455,10 @@ export interface ReaderTheme {
   textReflow?: boolean;
   /** Show only reflowed source text in PDF original mode. */
   sourceReflow?: boolean;
+  /** Translation panes show formula images instead of their conversion. */
+  formulaOriginal?: boolean;
+  /** Translation panes show table images instead of their conversion; on unless false. */
+  tableOriginal?: boolean;
   /** Clicking a paragraph centers and outlines it, with or without reflow. */
   blockFocus?: boolean;
   translationFontWeight?: "normal" | "bold";
@@ -506,7 +506,6 @@ export interface HighlightColor {
   label: string;
 }
 export const defaultTheme: ReaderTheme = {
-  documentTabs: false,
   reducedMotion: false,
   autoCopySelection: false,
   autoTranslatePDF: true,
@@ -532,6 +531,8 @@ export const defaultTheme: ReaderTheme = {
   linkTranslationAnnotations: true,
   textReflow: false,
   sourceReflow: false,
+  formulaOriginal: false,
+  tableOriginal: true,
   blockFocus: true,
   epubFlow: "scroll",
   alwaysShowAnnotationCards: true,
@@ -539,7 +540,7 @@ export const defaultTheme: ReaderTheme = {
   selectionToolbarOnContextMenu: false,
 };
 export type PDFBlockAction =
-  "attach" | "preview" | "copy" | "explain" | "translate";
+  "attach" | "preview" | "copy" | "explain" | "translate" | "note";
 export interface ReadingAnchor {
   blockId: string;
   fraction: number;
@@ -729,6 +730,29 @@ export interface ImageAttachment {
   label: string;
   caption?: string;
 }
+export interface WorkToolTrace {
+  engine: "pi" | "go";
+  request?: string;
+  output?: string;
+  result?: string;
+  diff?: string;
+  exitCode?: number;
+  durationMs?: number;
+  truncated?: boolean;
+}
+export interface LibraryResourceRef {
+  id: string;
+  kind: "document" | "passage" | "annotation";
+  documentId: string;
+  title: string;
+  label?: string;
+  blockId?: string;
+  page?: number;
+  href?: string;
+  annotationId?: string;
+  contentHash?: string;
+}
+
 export interface ToolActivity {
   id: string;
   kind: "search" | "web" | "tool";
@@ -746,6 +770,8 @@ export interface ToolActivity {
   detail?: string;
   startedAt: string;
   finishedAt?: string;
+  work?: WorkToolTrace;
+  resources?: LibraryResourceRef[];
 }
 export interface WebSource {
   id: string;
@@ -827,6 +853,10 @@ export interface ChatRequest {
   attachments?: string[];
   readingLocation?: DocumentLocation;
 }
+export type WorkTimelinePart =
+  | { kind: "reasoning" | "commentary"; text: string }
+  | { kind: "tool"; toolId: string };
+
 export interface Message {
   mentions?: ChatMention[];
   proposals?: ActionProposal[];
@@ -835,6 +865,7 @@ export interface Message {
   skill?: string;
   webSearch?: boolean;
   tools?: ToolActivity[];
+  workTimeline?: WorkTimelinePart[];
   webSources?: WebSource[];
   sessionId?: string;
   /** Provider-returned thinking, displayed separately and never added to answer context. */
@@ -963,7 +994,7 @@ export interface AICapability {
 }
 export interface APIConnection {
   /** openai is Chat Completions. "auto" only appears in configurations saved before the explicit choice. */
-  protocol?: "openai" | "responses" | "anthropic" | "auto";
+  protocol?: "openai" | "responses" | "anthropic" | "gemini" | "auto";
   url: string;
   model: string;
   key?: string;
@@ -1159,7 +1190,12 @@ export interface ChatRun {
   startedAt: string;
   finishedAt?: string;
 }
+export type ChatSessionMode = "chat" | "work";
+export type WorkPermission = "read-only" | "workspace-write" | "full-access";
 export interface DocumentChatSession {
+  mode?: ChatSessionMode;
+  workDirectory?: string;
+  workPermission?: WorkPermission;
   id: string;
   documentId: string;
   title: string;

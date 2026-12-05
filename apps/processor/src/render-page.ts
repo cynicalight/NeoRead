@@ -1,8 +1,17 @@
-import { createCanvas } from "@napi-rs/canvas";
+import { createCanvas, ImageData } from "@napi-rs/canvas";
 import type { PDFPageProxy } from "pdfjs-dist";
+import type { PDFiumDocument } from "./pdfium";
 
-/** Shared by layout analysis and visual reading; no layout model is required. */
-export async function renderPage(page: PDFPageProxy, minLongEdge = 0) {
+/**
+ * Shared by layout analysis and visual reading; no layout model is required.
+ * PDF.js sizes the page, so the pixels line up with its text coordinates;
+ * PDFium draws them.
+ */
+export function renderPage(
+  page: PDFPageProxy,
+  pdfium: PDFiumDocument,
+  minLongEdge = 0,
+) {
   const original = page.getViewport({ scale: 1 });
   const scale = Math.min(
     Math.max(2, minLongEdge / Math.max(original.width, original.height)),
@@ -10,17 +19,19 @@ export async function renderPage(page: PDFPageProxy, minLongEdge = 0) {
     16384 / Math.max(original.width, original.height),
   );
   const viewport = page.getViewport({ scale });
-  const canvas = createCanvas(
-    Math.ceil(viewport.width),
-    Math.ceil(viewport.height),
-  );
-  await page.render({
-    canvas: canvas as unknown as HTMLCanvasElement,
-    canvasContext: canvas.getContext(
-      "2d",
-    ) as unknown as CanvasRenderingContext2D,
-    viewport,
-    background: "white",
-  }).promise;
+  const width = Math.ceil(viewport.width),
+    height = Math.ceil(viewport.height);
+  const canvas = createCanvas(width, height);
+  canvas
+    .getContext("2d")
+    .putImageData(
+      new ImageData(
+        pdfium.render(page.pageNumber, width, height),
+        width,
+        height,
+      ),
+      0,
+      0,
+    );
   return { canvas, scale };
 }

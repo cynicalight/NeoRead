@@ -108,6 +108,8 @@ export function TranslationText({
     ? paragraphTools(props.block, props.translation, {
         paused: props.paused,
         showTranslation: props.showTranslation,
+        formulaOriginal: props.formulaOriginal,
+        tableOriginal: props.tableOriginal,
       })
     : [];
   return (
@@ -238,6 +240,8 @@ function TranslationContent({
   source,
   showTranslation = true,
   markTranslation = false,
+  formulaOriginal = false,
+  tableOriginal = false,
 }: {
   // PDF blocks and EPUB paragraphs share these fields.
   block: DisplayBlock;
@@ -268,6 +272,10 @@ function TranslationContent({
    * selection offsets exclude reflowed source text in the same paragraph.
    */
   markTranslation?: boolean;
+  /** Shows the formula image instead of its converted LaTeX. */
+  formulaOriginal?: boolean;
+  /** Shows the table image instead of its converted Markdown. */
+  tableOriginal?: boolean;
 }) {
   const formula = ["display_formula", "inline_formula"].includes(block.label);
   const idle = translation?.status === "idle";
@@ -289,8 +297,11 @@ function TranslationContent({
     ) : null;
   // PDF tables convert to Markdown during translation. A captioned table's
   // record status belongs to its caption, so the conversion has its own.
+  // Showing the original image leaves the conversion and its status unseen.
   const conversion =
-    block.label === "table" && block.image ? translation?.table : undefined;
+    block.label === "table" && block.image && !(tableOriginal && image)
+      ? translation?.table
+      : undefined;
   const captioned = !!block.caption?.trim();
   const tableStatus = captioned ? conversion?.status : translation?.status;
   const tableError = captioned ? conversion?.error : translation?.error;
@@ -327,6 +338,14 @@ function TranslationContent({
         </span>
       </div>
     ) : null;
+  if (formula && formulaOriginal && image) {
+    const tagged = translation?.formulaMarkdown
+      ? splitFormulaTag(translation.formulaMarkdown)
+      : undefined;
+    return (
+      <FormulaRow number={tagged?.number ?? formulaNumber}>{image}</FormulaRow>
+    );
+  }
   if (
     formula &&
     translation &&

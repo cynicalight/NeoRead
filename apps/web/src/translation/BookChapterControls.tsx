@@ -1,13 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Languages, Pause, RotateCcw } from "lucide-react";
+import { Languages, Pause, RotateCcw } from "lucide-react";
 import type { Processing } from "@neoread/core";
 import { api, type ChapterTranslationStatus } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@neoread/ui/components/tooltip";
 import { toast } from "sonner";
 import { chapterPhase } from "./chapterTranslation";
 import {
@@ -18,7 +13,6 @@ import {
   AlertDialogTitle,
   AlertDialogDescription,
   AlertDialogFooter,
-  AlertDialogCancel,
 } from "@neoread/ui/components/alert-dialog";
 
 /**
@@ -30,7 +24,6 @@ export function BookChapterControls({
   processing,
   status,
   stale = false,
-  title,
   onRequest,
   onChange,
 }: {
@@ -40,8 +33,6 @@ export function BookChapterControls({
   status?: ChapterTranslationStatus;
   /** The counts belong to an earlier anchor and are being refetched. */
   stale?: boolean;
-  /** Chapter name for the completion tooltip, overriding the server title. */
-  title?: string;
   /** Queues unfinished paragraphs, or explicitly retranslates the chapter. */
   onRequest: (retranslate?: boolean) => Promise<void>;
   /** Called after an action so the chapter counts are refetched. */
@@ -84,26 +75,8 @@ export function BookChapterControls({
     }
   };
   if (phase === "complete") {
-    const name = title || status?.title;
-    const label = name ? `翻译完成：${name}` : "翻译完成";
     return (
       <div className="assistance-controls">
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={label}
-                aria-disabled
-                className="cursor-default"
-              />
-            }
-          >
-            <Check aria-hidden="true" />
-          </TooltipTrigger>
-          <TooltipContent>{label}</TooltipContent>
-        </Tooltip>
         <AlertDialog open={confirming} onOpenChange={setConfirming}>
           <AlertDialogTrigger
             render={
@@ -118,15 +91,14 @@ export function BookChapterControls({
           >
             <RotateCcw aria-hidden="true" />
           </AlertDialogTrigger>
-          <AlertDialogContent>
+          <AlertDialogContent showCloseButton={!busy}>
             <AlertDialogHeader>
               <AlertDialogTitle>重新翻译本章？</AlertDialogTitle>
               <AlertDialogDescription>
                 将使用当前翻译模型和已保存的翻译提示词重新翻译本章。旧译文会在新结果完成后逐段替换。
               </AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+            <AlertDialogFooter variant="action">
               <Button
                 disabled={busy || stale}
                 onClick={() =>

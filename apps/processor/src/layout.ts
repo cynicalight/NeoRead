@@ -63,7 +63,7 @@ const minimumConfidence = 0.5;
 // Dense plots, embeddings and structures often score below the general
 // threshold. readingRegions keeps such panels only inside a captioned figure.
 // The reading settings adjust the panel threshold within 0.2–0.5.
-export const defaultPanelConfidence = 0.35;
+export const defaultPanelConfidence = 0.25;
 const isPanel = (label: string) => label === "chart" || label === "image";
 // Match PaddleX postprocessing: confidence filtering and per-class/cross-class NMS.
 export function decodeRegions(
@@ -127,26 +127,65 @@ export function decodeRegions(
     )
     .sort((a, b) => a.order - b.order);
 }
+/**
+ * The model boxes a bibliography as a whole and each entry inside it. Maps
+ * each outer box's index to its entries' indices.
+ */
+function bibliographies(regions: Region[]) {
+  const nests = new Map<number, number[]>();
+  regions.forEach((outer, i) => {
+    if (outer.label !== "reference") return;
+    const inner = regions.flatMap((r, j) =>
+      r.label === "reference_content" &&
+      intersection(outer.bounds, r.bounds) >
+        r.bounds.width * r.bounds.height * 0.5
+        ? [j]
+        : [],
+    );
+    if (inner.length) nests.set(i, inner);
+  });
+  return nests;
+}
 // Each span belongs to at most one region. Unmatched spans are retained separately.
 function partitionText(regions: Region[], spans: TextSpan[]) {
   const groups: TextSpan[][] = regions.map(() => []);
   const unmatched: TextSpan[] = [];
+  const nests = bibliographies(regions);
   for (const span of spans) {
     let best = -1,
       score = 0.2;
-    regions.forEach((region, i) => {
-      const overlap =
-        intersection(region.bounds, span.bounds) /
-        (span.bounds.width * span.bounds.height || 1);
-      if (overlap > score) {
-        score = overlap;
-        best = i;
-      }
+    // Entries claim their lines before the box around them.
+    for (const outer of [false, true]) {
+      regions.forEach((region, i) => {
+        if (nests.has(i) !== outer) return;
+        const overlap =
+          intersection(region.bounds, span.bounds) /
+          (span.bounds.width * span.bounds.height || 1);
+        if (overlap > score) {
+          score = overlap;
+          best = i;
+        }
+      });
+      if (best >= 0) break;
+    }
+    // A span the entry boxes cut off, such as a final period, joins the entry
+    // on its row in the same column; the outer box keeps the lines of entries
+    // the model missed.
+    const centre = span.bounds.y + span.bounds.height / 2;
+    const row = nests.get(best)?.find((j) => {
+      const { x, y, width, height } = regions[j].bounds;
+      return (
+        centre >= y &&
+        centre <= y + height &&
+        span.bounds.x + span.bounds.width > x &&
+        span.bounds.x < x + width * 1.1
+      );
     });
+    if (row !== undefined) best = row;
     if (best < 0) unmatched.push(span);
     else groups[best].push(span);
   }
-  return { groups, unmatched };
+  return { groups, unmatched, nests };
 }
 
 export function assignText(regions: Region[], spans: TextSpan[]) {
@@ -157,6 +196,90 @@ export function assignText(regions: Region[], spans: TextSpan[]) {
     ),
     unmatched: joinSpans(unmatched),
   };
+}
+// The label an entry opens with: "[12]", "[BS+09]", "(12)", "12." or "12)".
+const referenceMarker =
+  /^(?:\[([^\]\s]{1,24})\]|\((\d{1,4})\)|(\d{1,4})[.)])(?=\s|$)/u;
+const median = (values: number[]) =>
+  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+/**
+ * A bibliography region's lines grouped per entry. The layout model usually
+ * returns a column of references as one region. Entries are told apart by, in
+ * order of preference, their labels, a hanging indent, or the extra space
+ * between them. Lines before the first entry continue one from the previous
+ * region. A region that shows none of these stays whole.
+ */
+function referenceEntries(lines: TextSpan[][]): TextSpan[][][] {
+  if (lines.length < 2) return [lines];
+  const height = median(lines.map((l) => l[0].bounds.height));
+  const xs = lines.map((l) => l[0].bounds.x);
+  const left = Math.min(...xs);
+  const starts =
+    labelledStarts(lines, xs, left, height) ??
+    hangingStarts(xs, left, height) ??
+    spacedStarts(lines, height);
+  if (!starts) return [lines];
+  const entries: TextSpan[][][] = [];
+  lines.forEach((line, i) => {
+    if (starts[i] || !entries.length) entries.push([line]);
+    else entries.at(-1)!.push(line);
+  });
+  return entries;
+}
+/**
+ * Lines opening with an entry label left of the wrapped lines' indent.
+ * Right-aligned labels, "[9]" above "[10]", still sit left of that indent.
+ * Numeric labels must count upwards, so a wrapped line that starts with
+ * "117." or "2024." is not mistaken for an entry.
+ */
+function labelledStarts(
+  lines: TextSpan[][],
+  xs: number[],
+  left: number,
+  height: number,
+) {
+  const labels = lines.map((l) => referenceMarker.exec(spanText(l)));
+  const wrapped = xs.filter((_, i) => !labels[i]);
+  const indent = wrapped.length ? median(wrapped) : left;
+  const hanging = indent - left > height * 0.5;
+  const starts = lines.map(() => false);
+  let previous: number | undefined;
+  labels.forEach((label, i) => {
+    if (!label) return;
+    if (hanging ? xs[i] > indent - height * 0.3 : xs[i] - left > height * 0.5)
+      return;
+    const number = Number(label[2] ?? label[3] ?? label[1]);
+    if (Number.isInteger(number)) {
+      if (
+        previous !== undefined &&
+        (number <= previous || number > previous + 5)
+      )
+        return;
+      previous = number;
+    }
+    starts[i] = true;
+  });
+  const count = starts.filter(Boolean).length;
+  return count >= (hanging ? 1 : 2) ? starts : undefined;
+}
+/** Unlabelled author–year entries whose wrapped lines are indented. */
+function hangingStarts(xs: number[], left: number, height: number) {
+  const flush = xs.map((x) => x - left <= height * 0.5);
+  const indented = flush.filter((f) => !f).length;
+  // Most entries wrap, so indented lines are common, not strays.
+  return indented * 2 >= xs.length - indented && xs.length - indented >= 2
+    ? flush
+    : undefined;
+}
+/** Entries set flush but separated by more space than their own lines. */
+function spacedStarts(lines: TextSpan[][], height: number) {
+  const gaps = lines
+    .slice(1)
+    .map((l, i) => l[0].bounds.y - lines[i][0].bounds.y);
+  const usual = median(gaps);
+  const wide = gaps.map((gap) => gap > usual + height * 0.3);
+  const count = wide.filter(Boolean).length;
+  return count && count * 2 < gaps.length ? [true, ...wide] : undefined;
 }
 const sameLine = (a: TextSpan, b: TextSpan) =>
   Math.abs(a.bounds.y - b.bounds.y) <
@@ -691,7 +814,7 @@ export function readingRegions(
     spans,
   );
   const final = partitionText(composed, spans);
-  const blocks = composed.flatMap((region, i): ReadingRegion[] => {
+  const pieces = composed.map((region, i): ReadingRegion[] => {
     const group = final.groups[i];
     if (!group.length) return [{ ...region, text: "" }];
     const lines = readingLines(group);
@@ -713,6 +836,27 @@ export function readingRegions(
         return block;
       });
     }
+    if (region.label === "reference" || region.label === "reference_content") {
+      const entries = referenceEntries(lines);
+      return entries.map((entry) => {
+        const ordered = entry.flat();
+        // Every piece is one entry; an outer bibliography box may keep only
+        // the lines its entries missed.
+        const block: ReadingRegion = {
+          ...region,
+          label: "reference_content",
+          bounds:
+            entries.length > 1 || region.label === "reference"
+              ? union(ordered.map((span) => span.bounds))
+              : region.bounds,
+          text: spanText(ordered),
+        };
+        const mathText = scriptText(entry);
+        if (mathText !== block.text) block.mathText = mathText;
+        if (ocr) retainOcrLines(block, ordered, ocr);
+        return block;
+      });
+    }
     if (region.label === "algorithm") {
       const block: ReadingRegion = { ...region, text: joinLines(group, lines) };
       if (ocr) retainOcrLines(block, lines.flat(), ocr);
@@ -725,6 +869,25 @@ export function readingRegions(
     if (ocr) retainOcrLines(block, ordered, ocr);
     return [block];
   });
+  // The model's reading order can swap neighbouring entries, and lines kept
+  // by the outer box belong between them. Read a bibliography's entries by
+  // column, then top to bottom, from where its first entry was ordered. The
+  // outer box and entry boxes left empty are not blocks of their own.
+  for (const [outer, inner] of final.nests) {
+    const members = [outer, ...inner];
+    const entries = members
+      .flatMap((i) => pieces[i].filter((b) => b.text))
+      .sort((a, b) =>
+        a.bounds.x + a.bounds.width <= b.bounds.x
+          ? -1
+          : b.bounds.x + b.bounds.width <= a.bounds.x
+            ? 1
+            : a.bounds.y - b.bounds.y,
+      );
+    for (const i of members) pieces[i] = [];
+    pieces[Math.min(...inner)] = entries;
+  }
+  const blocks = pieces.flat();
   if (!ocr || !final.unmatched.length)
     return { blocks, unmatched: joinSpans(final.unmatched) };
 

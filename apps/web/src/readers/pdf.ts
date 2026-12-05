@@ -136,8 +136,10 @@ export class PDFReaderAdapter implements ReaderAdapter {
       },
     );
     this.locationHighlight = new PDFLocationHighlight(container);
-    this.annotationLayer = new PDFAnnotationLayer(container, (target) =>
-      this.events.annotation?.(target),
+    this.annotationLayer = new PDFAnnotationLayer(
+      container,
+      (target) => this.events.annotation?.(target),
+      (target) => this.events.annotationHover?.(target),
     );
     this.linkPreview = new PDFLinkPreview(
       container,
@@ -247,7 +249,12 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.resize = new PDFResizeObserver(
       container,
       () => {
-        if (this.disposed || !this.pdf || container.closest("[inert]")) return;
+        if (
+          this.disposed ||
+          !this.pdf ||
+          container.closest("[inert], [data-background]")
+        )
+          return;
         viewer.style.paddingBottom = `${container.clientHeight / 2}px`;
         this.resizingViewport = true;
         let result;
@@ -494,7 +501,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       !this.pdf ||
       this.disposed ||
       !this.container.isConnected ||
-      this.container.closest("[inert]")
+      this.container.closest("[inert], [data-background]")
     )
       return false;
     if (
@@ -673,6 +680,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.blocks.setBlocks(blocks);
     this.ocrText.setBlocks(blocks);
     this.figureLinks.repaint();
+    this.annotationLayer.setBlocks(blocks);
   }
   async focusReference(location: DocumentLocation, text: string) {
     this.viewport.cancelAnimation();

@@ -1,10 +1,8 @@
 import { reducedMotion } from "./motion";
 import { useEffect, useRef, useState } from "react";
 import {
-  BookOpen,
-  BookText,
-  FileText,
   Plus,
+  RotateCcw,
   X,
   Check,
   ChevronDown,
@@ -38,11 +36,17 @@ import {
   ContextMenuSeparator,
 } from "@neoread/ui/components/context-menu";
 import { toast } from "sonner";
-import { useReaderStore, refreshLibrary, documentTabsShown } from "./store";
+import {
+  useReaderStore,
+  refreshLibrary,
+  documentTabsShown,
+  libraryMode,
+} from "./store";
 import { flushProgress } from "./progress";
 import { tabCloseWarning } from "./document-tab-guards";
 import { Workspace } from "./Workspace";
 import { useTabReorder } from "./useTabReorder";
+import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
 import "./document-tabs.css";
 
 const closeDuration = 150;
@@ -64,10 +68,10 @@ export function DocumentTabs({
     closeTabs,
     moveTab,
     closedTabGroups,
-    theme,
-    setTheme,
+    libraryPreferences,
   } = useReaderStore();
-  const enabled = theme.documentTabs === true;
+  const mode = libraryMode(libraryPreferences);
+  const library = libraryModes[mode];
   const [confirming, setConfirming] = useState<string[] | null>(null);
   const [closing, setClosing] = useState(false);
   const [leaving, setLeaving] = useState<string[]>([]);
@@ -116,7 +120,6 @@ export function DocumentTabs({
       closeTabs(ids);
       void refreshLibrary().catch((e) => toast.error(e.message));
     } catch (error) {
-      keepTabs();
       toast.error(
         `阅读进度保存失败，标签页已保留：${(error as Error).message}`,
       );
@@ -125,11 +128,6 @@ export function DocumentTabs({
       setClosing(false);
       setLeaving([]);
     }
-  };
-  // Turning tabs off closes the others; keeping any of them keeps tabs on.
-  const keepTabs = () => {
-    if (useReaderStore.getState().theme.documentTabs !== true)
-      setTheme({ documentTabs: true });
   };
   const requestClose = (requested: string[]) => {
     if (pendingClose.current) return;
@@ -147,16 +145,9 @@ export function DocumentTabs({
     if (doc) onSelect(doc);
     else restoreFocus.current = false;
   };
-  const extra = enabled
-    ? ""
-    : JSON.stringify(tabIds.filter((id) => id !== active?.id));
-  useEffect(() => {
-    if (!enabled && extra !== "[]") requestClose(JSON.parse(extra));
-  }, [enabled, extra]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (
-        !enabled ||
         event.defaultPrevented ||
         event.repeat ||
         document.querySelector(
@@ -218,25 +209,19 @@ export function DocumentTabs({
   }, [active?.id, tabOrder]);
   useEffect(() => {
     void window.neoreadDesktop
-      ?.setDocumentTabActive?.(enabled && !!active)
+      ?.setDocumentTabActive?.(!!active)
       .catch((e: Error) => toast.error(e.message));
-  }, [active?.id, enabled]);
+  }, [active?.id]);
   useEffect(() => {
     for (const id of tabIds) known.current!.add(id);
   });
-  // Fade the strip edges only where tabs are scrolled out of view.
-  const hasTabs = documentTabsShown({ theme, tabIds, closedTabGroups });
+  // Fade the strip's start edge only where tabs are scrolled out of view.
+  const hasTabs = documentTabsShown({ tabIds, closedTabGroups });
   useEffect(() => {
     const element = strip.current;
     if (!element) return;
-    const update = () => {
-      const end = element.scrollWidth - element.clientWidth;
+    const update = () =>
       element.toggleAttribute("data-overflow-start", element.scrollLeft > 1);
-      element.toggleAttribute(
-        "data-overflow-end",
-        element.scrollLeft < end - 1,
-      );
-    };
     update();
     element.addEventListener("scroll", update, { passive: true });
     const observer =
@@ -295,11 +280,13 @@ export function DocumentTabs({
             value="library"
             aria-controls="reader-library-panel"
             className="document-library-tab"
-            aria-label="返回书库"
+            aria-label={`返回${library.short}`}
+            title={`返回${library.short}`}
           >
-            <BookOpen className="size-3.5" />
-            书库
+            <LibraryIcon library={mode} className="size-3.5" />
           </TabsTrigger>
+          {/* The active reader portals its contents toggle here. */}
+          <div id="document-tabbar-nav" className="document-tabbar-nav" />
           <div
             className="document-tabs-scroll"
             ref={strip}
@@ -337,9 +324,15 @@ export function DocumentTabs({
                     className="document-tab-trigger"
                     title={doc.title}
                   >
-                    {doc.type === "epub" ? <BookText /> : <FileText />}
+                    <LibraryIcon library={doc.library} />
                     <span>{doc.title}</span>
                   </TabsTrigger>
+                  {active?.id === doc.id && (
+                    <span
+                      id={`document-tab-tools-${doc.id}`}
+                      className="document-tab-tools"
+                    />
+                  )}
                   <Button
                     className="document-tab-close"
                     variant="ghost"
@@ -399,73 +392,80 @@ export function DocumentTabs({
                 </ContextMenuContent>
               </ContextMenu>
             ))}
-            <Button
-              className="document-tab-new"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="打开其他文档"
-              title="打开其他文档"
-              onClick={onNew}
-            >
-              <Plus />
-            </Button>
-          </div>
-        </TabsList>
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
+            <div className="document-tab-new">
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="标签页列表"
-                title={`已打开 ${tabs.length} 份文档`}
-              />
-            }
-          >
-            <ChevronDown />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="end"
-            className="w-72 max-w-[calc(100vw-24px)]"
-          >
-            {tabs.map((doc) => (
-              <DropdownMenuItem
-                key={doc.id}
-                onClick={() => onSelect(doc)}
-                title={doc.title}
-                aria-current={active?.id === doc.id ? "page" : undefined}
+                aria-label="打开其他文档"
+                title="打开其他文档"
+                onClick={onNew}
               >
-                {active?.id === doc.id ? (
-                  <Check className="size-3.5" />
-                ) : (
-                  <span className="size-3.5 shrink-0" />
-                )}
-                <span className="truncate">{doc.title}</span>
-              </DropdownMenuItem>
-            ))}
-            {!!tabs.length && <DropdownMenuSeparator />}
-            <DropdownMenuItem
-              disabled={closing || !closedTabGroups.length}
-              onClick={reopen}
-            >
-              重新打开关闭的标签页
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              disabled={closing || !tabs.length}
-              onClick={() => requestClose(tabIds)}
-            >
-              关闭所有标签页
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <div className="document-tabs-drag" aria-hidden="true" />
+                <Plus />
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="标签页列表"
+                      title={`已打开 ${tabs.length} 份文档`}
+                    />
+                  }
+                >
+                  <ChevronDown />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent
+                  align="end"
+                  className="w-auto max-w-64 min-w-44"
+                >
+                  {tabs.map((doc) => (
+                    <DropdownMenuItem
+                      key={doc.id}
+                      onClick={() => onSelect(doc)}
+                      title={doc.title}
+                      aria-current={active?.id === doc.id ? "page" : undefined}
+                    >
+                      <LibraryIcon
+                        library={doc.library}
+                        className="size-3.5 text-muted-foreground"
+                      />
+                      <span className="min-w-0 flex-1 truncate">{doc.title}</span>
+                      {active?.id === doc.id && <Check className="size-3.5" />}
+                    </DropdownMenuItem>
+                  ))}
+                  {!!tabs.length && <DropdownMenuSeparator />}
+                  <DropdownMenuItem
+                    disabled={closing || !closedTabGroups.length}
+                    onClick={reopen}
+                  >
+                    <RotateCcw className="size-3.5" />
+                    重新打开关闭的标签页
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    variant="destructive"
+                    disabled={closing || !tabs.length}
+                    onClick={() => requestClose(tabIds)}
+                  >
+                    <X className="size-3.5" />
+                    关闭所有标签页
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          </div>
+        </TabsList>
+        {/* The active reader portals its controls here. */}
+        <div
+          id="document-tabbar-actions"
+          className="document-tabbar-actions"
+        />
       </Tabs>
       <AlertDialog
         open={!!confirming}
         onOpenChange={(open) => {
           if (open || closing) return;
           setConfirming(null);
-          keepTabs();
         }}
       >
         <AlertDialogContent>
@@ -532,8 +532,11 @@ export function ReadingWorkspaces({
         role="tabpanel"
         aria-labelledby={`document-tab-${id}`}
         className="reader-tab-panel"
-        hidden={!selected}
-        inert={!selected}
+        // Not `hidden`/`inert`: toggling either restyles every node of a large
+        // document (seconds for a parsed PDF). content-visibility:hidden on
+        // [data-background] removes the panel from focus, hit testing and the
+        // accessibility tree at the cost of one element's style.
+        data-background={selected ? undefined : ""}
       >
         {visitedTabs.includes(id) && (
           <Workspace

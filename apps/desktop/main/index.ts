@@ -83,6 +83,8 @@ let diagnostics: ReturnType<typeof startDiagnosticService> | undefined;
 const migrationController = new AbortController();
 let pendingReaderMigration: Promise<ReaderMigration> | undefined;
 let child: ChildProcess | undefined;
+let serverStop: Promise<void> | undefined;
+let pendingServerShutdown: Promise<void> | undefined;
 let serverURL = "";
 let serverToken = "";
 let window: BrowserWindow | undefined;
@@ -194,12 +196,19 @@ async function startServer() {
   serverToken = randomBytes(32).toString("hex");
   diagnostics?.logs.secrets.push(serverToken);
   diagnostics?.record("server.start_requested");
+
   const binary = serverBinary();
   const web = app.isPackaged
     ? join(process.resourcesPath, "web")
     : join(root, "web", "dist");
   const citePlugins = citePluginsDirectory();
   if (quitting) throw new Error("Startup cancelled");
+  let documentsDirectory: string | undefined;
+  try {
+    documentsDirectory = app.getPath("documents");
+  } catch {
+    // The server can try its system lookup when Work is first opened.
+  }
   child = spawn(
     binary,
     [
@@ -223,6 +232,7 @@ async function startServer() {
       env: {
         ...childEnv,
         NEOREAD_TOKEN: serverToken,
+        NEOREAD_DOCUMENTS_DIRECTORY: documentsDirectory,
         NEOREAD_NODE: process.execPath,
         NEOREAD_AGENT: app.isPackaged
           ? join(process.resourcesPath, "agent.asar", "dist", "main.mjs")
@@ -250,6 +260,7 @@ async function startServer() {
       reject(new Error("本地服务启动超时"));
     }, 20000);
     child!.once("error", (err) => {
+      child = undefined;
       diagnostics?.logs.record("desktop", {
         level: "error",
         event: "server.spawn_failed",
@@ -259,6 +270,7 @@ async function startServer() {
       reject(err);
     });
     child!.once("exit", (code) => {
+      child = undefined;
       diagnostics?.logs.record("desktop", {
         level: quitting ? "info" : "error",
         event: "server.exited",
@@ -706,7 +718,8 @@ app
         ...(process.platform === "darwin"
           ? {
               titleBarStyle: "hidden" as const,
-              trafficLightPosition: { x: 20, y: 20 },
+              // Centres the buttons on the 44px top bar's controls (y 6–38).
+              trafficLightPosition: { x: 20, y: 14 },
             }
           : { autoHideMenuBar: true }),
         backgroundColor: windowBackground(appearance, preferences),
@@ -822,7 +835,7 @@ app
             proxySettings?.stop();
             try {
               if (move.existing) {
-                if (child) await stopLibraryServer(child);
+                await stopBackend();
                 await validateLibraryDirectory(
                   move.destination,
                   serverBinary(),
@@ -837,9 +850,7 @@ app
                   activeLibrary!,
                   move.destination,
                   serverBinary(),
-                  async () => {
-                    if (child) await stopLibraryServer(child);
-                  },
+                  stopBackend,
                 );
               move.resolve(true);
             } catch (error) {
@@ -1489,6 +1500,18 @@ app
         return selected.canceled ? null : selected.filePaths[0] || null;
       },
     );
+    ipcMain.handle("neoread:choose-chat-work-directory", async (event) => {
+      if (
+        event.sender !== window?.webContents ||
+        event.senderFrame !== window.webContents.mainFrame
+      )
+        throw new Error("Invalid sender");
+      const selected = await dialog.showOpenDialog(window, {
+        title: "选择 Pi 工作区目录",
+        properties: ["openDirectory", "createDirectory"],
+      });
+      return selected.canceled ? null : selected.filePaths[0] || null;
+    });
     ipcMain.handle("neoread:choose-zotero-directory", async (event) => {
       if (
         event.sender !== window?.webContents ||
@@ -1593,8 +1616,22 @@ app
     flushed = true;
     app.quit();
   });
+function stopBackend() {
+  const server = child;
+  if (!server) return Promise.resolve();
+  // A rejected stop during a library move falls through to quit's force-stop
+  // path, rather than spending the shutdown timeout a second time.
+  return (serverStop ??= stopLibraryServer(server).then(() => {
+    if (child === server) child = undefined;
+  }));
+}
+
 app.on("before-quit", (event) => {
   quitRequested = true;
+  if (pendingServerShutdown) {
+    event.preventDefault();
+    return;
+  }
   if (window && !window.isDestroyed() && !flushed) {
     event.preventDefault();
     window.close();
@@ -1612,6 +1649,26 @@ app.on("before-quit", (event) => {
     }
     return;
   }
+  if (child) {
+    const server = child;
+    event.preventDefault();
+    // Stdin EOF gives Go time to close Work sessions before the desktop exits.
+    // On Windows, ChildProcess.kill() otherwise terminates Go immediately.
+    pendingServerShutdown = stopBackend()
+      .catch(() => {
+        diagnostics?.logs.record("desktop", {
+          level: "warn",
+          event: "server.stop_failed",
+        });
+        server.kill();
+      })
+      .finally(() => {
+        if (child === server) child = undefined;
+        pendingServerShutdown = undefined;
+        app.quit();
+      });
+    return;
+  }
   if (restartRequested) {
     restartRequested = false;
     app.relaunch();
@@ -1621,7 +1678,6 @@ app.on("before-quit", (event) => {
   updateService?.stop();
   proxySettings?.stop();
   recoveryServer?.stop();
-  child?.kill();
 });
 for (const signal of ["SIGINT", "SIGTERM"] as const)
   process.on(signal, () => app.quit());

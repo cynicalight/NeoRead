@@ -162,7 +162,7 @@ it("centers a block, top-aligns a tall one, and removes the box", async () => {
   expect(await overlay.focus("missing")).toBe(false);
 });
 
-it("offers copy and ask-AI on paragraphs and preview on images", () => {
+it("offers copy and ask-AI on paragraphs, and note and preview on images", () => {
   const hover = (selector: string) =>
     act(() =>
       container
@@ -179,7 +179,7 @@ it("offers copy and ask-AI on paragraphs and preview on images", () => {
   hover('[data-epub-block="p"]');
   expect(actions()).toEqual(["copy", "explain"]);
   hover('[data-epub-block="pic"]');
-  expect(actions()).toEqual(["preview", "copy", "explain"]);
+  expect(actions()).toEqual(["note", "preview", "copy", "explain"]);
   const button = container.querySelector<HTMLElement>(
     '[data-block-action="preview"]',
   )!;

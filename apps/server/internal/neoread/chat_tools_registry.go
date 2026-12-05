@@ -24,6 +24,7 @@ type documentToolDefinition struct {
 }
 
 type agentToolContext struct {
+	callID        string
 	chat          *chatInput
 	document      *documentAgent
 	allowDocument func(string) bool // nil restricts tools to the current document

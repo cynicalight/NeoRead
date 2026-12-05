@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  decodeFrame,
   consumeChatStream,
+  decodeFrame,
   type ChatStreamEvent,
 } from "./chat-stream";
 import fixtures from "../../../docs/fixtures/agent-streaming-v1.json";
@@ -309,4 +309,30 @@ it("accepts large valid tool output and answer events without host size gates", 
   );
   expect(seen[0]).toEqual({ event: "delta", data: { text } });
   expect(seen.at(-1)?.event).toBe("done");
+});
+
+it("distinguishes a Work draft promotion and a replay seed at the SSE boundary", () => {
+  const frame = (event: string, data: object) =>
+    decodeFrame(`event: ${event}\ndata: ${JSON.stringify(data)}`);
+  const seed = [
+    { kind: "reasoning", text: "检查引用" },
+    { kind: "tool", toolId: "read" },
+  ];
+  expect(frame("status", { status: "reading", workTimeline: seed })).toEqual({
+    event: "status",
+    data: { status: "reading", workTimeline: seed },
+  });
+  expect(frame("draft", { text: "", reset: true, keep: true })).toEqual({
+    event: "draft",
+    data: { text: "", reset: true, keep: true },
+  });
+  expect(() =>
+    frame("draft", { text: "尚未确定", reset: false, keep: true }),
+  ).toThrow();
+  expect(() =>
+    frame("status", {
+      status: "reading",
+      workTimeline: [{ kind: "tool", text: "missing ID" }],
+    }),
+  ).toThrow();
 });

@@ -470,7 +470,9 @@ it("reopens the old library after shutdown or copy fails", async () => {
     }),
   );
   expect(saveLocation).not.toHaveBeenCalled();
-  expect(app.relaunch).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(app.relaunch).toHaveBeenCalledOnce());
+  expect(stop).toHaveBeenCalledOnce();
+  expect(serverSpawn.mock.results[0].value.kill).toHaveBeenCalledOnce();
 });
 
 it("does not close the reader when the native confirmation is cancelled", async () => {
@@ -703,18 +705,18 @@ it("exits after saving the main window even with an auxiliary window open", asyn
   const quit = vi.spyOn(app, "quit");
   window.close();
   expect(window.hide).toHaveBeenCalledOnce();
-  expect(serverSpawn.mock.results[0].value.kill).not.toHaveBeenCalled();
+  expect(stop).not.toHaveBeenCalled();
   expect(quit).not.toHaveBeenCalled();
   ipc.emit("neoread:flushed", event(), null);
   await vi.waitFor(() => expect(quit).toHaveBeenCalled());
-  expect(serverSpawn.mock.results[0].value.kill).toHaveBeenCalled();
+  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
 });
 
 it("macOS: destroys the main window, keeps services and recreates once on activation", async () => {
   const original = window;
   window.close();
   ipc.emit("neoread:flushed", event(), null);
-  expect(serverSpawn.mock.results[0].value.kill).not.toHaveBeenCalled();
+  expect(stop).not.toHaveBeenCalled();
   expect(citationStop).not.toHaveBeenCalled();
   app.emit("activate");
   app.emit("activate");
@@ -723,10 +725,10 @@ it("macOS: destroys the main window, keeps services and recreates once on activa
   // IPC is registered once; the new renderer still saves before explicit quit.
   app.quit();
   expect(window.webContents.send).toHaveBeenCalledWith("neoread:flush");
-  expect(serverSpawn.mock.results[0].value.kill).not.toHaveBeenCalled();
+  expect(stop).not.toHaveBeenCalled();
   ipc.emit("neoread:flushed", event(), null);
-  expect(serverSpawn.mock.results[0].value.kill).toHaveBeenCalledOnce();
-  expect(citationStop).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
+  await vi.waitFor(() => expect(citationStop).toHaveBeenCalledOnce());
 });
 
 it("macOS: reopens through second-instance and can cancel an explicit quit on save failure", async () => {
@@ -738,18 +740,30 @@ it("macOS: reopens through second-instance and can cancel an explicit quit on sa
   app.quit();
   ipc.emit("neoread:flushed", event(), "save failed");
   await vi.waitFor(() => expect(showMessageBox).toHaveBeenCalled());
-  expect(serverSpawn.mock.results[0].value.kill).not.toHaveBeenCalled();
+  expect(stop).not.toHaveBeenCalled();
   window.close();
   ipc.emit("neoread:flushed", event(), null);
-  expect(serverSpawn.mock.results[0].value.kill).not.toHaveBeenCalled();
+  expect(stop).not.toHaveBeenCalled();
 });
 
-it("macOS: explicit quit without a main window stops the citation listener and server", async () => {
+it("macOS: explicit quit without a main window waits for the server to finish", async () => {
   window.close();
   ipc.emit("neoread:flushed", event(), null);
+  let stopped!: () => void;
+  // The workspace target's TypeScript lib is ES2022.
+  const closed = new Promise<void>((resolve) => {
+    stopped = resolve;
+  });
+  stop.mockReturnValueOnce(closed);
+  const quit = vi.spyOn(app, "quit");
   app.quit();
-  expect(citationStop).toHaveBeenCalledOnce();
-  expect(serverSpawn.mock.results[0].value.kill).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
+  expect(citationStop).not.toHaveBeenCalled();
+  expect(quit).toHaveBeenCalledOnce();
+  stopped();
+  await vi.waitFor(() => expect(citationStop).toHaveBeenCalledOnce());
+  expect(quit).toHaveBeenCalledTimes(2);
+  expect(serverSpawn.mock.results[0].value.kill).not.toHaveBeenCalled();
 });
 
 it.each([false, true])(
@@ -783,7 +797,7 @@ it.each([false, true])(
     expect(loadURL).toHaveBeenCalledOnce();
     dismiss();
     await vi.waitFor(() => expect(quit).toHaveBeenCalledOnce());
-    expect(child.kill).toHaveBeenCalledOnce();
+    expect(stop).not.toHaveBeenCalled();
     expect(citationStop).toHaveBeenCalledOnce();
   },
 );
@@ -794,7 +808,7 @@ it("server exits before readiness: reports only the startup failure", () => {
     expect.any(String),
   );
   expect(diagnostics.failure).toHaveBeenCalledOnce();
-  expect(serverSpawn.mock.results[0].value.kill).toHaveBeenCalledOnce();
+  expect(stop).not.toHaveBeenCalled();
 });
 
 it("macOS: normal shutdown does not report a server failure", () => {
@@ -809,10 +823,10 @@ it("macOS: updating follows the explicit quit path even before app before-quit",
   autoUpdater.emit("before-quit-for-update");
   auxiliaryWindowOpen = true;
   window.close();
-  expect(serverSpawn.mock.results[0].value.kill).not.toHaveBeenCalled();
+  expect(stop).not.toHaveBeenCalled();
   ipc.emit("neoread:flushed", event(), null);
-  expect(citationStop).toHaveBeenCalledOnce();
-  expect(serverSpawn.mock.results[0].value.kill).toHaveBeenCalledOnce();
+  expect(stop).toHaveBeenCalledWith(serverSpawn.mock.results[0].value);
+  await vi.waitFor(() => expect(citationStop).toHaveBeenCalledOnce());
 });
 
 it.each(["required", "resume"])(

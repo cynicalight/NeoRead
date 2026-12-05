@@ -2322,6 +2322,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/library-passage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        blockId: string;
+                        contentHash: string;
+                        page?: number;
+                        href?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Verified passage location */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocumentLocation"];
+                    };
+                };
+                /** @description Invalid passage reference */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Document no longer available */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Passage location is no longer valid */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/search": {
         parameters: {
             query?: never;
@@ -4784,6 +4851,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         from: string;
+                        /** @description For paper tag removal, return 409 without changing any document if the affected document IDs differ from the preview. */
+                        expectedDocumentIds?: string[];
                         to?: string;
                     };
                 };
@@ -5294,6 +5363,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat-workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List local Work directories */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Registered workspaces */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatWorkspace"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-workspaces/choose-directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open the local host’s native folder chooser */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Selected directory, or an empty string when cancelled */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            directory: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/chat-sessions": {
         parameters: {
             query?: never;
@@ -5441,7 +5584,7 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        /** Rename a session or change its backend while idle */
+        /** Rename a session or change its backend or mode while idle */
         patch: {
             parameters: {
                 query?: never;
@@ -5454,11 +5597,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": {
-                        title?: string;
-                        /** @enum {unknown} */
-                        provider?: "api" | "codex" | "claude" | "kimi";
-                    };
+                    "application/json": components["schemas"]["UpdateDocumentChatSession"];
                 };
             };
             responses: {
@@ -5967,7 +6106,6 @@ export interface components {
             translation?: components["schemas"]["TranslationLocation"];
         } | components["schemas"]["EPUBLocation"];
         Document: {
-            originalModified?: boolean;
             /** @enum {unknown} */
             category: "book" | "article" | "paper";
             /** @enum {unknown} */
@@ -6234,6 +6372,7 @@ export interface components {
             /** @default false */
             webSearch: boolean;
             tools?: components["schemas"]["ToolActivity"][];
+            workTimeline?: components["schemas"]["WorkTimelinePart"][];
             webSources?: components["schemas"]["WebSource"][];
         };
         Provider: {
@@ -6297,6 +6436,7 @@ export interface components {
             data: {
                 text: string;
                 reset: boolean;
+                keep?: boolean;
             };
         } | {
             /** @enum {string} */
@@ -6304,6 +6444,7 @@ export interface components {
             data: {
                 /** @enum {string} */
                 status: "reading" | "reading-image";
+                workTimeline?: components["schemas"]["WorkTimelinePart"][];
             };
         } | {
             /** @enum {string} */
@@ -6447,7 +6588,7 @@ export interface components {
              * @default openai
              * @enum {string}
              */
-            protocol: "openai" | "responses" | "anthropic" | "auto";
+            protocol: "openai" | "responses" | "anthropic" | "gemini" | "auto";
             url: string;
             model: string;
             key?: string;
@@ -6457,7 +6598,7 @@ export interface components {
             id: string;
             name: string;
             /** @enum {string} */
-            protocol?: "openai" | "responses" | "anthropic" | "auto";
+            protocol?: "openai" | "responses" | "anthropic" | "gemini" | "auto";
             url: string;
             key?: string;
             hasKey: boolean;
@@ -6770,14 +6911,71 @@ export interface components {
             startedAt: string;
             finishedAt?: string;
         };
+        ChatWorkspace: {
+            id: string;
+            directory: string;
+            name: string;
+            isDefault: boolean;
+        };
+        /** @enum {unknown} */
+        WorkPermission: "read-only" | "workspace-write" | "full-access";
+        UpdateDocumentChatSession: {
+            title?: string;
+            /** @enum {unknown} */
+            provider?: "api" | "codex" | "claude" | "kimi";
+            /** @enum {unknown} */
+            mode?: "chat" | "work";
+            workPermission?: components["schemas"]["WorkPermission"];
+            /** @description Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default. */
+            workspaceId?: string;
+            /** @description An existing absolute directory selected by a native picker. Registers and selects it in Work mode. */
+            workDirectory?: string;
+        };
         DocumentChatSession: {
             id: string;
             documentId: string;
             title: string;
             provider: string;
+            /** @enum {unknown} */
+            mode: "chat" | "work";
+            workDirectory?: string;
+            workPermission: components["schemas"]["WorkPermission"];
             createdAt: string;
             updatedAt: string;
             latestRun?: components["schemas"]["ChatRun"];
+        };
+        WorkTimelinePart: {
+            /** @constant */
+            kind: "tool";
+            toolId: string;
+        } | {
+            /** @enum {unknown} */
+            kind: "reasoning" | "commentary";
+            text: string;
+        };
+        WorkToolTrace: {
+            /** @enum {unknown} */
+            engine: "pi" | "go";
+            request?: string;
+            output?: string;
+            result?: string;
+            diff?: string;
+            exitCode?: number;
+            durationMs?: number;
+            truncated?: boolean;
+        };
+        LibraryResourceRef: {
+            id: string;
+            /** @enum {unknown} */
+            kind: "document" | "passage" | "annotation";
+            documentId: string;
+            title: string;
+            label?: string;
+            blockId?: string;
+            page?: number;
+            href?: string;
+            annotationId?: string;
+            contentHash?: string;
         };
         ToolActivity: {
             id: string;
@@ -6793,6 +6991,8 @@ export interface components {
             detail?: string;
             startedAt: string;
             finishedAt?: string;
+            work?: components["schemas"]["WorkToolTrace"];
+            resources?: components["schemas"]["LibraryResourceRef"][];
         };
         WebSource: {
             id: string;

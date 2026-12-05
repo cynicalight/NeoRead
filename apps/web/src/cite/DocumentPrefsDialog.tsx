@@ -155,10 +155,7 @@ export function DocumentPrefsDialog({
             </span>
           </label>
         </div>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onDone(null)}>
-            取消
-          </Button>
+        <DialogFooter variant="action">
           <Button
             onClick={() =>
               onDone({

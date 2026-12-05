@@ -225,6 +225,7 @@ func validFontPreferences(v map[string]any) string {
 // errInvalidTag is a rename that would produce an invalid tag on some document.
 type errInvalidTag struct{ error }
 
+var errTagMembershipChanged = errors.New("使用这个标签的论文有变化，请核对列表后再确认")
 var errFolderCollision = errors.New("目标位置已有同名分类")
 var errFolderPreferencesTooLarge = errors.New("偏好内容过大")
 
@@ -239,8 +240,11 @@ func tagSuffix(tag, name string) (string, bool) {
 	return "", false
 }
 
-func (s *Store) changeLabels(library, column, from, to string, paperPreferences json.RawMessage) (int, error) {
+func (s *Store) changeLabels(library, column, from, to string, paperPreferences json.RawMessage, expectedDocumentIDs []string) (int, error) {
 	nested := column == "folders"
+	removePaperTag := library == "papers" && !nested && to == ""
+	// Match the same key normalizeTags de-duplicates by.
+	tagKey := strings.ToLower(from)
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, err
@@ -268,7 +272,12 @@ func (s *Store) changeLabels(library, column, from, to string, paperPreferences 
 					return 0, errFolderCollision
 				}
 			}
-			if rest, ok := tagSuffix(tag, from); ok && (nested || rest == "") {
+			if removePaperTag {
+				if strings.ToLower(tag) == tagKey {
+					hit = true
+					continue
+				}
+			} else if rest, ok := tagSuffix(tag, from); ok && (nested || rest == "") {
 				hit = true
 				if to == "" {
 					continue
@@ -281,15 +290,35 @@ func (s *Store) changeLabels(library, column, from, to string, paperPreferences 
 			continue
 		}
 		b, _ := json.Marshal(next)
-		normalized, e := normalizeTags(b)
-		if e != nil {
-			rows.Close()
-			return 0, errInvalidTag{e}
+		// Removing a paper tag must preserve all surviving labels verbatim.
+		if !removePaperTag {
+			normalized, e := normalizeTags(b)
+			if e != nil {
+				rows.Close()
+				return 0, errInvalidTag{e}
+			}
+			b, _ = json.Marshal(normalized)
 		}
-		b, _ = json.Marshal(normalized)
 		changes = append(changes, change{id, string(b)})
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if expectedDocumentIDs != nil {
+		expected := make(map[string]bool, len(expectedDocumentIDs))
+		for _, id := range expectedDocumentIDs {
+			expected[id] = true
+		}
+		if len(expected) != len(changes) {
+			return 0, errTagMembershipChanged
+		}
+		for _, c := range changes {
+			if !expected[c.id] {
+				return 0, errTagMembershipChanged
+			}
+		}
+	}
 	for _, c := range changes {
 		if _, err = tx.Exec("UPDATE documents SET "+column+"=? WHERE id=?", c.tags, c.id); err != nil {
 			return 0, err
@@ -324,9 +353,10 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		return
 	}
 	var v struct {
-		From             string          `json:"from"`
-		To               *string         `json:"to"`
-		PaperPreferences json.RawMessage `json:"paperPreferences"`
+		From                string          `json:"from"`
+		To                  *string         `json:"to"`
+		PaperPreferences    json.RawMessage `json:"paperPreferences"`
+		ExpectedDocumentIDs []string        `json:"expectedDocumentIds"`
 	}
 	if !decode(w, r, &v) {
 		return
@@ -346,6 +376,10 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "请指定名称")
 		return
 	}
+	if v.ExpectedDocumentIDs != nil && (library != "papers" || column != "tags" || to != "") {
+		fail(w, 400, "无效的论文名单")
+		return
+	}
 	// A move may only change case, but never nest a folder inside itself; an empty to deletes.
 	_, recursive := tagSuffix(to, from)
 	recursive = recursive && !strings.EqualFold(to, from)
@@ -353,13 +387,17 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 		fail(w, 400, "无效的论文分类移动")
 		return
 	}
-	count, err := s.Store.changeLabels(library, column, from, to, v.PaperPreferences)
+	count, err := s.Store.changeLabels(library, column, from, to, v.PaperPreferences, v.ExpectedDocumentIDs)
 	if errors.Is(err, errFolderCollision) {
 		fail(w, 409, err.Error())
 		return
 	}
 	if errors.Is(err, errFolderPreferencesTooLarge) {
 		fail(w, 400, err.Error())
+		return
+	}
+	if errors.Is(err, errTagMembershipChanged) {
+		fail(w, 409, err.Error())
 		return
 	}
 	var invalid errInvalidTag

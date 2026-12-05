@@ -385,15 +385,6 @@
   gap: 2px;
   flex-shrink: 0;
 }
-.translation-formula-source {
-  margin-top: 0.5em;
-  font-size: 0.85em;
-  color: var(--muted-foreground);
-}
-.translation-formula-source summary {
-  cursor: pointer;
-  width: fit-content;
-}
 
 .translation-formula-row {
   display: grid;

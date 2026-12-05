@@ -31,7 +31,7 @@ var urls = regexp.MustCompile(`(?i)(https?|file)://[^\s"'<>]+`)
 var paths = regexp.MustCompile(`/(Users|home|private|tmp|var|Volumes|Applications)/[^\r\n"'<>]+|[A-Za-z]:[\\/][^\r\n"'<>]+|\\\\[^\r\n"'<>]+`)
 var rawOutput = regexp.MustCompile(`(?s)--- raw output ---.*$`)
 
-func RedactText(text string, secrets ...string) string {
+func replaceSecrets(text string, secrets []string) string {
 	secrets = append([]string(nil), secrets...)
 	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
 	for _, secret := range secrets {
@@ -39,6 +39,11 @@ func RedactText(text string, secrets ...string) string {
 			text = strings.ReplaceAll(text, secret, "[REDACTED]")
 		}
 	}
+	return text
+}
+
+func RedactText(text string, secrets ...string) string {
+	text = replaceSecrets(text, secrets)
 	text = userMessageText.ReplaceAllString(text, "[USER MESSAGE REMOVED]")
 	text = panicText.ReplaceAllString(text, "panic: [MESSAGE REMOVED]")
 	text = authHeader.ReplaceAllString(text, "[AUTH HEADER]")
@@ -76,19 +81,29 @@ func redact(v any, secrets []string) any {
 
 // Authorization error responses are retained verbatim at the user's request.
 // This exception applies only to the top-level body of a failed server request.
+// Pi worker output is retained too: Pi, its extensions and MCP servers report
+// problems only as text, so only the configured secrets are removed from it.
 func redactLogEntry(value any, secrets []string) any {
 	if event, ok := value.(map[string]any); ok {
 		status, _ := event["upstreamStatus"].(float64)
 		body, hasBody := event["upstreamErrorBody"].(string)
-		if event["source"] == "server" && event["event"] == "ai.connection.request" && status >= 400 && status <= 599 && hasBody {
+		line, hasLine := event["line"].(string)
+		raw, keep := "", ""
+		switch {
+		case event["source"] == "server" && event["event"] == "ai.connection.request" && status >= 400 && status <= 599 && hasBody:
+			raw, keep = body, "upstreamErrorBody"
+		case event["source"] == "server" && event["event"] == "pi.worker.log" && hasLine:
+			raw, keep = replaceSecrets(line, secrets), "line"
+		}
+		if keep != "" {
 			fields := make(map[string]any, len(event)-1)
 			for key, value := range event {
-				if key != "upstreamErrorBody" {
+				if key != keep {
 					fields[key] = value
 				}
 			}
 			safe := redact(fields, secrets).(map[string]any)
-			safe["upstreamErrorBody"] = body
+			safe[keep] = raw
 			return safe
 		}
 	}

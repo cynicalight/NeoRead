@@ -36,6 +36,7 @@ export function ChatCommandInput({
   documentId,
   sessionId,
   value,
+  work = false,
   onChange,
   skill,
   onSkillChange,
@@ -51,6 +52,7 @@ export function ChatCommandInput({
   documentId: string;
   sessionId?: string;
   value: string;
+  work?: boolean;
   onChange: (value: string) => void;
   skill?: string;
   onSkillChange: (name: string | undefined) => void;
@@ -217,8 +219,10 @@ export function ChatCommandInput({
       >
         <Textarea
           ref={inputRef}
-          aria-label="向 AI 提问"
-          placeholder="问一个问题，或引用选中的文字…"
+          aria-label={work ? "向 Work Agent 发送任务" : "向 AI 提问"}
+          placeholder={
+            work ? "描述要在工作区完成的任务…" : "问一个问题，或引用选中的文字…"
+          }
           aria-autocomplete={mode ? "list" : undefined}
           aria-haspopup={open ? "listbox" : undefined}
           aria-controls={open ? listId : undefined}

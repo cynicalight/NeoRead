@@ -16,8 +16,11 @@ import {
   locationLabel,
   type Annotation,
   type Document,
+  type ImageAttachment,
   type Message,
 } from "@neoread/core";
+import { blockImageURL } from "@neoread/api";
+import { imageLabel } from "./ImagePreview";
 import { Button } from "@neoread/ui/components/button";
 import { CopyButton } from "./CopyButton";
 import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
@@ -88,6 +91,7 @@ const plain = (markdown: string) =>
 function NoteCard({
   annotation: a,
   answer,
+  figure,
   deleting,
   answering,
   onGo,
@@ -99,6 +103,8 @@ function NoteCard({
 }: {
   annotation: Annotation;
   answer?: Message;
+  /** The image block of a figure note in the current layout. */
+  figure?: ImageAttachment;
   deleting: boolean;
   answering: boolean;
   onGo: () => void;
@@ -108,6 +114,9 @@ function NoteCard({
   onResolve: (resolved: boolean) => void;
   onShowAnswer: (id: string) => void;
 }) {
+  // A figure card shows its image in place of the caption quote.
+  const [failedImage, setFailedImage] = useState<string>();
+  const image = figure && failedImage !== figure.id ? figure : undefined;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(a.note);
   const [saving, setSaving] = useState(false);
@@ -166,22 +175,38 @@ function NoteCard({
           <Trash2 />
         </Button>
       </div>
-      <Button
-        variant="ghost"
-        className="note-quote"
-        style={
-          (a.kind === "highlight" || a.kind === "underline") &&
-          validHighlightColor(a.color)
-            ? { borderLeftColor: a.color }
-            : undefined
-        }
-        onClick={onGo}
-      >
-        <AnnotationQuote
-          quote={a.quote || locationLabel(a.location)}
-          location={a.location}
-        />
-      </Button>
+      {image ? (
+        <Button
+          variant="ghost"
+          className="note-figure"
+          aria-label={`跳到${imageLabel(image)}`}
+          onClick={onGo}
+        >
+          <img
+            src={blockImageURL(a.documentId, image.id)}
+            alt={image.caption || imageLabel(image)}
+            loading="lazy"
+            onError={() => setFailedImage(image.id)}
+          />
+        </Button>
+      ) : (
+        <Button
+          variant="ghost"
+          className="note-quote"
+          style={
+            (a.kind === "highlight" || a.kind === "underline") &&
+            validHighlightColor(a.color)
+              ? { borderLeftColor: a.color }
+              : undefined
+          }
+          onClick={onGo}
+        >
+          <AnnotationQuote
+            quote={a.quote || locationLabel(a.location)}
+            location={a.location}
+          />
+        </Button>
+      )}
       {a.location.type === "epub" && a.location.unresolved && (
         <p className="note-card-status">定位异常</p>
       )}
@@ -289,6 +314,7 @@ export function NotesPanel({
   onResolve,
   onShowAnswer,
   onExport,
+  figures,
 }: {
   document: Document;
   annotations: Annotation[];
@@ -305,6 +331,8 @@ export function NotesPanel({
   onResolve: (annotation: Annotation, resolved: boolean) => void;
   onShowAnswer: (id: string) => void;
   onExport: () => void;
+  /** Images of figure notes by annotation ID. */
+  figures: ReadonlyMap<string, ImageAttachment>;
 }) {
   const [filter, setFilter] = useState<NotesFilter>("all");
   const [openOnly, setOpenOnly] = useState(false);
@@ -425,6 +453,7 @@ export function NotesPanel({
               key={a.id}
               annotation={a}
               answer={a.answerId ? byId.get(a.answerId) : undefined}
+              figure={figures.get(a.id)}
               deleting={deleting.has(a.id)}
               answering={answering.has(a.id)}
               onGo={() => onGo(a)}
