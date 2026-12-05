@@ -3682,6 +3682,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/conversions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Queue one block's image conversion immediately, independent of any translation run. Only formulas and tables have conversions; text rows are untouched. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        blockId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Queued for the image worker */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            queued?: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/translations": {
         parameters: {
             query?: never;
@@ -4765,6 +4811,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         from: string;
+                        /** @description For paper tag removal, return 409 without changing any document if the affected document IDs differ from the preview. */
+                        expectedDocumentIds?: string[];
                         to?: string;
                     };
                 };
@@ -6142,6 +6190,8 @@ export interface components {
             label: string;
             bounds: components["schemas"]["PDFPageBounds"];
             text: string;
+            /** @description Text with layout sub- and superscripts marked as _{…} and ^{…}, read by the translation model. Absent when identical to text. */
+            mathText?: string;
             /** @enum {unknown} */
             kind?: "selection" | "section";
             image?: string;
@@ -6298,6 +6348,15 @@ export interface components {
             sentences: components["schemas"]["TranslationSentence"][];
             /** @description Formula-only Markdown converted asynchronously from the original image during translation. */
             formulaMarkdown?: string;
+            /** @description PDF table image converted to GitHub Flavored Markdown during translation. A captioned table's record status tracks its caption translation, so the conversion keeps its own status and error; a captionless table uses the record's. An empty status means the conversion has not been requested. */
+            table?: {
+                source: string;
+                /** @enum {unknown} */
+                status?: "" | "idle" | "pending" | "running" | "complete" | "failed";
+                error?: string;
+                /** @description Set only once the conversion completed. */
+                markdown?: string;
+            };
             error?: string;
         };
         TagBoardInput: {

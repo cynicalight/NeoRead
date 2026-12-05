@@ -112,7 +112,7 @@ func TestFailedReparsePreservesOldEPUBCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(s.Store.File(d), []byte("invalid EPUB"), 0600); err != nil {
+	if err = writeOriginal(s.Store.File(d), []byte("invalid EPUB")); err != nil {
 		t.Fatal(err)
 	}
 	response = request(t, s, "POST", "/api/documents/"+d.ID+"/reparse", nil)
@@ -289,7 +289,7 @@ func TestReparseEPUBRefreshesCoverFromChangedOriginal(t *testing.T) {
 			if err = w.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if err = os.WriteFile(s.Store.File(d), updated.Bytes(), 0600); err != nil {
+			if err = writeOriginal(s.Store.File(d), updated.Bytes()); err != nil {
 				t.Fatal(err)
 			}
 			stale := request(t, s, "GET", coverURL, nil)
@@ -336,8 +336,19 @@ func finishQueuedReparse(t *testing.T, s *Server, documentID string) {
 	}
 	for _, item := range items {
 		var status string
-		if err = s.Store.DB.QueryRow("SELECT status FROM translations WHERE document_id=? AND block_id=? AND source_hash=?", documentID, item.BlockID, item.SourceHash).Scan(&status); err != nil || status != expected {
-			t.Fatal("new unit not queued", item, status, err)
+		if err = s.Store.DB.QueryRow("SELECT status FROM translations WHERE document_id=? AND block_id=? AND source_hash=?", documentID, item.BlockID, item.SourceHash).Scan(&status); err != nil {
+			t.Fatal("new unit not persisted", item, err)
+		}
+		// Image conversions are their own queue: they are admitted pending by
+		// a translating run, or stay unrequested.
+		if item.Conversion != "" {
+			if status != "pending" && status != "idle" {
+				t.Fatal("reparsed conversion kept its old result", item, status)
+			}
+			continue
+		}
+		if status != expected {
+			t.Fatal("new unit not queued", item, status)
 		}
 	}
 }

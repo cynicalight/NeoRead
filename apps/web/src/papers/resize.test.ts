@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   clampDetailWidth,
+  fitColumnWidths,
   resizeBoundary as calculateBoundary,
 } from "./resize";
 
@@ -173,4 +174,31 @@ it("uses each measured minimum in either direction", () => {
   expect(
     calculateBoundary(widths, ["title", "authors"], ["year"], -500, measured),
   ).toEqual({ widths: { title: 42, authors: 76, year: 342 }, spareWidth: 0 });
+});
+
+it("fits added columns into the pane instead of widening the table", () => {
+  const widths = { authors: 160, year: 64, venue: 150, status: 72 };
+  const visible = ["title", "authors", "year", "venue", "status"] as const;
+  const sum = (w: Partial<Record<string, number>>) =>
+    visible.reduce((total, c) => total + (w[c] ?? 0), 0);
+  // Room left: saved widths are kept and the flexible title takes the rest.
+  expect(fitColumnWidths(widths, visible, 800, minimums)).toBe(widths);
+  // Too wide: columns shrink above their minimums, the title keeps 160.
+  const fitted = fitColumnWidths(widths, visible, 500, minimums);
+  expect(sum(fitted) + 160).toBeLessThanOrEqual(500);
+  for (const c of visible.slice(1))
+    expect(fitted[c]).toBeGreaterThanOrEqual(minimums[c]);
+  // Below the minimums: everything still fits.
+  expect(
+    sum(fitColumnWidths(widths, visible, 300, minimums)) + 160,
+  ).toBeLessThanOrEqual(300);
+  // An explicit title width shrinks along with the other columns.
+  const titled = fitColumnWidths(
+    { ...widths, title: 400 },
+    visible,
+    600,
+    minimums,
+  );
+  expect(sum(titled)).toBeLessThanOrEqual(600);
+  expect(titled.title).toBeGreaterThanOrEqual(160);
 });

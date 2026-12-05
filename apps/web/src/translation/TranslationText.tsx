@@ -2,7 +2,8 @@ import { FormulaRow } from "./FormulaRow";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
 import { blockImageURL } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
-import { RotateCcw } from "lucide-react";
+import { BlockActions } from "../BlockActions";
+import { paragraphTools, preservedLabels } from "./paragraph-tools";
 import {
   lazy,
   Suspense,
@@ -11,6 +12,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { splitFormulaTag } from "./formulaNumbers";
 import { reflowSourceParts } from "./reflow";
 import {
   citationHref,
@@ -28,10 +30,12 @@ function MessageMarkdown({
   content,
   blockId,
   onCitation,
+  resizableTables,
 }: {
   content: string;
   blockId?: string;
   onCitation?: (blockId: string, label: string) => void;
+  resizableTables?: boolean;
 }) {
   return (
     <Suspense fallback={<span>{content}</span>}>
@@ -39,6 +43,7 @@ function MessageMarkdown({
         <Markdown
           content={content}
           citationBlockId={onCitation ? blockId : undefined}
+          resizableTables={resizableTables}
         />
       </ReadingLinkNavigation.Provider>
     </Suspense>
@@ -89,12 +94,45 @@ function BlockImage({
   );
 }
 
-export function TranslationText(props: TranslationTextProps) {
+export function TranslationText({
+  inlineTools = true,
+  ...props
+}: TranslationTextProps & {
+  /**
+   * Shows the paragraph's icon actions in its own corner capsule. Reading
+   * panes turn this off and put them in the shared hover capsule instead.
+   */
+  inlineTools?: boolean;
+}) {
+  const tools = inlineTools
+    ? paragraphTools(props.block, props.translation, {
+        paused: props.paused,
+        showTranslation: props.showTranslation,
+        formulaOriginal: props.formulaOriginal,
+        tableOriginal: props.tableOriginal,
+      })
+    : [];
   return (
     <ErrorBoundary
       resetKey={props.translation}
       fallback={<p className="translation-warning">此段无法显示</p>}
     >
+      {tools.length > 0 && (
+        <div className="translation-inline-tools">
+          <BlockActions
+            block={props.block}
+            onAction={() => {}}
+            shared={false}
+            tools={tools.map((tool) => ({
+              ...tool,
+              run:
+                tool.action === "convert"
+                  ? (props.convertTable ?? props.retry)
+                  : props.retry,
+            }))}
+          />
+        </div>
+      )}
       <TranslationContent {...props} />
     </ErrorBoundary>
   );
@@ -105,16 +143,6 @@ type DisplayBlock = Pick<
   "id" | "label" | "text" | "image" | "caption"
 > &
   Partial<PDFBlock>;
-const preservedLabels = [
-  "reference",
-  "reference_content",
-  "display_formula",
-  "inline_formula",
-  "formula_number",
-  "header",
-  "footer",
-  "number",
-];
 /**
  * Formulas, references and similar blocks already show their original
  * content in place of a translation; reflowed text must not repeat them.
@@ -202,7 +230,6 @@ function TranslationContent({
   block,
   translation,
   documentId,
-  retry,
   paused = false,
   linked = [],
   formulaNumber,
@@ -213,6 +240,8 @@ function TranslationContent({
   source,
   showTranslation = true,
   markTranslation = false,
+  formulaOriginal = false,
+  tableOriginal = false,
 }: {
   // PDF blocks and EPUB paragraphs share these fields.
   block: DisplayBlock;
@@ -223,6 +252,8 @@ function TranslationContent({
    * also offered for blocks that are idle or held by a paused job.
    */
   retry: () => void;
+  /** Redoes only a table's conversion, keeping its caption translation. */
+  convertTable?: () => void;
   paused?: boolean;
   linked?: number[];
   formulaNumber?: string;
@@ -241,6 +272,10 @@ function TranslationContent({
    * selection offsets exclude reflowed source text in the same paragraph.
    */
   markTranslation?: boolean;
+  /** Shows the formula image instead of its converted LaTeX. */
+  formulaOriginal?: boolean;
+  /** Shows the table image instead of its converted Markdown. */
+  tableOriginal?: boolean;
 }) {
   const formula = ["display_formula", "inline_formula"].includes(block.label);
   const idle = translation?.status === "idle";
@@ -249,17 +284,50 @@ function TranslationContent({
     !!block.image ||
     ["algorithm", "table", "chart", "image"].includes(block.label);
   const image = block.image ? (
-    <BlockImage
-      key={`${block.id}:${block.image}:${imageTheme ?? ""}`}
-      src={imageURL ?? blockImageURL(documentId, block.id, block.image)}
-      alt={block.caption || block.text || block.label}
-      render={
-        imageURL || !renderImage
-          ? undefined
-          : (width) => renderImage(block.id, width)
-      }
-    />
-  ) : null;
+      <BlockImage
+        key={`${block.id}:${block.image}:${imageTheme ?? ""}`}
+        src={imageURL ?? blockImageURL(documentId, block.id, block.image)}
+        alt={block.caption || block.text || block.label}
+        render={
+          imageURL || !renderImage
+            ? undefined
+            : (width) => renderImage(block.id, width)
+        }
+      />
+    ) : null;
+  // PDF tables convert to Markdown during translation. A captioned table's
+  // record status belongs to its caption, so the conversion has its own.
+  // Showing the original image leaves the conversion and its status unseen.
+  const conversion =
+    block.label === "table" && block.image && !(tableOriginal && image)
+      ? translation?.table
+      : undefined;
+  const captioned = !!block.caption?.trim();
+  const tableStatus = captioned ? conversion?.status : translation?.status;
+  const tableError = captioned ? conversion?.error : translation?.error;
+  const table = conversion?.markdown ? (
+    <div className="translation-table">
+      <MessageMarkdown content={conversion.markdown} resizableTables />
+    </div>
+  ) : (
+    image
+  );
+  // Converting, retrying and translating are icon actions in the paragraph
+  // capsule; the block shows only what is happening.
+  const tableNote =
+    tableStatus === "failed"
+      ? tableError || "表格转换失败"
+      : tableStatus === "pending" || tableStatus === "running"
+        ? paused && tableStatus === "pending"
+          ? "翻译已暂停"
+          : "表格转换中…"
+        : "";
+  const tableState =
+    conversion && !conversion.markdown && showTranslation && tableNote ? (
+      <div className="translation-table-status" role="status">
+        <span>{tableNote}</span>
+      </div>
+    ) : null;
   const formulaFallback = image || <MessageMarkdown content={block.text} />;
   const preservedFailure =
     translation?.status === "failed" &&
@@ -268,30 +336,33 @@ function TranslationContent({
         <span>
           {translation.error || (formula ? "公式转换失败" : "此段翻译失败")}
         </span>
-        {formula && (
-          <Button variant="ghost" size="sm" onClick={retry}>
-            重试公式
-          </Button>
-        )}
       </div>
     ) : null;
+  if (formula && formulaOriginal && image) {
+    const tagged = translation?.formulaMarkdown
+      ? splitFormulaTag(translation.formulaMarkdown)
+      : undefined;
+    return (
+      <FormulaRow number={tagged?.number ?? formulaNumber}>{image}</FormulaRow>
+    );
+  }
   if (
     formula &&
     translation &&
     (translation.status === "complete" || preservedFailure) &&
     translation.formulaMarkdown
   ) {
+    const tagged = splitFormulaTag(translation.formulaMarkdown);
+    const number = tagged.number ?? formulaNumber;
     return (
       <>
         <Suspense
-          fallback={
-            <FormulaRow number={formulaNumber}>{formulaFallback}</FormulaRow>
-          }
+          fallback={<FormulaRow number={number}>{formulaFallback}</FormulaRow>}
         >
           <FormulaFragment
-            content={translation.formulaMarkdown}
+            content={tagged.markdown}
             fallback={formulaFallback}
-            number={formulaNumber}
+            number={number}
           />
         </Suspense>
         {showTranslation && preservedFailure}
@@ -302,25 +373,15 @@ function TranslationContent({
     return (
       <div>
         <FormulaRow number={formulaNumber}>{formulaFallback}</FormulaRow>
-        {showTranslation && block.image && (
+        {showTranslation && block.image && !idle && (
           <div className="translation-formula-status" role="status">
-            {translation?.status === "failed" ? (
-              <>
-                <span>{translation.error || "公式转换失败"}</span>
-                <Button variant="ghost" size="sm" onClick={retry}>
-                  重试公式
-                </Button>
-              </>
-            ) : idle || halted ? (
-              <>
-                {halted && <span>翻译已暂停</span>}
-                <Button variant="ghost" size="sm" onClick={retry}>
-                  转换公式
-                </Button>
-              </>
-            ) : (
-              <span>公式转换中…</span>
-            )}
+            <span>
+              {translation?.status === "failed"
+                ? translation.error || "公式转换失败"
+                : halted
+                  ? "图片转换已暂停"
+                  : "公式转换中…"}
+            </span>
           </div>
         )}
       </div>
@@ -329,7 +390,8 @@ function TranslationContent({
     preservedLabels.includes(block.label) || (asset && !block.caption);
   return (
     <>
-      {image}
+      {table}
+      {tableState}
       {!preserve && source}
       {!preserve && !showTranslation ? null : preserve ? (
         !asset && (
@@ -362,16 +424,6 @@ function TranslationContent({
             ))}
           </div>
           {preservedFailure}
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            className="translation-retranslate"
-            title="重新翻译此段"
-            aria-label="重新翻译此段"
-            onClick={retry}
-          >
-            <RotateCcw />
-          </Button>
         </div>
       ) : (
         <div className="translation-pending" role="status">
@@ -384,11 +436,6 @@ function TranslationContent({
                   ? "翻译已暂停"
                   : "正在翻译中…"}
           </span>
-          {(translation?.status === "failed" || idle || halted) && (
-            <Button variant="ghost" size="sm" onClick={retry}>
-              {translation?.status === "failed" ? "重新翻译此段" : "翻译此段"}
-            </Button>
-          )}
         </div>
       )}
     </>

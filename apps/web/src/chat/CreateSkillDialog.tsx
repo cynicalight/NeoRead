@@ -3,7 +3,6 @@ import { api, RequestError, type SkillDraft, type SkillSummary } from "@neoread/
 import {
   AlertDialog,
   AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -127,10 +126,7 @@ export function CreateSkillDialog({
               {error}
             </p>
           )}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={saving} onClick={onClose}>
-              取消
-            </Button>
+          <DialogFooter variant="action">
             <Button type="submit" disabled={!valid || saving}>
               保存技能
             </Button>
@@ -142,15 +138,14 @@ export function CreateSkillDialog({
             if (!saving) setConflict(open);
           }}
         >
-          <AlertDialogContent size="sm">
+          <AlertDialogContent size="sm" showCloseButton={!saving}>
             <AlertDialogHeader>
               <AlertDialogTitle>覆盖技能？</AlertDialogTitle>
               <AlertDialogDescription>
                 技能「{fields.name}」已存在。覆盖后将替换原有内容。
               </AlertDialogDescription>
             </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={saving}>取消覆盖</AlertDialogCancel>
+            <AlertDialogFooter variant="action">
               <AlertDialogAction disabled={saving} onClick={() => void save(true)}>
                 覆盖
               </AlertDialogAction>

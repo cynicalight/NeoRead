@@ -143,6 +143,13 @@ ZIP 包含：
 
 自动测试覆盖脱敏、跨会话/级别导出、旧翻译诊断、ZIP CRC、轮转和过期清理、符号链接边界、IPC frame 校验、离线桌面导出、React 错误界面以及 HTTP ResponseController Flush 兼容。全项目检查仍要求 `pnpm typecheck`、`pnpm test`、`pnpm build`。视觉验收采用人工检查。
 
+## 书库工具诊断
+
+- `chat.library_tool.start` 和 `chat.library_tool.finish` 使用同一个 `taskId`，同时记录 `requestId`、`runId` 和工具名。终态有阶段、原因码和耗时。参数校验、工具未授权、数据读取失败、部分结果、超时和主动取消可以区分。
+- `chat.library_import.file.start` 和 `chat.library_import.file.finish` 还带批内文件序号、格式和目标书库。失败原因可以定位到打开源文件、暂存、格式校验、写入原件、数据库事务和处理任务入队。批次终态汇总已导入、已存在、失败和取消数。
+- 联网导入使用同一组书库工具事件，工具名为 `library_import_paper`，失败阶段区分本轮意图校验、在线解析或下载、暂存和入库。诊断不记录论文链接、DOI、标题或模型判定的原始响应。
+- 筛选和正文工具记录受控范围、分页、结果数或是否有译文。搜索会报告因未解析或读取失败而未完整检索的文档数。聊天执行记录显示简短结果和失败提示，诊断事件仅保存受控字段，不采集原始路径、标题、搜索词、筛选文本、正文、工具结果或底层错误文本。
+
 ## Pi 模型失败诊断
 
 `pi.worker.failed` 记录一次 Pi 生成 worker 的失败或取消，覆盖聊天和非聊天生成；登录、模型目录和额度继续使用各自已有事件。它通过 `attemptId` 关联 `generation.start / finish`，通过 `runId` 关联 worker，并保留可用的 HTTP `requestId`。后台聊天及继续请求只传递起源请求 ID，仍独立于 HTTP 连接取消。
@@ -163,9 +170,11 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 ## PDF 本地解析诊断
 
-`pdf.parse.start / spawned / stage / finish` 使用 `runId` 和 `documentId` 关联一次解析。记录原生 Canvas、ONNX Runtime 加载、PDF.js 加载、输出目录准备、模型校验、CPU 推理会话创建、PDF 读取与打开、逐页渲染/推理/文本提取、附件与清单写入等阶段。`stage` 是正在执行的阶段；后续阶段出现表示前一阶段已返回。失败时记录白名单异常类型和系统错误码、异常指纹，最终事件记录退出码、耗时、取消状态，以及标准错误的字节数、有限尾部指纹和截断标记。
+`pdf.parse.start / spawned / stage / finish` 使用 `runId` 和 `documentId` 关联一次解析。记录原生 Canvas、ONNX Runtime、PDFium（`pdfium_load`）加载、PDF.js 加载、输出目录准备、模型校验、CPU 推理会话创建、PDF 读取与打开（PDF.js 为 `pdf_open`，PDFium 为 `pdfium_open`）、逐页渲染/推理/文本提取、附件与清单写入等阶段。页面由 PDFium 渲染；`pdfium_open` 失败表示 PDF.js 能打开而 PDFium 打不开此文件。`stage` 是正在执行的阶段；后续阶段出现表示前一阶段已返回。失败时记录白名单异常类型和系统错误码、异常指纹，最终事件记录退出码、耗时、取消状态，以及标准错误的字节数、有限尾部指纹和截断标记。
 
-不保存原始异常消息、调用栈或子进程标准错误正文，它们可能含 PDF 正文、文件名和用户路径。即使原生进程直接崩溃，Go 仍记录最后收到的阶段和退出码；尚未进入 JavaScript 时，最后阶段为 `bootstrap`。`exitCode=-1` 表示没有正常退出码（例如未启动或被信号终止），应结合阶段判断。`timeout` 表示解析子进程达到时间上限。
+不保存原始异常消息、调用栈或子进程标准错误正文，它们可能含 PDF 正文、文件名和用户路径。即使原生进程直接崩溃，Go 仍记录最后收到的阶段和退出码；尚未进入 JavaScript 时，最后阶段为 `bootstrap`。`exitCode=-1` 表示没有正常退出码（例如未启动或被信号终止）；被信号终止时 `signal` 记录信号名称（如 `segmentation fault`、`trace/breakpoint trap`、`killed`），否则为空。Windows 上崩溃体现在 `exitCodeHex`。`timeout` 表示解析子进程达到时间上限。本地解析失败时，`processing.finish` 的 `errorCode` 为 `local_parse`，不归入 `upstream`。
+
+解析子进程在 `page_render` 阶段崩溃（被信号终止，或 Windows 上以异常码退出）时，服务端跳过该页的渲染重新解析整个范围，每份文档最多跳过 3 页。每次运行各有一组 `pdf.parse.start / finish`：`start` 的 `skipRenderPages` 列出本次跳过的页，`finish` 的 `page` 是最后阶段所在页。被跳过的页只保留文字，不生成版面块，清单的 `warnings` 中有对应说明。
 
 `ocr.scan.detected` 表示发现扫描正文，不表示文字识别已经完成。旧缓存的只读抽查记录 `ocr.scan_probe.start / finish`；实际识别进入 `pdf.parse.stage` 的 `page_ocr`。长 PDF 正常推进不会因为总时长超过 30 分钟而中断；超时针对后台 worker 无进展。`ocr.download.start / finish` 通过 `taskId` 对照用户主动下载模型的结果，记录模型版本、字节数、受控失败原因，不含 PDF 内容或 OCR 文本。
 
@@ -183,9 +192,9 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 ## Pi worker 管道通信
 
-`pi.worker.start` 记录 worker 的 `runId`、操作类别及进程号。`pi.worker.send` 对发送给 worker 的 `start`、`toolResult`、`checkpointAck` 等消息记录 `phase=start/finish`、耗时和安全 `errorCode`，不记录提示词、令牌、工具参数或结果正文。某次发送只有开始而没有结束时，可定位到宿主向 worker 写入管道的等待；仍需结合 worker 进程、工具活动和模型终态区分后续等待位置。
+`pi.worker.start` 记录本次操作的 `runId`、操作类别、进程号及是否复用常驻 worker。常驻进程单独记录 `pi.resident.ready`、`pi.resident.exit` 和启动失败，便于区分单轮模型错误与进程退出。`pi.worker.send` 对发送给 worker 的 `start`、`toolResult`、`checkpointAck` 等消息记录 `phase=start/finish`、耗时和安全 `errorCode`，不记录提示词、令牌、工具参数或结果正文。某次发送只有开始而没有结束时，可定位到宿主向 worker 写入管道的等待；仍需结合 worker 进程、工具活动和模型终态区分后续等待位置。
 
-宿主独立持续读取 worker 的 stdout，再按原顺序处理事件。这样在回传 PDF 图片等大工具结果时，worker 同时发送的检查点仍能被接收，避免 Windows 双向管道背压互相等待。正常完成须读到 stdout EOF 并确认进程正常退出；取消或协议失败时主动关闭管道、等待读取协程退出并回收 worker。provider 完成及本地保存后才确认回答完成的约定不变。
+宿主独立持续读取 worker 的 stdout，再按原顺序处理事件。这样在回传 PDF 图片等大工具结果时，worker 同时发送的检查点仍能被接收，避免 Windows 双向管道背压互相等待。常驻 worker 清理本轮会话后发送终态，再接收下一轮；一次性 worker 还须读到 stdout EOF 并确认进程正常退出。取消或协议失败时宿主关闭管道并回收进程，常驻 worker 由 Go 重新启动。Provider 完成及本地保存后才确认回答完成。
 
 ## 联网搜索配置与权限
 

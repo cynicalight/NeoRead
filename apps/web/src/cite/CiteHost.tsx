@@ -4,7 +4,6 @@ import { api, type CiteEvent } from "@neoread/api";
 import {
   AlertDialog,
   AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -280,21 +279,16 @@ export function CiteHost({ standalone = false }: { standalone?: boolean }) {
         else request.resolve();
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent showCloseButton>
         <AlertDialogHeader>
           <AlertDialogTitle>{confirm ? "请确认" : "提示"}</AlertDialogTitle>
           <AlertDialogDescription>{request.message}</AlertDialogDescription>
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        <AlertDialogFooter variant="action">
           {request.kind === "confirm" ? (
-            <>
-              <AlertDialogCancel onClick={() => request.resolve(false)}>
-                取消
-              </AlertDialogCancel>
-              <AlertDialogAction onClick={() => request.resolve(true)}>
-                {request.action}
-              </AlertDialogAction>
-            </>
+            <AlertDialogAction onClick={() => request.resolve(true)}>
+              {request.action}
+            </AlertDialogAction>
           ) : (
             <AlertDialogAction onClick={() => request.resolve()}>
               好

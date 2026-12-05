@@ -55,7 +55,6 @@ import {
 import {
   AlertDialog,
   AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -894,7 +893,7 @@ export function PaperSidebar({
         open={!!deleting}
         onOpenChange={(open) => !open && setDeleting(null)}
       >
-        <AlertDialogContent>
+        <AlertDialogContent showCloseButton>
           <AlertDialogHeader>
             <AlertDialogTitle>
               删除分类“{deleting && categoryLeaf(deleting)}”？
@@ -903,8 +902,7 @@ export function PaperSidebar({
               {deleting && deleteSummary(deleting)}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
+          <AlertDialogFooter variant="action">
             <AlertDialogAction
               variant="destructive"
               onClick={() => {

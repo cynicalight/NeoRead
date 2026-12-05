@@ -1,5 +1,6 @@
 export { zoomCommand } from "./zoom-shortcut";
 export { documentTabCommand } from "./document-tab-shortcut";
+export { installPDFMathFontText } from "./pdf-math-fonts";
 export {
   NEOREAD_SCHEME,
   LINK_SCHEMES,
@@ -406,6 +407,10 @@ export interface ReaderTheme {
   autoTranslateMaxPages?: number;
   /** Minimum layout score for figure panels, 0.2–0.5; lower finds more subfigures. */
   layoutPanelConfidence?: number;
+  /** Concurrent formula and table image conversions, 1–5. */
+  formulaConcurrency?: number;
+  /** Concurrent text translation batches, 1–5. */
+  textTranslationConcurrency?: number;
   /** How figures and embedded images are displayed when a PDF uses dark mode. */
   pdfDarkImageMode?: "preserve" | "invert" | "adaptive";
   /** Contrast used for PDF text and paper while the dark reading appearance is active. */
@@ -452,6 +457,10 @@ export interface ReaderTheme {
   textReflow?: boolean;
   /** Show only reflowed source text in PDF original mode. */
   sourceReflow?: boolean;
+  /** Translation panes show formula images instead of their conversion. */
+  formulaOriginal?: boolean;
+  /** Translation panes show table images instead of their conversion; on unless false. */
+  tableOriginal?: boolean;
   /** Clicking a paragraph centers and outlines it, with or without reflow. */
   blockFocus?: boolean;
   translationFontWeight?: "normal" | "bold";
@@ -499,7 +508,7 @@ export interface HighlightColor {
   label: string;
 }
 export const defaultTheme: ReaderTheme = {
-  documentTabs: false,
+  documentTabs: true,
   reducedMotion: false,
   autoCopySelection: false,
   autoTranslatePDF: true,
@@ -525,6 +534,8 @@ export const defaultTheme: ReaderTheme = {
   linkTranslationAnnotations: true,
   textReflow: false,
   sourceReflow: false,
+  formulaOriginal: false,
+  tableOriginal: true,
   blockFocus: true,
   epubFlow: "scroll",
   alwaysShowAnnotationCards: true,
@@ -532,7 +543,7 @@ export const defaultTheme: ReaderTheme = {
   selectionToolbarOnContextMenu: false,
 };
 export type PDFBlockAction =
-  "attach" | "preview" | "copy" | "explain" | "translate";
+  "attach" | "preview" | "copy" | "explain" | "translate" | "note";
 export interface ReadingAnchor {
   blockId: string;
   fraction: number;
@@ -787,6 +798,10 @@ export interface Processing {
   translationBlocks?: string[];
   translationScopeKind?: "paragraph" | "chapter";
   translating?: ProcessingStage;
+  /** Image conversions: formulas and tables, independent of text. */
+  converting?: ProcessingStage;
+  conversionsDone?: number;
+  conversionsTotal?: number;
   usageTracked?: boolean;
   startedAt?: string;
   completedAt?: string;
@@ -799,6 +814,8 @@ export interface Processing {
   translationsDone: number;
   translationsTotal: number;
   detail: string;
+  /** Provider rejection behind a waiting status; absent for an unusable agent. */
+  waitReason?: "authentication" | "permission" | "billing";
   warning?: string;
   updatedAt: string;
   /** Background layout parsing of a book PDF; stays `complete` when done. */
@@ -846,7 +863,21 @@ export interface TranslationBlock {
   status: "idle" | "pending" | "running" | "complete" | "failed";
   sentences: TranslationSentence[];
   formulaMarkdown?: string;
+  /** Table image converted to Markdown; only on PDF table blocks. */
+  table?: TableConversion;
   error?: string;
+}
+/**
+ * A captioned table's record status tracks its caption translation, so the
+ * conversion keeps its own `status`/`error`; a captionless table uses the
+ * record's. An empty status is a conversion nobody requested yet.
+ */
+export interface TableConversion {
+  source: string;
+  status?: "" | "idle" | "pending" | "running" | "complete" | "failed";
+  error?: string;
+  /** Set only once the conversion completed. */
+  markdown?: string;
 }
 export interface AICapability {
   /** Observed time to first reasoning or text output, excluding catalog lookup. */

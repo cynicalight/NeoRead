@@ -34,6 +34,7 @@ import {
   type ExportFormat,
   type ExportTarget,
 } from "./document-export";
+import { pickedStyle } from "./picked";
 
 const targetLabels = {
   original: "原文",
@@ -49,8 +50,7 @@ const formatLabels = {
   markdown: "Markdown",
   zip: "含图ZIP",
 } satisfies Record<ExportFormat | "zip", string>;
-const pressedStyle =
-  "flex-1 aria-pressed:border-emerald-300 aria-pressed:bg-emerald-100 aria-pressed:text-emerald-900 dark:aria-pressed:border-emerald-500/40 dark:aria-pressed:bg-emerald-500/20 dark:aria-pressed:text-emerald-200";
+const pressedStyle = `flex-1 ${pickedStyle}`;
 type DialogFormat = keyof typeof formatLabels;
 const isSource = (target: ExportTarget): target is "original" | "translation" =>
   target === "original" || target === "translation";
@@ -70,20 +70,26 @@ function savedKinds(): AnnotationExportKind[] {
   return allKinds;
 }
 
+/** A selected item that has nothing to export; batch exports skip it. */
+class NothingToExport extends Error {}
+
 export function ExportDocumentDialog({
-  document: doc,
+  documents,
   annotations,
   link,
   onClose,
 }: {
-  document: Document;
+  documents: Document[];
   annotations?: Annotation[];
   link?: (annotation: Annotation) => string;
   onClose: () => void;
 }) {
+  const [doc] = documents;
+  const batch = documents.length > 1;
   const [kinds, setKinds] = useState(savedKinds);
   const [targets, setTargets] = useState<ExportTarget[]>(["original"]);
   const [formats, setFormats] = useState<DialogFormat[]>(["markdown"]);
+  const [originalAnnotations, setOriginalAnnotations] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [sessions, setSessions] = useState<DocumentChatSession[]>();
@@ -94,7 +100,7 @@ export function ExportDocumentDialog({
   const sessionControlPrefix = useId();
   const chatSelected = targets.includes("chat");
   useEffect(() => {
-    if (!chatSelected || sessions || sessionsError) return;
+    if (batch || !chatSelected || sessions || sessionsError) return;
     const controller = new AbortController();
     void api.chatSessions(doc.id, controller.signal).then(
       (list) => {
@@ -105,7 +111,7 @@ export function ExportDocumentDialog({
       },
     );
     return () => controller.abort();
-  }, [chatSelected, doc.id, sessions, sessionsError]);
+  }, [batch, chatSelected, doc.id, sessions, sessionsError]);
   const request = useRef<AbortController | null>(null);
   useEffect(
     () => () => {
@@ -138,11 +144,97 @@ export function ExportDocumentDialog({
   const selectedSessions = sessions?.filter(
     ({ id }) => !excludedSessions.has(id),
   );
-  const chatUnavailable = chatSelected && !selectedSessions?.length;
+  const chatUnavailable = chatSelected && !batch && !selectedSessions?.length;
   const noteTargets = targets.filter((target) => !isSource(target));
+  /** Lazily loads and caches one document's note content for this export. */
+  const notesLoader = (doc: Document, signal: AbortSignal) => {
+    let annotationData: Promise<[Annotation[], Message[]]> | undefined;
+    let paperNoteData: Promise<string> | undefined;
+    let chatData: Promise<ChatExportSession[]> | undefined;
+    let sessionList: Promise<DocumentChatSession[]> | undefined;
+    const sessionMessages = new Map<string, Promise<Message[]>>();
+    // Batch exports have no session picker and use every session.
+    const sessionsOf = () =>
+      (sessionList ??= sessions
+        ? Promise.resolve(sessions)
+        : api.chatSessions(doc.id, signal));
+    const messagesFor = (id: string) => {
+      let messages = sessionMessages.get(id);
+      if (!messages) {
+        messages = api.sessionMessages(doc.id, id, signal);
+        sessionMessages.set(id, messages);
+      }
+      return messages;
+    };
+    const loadAnnotations = async (): Promise<[Annotation[], Message[]]> => {
+      const marks = annotations ?? (await api.annotations(doc.id, signal));
+      const answerIds = new Set(
+        kinds.includes("question")
+          ? marks.flatMap((mark) =>
+              mark.kind === "question" && mark.answerId ? [mark.answerId] : [],
+            )
+          : [],
+      );
+      if (!answerIds.size) return [marks, []];
+      signal.throwIfAborted();
+      const allSessions = await sessionsOf();
+      signal.throwIfAborted();
+      const histories = await Promise.all(
+        allSessions.map(({ id }) => messagesFor(id)),
+      );
+      return [
+        marks,
+        histories.flatMap((history) =>
+          history.filter((message) => answerIds.has(message.id)),
+        ),
+      ];
+    };
+    const loadChat = async () => {
+      const chosen = selectedSessions ?? (await sessionsOf());
+      const conversations = await Promise.all(
+        chosen.map(async ({ id, title, createdAt }) => ({
+          title,
+          createdAt,
+          messages: await messagesFor(id),
+        })),
+      );
+      if (!conversations.some(({ messages }) => messages.length))
+        throw new NothingToExport("没有可导出的 Agent 对话");
+      return conversations;
+    };
+    return async (selected: ExportTarget[], includeTitle: boolean) => {
+      const [marks, paperNote, chat] = await Promise.all([
+        selected.includes("annotations")
+          ? (annotationData ??= loadAnnotations())
+          : undefined,
+        selected.includes("paperNote")
+          ? (paperNoteData ??= readPaperNote(doc.id))
+          : "",
+        selected.includes("chat") ? (chatData ??= loadChat()) : undefined,
+      ]);
+      signal.throwIfAborted();
+      if (
+        marks &&
+        !marks[0].some((a) => kinds.includes(a.kind as AnnotationExportKind))
+      )
+        throw new NothingToExport("没有可导出的批注");
+      if (!marks && !chat && !paperNote.trim())
+        throw new NothingToExport("没有可导出的论文笔记");
+      return selectedNotesMarkdown(
+        doc,
+        marks?.[0] ?? [],
+        marks?.[1] ?? [],
+        kinds,
+        link ?? ((a) => neoreadLink({ id: doc.id, annotation: a.id })),
+        { paperNote, chat, includeTitle },
+      );
+    };
+  };
   const save = async (action: "download" | "copy") => {
     if (
-      (action === "download" ? !formats.length : !noteTargets.length) ||
+      (action === "download"
+        ? !formats.length
+        : batch || !noteTargets.length) ||
       !targets.length ||
       request.current ||
       annotationsUnavailable ||
@@ -154,89 +246,15 @@ export function ExportDocumentDialog({
     setBusy(true);
     setError("");
     let savedCount = 0;
-    let annotationData: Promise<[Annotation[], Message[]]> | undefined;
-    let paperNoteData: Promise<string> | undefined;
-    const sessionMessages = new Map<string, Promise<Message[]>>();
-    const messagesFor = (id: string) => {
-      let messages = sessionMessages.get(id);
-      if (!messages) {
-        messages = api.sessionMessages(doc.id, id, controller.signal);
-        sessionMessages.set(id, messages);
-      }
-      return messages;
-    };
-    const loadAnnotations = async (): Promise<[Annotation[], Message[]]> => {
-      const marks =
-        annotations ?? (await api.annotations(doc.id, controller.signal));
-      const answerIds = new Set(
-        kinds.includes("question")
-          ? marks.flatMap((mark) =>
-              mark.kind === "question" && mark.answerId ? [mark.answerId] : [],
-            )
-          : [],
-      );
-      if (!answerIds.size) return [marks, []];
-      controller.signal.throwIfAborted();
-      const allSessions =
-        sessions ?? (await api.chatSessions(doc.id, controller.signal));
-      controller.signal.throwIfAborted();
-      const histories = await Promise.all(
-        allSessions.map(({ id }) => messagesFor(id)),
-      );
-      return [
-        marks,
-        histories.flatMap((history) =>
-          history.filter((message) => answerIds.has(message.id)),
-        ),
-      ];
-    };
-    let chatData: Promise<ChatExportSession[]> | undefined;
-    const loadChat = async () => {
-      const conversations = await Promise.all(
-        (selectedSessions ?? []).map(async ({ id, title, createdAt }) => ({
-          title,
-          createdAt,
-          messages: await messagesFor(id),
-        })),
-      );
-      if (!conversations.some(({ messages }) => messages.length))
-        throw new Error("没有可导出的 Agent 对话");
-      return conversations;
-    };
-    const notesFor = async (
-      selected: ExportTarget[],
-      includeTitle: boolean,
-    ) => {
-      const [marks, paperNote, chat] = await Promise.all([
-        selected.includes("annotations")
-          ? (annotationData ??= loadAnnotations())
-          : undefined,
-        selected.includes("paperNote")
-          ? (paperNoteData ??= readPaperNote(doc.id))
-          : "",
-        selected.includes("chat") ? (chatData ??= loadChat()) : undefined,
-      ]);
-      controller.signal.throwIfAborted();
-      if (
-        marks &&
-        !marks[0].some((a) => kinds.includes(a.kind as AnnotationExportKind))
-      )
-        throw new Error("没有可导出的批注");
-      if (!marks && !chat && !paperNote.trim())
-        throw new Error("没有可导出的论文笔记");
-      return selectedNotesMarkdown(
-        doc,
-        marks?.[0] ?? [],
-        marks?.[1] ?? [],
-        kinds,
-        link ?? ((a) => neoreadLink({ id: doc.id, annotation: a.id })),
-        { paperNote, chat, includeTitle },
-      );
-    };
+    let skippedCount = 0;
+    const failures: string[] = [];
     try {
       if (action === "copy") {
         try {
-          const markdown = notesFor(noteTargets, true);
+          const markdown = notesLoader(doc, controller.signal)(
+            noteTargets,
+            true,
+          );
           if (
             !window.neoreadDesktop?.writeClipboardText &&
             typeof ClipboardItem === "function" &&
@@ -264,107 +282,129 @@ export function ExportDocumentDialog({
         }
         return;
       }
-      for (const selection of targets) {
-        for (const format of formats) {
-          if (controller.signal.aborted) return;
-          if (format === "zip" && selection !== targets[0]) continue;
-          const requestId = crypto.randomUUID();
-          const started = performance.now();
-          const report = (stage: string) =>
-            reportDiagnostic({
-              level: stage === "failed" ? "error" : "info",
-              event: `document.export.${stage}`,
-              requestId,
-              durationMs: Math.round(performance.now() - started),
-              detail: `target=${format === "zip" ? "combined" : selection} format=${format}`,
-            });
-          report("start");
-          try {
-            let delivery: "download" | "print" = "download";
-            if (format === "zip") {
-              const sources = targets.filter(isSource);
-              const notes = noteTargets.length
-                ? await notesFor(noteTargets, sources.length === 0)
-                : "";
-              const blob = await api.exportMarkdownArchive(
-                doc.id,
-                sources,
-                notes,
-                controller.signal,
-              );
-              await saveExportBlob(
-                blob,
-                `${fileTitle(doc.title)}.zip`,
-                controller.signal,
-              );
-            } else if (selection === "original")
-              delivery = await exportOriginal(doc, format, controller.signal);
-            else if (selection === "translation") {
-              if (format === "pdf")
-                delivery = (
-                  await exportTranslatedPDF(doc, controller.signal, () => {})
-                ).delivery;
-              else {
-                const blob = await api.exportTranslation(
+      for (const doc of documents) {
+        const notesFor = notesLoader(doc, controller.signal);
+        for (const selection of targets) {
+          for (const format of formats) {
+            if (controller.signal.aborted) return;
+            if (format === "zip" && selection !== targets[0]) continue;
+            const requestId = crypto.randomUUID();
+            const started = performance.now();
+            const report = (stage: string) =>
+              reportDiagnostic({
+                level: stage === "failed" ? "error" : "info",
+                event: `document.export.${stage}`,
+                requestId,
+                durationMs: Math.round(performance.now() - started),
+                detail: `target=${format === "zip" ? "combined" : selection} format=${format}${batch ? ` batch=${documents.length}` : ""}`,
+              });
+            report("start");
+            try {
+              let delivery: "download" | "print" = "download";
+              if (format === "zip") {
+                const sources = targets.filter(isSource);
+                const notes = noteTargets.length
+                  ? await notesFor(noteTargets, sources.length === 0)
+                  : "";
+                const blob = await api.exportMarkdownArchive(
                   doc.id,
-                  "markdown",
+                  sources,
+                  notes,
                   controller.signal,
                 );
-                controller.signal.throwIfAborted();
                 await saveExportBlob(
                   blob,
-                  `${fileTitle(doc.title)}-译文.md`,
+                  `${fileTitle(doc.title)}.zip`,
+                  controller.signal,
+                );
+              } else if (selection === "original")
+                delivery = await exportOriginal(
+                  doc,
+                  format,
+                  controller.signal,
+                  originalAnnotations,
+                );
+              else if (selection === "translation") {
+                if (format === "pdf")
+                  delivery = (
+                    await exportTranslatedPDF(doc, controller.signal, () => {})
+                  ).delivery;
+                else {
+                  const blob = await api.exportTranslation(
+                    doc.id,
+                    "markdown",
+                    controller.signal,
+                  );
+                  controller.signal.throwIfAborted();
+                  await saveExportBlob(
+                    blob,
+                    `${fileTitle(doc.title)}-译文.md`,
+                    controller.signal,
+                  );
+                }
+              } else {
+                const markdown = await notesFor([selection], true);
+                delivery = await exportMarkdownFile(
+                  markdown,
+                  `${fileTitle(doc.title)}-${selection === "paperNote" ? "论文笔记" : targetLabels[selection]}`,
+                  format,
                   controller.signal,
                 );
               }
-            } else {
-              const markdown = await notesFor([selection], true);
-              delivery = await exportMarkdownFile(
-                markdown,
-                `${fileTitle(doc.title)}-${selection === "paperNote" ? "论文笔记" : targetLabels[selection]}`,
-                format,
-                controller.signal,
-              );
+              if (!controller.signal.aborted) {
+                report(
+                  delivery === "download"
+                    ? window.neoreadDesktop?.saveExportFile
+                      ? "saved"
+                      : "download_requested"
+                    : "print_dialog_closed",
+                );
+                if (delivery === "download") savedCount++;
+              }
+            } catch (error) {
+              if (exportCancelled(error, controller.signal)) {
+                controller.abort();
+                toast.info(
+                  savedCount
+                    ? `已取消导出，已保存 ${savedCount} 个文件`
+                    : "已取消导出",
+                );
+                return;
+              }
+              if (controller.signal.aborted) return;
+              const message =
+                error instanceof Error ? error.message : "导出失败，请重试";
+              if (batch && error instanceof NothingToExport) {
+                skippedCount++;
+                continue;
+              }
+              report("failed");
+              if (!batch) {
+                setError(message);
+                return;
+              }
+              failures.push(`《${doc.title}》${targetLabels[selection]}：${message}`);
+            } finally {
+              if (controller.signal.aborted) report("cancelled");
             }
-            if (!controller.signal.aborted) {
-              report(
-                delivery === "download"
-                  ? window.neoreadDesktop?.saveExportFile
-                    ? "saved"
-                    : "download_requested"
-                  : "print_dialog_closed",
-              );
-              if (delivery === "download") savedCount++;
-            }
-          } catch (error) {
-            if (exportCancelled(error, controller.signal)) {
-              controller.abort();
-              toast.info(
-                savedCount
-                  ? `已取消导出，已保存 ${savedCount} 个文件`
-                  : "已取消导出",
-              );
-              return;
-            }
-            if (!controller.signal.aborted) report("failed");
-            if (!controller.signal.aborted)
-              setError(
-                error instanceof Error ? error.message : "导出失败，请重试",
-              );
-            return;
-          } finally {
-            if (controller.signal.aborted) report("cancelled");
           }
         }
       }
       if (!controller.signal.aborted) {
+        const skipped = skippedCount ? `，${skippedCount} 项无内容已跳过` : "";
         if (savedCount)
           toast.success(
-            window.neoreadDesktop?.saveExportFile
+            (window.neoreadDesktop?.saveExportFile
               ? `已保存 ${savedCount} 个文件`
-              : `已发起 ${savedCount} 个文件的下载`,
+              : `已发起 ${savedCount} 个文件的下载`) + skipped,
           );
-        onClose();
+        else if (skippedCount && !failures.length)
+          toast.info(`没有可导出的内容${skipped}`);
+        if (failures.length)
+          setError(
+            `${failures.length} 项导出失败：${failures.slice(0, 3).join("；")}${failures.length > 3 ? "…" : ""}`,
+          );
+        else onClose();
       }
     } finally {
       if (request.current === controller) {
@@ -377,7 +417,9 @@ export function ExportDocumentDialog({
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>导出</DialogTitle>
+          <DialogTitle>
+            {batch ? `导出 ${documents.length} 篇文档` : "导出"}
+          </DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-2" role="group" aria-label="导出内容">
           {[sourceRow, noteRow].map((row) => (
@@ -422,7 +464,7 @@ export function ExportDocumentDialog({
             ))}
           </div>
         )}
-        {chatSelected && (
+        {chatSelected && !batch && (
           <div
             className="max-h-[min(12rem,25dvh)] overflow-y-auto px-1 scrollbar-none"
             role="group"
@@ -503,12 +545,24 @@ export function ExportDocumentDialog({
             </Toggle>
           ))}
         </div>
+        {targets.includes("original") &&
+          formats.includes("pdf") &&
+          documents.some((d) => d.type === "pdf") && (
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={originalAnnotations}
+                disabled={!!busy}
+                onCheckedChange={(checked) => setOriginalAnnotations(!!checked)}
+              />
+              原文 PDF 包含批注
+            </label>
+          )}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
           </p>
         )}
-        {noteTargets.length > 0 && (
+        {noteTargets.length > 0 && !batch && (
           <Button
             variant="outline"
             className="w-full"

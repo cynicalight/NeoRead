@@ -6,7 +6,7 @@ The processor is now connected to the desktop two-stage import UI, with separate
 
 ## Distribution decision
 
-The default installer includes PDF.js, the native Canvas runtime, ONNX Runtime, the processor code and the pinned PP-DocLayoutV3 FP16 weights. The processor build downloads and verifies the weights once into an ignored build cache, then copies the current model into application resources alongside its Apache-2.0 license and provenance notice. Runtime inference verifies and reads that bundled copy, including on first use without network access or a library model cache. Users do not install Python or PaddlePaddle. See [releasing.md](releasing.md) for build caching and offline build inputs.
+The default installer includes PDF.js, the native PDFium rendering library, the native Canvas runtime, ONNX Runtime, the processor code and the pinned PP-DocLayoutV3 FP16 weights. The processor build downloads and verifies the weights once into an ignored build cache, then copies the current model into application resources alongside its Apache-2.0 license and provenance notice. Runtime inference verifies and reads that bundled copy, including on first use without network access or a library model cache. Users do not install Python or PaddlePaddle. See [releasing.md](releasing.md) for build caching and offline build inputs.
 
 The desktop import flow now starts the worker automatically for PDFs. The UI exposes per-page learning progress, translation progress, connection waits and retries; model downloads occur only during builds. Per-asset image consolidation has since been removed; the consolidation results below are a historical record. Desktop installers are built with electron-builder.
 
@@ -48,6 +48,12 @@ The packaged worker processed the two-page original `reading-notes.pdf` sample i
 Type checking and the full build passed. The initial parallel test run had four failures in existing timing-sensitive tests (three test timeouts and one asynchronous rendering wait); the complete serial rerun with `pnpm test --maxWorkers=1` passed Go tests and 566 Vitest tests, with three skips. `NEOREAD_TEST_LAYOUT_MODEL` pointed at the newly bundled model, so the real-model coordinate test ran in both full-suite runs. Test timeouts and application behavior outside model distribution were not changed.
 
 The local v0.5.1 validation artifacts measured 203,893,014 bytes (194.45 MiB) for the DMG and 248,945,874 bytes (237.41 MiB) for the update ZIP. These are total artifact sizes, not a measured increase over an equivalent unbundled build. Windows packaging and installation/GUI acceptance remain unverified for this change; the shared packaging smoke will run on the Windows release runner.
+
+## PDFium rendering on 2026-12-03
+
+Pages are drawn by PDFium (`chromium/8193`, called through koffi) instead of PDF.js on the native canvas. PDF.js still sizes each page and extracts its text, so pixels and text coordinates stay aligned. The change followed a parser crash: on a figure page with about 39,000 transparency groups PDF.js created roughly 110,000 native canvases, and Electron 44.5.1 aborted with SIGTRAP while rendering it. Plain Node finished the same page in 24–34 s.
+
+Under Electron's Node mode on an Apple Silicon Mac, the full worker parsed that 29-page paper in 41 s and produced 606 blocks; the page that used to crash took 4.2 s and yielded five chart crops. Against the PDF.js renderer on 58 pages from four documents (the crashing page excluded): 1057 regions before and 1053 after, 1049 matched at IoU ≥ 0.5 with no label changes, and mean confidence moved by at most 0.005 per document. Eight regions were lost and four gained, each with a confidence of 0.50–0.67 in the run that had it. Windows, Linux and Intel Mac builds were not run for this change, and system-font substitution for non-embedded CJK fonts was checked on macOS only.
 
 ## Observations on 2026-10-04
 

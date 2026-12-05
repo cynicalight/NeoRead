@@ -43,12 +43,34 @@ func (m layoutManifest) translationParagraphs() []translationParagraph {
 	out := []translationParagraph{}
 	for _, b := range m.Blocks {
 		if source := translationSource(b); source != "" {
-			out = append(out, translationParagraph{b.ID, translationHash(source), source})
+			p := translationParagraph{BlockID: b.ID, SourceHash: translationHash(source), Source: source}
+			// Captions are translated from Caption; mathText belongs to Text.
+			if source == strings.TrimSpace(b.Text) {
+				p.Prompt = strings.TrimSpace(b.MathText)
+			}
+			out = append(out, p)
 		}
 	}
 	return out
 }
+
+// translationItems lists every work unit, text rows and image conversions:
+// one block can own both, keyed apart by source hash.
 func (m layoutManifest) translationItems() []TranslationBlock {
+	out := []TranslationBlock{}
+	for _, b := range m.Blocks {
+		if needsTranslation(b) {
+			out = append(out, newTranslation(b))
+		}
+		if item, ok := conversionItem(b); ok {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// textItems lists only the rows the text queue translates.
+func (m layoutManifest) textItems() []TranslationBlock {
 	out := []TranslationBlock{}
 	for _, b := range m.Blocks {
 		if needsTranslation(b) {

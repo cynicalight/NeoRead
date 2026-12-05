@@ -34,6 +34,7 @@ import {
   segmentSentences,
 } from "./reflow";
 import { pdfSourceMarkRanges } from "./pdf-source-marks";
+import { figureNoteAttribute } from "../readers/figure-notes";
 import {
   addNoteAnchorSource,
   noteAnchorsChanged,
@@ -141,7 +142,7 @@ export function useSentenceMarks(
     let activeRanges: Range[] = [];
     let activeAnnotationTarget: ReaderAnnotationTarget | null = null;
     // Marks in the active sentence and its hover, so moving within the
-    // sentence can switch between the note card and the sentence highlight.
+    // sentence can open and close the note card over the marked text.
     let activeMarked: Annotation[] = [];
     let activeHover: { key: string; ranges: Range[] } | undefined;
     const cancelEnter = () => {
@@ -359,7 +360,6 @@ export function useSentenceMarks(
         point.y,
         rectsOf,
       );
-      if (direct.annotations.length) hover.clear();
       const translated = target.closest<HTMLElement>("[data-sentence]");
       const reflowed = target.closest<HTMLElement>("[data-source-sentence]");
       let t: TranslationBlock | undefined,
@@ -477,14 +477,14 @@ export function useSentenceMarks(
       activeHover = { key: `${t.blockId}:${index}:${fromTranslation}`, ranges };
       applyPoint(point.x, point.y);
     };
-    // Only the marked text opens the note; the rest of the sentence hovers.
+    // Only the marked text opens the note. The sentence hover stays on, painted
+    // beneath the marks.
     const applyPoint = (x: number, y: number) => {
       const hit = activeMarked.length
         ? annotationsAtPoint(host, activeMarked, allMarks(), x, y, rectsOf)
         : { annotations: [], rects: [] };
       report(hit.annotations, hit.rects, x);
-      if (hit.annotations.length) hover.clear();
-      else if (activeHover) hover.show(activeHover.key, activeHover.ranges);
+      if (activeHover) hover.show(activeHover.key, activeHover.ranges);
     };
     const move = (event: PointerEvent) => {
       if (event.buttons || window.getSelection()?.toString().trim()) {
@@ -495,6 +495,8 @@ export function useSentenceMarks(
         clearHover();
         return;
       }
+      // The badge reports its own annotation hover.
+      if (event.target.closest(`[${figureNoteAttribute}]`)) return;
       pointer.current = {
         target: event.target,
         x: event.clientX,

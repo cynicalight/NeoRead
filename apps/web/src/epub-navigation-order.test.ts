@@ -93,3 +93,97 @@ it("displays a large TOC from the spine without fetching chapter bodies", async 
   expect(orders["811"]).toEqual([811, 0]);
   expect(mocks.chapter).not.toHaveBeenCalled();
 });
+
+it("anchors nav headings without a target to the next entry instead of failing", async () => {
+  mocks.chapter.mockClear();
+  mocks.chapter.mockResolvedValue({ html: "<p></p>" });
+  mocks.chapters.mockResolvedValue({
+    chapters: [
+      { href: "a.xhtml", blocks: [] },
+      { href: "b.xhtml", blocks: [] },
+    ],
+  });
+  // EPUB 3 nav allows <span> headings, which carry no href at all.
+  const toc: TOCItem[] = [
+    {
+      id: "1",
+      label: "1",
+      location: { type: "epub", href: "a.xhtml" },
+      children: [
+        {
+          id: "1-1",
+          label: "1.1",
+          location: { type: "epub", href: "b.xhtml" },
+          children: [],
+        },
+      ],
+    },
+    {
+      id: "2",
+      label: "2",
+      location: { type: "epub", href: "" },
+      children: [
+        {
+          id: "2-1",
+          label: "2.1",
+          location: { type: "epub", href: "b.xhtml" },
+          children: [],
+        },
+      ],
+    },
+  ];
+  expect(await epubNavigationOrders("d", toc, [])).toEqual({
+    "1": [0, 0],
+    "1-1": [1, 0],
+    "2": [1, 0],
+    "2-1": [1, 0],
+  });
+});
+
+it("keeps a trailing nav heading without a target after the last chapter", async () => {
+  mocks.chapters.mockResolvedValue({
+    chapters: [{ href: "a.xhtml", blocks: [] }],
+  });
+  const toc: TOCItem[] = [
+    {
+      id: "1",
+      label: "1",
+      location: { type: "epub", href: "a.xhtml" },
+      children: [],
+    },
+    {
+      id: "2",
+      label: "2",
+      location: { type: "epub", href: "" },
+      children: [],
+    },
+  ];
+  expect(await epubNavigationOrders("d", toc, [], undefined, false)).toEqual({
+    "1": [0, 0],
+    "2": [1, 0],
+  });
+});
+
+it("skips entries pointing outside the spine and orders the rest", async () => {
+  mocks.chapters.mockResolvedValue({
+    chapters: [{ href: "a.xhtml", blocks: [] }],
+  });
+  const toc: TOCItem[] = [
+    {
+      id: "cover",
+      label: "cover",
+      location: { type: "epub", href: "cover.xhtml" },
+      children: [],
+    },
+    {
+      id: "one",
+      label: "one",
+      location: { type: "epub", href: "a.xhtml" },
+      children: [],
+    },
+  ];
+  expect(await epubNavigationOrders("d", toc, [], undefined, false)).toEqual({
+    cover: [0, 0],
+    one: [0, 0],
+  });
+});

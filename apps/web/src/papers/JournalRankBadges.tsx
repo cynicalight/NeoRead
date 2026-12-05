@@ -1,12 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { RefreshCw } from "lucide-react";
 import { api } from "@neoread/api";
 import type {
   JournalRankBadge,
   JournalRankConfig,
   JournalRankResult,
 } from "@neoread/core";
-import { Button } from "@neoread/ui/components/button";
 
 function tone(badge: JournalRankBadge) {
   const value = badge.value.trim().toUpperCase();
@@ -27,25 +25,17 @@ export function JournalRankBadges({
   venue,
   venueShort,
   config,
-  refreshRevision,
 }: {
   id: string;
   venue: string;
   venueShort?: string;
   config: JournalRankConfig | null;
-  refreshRevision: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [result, setResult] = useState<JournalRankResult | null>(null);
   const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
   const [visibleCount, setVisibleCount] = useState(Infinity);
-  const lastRefresh = useRef({ refreshRevision, retry });
   useEffect(() => {
-    const force =
-      refreshRevision !== lastRefresh.current.refreshRevision ||
-      retry !== lastRefresh.current.retry;
-    lastRefresh.current = { refreshRevision, retry };
     setResult(null);
     setError("");
     if (!config?.enabled || !config.hasKey || !venue.trim()) return;
@@ -54,7 +44,7 @@ export function JournalRankBadges({
     const run = () => {
       observer?.disconnect();
       void api
-        .documentJournalRank(id, force)
+        .documentJournalRank(id)
         .then((value) => {
           if (!cancelled) setResult(value);
         })
@@ -76,15 +66,7 @@ export function JournalRankBadges({
       cancelled = true;
       observer?.disconnect();
     };
-  }, [
-    id,
-    venue,
-    venueShort,
-    config?.enabled,
-    config?.hasKey,
-    refreshRevision,
-    retry,
-  ]);
+  }, [id, venue, venueShort, config?.enabled, config?.hasKey]);
   const badges =
     result?.badges.filter((badge) =>
       config?.filterMode === "exclude"
@@ -140,21 +122,6 @@ export function JournalRankBadges({
         <span className="journal-rank-error" title={error}>
           {error}
         </span>
-      )}
-      {(result || error) && (
-        <Button
-          size="icon-xs"
-          variant="ghost"
-          className="journal-rank-refresh"
-          aria-label={`刷新 ${venue} 的期刊指标`}
-          title="刷新期刊指标"
-          onClick={(event) => {
-            event.stopPropagation();
-            setRetry((value) => value + 1);
-          }}
-        >
-          <RefreshCw />
-        </Button>
       )}
     </div>
   );

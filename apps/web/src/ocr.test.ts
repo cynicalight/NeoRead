@@ -43,6 +43,7 @@ const notice = (documentId: string) => ({
   title: `Scan ${documentId.toUpperCase()}`,
 });
 type ToastOptions = {
+  description?: string;
   duration?: number;
   onDismiss?: () => void;
   action?: { label: string; onClick: () => void };
@@ -60,7 +61,10 @@ it("announces scanned documents once, persistently, across repeated reads", asyn
   await refreshOCR(true);
   await refreshOCR(true);
   expect(toast.info).toHaveBeenCalledTimes(1);
-  expect(toast.info.mock.calls[0][0]).toBe("《Scan A》等 2 份文档中发现扫描页");
+  expect(toast.info.mock.calls[0][0]).toBe("发现扫描页");
+  expect(options(toast.info.mock.calls[0]).description).toMatch(
+    /^《Scan A》等 2 份文档中有扫描页。/,
+  );
   expect(options(toast.info.mock.calls[0]).duration).toBe(Infinity);
   expect(updateOCR).not.toHaveBeenCalled();
 });

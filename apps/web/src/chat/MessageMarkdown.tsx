@@ -40,6 +40,7 @@ import { remarkLatex } from "./remark-latex";
 import { ChatCitationNavigation, remarkChatCitations } from "./citations";
 import { isNoteImagePath } from "@neoread/api";
 import { NoteImage } from "../NoteImage";
+import { ResizableTable } from "./ResizableTable";
 
 const Code = lazy(() => import("./CodeBlock"));
 const MathFormula = lazy(() => import("./MathFormula"));
@@ -67,6 +68,17 @@ function MarkdownImage({ src, alt, title }: ComponentProps<"img">) {
     <NoteImage src={src} alt={alt} title={title} />
   ) : (
     <span className="markdown-image">[图片：{alt || "未加载"}]</span>
+  );
+}
+// Converted PDF tables let readers adjust column widths.
+const ResizableTables = createContext(false);
+function MarkdownTable({ children }: { children?: ReactNode }) {
+  return useContext(ResizableTables) ? (
+    <ResizableTable>{children}</ResizableTable>
+  ) : (
+    <div className="markdown-table">
+      <table>{children}</table>
+    </div>
   );
 }
 function MarkdownLink({
@@ -255,11 +267,7 @@ const components: Components = {
       <code>{children}</code>
     );
   },
-  table: ({ children }) => (
-    <div className="markdown-table">
-      <table>{children}</table>
-    </div>
-  ),
+  table: MarkdownTable,
 };
 export const useMotionPreference = useReducedMotion;
 const markdownOptions = {
@@ -358,6 +366,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   citationBlockId,
   literalHtml = false,
   noteImages = false,
+  resizableTables = false,
 }: {
   content: string;
   generating?: boolean;
@@ -367,6 +376,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   literalHtml?: boolean;
   /** Render managed `assets/…` images from paper notes and annotations. */
   noteImages?: boolean;
+  /** Let readers drag each table column's width. */
+  resizableTables?: boolean;
 }) {
   const reduced = useMotionPreference();
   const evidence = useContext(ChatCitationNavigation);
@@ -405,29 +416,31 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   return (
     <div className="message-markdown" data-animated={animate}>
       <NoteImages.Provider value={noteImages}>
-        {/* A Markdown failure falls back to the raw text of this message only. */}
-        <ErrorBoundary
-          resetKey={content}
-          fallback={<div style={{ whiteSpace: "pre-wrap" }}>{content}</div>}
-        >
-          {animate ? (
-            <Streamdown
-              {...markdownOptions}
-              remarkPlugins={streamingPlugins}
-              content={content}
-              smoothing="realtime"
-              granularity="word"
-            />
-          ) : (
-            <StaticMarkdown
-              content={content}
-              generating={generating}
-              global={globalDefinitions}
-              citationBlockId={citationBlockId}
-              literalHtml={literalHtml}
-            />
-          )}
-        </ErrorBoundary>
+        <ResizableTables.Provider value={resizableTables}>
+          {/* A Markdown failure falls back to the raw text of this message only. */}
+          <ErrorBoundary
+            resetKey={content}
+            fallback={<div style={{ whiteSpace: "pre-wrap" }}>{content}</div>}
+          >
+            {animate ? (
+              <Streamdown
+                {...markdownOptions}
+                remarkPlugins={streamingPlugins}
+                content={content}
+                smoothing="realtime"
+                granularity="word"
+              />
+            ) : (
+              <StaticMarkdown
+                content={content}
+                generating={generating}
+                global={globalDefinitions}
+                citationBlockId={citationBlockId}
+                literalHtml={literalHtml}
+              />
+            )}
+          </ErrorBoundary>
+        </ResizableTables.Provider>
       </NoteImages.Provider>
     </div>
   );

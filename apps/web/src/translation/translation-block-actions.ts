@@ -7,7 +7,11 @@ import type {
   ReaderSelection,
   TranslationBlock,
 } from "@neoread/core";
-import { BlockActions } from "../BlockActions";
+import {
+  BlockActions,
+  blockActionsHold,
+  type BlockTool,
+} from "../BlockActions";
 import { copyText } from "../chat/clipboard";
 import { restoredSource, translatedText } from "./reflow";
 
@@ -16,9 +20,12 @@ type Block = PDFBlock | EPUBReadingBlock;
 /**
  * Translation-pane hover, kept out of React state so a hover never re-renders
  * the paragraph list. It marks the hovered paragraph with data-hovered and
- * moves one shared toolbar into it. As the paragraph's child the toolbar keeps
- * the pointer inside the paragraph while it travels to the buttons, and
- * paragraph clicks ignore it.
+ * moves one shared toolbar into it. The toolbar is a DOM child of the
+ * paragraph but renders in its own React root, so React reports a pointer
+ * moving onto it as leaving the paragraph: leave handlers check
+ * `movesOntoToolbar`, and the toolbar reports its own exits through `onLeave`.
+ * Leaving goes through `deferLeave`, so the toolbar stays clickable while the
+ * pointer crosses a gap to it.
  */
 export class TranslationHover<B extends Block> {
   private host = document.createElement("div");
@@ -26,9 +33,33 @@ export class TranslationHover<B extends Block> {
   private block?: B;
   private id?: string;
   private marked?: HTMLElement;
+  private leaving?: ReturnType<typeof setTimeout>;
+  /** The tool labels last rendered, so a state change re-renders only when needed. */
+  private toolKey = "";
 
-  constructor(private onAction: (block: B, action: PDFBlockAction) => void) {
+  constructor(
+    private onAction: (block: B, action: PDFBlockAction) => void,
+    onLeave: () => void,
+    private tools: (block: B) => BlockTool[] = () => [],
+  ) {
     this.host.className = "translation-block-actions";
+    this.host.addEventListener("pointerover", () => this.stay());
+    // Back into its own paragraph keeps the hover; anywhere else ends it, and
+    // another paragraph's enter then marks that one.
+    this.host.addEventListener("pointerout", (event) => {
+      const to = event.relatedTarget as Node | null;
+      if (!this.host.contains(to) && !this.marked?.contains(to)) onLeave();
+    });
+  }
+
+  /** Ends the hover after the hold unless the pointer comes back first. */
+  deferLeave(leave: () => void) {
+    this.leaving ??= setTimeout(leave, blockActionsHold);
+  }
+
+  private stay() {
+    clearTimeout(this.leaving);
+    this.leaving = undefined;
   }
 
   /** Marks the paragraph of `blockId`; `actions` also shows the toolbar in it. */
@@ -38,6 +69,8 @@ export class TranslationHover<B extends Block> {
     blocks: readonly B[],
     actions: boolean,
   ) {
+    // Any new hover state, including an immediate clear, replaces a pending leave.
+    this.stay();
     // Pointer moves repeat the same paragraph; skip the lookup for them.
     const paragraph =
       blockId && blockId === this.id && this.marked?.isConnected
@@ -63,13 +96,24 @@ export class TranslationHover<B extends Block> {
       this.hideActions();
       return;
     }
-    if (this.block !== block) {
-      this.block = block;
-      this.root.render(
-        createElement(BlockActions<B>, { block, onAction: this.onAction }),
-      );
-    }
+    this.render(block);
     paragraph.append(this.host);
+  }
+
+  private render(block: B) {
+    const tools = this.tools(block);
+    const key = tools.map((tool) => tool.label).join("\0");
+    if (this.block === block && this.toolKey === key) return;
+    this.block = block;
+    this.toolKey = key;
+    this.root.render(
+      createElement(BlockActions<B>, { block, onAction: this.onAction, tools }),
+    );
+  }
+
+  /** Re-renders a shown toolbar after its paragraph's translation changed. */
+  refresh() {
+    if (this.block && this.host.isConnected) this.render(this.block);
   }
 
   clear() {
@@ -86,6 +130,14 @@ export class TranslationHover<B extends Block> {
     // Unmounting during a React commit warns; the root is ours alone.
     queueMicrotask(() => this.root.unmount());
   }
+}
+
+/** Whether a pointerleave moves onto the paragraph toolbar. */
+export function movesOntoToolbar(event: { relatedTarget: EventTarget | null }) {
+  return (
+    event.relatedTarget instanceof Element &&
+    !!event.relatedTarget.closest(".translation-block-actions")
+  );
 }
 
 /** A paragraph's complete translation as a quote anchored to the translation. */

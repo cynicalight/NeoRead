@@ -43,3 +43,19 @@ export function formulaNumbers(blocks: PDFBlock[]) {
   }
   return { byFormula, pairedIds };
 }
+
+/**
+ * The server stores a validated equation number as the trailing `\tag*{…}` of
+ * converted formula Markdown, so exports render it. The reader shows it in the
+ * formula row instead.
+ */
+export function splitFormulaTag(markdown: string) {
+  const match = /\n?\\tag\*\{((?:\\[{}]|[^{}])*)\}\s*\n?\$\$\s*$/.exec(
+    markdown,
+  );
+  if (!match) return { markdown };
+  return {
+    markdown: `${markdown.slice(0, match.index)}\n$$\n`,
+    number: match[1].replace(/\\([{}])/g, "$1"),
+  };
+}

@@ -142,6 +142,7 @@ export async function runAgent(
   signal: AbortSignal,
   saveCheckpoint?: (checkpoint: AgentCheckpoint) => Promise<void>,
   diagnostics = new RunDiagnostics(),
+  workDir = process.cwd(),
 ) {
   if (
     input.version !== 1 ||
@@ -263,7 +264,7 @@ export async function runAgent(
       return callTool(tool.name, args, abort, id);
     },
   }));
-  const manager = SessionManager.inMemory(process.cwd(), {}, input.entries);
+  const manager = SessionManager.inMemory(workDir, {}, input.entries);
   if (input.mode === "continue") {
     if (!input.entries?.length || !canContinueSession(manager))
       throw new AgentRunError("当前记录没有可安全继续的模型请求", false);
@@ -276,8 +277,8 @@ export async function runAgent(
       manager.appendContextEdit(last.sourceEntry.id, null);
   }
   const { session } = await createAgentSession({
-    cwd: process.cwd(),
-    agentDir: process.cwd(),
+    cwd: workDir,
+    agentDir: workDir,
     model,
     modelRuntime,
     resourceLoader,
@@ -349,7 +350,26 @@ export async function runAgent(
   };
   signal.addEventListener("abort", stop, { once: true });
   if (signal.aborted) stop();
+  const hasLibraryTools = input.tools.some((tool) =>
+    tool.name.startsWith("library_"),
+  );
   const unsubscribe = session.subscribe((event) => {
+    if (
+      hasLibraryTools &&
+      event.type === "tool_execution_end" &&
+      event.isError &&
+      event.durationMs === undefined &&
+      event.toolName.startsWith("library_") &&
+      !signal.aborted
+    ) {
+      // Pi can reject a tool before execute() sends anything to Go. Do not
+      // forward validator output, which can contain the model's arguments.
+      emit({
+        type: "tool_rejected",
+        id: event.toolCallId,
+        name: event.toolName,
+      });
+    }
     // message_end 的公开通知先于 SDK append；微任务排在同步持久化之后。
     if (
       event.type === "message_end" &&

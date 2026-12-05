@@ -366,6 +366,7 @@ export function ZoteroImportDialog({
             )}
             <div className="flex items-center gap-3">
               <Input
+                className="rounded-full px-3"
                 aria-label={`筛选 ${sourceName} 记录`}
                 placeholder="筛选标题或分类"
                 value={query}

@@ -67,13 +67,13 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-const render = () =>
+const render = (items = outline) =>
   act(async () => {
     root.render(
       <NavigationTree
         documentId="d"
         type="pdf"
-        outline={outline}
+        outline={items}
         blocks={[]}
         deleting={deleting}
         onDeleteBookmark={removeBookmark}
@@ -225,6 +225,79 @@ it("selects a range with Shift and deletes it in one persisted operation", async
   });
   expect(host.querySelectorAll(".navigation-row")).toHaveLength(0);
   expect(host.textContent).toContain("暂无目录");
+});
+const chapters: TOCItem[] = [1, 2, 3, 4].map((page) => ({
+  id: `c${page}`,
+  label: `Chapter ${page}`,
+  location: { type: "pdf", page },
+  children: [],
+}));
+const rowOf = (label: string) =>
+  host.querySelector<HTMLElement>(`[aria-label="目录：${label}"]`)!;
+const drag = async (element: Element, type: string) => {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true });
+  const transfer = {
+    setData: vi.fn(),
+    setDragImage: vi.fn(),
+    effectAllowed: "",
+    dropEffect: "",
+  };
+  Object.defineProperty(event, "dataTransfer", { value: transfer });
+  await act(async () => element.dispatchEvent(event));
+  return transfer;
+};
+const command = (label: string) =>
+  act(async () =>
+    rowOf(label)
+      .querySelector(".navigation-link")!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true })),
+  );
+it("drags checked entries together in one save and keeps the selection", async () => {
+  await render(chapters);
+  await command("Chapter 2");
+  await command("Chapter 3");
+  const transfer = await drag(rowOf("Chapter 3"), "dragstart");
+  expect(transfer.setData).toHaveBeenCalledWith(
+    "application/x-reader-navigation",
+    "c2\nc3",
+  );
+  const [preview, x, y] = transfer.setDragImage.mock.calls[0];
+  expect(preview.className).toBe("navigation-drag-stack");
+  expect(preview.textContent).toBe("Chapter 32 项");
+  expect([x, y]).toEqual([16, 16]);
+  await drag(rowOf("Chapter 1"), "dragover");
+  expect(rowOf("Chapter 1").classList).toContain("drop-valid");
+  await drag(rowOf("Chapter 1"), "drop");
+  expect(preview.isConnected).toBe(false);
+  expect(mocks.save).toHaveBeenCalledTimes(1);
+  expect(mocks.save.mock.calls[0][1].entries).toEqual({
+    c2: { parentId: "c1" },
+    c3: { parentId: "c1" },
+  });
+  expect(rowOf("Chapter 2").classList).toContain("multi-selected");
+  expect(rowOf("Chapter 3").classList).toContain("multi-selected");
+});
+it("rejects a non-contiguous selection as a whole", async () => {
+  await render(chapters);
+  await command("Chapter 2");
+  await command("Chapter 4");
+  await drag(rowOf("Chapter 2"), "dragstart");
+  const over = await drag(rowOf("Chapter 1"), "dragover");
+  expect(over.dropEffect).toBe("none");
+  expect(rowOf("Chapter 1").classList).toContain("drop-invalid");
+  await drag(rowOf("Chapter 1"), "drop");
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+it("drags only an unchecked row while selecting", async () => {
+  await render(chapters);
+  await command("Chapter 3");
+  const transfer = await drag(rowOf("Chapter 2"), "dragstart");
+  expect(transfer.setDragImage).not.toHaveBeenCalled();
+  await drag(rowOf("Chapter 1"), "drop");
+  expect(mocks.save.mock.calls[0][1].entries).toEqual({
+    c2: { parentId: "c1" },
+  });
+  expect(rowOf("Chapter 3").classList).toContain("multi-selected");
 });
 it("enters selection from the floating button and toggles with Command", async () => {
   await render();

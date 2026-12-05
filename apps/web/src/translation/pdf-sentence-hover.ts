@@ -51,7 +51,7 @@ export class PDFSentenceHover {
         range.startContainer.nodeType === Node.TEXT_NODE
           ? range.startContainer.parentElement
           : (range.startContainer as Element);
-      if (element?.closest("[inert]")) return [];
+      if (element?.closest("[inert], [data-background]")) return [];
       const pane =
         element?.closest(
           ".pdf-container, .epub-web-reader, .translation-document",

@@ -133,6 +133,20 @@
 .translation-block-actions .block-actions {
   user-select: none;
 }
+/* Paragraph actions where no hover capsule reaches (popover, inline EPUB
+   companions): the same capsule, in the block's top-right corner. */
+.translation-inline-tools {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 2px;
+}
+.translation-inline-tools .block-actions {
+  position: static;
+  padding: 2px 3px;
+}
+.translation-inline-tools .block-actions::before {
+  inset: 0;
+}
 /* Stacked source text keeps the same line width as the translation below. */
 .epub-reading .translation-panes[data-stacked] .epub-web-reader {
   scrollbar-gutter: stable;
@@ -210,26 +224,6 @@
   gap: 12px;
   color: var(--muted-foreground);
   font-size: 0.85em;
-}
-/* The action trails the last translated line, outside the selectable text. */
-.translation-complete > .translation-sentences {
-  display: inline;
-}
-.translation-retranslate {
-  margin-inline-start: 2px;
-  vertical-align: middle;
-  color: var(--muted-foreground);
-  opacity: 0;
-  transition: opacity 150ms ease;
-}
-.translation-complete:hover .translation-retranslate,
-.translation-retranslate:focus-visible {
-  opacity: 1;
-}
-@media (hover: none) {
-  .translation-retranslate {
-    opacity: 1;
-  }
 }
 .translation-warning {
   font-size: 0.8em;
@@ -391,15 +385,6 @@
   gap: 2px;
   flex-shrink: 0;
 }
-.translation-formula-source {
-  margin-top: 0.5em;
-  font-size: 0.85em;
-  color: var(--muted-foreground);
-}
-.translation-formula-source summary {
-  cursor: pointer;
-  width: fit-content;
-}
 
 .translation-formula-row {
   display: grid;
@@ -414,13 +399,20 @@
 .translation-formula-number {
   white-space: nowrap;
 }
-
-.translation-formula-status {
+.translation-formula-status,
+.translation-table-status {
   display: flex;
   align-items: center;
   gap: 0.5rem;
   font-size: 0.8em;
   color: var(--muted-foreground);
+}
+/* Converted tables: half the reading line height plus padding per row.
+   markdown.css loads lazily, so outrank its cell rule instead of relying on order. */
+.translation-table .markdown-table th,
+.translation-table .markdown-table td {
+  padding-block: 0.05em;
+  line-height: 1.2;
 }
 
 .neoread-block-hover:not(.neoread-block-focus) {

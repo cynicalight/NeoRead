@@ -1,0 +1,66 @@
+/*
+ * Tinted (rich color) toasts. Solid buttons clash with the tinted
+ * background, so buttons turn ghost in the toast's own color with a faint
+ * outline. Selectors start at the toaster to outrank sonner's own rich
+ * color rules.
+ */
+[data-sonner-toaster]
+  [data-sonner-toast][data-rich-colors="true"]:is(
+    [data-type="success"],
+    [data-type="info"],
+    [data-type="warning"],
+    [data-type="error"]
+  ) {
+  & [data-description] {
+    color: inherit;
+    opacity: 0.85;
+  }
+
+  & [data-button],
+  & [data-close-button] {
+    background: transparent;
+    border-color: transparent;
+    color: inherit;
+  }
+
+  /* Same tint as the hover background, so the outline vanishes on hover. */
+  & [data-button] {
+    border-color: color-mix(in oklab, currentColor 10%, transparent);
+  }
+
+  /*
+   * The background reaches under the border, so a tinted border would stack
+   * on it and look darker; on hover the background alone draws the edge.
+   */
+  & [data-button]:hover,
+  & [data-close-button]:hover {
+    background: color-mix(in oklab, currentColor 10%, transparent);
+    border-color: transparent;
+    color: inherit;
+  }
+}
+
+/* sonner gives dark-theme close buttons a filled background. */
+[data-sonner-toaster][data-sonner-theme="dark"]
+  [data-sonner-toast]
+  [data-close-button]:not(:hover) {
+  background: transparent;
+  border-color: transparent;
+}
+
+/*
+ * Collapsed toasts behind the front one take its height. sonner hides their
+ * content only for styled toasts; ours are unstyled, so long text would spill
+ * out. The content wrapper is `display: contents`, so hide its children too.
+ */
+[data-sonner-toast][data-expanded="false"][data-front="false"] {
+  overflow: hidden;
+
+  & > *,
+  & > [data-content] > * {
+    opacity: 0;
+  }
+}
+[data-sonner-toast] > [data-content] > * {
+  transition: opacity 400ms;
+}

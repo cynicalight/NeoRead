@@ -117,6 +117,43 @@ export function resizeBoundary(
   };
 }
 
+/**
+ * Fit visible column widths into the table's available width. Saved widths
+ * are preferences; when they would overflow, columns give up width above
+ * their minimums in proportion, then scale below minimums as a last resort.
+ * A title without a width is flexible and keeps at least its minimum.
+ */
+export function fitColumnWidths(
+  widths: ColumnWidths,
+  visible: readonly ("title" | PaperColumn)[],
+  available: number,
+  minimums: ColumnWidths,
+): ColumnWidths {
+  if (available <= 0) return widths;
+  const fixed = visible.filter((column) => widths[column] !== undefined);
+  const reserve =
+    visible.includes("title") && widths.title === undefined
+      ? Math.max(160, minimums.title ?? 0)
+      : 0;
+  const target = Math.max(0, available - reserve);
+  const width = (column: "title" | PaperColumn) => widths[column] ?? 0;
+  const minimum = (column: "title" | PaperColumn) =>
+    Math.min(width(column), minimums[column] ?? 0);
+  const total = fixed.reduce((sum, column) => sum + width(column), 0);
+  if (total <= target) return widths;
+  const floor = fixed.reduce((sum, column) => sum + minimum(column), 0);
+  const excess = total - target;
+  const next = { ...widths };
+  for (const column of fixed)
+    next[column] = Math.floor(
+      total - floor >= excess
+        ? width(column) -
+            ((width(column) - minimum(column)) * excess) / (total - floor)
+        : (minimum(column) * target) / floor,
+    );
+  return next;
+}
+
 export const clampDetailWidth = (width: number) =>
   Math.round(
     Math.min(detailWidthRange.max, Math.max(detailWidthRange.min, width)),

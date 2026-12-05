@@ -41,6 +41,8 @@ export interface Region {
 export interface TextSpan {
   text: string;
   bounds: Box;
+  /** From a math font whose codes were restored to Unicode. */
+  math?: true;
 }
 export const isAsset = (label: string) =>
   [
@@ -125,26 +127,65 @@ export function decodeRegions(
     )
     .sort((a, b) => a.order - b.order);
 }
+/**
+ * The model boxes a bibliography as a whole and each entry inside it. Maps
+ * each outer box's index to its entries' indices.
+ */
+function bibliographies(regions: Region[]) {
+  const nests = new Map<number, number[]>();
+  regions.forEach((outer, i) => {
+    if (outer.label !== "reference") return;
+    const inner = regions.flatMap((r, j) =>
+      r.label === "reference_content" &&
+      intersection(outer.bounds, r.bounds) >
+        r.bounds.width * r.bounds.height * 0.5
+        ? [j]
+        : [],
+    );
+    if (inner.length) nests.set(i, inner);
+  });
+  return nests;
+}
 // Each span belongs to at most one region. Unmatched spans are retained separately.
 function partitionText(regions: Region[], spans: TextSpan[]) {
   const groups: TextSpan[][] = regions.map(() => []);
   const unmatched: TextSpan[] = [];
+  const nests = bibliographies(regions);
   for (const span of spans) {
     let best = -1,
       score = 0.2;
-    regions.forEach((region, i) => {
-      const overlap =
-        intersection(region.bounds, span.bounds) /
-        (span.bounds.width * span.bounds.height || 1);
-      if (overlap > score) {
-        score = overlap;
-        best = i;
-      }
+    // Entries claim their lines before the box around them.
+    for (const outer of [false, true]) {
+      regions.forEach((region, i) => {
+        if (nests.has(i) !== outer) return;
+        const overlap =
+          intersection(region.bounds, span.bounds) /
+          (span.bounds.width * span.bounds.height || 1);
+        if (overlap > score) {
+          score = overlap;
+          best = i;
+        }
+      });
+      if (best >= 0) break;
+    }
+    // A span the entry boxes cut off, such as a final period, joins the entry
+    // on its row in the same column; the outer box keeps the lines of entries
+    // the model missed.
+    const centre = span.bounds.y + span.bounds.height / 2;
+    const row = nests.get(best)?.find((j) => {
+      const { x, y, width, height } = regions[j].bounds;
+      return (
+        centre >= y &&
+        centre <= y + height &&
+        span.bounds.x + span.bounds.width > x &&
+        span.bounds.x < x + width * 1.1
+      );
     });
+    if (row !== undefined) best = row;
     if (best < 0) unmatched.push(span);
     else groups[best].push(span);
   }
-  return { groups, unmatched };
+  return { groups, unmatched, nests };
 }
 
 export function assignText(regions: Region[], spans: TextSpan[]) {
@@ -155,6 +196,90 @@ export function assignText(regions: Region[], spans: TextSpan[]) {
     ),
     unmatched: joinSpans(unmatched),
   };
+}
+// The label an entry opens with: "[12]", "[BS+09]", "(12)", "12." or "12)".
+const referenceMarker =
+  /^(?:\[([^\]\s]{1,24})\]|\((\d{1,4})\)|(\d{1,4})[.)])(?=\s|$)/u;
+const median = (values: number[]) =>
+  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+/**
+ * A bibliography region's lines grouped per entry. The layout model usually
+ * returns a column of references as one region. Entries are told apart by, in
+ * order of preference, their labels, a hanging indent, or the extra space
+ * between them. Lines before the first entry continue one from the previous
+ * region. A region that shows none of these stays whole.
+ */
+function referenceEntries(lines: TextSpan[][]): TextSpan[][][] {
+  if (lines.length < 2) return [lines];
+  const height = median(lines.map((l) => l[0].bounds.height));
+  const xs = lines.map((l) => l[0].bounds.x);
+  const left = Math.min(...xs);
+  const starts =
+    labelledStarts(lines, xs, left, height) ??
+    hangingStarts(xs, left, height) ??
+    spacedStarts(lines, height);
+  if (!starts) return [lines];
+  const entries: TextSpan[][][] = [];
+  lines.forEach((line, i) => {
+    if (starts[i] || !entries.length) entries.push([line]);
+    else entries.at(-1)!.push(line);
+  });
+  return entries;
+}
+/**
+ * Lines opening with an entry label left of the wrapped lines' indent.
+ * Right-aligned labels, "[9]" above "[10]", still sit left of that indent.
+ * Numeric labels must count upwards, so a wrapped line that starts with
+ * "117." or "2024." is not mistaken for an entry.
+ */
+function labelledStarts(
+  lines: TextSpan[][],
+  xs: number[],
+  left: number,
+  height: number,
+) {
+  const labels = lines.map((l) => referenceMarker.exec(spanText(l)));
+  const wrapped = xs.filter((_, i) => !labels[i]);
+  const indent = wrapped.length ? median(wrapped) : left;
+  const hanging = indent - left > height * 0.5;
+  const starts = lines.map(() => false);
+  let previous: number | undefined;
+  labels.forEach((label, i) => {
+    if (!label) return;
+    if (hanging ? xs[i] > indent - height * 0.3 : xs[i] - left > height * 0.5)
+      return;
+    const number = Number(label[2] ?? label[3] ?? label[1]);
+    if (Number.isInteger(number)) {
+      if (
+        previous !== undefined &&
+        (number <= previous || number > previous + 5)
+      )
+        return;
+      previous = number;
+    }
+    starts[i] = true;
+  });
+  const count = starts.filter(Boolean).length;
+  return count >= (hanging ? 1 : 2) ? starts : undefined;
+}
+/** Unlabelled author–year entries whose wrapped lines are indented. */
+function hangingStarts(xs: number[], left: number, height: number) {
+  const flush = xs.map((x) => x - left <= height * 0.5);
+  const indented = flush.filter((f) => !f).length;
+  // Most entries wrap, so indented lines are common, not strays.
+  return indented * 2 >= xs.length - indented && xs.length - indented >= 2
+    ? flush
+    : undefined;
+}
+/** Entries set flush but separated by more space than their own lines. */
+function spacedStarts(lines: TextSpan[][], height: number) {
+  const gaps = lines
+    .slice(1)
+    .map((l, i) => l[0].bounds.y - lines[i][0].bounds.y);
+  const usual = median(gaps);
+  const wide = gaps.map((gap) => gap > usual + height * 0.3);
+  const count = wide.filter(Boolean).length;
+  return count && count * 2 < gaps.length ? [true, ...wide] : undefined;
 }
 const sameLine = (a: TextSpan, b: TextSpan) =>
   Math.abs(a.bounds.y - b.bounds.y) <
@@ -216,7 +341,88 @@ function readingLines(spans: TextSpan[]): TextSpan[][] {
   }
   return lines
     .sort((a, b) => a[0].bounds.y - b[0].bounds.y)
-    .map((line) => line.sort((a, b) => a.bounds.x - b.bounds.x));
+    .map((line) =>
+      splitEnclosing(line).sort((a, b) => a.bounds.x - b.bounds.x),
+    );
+}
+// A math-font item can hold both brackets of a group, "( )", while other
+// items draw the content between them. The opening token keeps its place and
+// the remaining tokens follow the enclosed content.
+function splitEnclosing(line: TextSpan[]) {
+  return line.flatMap((span): TextSpan[] => {
+    const tokens = span.math ? span.text.trim().split(/\s+/) : [];
+    if (tokens.length < 2) return [span];
+    const { x, width } = span.bounds;
+    const inside = line.filter(
+      (other) =>
+        other !== span && other.bounds.x > x && other.bounds.x < x + width,
+    );
+    if (!inside.length) return [span];
+    const end = Math.max(...inside.map((o) => o.bounds.x + o.bounds.width));
+    const unit = width / span.text.length;
+    return tokens.map((text, i) => ({
+      text,
+      math: true,
+      bounds: {
+        ...span.bounds,
+        // Later tokens keep their order at the content's end.
+        x: i ? end + i * 1e-6 : x,
+        width: unit * text.length,
+      },
+    }));
+  });
+}
+/**
+ * Text for the translation model. Smaller spans above or below their line's
+ * centre are written as ^{…} and _{…} after the text they follow, so inline
+ * formulas reach the model with their scripts. Block text keeps the plain
+ * form that the PDF text layer matches.
+ */
+function scriptText(lines: TextSpan[][]) {
+  const heights = lines
+    .flat()
+    .map((s) => s.bounds.height)
+    .sort((a, b) => a - b);
+  const body = heights[Math.floor(heights.length / 2)] ?? 0;
+  const small = (s: TextSpan) => s.bounds.height < body * 0.85;
+  const centre = (s: TextSpan) => s.bounds.y + s.bounds.height / 2;
+  return lines
+    .map((line) => {
+      const base = line
+        .filter((s) => !small(s))
+        .map(centre)
+        .sort((a, b) => a - b);
+      if (!base.length) return spanText(line);
+      const middle = base[Math.floor(base.length / 2)];
+      let out = "";
+      let sup = "",
+        sub = "";
+      for (const span of line) {
+        let text = span.text.replace(/\s+/g, " ").trim();
+        if (!text) continue;
+        const offset = centre(span) - middle;
+        if (small(span) && Math.abs(offset) > body * 0.1) {
+          // PDF.js can merge a script with the prose after it: "4 both", "5;".
+          const [, script, after] = /^(.+?)([.,;:]?(?: \p{L}.*)?)$/u.exec(
+            text,
+          )!;
+          if (offset < 0) sup += script;
+          else sub += script;
+          if (!after) continue;
+          text = after;
+        }
+        if (sup) out += `^{${sup}}`;
+        if (sub) out += `_{${sub}}`;
+        sup = sub = "";
+        out += " " + text;
+      }
+      if (sup) out += `^{${sup}}`;
+      if (sub) out += `_{${sub}}`;
+      return out;
+    })
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 function joinSpans(spans: TextSpan[]) {
   return spanText(readingLines(spans).flat());
@@ -262,6 +468,8 @@ export interface ReadingRegion extends Region {
   ocrLines?: TextSpan[];
   members?: number[];
   caption?: string;
+  /** Block text with scripts marked for the translation model, if different. */
+  mathText?: string;
 }
 
 function retainOcrLines(
@@ -298,6 +506,154 @@ function gapBetween(a: Box, b: Box): Box {
   const [x0, x1] = span(a.x, a.x + a.width, b.x, b.x + b.width),
     [y0, y1] = span(a.y, a.y + a.height, b.y, b.y + b.height);
   return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+// Equation numbers are often missed by the layout model or extracted as garbled
+// text. A short block that ends a formula's row, or sits alone on the line
+// below at the right, joins the formula so its crop carries the number to the
+// converter and the garbled text is not translated. Geometry only: no column
+// detection and no reliance on the extracted characters.
+const pageDecoration = [
+  "header",
+  "header_image",
+  "footer",
+  "footer_image",
+  "number",
+  "footnote",
+  "vision_footnote",
+  "aside_text",
+  "seal",
+];
+interface NumberCandidate {
+  label: string;
+  bounds: Box;
+  text: string;
+}
+const rowOverlap = (a: Box, b: Box) =>
+  Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) >=
+  Math.min(a.height, b.height) * 0.5;
+function attachFormulaNumbers<T extends ReadingRegion>(
+  regions: T[],
+  spans: TextSpan[],
+): T[] {
+  const formulas = regions.filter((r) => r.label === "display_formula");
+  if (!formulas.length) return regions;
+  const loose: NumberCandidate[] = readingLines(
+    partitionText(regions, spans).unmatched,
+  ).map((line) => ({
+    label: "text",
+    bounds: union(line.map((s) => s.bounds)),
+    text: spanText(line),
+  }));
+  const items: NumberCandidate[] = [
+    ...regions.filter((r) => !pageDecoration.includes(r.label)),
+    ...loose,
+  ];
+  // Paragraph lines start at the column edge; numbers are right-aligned.
+  const paragraphEdges = items
+    .filter((r) => r.label === "text" && r.text.length > 10)
+    .map((r) => r.bounds.x);
+  const numberLike = (c: NumberCandidate) => {
+    if (c.label !== "text" && c.label !== "formula_number") return false;
+    const compact = c.text.replace(/\s+/g, "");
+    if (compact.length > 10 || (!compact && c.label !== "formula_number"))
+      return false;
+    return (
+      c.bounds.width <= c.bounds.height * 5 &&
+      !paragraphEdges.some((x) => Math.abs(x - c.bounds.x) < 0.005)
+    );
+  };
+  const claimed = new Map<NumberCandidate, T>();
+  // Same row first, so a number beside one line of a split formula is not
+  // taken by the line above it: the nearest block to its left must be a formula.
+  for (const c of items.filter(numberLike)) {
+    const b = c.bounds;
+    const inside = formulas.find(
+      (f) => intersection(f.bounds, b) >= b.width * b.height * 0.5,
+    );
+    if (inside) {
+      claimed.set(c, inside);
+      continue;
+    }
+    const left = items
+      .filter(
+        (r) =>
+          r !== c &&
+          r.bounds.x + r.bounds.width <= b.x + 0.005 &&
+          rowOverlap(r.bounds, b),
+      )
+      .sort(
+        (a, z) => z.bounds.x + z.bounds.width - (a.bounds.x + a.bounds.width),
+      )[0];
+    if (left?.label !== "display_formula") continue;
+    // A formula just above the number and wholly right of the left formula
+    // puts that formula in the other column: the number wrapped instead.
+    const leftEdge = left.bounds.x + left.bounds.width;
+    if (
+      formulas.some(
+        (f) =>
+          f.bounds.x >= leftEdge - 0.005 &&
+          f.bounds.x < b.x + b.width &&
+          f.bounds.y < b.y &&
+          b.y - f.bounds.y - f.bounds.height < b.height,
+      )
+    )
+      continue;
+    claimed.set(c, left as T);
+  }
+  const heights = spans.map((s) => s.bounds.height).sort((a, b) => a - b);
+  const line = heights[Math.floor(heights.length / 2)] ?? 0;
+  // Every formula looks below as well: a short condition such as (i = 1, 2)
+  // on its row must not stop it finding a number wrapped onto the next line.
+  for (const f of formulas) {
+    const fb = f.bounds,
+      bottom = fb.y + fb.height,
+      centre = fb.x + fb.width / 2;
+    const below = items.filter(
+      (c) =>
+        c !== f &&
+        !claimed.has(c) &&
+        c.bounds.y >= bottom - line * 0.3 &&
+        c.bounds.y <= bottom + line * 1.5,
+    );
+    // Another formula or prose directly below: the number is not wrapped.
+    if (
+      below.some(
+        (c) =>
+          !numberLike(c) &&
+          Math.min(c.bounds.x + c.bounds.width, fb.x + fb.width) >
+            Math.max(c.bounds.x, fb.x),
+      )
+    )
+      continue;
+    const number = below
+      .filter(
+        (c) =>
+          numberLike(c) &&
+          c.bounds.x + c.bounds.width / 2 > centre &&
+          // Blocks left of a right-column number may be the other column.
+          !items.some(
+            (r) =>
+              r !== c &&
+              r !== f &&
+              r.bounds.x + r.bounds.width > fb.x &&
+              r.bounds.x + r.bounds.width <= c.bounds.x + 0.005 &&
+              rowOverlap(r.bounds, c.bounds),
+          ),
+      )
+      .sort((a, b) => a.bounds.y - b.bounds.y)[0];
+    if (number) claimed.set(number, f);
+  }
+  if (!claimed.size) return regions;
+  const grown = new Map<T, Box[]>();
+  for (const [number, f] of claimed)
+    grown.set(f, [...(grown.get(f) ?? [f.bounds]), number.bounds]);
+  return regions
+    .filter((r) => !claimed.has(r))
+    .map((r) => {
+      const boxes = grown.get(r);
+      return boxes ? { ...r, bounds: union(boxes) } : r;
+    });
 }
 // Inline symbols remain in their paragraph. Group panels only when a nearby
 // numbered caption provides evidence that they belong to one figure; panels
@@ -421,7 +777,7 @@ export function readingRegions(
   ))
     groups.set(caption, [...(groups.get(caption) ?? []), asset]);
   const consumed = new Set<ReadingRegion>();
-  const merged: (Region & { members: number[] })[] = [];
+  const merged: (ReadingRegion & { members: number[] })[] = [];
   for (const [caption, assets] of groups) {
     let bounds = union([caption.bounds, ...assets.map((a) => a.bounds)]);
     // Subfigure captions inside the figure, not the caption's next column.
@@ -444,18 +800,21 @@ export function readingRegions(
       members: members.map((r) => r.order),
     });
   }
-  const composed = orderPageBlocks(
-    [
-      ...entries.filter(
-        (r) =>
-          !consumed.has(r) &&
-          !(isPanel(r.label) && r.confidence < minimumConfidence),
-      ),
-      ...merged,
-    ].sort((a, b) => a.order - b.order),
+  const composed = attachFormulaNumbers(
+    orderPageBlocks(
+      [
+        ...entries.filter(
+          (r) =>
+            !consumed.has(r) &&
+            !(isPanel(r.label) && r.confidence < minimumConfidence),
+        ),
+        ...merged,
+      ].sort((a, b) => a.order - b.order),
+    ),
+    spans,
   );
   const final = partitionText(composed, spans);
-  const blocks = composed.flatMap((region, i): ReadingRegion[] => {
+  const pieces = composed.map((region, i): ReadingRegion[] => {
     const group = final.groups[i];
     if (!group.length) return [{ ...region, text: "" }];
     const lines = readingLines(group);
@@ -463,14 +822,38 @@ export function readingRegions(
     if (region.label === "content") {
       const split = lines.length > 1;
       return lines.map((line) => {
+        const text = spanText(line);
         const block: ReadingRegion = {
           ...region,
           bounds: split
             ? union(line.map((span) => span.bounds))
             : region.bounds,
-          text: spanText(line),
+          text,
         };
+        const mathText = scriptText([line]);
+        if (mathText !== text) block.mathText = mathText;
         if (ocr) retainOcrLines(block, line, ocr);
+        return block;
+      });
+    }
+    if (region.label === "reference" || region.label === "reference_content") {
+      const entries = referenceEntries(lines);
+      return entries.map((entry) => {
+        const ordered = entry.flat();
+        // Every piece is one entry; an outer bibliography box may keep only
+        // the lines its entries missed.
+        const block: ReadingRegion = {
+          ...region,
+          label: "reference_content",
+          bounds:
+            entries.length > 1 || region.label === "reference"
+              ? union(ordered.map((span) => span.bounds))
+              : region.bounds,
+          text: spanText(ordered),
+        };
+        const mathText = scriptText(entry);
+        if (mathText !== block.text) block.mathText = mathText;
+        if (ocr) retainOcrLines(block, ordered, ocr);
         return block;
       });
     }
@@ -481,9 +864,30 @@ export function readingRegions(
     }
     const ordered = lines.flat();
     const block: ReadingRegion = { ...region, text: spanText(ordered) };
+    const mathText = scriptText(lines);
+    if (mathText !== block.text) block.mathText = mathText;
     if (ocr) retainOcrLines(block, ordered, ocr);
     return [block];
   });
+  // The model's reading order can swap neighbouring entries, and lines kept
+  // by the outer box belong between them. Read a bibliography's entries by
+  // column, then top to bottom, from where its first entry was ordered. The
+  // outer box and entry boxes left empty are not blocks of their own.
+  for (const [outer, inner] of final.nests) {
+    const members = [outer, ...inner];
+    const entries = members
+      .flatMap((i) => pieces[i].filter((b) => b.text))
+      .sort((a, b) =>
+        a.bounds.x + a.bounds.width <= b.bounds.x
+          ? -1
+          : b.bounds.x + b.bounds.width <= a.bounds.x
+            ? 1
+            : a.bounds.y - b.bounds.y,
+      );
+    for (const i of members) pieces[i] = [];
+    pieces[Math.min(...inner)] = entries;
+  }
+  const blocks = pieces.flat();
   if (!ocr || !final.unmatched.length)
     return { blocks, unmatched: joinSpans(final.unmatched) };
 

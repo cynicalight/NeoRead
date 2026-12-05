@@ -2,7 +2,7 @@ import { reducedMotion } from "../motion";
 import { DeferredBlockFocus } from "./deferred-block-focus";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { BlockActions } from "../BlockActions";
+import { BlockActions, blockActionsHold } from "../BlockActions";
 import {
   isPDFPageDecoration,
   type PDFBlock,
@@ -73,6 +73,7 @@ export class PDFBlockOverlay {
   private root: Root;
   private active?: PDFBlock;
   private hovered?: string;
+  private leaving?: ReturnType<typeof setTimeout>;
   private linkedId: string | null = null;
   private focusId: string | null = null;
   private tourTarget = document.createElement("div");
@@ -187,12 +188,17 @@ export class PDFBlockOverlay {
     if (element.parentElement !== page) page.append(element);
   }
   private cancelPending = () => this.pendingFocus.cancel();
-  private leave = () => this.dismiss(false);
+  // Keep the toolbar clickable while the pointer crosses a gap to it.
+  private leave = () => {
+    this.leaving ??= setTimeout(() => this.dismiss(false), blockActionsHold);
+  };
   clear = () => {
     this.pendingFocus.cancel();
     this.dismiss(true);
   };
   private dismiss(immediate: boolean) {
+    clearTimeout(this.leaving);
+    this.leaving = undefined;
     this.pressed = undefined;
     this.hide(this.overlay, immediate);
     if (this.hovered) {
@@ -263,7 +269,11 @@ export class PDFBlockOverlay {
     );
   }
   private move = (event: PointerEvent) => {
-    if ((event.target as Element | null)?.closest(blockActionTarget)) return;
+    if ((event.target as Element | null)?.closest(blockActionTarget)) {
+      clearTimeout(this.leaving);
+      this.leaving = undefined;
+      return;
+    }
     if (event.buttons || window.getSelection()?.toString().trim()) {
       this.clear();
       return;
@@ -286,6 +296,8 @@ export class PDFBlockOverlay {
       this.leave();
       return;
     }
+    clearTimeout(this.leaving);
+    this.leaving = undefined;
     if (this.active !== block) {
       this.active = block;
       this.root.render(
@@ -455,6 +467,7 @@ export class PDFBlockOverlay {
     this.tourTarget.remove();
     this.tourTarget.onclick = null;
     clearTimeout(this.referenceFlashTimer);
+    clearTimeout(this.leaving);
     this.referenceFlash.remove();
     for (const element of this.searchBlocks.values()) element.remove();
     this.searchBlocks.clear();

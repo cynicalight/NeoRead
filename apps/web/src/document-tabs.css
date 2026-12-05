@@ -9,9 +9,10 @@
   flex-direction: row;
   align-items: center;
   gap: 4px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border);
-  background: var(--muted);
+  /* Controls sit on the bottom edge, a tray gap above the reader's trays. */
+  padding: 6px 8px var(--tray-gap);
+  /* Transparent so the shell colour and its dark-theme grain run through. */
+  background: transparent;
   -webkit-app-region: drag;
 }
 .document-tabs-scroll {
@@ -22,7 +23,12 @@
   gap: var(--document-tab-gap);
   flex: 1;
   min-width: 0;
-  height: 100%;
+  /* overflow-x also clips vertically, and the first tab's shadow at the
+     start edge: room on every side keeps it whole. Negative margins leave
+     the layout where it was. */
+  height: calc(100% + 8px);
+  margin: -4px -4px -4px -4px;
+  padding: 4px;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
@@ -32,19 +38,9 @@
 .document-tabs-scroll::-webkit-scrollbar {
   display: none;
 }
+/* The sticky new-tab group fades the end edge itself and stays opaque. */
 .document-tabs-scroll[data-overflow-start] {
   mask-image: linear-gradient(to right, transparent, #000 24px);
-}
-.document-tabs-scroll[data-overflow-end] {
-  mask-image: linear-gradient(to left, transparent 0 28px, #000 56px);
-}
-.document-tabs-scroll[data-overflow-start][data-overflow-end] {
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    #000 24px calc(100% - 56px),
-    transparent calc(100% - 28px)
-  );
 }
 .document-tabs-list {
   height: 30px;
@@ -136,9 +132,10 @@
 }
 .document-library-tab {
   flex: none;
+  justify-content: center;
+  width: 30px;
   height: 30px;
-  padding-inline: 10px;
-  font-size: 12px;
+  padding-inline: 0;
 }
 .document-library-tab[data-active] {
   background: var(--background);
@@ -157,6 +154,53 @@
 .document-tab-close:hover {
   color: var(--foreground);
   background: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+.document-tab-tools {
+  display: flex;
+  flex: none;
+}
+.document-tab-tool {
+  border-radius: 50%;
+  color: var(--muted-foreground);
+}
+.document-tab-tool:hover {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+/* The active reader's controls sit at the tab bar's trailing edge. */
+.document-tabbar-actions {
+  -webkit-app-region: no-drag;
+  flex: none;
+  height: 32px;
+}
+.document-tabbar-actions:empty {
+  display: none;
+}
+.document-tabbar-actions .toolbar-actions {
+  height: 100%;
+  gap: 2px;
+}
+.document-tabbar-actions [data-slot="tabs-list"] {
+  height: 26px;
+}
+.document-tabbar-actions button[data-slot="button"] {
+  border-radius: 999px;
+}
+.document-tabbar-actions .toolbar-divider {
+  height: 16px;
+}
+/* The active reader's contents toggle, beside the library tab. */
+.document-tabbar-nav {
+  display: flex;
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+.document-tabbar-nav:empty {
+  display: none;
+}
+.document-tabbar-nav button[data-slot="button"] {
+  width: 30px;
+  height: 30px;
 }
 /* Narrow resting tabs give their room to the title, then to the icon. */
 @container document-tab (width < 84px) {
@@ -183,17 +227,21 @@
 .document-tab-new {
   position: sticky;
   right: 0;
+  display: flex;
   flex: none;
+  align-items: center;
   margin-left: 2px;
+  background: var(--app-chrome);
+}
+.document-tab-new > button {
   border-radius: 50%;
-  background: var(--muted);
 }
 .document-tab-new::before {
   content: "";
   position: absolute;
   inset: 0 100% 0 auto;
   width: 12px;
-  background: linear-gradient(to right, transparent, var(--muted));
+  background: linear-gradient(to right, transparent, var(--app-chrome));
   pointer-events: none;
 }
 .document-tabs-scroll[data-dragging] .document-tab {
@@ -241,18 +289,32 @@
 .document-tabbar button {
   -webkit-app-region: no-drag;
 }
-.document-tabs-drag {
-  width: 20px;
-  flex: none;
-  align-self: stretch;
-}
 .reader-tab-panel {
   flex: 1;
   min-width: 0;
   height: 100%;
 }
-.reader-tab-panel[hidden] {
-  display: none;
+/* Background readers keep their layout, scroll position and rendered pages:
+   display:none would discard them and re-render on every switch. They stay
+   the size of the visible pane so switching back fires no resize. Only this
+   element's non-inherited properties change; `hidden`, inert, visibility or
+   pointer-events would restyle the whole document on every switch. */
+.reader-tab-panel[data-background] {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  content-visibility: hidden;
+}
+.app[data-has-tabs] .reader-tab-panel[data-background] {
+  top: 44px;
+}
+/* The tab bar already leaves a tray gap below its controls, as the reader's
+   toolbar does: the library tray starts right under it, like the reader's. */
+.app[data-has-tabs] .library-main {
+  margin-top: 0;
+}
+.app[data-has-tabs] .library-sidebar-resizer {
+  top: 0;
 }
 .app[data-platform="darwin"][data-has-tabs] .document-tabbar {
   padding-left: 104px;
@@ -261,7 +323,6 @@
   :is(.window-top-drag, .window-drag-handle) {
   display: none;
 }
-.app[data-platform="darwin"][data-has-tabs] .reader-toolbar,
 .app[data-platform="darwin"][data-has-tabs]
   .library-sidebar.collapsed
   + .library-main

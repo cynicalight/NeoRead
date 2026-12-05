@@ -9,13 +9,12 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
-import { addTag, patchPapers, savePaperPreferences } from "./papers/actions";
-import { togglePinned } from "./papers/model";
+import { addTags, patchPapers, savePaperPreferences } from "./papers/actions";
+import { hasTag, togglePinned } from "./papers/model";
 import { Field, TagChips } from "./papers/PaperDetail";
 import { relativeTime, wasOpened } from "./papers/format";
 import { CategoryDialog } from "./papers/CategoryDialog";
 import { displayTitleTranslation, libraryTags } from "./library";
-import { toast } from "sonner";
 import { BookCoverImage } from "./book-cover";
 import { BookMenuItems, type BookMenuActions } from "./BookMenu";
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
@@ -75,7 +74,7 @@ export function BookDetail({
       {exporting && (
         <ExportDocumentDialog
           key={doc.id}
-          document={doc}
+          documents={[doc]}
           onClose={() => setExporting(false)}
         />
       )}
@@ -84,20 +83,10 @@ export function BookDetail({
           kind="tag"
           itemLabel="本图书"
           count={1}
-          suggestions={libraryTags(documents).filter(
-            (tag) =>
-              !doc.tags.some(
-                (existing) => existing.toLowerCase() === tag.toLowerCase(),
-              ),
-          )}
+          suggestions={libraryTags(documents).filter((tag) => !hasTag(doc, tag))}
           onClose={() => setTagging(false)}
-          onSave={async (name) => {
-            const tag = name.trim().replace(/^#/, "");
-            if (!tag || [...tag].length > 40) {
-              toast.error("标签须为 1–40 个字符");
-              return false;
-            }
-            await addTag([doc], tag);
+          onSave={async (names) => {
+            await addTags([doc], names);
             return true;
           }}
         />

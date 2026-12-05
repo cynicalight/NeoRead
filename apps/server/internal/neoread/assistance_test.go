@@ -89,6 +89,23 @@ func TestAssistanceJoinsProcessingWithoutCancellingChat(t *testing.T) {
 		t.Fatal("paused the independent chat")
 	}
 }
+
+// A large import keeps the serial parse lane busy; a parsed paper must not queue behind it.
+func TestStartingParsedPaperSkipsParseLane(t *testing.T) {
+	s, p := processingFixture(t)
+	limit := 0
+	p.AutoTranslateMaxPages = &limit
+	if err := s.learnPDF(context.Background(), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Phase != "translating" || p.Status != "paused" {
+		t.Fatalf("not parsed: %+v", p)
+	}
+	got := assistanceRequest(t, s, "start")
+	if got.Phase != "translating" || got.Status != "queued" || got.Translating == nil || got.Translating.Status != "queued" {
+		t.Fatalf("parsed paper went back to parsing: %+v", got)
+	}
+}
 func TestWholeDocumentTranslationReusesCachedResults(t *testing.T) {
 	s, _, m := translationFixture(t)
 	m.Pages = 20

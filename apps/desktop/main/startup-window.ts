@@ -39,7 +39,7 @@ export function createStartupWindow(
     ...(process.platform === "darwin"
       ? {
           titleBarStyle: "hidden" as const,
-          trafficLightPosition: { x: 20, y: 20 },
+          trafficLightPosition: { x: 20, y: 14 },
         }
       : { autoHideMenuBar: true }),
     webPreferences: {

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ToolActivity is a presentation-safe execution record, never raw RPC data.
@@ -39,7 +40,7 @@ func safeToolText(text string) string {
 	return documentActivityLabel(toolSecretPattern.ReplaceAllString(text, "[redacted]"))
 }
 func publicWebURL(raw string) string {
-	if len(raw) > 8192 {
+	if utf8.RuneCountInString(raw) > webURLMaxLength {
 		return ""
 	}
 	u, e := url.Parse(raw)

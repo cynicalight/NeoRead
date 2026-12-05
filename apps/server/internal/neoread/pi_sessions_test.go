@@ -245,6 +245,9 @@ func TestPiSaveFailureKeepsAcceptedState(t *testing.T) {
 func TestPiReadingToolsAndAcceptedContinuation(t *testing.T) {
 	piTestRuntime(t)
 	s, _ := prepareConversationFixture(t)
+	s.StartPiWorker(t.Context())
+	t.Cleanup(s.piWorker.close)
+	worker := awaitResidentPi(t, &s.piWorker, nil)
 	requests := 0
 	toolRead := false
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -261,7 +264,7 @@ func TestPiReadingToolsAndAcceptedContinuation(t *testing.T) {
 			return
 		}
 		requests++
-		if len(payload.Tools) != 3 {
+		if len(payload.Tools) != len(documentTextToolDefinitions)+len(libraryToolDefinitions) {
 			t.Errorf("unexpected tools: %s", jsonText(payload.Tools))
 		}
 		if requests == 1 {
@@ -286,10 +289,15 @@ func TestPiReadingToolsAndAcceptedContinuation(t *testing.T) {
 	if first.Status != "completed" {
 		t.Fatal(first.Error, jsonText(first.Events))
 	}
-	// A fresh worker restores accepted native entries, including the tool pair.
+	// The resident worker rebuilds the session from accepted entries, including the tool pair.
 	second := awaitRunTest(t, s, startSessionTest(t, s, session, "Continue"))
 	if second.Status != "completed" {
 		t.Fatal(second.Error, jsonText(second.Events))
+	}
+	if p := s.piWorker.acquire(); p != worker {
+		t.Fatal("the second document turn did not reuse the worker")
+	} else {
+		s.piWorker.release(p)
 	}
 	if requests != 3 || !toolRead {
 		t.Fatal(requests, toolRead)

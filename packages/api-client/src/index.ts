@@ -527,6 +527,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ blockId, force }),
     }),
+  /** Converts one block's image now, leaving any text translation untouched. */
+  convert: (id: string, blockId: string) =>
+    request<{ queued: boolean }>(`/api/documents/${id}/conversions`, {
+      method: "POST",
+      body: JSON.stringify({ blockId }),
+    }),
   /** Queues the entire page range through the shared translation workers. */
   translateRange: (
     id: string,
@@ -1038,10 +1044,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ from, to, paperPreferences }),
     }),
-  changeLibraryTag: (library: LibraryMode, from: string, to?: string) =>
+  changeLibraryTag: (
+    library: LibraryMode,
+    from: string,
+    to?: string,
+    expectedDocumentIds?: string[],
+  ) =>
     request<{ changed: number }>(`/api/libraries/${library}/tags`, {
       method: "POST",
-      body: JSON.stringify(to === undefined ? { from } : { from, to }),
+      body: JSON.stringify({ from, to, expectedDocumentIds }),
     }),
   backfillPaperTitles: () =>
     request<{ translated: number; failed: number }>(

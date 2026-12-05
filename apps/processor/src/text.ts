@@ -1,3 +1,7 @@
+import {
+  installPDFMathFontText,
+  pdfItemMathTable,
+} from "../../../packages/neoread-core/src/pdf-math-fonts";
 import { pdfFontAscent } from "../../../packages/neoread-core/src/pdf-text";
 import type { PDFPageProxy } from "pdfjs-dist";
 import type { TextSpan } from "./layout";
@@ -10,6 +14,10 @@ export async function extractTextSpans(
   const viewport = page.getViewport({ scale });
   const width = Math.ceil(viewport.width),
     height = Math.ceil(viewport.height);
+  installPDFMathFontText(page);
+  // Math fonts are identified by name, known once the operator list has
+  // loaded them; the cached list also serves later callers.
+  await page.getOperatorList();
   const content = await page.getTextContent();
   const spans: TextSpan[] = [];
   const rows = new Map<number, TextSpan[]>();
@@ -48,7 +56,8 @@ export async function extractTextSpans(
           ) ?? false;
     }
     if (overprinted) continue;
-    const span = { text: item.str, bounds };
+    const span: TextSpan = { text: item.str, bounds };
+    if (pdfItemMathTable(page.commonObjs, item.fontName)) span.math = true;
     spans.push(span);
     const existing = rows.get(row);
     if (existing) existing.push(span);
