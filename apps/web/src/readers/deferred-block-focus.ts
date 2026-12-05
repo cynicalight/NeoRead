@@ -17,6 +17,6 @@ export class DeferredBlockFocus {
     this.timer = setTimeout(() => {
       this.timer = undefined;
       if (!window.getSelection()?.toString().trim()) action();
-    }, 150);
+    }, 75);
   }
 }

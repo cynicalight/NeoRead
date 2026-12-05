@@ -1,0 +1,47 @@
+diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
+index f5ceca3e33128bea751424fde9e25d95b1f35159..6ec51a8d797c92d2307bd92ad19424bc1ffd02f7 100644
+--- a/web/pdf_viewer.mjs
++++ b/web/pdf_viewer.mjs
+@@ -8222,7 +8222,13 @@ class PDFPageViewBuffer {
+     this.#buf.delete(firstView);
+   }
+ }
++// Pages zoomed past maxCanvasPixels show a reduced canvas plus a detail
++// canvas for the visible area. PDF.js drops the detail canvas as soon as the
++// page scrolls out, so scrolling back repaints it. Keep it for the pages most
++// recently on screen; each detail canvas is bounded by maxCanvasPixels.
++const KEPT_DETAIL_VIEWS = 4;
+ class PDFViewer {
++  #keptDetailViews = new Set();
+   #canvasCache = null;
+   #buffer = null;
+   #altTextManager = null;
+@@ -8994,6 +9000,7 @@ class PDFViewer {
+     }
+   }
+   _resetView() {
++    this.#keptDetailViews.clear();
+     this.#canvasCache?.clear();
+     this._pages = [];
+     this._currentPageNumber = 1;
+@@ -9434,9 +9441,19 @@ class PDFViewer {
+       // Do not invalidate/recreate detail tiles on every animated zoom frame.
+       // forceRendering already postpones detail rendering until this timer clears.
+       if (this.#scaleTimeoutId === null) view.updateVisibleArea(visibleArea);
++      this.#keptDetailViews.delete(view);
+     }
+     for (const view of this.#buffer) {
+-      if (!visible.ids.has(view.id)) {
++      if (!visible.ids.has(view.id) && view.detailView) {
++        this.#keptDetailViews.add(view);
++      }
++    }
++    for (const view of this.#keptDetailViews) {
++      // Pages evicted from the buffer have already released their detail view.
++      if (!view.detailView) {
++        this.#keptDetailViews.delete(view);
++      } else if (this.#keptDetailViews.size > KEPT_DETAIL_VIEWS) {
++        this.#keptDetailViews.delete(view);
+         view.updateVisibleArea(null);
+       }
+     }

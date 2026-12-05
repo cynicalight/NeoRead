@@ -493,6 +493,37 @@ it("commits the visible intermediate scale once on wheel interruption and clears
   }
 });
 
+it("leaves the focused block where the motion showed it when the committed page size differs", async () => {
+  const s = setup();
+  try {
+    const node = s.viewer.getPageView(1).div;
+    const measure = node.getBoundingClientRect.bind(node);
+    // Page boxes round to whole pixels, so the committed page is not exactly
+    // the pre-zoom page scaled by the zoom ratio.
+    node.getBoundingClientRect = () => {
+      const r = measure();
+      return !s.element.style.transform &&
+        vi.mocked(s.viewer.updateScale).mock.calls.length > 0
+        ? new DOMRect(r.left, r.top, r.width, r.height + 30)
+        : r;
+    };
+    const pending = s.nav.focusBlock("image");
+    let shown: DOMRect | undefined;
+    while (!vi.mocked(s.viewer.updateScale).mock.calls.length) {
+      await vi.advanceTimersByTimeAsync(16);
+      if (s.element.style.transform) shown = s.rect("image");
+    }
+    expect(await finish(pending)).toBe(true);
+    const r = s.rect("image");
+    expect(Math.abs(r.top - shown!.top)).toBeLessThan(1);
+    expect(
+      Math.abs(r.left + r.width / 2 - (shown!.left + shown!.width / 2)),
+    ).toBeLessThan(1);
+  } finally {
+    s.nav.destroy();
+  }
+});
+
 it("applies reduced motion in one frame without a visual transform", async () => {
   motion.reduced = true;
   const s = setup();
