@@ -123,14 +123,16 @@ function targetName(tool: ToolActivity, target: string | undefined) {
 const traceStatus = (status: ToolActivity["status"]) =>
   status === "running" ? "running" : status === "failed" ? "error" : undefined;
 function ToolIcon({ tool }: { tool: ToolActivity }) {
-  if (tool.status === "failed") return <CircleX />;
-  if (
-    tool.status === "cancelled" ||
-    tool.status === "unavailable" ||
-    tool.status === "deferred"
-  )
-    return <CircleSlash />;
-  if (tool.status === "completed") return <Check />;
+  if (!tool.work) {
+    if (tool.status === "failed") return <CircleX />;
+    if (
+      tool.status === "cancelled" ||
+      tool.status === "unavailable" ||
+      tool.status === "deferred"
+    )
+      return <CircleSlash />;
+    if (tool.status === "completed") return <Check />;
+  }
   if (tool.kind === "search") return <Search />;
   if (tool.kind === "web") return <Globe />;
   if (workspaceToolTitle(tool)) {
