@@ -1,8 +1,8 @@
 diff --git a/build/pdf.mjs b/build/pdf.mjs
-index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8ed8cd4a2 100644
+index c55a629aa4482ce73d02e19d4e5eddeba8976e97..6848e34de4c12c00588d399b57579be182ce14b0 100644
 --- a/build/pdf.mjs
 +++ b/build/pdf.mjs
-@@ -10905,6 +10905,30 @@ const LINE_JOIN_STYLES = ["miter", "round", "bevel"];
+@@ -10905,7 +10905,34 @@ const LINE_JOIN_STYLES = ["miter", "round", "bevel"];
  const NORMAL_CLIP = {};
  const EO_CLIP = {};
  class CanvasGraphics {
@@ -31,9 +31,13 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8
 +    }
 +  }
    static #SCALE_MATRIX = null;
++  // Constant alpha of enclosing transparency groups painted in place.
++  #groupAlpha = 1;
++  #groupAlphaStack = [];
    #knockoutGroupLevel = 0;
    #knockoutElementDepth = 0;
-@@ -10973,7 +10997,7 @@ class CanvasGraphics {
+   #knockoutTempCanvasEntry = null;
+@@ -10973,7 +11000,7 @@ class CanvasGraphics {
      const width = this.ctx.canvas.width;
      const height = this.ctx.canvas.height;
      const savedFillStyle = this.ctx.fillStyle;
@@ -42,7 +46,16 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8
      this.ctx.fillRect(0, 0, width, height);
      this.ctx.fillStyle = savedFillStyle;
      if (transparency) {
-@@ -11108,7 +11132,7 @@ class CanvasGraphics {
+@@ -11075,6 +11102,8 @@ class CanvasGraphics {
+     }
+   }
+   endDrawing() {
++    this.#groupAlpha = 1;
++    this.#groupAlphaStack.length = 0;
+     this.#restoreInitialState();
+     for (const canvas of this.smaskGroupCanvases) {
+       this.canvasFactory.destroy(canvas);
+@@ -11108,7 +11137,7 @@ class CanvasGraphics {
      this.#drawFilter();
    }
    #drawFilter() {
@@ -51,7 +64,7 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8
        const hcmFilterId = this.filterFactory.addHCMFilter(this.pageColors.foreground, this.pageColors.background);
        if (hcmFilterId !== "none") {
          const savedFilter = this.ctx.filter;
-@@ -11198,7 +11222,10 @@ class CanvasGraphics {
+@@ -11198,7 +11227,10 @@ class CanvasGraphics {
        width,
        height
      } = img;
@@ -63,7 +76,21 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8
      const isPatternFill = this.current.patternFill;
      const currentTransform = getCurrentTransform(ctx);
      let cache, cacheKey, scaled, maskCanvas;
-@@ -11870,6 +11897,7 @@ class CanvasGraphics {
+@@ -11333,11 +11365,11 @@ class CanvasGraphics {
+           break;
+         case "CA":
+           this.dependencyTracker?.recordSimpleData("strokeAlpha", opIdx);
+-          this.current.strokeAlpha = value;
++          this.current.strokeAlpha = value * this.#groupAlpha;
+           break;
+         case "ca":
+           this.dependencyTracker?.recordSimpleData("fillAlpha", opIdx);
+-          this.ctx.globalAlpha = this.current.fillAlpha = value;
++          this.ctx.globalAlpha = this.current.fillAlpha = value * this.#groupAlpha;
+           break;
+         case "BM":
+           this.dependencyTracker?.recordSimpleData("globalCompositeOperation", opIdx);
+@@ -11870,6 +11902,7 @@ class CanvasGraphics {
      this.ctx.closePath();
    }
    stroke(opIdx, path, consumePath = true) {
@@ -71,7 +98,7 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8
      const started = consumePath && this.#beginKnockoutElement(this.current.strokeAlpha);
      const ctx = this.ctx;
      const strokeColor = this.current.strokeColor;
-@@ -11901,6 +11929,7 @@ class CanvasGraphics {
+@@ -11901,6 +11934,7 @@ class CanvasGraphics {
      this.stroke(opIdx, path);
    }
    fill(opIdx, path, consumePath = true) {
@@ -79,7 +106,7 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8
      const started = consumePath && this.#beginKnockoutElement(this.current.fillAlpha);
      const ctx = this.ctx;
      const fillColor = this.current.fillColor;
-@@ -11975,6 +12004,7 @@ class CanvasGraphics {
+@@ -11975,6 +12009,7 @@ class CanvasGraphics {
      this.consumePath(opIdx, path);
    }
    rawFillPath(opIdx, path) {
@@ -87,7 +114,7 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8
      const started = this.#beginKnockoutElement(this.current.fillAlpha);
      this.ctx.fill(path);
      this.dependencyTracker?.recordDependencies(opIdx, Dependencies.rawFillPath).recordOperation(opIdx);
-@@ -12205,6 +12235,9 @@ class CanvasGraphics {
+@@ -12205,6 +12240,9 @@ class CanvasGraphics {
      return shadow(this, "isFontSubpixelAAEnabled", enabled);
    }
    showText(opIdx, glyphs) {
@@ -97,7 +124,18 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8
      if (this.dependencyTracker) {
        this.dependencyTracker.recordDependencies(opIdx, Dependencies.showText).resetBBox(opIdx);
        if (this.current.textRenderingMode & TextRenderingMode.ADD_TO_PATH_FLAG) {
-@@ -12555,6 +12588,10 @@ class CanvasGraphics {
+@@ -12411,8 +12449,8 @@ class CanvasGraphics {
+       } else if (this.contentVisible) {
+         this.save();
+         if (operatorList.fnArray[0] === OPS.setCharWidth) {
+-          current.fillAlpha = current.strokeAlpha = 1;
+-          ctx.globalAlpha = 1;
++          current.fillAlpha = current.strokeAlpha = this.#groupAlpha;
++          ctx.globalAlpha = this.#groupAlpha;
+         }
+         ctx.scale(fontSize, fontSize);
+         ctx.transform(...fontMatrix);
+@@ -12555,6 +12593,10 @@ class CanvasGraphics {
      this.baseTransform = this.baseTransformStack.pop();
    }
    beginGroup(opIdx, group) {
@@ -108,7 +146,42 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8
      if (!this.contentVisible) {
        return;
      }
-@@ -12942,7 +12979,10 @@ class CanvasGraphics {
+@@ -12567,7 +12609,16 @@ class CanvasGraphics {
+       this.current.activeSMask = null;
+     }
+     const currentCtx = this.ctx;
+-    if ((!group.needsIsolation || !group.isolated && !group.hasSoftMask) && !group.knockout && !group.isGray && this.#knockoutGroupLevel === 0 && currentCtx.globalAlpha === 1 && currentCtx.globalCompositeOperation === "source-over" && !inSMaskMode) {
++    if ((!group.needsIsolation || !group.isolated && !group.hasSoftMask) && !group.knockout && !group.isGray && this.#knockoutGroupLevel === 0 && currentCtx.globalCompositeOperation === "source-over" && !inSMaskMode) {
++      // A group with constant alpha is painted in place with that alpha folded
++      // into its contents, as if each object were semi-transparent. Only
++      // objects overlapping within one group differ; compositing thousands of
++      // marker groups through offscreen canvases took seconds per page.
++      this.#groupAlphaStack.push(this.#groupAlpha);
++      if (currentCtx.globalAlpha !== 1) {
++        this.#groupAlpha = currentCtx.globalAlpha;
++        this.current.fillAlpha = this.current.strokeAlpha = this.#groupAlpha;
++      }
+       if (group.bbox) {
+         let clip = new Path2D();
+         const [x0, y0, x1, y1] = group.bbox;
+@@ -12659,6 +12710,8 @@ class CanvasGraphics {
+     copyCtxState(currentCtx, groupCtx);
+     this.ctx = groupCtx;
+     this.dependencyTracker?.inheritSimpleDataAsFutureForcedDependencies(["fillAlpha", "strokeAlpha", "globalCompositeOperation"]).pushBaseTransform(currentCtx);
++    this.#groupAlphaStack.push(this.#groupAlpha);
++    this.#groupAlpha = 1;
+     this.setGState(opIdx, [["BM", "source-over"], ["ca", 1], ["CA", 1], ["TR", null]]);
+     this.groupStack.push(currentCtx);
+     this.#groupStackMeta.push({
+@@ -12679,6 +12732,7 @@ class CanvasGraphics {
+       return;
+     }
+     this.groupLevel--;
++    this.#groupAlpha = this.#groupAlphaStack.pop() ?? 1;
+     const groupCtx = this.ctx;
+     const ctx = this.groupStack.pop();
+     const groupMeta = this.#groupStackMeta.pop();
+@@ -12942,7 +12996,10 @@ class CanvasGraphics {
      }
      const started = this.#beginKnockoutElement(this.current.fillAlpha);
      const ctx = this.ctx;
@@ -120,7 +193,7 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8
      const isPatternFill = this.current.patternFill;
      this.dependencyTracker?.resetBBox(opIdx).recordDependencies(opIdx, Dependencies.transformAndFill);
      for (const image of images) {
-@@ -13117,6 +13157,7 @@ class CanvasGraphics {
+@@ -13117,6 +13174,7 @@ class CanvasGraphics {
      this.#endKnockoutElement(started);
    }
    paintSolidColorImageMask(opIdx) {
@@ -129,10 +202,10 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..5b654ed9b540d43603b0f1f113adb7f8
        return;
      }
 diff --git a/legacy/build/pdf.mjs b/legacy/build/pdf.mjs
-index 993f35056cbb76d09d83c25dccd96fe1916ee372..ecb7cb241e8a76812cec28e725036678e7516cff 100644
+index 993f35056cbb76d09d83c25dccd96fe1916ee372..ae6b41eb7c1d9acac3b1dcbf347444c4338c8cb7 100644
 --- a/legacy/build/pdf.mjs
 +++ b/legacy/build/pdf.mjs
-@@ -17364,6 +17364,30 @@ const LINE_JOIN_STYLES = ["miter", "round", "bevel"];
+@@ -17364,7 +17364,34 @@ const LINE_JOIN_STYLES = ["miter", "round", "bevel"];
  const NORMAL_CLIP = {};
  const EO_CLIP = {};
  class CanvasGraphics {
@@ -161,9 +234,13 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..ecb7cb241e8a76812cec28e725036678
 +    }
 +  }
    static #SCALE_MATRIX = null;
++  // Constant alpha of enclosing transparency groups painted in place.
++  #groupAlpha = 1;
++  #groupAlphaStack = [];
    #knockoutGroupLevel = 0;
    #knockoutElementDepth = 0;
-@@ -17432,7 +17456,7 @@ class CanvasGraphics {
+   #knockoutTempCanvasEntry = null;
+@@ -17432,7 +17459,7 @@ class CanvasGraphics {
      const width = this.ctx.canvas.width;
      const height = this.ctx.canvas.height;
      const savedFillStyle = this.ctx.fillStyle;
@@ -172,7 +249,16 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..ecb7cb241e8a76812cec28e725036678
      this.ctx.fillRect(0, 0, width, height);
      this.ctx.fillStyle = savedFillStyle;
      if (transparency) {
-@@ -17567,7 +17591,7 @@ class CanvasGraphics {
+@@ -17534,6 +17561,8 @@ class CanvasGraphics {
+     }
+   }
+   endDrawing() {
++    this.#groupAlpha = 1;
++    this.#groupAlphaStack.length = 0;
+     this.#restoreInitialState();
+     for (const canvas of this.smaskGroupCanvases) {
+       this.canvasFactory.destroy(canvas);
+@@ -17567,7 +17596,7 @@ class CanvasGraphics {
      this.#drawFilter();
    }
    #drawFilter() {
@@ -181,7 +267,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..ecb7cb241e8a76812cec28e725036678
        const hcmFilterId = this.filterFactory.addHCMFilter(this.pageColors.foreground, this.pageColors.background);
        if (hcmFilterId !== "none") {
          const savedFilter = this.ctx.filter;
-@@ -17657,7 +17681,10 @@ class CanvasGraphics {
+@@ -17657,7 +17686,10 @@ class CanvasGraphics {
        width,
        height
      } = img;
@@ -193,7 +279,21 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..ecb7cb241e8a76812cec28e725036678
      const isPatternFill = this.current.patternFill;
      const currentTransform = getCurrentTransform(ctx);
      let cache, cacheKey, scaled, maskCanvas;
-@@ -18329,6 +18356,7 @@ class CanvasGraphics {
+@@ -17792,11 +17824,11 @@ class CanvasGraphics {
+           break;
+         case "CA":
+           this.dependencyTracker?.recordSimpleData("strokeAlpha", opIdx);
+-          this.current.strokeAlpha = value;
++          this.current.strokeAlpha = value * this.#groupAlpha;
+           break;
+         case "ca":
+           this.dependencyTracker?.recordSimpleData("fillAlpha", opIdx);
+-          this.ctx.globalAlpha = this.current.fillAlpha = value;
++          this.ctx.globalAlpha = this.current.fillAlpha = value * this.#groupAlpha;
+           break;
+         case "BM":
+           this.dependencyTracker?.recordSimpleData("globalCompositeOperation", opIdx);
+@@ -18329,6 +18361,7 @@ class CanvasGraphics {
      this.ctx.closePath();
    }
    stroke(opIdx, path, consumePath = true) {
@@ -201,7 +301,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..ecb7cb241e8a76812cec28e725036678
      const started = consumePath && this.#beginKnockoutElement(this.current.strokeAlpha);
      const ctx = this.ctx;
      const strokeColor = this.current.strokeColor;
-@@ -18360,6 +18388,7 @@ class CanvasGraphics {
+@@ -18360,6 +18393,7 @@ class CanvasGraphics {
      this.stroke(opIdx, path);
    }
    fill(opIdx, path, consumePath = true) {
@@ -209,7 +309,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..ecb7cb241e8a76812cec28e725036678
      const started = consumePath && this.#beginKnockoutElement(this.current.fillAlpha);
      const ctx = this.ctx;
      const fillColor = this.current.fillColor;
-@@ -18434,6 +18463,7 @@ class CanvasGraphics {
+@@ -18434,6 +18468,7 @@ class CanvasGraphics {
      this.consumePath(opIdx, path);
    }
    rawFillPath(opIdx, path) {
@@ -217,7 +317,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..ecb7cb241e8a76812cec28e725036678
      const started = this.#beginKnockoutElement(this.current.fillAlpha);
      this.ctx.fill(path);
      this.dependencyTracker?.recordDependencies(opIdx, Dependencies.rawFillPath).recordOperation(opIdx);
-@@ -18664,6 +18694,9 @@ class CanvasGraphics {
+@@ -18664,6 +18699,9 @@ class CanvasGraphics {
      return shadow(this, "isFontSubpixelAAEnabled", enabled);
    }
    showText(opIdx, glyphs) {
@@ -227,7 +327,18 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..ecb7cb241e8a76812cec28e725036678
      if (this.dependencyTracker) {
        this.dependencyTracker.recordDependencies(opIdx, Dependencies.showText).resetBBox(opIdx);
        if (this.current.textRenderingMode & TextRenderingMode.ADD_TO_PATH_FLAG) {
-@@ -19014,6 +19047,10 @@ class CanvasGraphics {
+@@ -18870,8 +18908,8 @@ class CanvasGraphics {
+       } else if (this.contentVisible) {
+         this.save();
+         if (operatorList.fnArray[0] === OPS.setCharWidth) {
+-          current.fillAlpha = current.strokeAlpha = 1;
+-          ctx.globalAlpha = 1;
++          current.fillAlpha = current.strokeAlpha = this.#groupAlpha;
++          ctx.globalAlpha = this.#groupAlpha;
+         }
+         ctx.scale(fontSize, fontSize);
+         ctx.transform(...fontMatrix);
+@@ -19014,6 +19052,10 @@ class CanvasGraphics {
      this.baseTransform = this.baseTransformStack.pop();
    }
    beginGroup(opIdx, group) {
@@ -238,7 +349,42 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..ecb7cb241e8a76812cec28e725036678
      if (!this.contentVisible) {
        return;
      }
-@@ -19401,7 +19438,10 @@ class CanvasGraphics {
+@@ -19026,7 +19068,16 @@ class CanvasGraphics {
+       this.current.activeSMask = null;
+     }
+     const currentCtx = this.ctx;
+-    if ((!group.needsIsolation || !group.isolated && !group.hasSoftMask) && !group.knockout && !group.isGray && this.#knockoutGroupLevel === 0 && currentCtx.globalAlpha === 1 && currentCtx.globalCompositeOperation === "source-over" && !inSMaskMode) {
++    if ((!group.needsIsolation || !group.isolated && !group.hasSoftMask) && !group.knockout && !group.isGray && this.#knockoutGroupLevel === 0 && currentCtx.globalCompositeOperation === "source-over" && !inSMaskMode) {
++      // A group with constant alpha is painted in place with that alpha folded
++      // into its contents, as if each object were semi-transparent. Only
++      // objects overlapping within one group differ; compositing thousands of
++      // marker groups through offscreen canvases took seconds per page.
++      this.#groupAlphaStack.push(this.#groupAlpha);
++      if (currentCtx.globalAlpha !== 1) {
++        this.#groupAlpha = currentCtx.globalAlpha;
++        this.current.fillAlpha = this.current.strokeAlpha = this.#groupAlpha;
++      }
+       if (group.bbox) {
+         let clip = new Path2D();
+         const [x0, y0, x1, y1] = group.bbox;
+@@ -19118,6 +19169,8 @@ class CanvasGraphics {
+     copyCtxState(currentCtx, groupCtx);
+     this.ctx = groupCtx;
+     this.dependencyTracker?.inheritSimpleDataAsFutureForcedDependencies(["fillAlpha", "strokeAlpha", "globalCompositeOperation"]).pushBaseTransform(currentCtx);
++    this.#groupAlphaStack.push(this.#groupAlpha);
++    this.#groupAlpha = 1;
+     this.setGState(opIdx, [["BM", "source-over"], ["ca", 1], ["CA", 1], ["TR", null]]);
+     this.groupStack.push(currentCtx);
+     this.#groupStackMeta.push({
+@@ -19138,6 +19191,7 @@ class CanvasGraphics {
+       return;
+     }
+     this.groupLevel--;
++    this.#groupAlpha = this.#groupAlphaStack.pop() ?? 1;
+     const groupCtx = this.ctx;
+     const ctx = this.groupStack.pop();
+     const groupMeta = this.#groupStackMeta.pop();
+@@ -19401,7 +19455,10 @@ class CanvasGraphics {
      }
      const started = this.#beginKnockoutElement(this.current.fillAlpha);
      const ctx = this.ctx;
@@ -250,7 +396,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..ecb7cb241e8a76812cec28e725036678
      const isPatternFill = this.current.patternFill;
      this.dependencyTracker?.resetBBox(opIdx).recordDependencies(opIdx, Dependencies.transformAndFill);
      for (const image of images) {
-@@ -19576,6 +19616,7 @@ class CanvasGraphics {
+@@ -19576,6 +19633,7 @@ class CanvasGraphics {
      this.#endKnockoutElement(started);
    }
    paintSolidColorImageMask(opIdx) {
