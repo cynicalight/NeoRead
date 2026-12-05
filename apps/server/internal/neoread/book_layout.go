@@ -37,7 +37,7 @@ func (s *Server) runLayout(ctx context.Context, d Document, work string, from, t
 // Layout keeps chart/image panels at or above this score; lower values find
 // more subfigures. Panels below 0.5 still need a numbered caption to survive.
 const (
-	defaultLayoutPanelConfidence = 0.35
+	defaultLayoutPanelConfidence = 0.25
 	minLayoutPanelConfidence     = 0.2
 	maxLayoutPanelConfidence     = 0.5
 )
@@ -45,12 +45,12 @@ const (
 func (s *Server) layoutPanelConfidence() float64 {
 	var body string
 	var settings struct {
-		LayoutPanelConfidence *float64 `json:"layoutPanelConfidence"`
+		FigurePanelConfidence *float64 `json:"figurePanelConfidence"`
 	}
 	if s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&body) == nil {
 		_ = json.Unmarshal([]byte(body), &settings)
 	}
-	if v := settings.LayoutPanelConfidence; v != nil && *v >= minLayoutPanelConfidence && *v <= maxLayoutPanelConfidence {
+	if v := settings.FigurePanelConfidence; v != nil && *v >= minLayoutPanelConfidence && *v <= maxLayoutPanelConfidence {
 		return *v
 	}
 	return defaultLayoutPanelConfidence

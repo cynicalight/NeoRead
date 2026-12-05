@@ -315,7 +315,9 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		if value, exists := v["layoutPanelConfidence"]; exists {
+		// Confidence saved under the old key predates the 0.25 default.
+		delete(v, "layoutPanelConfidence")
+		if value, exists := v["figurePanelConfidence"]; exists {
 			n, ok := value.(float64)
 			if !ok || n < minLayoutPanelConfidence || n > maxLayoutPanelConfidence {
 				fail(w, 400, "子图置信度须在 0.2—0.5 之间")
