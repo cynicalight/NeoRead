@@ -491,7 +491,7 @@ export function TagBoards({
               {editor?.id ? "编辑标签看板" : "保存标签看板"}
             </DialogTitle>
             <DialogDescription>
-              保存名称和标签组合，文档列表会随标签变化自动更新。
+              文档列表会按所选标签自动更新。
             </DialogDescription>
           </DialogHeader>
           {editor && (
@@ -556,7 +556,7 @@ export function TagBoards({
           <AlertDialogHeader>
             <AlertDialogTitle>删除看板“{removing?.name}”？</AlertDialogTitle>
             <AlertDialogDescription>
-              仅删除此标签组合，文档和标签会保留。
+              只删除这个标签组合，文档和标签都会保留。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter variant="action">

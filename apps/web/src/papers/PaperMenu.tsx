@@ -251,7 +251,7 @@ export function PaperMenuItems({
           <K.Separator />
           <K.Item onClick={() => void reparseDocument(one)}>
             <RefreshCw />
-            重新解析
+            重新识别
           </K.Item>
           {kind === "dropdown" && (
             <>
