@@ -1,4 +1,12 @@
-import { Claude, DeepSeek, Gemini, Kimi, OpenAI, Qwen } from "@lobehub/icons";
+import {
+  Claude,
+  DeepSeek,
+  Gemini,
+  Kimi,
+  OpenAI,
+  Qwen,
+  Zhipu,
+} from "@lobehub/icons";
 import { KeyRound } from "lucide-react";
 
 // The API agent is not one brand, so it uses a neutral key mark.
@@ -65,6 +73,7 @@ export function ProviderIcon({
           if (/gemini|gemma|google/i.test(name)) return Gemini;
           if (/qwen/i.test(name)) return Qwen;
           if (/deepseek|^ds[\s-]/i.test(name)) return DeepSeek;
+          if (/\bglm(?=\b|\d)/i.test(name)) return Zhipu;
           if (/kimi/i.test(name)) return Kimi;
           return undefined;
         })
