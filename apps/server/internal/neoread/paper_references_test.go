@@ -43,6 +43,45 @@ func TestBibliographyEntriesPreserveNumericBoundariesAndContinuations(t *testing
 	}
 }
 
+func TestBibliographyRecoversFlattenedEntries(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		text string
+		want map[string]string
+	}{
+		{
+			name: "author year",
+			text: "Smith, A. 2024. Alpha Paper. Jones, B. (2025). Beta Paper. García-López, C., and Wang, D. 2025a. Gamma Paper.",
+			want: map[string]string{
+				"author:Smith:2024":         "Smith, A. 2024. Alpha Paper.",
+				"author:Jones:2025":         "Jones, B. (2025). Beta Paper.",
+				"author:García-López:2025a": "García-López, C., and Wang, D. 2025a. Gamma Paper.",
+			},
+		},
+		{
+			name: "numbered",
+			text: "1. Smith. Graphs at Scale, Vol. 2. Springer, 2024. 2. Jones. Precision 2.0 and Beyond. 3. Wang. Last Paper.",
+			want: map[string]string{
+				"1": "1. Smith. Graphs at Scale, Vol. 2. Springer, 2024.",
+				"2": "2. Jones. Precision 2.0 and Beyond.",
+				"3": "3. Wang. Last Paper.",
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entries := bibliographyEntries([]PDFBlock{{Label: "reference", Text: test.text}})
+			if len(entries) != len(test.want) {
+				t.Fatalf("entries: %+v", entries)
+			}
+			for label, want := range test.want {
+				if entry, err := findBibliographyEntry(entries, label); err != nil || entry.text != want {
+					t.Errorf("%s: got %q, err=%v; want %q", label, entry.text, err, want)
+				}
+			}
+		})
+	}
+}
+
 func TestBibliographyAuthorYearAndAmbiguity(t *testing.T) {
 	entries := bibliographyEntries([]PDFBlock{
 		{Label: "reference_content", Text: "Team Wan, Ang Wang. 2025. Wan: Open and Advanced Models. arXiv:2503.20314."},

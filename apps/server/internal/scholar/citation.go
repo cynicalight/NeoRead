@@ -17,6 +17,21 @@ const citationInitialsAuthors = citationSurnameInitials +
 
 var citationAuthorPrefix = regexp.MustCompile(`^` + citationInitialsAuthors)
 
+var citationAuthorDate = regexp.MustCompile(`[.!?][ \t]+(` + citationInitialsAuthors +
+	`)[ \t]*,?[ \t]*\(?(?:19|20)[0-9]{2}[a-z]?\b`)
+
+// SplitAuthorDateReferences recovers boundaries in a flattened bibliography line
+// when the next sentence begins with a surname/initials list and a publication year.
+func SplitAuthorDateReferences(line string) []string {
+	var entries []string
+	start := 0
+	for _, author := range citationAuthorDate.FindAllStringSubmatchIndex(line, -1) {
+		entries = append(entries, line[start:author[2]])
+		start = author[2]
+	}
+	return append(entries, line[start:])
+}
+
 // CitationIdentifiers recognizes identifiers in bibliography entries, including
 // CoRR's abs/ form and arXiv DOIs, using the same resolver as paper imports.
 func CitationIdentifiers(reference string) Identifiers {

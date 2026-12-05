@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -31,7 +32,7 @@ type bibliographyEntry struct {
 	text  string
 }
 
-var bibliographyNumber = regexp.MustCompile(`(?:^|\s)\[([0-9]{1,4})\]|(?m:^[ \t]*([0-9]{1,4})\.[ \t]+)`)
+var bibliographyNumber = regexp.MustCompile(`(?:^|\s)\[([0-9]{1,4})\]|(?m:^|[ \t]+)([0-9]{1,4})\.`)
 var bibliographyYear = regexp.MustCompile(`\b(?:19|20)[0-9]{2}[a-z]?\b`)
 var bibliographyDateAfterAuthor = regexp.MustCompile(`(?:\.\s+|\(\s*)((?:19|20)[0-9]{2}[a-z]?)\b`)
 var bibliographyAuthorLine = regexp.MustCompile(`^[\p{L}][\p{L}\p{M}'’.-]*(?:,|\s+[\p{L}])`)
@@ -39,13 +40,57 @@ var bibliographyAuthorSeparator = regexp.MustCompile(`(?i),|\s+(?:and|et\s+al\.?
 var bibliographyIdentifier = regexp.MustCompile(`(?i)\b(?:https?://|arxiv\s*:|doi\s*:)\S+`)
 var referenceArXivVersion = regexp.MustCompile(`(?i)v[0-9]+$`)
 
+type bibliographyNumberMarker struct {
+	start int
+	label string
+}
+
+func bibliographyNumberMarkers(text string) []bibliographyNumberMarker {
+	var markers []bibliographyNumberMarker
+	lastDot := 0
+	for _, match := range bibliographyNumber.FindAllStringSubmatchIndex(text, -1) {
+		if match[2] >= 0 {
+			markers = append(markers, bibliographyNumberMarker{match[2] - 1, text[match[2]:match[3]]})
+			lastDot = 0
+			continue
+		}
+		tail := text[match[1]:]
+		following := strings.TrimLeft(tail, " \t")
+		if len(tail) == len(following) {
+			continue
+		}
+		start := match[4]
+		label := text[start:match[5]]
+		number, _ := strconv.Atoi(label)
+		// A dot label inside a line must continue an established list
+		// and be followed by the next entry's text.
+		if match[0] > 0 && text[match[0]-1] != '\n' {
+			prev := text[match[0]-1]
+			next, _ := utf8.DecodeRuneInString(following)
+			if lastDot == 0 || number != lastDot+1 || !strings.ContainsRune(".!?", rune(prev)) || !unicode.IsLetter(next) {
+				continue
+			}
+			// A field such as "Vol. 2." can have the same number as
+			// the next entry, so keep it in the current entry.
+			fieldStart := strings.LastIndexAny(text[:match[0]], " \t\r\n") + 1
+			switch strings.ToLower(strings.TrimLeft(text[fieldStart:match[0]], "(")) {
+			case "vol.", "no.", "p.", "pp.", "ch.", "sec.", "ed.":
+				continue
+			}
+		}
+		markers = append(markers, bibliographyNumberMarker{start, label})
+		lastDot = number
+	}
+	return markers
+}
+
 // Keep the parser's block order; bibliography entries can span blocks/pages,
 // and several numbered entries can share one layout block.
 func bibliographyEntries(blocks []PDFBlock) []bibliographyEntry {
 	var entries []bibliographyEntry
 	numbered := false
 	for _, b := range blocks {
-		if (b.Label == "reference" || b.Label == "reference_content") && bibliographyNumber.MatchString(b.Text) {
+		if (b.Label == "reference" || b.Label == "reference_content") && len(bibliographyNumberMarkers(b.Text)) > 0 {
 			numbered = true
 			break
 		}
@@ -65,29 +110,29 @@ func bibliographyEntries(blocks []PDFBlock) []bibliographyEntry {
 		if b.Label != "reference" && b.Label != "reference_content" {
 			continue
 		}
-		matches := bibliographyNumber.FindAllStringSubmatchIndex(b.Text, -1)
-		if len(matches) > 0 {
-			appendText(b.Text[:matches[0][0]], "", false)
-			for i, m := range matches {
+		markers := bibliographyNumberMarkers(b.Text)
+		if len(markers) > 0 {
+			appendText(b.Text[:markers[0].start], "", false)
+			for i, marker := range markers {
 				end := len(b.Text)
-				if i+1 < len(matches) {
-					end = matches[i+1][0]
+				if i+1 < len(markers) {
+					end = markers[i+1].start
 				}
-				label := ""
-				for k := 2; k < len(m); k += 2 {
-					if m[k] >= 0 {
-						label = b.Text[m[k]:m[k+1]]
-					}
-				}
-				appendText(b.Text[m[0]:end], label, true)
+				appendText(b.Text[marker.start:end], marker.label, true)
 			}
 			continue
 		}
 		for _, line := range strings.Split(b.Text, "\n") {
-			// An author line containing a year starts an unnumbered entry;
-			// continuation lines stay attached to their preceding entry.
-			start := !numbered && bibliographyAuthorLine.MatchString(line) && bibliographyYear.MatchString(line)
-			appendText(line, "", start)
+			if numbered {
+				appendText(line, "", false)
+				continue
+			}
+			for i, part := range scholar.SplitAuthorDateReferences(line) {
+				// Explicit author/date boundaries start new entries. Otherwise,
+				// continuation lines stay attached to their preceding entry.
+				start := i > 0 || bibliographyAuthorLine.MatchString(part) && bibliographyYear.MatchString(part)
+				appendText(part, "", start)
+			}
 		}
 	}
 	return entries
