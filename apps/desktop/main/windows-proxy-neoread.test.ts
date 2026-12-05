@@ -59,7 +59,7 @@ it.each(["win32", "darwin"] as const)(
     expect(result).toEqual(parent);
     expect(result).not.toBe(parent);
     expect(warn).toHaveBeenCalledExactlyOnceWith(
-      "无法应用系统代理，NeoRead 将沿用启动环境。",
+      "无法读取系统代理设置，请改用手动代理。",
     );
   },
 );
