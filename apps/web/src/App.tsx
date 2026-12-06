@@ -1,6 +1,6 @@
 import { useShortcut, loadBindings, isMac } from "./shortcuts/shortcuts";
 import { useSaveReaderSettings } from "./neoread-settings";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Activity, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   Search,
@@ -610,7 +610,10 @@ export function App() {
           onLibrary={showLibrary}
           onSettings={() => setSettings(true)}
         />
-        {!active && (
+        {/* The library stays mounted while a document is open, like a
+            background tab: returning to it re-renders nothing, and its
+            effects (shortcuts, paste import) pause while hidden. */}
+        <Activity mode={active ? "hidden" : "visible"}>
           <div
             id="reader-library-panel"
             className="library-tab-panel"
@@ -952,7 +955,7 @@ export function App() {
               </main>
             )}
           </div>
-        )}
+        </Activity>
         <DocumentOverviewDialog
           key={overviewDocument?.id}
           document={overviewDocument}
