@@ -170,11 +170,13 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 ## PDF 本地解析诊断
 
-`pdf.parse.start / spawned / stage / finish` 使用 `runId` 和 `documentId` 关联一次解析。记录原生 Canvas、ONNX Runtime、PDFium（`pdfium_load`）加载、PDF.js 加载、输出目录准备、模型校验、CPU 推理会话创建、PDF 读取与打开（PDF.js 为 `pdf_open`，PDFium 为 `pdfium_open`）、逐页渲染/推理/文本提取、附件与清单写入等阶段。页面由 PDFium 渲染；`pdfium_open` 失败表示 PDF.js 能打开而 PDFium 打不开此文件。`stage` 是正在执行的阶段；后续阶段出现表示前一阶段已返回。失败时记录白名单异常类型和系统错误码、异常指纹，最终事件记录退出码、耗时、取消状态，以及标准错误的字节数、有限尾部指纹和截断标记。
+`pdf.parse.start / spawned / stage / finish` 使用 `runId` 和 `documentId` 关联一次解析，并记录 `ortProvider`（`auto` 优先启用内置 ONNX WebGPU 后端，或降级为 `cpu`）。记录原生 Canvas、ONNX Runtime、PDFium（`pdfium_load`）加载、PDF.js 加载、输出目录准备、模型校验、推理会话创建（`session_create`）、PDF 读取与打开（PDF.js 为 `pdf_open`，PDFium 为 `pdfium_open`）、逐页渲染/推理/文本提取、附件与清单写入等阶段。页面由 PDFium 渲染；`pdfium_open` 失败表示 PDF.js 能打开而 PDFium 打不开此文件。`stage` 是正在执行的阶段；后续阶段出现表示前一阶段已返回。失败时记录白名单异常类型和系统错误码、异常指纹，最终事件记录退出码、耗时、取消状态，以及标准错误的字节数、有限尾部指纹和截断标记。
 
 不保存原始异常消息、调用栈或子进程标准错误正文，它们可能含 PDF 正文、文件名和用户路径。即使原生进程直接崩溃，Go 仍记录最后收到的阶段和退出码；尚未进入 JavaScript 时，最后阶段为 `bootstrap`。`exitCode=-1` 表示没有正常退出码（例如未启动或被信号终止）；被信号终止时 `signal` 记录信号名称（如 `segmentation fault`、`trace/breakpoint trap`、`killed`），否则为空。Windows 上崩溃体现在 `exitCodeHex`。`timeout` 表示解析子进程达到时间上限。本地解析失败时，`processing.finish` 的 `errorCode` 为 `local_parse`，不归入 `upstream`。
 
 解析子进程在 `page_render` 阶段崩溃（被信号终止，或 Windows 上以异常码退出）时，服务端跳过该页的渲染重新解析整个范围，每份文档最多跳过 3 页。每次运行各有一组 `pdf.parse.start / finish`：`start` 的 `skipRenderPages` 列出本次跳过的页，`finish` 的 `page` 是最后阶段所在页。被跳过的页只保留文字，不生成版面块，清单的 `warnings` 中有对应说明。
+
+在 `ortProvider=auto` 下，若解析或扫描抽查子进程在 `session_create`、`page_inference` 或 `page_ocr` 阶段异常退出或崩溃，服务端记录一条 `warn` 级别的 `pdf.parse.gpu_fallback`（含阶段、页码、退出码与信号），在当前服务生命周期内切换为 `NEOREAD_ORT_EP=cpu` 并立即重试本次任务。
 
 `ocr.scan.detected` 表示发现扫描正文，不表示文字识别已经完成。旧缓存的只读抽查记录 `ocr.scan_probe.start / finish`；实际识别进入 `pdf.parse.stage` 的 `page_ocr`。长 PDF 正常推进不会因为总时长超过 30 分钟而中断；超时针对后台 worker 无进展。`ocr.download.start / finish` 通过 `taskId` 对照用户主动下载模型的结果，记录模型版本、字节数、受控失败原因，不含 PDF 内容或 OCR 文本。
 
@@ -184,7 +186,7 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 阶段事件同步写入子进程管道，避免原生代码突然退出时丢失缓冲区内的最后阶段。每个阶段记录 Node/Electron 版本、进程 RSS、JS 堆与外部内存、系统可用及总内存；`session_create` 额外记录 ONNX Runtime 版本。系统可用内存是采样值，不能单独证明或排除内存不足。
 
-开启 ONNX 初始化详细输出后，Go 在内存中按固定特征提取 `nativeDiagnostics`：线程池创建、会话初始化、图优化、张量初始化、初始化完成，以及 Crashpad 未连接、分配失败、Node 致命错误等。只导出固定分类码，不保存原始行；未知消息仍仅保留字节数与尾部指纹。分类跨管道分片且保留早期特征，内存使用有上限。分类码表示观察到的消息，不能替代原生崩溃栈或作为单独的根因证明。
+开启 ONNX 初始化详细输出后，Go 在内存中按固定特征提取 `nativeDiagnostics`：线程池创建、会话初始化、WebGPU 或 CPU 执行后端启用与算子图划分、图优化、张量初始化、初始化完成，以及 Crashpad 未连接、分配失败、Node 致命错误等。只导出固定分类码，不保存原始行；未知消息仍仅保留字节数与尾部指纹。分类跨管道分片且保留早期特征，内存使用有上限。分类码表示观察到的消息，不能替代原生崩溃栈或作为单独的根因证明。
 
 最终事件的 `nativeTrace` 额外保留最近 32 个白名单原生源码文件名与行号（例如 `inference_session.cc:534`），不含本机路径和原始消息。它用于对照原生库源码缩小初始化内部的失败范围。
 

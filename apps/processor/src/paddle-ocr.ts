@@ -4,6 +4,7 @@ import { join } from "node:path";
 import * as ort from "onnxruntime-node";
 import type { TextSpan } from "./layout";
 import { decodePaddleBoxes, type Quad } from "./paddle-ocr-db";
+import { createInferenceSession } from "./onnx-providers";
 
 const recognitionHeight = 48;
 const recognitionDefaultWidth = 320;
@@ -11,8 +12,10 @@ const recognitionMaxWidth = 3200;
 const detectorMean = [0.485, 0.456, 0.406];
 const detectorStd = [0.229, 0.224, 0.225];
 const outputName = "fetch_name_0";
-const sessionOptions: ort.InferenceSession.SessionOptions = {
-  executionProviders: ["cpu"],
+const sessionOptions: Omit<
+  ort.InferenceSession.SessionOptions,
+  "executionProviders"
+> = {
   intraOpNumThreads: 2,
   interOpNumThreads: 1,
   logSeverityLevel: 3,
@@ -219,12 +222,12 @@ export async function createPaddleOCR(directory: string): Promise<{
   );
   if (alphabet.length !== 18385)
     throw new Error("Invalid Paddle OCR dictionary size");
-  const detector = await ort.InferenceSession.create(
+  const detector = await createInferenceSession(
     join(directory, "det.onnx"),
     sessionOptions,
   );
   try {
-    const recognizer = await ort.InferenceSession.create(
+    const recognizer = await createInferenceSession(
       join(directory, "rec.onnx"),
       {
         ...sessionOptions,

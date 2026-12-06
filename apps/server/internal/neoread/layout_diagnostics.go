@@ -113,6 +113,8 @@ var layoutNativePatterns = []struct{ text, code string }{
 	{"Dynamic block base set to", "ort_threadpool_configure"},
 	{"Initializing session", "ort_session_initialize"},
 	{"Adding default CPU execution provider", "ort_cpu_provider"},
+	{"WebGPU EP ", "ort_webgpu_provider"},
+	{"placed on [WebGpuExecutionProvider]", "ort_webgpu_partition"},
 	{"GraphTransformer", "ort_graph_transform"},
 	{"Saving initialized tensors", "ort_tensor_initialize"},
 	{"Session successfully initialized", "ort_session_ready"},
@@ -120,7 +122,7 @@ var layoutNativePatterns = []struct{ text, code string }{
 
 // Only source basenames compiled into the native runtimes are accepted. The
 // bounded trace helps locate unknown failures without retaining message text.
-var layoutNativeLocation = regexp.MustCompile(`(?:crashpad_client_win|inference_session|device_discovery|device_discovery_common|threadpool|graph|graph_transformer|graph_transformer_mgr|bfc_arena|allocator|session_state|env|cpu_execution_provider)\.cc[:(]([0-9]{1,6})`)
+var layoutNativeLocation = regexp.MustCompile(`(?:crashpad_client_win|inference_session|device_discovery|device_discovery_common|threadpool|graph|graph_transformer|graph_transformer_mgr|bfc_arena|allocator|session_state|env|cpu_execution_provider|webgpu_provider_factory|webgpu_execution_provider|webgpu_context)\.cc[:(]([0-9]{1,6})`)
 
 func (w *layoutStderr) classify(line string) {
 	if strings.Contains(line, "onnxruntime") || strings.Contains(line, "crashpad_client_win.cc") {

@@ -77,6 +77,7 @@ type Server struct {
 	// rejection can tell whether the user changed a connection meanwhile.
 	processingWakes        atomic.Uint64
 	bookLayout             bookLayoutState
+	layoutCPUOnly          atomic.Bool
 	ocrDownload            ocrDownload
 	ocrProbes              ocrProbes
 	processingControlMu    sync.Mutex
