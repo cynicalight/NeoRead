@@ -67,11 +67,14 @@ export function noteAnchor(id: string) {
  * `rect` when it has size and lies within one pane height of the visible part
  * of `pane`, so cards stay mounted while they can still reach into view.
  * Sideways it never unmounts: a card may hang past the pane's edge while its
- * text is scrolled aside, and the card layer clips it.
+ * text is scrolled aside, and the card layer clips it. A collapsed pane (the
+ * PDF page kept mounted, 0 px wide, behind reflowed text) shows no card, so
+ * the visible text's source can place it.
  */
 export function visibleIn(pane: Element, rect: DOMRect | undefined) {
   if (!rect || (!rect.width && !rect.height)) return;
   const view = pane.getBoundingClientRect();
+  if (!view.width || !view.height) return;
   return rect.bottom > view.top - view.height &&
     rect.top < view.bottom + view.height
     ? rect

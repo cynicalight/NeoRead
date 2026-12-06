@@ -683,10 +683,13 @@ export function useSentenceMarks(
     // A note stays on the side it was made on: source notes in source text
     // (the PDF page, reflowed source, EPUB chapters), translation notes in
     // translated text. Linked marks and figure badges on the other side of a
-    // parallel view never host its card.
+    // parallel view never host its card. Translated text is a translation
+    // pane's row or a reflowed paragraph's sentences; a reflowed table or
+    // formula shown as the original is source text.
     const onSide = (annotation: Annotation, range: Range) =>
-      !!elementOf(range.endContainer)?.closest("[data-translation-block]") ===
-      !!annotation.location.translation;
+      !!elementOf(range.endContainer)?.closest(
+        ".translation-sentences, section[data-translation-block]",
+      ) === !!annotation.location.translation;
     const removeNoteAnchors = addNoteAnchorSource((id) => {
       for (const { annotation, range } of allMarks()) {
         if (annotation.id !== id || !annotation.note?.trim()) continue;
