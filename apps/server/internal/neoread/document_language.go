@@ -146,11 +146,12 @@ func estimateLanguage(samples [][]string, metadata, target string) languageEstim
 	result := languageEstimate{}
 	family := languageFamily(metadata)
 	total, matching := 0, 0
-	consistent := len(samples) > 0
+	consistent := true
 	for _, sample := range samples {
 		match, count := languageSample(sample, family, target)
+		// Covers, image pages and copyright pages carry no body text; they
+		// neither confirm nor contradict the language.
 		if count < 100 {
-			consistent = false
 			continue
 		}
 		result.Samples++
@@ -164,7 +165,9 @@ func estimateLanguage(samples [][]string, metadata, target string) languageEstim
 	if total > 0 {
 		result.Share = float64(matching) / float64(total)
 	}
-	result.SameLanguage = consistent && total >= 300 && matching*10 >= total*9
+	// Two independent locations must agree unless the document has only one.
+	result.SameLanguage = consistent && result.Samples >= min(2, len(samples)) &&
+		total >= 300 && matching*10 >= total*9
 	return result
 }
 
@@ -294,7 +297,7 @@ type cachedLanguageEstimate struct {
 
 func languageSignature(files []string, metadata, target string) string {
 	h := sha256.New()
-	fmt.Fprint(h, "language-sample-v1:", metadata, ":", target)
+	fmt.Fprint(h, "language-sample-v2:", metadata, ":", target)
 	for _, file := range files {
 		info, err := os.Stat(file)
 		if err != nil {
@@ -366,9 +369,11 @@ func (s *Server) documentLanguage(w http.ResponseWriter, r *http.Request) {
 			name, _ := safeResource(manifest.ReadingOrder[position].Href)
 			texts, e := epubLanguageSample(filepath.Join(s.Store.Root, "cache", d.ID, filepath.FromSlash(name)))
 			if e != nil {
-				texts = nil
-				signature = ""
+				// An unreadable chapter is missing evidence, not an empty page:
+				// keep the translation modes and do not cache the answer.
 				s.diagnosticEvent(slog.LevelWarn, "document.language.sample_unavailable", "requestId", requestID(r.Context()), "reason", "chapter_unavailable")
+				respond(w, 200, languageEstimate{})
+				return
 			}
 			samples = append(samples, texts)
 		}
