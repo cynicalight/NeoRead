@@ -69,6 +69,7 @@ import {
 import { ImportPaperDialog } from "./papers/ImportPaperDialog";
 import { LibraryModeSwitcher, libraryModes } from "./LibraryModeSwitcher";
 import { Settings } from "./Settings";
+import { PrimaryLanguageDialog } from "./PrimaryLanguageDialog";
 import {
   sectionTarget,
   searchSettingsDestinations,
@@ -1127,6 +1128,10 @@ export function App() {
             openLargeAfterImport.current = false;
             setLargePapers([]);
           }}
+        />
+        <PrimaryLanguageDialog
+          open={settingsHydrated && !theme.primaryLanguage}
+          onChoose={(primaryLanguage) => setTheme({ primaryLanguage })}
         />
         {!window.neoreadDesktop?.setCitationVisible && <CiteHost />}
         <NoteImagePreviewHost />

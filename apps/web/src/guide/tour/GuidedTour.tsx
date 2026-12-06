@@ -112,6 +112,7 @@ function readState(
       : undefined,
     reading: !!active,
     readingModes: !!rectOf(q(readingModes)),
+    parallelMode: !!rectOf(q('[data-tour="parallel-mode"]')),
     pdfReading: !!q(".pdf-reading"),
     parallel:
       q(".pdf-reading")?.getAttribute("data-reading-mode") === "parallel",

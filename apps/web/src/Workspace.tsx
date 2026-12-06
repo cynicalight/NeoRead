@@ -139,7 +139,8 @@ import { PaperNote } from "./PaperNote";
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { EPUBReadingView } from "./translation/EPUBReadingView";
 import { PDFReadingView } from "./translation/PDFReadingView";
-import type { ReadingMode } from "./translation/reading-mode";
+import { clampReadingMode, type ReadingMode } from "./translation/reading-mode";
+import { useDocumentLanguage } from "./translation/useDocumentLanguage";
 import { documentTabsShown, useReaderStore } from "./store";
 import { scheduleProgress, flushProgress } from "./progress";
 import { pdfModeLocation, savePDFProgress } from "./pdf-progress";
@@ -195,7 +196,7 @@ export function Workspace({
   onSettings: () => void;
 }) {
   const { aiConfig, setAIConfig, aiModelSaving } = useReaderStore();
-  const readingMode = useReaderStore(
+  const storedReadingMode = useReaderStore(
     (state) => state.theme.documentReadingModes?.[doc.id] ?? "source",
   );
   const setReadingMode = (mode: ReadingMode) => {
@@ -212,6 +213,15 @@ export function Workspace({
     setTheme,
     onZoom,
   } = useDocumentTheme(sharedTheme, doc, active);
+  const [blocks, setBlocks] = useState<PDFBlock[]>([]);
+  // A document in the reader's first language has nothing to compare with a
+  // translation, so its translation-only modes stay out of reach.
+  const nativeLanguage = useDocumentLanguage(doc, processing);
+  const readingMode = clampReadingMode(
+    storedReadingMode,
+    doc.type,
+    nativeLanguage,
+  );
   const sourceReflow =
     doc.type === "pdf" &&
     readingMode === "source" &&
@@ -225,7 +235,6 @@ export function Workspace({
   const assistantFamily = theme.assistantFontFamily ?? "sans-serif";
   const linkTarget = useReaderStore((s) => s.linkTarget);
   const [annotationsLoaded, setAnnotationsLoaded] = useState(false);
-  const [blocks, setBlocks] = useState<PDFBlock[]>([]);
   const [adapter, setAdapter] = useState<ReaderAdapter>();
   const [readingToolbar, setReadingToolbar] = useState<HTMLDivElement | null>(
     null,
@@ -1645,6 +1654,7 @@ export function Workspace({
                 <ReadingView
                   active={active}
                   readingMode={readingMode}
+                  nativeLanguage={nativeLanguage}
                   onReadingModeChange={setReadingMode}
                   sidebarsOpen={{ left, right }}
                   document={doc}
@@ -2109,7 +2119,11 @@ export function Workspace({
 
       <SelectionTranslation
         key={doc.id}
-        selection={active && !sourceReflow ? translationSelection : null}
+        selection={
+          active && !sourceReflow && !nativeLanguage
+            ? translationSelection
+            : null
+        }
         onClose={() => setTranslationSelection(null)}
       />
       <AnnotationHoverCard

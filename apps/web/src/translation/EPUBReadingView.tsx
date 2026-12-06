@@ -88,9 +88,12 @@ export function EPUBReadingView({
   toolbarHost,
   processing,
   readingMode,
+  nativeLanguage = false,
   onReadingModeChange,
 }: ComponentProps<typeof ReaderView> & {
   readingMode: ReadingMode;
+  /** The book is already in the reader's first language: source only. */
+  nativeLanguage?: boolean;
   onReadingModeChange: (mode: ReadingMode) => void;
   toolbarHost?: HTMLElement | null;
   autoCenterHost?: HTMLElement | null;
@@ -826,7 +829,9 @@ export function EPUBReadingView({
       .then(refreshChapter)
       .catch((e) => toast.error(e.message));
   };
-  const toolbar = (
+  // A book in the reader's first language has nothing to translate or compare:
+  // its only mode is the original, so the toolbar offers nothing.
+  const toolbar = nativeLanguage ? null : (
     <div className="translation-toolbar">
       <BookChapterControls
         documentId={doc.id}

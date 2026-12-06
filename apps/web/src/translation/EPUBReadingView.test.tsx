@@ -750,3 +750,23 @@ it("loads a distant annotation's chapter before focusing its paragraph", async (
     vi.mocked(adapter.focusBlock!).mock.invocationCallOrder.at(-1)!,
   );
 });
+
+it("keeps only the original for a first-language book", async () => {
+  await act(async () =>
+    root.render(
+      <EPUBReadingView
+        document={{ id: "doc", type: "epub" } as Document}
+        nativeLanguage
+        theme={defaultTheme}
+        readingMode="source"
+        onReadingModeChange={() => {}}
+        annotations={[]}
+        events={events}
+        onReady={() => {}}
+      />,
+    ),
+  );
+  expect(host.querySelector('[role="tab"]')).toBeNull();
+  expect(host.textContent).not.toContain("翻译本章");
+  expect(host.textContent).not.toContain("对照");
+});

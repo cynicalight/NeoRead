@@ -694,7 +694,7 @@ it("saves the last navigated ready agent when the previous save is still running
   const navigate = async (key: string) => {
     await act(async () => {
       host
-        .querySelector('[role="radiogroup"]')!
+        .querySelector('[role="radiogroup"][aria-label="Agent"]')!
         .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     });
   };

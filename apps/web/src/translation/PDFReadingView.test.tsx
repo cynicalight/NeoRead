@@ -2637,3 +2637,36 @@ it("drops a distant jump's focus when the reader scrolls while it settles", asyn
   });
   expect(adapter.focusBlock).not.toHaveBeenCalled();
 });
+
+it("keeps only the original and reflow for a first-language document", async () => {
+  await act(async () =>
+    root.render(
+      <PDFReadingView
+        document={{ id: "doc", type: "pdf" } as Document}
+        nativeLanguage
+        theme={defaultTheme}
+        readingMode="source"
+        onReadingModeChange={() => {}}
+        annotations={[]}
+        blocks={[
+          {
+            id: "p1-b1",
+            page: 1,
+            label: "text",
+            text: "这是中文原文段落。",
+            bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.3 },
+          },
+        ]}
+        events={events}
+        onReady={() => {}}
+      />,
+    ),
+  );
+  expect(
+    Array.from(host.querySelectorAll('[role="tab"]')).map(
+      (tab) => tab.textContent,
+    ),
+  ).toEqual(["原文", "重排"]);
+  expect(host.textContent).not.toContain("翻译");
+  expect(host.textContent).not.toContain("对照");
+});

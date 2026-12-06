@@ -33,6 +33,7 @@ import { PaperRefreshSettings } from "./PaperRefreshSettings";
 import { PaperTitleTranslationSettings } from "./PaperTitleTranslationSettings";
 import { LibraryLocationSettings } from "./LibraryLocationSettings";
 import { CommandLineSettings } from "./CommandLineSettings";
+import { PrimaryLanguagePicker } from "./PrimaryLanguagePicker";
 import { ProviderIcon, providerLabel } from "./ProviderIdentity";
 import { TaskModels } from "./TaskModels";
 import { APIProfilesForm, APIModelForm } from "./APIAgentForm";
@@ -1093,6 +1094,18 @@ export function Settings({
             </section>
           </TabsContent>
           <TabsContent value="reading" className="settings-panel" keepMounted>
+            <section id="settings-primary-language" data-settings-block>
+              <h3 className="text-sm font-medium">首语言</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                与首语言相同的文档不会自动翻译，并隐藏对照与译文模式。
+              </p>
+              <div className="mt-3">
+                <PrimaryLanguagePicker
+                  value={theme.primaryLanguage === "en" ? "en" : "zh"}
+                  onChange={(primaryLanguage) => setTheme({ primaryLanguage })}
+                />
+              </div>
+            </section>
             <section id="settings-document-context" data-settings-block>
               <div className="flex items-center justify-between gap-3">
                 <h3

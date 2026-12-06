@@ -406,6 +406,8 @@ export interface ReaderTheme {
   autoCopySelection?: boolean;
   /** Remembered library navigation sidebar width, in CSS pixels. */
   librarySidebarWidth?: number;
+  /** The language the reader reads natively: matching documents skip translation. */
+  primaryLanguage?: "zh" | "en";
   autoTranslatePDF?: boolean;
   /** 0 means manual only; otherwise auto translate papers up to this many pages. */
   autoTranslateMaxPages?: number;

@@ -111,6 +111,12 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "列 column 表格 table",
   },
   {
+    id: "settings-primary-language",
+    tab: "reading",
+    title: "首语言",
+    keywords: "语言 language 翻译 translation 首语言 primary",
+  },
+  {
     id: "settings-document-context",
     tab: "reading",
     title: "对话阅读长度",

@@ -101,6 +101,7 @@ export function PDFReadingView({
   active = true,
   theme,
   readingMode,
+  nativeLanguage = false,
   onReadingModeChange,
   annotations,
   blocks,
@@ -117,6 +118,8 @@ export function PDFReadingView({
   active?: boolean;
   theme: ReaderTheme;
   readingMode: ReadingMode;
+  /** The document is already in the reader's first language: no translation modes. */
+  nativeLanguage?: boolean;
   onReadingModeChange: (mode: ReadingMode) => void;
   annotations: Annotation[];
   blocks: PDFBlock[];
@@ -1312,7 +1315,7 @@ export function PDFReadingView({
   const toolbar = (
     <div className="translation-toolbar">
       {autoCenterHost === undefined && autoCenterButton}
-      {book && !sourceOnly && (
+      {book && !sourceOnly && !nativeLanguage && (
         <BookChapterControls
           documentId={doc.id}
           processing={processing}
@@ -1335,7 +1338,7 @@ export function PDFReadingView({
         <AssistanceControls
           document={doc}
           processing={processing}
-          showTranslation={!sourceOnly}
+          showTranslation={!sourceOnly && !nativeLanguage}
         />
       )}
       <Tabs
@@ -1344,11 +1347,15 @@ export function PDFReadingView({
       >
         <TabsList>
           <TabsTrigger value="source">原文</TabsTrigger>
-          <TabsTrigger value="parallel" data-tour="parallel-mode">
-            对照
-          </TabsTrigger>
+          {!nativeLanguage && (
+            <TabsTrigger value="parallel" data-tour="parallel-mode">
+              对照
+            </TabsTrigger>
+          )}
           <TabsTrigger value="reflow">重排</TabsTrigger>
-          <TabsTrigger value="translation">译文</TabsTrigger>
+          {!nativeLanguage && (
+            <TabsTrigger value="translation">译文</TabsTrigger>
+          )}
         </TabsList>
       </Tabs>
     </div>
@@ -1640,7 +1647,7 @@ export function PDFReadingView({
                   block={block}
                   translation={byId.get(block.id)}
                   reflow={reflow}
-                  showTranslation={!sourceOnly}
+                  showTranslation={!sourceOnly && !nativeLanguage}
                   focused={focusedBlock === block.id}
                   searchHit={searchHits.has(block.id)}
                   annotated={annotatedIds.has(block.id)}
