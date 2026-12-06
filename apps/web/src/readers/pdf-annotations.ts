@@ -307,8 +307,9 @@ export class PDFAnnotationLayer {
         page.append(marker);
       }
       const { x, y, width } = block.bounds;
-      const right = `calc(${(1 - x - width) * 100}% + 6px)`,
-        top = `calc(${y * 100}% + 6px)`,
+      // The badge's CSS centers it on this corner.
+      const right = `${(1 - x - width) * 100}%`,
+        top = `${y * 100}%`,
         color =
           this.annotations.find((a) => a.id === ids[0])?.color || "#facc15";
       if (marker.style.right !== right) marker.style.right = right;

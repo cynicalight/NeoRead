@@ -405,13 +405,6 @@
 .translation-formula-number {
   white-space: nowrap;
 }
-/* A noted formula's badge sits in the row's top-right corner (22px at 6px
-   from the edge); keep the equation number clear of it. */
-.translation-document
-  section:has(> .figure-note-marker)
-  .translation-formula-row {
-  padding-right: 34px;
-}
 .translation-formula-status,
 .translation-table-status {
   display: flex;

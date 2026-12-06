@@ -1583,6 +1583,12 @@ export function Workspace({
         <ResizablePanel id="reading" minSize="30%">
           <div
             className="reading-pane"
+            // Figure note badges share the note cards' opacity.
+            style={
+              {
+                "--annotation-card-opacity": theme.annotationCardOpacity ?? 0.8,
+              } as CSSProperties
+            }
             ref={readingPane}
             onContextMenu={(event) => {
               // Readers may rebuild the text (sides, parts), so keep their own.
@@ -2104,7 +2110,7 @@ export function Workspace({
         }
         onEdit={editAnnotationNote}
         alwaysShow={active && theme.alwaysShowAnnotationCards !== false}
-        opacity={theme.annotationCardOpacity ?? 0.9}
+        opacity={theme.annotationCardOpacity ?? 0.8}
         layouts={theme.annotationCardLayouts}
         onLayout={(id, layout) => {
           const state = useReaderStore.getState();

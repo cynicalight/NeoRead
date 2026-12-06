@@ -546,7 +546,7 @@ export const defaultTheme: ReaderTheme = {
   blockFocus: true,
   epubFlow: "scroll",
   alwaysShowAnnotationCards: true,
-  annotationCardOpacity: 0.9,
+  annotationCardOpacity: 0.8,
   selectionToolbarOnContextMenu: false,
 };
 export type PDFBlockAction =

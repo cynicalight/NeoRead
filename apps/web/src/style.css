@@ -1360,20 +1360,24 @@ kbd {
   height: 0;
   pointer-events: none;
 }
-/* Badge inside the top-right corner of an image block that carries a note. */
+/* Badge hung on the top-right corner of an image block that carries a note,
+   outside its content (equation numbers, figure edges); as translucent as
+   note cards. */
 .figure-note-marker {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 0;
+  right: 0;
+  translate: 50% -50%;
   z-index: 8;
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--popover) 80%, transparent);
+  opacity: var(--annotation-card-opacity, 0.8);
   backdrop-filter: blur(6px);
   box-shadow: 0 1px 4px #0002;
   color: color-mix(
@@ -1386,8 +1390,8 @@ kbd {
 }
 .figure-note-marker::before {
   content: "";
-  width: 12px;
-  height: 12px;
+  width: 9px;
+  height: 9px;
   background-color: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'/%3E%3C/svg%3E")
     center / contain no-repeat;
@@ -1398,10 +1402,6 @@ kbd {
 .figure-note-marker:focus-visible {
   background: var(--popover);
 }
-/* Reflowed rows: the image starts below the row's top margin. */
-.translation-document section > .figure-note-marker {
-  top: 18px;
-}
 .epub-web-figure-layer {
   position: absolute;
   top: 0;
@@ -1411,7 +1411,7 @@ kbd {
 }
 .epub-web-figure-layer > .figure-note-marker {
   right: auto;
-  translate: calc(-100% - 6px) 6px;
+  translate: -50% -50%;
 }
 .neoread-loading {
   position: absolute;
