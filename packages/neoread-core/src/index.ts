@@ -361,6 +361,8 @@ export interface SelectionAnchor {
   x: number;
   top: number;
   bottom: number;
+  /** Top of the selection's first painted line; editors open above it. */
+  first?: number;
 }
 export interface ReaderSelection {
   /** Independent sides selected together, saved as separate highlights. */

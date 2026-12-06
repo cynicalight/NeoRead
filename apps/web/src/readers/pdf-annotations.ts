@@ -38,7 +38,13 @@ export class PDFAnnotationLayer {
   /** Live annotation ends, stable per annotation so positioning can subscribe. */
   private noteEnds = new Map<
     string,
-    { page: Element; anchor: NoteAnchorElement }
+    {
+      page: Element;
+      /** The note marker at the annotation's last line. */
+      anchor: NoteAnchorElement;
+      /** The annotation's first line, where a new card opens above it. */
+      start: NoteAnchorElement;
+    }
   >();
   constructor(
     private host: HTMLElement,
@@ -68,6 +74,7 @@ export class PDFAnnotationLayer {
         rect,
         scale: factor > 0 ? factor / (96 / 72) : 1,
         element: end.anchor,
+        start: end.start,
         container: this.cardLayer,
       };
     });
@@ -86,27 +93,39 @@ export class PDFAnnotationLayer {
     if (!page) return;
     let end = this.noteEnds.get(id);
     if (end?.page !== page) {
+      const boxOf = (last: boolean) => {
+        const current = this.annotations.find((item) => item.id === id);
+        const rects =
+          current?.location.type === "pdf" ? current.location.rects : undefined;
+        return last ? rects?.at(-1) : rects?.[0];
+      };
+      const marker = () => {
+        const rect = boxOf(true);
+        if (!rect) return new DOMRect();
+        const bounds = page.getBoundingClientRect();
+        // Matches .neoread-note-marker: 9px square, raised by 5px.
+        return new DOMRect(
+          bounds.left + (rect.x + rect.width) * bounds.width,
+          bounds.top + rect.y * bounds.height - 5,
+          9,
+          9,
+        );
+      };
+      const firstLine = () => {
+        const rect = boxOf(false);
+        if (!rect) return new DOMRect();
+        const bounds = page.getBoundingClientRect();
+        return new DOMRect(
+          bounds.left + rect.x * bounds.width,
+          bounds.top + rect.y * bounds.height,
+          rect.width * bounds.width,
+          rect.height * bounds.height,
+        );
+      };
       end = {
         page,
-        anchor: {
-          contextElement: page,
-          getBoundingClientRect: () => {
-            const current = this.annotations.find((item) => item.id === id);
-            const rect =
-              current?.location.type === "pdf"
-                ? current.location.rects?.at(-1)
-                : undefined;
-            if (!rect) return new DOMRect();
-            const bounds = page.getBoundingClientRect();
-            // Matches .neoread-note-marker: 9px square, raised by 5px.
-            return new DOMRect(
-              bounds.left + (rect.x + rect.width) * bounds.width,
-              bounds.top + rect.y * bounds.height - 5,
-              9,
-              9,
-            );
-          },
-        },
+        anchor: { contextElement: page, getBoundingClientRect: marker },
+        start: { contextElement: page, getBoundingClientRect: firstLine },
       };
       this.noteEnds.set(id, end);
     }

@@ -127,10 +127,12 @@ function CardButton({
 
 /**
  * Where a card opens: card units from the live end of its annotation on the
- * PDF page, scrolling with the page, or beside a hovered highlight.
+ * PDF page, scrolling with the page, above the annotation's first line, or
+ * beside a hovered highlight.
  */
 type Placement =
   | { element: NoteAnchorElement; x: number; y: number }
+  | { above: NoteAnchorElement }
   | { beside: SelectionAnchor };
 
 const interactive = (target: EventTarget) =>
@@ -194,10 +196,15 @@ function NoteCard({
   const [dropped, setDropped] = useState<{ left: number; top: number }>();
   const [resized, setResized] = useState<CardBox>();
   const element = "element" in place ? place : undefined;
+  // A new card opens above its annotation's first line, like a hover card.
+  const above = "above" in place ? place.above : undefined;
+  const pinned = above ?? element?.element;
   const at =
     "beside" in place
       ? place.beside
-      : { x: place.x, top: place.y, bottom: place.y };
+      : element
+        ? { x: element.x, top: element.y, bottom: element.y }
+        : { x: 0, top: 0, bottom: 0 };
   const key = `${anchorKey(at)}:${scale}:${size?.w}:${size?.h}`;
   const [placed, setPlaced] = useState(key);
   if (placed !== key) {
@@ -332,17 +339,16 @@ function NoteCard({
         // Drags move the anchor or its offsets, so positioning and zoom stay
         // in step.
         anchor={
-          element
-            ? element.element
+          element || above
+            ? pinned!
             : anchorRect({
                 x: base.x + delta.x,
                 top: base.top + delta.y,
                 bottom: base.bottom + delta.y,
               })
         }
-        // Pinned cards sit beside their page marker; a hover card opens in
-        // the line above the highlight, its bottom edge on that line's
-        // bottom, and a dropped one stays where the pointer left it.
+        // A card pinned beside its page marker keeps that offset; a new one
+        // opens above the annotation's first line, like a hover card.
         side={element || dropped ? "right" : "top"}
         align="start"
         sideOffset={element ? element.x * scale + delta.x : 0}
@@ -357,7 +363,7 @@ function NoteCard({
         // The popup's transition duration would otherwise animate `width`,
         // `height`, `zoom` and position, lagging behind resizes and PDF zoom.
         // Pinned cards mount as their marker scrolls into view; an open
-        // animation there reads as a pop-in instead of page content.
+        className={`pointer-events-auto relative cursor-grab px-1 py-0.5 transition-none select-none active:cursor-grabbing ${element ? "data-open:animate-none" : ""} ${box ? "" : "max-h-[min(30rem,80vh)] w-max max-w-[min(18rem,calc(100vw-2rem))]"}`}
         className={`pointer-events-auto relative cursor-grab overflow-hidden px-1 py-0.5 transition-none select-none active:cursor-grabbing ${element ? "data-open:animate-none" : ""} ${box ? "" : "max-h-[min(30rem,80vh)] w-max max-w-[min(18rem,calc(100vw-2rem))]"}`}
         data-annotation-preview=""
         onPointerDown={press}
@@ -561,11 +567,14 @@ export function AnnotationHoverCard({
   };
   const edit = (annotation: Annotation, card: DOMRect) => {
     close();
-    // The editor opens where the card was.
+    // Editing opens above the annotation's first line, like its hover card;
+    // the card's own position is only a fallback (image notes, other panels).
+    const start = noteAnchor(annotation.id)?.start?.getBoundingClientRect();
     onEdit(annotation, {
       x: card.left - 13,
-      top: card.top,
-      bottom: card.top + 1,
+      top: start ? start.top : card.top,
+      bottom: (start ? start.top : card.top) + 1,
+      ...(start && { first: start.top }),
     });
   };
 
@@ -617,15 +626,19 @@ export function AnnotationHoverCard({
 
   return (
     <>
-      {always.map(({ annotation, scale, element, container }) => (
+      {always.map(({ annotation, scale, element, start, container }) => (
         <NoteCard
           key={annotation.id}
           notes={[annotation]}
-          place={{
-            element,
-            x: layouts[annotation.id]?.x ?? 12,
-            y: layouts[annotation.id]?.y ?? 0,
-          }}
+          place={
+            layouts[annotation.id]
+              ? {
+                  element,
+                  x: layouts[annotation.id].x,
+                  y: layouts[annotation.id].y,
+                }
+              : { above: start ?? element }
+          }
           scale={scale}
           size={box(annotation.id)}
           container={container}
@@ -675,10 +688,18 @@ export function AnnotationHoverCard({
       >
         {editor && anchor && (
           <PopoverContent
-            anchor={anchorRect(anchor)}
-            side="right"
+            anchor={
+              anchor.first === undefined
+                ? anchorRect(anchor)
+                : anchorRect({
+                    x: anchor.x,
+                    top: anchor.first,
+                    bottom: anchor.bottom,
+                  })
+            }
+            side="top"
             align="start"
-            sideOffset={12}
+            sideOffset={0}
             initialFocus={false}
             finalFocus={false}
             style={{ translate: `${offset.x}px ${offset.y}px` }}

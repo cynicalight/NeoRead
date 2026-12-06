@@ -647,10 +647,12 @@ export function useSentenceMarks(
       }
       return found;
     };
-    const lastRect = (range: Range | undefined) =>
-      Array.from(range?.getClientRects() ?? [])
-        .filter((r) => r.width > 0 && r.height > 0)
-        .at(-1);
+    const paintedRects = (range: Range | undefined) =>
+      Array.from(range?.getClientRects() ?? []).filter(
+        (r) => r.width > 0 && r.height > 0,
+      );
+    const lastRect = (range: Range | undefined) => paintedRects(range).at(-1);
+    const firstRect = (range: Range | undefined) => paintedRects(range)[0];
     // One live end per annotation while its end node is unchanged, so card
     // positioning keeps its anchor and scroll subscriptions between renders.
     const ends = new Map<string, NoteAnchorElement>();
@@ -672,11 +674,17 @@ export function useSentenceMarks(
       const factor = parseFloat(
         getComputedStyle(end.node).getPropertyValue("--scale-factor"),
       );
+      const start: NoteAnchorElement = {
+        contextElement: end.node,
+        getBoundingClientRect: () =>
+          firstRect(notedEnd(id)?.range) ?? new DOMRect(),
+      };
       return {
         rect: visible,
         scale: factor > 0 ? factor / (96 / 72) : 1,
         container,
         element,
+        start,
       };
     });
     paint();

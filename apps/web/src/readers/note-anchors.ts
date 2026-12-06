@@ -17,6 +17,8 @@ export interface NoteAnchor {
   scale: number;
   /** The annotation end, read live, that positions the card. */
   element: NoteAnchorElement;
+  /** The annotation's first line; a new card opens above it. */
+  start?: NoteAnchorElement;
   /**
    * The card layer inside the PDF scroll container: cards there are page
    * content and scroll with it on the compositor, clipped by the container.
