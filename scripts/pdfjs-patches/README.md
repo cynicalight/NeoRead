@@ -12,6 +12,7 @@
 | `06-annotation-layer-reuse-inflight.diff` | 缩放时保留尚未返回的批注层并复用它的请求；每次取批注在 worker 里和整页文字提取一样慢，重复请求会堵住后面所有页 | —      |
 | `07-keep-recent-detail-views.diff`        | 放大后最近离开视口的 4 页保留局部高清图，滚回来不再重画                                                        | —      |
 | `08-stable-page-size.diff`                | 页面尺寸固定按 1px 取整，不再随 canvas 倍率变化；模糊图换成高清图时页面不位移                                  | —      |
+| `09-webgpu-device-lost.diff`              | WebGPU 设备丢失或绘制抛错时重置单例并当帧回退 CPU 网格绘制，下次打开文档自动重建设备                           | —      |
 
 02、03 改变绘制结果：只有同一组内互相重叠的半透明对象颜色略深。其余补丁不改画面。
 
