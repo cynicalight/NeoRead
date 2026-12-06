@@ -305,7 +305,7 @@ let pendingFolderMove: Promise<void> | undefined;
 /** Apply locally at once; writes are serialized so the last change wins. */
 export function updateLibraryPreferences(
   patch: Partial<LibraryPreferences>,
-  move?: { from: string; to?: string },
+  move?: { library: LibraryMode; from: string; to?: string },
 ) {
   const state = useReaderStore.getState();
   const next = { ...state.libraryPreferences, ...patch };
@@ -319,10 +319,10 @@ export function updateLibraryPreferences(
       await dependency;
       if (move)
         await api.changeLibraryFolder(
-          "papers",
+          move.library,
           move.from,
           move.to,
-          next.papers,
+          next[move.library],
         );
       else await api.saveLibraryPreferences(next);
     });

@@ -584,12 +584,12 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	if kind == "epub" {
 		d.Category = "book"
 	}
+	if folder != "" {
+		d.Folders = []string{folder}
+	}
 	if library == "papers" {
 		// The library choice is the user's classification; no AI guess is needed.
 		d.Category, d.CategorySource, d.ClassificationStatus = "paper", "manual", "done"
-		if folder != "" {
-			d.Folders = []string{folder}
-		}
 	}
 	var texts map[string]string
 	metadata := "{}"

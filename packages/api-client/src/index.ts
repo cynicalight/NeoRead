@@ -1061,11 +1061,12 @@ export const api = {
     library: LibraryMode,
     from: string,
     to?: string,
-    paperPreferences?: LibraryPreferences["papers"],
+    /** The library's sidebar preferences, saved in the same transaction. */
+    preferences?: LibraryPreferences[LibraryMode],
   ) =>
     request<{ changed: number }>(`/api/libraries/${library}/folders`, {
       method: "POST",
-      body: JSON.stringify({ from, to, paperPreferences }),
+      body: JSON.stringify({ from, to, preferences }),
     }),
   changeLibraryTag: (
     library: LibraryMode,

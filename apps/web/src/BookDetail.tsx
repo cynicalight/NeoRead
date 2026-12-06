@@ -9,7 +9,7 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
-import { addTags, patchPapers, savePaperPreferences } from "./papers/actions";
+import { addTags, patchPapers, saveSectionPreferences } from "./papers/actions";
 import { hasTag, togglePinned } from "./papers/model";
 import { Field, TagChips } from "./papers/PaperDetail";
 import { relativeTime, wasOpened } from "./papers/format";
@@ -59,7 +59,7 @@ export function BookDetail({
   const documents = useReaderStore((s) => s.documents);
   const pinKey = `doc:${doc.id}`;
   const pinned = useReaderStore(
-    (s) => !!s.libraryPreferences.papers?.pinned?.includes(pinKey),
+    (s) => !!s.libraryPreferences.books?.pinned?.includes(pinKey),
   );
   const showBilingualTitles = useReaderStore(
     (s) => s.libraryPreferences.showBilingualTitles === true,
@@ -138,7 +138,9 @@ export function BookDetail({
             title={pinned ? "取消置顶" : "置顶到侧栏"}
             aria-pressed={pinned}
             onClick={() =>
-              void savePaperPreferences((p) => togglePinned(p, pinKey))
+              void saveSectionPreferences("books", (p) =>
+                togglePinned(p, pinKey),
+              )
             }
           >
             <Pin className={pinned ? "fill-current" : ""} />

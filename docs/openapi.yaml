@@ -1777,7 +1777,7 @@
                                   "folder":
                                     {
                                       "type": "string",
-                                      "description": "Optional target paper category. Applied only to a newly imported paper; an existing document keeps its folders.",
+                                      "description": "Optional target category in either library. Applied only to a newly imported document; an existing document keeps its folders.",
                                     },
                                   "smartCategory":
                                     {
@@ -5196,7 +5196,7 @@
                               "type": "object",
                               "properties":
                                 {
-                                  "paperPreferences": { "type": "object", "additionalProperties": true, "description": "When renaming, moving or deleting (omit to) a paper folder, persist updated paper library preferences in the same transaction." },
+                                  "preferences": { "type": "object", "additionalProperties": true, "description": "When renaming, moving or deleting (omit to) a folder, persist this library's updated sidebar preferences in the same transaction." },
                                   "from": { "type": "string", "minLength": 1 },
                                   "to":
                                     {

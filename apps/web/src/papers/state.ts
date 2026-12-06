@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import type { SmartCategory, TagBoard } from "@neoread/core";
-import type { PaperView } from "./model";
+import type { LibraryMode, SmartCategory, TagBoard } from "@neoread/core";
+import type { BookView, PaperView } from "./model";
 
 /** Session state shared by the paper sidebar, list and detail panel. */
 export const usePaperUI = create<{
@@ -70,3 +70,29 @@ export const usePaperUI = create<{
     }),
   setPicked: (ids) => set({ picked: new Set(ids) }),
 }));
+
+/** Session state shared by the book sidebar, shelf and detail panel. */
+export const useBookUI = create<{
+  view: BookView;
+  setView: (view: BookView) => void;
+  /** The book shown in the detail panel. */
+  selectedId: string | null;
+  select: (id: string | null) => void;
+  /** Books to place in a category being named, or null when closed. */
+  naming: string[] | null;
+  /** Parent of the category being named, "" for a top-level one. */
+  namingParent: string;
+  setNaming: (ids: string[] | null, parent?: string) => void;
+}>((set) => ({
+  view: "all",
+  setView: (view) => set({ view }),
+  selectedId: null,
+  select: (selectedId) => set({ selectedId }),
+  naming: null,
+  namingParent: "",
+  setNaming: (naming, namingParent = "") => set({ naming, namingParent }),
+}));
+
+/** The sidebar state of a library. */
+export const libraryUI = (library: LibraryMode) =>
+  library === "papers" ? usePaperUI : useBookUI;

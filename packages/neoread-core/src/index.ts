@@ -196,11 +196,10 @@ export interface JournalRankConfig {
   selected: string[];
   available: { key: string; name: string }[];
 }
-export interface PaperLibraryPreferences {
-  /** Category (folder) order, including categories without papers. */
+/** Sidebar organization kept separately by the book and paper libraries. */
+export interface LibrarySidebarPreferences {
+  /** Category (folder) order, including categories without documents. */
   categories?: string[];
-  /** Categories that collect every paper carrying all of their tags. */
-  smartCategories?: SmartCategory[];
   /** Pinned sidebar entries: "view:<id>", "folder:<path>", "smart:<id>" or "doc:<id>". */
   pinned?: string[];
   /** Hidden built-in views ("view:<id>") and categories ("folder:<path>", "smart:<id>"). */
@@ -209,12 +208,16 @@ export interface PaperLibraryPreferences {
   collapsed?: string[];
   /** Folded sidebar sections, by heading ("置顶", "阅读", "分类", "最近阅读"). */
   collapsedSections?: string[];
-  /** A category also lists papers filed in its subcategories (default on). */
+  /** A category also lists documents filed in its subcategories (default on). */
   subcategoryItems?: boolean;
-  /** Paper pairs ("<id>:<id>", ids sorted) marked as not duplicates. */
-  notDuplicates?: string[];
   /** Colored categories; the n-th one is toggled with the number key n. */
   colorCategories?: { name: string; color: string }[];
+}
+export interface PaperLibraryPreferences extends LibrarySidebarPreferences {
+  /** Categories that collect every paper carrying all of their tags. */
+  smartCategories?: SmartCategory[];
+  /** Paper pairs ("<id>:<id>", ids sorted) marked as not duplicates. */
+  notDuplicates?: string[];
   sort?: PaperSort;
   /** Reverse the natural order of `sort`. */
   sortReverse?: boolean;
@@ -239,6 +242,12 @@ export interface PaperLibraryPreferences {
   citationStyle?: "gb7714" | "apa" | "bibtex" | "ris" | "csl-json";
   citationOrder?: "author" | "year" | "custom";
 }
+export interface BookLibraryPreferences extends LibrarySidebarPreferences {
+  /** Width of the book detail panel in CSS pixels. */
+  detailWidth?: number;
+  /** Size of book cards relative to the default. */
+  cardScale?: number;
+}
 export interface SmartCategory {
   id: string;
   name: string;
@@ -254,12 +263,7 @@ export interface LibraryPreferences {
   /** Show saved title translations in both libraries (default off). */
   showBilingualTitles?: boolean;
   papers?: PaperLibraryPreferences;
-  books?: {
-    /** Width of the book detail panel in CSS pixels. */
-    detailWidth?: number;
-    /** Size of book cards relative to the default. */
-    cardScale?: number;
-  };
+  books?: BookLibraryPreferences;
 }
 /** First-run guide and release notes, stored with the library. */
 export interface GuidePreferences {

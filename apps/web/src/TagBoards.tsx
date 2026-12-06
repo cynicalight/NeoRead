@@ -130,7 +130,6 @@ export function TagBoards({
     if (!options.some((t) => sameTag(t, tag))) options.push(tag);
   const filtered = filterDocuments(
     matchTagBoard(documents, { tags, match }),
-    "all",
     query,
     initialFilters,
   );

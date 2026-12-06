@@ -51,7 +51,7 @@ func validImportFolder(folder string) bool {
 // Resolve smart category rules on the server so imports use the saved tags.
 // The returned tags are inserted in the same transaction as a new document.
 func (s *Server) importCategoryTags(library, folder, smartID string) ([]string, error) {
-	if (folder != "" || smartID != "") && library != "papers" ||
+	if smartID != "" && library != "papers" ||
 		folder != "" && (!validImportFolder(folder) || smartID != "") {
 		return nil, errors.New("目标分类无效")
 	}
@@ -240,7 +240,7 @@ func tagSuffix(tag, name string) (string, bool) {
 	return "", false
 }
 
-func (s *Store) changeLabels(library, column, from, to string, paperPreferences json.RawMessage, expectedDocumentIDs []string) (int, error) {
+func (s *Store) changeLabels(library, column, from, to string, preferences json.RawMessage, expectedDocumentIDs []string) (int, error) {
 	nested := column == "folders"
 	removePaperTag := library == "papers" && !nested && to == ""
 	// Match the same key normalizeTags de-duplicates by.
@@ -266,7 +266,7 @@ func (s *Store) changeLabels(library, column, from, to string, paperPreferences 
 		next, hit := []string{}, false
 		for _, tag := range tags {
 			// Tags inside from are moving; any other tag at to is a collision.
-			if _, moving := tagSuffix(tag, from); paperPreferences != nil && to != "" && !moving {
+			if _, moving := tagSuffix(tag, from); preferences != nil && to != "" && !moving {
 				if _, occupied := tagSuffix(tag, to); occupied {
 					rows.Close()
 					return 0, errFolderCollision
@@ -324,10 +324,10 @@ func (s *Store) changeLabels(library, column, from, to string, paperPreferences 
 			return 0, err
 		}
 	}
-	if paperPreferences != nil {
-		// Store the moved tree (including empty folders) together with paper memberships.
+	if preferences != nil {
+		// Store the moved tree (including empty folders) together with document memberships.
 		var value string
-		err = tx.QueryRow(`SELECT json_set(COALESCE((SELECT value FROM settings WHERE key='preferences:library'),'{}'),'$.papers',json(?))`, string(paperPreferences)).Scan(&value)
+		err = tx.QueryRow(`SELECT json_set(COALESCE((SELECT value FROM settings WHERE key='preferences:library'),'{}'),'$.'||?,json(?))`, library, string(preferences)).Scan(&value)
 		if err != nil {
 			return 0, err
 		}
@@ -355,7 +355,7 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 	var v struct {
 		From                string          `json:"from"`
 		To                  *string         `json:"to"`
-		PaperPreferences    json.RawMessage `json:"paperPreferences"`
+		Preferences         json.RawMessage `json:"preferences"`
 		ExpectedDocumentIDs []string        `json:"expectedDocumentIds"`
 	}
 	if !decode(w, r, &v) {
@@ -383,11 +383,11 @@ func (s *Server) changeLibraryLabel(w http.ResponseWriter, r *http.Request, colu
 	// A move may only change case, but never nest a folder inside itself; an empty to deletes.
 	_, recursive := tagSuffix(to, from)
 	recursive = recursive && !strings.EqualFold(to, from)
-	if v.PaperPreferences != nil && (recursive || !validImportFolder(from) || library != "papers" || column != "folders" || (to != "" && !validImportFolder(to)) || v.PaperPreferences[0] != '{') {
-		fail(w, 400, "无效的论文分类移动")
+	if v.Preferences != nil && (recursive || !validImportFolder(from) || column != "folders" || (to != "" && !validImportFolder(to)) || v.Preferences[0] != '{') {
+		fail(w, 400, "无效的分类移动")
 		return
 	}
-	count, err := s.Store.changeLabels(library, column, from, to, v.PaperPreferences, v.ExpectedDocumentIDs)
+	count, err := s.Store.changeLabels(library, column, from, to, v.Preferences, v.ExpectedDocumentIDs)
 	if errors.Is(err, errFolderCollision) {
 		fail(w, 409, err.Error())
 		return

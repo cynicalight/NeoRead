@@ -99,9 +99,11 @@ func TestImportPaperIntoFolderKeepsExistingAssignment(t *testing.T) {
 			t.Fatalf("invalid folder %q: %d %s", folder, invalid.Code, invalid.Body.String())
 		}
 	}
-	wrongLibrary := uploadToFolder(t, s, "reading-notes.pdf", data, "books", "Security")
-	if wrongLibrary.Code != 400 {
-		t.Fatalf("book folder: %d %s", wrongLibrary.Code, wrongLibrary.Body.String())
+	book := uploadToFolder(t, s, "book.pdf", testPDF(7), "books", "Fiction/Novels")
+	var imported Document
+	_ = json.Unmarshal(book.Body.Bytes(), &imported)
+	if book.Code != 201 || imported.Library != "books" || strings.Join(imported.Folders, ",") != "Fiction/Novels" {
+		t.Fatalf("book folder: %d %s", book.Code, book.Body.String())
 	}
 }
 

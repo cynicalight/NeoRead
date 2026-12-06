@@ -23,7 +23,7 @@ afterEach(async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
-it("keeps format and reading filters without the retired content type", async () => {
+it("keeps the format filter and leaves reading status to the sidebar", async () => {
   await act(async () =>
     root.render(
       <LibraryFilterBar
@@ -38,7 +38,7 @@ it("keeps format and reading filters without the retired content type", async ()
   );
   expect(host.querySelector('[aria-label="文档类型筛选"]')).toBeNull();
   expect(host.querySelector('[aria-label="文件格式筛选"]')).not.toBeNull();
-  expect(host.querySelector('[aria-label="阅读状态筛选"]')).not.toBeNull();
+  expect(host.querySelector('[aria-label="阅读状态筛选"]')).toBeNull();
 });
 it("shows selected tag chips separately and removes one on click", async () => {
   const onChange = vi.fn();
@@ -110,7 +110,7 @@ it("filters books by the selected tag and displays its original label", async ()
     option.click();
   });
   const [filters] = onChange.mock.lastCall!;
-  expect(filterDocuments(books, "all", "", filters)).toEqual([books[0]]);
+  expect(filterDocuments(books, "", filters)).toEqual([books[0]]);
   await act(async () =>
     root.render(
       <LibraryTagFilters

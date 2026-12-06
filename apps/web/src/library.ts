@@ -17,13 +17,11 @@ export function displayTitleTranslation(doc: Document) {
 
 export interface LibraryFilters {
   format: string;
-  reading: string;
   tags: string[];
   sort: string;
 }
 export const initialFilters: LibraryFilters = {
   format: "all",
-  reading: "all",
   tags: [],
   sort: "recent",
 };
@@ -34,9 +32,9 @@ export function libraryTags(documents: Document[]) {
       if (!tags.has(tagKey(tag))) tags.set(tagKey(tag), tag);
   return [...tags.values()].sort((a, b) => a.localeCompare(b, "zh"));
 }
+/** Narrow documents already chosen by the sidebar view. */
 export function filterDocuments(
   documents: Document[],
-  view: string,
   query: string,
   filters: LibraryFilters,
 ) {
@@ -45,14 +43,7 @@ export function filterDocuments(
     .filter((d) => {
       const tags = d.tags.map(tagKey);
       return (
-        (view !== "favorites" || d.favorite) &&
         (filters.format === "all" || d.type === filters.format) &&
-        (filters.reading === "all" ||
-          (filters.reading === "unread"
-            ? d.percentage === 0
-            : filters.reading === "finished"
-              ? d.percentage >= 1
-              : d.percentage > 0 && d.percentage < 1)) &&
         filters.tags.every((tag) => tags.includes(tagKey(tag))) &&
         `${d.title} ${d.author} ${d.tags.join(" ")} ${d.metadata.translatedTitle ?? ""}`
           .toLocaleLowerCase()
