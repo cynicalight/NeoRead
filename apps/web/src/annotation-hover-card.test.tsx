@@ -774,3 +774,35 @@ it("shows saved note images from the library only", async () => {
   expect(preview.textContent).toContain("[图片：远程]");
   load.mockRestore();
 });
+
+it("edits or deletes the right-clicked note from the card's menu", async () => {
+  const remove = vi.fn();
+  pinAt("b", 1);
+  await render(null, [annotations[1]], null, {
+    alwaysShow: true,
+    onDelete: remove,
+  });
+  const note = document.querySelector<HTMLElement>('[data-note-id="b"]')!;
+  const open = () =>
+    act(async () => {
+      note.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 220,
+          clientY: 300,
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(60);
+    });
+  const item = (label: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (element) => element.textContent?.includes(label),
+    )!;
+  await open();
+  await act(async () => item("删除").click());
+  expect(remove).toHaveBeenCalledExactlyOnceWith(annotations[1]);
+  await open();
+  await act(async () => item("编辑").click());
+  expect(edit).toHaveBeenCalledWith(annotations[1], expect.anything());
+});

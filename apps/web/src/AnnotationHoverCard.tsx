@@ -13,7 +13,13 @@ import type {
   ReaderTheme,
   SelectionAnchor,
 } from "@neoread/core";
-import { Check, GripVertical, Sparkles } from "lucide-react";
+import { Check, GripVertical, Pencil, Sparkles, Trash2 } from "lucide-react";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@neoread/ui/components/context-menu";
 import { Button } from "@neoread/ui/components/button";
 import {
   Popover,
@@ -179,8 +185,9 @@ function NoteCard({
   opacity,
   dismissible,
   onEdit,
+  onDelete,
   onMoved,
-  onDragStart,
+  onHold,
   onDismiss,
   onPointerEnter,
   onPointerLeave,
@@ -197,10 +204,11 @@ function NoteCard({
   /** Hover cards close on outside press; always-shown cards stay. */
   dismissible: boolean;
   onEdit: (annotation: Annotation, card: DOMRect) => void;
+  onDelete?: (annotation: Annotation) => void;
   /** A pinned card was dragged or resized; hover cards keep no layout. */
   onMoved?: (left: number, top: number, box?: CardBox) => void;
-  /** A drag or resize began; hover cards then stay until dismissed. */
-  onDragStart?: () => void;
+  /** A drag, resize or menu began; hover cards then stay until dismissed. */
+  onHold?: () => void;
   onDismiss?: () => void;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
@@ -209,6 +217,8 @@ function NoteCard({
   // A dropped hover card stays where it landed.
   const [dropped, setDropped] = useState<{ left: number; top: number }>();
   const [resized, setResized] = useState<CardBox>();
+  /** The note the open context menu acts on. */
+  const [menuNote, setMenuNote] = useState<Annotation>();
   const element = "element" in place ? place : undefined;
   // A new card opens above its annotation's first line, like a hover card.
   const above = "above" in place ? place.above : undefined;
@@ -330,7 +340,7 @@ function NoteCard({
           dragged.current = true;
           card.setPointerCapture?.(pointerId);
           card.addEventListener("lostpointercapture", end, { signal });
-          onDragStart?.();
+          onHold?.();
         }
         setDelta({ x: before.x + x, y: before.y + y });
         return;
@@ -338,7 +348,7 @@ function NoteCard({
       if (!dragged.current) {
         if (x === 0 && y === 0) return;
         dragged.current = true;
-        onDragStart?.();
+        onHold?.();
       }
       let { w, h } = from,
         { left, top } = start;
@@ -454,29 +464,63 @@ function NoteCard({
         onPointerLeave={onPointerLeave}
       >
         <PopoverTitle className="sr-only">批注</PopoverTitle>
-        <div
-          ref={setContent}
-          // Safe centering splits leftover width and height evenly yet falls
-          // back to the start on overflow, so the fit's scroll checks stay
-          // accurate. The single grid column spans the widest note, keeping
-          // separators equal.
-          className={`min-h-0 min-w-0 flex-1 ${box ? "grid place-content-center-safe overflow-hidden [overflow-wrap:anywhere]" : "overflow-x-hidden overflow-y-auto"}`}
+        <ContextMenu
+          onOpenChange={(open) => {
+            if (open) onHold?.();
+          }}
         >
-          {notes.map((annotation) => (
-            <div
-              key={annotation.id}
-              data-note-id={annotation.id}
-              className="border-b pb-2 last:border-0 last:pb-0"
+          <ContextMenuTrigger
+            render={<div ref={setContent} />}
+            onContextMenu={(event) => {
+              const id =
+                event.target instanceof Element
+                  ? event.target.closest<HTMLElement>("[data-note-id]")?.dataset
+                      .noteId
+                  : undefined;
+              setMenuNote(notes.find((note) => note.id === id) ?? notes[0]);
+            }}
+            // Safe centering splits leftover width and height evenly yet falls
+            // back to the start on overflow, so the fit's scroll checks stay
+            // accurate. The single grid column spans the widest note, keeping
+            // separators equal.
+            className={`min-h-0 min-w-0 flex-1 ${box ? "grid place-content-center-safe overflow-hidden [overflow-wrap:anywhere]" : "overflow-x-hidden overflow-y-auto"}`}
+          >
+            {notes.map((annotation) => (
+              <div
+                key={annotation.id}
+                data-note-id={annotation.id}
+                className="border-b pb-2 last:border-0 last:pb-0"
+              >
+                <MessageMarkdown
+                  content={annotation.note}
+                  animated={false}
+                  literalHtml
+                  noteImages
+                />
+              </div>
+            ))}
+          </ContextMenuTrigger>
+          <ContextMenuContent data-annotation-preview="">
+            <ContextMenuItem
+              onClick={() =>
+                menuNote &&
+                onEdit(menuNote, popup.current!.getBoundingClientRect())
+              }
             >
-              <MessageMarkdown
-                content={annotation.note}
-                animated={false}
-                literalHtml
-                noteImages
-              />
-            </div>
-          ))}
-        </div>
+              <Pencil />
+              编辑
+            </ContextMenuItem>
+            {onDelete && (
+              <ContextMenuItem
+                variant="destructive"
+                onClick={() => menuNote && onDelete(menuNote)}
+              >
+                <Trash2 />
+                删除
+              </ContextMenuItem>
+            )}
+          </ContextMenuContent>
+        </ContextMenu>
         {RESIZE_HANDLES.map(([edge, position]) => (
           <div
             key={edge}
@@ -509,6 +553,7 @@ export function AnnotationHoverCard({
   annotations,
   editor,
   onEdit,
+  onDelete,
   alwaysShow = false,
   opacity = 0.8,
   layouts = {},
@@ -518,6 +563,8 @@ export function AnnotationHoverCard({
   annotations: Annotation[];
   editor?: AnnotationNoteEditor | null;
   onEdit: (annotation: Annotation, anchor: SelectionAnchor) => void;
+  /** Removes the annotation a card's menu deletes. */
+  onDelete?: (annotation: Annotation) => void;
   /**
    * Show cards without hovering: pinned to the original PDF page, and at a
    * default place in reflowed, translated and EPUB text.
@@ -755,6 +802,7 @@ export function AnnotationHoverCard({
               opacity={opacity}
               dismissible={false}
               onEdit={edit}
+              onDelete={onDelete}
               onMoved={(left, top, size) =>
                 moved(annotation.id, left, top, size)
               }
@@ -771,7 +819,14 @@ export function AnnotationHoverCard({
           opacity={opacity}
           dismissible
           onEdit={edit}
-          onDragStart={() => {
+          onDelete={
+            onDelete &&
+            ((annotation) => {
+              close();
+              onDelete(annotation);
+            })
+          }
+          onHold={() => {
             pinned.current = true;
             cancel();
           }}

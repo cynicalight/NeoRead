@@ -110,7 +110,7 @@ import { ChatCommandInput } from "./chat/ChatCommandInput";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
 import { ImagePreview, imageLabel } from "./ImagePreview";
-import { takeBlockActionAnchor } from "./BlockActions";
+import { setNotedFigure, takeBlockActionAnchor } from "./BlockActions";
 import {
   figureBlock,
   figureImages,
@@ -1069,6 +1069,21 @@ export function Workspace({
     setNoteAnchor(anchor);
     adapter?.clearSelection();
   };
+  // Toolbars of noted image blocks offer to delete the note.
+  useEffect(() => {
+    if (!active) return;
+    return setNotedFigure((block) =>
+      annotations.some(
+        (a) =>
+          a.note.trim() &&
+          figureBlock(a, [block as PDFBlock | EPUBReadingBlock]),
+      ),
+    );
+  }, [active, annotations]);
+  const removeFigureNote = (block: PDFBlock | EPUBReadingBlock) => {
+    const existing = annotations.find((a) => figureBlock(a, [block]));
+    if (existing) void removeAnnotation(existing.id);
+  };
   const blockAction = (
     block: PDFBlock,
     action: PDFBlockAction,
@@ -1097,6 +1112,10 @@ export function Workspace({
           },
           translation,
         );
+      return;
+    }
+    if (action === "removeNote") {
+      removeFigureNote(block);
       return;
     }
     if (action === "note") {
@@ -1162,6 +1181,10 @@ export function Workspace({
           },
           translation,
         );
+      return;
+    }
+    if (action === "removeNote") {
+      removeFigureNote(block);
       return;
     }
     if (action === "note") {
@@ -2109,6 +2132,7 @@ export function Workspace({
             : null
         }
         onEdit={editAnnotationNote}
+        onDelete={(annotation) => void removeAnnotation(annotation.id)}
         alwaysShow={active && theme.alwaysShowAnnotationCards !== false}
         opacity={theme.annotationCardOpacity ?? 0.8}
         layouts={theme.annotationCardLayouts}
