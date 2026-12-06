@@ -201,6 +201,45 @@
                 },
             },
         },
+      "/api/documents/{id}/blocks/{block}/image":
+        {
+          "parameters":
+            [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": { "type": "string" },
+              },
+              {
+                "name": "block",
+                "in": "path",
+                "required": true,
+                "schema": { "type": "string", "pattern": "^e-[0-9a-f]{32}$" },
+              },
+            ],
+          "put":
+            {
+              "summary": "Store the renderer's PNG of an EPUB SVG image block for image chat, preview and copy",
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "image/png":
+                        { "schema": { "type": "string", "format": "binary" } },
+                    },
+                },
+              "responses":
+                {
+                  "204": { "description": "Stored" },
+                  "404": { "description": "Missing document or image block" },
+                  "409": { "description": "The block's image is not SVG" },
+                  "413": { "description": "Image exceeds 16 MiB" },
+                  "415": { "description": "Body is not a PNG" },
+                },
+            },
+        },
       "/api/documents/{id}/note-images":
         {
           "parameters":

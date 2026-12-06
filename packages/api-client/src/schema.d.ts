@@ -125,6 +125,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/blocks/{block}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                block: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Store the renderer's PNG of an EPUB SVG image block for image chat, preview and copy */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    block: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "image/png": string;
+                };
+            };
+            responses: {
+                /** @description Stored */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing document or image block */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The block's image is not SVG */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Image exceeds 16 MiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Body is not a PNG */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/note-images": {
         parameters: {
             query?: never;
@@ -1762,7 +1834,7 @@ export interface paths {
                          * @enum {unknown}
                          */
                         allowLarge?: "1";
-                        /** @description Optional target paper category. Applied only to a newly imported paper; an existing document keeps its folders. */
+                        /** @description Optional target category in either library. Applied only to a newly imported document; an existing document keeps its folders. */
                         folder?: string;
                         /** @description Saved smart category ID, mutually exclusive with folder. Its required tags are applied atomically to a newly imported paper. Existing documents keep their tags. */
                         smartCategory?: string;

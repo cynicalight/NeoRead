@@ -253,6 +253,15 @@ export const api = {
         body: file,
       },
     ),
+  saveEPUBImageRaster: (id: string, blockId: string, png: Blob) =>
+    request<void>(
+      `/api/documents/${encodeURIComponent(id)}/blocks/${encodeURIComponent(blockId)}/image`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "image/png" },
+        body: png,
+      },
+    ),
   noteImage: async (path: string, signal?: AbortSignal): Promise<Blob> => {
     if (!isNoteImagePath(path)) throw new Error("不是书库图片");
     const response = await diagnosticFetch(

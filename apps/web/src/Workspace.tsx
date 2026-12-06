@@ -1,5 +1,6 @@
 import { CustomPrompts } from "./chat/CustomPrompts";
 import { useAnnotationUpdates } from "./useAnnotationUpdates";
+import { prepareEPUBImage } from "./readers/epub-image-raster";
 import { webSearchEnabled } from "./chat/web-search";
 import { NavigationTree } from "./NavigationTree";
 import { label, useBindings, useShortcut } from "./shortcuts/shortcuts";
@@ -1163,20 +1164,16 @@ export function Workspace({
     requestAnimationFrame(() => composeInput.current?.focus());
   };
   // EPUB paragraphs offer the PDF block actions; image blocks are served as
-  // PNG under the same block image path.
+  // PNG under the same block image path. SVG images get that PNG from the
+  // renderer first.
   const epubBlockAction = (
     block: EPUBReadingBlock,
     action: PDFBlockAction,
     translation?: ReaderSelection,
   ) => {
-    if (action === "copy") {
-      if (block.image)
-        void copyImage(blockImageURL(doc.id, block.id), block.text.trim());
-      else void copyText(block.text.trim());
-      return;
-    }
     if (!block.image) {
-      if (action === "explain")
+      if (action === "copy") void copyText(block.text.trim());
+      else if (action === "explain")
         explainBlock(
           {
             text: block.text,
@@ -1188,6 +1185,16 @@ export function Workspace({
     }
     if (action === "removeNote") {
       removeFigureNote(block);
+      return;
+    }
+    prepareEPUBImage(doc.id, block).then(
+      () => epubImageAction(block, action),
+      () => toast.error("无法转换这张矢量图"),
+    );
+  };
+  const epubImageAction = (block: EPUBReadingBlock, action: PDFBlockAction) => {
+    if (action === "copy") {
+      void copyImage(blockImageURL(doc.id, block.id), block.text.trim());
       return;
     }
     if (action === "note") {
@@ -1211,13 +1218,7 @@ export function Workspace({
     }
     setRight(true);
     setRightTab("ai");
-    void send(
-      "解释一下这张图。",
-      [],
-      false,
-      [image],
-      true,
-    );
+    void send("解释一下这张图。", [], false, [image], true);
   };
   const imageAttachments = (items: ImageAttachment[], removable = false) => (
     <div className="image-attachments">
