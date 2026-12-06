@@ -98,7 +98,8 @@ if (file.byteLength > 512 * 1024 * 1024) throw new Error("PDF 超过 512 MB");
 stage("pdf_open");
 const loading = getDocument({
   data: new Uint8Array(file),
-  useSystemFonts: true,
+  // Linux system font substitutes can disappear from PDF.js canvas rendering.
+  useSystemFonts: process.platform !== "linux",
   cMapUrl: join(assets, "cmaps") + "/",
   cMapPacked: true,
   standardFontDataUrl: join(assets, "standard_fonts") + "/",
