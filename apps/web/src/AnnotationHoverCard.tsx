@@ -340,11 +340,12 @@ function NoteCard({
                 bottom: base.bottom + delta.y,
               })
         }
-        side="right"
+        // Pinned cards sit beside their page marker; a hover card opens in
+        // the line above the highlight, its bottom edge on that line's
+        // bottom, and a dropped one stays where the pointer left it.
+        side={element || dropped ? "right" : "top"}
         align="start"
-        sideOffset={
-          element ? element.x * scale + delta.x : dropped ? 0 : 12 * scale
-        }
+        sideOffset={element ? element.x * scale + delta.x : 0}
         alignOffset={element ? element.y * scale + delta.y : 0}
         collisionAvoidance={
           element ? atMarker : dropped ? shiftOnly : undefined
