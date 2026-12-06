@@ -82,10 +82,19 @@ export class PDFReadingNavigation {
   private pageNode(n: number) {
     return this.viewer.getPageView(n - 1)?.div as HTMLElement | undefined;
   }
+  private held = false;
+  /**
+   * Withholds reading-position reports while a zoom gesture rescales the pages
+   * under the view; releasing sends the position it ends on.
+   */
+  holdAnchor(held: boolean) {
+    this.held = held;
+    if (!held) this.scrolled();
+  }
   private scrolled = () => {
     cancelAnimationFrame(this.frame);
     this.frame = requestAnimationFrame(() => {
-      if (this.disposed || this.moving) return;
+      if (this.disposed || this.moving || this.held) return;
       const anchor = this.anchor();
       if (anchor) this.events.readingAnchor?.(anchor);
     });
