@@ -1,5 +1,5 @@
 diff --git a/build/pdf.mjs b/build/pdf.mjs
-index c55a629aa4482ce73d02e19d4e5eddeba8976e97..0a05e66447e9ae302acb25eb7a52eb9d7e778440 100644
+index c55a629aa4482ce73d02e19d4e5eddeba8976e97..8e05933e4fe0c39851d7c7616092766764777d57 100644
 --- a/build/pdf.mjs
 +++ b/build/pdf.mjs
 @@ -9876,12 +9876,24 @@ class WebGPU {
@@ -256,6 +256,24 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..0a05e66447e9ae302acb25eb7a52eb9d
      if (!this.contentVisible) {
        return;
      }
+@@ -15150,8 +15230,16 @@ class TextLayer {
+       });
+     }
+     if (scale !== this.#scale) {
+-      onBefore?.();
+       this.#scale = scale;
++      // A layer the reader keeps at a fixed scale (data-fixed-scale) follows a
++      // zoom through one transform. --scale-x is the PDF width over the width
++      // measured at the same font size, so it does not depend on the scale:
++      // measuring every span again, with the layer hidden meanwhile, would
++      // only hold up the zoom.
++      if (this.#rootContainer.hasAttribute("data-fixed-scale")) {
++        return;
++      }
++      onBefore?.();
+       const params = {
+         div: null,
+         properties: null,
 diff --git a/legacy/build/pdf.mjs b/legacy/build/pdf.mjs
 index 993f35056cbb76d09d83c25dccd96fe1916ee372..c4a23c5711f4cad4efe640265cc8742b871eaf0a 100644
 --- a/legacy/build/pdf.mjs
@@ -515,7 +533,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..c4a23c5711f4cad4efe640265cc8742b
        return;
      }
 diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
-index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b715061fbf412 100644
+index 29b3492cd9cb0869a906785739c34fc364ec1c17..8ef91bb6d6d7dd64be33ce54e381bd28a980577d 100644
 --- a/web/pdf_viewer.mjs
 +++ b/web/pdf_viewer.mjs
 @@ -1814,6 +1814,7 @@ class AnnotationLayerBuilder {
@@ -684,7 +702,19 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
      const endOfContent = document.createElement("div");
      endOfContent.className = "endOfContent";
      this.div.append(endOfContent);
-@@ -6254,6 +6322,7 @@ class TextLayerBuilder {
+@@ -6242,6 +6310,11 @@ class TextLayerBuilder {
+     this.accessibilityManager?.enable();
+   }
+   hide() {
++    // A fixed-scale layer stays aligned through a zoom by its transform;
++    // hiding and showing it would recompute the style of every span.
++    if (this.div.hasAttribute("data-fixed-scale")) {
++      return;
++    }
+     if (!this.div.hidden && this.#renderingDone) {
+       this.highlighter?.disable();
+       this.div.hidden = true;
+@@ -6254,6 +6327,7 @@ class TextLayerBuilder {
      }
    }
    cancel() {
@@ -692,7 +722,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
      this.#textLayer?.cancel();
      this.#textLayer = null;
      this.#renderingDone = false;
-@@ -6480,7 +6549,82 @@ const DEFAULT_LAYER_PROPERTIES = {
+@@ -6480,7 +6554,82 @@ const DEFAULT_LAYER_PROPERTIES = {
    }
  };
  const LAYERS_ORDER = new Map([["canvasWrapper", 0], ["textLayer", 1], ["annotationLayer", 2], ["annotationEditorLayer", 3], ["xfaLayer", 3]]);
@@ -775,7 +805,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
    #abortSignal = null;
    #annotationMode = AnnotationMode.ENABLE_FORMS;
    #canvasWrapper = null;
-@@ -6492,8 +6636,6 @@ class PDFPageView extends BasePDFPageView {
+@@ -6492,8 +6641,6 @@ class PDFPageView extends BasePDFPageView {
    #needsRestrictedScaling = false;
    #originalViewport = null;
    #previousRotation = null;
@@ -784,7 +814,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
    #textLayerMode = TextLayerMode.ENABLE;
    #userUnit = 1;
    #useThumbnailCanvas = {
-@@ -6510,6 +6652,7 @@ class PDFPageView extends BasePDFPageView {
+@@ -6510,6 +6657,7 @@ class PDFPageView extends BasePDFPageView {
      } = options;
      this.renderingId = "page" + this.id;
      this.#layerProperties = options.layerProperties || DEFAULT_LAYER_PROPERTIES;
@@ -792,7 +822,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
      this.#abortSignal = options.abortSignal || null;
      this.pdfPage = null;
      this.pageLabel = null;
-@@ -6826,6 +6969,20 @@ class PDFPageView extends BasePDFPageView {
+@@ -6826,6 +6974,20 @@ class PDFPageView extends BasePDFPageView {
      }
      this.#dispatchLayerRendered("linkannotationsadded", error);
    }
@@ -813,7 +843,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
    _resetCanvas() {
      super._resetCanvas();
      this.#originalViewport = null;
-@@ -6933,14 +7090,22 @@ class PDFPageView extends BasePDFPageView {
+@@ -6933,14 +7095,22 @@ class PDFPageView extends BasePDFPageView {
      scale = 0,
      rotation = null,
      optionalContentConfigPromise = null,
@@ -837,7 +867,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
        optionalContentConfigPromise.then(optionalContentConfig => {
          if (optionalContentConfigPromise !== this._optionalContentConfigPromise) {
            return;
-@@ -6960,7 +7125,7 @@ class PDFPageView extends BasePDFPageView {
+@@ -6960,7 +7130,7 @@ class PDFPageView extends BasePDFPageView {
      }
      this.#computeScale();
      if (this.canvas) {
@@ -846,7 +876,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
        const postponeDrawing = drawingDelay >= 0 && drawingDelay < 1000;
        if (postponeDrawing || onlyCssZoom) {
          if (postponeDrawing && !onlyCssZoom && this.renderingState !== RenderingStates.FINISHED) {
-@@ -7016,7 +7181,21 @@ class PDFPageView extends BasePDFPageView {
+@@ -7016,7 +7186,21 @@ class PDFPageView extends BasePDFPageView {
        outputScale.sy *= invScale;
        this.#needsRestrictedScaling = true;
      } else {
@@ -869,7 +899,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
        if (this.#needsRestrictedScaling && this.enableDetailCanvas) {
          const factor = this.enableOptimizedPartialRendering ? 4 : 2;
          outputScale.sx /= factor;
-@@ -7038,7 +7217,7 @@ class PDFPageView extends BasePDFPageView {
+@@ -7038,7 +7222,7 @@ class PDFPageView extends BasePDFPageView {
        this.textLayer.cancel();
        this.textLayer = null;
      }
@@ -878,7 +908,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
        this.annotationLayer.cancel();
        this.annotationLayer = null;
        this._annotationCanvasMap = null;
-@@ -7217,49 +7396,102 @@ class PDFPageView extends BasePDFPageView {
+@@ -7217,49 +7401,102 @@ class PDFPageView extends BasePDFPageView {
        height
      } = viewport;
      this.#originalViewport = viewport;
@@ -1015,7 +1045,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
        this.structTreeLayer ||= new StructTreeLayerBuilder(pdfPage, viewport.rawDims);
        const textLayerPromise = this.textLayer ? this.#renderTextLayer() : null;
        if (this.annotationLayer) {
-@@ -7295,6 +7527,9 @@ class PDFPageView extends BasePDFPageView {
+@@ -7295,6 +7532,9 @@ class PDFPageView extends BasePDFPageView {
          });
          this.#renderAnnotationEditorLayer();
        }
@@ -1025,7 +1055,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
      });
      if (pdfPage.isPureXfa) {
        if (!this.xfaLayer) {
-@@ -7312,7 +7547,7 @@ class PDFPageView extends BasePDFPageView {
+@@ -7312,7 +7552,7 @@ class PDFPageView extends BasePDFPageView {
      }
      div.setAttribute("data-loaded", true);
      this.dispatchPageRender();
@@ -1034,7 +1064,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
    }
    setPageLabel(label) {
      this.pageLabel = typeof label === "string" ? label : null;
-@@ -7783,6 +8018,7 @@ class PDFScriptingManagerComponents extends PDFScriptingManager {
+@@ -7783,6 +8023,7 @@ class PDFScriptingManagerComponents extends PDFScriptingManager {
  const CLEANUP_TIMEOUT = 30000;
  class PDFRenderingQueue {
    #highestPriorityPage = null;
@@ -1042,7 +1072,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
    #idleTimeout = null;
    #pdfThumbnailViewer = null;
    #pdfViewer = null;
-@@ -7800,6 +8036,12 @@ class PDFRenderingQueue {
+@@ -7800,6 +8041,12 @@ class PDFRenderingQueue {
    setThumbnailViewer(pdfThumbnailViewer) {
      this.#pdfThumbnailViewer = pdfThumbnailViewer;
    }
@@ -1055,7 +1085,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
    isHighestPriority(view) {
      return this.#highestPriorityPage === view.renderingId;
    }
-@@ -7817,6 +8059,11 @@ class PDFRenderingQueue {
+@@ -7817,6 +8064,11 @@ class PDFRenderingQueue {
      if (this.printing) {
        return;
      }
@@ -1067,7 +1097,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
      if (this.onIdle) {
        this.#idleTimeout = setTimeout(this.onIdle.bind(this), CLEANUP_TIMEOUT);
      }
-@@ -7968,7 +8215,14 @@ class PDFPageViewBuffer {
+@@ -7968,7 +8220,14 @@ class PDFPageViewBuffer {
      this.#buf.delete(firstView);
    }
  }
@@ -1082,7 +1112,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
    #buffer = null;
    #altTextManager = null;
    #annotationEditorHighlightColors = null;
-@@ -8044,6 +8298,7 @@ class PDFViewer {
+@@ -8044,6 +8303,7 @@ class PDFViewer {
      this.enablePrintAutoRotate = options.enablePrintAutoRotate || false;
      this.removePageBorders = options.removePageBorders || false;
      this.maxCanvasPixels = options.maxCanvasPixels;
@@ -1090,7 +1120,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
      this.maxCanvasDim = options.maxCanvasDim;
      this.capCanvasAreaFactor = options.capCanvasAreaFactor;
      this.enableDetailCanvas = options.enableDetailCanvas ?? true;
-@@ -8531,6 +8786,7 @@ class PDFViewer {
+@@ -8531,6 +8791,7 @@ class PDFViewer {
            annotationMode,
            imageResourcesPath: this.imageResourcesPath,
            maxCanvasPixels: this.maxCanvasPixels,
@@ -1098,7 +1128,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
            maxCanvasDim: this.maxCanvasDim,
            capCanvasAreaFactor: this.capCanvasAreaFactor,
            enableDetailCanvas: this.enableDetailCanvas,
-@@ -8737,6 +8993,8 @@ class PDFViewer {
+@@ -8737,6 +8998,8 @@ class PDFViewer {
      }
    }
    _resetView() {
@@ -1107,7 +1137,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
      this._pages = [];
      this._currentPageNumber = 1;
      this._currentScale = (/* inlined export .UNKNOWN_SCALE */0);
-@@ -9173,10 +9431,22 @@ class PDFViewer {
+@@ -9173,10 +9436,22 @@ class PDFViewer {
        view,
        visibleArea
      } of visiblePages) {
@@ -1132,7 +1162,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..47c454e9d2e31d07980681e8943b7150
          view.updateVisibleArea(null);
        }
      }
-@@ -9644,9 +9914,11 @@ class PDFViewer {
+@@ -9644,9 +9919,11 @@ class PDFViewer {
      });
    }
    #updateContainerHeightCss(height = this.container.clientHeight) {
