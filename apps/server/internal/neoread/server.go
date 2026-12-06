@@ -200,6 +200,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/translations/chapter", s.requestEPUBTranslationChapter)
 	mux.HandleFunc("POST /api/documents/{id}/translations/chapter-status", s.translationChapterState)
 	mux.HandleFunc("GET /api/documents/{id}/blocks", s.documentBlocks)
+	mux.HandleFunc("GET /api/documents/{id}/language", s.documentLanguage)
 	mux.HandleFunc("GET /api/documents/{id}/epub-blocks", s.epubBlocks)
 	mux.HandleFunc("GET /api/documents/{id}/epub-chapters", s.epubChapters)
 	mux.HandleFunc("GET /api/documents/{id}/epub-chapter", s.epubChapterHTML)
@@ -314,6 +315,13 @@ func (s *Server) Handler() http.Handler {
 			n, ok := value.(float64)
 			if !ok || n < 0 || n > 150 || n != float64(int(n)) || int(n)%10 != 0 {
 				fail(w, 400, "自动翻译页数须为 0—150 之间的 10 的整数倍")
+				return
+			}
+		}
+		if value, exists := v["primaryLanguage"]; exists {
+			language, ok := value.(string)
+			if !ok || !validPrimaryLanguage(language) {
+				fail(w, 400, "首语言须为 zh 或 en")
 				return
 			}
 		}
