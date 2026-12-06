@@ -680,9 +680,17 @@ export function useSentenceMarks(
         topRight?: NoteAnchorElement;
       }
     >();
+    // A note stays on the side it was made on: source notes in source text
+    // (the PDF page, reflowed source, EPUB chapters), translation notes in
+    // translated text. Linked marks and figure badges on the other side of a
+    // parallel view never host its card.
+    const onSide = (annotation: Annotation, range: Range) =>
+      !!elementOf(range.endContainer)?.closest("[data-translation-block]") ===
+      !!annotation.location.translation;
     const removeNoteAnchors = addNoteAnchorSource((id) => {
       for (const { annotation, range } of allMarks()) {
         if (annotation.id !== id || !annotation.note?.trim()) continue;
+        if (!onSide(annotation, range)) continue;
         const pane = elementOf(range.endContainer)?.closest<HTMLElement>(
           ".pdf-container, .translation-document, .epub-web-reader",
         );
@@ -690,7 +698,9 @@ export function useSentenceMarks(
         // The noted ranges in this pane, read live: repaints rebuild them.
         const ranges = () =>
           allMarks().flatMap((mark) =>
-            mark.annotation.id === id && pane.contains(mark.range.endContainer)
+            mark.annotation.id === id &&
+            onSide(mark.annotation, mark.range) &&
+            pane.contains(mark.range.endContainer)
               ? [mark.range]
               : [],
           );
@@ -740,8 +750,10 @@ export function useSentenceMarks(
         };
       }
       // A note on an image block (figure, table, formula) has no text range;
-      // its card sits above the block, right-aligned, like reflowed text. The
-      // PDF page places its own figure notes.
+      // its card sits above the block, right-aligned, like reflowed text.
+      // Figure notes belong to the source: the PDF page places its own, and
+      // badges count only in reflowed PDF source and EPUB chapters, never in
+      // a parallel translation pane.
       if (
         !latest.current.annotations.some((a) => a.id === id && a.note?.trim())
       )
@@ -750,7 +762,7 @@ export function useSentenceMarks(
         `[${figureNoteAttribute}~="${CSS.escape(id)}"]`,
       )) {
         const pane = badge.closest<HTMLElement>(
-          ".translation-document, .epub-web-reader",
+          ".pdf-reading[data-reflow] .translation-document, .epub-web-reader",
         );
         const visible = pane && visibleIn(pane, badge.getBoundingClientRect());
         if (!pane || !visible) continue;

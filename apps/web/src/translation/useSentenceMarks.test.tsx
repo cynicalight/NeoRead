@@ -101,7 +101,11 @@ function App({
   );
   if (reflow)
     return (
-      <div ref={ref} className={pdfSurface ? "pdf-reading" : undefined}>
+      <div
+        ref={ref}
+        className={pdfSurface ? "pdf-reading" : undefined}
+        data-reflow=""
+      >
         <div className="translation-document">
           <section data-reflow-block="p1-b1">
             <div data-reflow-source="p1-b1">
@@ -921,7 +925,9 @@ const addBadge = () => {
 };
 
 it("anchors image-block notes above their block's right edge", async () => {
-  await act(async () => root.render(<App reflow annotations={[figureNote]} />));
+  await act(async () =>
+    root.render(<App reflow pdfSurface annotations={[figureNote]} />),
+  );
   addBadge();
   const found = noteAnchor("figure")!;
   expect(found.container.parentElement).toBe(
@@ -931,8 +937,24 @@ it("anchors image-block notes above their block's right edge", async () => {
   expect(found.topRight!.getBoundingClientRect()).toMatchObject({ x: 100, y: 0 });
   // A badge whose note was cleared shows no card.
   await act(async () =>
-    root.render(<App reflow annotations={[{ ...figureNote, note: "" }]} />),
+    root.render(
+      <App reflow pdfSurface annotations={[{ ...figureNote, note: "" }]} />,
+    ),
   );
+  expect(noteAnchor("figure")).toBeUndefined();
+});
+
+it("never moves a source figure note's card to the parallel translation side", async () => {
+  // Parallel PDF: the badge in the translation row mirrors the PDF page's.
+  await act(async () =>
+    root.render(<App pdfSurface annotations={[figureNote]} />),
+  );
+  const pane = document.createElement("div");
+  pane.className = "translation-document";
+  const section = host.querySelector("section")!;
+  section.replaceWith(pane);
+  pane.append(section);
+  addBadge();
   expect(noteAnchor("figure")).toBeUndefined();
 });
 
