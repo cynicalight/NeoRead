@@ -2745,6 +2745,11 @@ kbd {
   pointer-events: auto;
   z-index: 1;
 }
+/* On a zoomed-out PDF page the capsule shrinks with the page (PDF.js sets
+   --scale-factor to the zoom × 96/72), but never grows past its normal size. */
+.neoread-block-hover > .block-actions {
+  zoom: min(1, calc(var(--scale-factor, 1.3333) * 0.75));
+}
 /* Translucent capsule behind the buttons, excluding the pointer bridge. */
 .block-actions::before {
   content: "";
