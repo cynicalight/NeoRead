@@ -1187,16 +1187,21 @@ export function Workspace({
       removeFigureNote(block);
       return;
     }
+    // Copy starts here so the clipboard write stays inside the click.
+    if (action === "copy") {
+      void copyImage(
+        blockImageURL(doc.id, block.id),
+        block.text.trim(),
+        prepareEPUBImage(doc.id, block),
+      );
+      return;
+    }
     prepareEPUBImage(doc.id, block).then(
       () => epubImageAction(block, action),
       () => toast.error("无法转换这张矢量图"),
     );
   };
   const epubImageAction = (block: EPUBReadingBlock, action: PDFBlockAction) => {
-    if (action === "copy") {
-      void copyImage(blockImageURL(doc.id, block.id), block.text.trim());
-      return;
-    }
     if (action === "note") {
       noteFigure(block);
       return;
