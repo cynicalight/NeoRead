@@ -424,6 +424,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       ? {
           x: Math.min(...rects.map((r) => r.x)),
           y: Math.min(...rects.map((r) => r.y)),
+          right: Math.max(...rects.map((r) => r.x + r.width)),
         }
       : location.x !== undefined || location.y !== undefined
         ? { x: location.x ?? 0, y: location.y ?? 0 }

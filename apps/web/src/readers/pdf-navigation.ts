@@ -81,9 +81,11 @@ export class PDFReadingNavigation {
   }
   /**
    * Scrolls at once with the zoom kept, as Zotero's navigateToPosition does
-   * for annotations: the area's top left lands just above the view center.
+   * for annotations: the area's top lands just above the view center.
+   * Horizontally the view stays put while the area is fully in it; otherwise
+   * the area is centered, or its left edge shown when wider than the view.
    */
-  jumpTo(page: number, area: { x: number; y: number }) {
+  jumpTo(page: number, area: { x: number; y: number; right?: number }) {
     this.interrupt();
     this.operation++;
     const node = this.pageNode(page);
@@ -91,10 +93,15 @@ export class PDFReadingNavigation {
     this.onFocus(null);
     const r = node.getBoundingClientRect(),
       v = this.host.getBoundingClientRect();
-    const x = this.host.scrollLeft + r.left - v.left + area.x * r.width,
+    const origin = this.host.scrollLeft + r.left - v.left;
+    const left = origin + area.x * r.width,
+      right = origin + (area.right ?? area.x) * r.width,
       y = this.host.scrollTop + r.top - v.top + area.y * r.height;
+    const width = this.host.clientWidth;
     // The browser keeps both offsets within the scrollable range.
-    this.host.scrollLeft = x - this.host.clientWidth / 2;
+    if (left < this.host.scrollLeft || right > this.host.scrollLeft + width)
+      this.host.scrollLeft =
+        right - left <= width - 20 ? (left + right) / 2 - width / 2 : left - 10;
     this.host.scrollTop = y - this.host.clientHeight / 2 - 5;
     this.scrolled();
     this.onSettled();
