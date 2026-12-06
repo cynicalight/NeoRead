@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -389,17 +388,6 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		return GenerateResult{}, generationError(ErrorCapability, "Work 模式需要支持工具调用的聊天模型")
 	}
 	useLibrary := req.Tools && in.Chat.SessionID != ""
-	var imports *libraryImportRequest
-	if useLibrary && scopedWorkspace == nil {
-		imports = requestedLibraryImport(in.Chat.Question)
-		if imports == nil {
-			imports = &libraryImportRequest{}
-		}
-		imports.authorizePaper = sync.OnceValue(func() error {
-			return authorizeChatPaperImport(ctx, in.Chat.server, c, req, in.Chat.Question, in.UsageSink, in.UsageProvider)
-		})
-	}
-
 	endpoint := resolveAPIEndpoint(c)
 	if a != nil {
 		if override := a.server.documentContextOverride(); override > 0 {
@@ -558,16 +546,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 	if useLibrary {
 		for _, d := range libraryToolDefinitions {
-			if scopedWorkspace != nil && d.Name == "library_import_paper" {
+			if scopedWorkspace != nil && (d.Name == "library_import" || d.Name == "library_import_paper") {
 				continue
 			}
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		}
-		if imports != nil && len(imports.paths) > 0 {
-			d := libraryImportDefinition
-			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
-		}
-		request.System = libraryInstructions(request.System, imports, scopedWorkspace == nil)
+		request.System = libraryInstructions(request.System, scopedWorkspace == nil)
 	}
 	if cp := in.Chat.piResume; cp != nil {
 		request.Mode = "continue"
@@ -738,7 +722,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
 		}
 		if _, ok := libraryToolTitles[name]; ok {
-			raw, err := in.Chat.callLibraryTool(ctx, name, args, callID, imports)
+			raw, err := in.Chat.callLibraryTool(ctx, name, args, callID)
 			if err != nil {
 				return nil, err
 			}

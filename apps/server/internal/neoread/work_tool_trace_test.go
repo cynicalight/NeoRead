@@ -45,7 +45,7 @@ func TestWorkToolTraceGoRequestsAndReload(t *testing.T) {
 	if _, err = chat.callScopedWorkspaceTool(t.Context(), root, workReadOnly, "workspace_edit", editArgs, "run:blocked"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = chat.callLibraryTool(t.Context(), "library_status", json.RawMessage(`{}`), "run:library", nil); err != nil {
+	if _, err = chat.callLibraryTool(t.Context(), "library_status", json.RawMessage(`{}`), "run:library"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = chat.callWebToolID(t.Context(), APIConnection{URL: "https://api.deepseek.com/v1", Key: "secret-for-http"}, "web_search", json.RawMessage(`{"query":"references"}`), "run:web"); err != nil {

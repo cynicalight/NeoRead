@@ -19,7 +19,7 @@ func TestLibraryAttachmentsListAndReadText(t *testing.T) {
 	chat := &chatInput{server: s, DocumentID: d.ID}
 	call := func(arguments string) string {
 		t.Helper()
-		result, err := chat.callLibraryTool(t.Context(), "library_attachments", json.RawMessage(arguments), id(), nil)
+		result, err := chat.callLibraryTool(t.Context(), "library_attachments", json.RawMessage(arguments), id())
 		if err != nil {
 			t.Fatal(err)
 		}
