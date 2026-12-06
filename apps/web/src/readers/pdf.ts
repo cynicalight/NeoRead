@@ -206,6 +206,9 @@ export class PDFReaderAdapter implements ReaderAdapter {
       () => this.blockData,
       this.events,
       (blockId) => this.blocks.setFocusBlock(blockId),
+      // A navigation scrolls every frame, so its per-frame scroll handler skips
+      // the viewport capture; take it once when the motion settles.
+      () => this.viewport.remember(),
     );
     this.bus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => {
       this.location = { type: "pdf", page: pageNumber };
@@ -477,8 +480,12 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.clearState();
   };
   private onScroll = () => {
-    this.clearSelection();
     cancelAnimationFrame(this.viewportFrame);
+    // A focus or navigation motion moves the view every frame; dropping the
+    // selection and hit-testing the viewport on each of those frames made the
+    // motion stutter, and both are stale once it settles.
+    if (this.navigation.isNavigating) return;
+    this.clearSelection();
     this.viewportFrame = requestAnimationFrame(() => this.viewport.remember());
   };
   private onPointerDown = (event: PointerEvent) => {

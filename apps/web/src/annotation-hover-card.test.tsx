@@ -306,6 +306,177 @@ it("resizes from an edge and keeps the box in card units", async () => {
   });
 });
 
+it("captures the resize handle immediately and stops resizing after an outside release", async () => {
+  pinAt("a", 1);
+  await render(null, [annotations[0]], null, {
+    alwaysShow: true,
+    layouts: { a: { x: 12, y: 0, w: 140, h: 60 } },
+  });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  const handle = card.querySelector<HTMLElement>('[data-resize="e"]')!;
+  card.getBoundingClientRect = () => new DOMRect(212, 300, 140, 60);
+  card.setPointerCapture = vi.fn();
+  handle.setPointerCapture = vi.fn();
+
+  // Press 1px inside the right edge, drag 2px outward past the card (< 3px),
+  // and release outside on document.body.
+  await act(async () =>
+    handle.dispatchEvent(
+      Object.assign(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          buttons: 1,
+          clientX: 351,
+          clientY: 320,
+        }),
+        { pointerId: 7 },
+      ),
+    ),
+  );
+  expect(handle.setPointerCapture).toHaveBeenCalledExactlyOnceWith(7);
+  expect(card.setPointerCapture).not.toHaveBeenCalled();
+
+  await act(async () =>
+    document.body.dispatchEvent(
+      Object.assign(
+        new MouseEvent("pointermove", {
+          bubbles: true,
+          buttons: 1,
+          clientX: 353,
+          clientY: 320,
+        }),
+        { pointerId: 7 },
+      ),
+    ),
+  );
+  expect(card.style.width).toBe("142px");
+
+  await act(async () =>
+    document.body.dispatchEvent(
+      Object.assign(
+        new MouseEvent("pointerup", {
+          bubbles: true,
+          button: 0,
+          buttons: 0,
+          clientX: 353,
+          clientY: 320,
+        }),
+        { pointerId: 7 },
+      ),
+    ),
+  );
+  expect(move).toHaveBeenCalledExactlyOnceWith("a", {
+    x: 3,
+    y: 0,
+    w: 142,
+    h: 60,
+  });
+
+  // Moving the released pointer back into the card must not resize it again.
+  await act(async () =>
+    card.dispatchEvent(
+      Object.assign(
+        new MouseEvent("pointermove", {
+          bubbles: true,
+          buttons: 0,
+          clientX: 500,
+          clientY: 320,
+        }),
+        { pointerId: 7 },
+      ),
+    ),
+  );
+  expect(card.style.width).toBe("142px");
+  expect(move).toHaveBeenCalledTimes(1);
+});
+
+it("self-heals resize and interior drag states if the primary button is already up", async () => {
+  pinAt("a", 1);
+  await render(null, [annotations[0]], null, {
+    alwaysShow: true,
+    layouts: { a: { x: 12, y: 0, w: 140, h: 60 } },
+  });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  const handle = card.querySelector<HTMLElement>('[data-resize="e"]')!;
+  card.getBoundingClientRect = () => new DOMRect(212, 300, 140, 60);
+
+  // Start an interior press near the border, exit within 2px, and release outside.
+  await act(async () =>
+    card.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        buttons: 1,
+        clientX: 350,
+        clientY: 320,
+      }),
+    ),
+  );
+  await act(async () =>
+    document.body.dispatchEvent(
+      new MouseEvent("pointerup", {
+        bubbles: true,
+        button: 0,
+        buttons: 0,
+        clientX: 352,
+        clientY: 320,
+      }),
+    ),
+  );
+  await act(async () =>
+    card.dispatchEvent(
+      new MouseEvent("pointermove", {
+        bubbles: true,
+        buttons: 0,
+        clientX: 420,
+        clientY: 360,
+      }),
+    ),
+  );
+  expect(move).not.toHaveBeenCalled();
+
+  // Start resizing, then simulate an OS-swallowed pointerup followed by hover move.
+  await act(async () =>
+    handle.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        buttons: 1,
+        clientX: 351,
+        clientY: 320,
+      }),
+    ),
+  );
+  await act(async () =>
+    window.dispatchEvent(
+      new MouseEvent("pointermove", {
+        buttons: 1,
+        clientX: 361,
+        clientY: 320,
+      }),
+    ),
+  );
+  expect(card.style.width).toBe("150px");
+
+  await act(async () =>
+    card.dispatchEvent(
+      new MouseEvent("pointermove", {
+        bubbles: true,
+        buttons: 0,
+        clientX: 480,
+        clientY: 320,
+      }),
+    ),
+  );
+  expect(card.style.width).toBe("150px");
+  expect(move).toHaveBeenCalledTimes(1);
+});
+
 it("always shows visible notes without hovering, ignoring outside presses", async () => {
   pinAt("b", 1);
   await render(null, annotations, null, { alwaysShow: true, opacity: 0.6 });

@@ -391,16 +391,15 @@ it("keyboard zoom settles the visible focus scale before applying its zoom step"
     ]);
     const pending = adapter.focusBlock("target", "source");
     await vi.advanceTimersByTimeAsync(96);
-    expect(state.scale).toBe(1);
+    // The focus zoom is already committed, so a zoom step applies to it
+    // directly instead of settling an interpolated intermediate scale first.
+    expect(state.scale).toBe(1.42);
     state.update.mockClear();
     key("+");
-    expect(state.update).toHaveBeenCalledTimes(2);
-    const settled =
-      Math.round(state.update.mock.calls[0][0].scaleFactor * 100) / 100;
-    expect(settled).toBeGreaterThan(1);
-    expect(settled).toBeLessThan(1.42);
-    expect(state.scale).toBeCloseTo(Math.round(settled * 1.1 * 100) / 100);
+    expect(state.update).toHaveBeenCalledTimes(1);
+    expect(state.update.mock.calls[0][0].scaleFactor).toBeCloseTo(1.1, 5);
     const zoomed = state.scale;
+    expect(zoomed).toBeGreaterThan(1.42);
     await vi.advanceTimersByTimeAsync(500);
     await pending;
     expect(state.scale).toBe(zoomed);

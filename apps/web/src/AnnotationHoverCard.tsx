@@ -144,14 +144,14 @@ const CARD_GAP = 5;
 // Edges and corners straddle the border so outer-edge presses stay inside the
 // handle; its interior drags the card.
 const RESIZE_HANDLES = [
-  ["n", "inset-x-2 top-0 h-1 cursor-ns-resize"],
-  ["s", "inset-x-2 bottom-0 h-1 cursor-ns-resize"],
-  ["e", "inset-y-2 right-0 w-1.5 cursor-ew-resize"],
-  ["w", "inset-y-2 left-0 w-1.5 cursor-ew-resize"],
-  ["nw", "top-0 left-0 size-2.5 cursor-nwse-resize"],
-  ["se", "right-0 bottom-0 size-2.5 cursor-nwse-resize"],
-  ["ne", "top-0 right-0 size-2.5 cursor-nesw-resize"],
-  ["sw", "bottom-0 left-0 size-2.5 cursor-nesw-resize"],
+  ["n", "inset-x-2 -top-[3px] h-[7px] cursor-ns-resize"],
+  ["s", "inset-x-2 -bottom-[3px] h-[7px] cursor-ns-resize"],
+  ["e", "inset-y-2 -right-[3px] w-2 cursor-ew-resize"],
+  ["w", "inset-y-2 -left-[3px] w-2 cursor-ew-resize"],
+  ["nw", "-top-[3px] -left-[3px] size-[11px] cursor-nwse-resize"],
+  ["se", "-right-[3px] -bottom-[3px] size-[11px] cursor-nwse-resize"],
+  ["ne", "-top-[3px] -right-[3px] size-[11px] cursor-nesw-resize"],
+  ["sw", "-bottom-[3px] -left-[3px] size-[11px] cursor-nesw-resize"],
 ] as const;
 
 /**
@@ -218,7 +218,9 @@ function NoteCard({
   }
   const box = resized ?? size;
   const dragged = useRef(false);
+  const gesture = useRef<AbortController | null>(null);
   const popup = useRef<HTMLDivElement>(null);
+  useEffect(() => () => gesture.current?.abort(), []);
   // The popup mounts after this component, so fit once its content exists.
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const text = notes.map((note) => note.note).join("\n");
@@ -251,30 +253,73 @@ function NoteCard({
     if (event.button !== 0 || interactive(event.target)) return;
     // Dragging replaces text selection in the card; editing still allows it.
     event.preventDefault();
+    gesture.current?.abort();
+    const controller = new AbortController();
+    gesture.current = controller;
+    const { signal } = controller;
     const card = event.currentTarget;
-    const edge =
-      (event.target instanceof Element &&
-        event.target.closest<HTMLElement>("[data-resize]")?.dataset.resize) ||
-      "";
+    const handle =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>("[data-resize]")
+        : null;
+    const edge = handle?.dataset.resize || "";
+    const pointerId = event.pointerId;
+    const trackButtons = (event.buttons & 1) === 1;
     const origin = { x: event.clientX, y: event.clientY };
     const start = card.getBoundingClientRect();
     const from = { w: start.width / scale, h: start.height / scale };
     let next: CardBox | undefined;
+    let finished = false;
     dragged.current = false;
+    const end = () => {
+      if (finished) return;
+      finished = true;
+      controller.abort();
+      const captured = handle ?? card;
+      if (captured.hasPointerCapture?.(pointerId))
+        captured.releasePointerCapture?.(pointerId);
+      if (!dragged.current) return;
+      const rect = card.getBoundingClientRect();
+      // Pinned cards keep their delta until the stored layout moves the
+      // offsets; other cards re-anchor where they landed.
+      if (!element) {
+        setDropped({ left: rect.left, top: rect.top });
+        setDelta({ x: 0, y: 0 });
+      }
+      onMoved?.(rect.left, rect.top, next);
+    };
+    // Resize handles need no click disambiguation: capture immediately on the
+    // handle so outward drags from the very edge keep the resize cursor and
+    // never lose their release event outside the card.
+    if (handle) {
+      handle.setPointerCapture?.(pointerId);
+      handle.addEventListener("lostpointercapture", end, { signal });
+    }
     const move = (pointer: PointerEvent) => {
+      if (pointer.pointerId !== pointerId) return;
+      if (trackButtons && (pointer.buttons & 1) === 0) {
+        end();
+        return;
+      }
       const x = pointer.clientX - origin.x,
         y = pointer.clientY - origin.y;
-      // A press without movement stays a click, so double clicks reach the
-      // note under the pointer instead of a captured card.
-      if (!dragged.current) {
-        if (Math.hypot(x, y) <= 3) return;
-        dragged.current = true;
-        card.setPointerCapture?.(pointer.pointerId);
-        onDragStart?.();
-      }
       if (!edge) {
+        // A press without movement stays a click, so double clicks reach the
+        // note under the pointer instead of a captured card.
+        if (!dragged.current) {
+          if (Math.hypot(x, y) <= 3) return;
+          dragged.current = true;
+          card.setPointerCapture?.(pointerId);
+          card.addEventListener("lostpointercapture", end, { signal });
+          onDragStart?.();
+        }
         setDelta({ x, y });
         return;
+      }
+      if (!dragged.current) {
+        if (x === 0 && y === 0) return;
+        dragged.current = true;
+        onDragStart?.();
       }
       let { w, h } = from,
         { left, top } = start;
@@ -293,23 +338,10 @@ function NoteCard({
       if (element) setDelta({ x: left - start.left, y: top - start.top });
       else setDropped({ left, top });
     };
-    const end = () => {
-      card.removeEventListener("pointermove", move);
-      card.removeEventListener("pointerup", end);
-      card.removeEventListener("pointercancel", end);
-      if (!dragged.current) return;
-      const rect = card.getBoundingClientRect();
-      // Pinned cards keep their delta until the stored layout moves the
-      // offsets; other cards re-anchor where they landed.
-      if (!element) {
-        setDropped({ left: rect.left, top: rect.top });
-        setDelta({ x: 0, y: 0 });
-      }
-      onMoved?.(rect.left, rect.top, next);
-    };
-    card.addEventListener("pointermove", move);
-    card.addEventListener("pointerup", end);
-    card.addEventListener("pointercancel", end);
+    window.addEventListener("pointermove", move, { capture: true, signal });
+    window.addEventListener("pointerup", end, { capture: true, signal });
+    window.addEventListener("pointercancel", end, { capture: true, signal });
+    window.addEventListener("blur", end, { signal });
   };
   const click = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (dragged.current) {
@@ -369,7 +401,6 @@ function NoteCard({
         // `height`, `zoom` and position, lagging behind resizes and PDF zoom.
         // Pinned cards mount as their marker scrolls into view; an open
         className={`pointer-events-auto relative cursor-grab px-1 py-0.5 transition-none select-none active:cursor-grabbing ${element ? "data-open:animate-none" : ""} ${box ? "" : "max-h-[min(30rem,80vh)] w-max max-w-[min(18rem,calc(100vw-2rem))]"}`}
-        className={`pointer-events-auto relative cursor-grab overflow-hidden px-1 py-0.5 transition-none select-none active:cursor-grabbing ${element ? "data-open:animate-none" : ""} ${box ? "" : "max-h-[min(30rem,80vh)] w-max max-w-[min(18rem,calc(100vw-2rem))]"}`}
         data-annotation-preview=""
         onPointerDown={press}
         onClick={click}
@@ -383,7 +414,7 @@ function NoteCard({
           // back to the start on overflow, so the fit's scroll checks stay
           // accurate. The single grid column spans the widest note, keeping
           // separators equal.
-          className={`min-h-0 flex-1 ${box ? "grid place-content-center-safe overflow-hidden [overflow-wrap:anywhere]" : "overflow-y-auto"}`}
+          className={`min-h-0 min-w-0 flex-1 ${box ? "grid place-content-center-safe overflow-hidden [overflow-wrap:anywhere]" : "overflow-x-hidden overflow-y-auto"}`}
         >
           {notes.map((annotation) => (
             <div
@@ -405,7 +436,7 @@ function NoteCard({
             key={edge}
             aria-hidden="true"
             data-resize={edge}
-            className={`absolute ${position}`}
+            className={`absolute touch-none ${position}`}
           />
         ))}
       </PopoverContent>
@@ -587,18 +618,28 @@ export function AnnotationHoverCard({
     if (event.button !== 0) return;
     event.preventDefault();
     const handle = event.currentTarget;
+    const pointerId = event.pointerId;
+    const trackButtons = (event.buttons & 1) === 1;
     const start = { x: event.clientX - offset.x, y: event.clientY - offset.y };
-    handle.setPointerCapture(event.pointerId);
-    const move = (next: PointerEvent) =>
-      setOffset({ x: next.clientX - start.x, y: next.clientY - start.y });
+    handle.setPointerCapture?.(pointerId);
     const end = () => {
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", end);
       handle.removeEventListener("pointercancel", end);
+      handle.removeEventListener("lostpointercapture", end);
+    };
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== pointerId) return;
+      if (trackButtons && (next.buttons & 1) === 0) {
+        end();
+        return;
+      }
+      setOffset({ x: next.clientX - start.x, y: next.clientY - start.y });
     };
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", end);
     handle.addEventListener("pointercancel", end);
+    handle.addEventListener("lostpointercapture", end);
   };
   const grip = (
     <CardButton
