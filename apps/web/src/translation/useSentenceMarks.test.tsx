@@ -101,14 +101,18 @@ function App({
   if (reflow)
     return (
       <div ref={ref} className={pdfSurface ? "pdf-reading" : undefined}>
-        <section data-reflow-block="p1-b1">
-          <div data-reflow-source="p1-b1">
-            <span data-source-sentence="0">Original sentence.</span>
-          </div>
-          <div data-translation-block="p1-b1">
-            {translations.length > 0 && <div data-sentence="0">翻译句子。</div>}
-          </div>
-        </section>
+        <div className="translation-document">
+          <section data-reflow-block="p1-b1">
+            <div data-reflow-source="p1-b1">
+              <span data-source-sentence="0">Original sentence.</span>
+            </div>
+            <div data-translation-block="p1-b1">
+              {translations.length > 0 && (
+                <div data-sentence="0">翻译句子。</div>
+              )}
+            </div>
+          </section>
+        </div>
       </div>
     );
   return (
@@ -211,7 +215,9 @@ it.each([false, true])(
     });
     await act(async () => root.render(<App pdfSurface reflow={reflow} />));
     await pointer("[data-sentence]", "pointermove", 210);
-    expect(document.querySelector(".neoread-sentence-hover-layer")).not.toBeNull();
+    expect(
+      document.querySelector(".neoread-sentence-hover-layer"),
+    ).not.toBeNull();
     expect(animate).toHaveBeenCalledWith(
       [{ opacity: "0" }, { opacity: 1 }],
       expect.objectContaining({ duration: 160 }),
@@ -804,4 +810,57 @@ it("draws saved PDF source marks on reflowed text instead of the text layer", as
   expect(events.annotationHover).toHaveBeenLastCalledWith(
     expect.objectContaining({ ids: ["source"] }),
   );
+});
+
+it("marks noted reflow highlights with the reader's note bubble", async () => {
+  const noted: Annotation = {
+    id: "noted",
+    documentId: "doc",
+    kind: "highlight",
+    quote: "sentence",
+    note: "一条批注",
+    color: "#6cc58c",
+    createdAt: "",
+    location: {
+      type: "pdf",
+      page: 1,
+      quote: "sentence",
+      rects: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.05 }],
+    },
+  };
+  const plain: Annotation = { ...noted, id: "plain", note: "" };
+  await act(async () =>
+    root.render(<App reflow annotations={[noted, plain]} />),
+  );
+  const markers = document.querySelectorAll(
+    ".translation-document > .neoread-note-layer .neoread-note-marker",
+  );
+  expect(markers).toHaveLength(1);
+  expect(markers[0].closest(".translation-document")).toBe(
+    host.querySelector(".translation-document"),
+  );
+});
+
+it("drops the note bubble when its note is removed", async () => {
+  const noted: Annotation = {
+    id: "noted",
+    documentId: "doc",
+    kind: "highlight",
+    quote: "sentence",
+    note: "一条批注",
+    color: "#6cc58c",
+    createdAt: "",
+    location: {
+      type: "pdf",
+      page: 1,
+      quote: "sentence",
+      rects: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.05 }],
+    },
+  };
+  await act(async () => root.render(<App reflow annotations={[noted]} />));
+  expect(
+    document.querySelectorAll(".neoread-note-layer .neoread-note-marker"),
+  ).toHaveLength(1);
+  await act(async () => root.render(<App reflow annotations={[]} />));
+  expect(document.querySelector(".neoread-note-layer")).toBeNull();
 });

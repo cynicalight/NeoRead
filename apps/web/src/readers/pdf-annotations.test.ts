@@ -82,7 +82,7 @@ it("opens all overlapping records at the clicked line and removes only deleted m
   expect(pointer("click").defaultPrevented).toBe(true);
   expect(activate).toHaveBeenCalledExactlyOnceWith({
     ids: ["highlight", "note", "underline"],
-    anchor: { x: 100, top: 120, bottom: 160 },
+    anchor: { x: 100, top: 120, bottom: 240 },
   });
   const retained = host.querySelector('[data-annotation-id="note"]');
   const retainedRect = retained!.firstElementChild;
@@ -234,7 +234,7 @@ it.each(["highlight", "underline"] as const)(
     expect(pointer("click").defaultPrevented).toBe(true);
     expect(activate).toHaveBeenCalledExactlyOnceWith({
       ids: ["source"],
-      anchor: { x: 100, top: 120, bottom: 160 },
+      anchor: { x: 100, top: 120, bottom: 240 },
     });
   },
 );

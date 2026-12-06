@@ -74,7 +74,9 @@
   cursor: pointer;
   color: var(--muted-foreground);
 }
+/* Its note bubbles are positioned in the scrolled content. */
 .translation-document {
+  position: relative;
   flex: 1;
   min-width: 0;
   overflow: auto;

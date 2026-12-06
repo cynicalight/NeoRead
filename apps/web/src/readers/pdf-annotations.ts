@@ -336,12 +336,23 @@ export class PDFAnnotationLayer {
       }
     }
     if (!hit) return;
+    // Every box of the matched annotations, so the card opens above the
+    // highlight's first line whichever line the pointer is on.
+    const boxes = this.annotations
+      .filter((annotation) => ids.includes(annotation.id))
+      .flatMap((annotation) =>
+        annotation.location.type === "pdf"
+          ? (annotation.location.rects ?? [])
+          : [],
+      );
     return {
       ids,
       anchor: {
         x: event.clientX,
-        top: bounds.top + hit.y * bounds.height,
-        bottom: bounds.top + (hit.y + hit.height) * bounds.height,
+        top: bounds.top + Math.min(...boxes.map((r) => r.y)) * bounds.height,
+        bottom:
+          bounds.top +
+          Math.max(...boxes.map((r) => r.y + r.height)) * bounds.height,
       },
     };
   }

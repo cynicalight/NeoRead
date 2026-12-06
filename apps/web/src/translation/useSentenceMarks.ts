@@ -319,6 +319,49 @@ export function useSentenceMarks(
           markFormulas(host, searchName, ranges);
         }
       }
+      // Noted highlights get the same small bubble beside their last line as
+      // the PDF and EPUB readers draw; those draw their own, so only the
+      // reflow and translation panes are marked here.
+      const layers = new Map<Element, HTMLElement>();
+      const noted = new Map<string, { annotation: Annotation; range: Range }>();
+      for (const mark of marks)
+        if (mark.annotation.note?.trim()) noted.set(mark.annotation.id, mark);
+      for (const { annotation, range } of noted.values()) {
+        const node = range.endContainer;
+        const pane = (
+          node instanceof Element ? node : node.parentElement
+        )?.closest<HTMLElement>(".translation-document");
+        const rect = Array.from(range.getClientRects())
+          .filter((box) => box.width > 0 && box.height > 0)
+          .at(-1);
+        if (!pane || !rect) continue;
+        let layer = layers.get(pane);
+        if (!layer) {
+          layer =
+            pane.querySelector<HTMLElement>(":scope > .neoread-note-layer") ??
+            undefined;
+          if (!layer) {
+            layer = document.createElement("div");
+            layer.className = "neoread-note-layer";
+            pane.append(layer);
+          }
+          layer.replaceChildren();
+          layers.set(pane, layer);
+        }
+        const view = pane.getBoundingClientRect();
+        const marker = document.createElement("span");
+        marker.className = "neoread-note-marker";
+        marker.style.setProperty("--annotation-color", annotation.color);
+        marker.style.left = `${rect.right - view.left + pane.scrollLeft}px`;
+        marker.style.top = `${rect.top - view.top + pane.scrollTop}px`;
+        layer.append(marker);
+      }
+      host
+        .querySelectorAll<HTMLElement>(".neoread-note-layer")
+        .forEach((layer) => {
+          if (layer.parentElement && !layers.has(layer.parentElement))
+            layer.remove();
+        });
       noteAnchorsChanged();
       if (pointer.current && activeRanges.length && leaveTimer === undefined)
         resolveHover(pointer.current);
