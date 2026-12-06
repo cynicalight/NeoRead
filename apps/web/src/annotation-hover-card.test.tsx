@@ -306,6 +306,83 @@ it("resizes from an edge and keeps the box in card units", async () => {
   });
 });
 
+/** A reflowed note whose paragraph ends at x = 500 on its first line, y = 300. */
+const reflowAt = (id: string) => {
+  const pane = document.createElement("div");
+  document.body.append(pane);
+  const at = (rect: DOMRect) => ({
+    contextElement: pane,
+    getBoundingClientRect: () => rect,
+  });
+  const element = at(new DOMRect(200, 320, 9, 9));
+  const remove = addNoteAnchorSource((note) =>
+    note === id
+      ? {
+          rect: element.getBoundingClientRect(),
+          scale: 1,
+          element,
+          start: at(new DOMRect(100, 300, 50, 16)),
+          topRight: at(new DOMRect(500, 300, 0, 0)),
+          container: pane,
+        }
+      : undefined,
+  );
+  onTestFinished(() => {
+    remove();
+    pane.remove();
+  });
+  return pane;
+};
+
+it("opens reflowed cards at their default place and stores only a resize", async () => {
+  const pane = reflowAt("a");
+  // A position saved on the PDF page, or by an older version, is not used.
+  await render(null, [annotations[0]], null, {
+    alwaysShow: true,
+    layouts: { a: { x: 30, y: 5, w: 144, h: 50 } },
+  });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  expect(pane.contains(card)).toBe(true);
+  expect(card.dataset.side).toBe("top");
+  expect(card.dataset.align).toBe("end");
+  expect(card.style.width).toBe("144px");
+  card.getBoundingClientRect = () => new DOMRect(356, 245, 144, 50);
+  await dragCard(card);
+  expect(move).not.toHaveBeenCalled();
+  await dragCard(card, card.querySelector('[data-resize="se"]')!);
+  // The PDF page's position stays; only the box changes.
+  expect(move).toHaveBeenCalledExactlyOnceWith("a", {
+    x: 30,
+    y: 5,
+    w: 184,
+    h: 70,
+  });
+});
+
+it("falls back to the default place and size for malformed stored layouts", async () => {
+  pinAt("a", 1);
+  for (const layouts of [
+    null,
+    { a: null },
+    { a: "x" },
+    { a: { x: "30", y: null, w: -1, h: Number.POSITIVE_INFINITY } },
+  ]) {
+    await render(null, [annotations[0]], null, {
+      alwaysShow: true,
+      layouts: layouts as never,
+    });
+    const card = document.querySelector<HTMLElement>(
+      "[data-annotation-preview]",
+    )!;
+    expect(card.textContent).toContain("具体批注内容");
+    // Above the annotation, not beside a stored offset.
+    expect(card.dataset.side).toBe("top");
+    expect(card.style.width).toBe("");
+  }
+});
+
 it("captures the resize handle immediately and stops resizing after an outside release", async () => {
   pinAt("a", 1);
   await render(null, [annotations[0]], null, {

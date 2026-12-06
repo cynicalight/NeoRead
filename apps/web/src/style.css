@@ -183,13 +183,15 @@
   }
   body {
     margin: 0;
-    font-family:
+    /* The UI font; annotation cards inside reading text reset to it. */
+    --font-ui:
       Inter,
       -apple-system,
       BlinkMacSystemFont,
       "Segoe UI",
       "PingFang SC",
       sans-serif;
+    font-family: var(--font-ui);
     color: var(--foreground);
     background: var(--background);
     font-size: 14px;
@@ -1231,16 +1233,24 @@ kbd {
   inset: 0;
   overflow: hidden;
 }
-/* Annotation cards pinned to the PDF page, inside its scroll container: page
-   content, so they scroll with the page without script and the container
-   clips them. The layer spans the pages' width and clips cards sideways, so
-   they never add horizontal scrolling. Above PDF.js annotation layers. */
+/* Annotation cards in a reader's scroll pane: page content, so they scroll
+   with the text without script and the pane clips them. The layer spans the
+   pane (on the PDF, the pages' width) and clips cards sideways, so they never
+   add horizontal scrolling. Above PDF.js annotation layers. Cards reset the
+   reading text's font. */
 .neoread-card-layer {
   position: absolute;
   inset: 0;
   z-index: 20;
   overflow-x: clip;
   pointer-events: none;
+  font-family: var(--font-ui);
+  font-weight: 400;
+  font-style: normal;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: start;
+  text-indent: 0;
 }
 .neoread-engine.pdf-container {
   /* PDF.js assigns increasing z-index values to native annotations. Keep

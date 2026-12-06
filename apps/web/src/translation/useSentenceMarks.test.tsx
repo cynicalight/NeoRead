@@ -27,6 +27,7 @@ vi.mock("./sentence-hover", () => ({
 }));
 import { useSentenceMarks } from "./useSentenceMarks";
 import { sentenceLink } from "./sentence-links";
+import { noteAnchor } from "../readers/note-anchors";
 const t: TranslationBlock = {
   blockId: "p1-b1",
   sourceHash: "hash",
@@ -863,4 +864,40 @@ it("drops the note bubble when its note is removed", async () => {
   ).toHaveLength(1);
   await act(async () => root.render(<App reflow annotations={[]} />));
   expect(document.querySelector(".neoread-note-layer")).toBeNull();
+});
+
+it("anchors noted reflow highlights above their paragraph's right edge", async () => {
+  const noted: Annotation = {
+    id: "noted",
+    documentId: "doc",
+    kind: "highlight",
+    quote: "sentence",
+    note: "一条批注",
+    color: "#6cc58c",
+    createdAt: "",
+    location: {
+      type: "pdf",
+      page: 1,
+      quote: "sentence",
+      rects: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.05 }],
+    },
+  };
+  await act(async () => root.render(<App reflow annotations={[noted]} />));
+  const found = noteAnchor("noted")!;
+  const pane = host.querySelector(".translation-document")!;
+  // Reflowed text does not zoom; the card lives in the pane's own layer.
+  expect(found.scale).toBe(1);
+  expect(found.container.parentElement).toBe(pane);
+  expect(found.container.className).toBe("neoread-card-layer");
+  // The paragraph is 100px wide; its first line starts at y = 0.
+  expect(found.topRight!.getBoundingClientRect()).toMatchObject({
+    x: 100,
+    y: 0,
+    width: 0,
+  });
+  await act(async () => root.render(<App reflow annotations={[]} />));
+  expect(noteAnchor("noted")).toBeUndefined();
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  expect(pane.querySelector(".neoread-card-layer")).toBeNull();
 });

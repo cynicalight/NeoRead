@@ -38,7 +38,7 @@ import { figureNoteAttribute } from "../readers/figure-notes";
 import {
   addNoteAnchorSource,
   noteAnchorsChanged,
-  pdfCardLayer,
+  cardLayer,
   visibleIn,
   type NoteAnchorElement,
 } from "../readers/note-anchors";
@@ -643,58 +643,97 @@ export function useSentenceMarks(
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
     repaint.current = paint;
-    // Marks made in reflowed text keep paragraph anchors, not page
-    // rectangles, so on the PDF page their card sits at the end of their
-    // text-layer range. Reflowed and translated text shows notes on hover.
-    const notedEnd = (id: string) => {
-      let found: { range: Range; node: Element } | undefined;
-      for (const { annotation, range } of marks) {
-        if (annotation.id !== id || !annotation.note?.trim()) continue;
-        const end = range.endContainer;
-        const node = end instanceof Element ? end : end.parentElement;
-        if (node?.closest(".textLayer")) found = { range, node };
-      }
-      return found;
-    };
+    // Noted text shows its card in the scroll pane it sits in: on the PDF
+    // page at the end of its text-layer range (marks made in reflowed text
+    // keep paragraph anchors, not page rectangles); in reflowed, translated
+    // and EPUB text above the first line, at the paragraph's right edge.
+    const elementOf = (node: Node) =>
+      node instanceof Element ? node : node.parentElement;
     const paintedRects = (range: Range | undefined) =>
       Array.from(range?.getClientRects() ?? []).filter(
         (r) => r.width > 0 && r.height > 0,
       );
     const lastRect = (range: Range | undefined) => paintedRects(range).at(-1);
     const firstRect = (range: Range | undefined) => paintedRects(range)[0];
-    // One live end per annotation while its end node is unchanged, so card
-    // positioning keeps its anchor and scroll subscriptions between renders.
-    const ends = new Map<string, NoteAnchorElement>();
-    const removeNoteAnchors = addNoteAnchorSource((id) => {
-      const end = notedEnd(id);
-      const container = end && pdfCardLayer(end.node);
-      const visible = visibleIn(host, lastRect(end?.range));
-      if (!end || !container || !visible) return;
-      let element = ends.get(id);
-      if (element?.contextElement !== end.node) {
-        element = {
-          contextElement: end.node,
-          getBoundingClientRect: () =>
-            lastRect(notedEnd(id)?.range) ?? new DOMRect(),
-        };
-        ends.set(id, element);
+    const live = (
+      node: Element,
+      rect: () => DOMRect | undefined,
+    ): NoteAnchorElement => ({
+      contextElement: node,
+      getBoundingClientRect: () => rect() ?? new DOMRect(),
+    });
+    // One set of live ends per annotation while its end node is unchanged, so
+    // card positioning keeps its anchor and scroll subscriptions between
+    // renders; the ranges are looked up on every read, since repaints rebuild
+    // them.
+    const ends = new Map<
+      string,
+      {
+        node: Element;
+        element: NoteAnchorElement;
+        start: NoteAnchorElement;
+        topRight?: NoteAnchorElement;
       }
-      // PDF text layers inherit PDF.js --scale-factor (zoom × 96/72).
-      const factor = parseFloat(
-        getComputedStyle(end.node).getPropertyValue("--scale-factor"),
-      );
-      const start: NoteAnchorElement = {
-        contextElement: end.node,
-        getBoundingClientRect: () =>
-          firstRect(notedEnd(id)?.range) ?? new DOMRect(),
-      };
-      return {
-        rect: visible,
-        scale: factor > 0 ? factor / (96 / 72) : 1,
-        container,
-        element,
-        start,
-      };
+    >();
+    const removeNoteAnchors = addNoteAnchorSource((id) => {
+      for (const { annotation, range } of allMarks()) {
+        if (annotation.id !== id || !annotation.note?.trim()) continue;
+        const pane = elementOf(range.endContainer)?.closest<HTMLElement>(
+          ".pdf-container, .translation-document, .epub-web-reader",
+        );
+        if (!pane) continue;
+        // The noted ranges in this pane, read live: repaints rebuild them.
+        const ranges = () =>
+          allMarks().flatMap((mark) =>
+            mark.annotation.id === id && pane.contains(mark.range.endContainer)
+              ? [mark.range]
+              : [],
+          );
+        const last = ranges().at(-1)!;
+        const node = elementOf(last.endContainer)!;
+        const visible = visibleIn(pane, lastRect(last));
+        if (!visible) continue;
+        const page = !!node.closest(".textLayer");
+        let end = ends.get(id);
+        if (end?.node !== node) {
+          end = {
+            node,
+            element: live(node, () => lastRect(ranges().at(-1))),
+            start: live(node, () => firstRect(ranges()[0])),
+            topRight: page
+              ? undefined
+              : live(node, () => {
+                  const first = ranges()[0];
+                  const line = firstRect(first);
+                  if (!line) return;
+                  const paragraph =
+                    elementOf(first.startContainer)?.closest(
+                      "[data-reflow-block], [data-translation-block], [data-epub-block], .epub-web-chapter",
+                    ) ?? pane;
+                  return new DOMRect(
+                    paragraph.getBoundingClientRect().right,
+                    line.top,
+                    0,
+                    0,
+                  );
+                }),
+          };
+          ends.set(id, end);
+        }
+        // PDF text layers inherit PDF.js --scale-factor (zoom × 96/72);
+        // reflowed text does not zoom.
+        const factor = page
+          ? parseFloat(getComputedStyle(node).getPropertyValue("--scale-factor"))
+          : 0;
+        return {
+          rect: visible,
+          scale: factor > 0 ? factor / (96 / 72) : 1,
+          container: cardLayer(pane),
+          element: end.element,
+          start: end.start,
+          topRight: end.topRight,
+        };
+      }
     });
     paint();
     host.addEventListener("pointermove", move);
@@ -719,6 +758,11 @@ export function useSentenceMarks(
       window.removeEventListener("scroll", interruptHover, true);
       repaint.current = undefined;
       removeNoteAnchors();
+      host
+        .querySelectorAll(
+          ".translation-document > .neoread-card-layer, .epub-web-reader > .neoread-card-layer",
+        )
+        .forEach((layer) => layer.remove());
       latest.current.events.annotationHover?.(null);
       hover.destroy();
       names.forEach((name) => registry.delete(name));

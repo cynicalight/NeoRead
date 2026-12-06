@@ -920,7 +920,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       !target ||
       event.buttons ||
       window.getSelection()?.toString().trim() ||
-      target.closest("a,button,input,textarea")
+      target.closest("a,button,input,textarea,[data-annotation-preview]")
     ) {
       this.events.annotationHover?.(null);
       return;
@@ -947,6 +947,13 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     );
   };
   private click = (event: MouseEvent) => {
+    // Annotation cards sit in the reader's scroll pane and handle their own
+    // input, links included.
+    if (
+      event.target instanceof Element &&
+      event.target.closest("[data-annotation-preview]")
+    )
+      return;
     const link =
       event.target instanceof Element ? event.target.closest("a") : null;
     if (link && this.container.contains(link)) {

@@ -1,9 +1,10 @@
 /**
- * Where the original PDF page shows the end of each noted annotation, so
- * always-shown cards sit at a remembered offset from it, embedded in the page.
- * Only the PDF page has stable geometry; reflowed, translated and EPUB text
- * show notes on hover. A source returns an anchor only while that end is near
- * the visible part of its scroll pane.
+ * Where readers show the end of each noted annotation, so always-shown cards
+ * sit beside it, embedded in its scroll pane. On the original PDF page a card
+ * keeps a remembered offset; reflowed, translated and EPUB text has no stable
+ * geometry, so its cards open at a default place and remember only their
+ * size. A source returns an anchor only while that end is near the visible
+ * part of its scroll pane.
  */
 /** A live annotation end that positioning reads on every update. */
 export interface NoteAnchorElement {
@@ -13,15 +14,20 @@ export interface NoteAnchorElement {
 }
 export interface NoteAnchor {
   rect: DOMRect;
-  /** CSS px per card unit: the PDF zoom, so cards scale with the page. */
+  /** CSS px per card unit: the PDF zoom, so cards scale with the page; 1 elsewhere. */
   scale: number;
   /** The annotation end, read live, that positions the card. */
   element: NoteAnchorElement;
   /** The annotation's first line; a new card opens above it. */
   start?: NoteAnchorElement;
   /**
-   * The card layer inside the PDF scroll container: cards there are page
-   * content and scroll with it on the compositor, clipped by the container.
+   * Reflowed text only: the right edge of the annotation's paragraph on its
+   * first line. Cards open above it, right-aligned, and keep no position.
+   */
+  topRight?: NoteAnchorElement;
+  /**
+   * The card layer inside the scroll pane: cards there are page content and
+   * scroll with it on the compositor, clipped by the pane.
    */
   container: HTMLElement;
 }
@@ -72,11 +78,16 @@ export function visibleIn(pane: Element, rect: DOMRect | undefined) {
     : undefined;
 }
 
-/** The card layer of the PDF scroll container holding `element`. */
-export function pdfCardLayer(element: Element) {
-  return (
-    element
-      .closest(".pdf-container")
-      ?.querySelector<HTMLElement>(":scope > .neoread-card-layer") ?? undefined
-  );
+/**
+ * The card layer of a scroll pane: the PDF reader's own, or one added on first
+ * use to a reflowed pane.
+ */
+export function cardLayer(pane: HTMLElement) {
+  let layer = pane.querySelector<HTMLElement>(":scope > .neoread-card-layer");
+  if (!layer) {
+    layer = document.createElement("div");
+    layer.className = "neoread-card-layer";
+    pane.append(layer);
+  }
+  return layer;
 }

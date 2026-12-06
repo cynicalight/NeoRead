@@ -472,17 +472,21 @@ export interface ReaderTheme {
   highlightColors?: HighlightColor[];
   /** Reflowable EPUB text scrolls vertically unless pages are chosen. */
   epubFlow?: "scroll" | "paginated";
-  /** Pin note cards to the original PDF page; other text previews on hover. */
+  /**
+   * Show note cards without hovering: pinned to the original PDF page, and at
+   * a default place in reflowed, translated and EPUB text.
+   */
   alwaysShowAnnotationCards?: boolean;
   /** Annotation note card opacity, 0.2–1. */
   annotationCardOpacity?: number;
   /**
-   * Per annotation: card top-left from the end of its annotation and an
-   * optional resized box, in card units (CSS px at 100% PDF zoom).
+   * Per annotation, in card units (CSS px at 100% PDF zoom): the card's
+   * top-left from the end of its annotation on the PDF page, and an optional
+   * resized box shared by every view. Reflowed text stores no position.
    */
   annotationCardLayouts?: Record<
     string,
-    { x: number; y: number; w?: number; h?: number }
+    { x?: number; y?: number; w?: number; h?: number }
   >;
   /** The text selection toolbar opens on right click instead of on selecting. */
   selectionToolbarOnContextMenu?: boolean;
