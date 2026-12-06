@@ -1034,9 +1034,7 @@ export function Settings({
                 />
               </div>
               <div className="flex items-center justify-between gap-3 text-sm">
-                <span id="always-annotation-cards-label">
-                  PDF 原文始终显示批注浮窗
-                </span>
+                <span id="always-annotation-cards-label">始终显示批注浮窗</span>
                 <Switch
                   aria-labelledby="always-annotation-cards-label"
                   checked={theme.alwaysShowAnnotationCards !== false}
@@ -1048,7 +1046,7 @@ export function Settings({
               <div className="flex items-center justify-between gap-4 text-sm">
                 <span>批注浮窗透明度</span>
                 <span className="rounded bg-muted px-2 py-0.5 tabular-nums">
-                  {Math.round((theme.annotationCardOpacity ?? 0.9) * 100)}%
+                  {Math.round((theme.annotationCardOpacity ?? 0.8) * 100)}%
                 </span>
               </div>
               <Slider
@@ -1057,7 +1055,7 @@ export function Settings({
                 min={20}
                 max={100}
                 step={5}
-                value={[Math.round((theme.annotationCardOpacity ?? 0.9) * 100)]}
+                value={[Math.round((theme.annotationCardOpacity ?? 0.8) * 100)]}
                 onValueChange={(value) => {
                   const next = Array.isArray(value) ? value[0] : value;
                   setTheme({ annotationCardOpacity: next / 100 });

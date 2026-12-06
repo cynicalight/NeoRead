@@ -110,7 +110,7 @@ import { ChatCommandInput } from "./chat/ChatCommandInput";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
 import { ImagePreview, imageLabel } from "./ImagePreview";
-import { takeBlockActionAnchor } from "./BlockActions";
+import { setNotedFigure, takeBlockActionAnchor } from "./BlockActions";
 import {
   figureBlock,
   figureImages,
@@ -1069,6 +1069,24 @@ export function Workspace({
     setNoteAnchor(anchor);
     adapter?.clearSelection();
   };
+  // Toolbars of noted image blocks offer to delete the note.
+  useEffect(() => {
+    if (!active) return;
+    return setNotedFigure((block) =>
+      annotations.some(
+        (a) =>
+          a.note.trim() &&
+          figureBlock(a, [block as PDFBlock | EPUBReadingBlock]),
+      ),
+    );
+  }, [active, annotations]);
+  const removeFigureNote = (block: PDFBlock | EPUBReadingBlock) => {
+    // The noted match is what showed the button; never a plain highlight.
+    const existing = annotations.find(
+      (a) => a.note.trim() && figureBlock(a, [block]),
+    );
+    if (existing) void removeAnnotation(existing.id);
+  };
   const blockAction = (
     block: PDFBlock,
     action: PDFBlockAction,
@@ -1097,6 +1115,10 @@ export function Workspace({
           },
           translation,
         );
+      return;
+    }
+    if (action === "removeNote") {
+      removeFigureNote(block);
       return;
     }
     if (action === "note") {
@@ -1162,6 +1184,10 @@ export function Workspace({
           },
           translation,
         );
+      return;
+    }
+    if (action === "removeNote") {
+      removeFigureNote(block);
       return;
     }
     if (action === "note") {
@@ -1583,6 +1609,12 @@ export function Workspace({
         <ResizablePanel id="reading" minSize="30%">
           <div
             className="reading-pane"
+            // Figure note badges share the note cards' opacity.
+            style={
+              {
+                "--annotation-card-opacity": theme.annotationCardOpacity ?? 0.8,
+              } as CSSProperties
+            }
             ref={readingPane}
             onContextMenu={(event) => {
               // Readers may rebuild the text (sides, parts), so keep their own.
@@ -2103,8 +2135,9 @@ export function Workspace({
             : null
         }
         onEdit={editAnnotationNote}
+        onDelete={(annotation) => void removeAnnotation(annotation.id)}
         alwaysShow={active && theme.alwaysShowAnnotationCards !== false}
-        opacity={theme.annotationCardOpacity ?? 0.9}
+        opacity={theme.annotationCardOpacity ?? 0.8}
         layouts={theme.annotationCardLayouts}
         onLayout={(id, layout) => {
           const state = useReaderStore.getState();

@@ -48,6 +48,7 @@ import { toast } from "sonner";
 import { ReaderView } from "../ReaderView";
 import { overlap, ReadingSync } from "../readers/pdf-reading";
 import { animatePDFScroll } from "../readers/pdf-scroll";
+import { layoutSettled } from "../motion";
 import { TranslationPanes } from "./TranslationPanes";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
 import { formulaNumbers } from "./formulaNumbers";
@@ -614,12 +615,30 @@ export function PDFReadingView({
       }
     }
   };
+  // Distant paragraphs are measured from estimated heights (content-visibility)
+  // or before a zoom re-lays the pages, so a focus straight there misses on
+  // the first try. Jump close first, let the layout settle, then focus.
+  const focusRequest = useRef(0);
   const focus = async (location: DocumentLocation) => {
     const block = locationBlock(location);
+    const request = ++focusRequest.current;
+    if (block && !facade.current?.isNear?.(location)) {
+      await go(location);
+      // Reader input while the layout settles supersedes this jump.
+      const operation = explicitFocus.current.operation;
+      await layoutSettled();
+      if (
+        request !== focusRequest.current ||
+        operation !== explicitFocus.current.operation
+      )
+        return;
+    }
     const completed = block
       ? focusBlock(
           block,
-          mode === "translation" || reflow ? "translation" : "source",
+          state.current.mode === "translation" || state.current.reflow
+            ? "translation"
+            : "source",
         )
       : go(location);
     const operation = explicitFocus.current.operation;

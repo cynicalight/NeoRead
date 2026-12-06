@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { Expand, MessageSquarePlus, Sparkles } from "lucide-react";
+import { useSyncExternalStore, type ReactNode } from "react";
+import { Expand, MessageSquarePlus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import type { PDFBlockAction, SelectionAnchor } from "@neoread/core";
 import { CopyButton } from "./CopyButton";
@@ -19,6 +19,27 @@ export function takeBlockActionAnchor() {
   actionAnchor = undefined;
   return anchor;
 }
+/**
+ * Whether an image block carries a note, as the active reader's annotations
+ * say; its toolbar then offers to delete that note.
+ */
+let notedFigure: (block: object) => boolean = () => false;
+const notedListeners = new Set<() => void>();
+export function setNotedFigure(lookup: (block: object) => boolean) {
+  notedFigure = lookup;
+  notedListeners.forEach((listener) => listener());
+  return () => {
+    if (notedFigure !== lookup) return;
+    notedFigure = () => false;
+    notedListeners.forEach((listener) => listener());
+  };
+}
+const subscribeNoted = (listener: () => void) => {
+  notedListeners.add(listener);
+  return () => {
+    notedListeners.delete(listener);
+  };
+};
 /** A block-specific icon action shown before the shared ones. */
 export type BlockTool = {
   action: string;
@@ -39,6 +60,9 @@ export function BlockActions<Block extends { image?: string }>({
   /** Preview, copy and ask-AI; off where only the block's tools apply. */
   shared?: boolean;
 }) {
+  const noted = useSyncExternalStore(subscribeNoted, () =>
+    block.image ? notedFigure(block) : false,
+  );
   const action = (name: PDFBlockAction, label: string, icon: ReactNode) => (
     <Button
       data-block-action={name}
@@ -82,6 +106,9 @@ export function BlockActions<Block extends { image?: string }>({
       {shared &&
         block.image &&
         action("note", "批注此图", <MessageSquarePlus />)}
+      {shared &&
+        noted &&
+        action("removeNote", "删除批注", <Trash2 />)}
       {shared && block.image && action("preview", "放大查看原图", <Expand />)}
       {shared && (
         <CopyButton

@@ -612,7 +612,6 @@ it("focuses the paragraph containing a saved annotation like clicking it", async
     }),
   );
   expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-b1", "parallel");
-  expect(adapter.goTo).not.toHaveBeenCalled();
 });
 
 it("can disable automatic original centering while reading the translation", async () => {
@@ -1130,7 +1129,7 @@ it.each(["原文", "对照"])(
     await click("关闭同步滚动");
     vi.mocked(adapter.focusBlock!).mockClear();
     await act(async () => {
-      void fixture.ready!.focusLocation?.({
+      await fixture.ready!.focusLocation?.({
         type: "pdf",
         page: 1,
         x: 0.1,
@@ -2596,4 +2595,45 @@ it("lets an explicit jump supersede the queued source viewport restore", async (
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("jumps near a distant annotation before focusing it, and focuses a near one directly", async () => {
+  const location = { type: "pdf" as const, page: 1, x: 0.1, y: 0.2 };
+  vi.mocked(adapter.goTo).mockClear();
+  vi.mocked(adapter.focusBlock!).mockClear();
+  // Far: a focus measured from unsettled layout misses, so jump first.
+  await act(async () => fixture.ready!.focusLocation?.(location));
+  expect(adapter.goTo).toHaveBeenCalledOnce();
+  expect(vi.mocked(adapter.goTo).mock.invocationCallOrder[0]).toBeLessThan(
+    vi.mocked(adapter.focusBlock!).mock.invocationCallOrder[0],
+  );
+  // Near: no extra jump.
+  vi.mocked(adapter.goTo).mockClear();
+  (adapter as { isNear?: () => boolean }).isNear = () => true;
+  try {
+    await act(async () => fixture.ready!.focusLocation?.(location));
+  } finally {
+    delete (adapter as { isNear?: () => boolean }).isNear;
+  }
+  expect(adapter.goTo).not.toHaveBeenCalled();
+  expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-b1", "source");
+});
+
+it("drops a distant jump's focus when the reader scrolls while it settles", async () => {
+  vi.mocked(adapter.focusBlock!).mockClear();
+  await act(async () => {
+    const jump = fixture.ready!.focusLocation?.({
+      type: "pdf",
+      page: 1,
+      x: 0.1,
+      y: 0.2,
+    });
+    // The jump has landed; the layout is settling.
+    await new Promise(requestAnimationFrame);
+    host
+      .querySelector(".translation-source")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 80 }));
+    await jump;
+  });
+  expect(adapter.focusBlock).not.toHaveBeenCalled();
 });

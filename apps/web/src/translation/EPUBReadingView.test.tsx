@@ -731,3 +731,22 @@ it.each(["原文", "对照"])(
     );
   },
 );
+
+it("loads a distant annotation's chapter before focusing its paragraph", async () => {
+  vi.mocked(adapter.goTo).mockClear();
+  vi.mocked(adapter.focusBlock!).mockClear();
+  await act(async () =>
+    fixture.ready!.focusLocation?.({
+      type: "epub",
+      href: "b.xhtml",
+      blockId: "e-b",
+      start: 0,
+      end: 3,
+    }),
+  );
+  expect(adapter.goTo).toHaveBeenCalledOnce();
+  expect(adapter.focusBlock).toHaveBeenLastCalledWith("e-b", "source");
+  expect(vi.mocked(adapter.goTo).mock.invocationCallOrder[0]).toBeLessThan(
+    vi.mocked(adapter.focusBlock!).mock.invocationCallOrder.at(-1)!,
+  );
+});

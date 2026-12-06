@@ -47,6 +47,7 @@ import { installTranslationSelectionHighlight } from "./selection-highlight";
 import { epubBlocksAt } from "./epub-links";
 import { ReadingSync } from "../readers/pdf-reading";
 import { animatePDFScroll } from "../readers/pdf-scroll";
+import { layoutSettled } from "../motion";
 import { isSelectionToolbar } from "../readers/selection-anchor";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
 import { defaultTheme } from "@neoread/core";
@@ -529,6 +530,23 @@ export function EPUBReadingView({
     const block = epubBlocksAt(location, live.current.blocks)[0];
     if (block) follow(block.id);
   };
+  // Like PDF: jump to the chapter first, so a paragraph far away is laid out
+  // and measured truly, then focus it.
+  const focusLocation = async (location: DocumentLocation) => {
+    await go(location);
+    if (location.type !== "epub") return;
+    const block = epubBlocksAt(location, live.current.blocks)[0];
+    if (!block) return;
+    const operation = translationMotion.current;
+    await layoutSettled();
+    if (operation !== translationMotion.current) return;
+    focusBlock(
+      block.id,
+      live.current.mode === "translation" && !live.current.reflow
+        ? "translation"
+        : "source",
+    );
+  };
   const step = async (direction: number) => {
     if (live.current.mode !== "translation" || live.current.reflow) {
       input("source");
@@ -848,6 +866,7 @@ export function EPUBReadingView({
         }
         const overrides: Partial<ReaderAdapter> = {
           goTo: go,
+          focusLocation,
           next: () => step(1),
           previous: () => step(-1),
           clearSelection: clear,
