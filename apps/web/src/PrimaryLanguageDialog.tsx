@@ -29,18 +29,31 @@ export function PrimaryLanguageDialog({
     <Dialog open={open} onOpenChange={() => {}}>
       <DialogContent showCloseButton={false}>
         <DialogHeader>
-          <DialogTitle>选择你的首语言</DialogTitle>
-          <DialogDescription>
-            <strong className="font-semibold text-foreground">
-              首语言应该选择你的母语，
-            </strong>
-            与首语言相同的文档不会翻译，也只保留原文和重排。之后可在设置 →
-            阅读中更改。
+          <DialogTitle className="flex flex-col gap-0.5">
+            <span>选择你的首语言</span>
+            <span lang="en">Choose your first language</span>
+          </DialogTitle>
+          <DialogDescription className="flex flex-col gap-2">
+            <span>
+              <strong className="font-semibold text-foreground">
+                首语言应该选择你的母语，
+              </strong>
+              与首语言相同的文档不会翻译，也只保留原文和重排。之后可在设置 →
+              阅读中更改。
+            </span>
+            <span lang="en">
+              <strong className="font-semibold text-foreground">
+                Pick your native language.
+              </strong>{" "}
+              Documents already in it are not translated and keep only the
+              original and reflow views. You can change this later in Settings →
+              Reading.
+            </span>
           </DialogDescription>
         </DialogHeader>
         <PrimaryLanguagePicker value={language} onChange={setLanguage} />
         <Button className="w-full" onClick={() => onChoose(language)}>
-          继续
+          继续 / Continue
         </Button>
       </DialogContent>
     </Dialog>
