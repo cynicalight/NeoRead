@@ -263,6 +263,9 @@ func TestBYOKFailedRunContinuesWithoutRepeatingTools(t *testing.T) {
 	if len(history) != 2 || history[0].ID != run.UserMessageID || len(history[1].Tools) != 2 || history[1].Tools[0].Tool != "read_passage" || history[1].Tools[1].Tool != "web_search" || len(history[1].WebSources) != 1 {
 		t.Fatalf("saved history lost checkpoint or duplicated user: %+v", history)
 	}
+	if u := history[1].Usage; u == nil || u.TotalTokens != 20 || u.Calls < 3 {
+		t.Fatalf("continuation lost pre-restart calls: %+v", u)
+	}
 	response = request(t, s, "POST", endpoint, nil)
 	if response.Code != 409 {
 		t.Fatal("completed run continued", response.Code)

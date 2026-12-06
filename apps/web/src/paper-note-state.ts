@@ -1,4 +1,5 @@
 import { api } from "@neoread/api";
+import type { PaperNote } from "@neoread/core";
 import { toast } from "sonner";
 import { reportDiagnostic } from "./diagnostics";
 import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics";
@@ -27,6 +28,9 @@ class PaperNoteState {
   private loading?: Promise<void>;
   private saving?: Promise<string>;
   private merging?: Promise<void>;
+  private externalWrite?: Promise<void>;
+  private editVersion = 0;
+  private confirmedVersion?: number;
   private needsRefresh = false;
   private discarded = false;
   constructor(readonly id: string) {}
@@ -54,6 +58,7 @@ class PaperNoteState {
       !this.loading &&
       !this.saving &&
       !this.merging &&
+      !this.externalWrite &&
       !this.needsRefresh &&
       notes.get(this.id) === this
     )
@@ -69,12 +74,12 @@ class PaperNoteState {
     this.loading = api
       .documentNote(this.id)
       .then((note) => {
-        if (this.discarded) return;
+        if (this.discarded || this.saved !== undefined) return;
         this.saved = note.body;
         this.update({ body: note.body, status: "saved" });
       })
       .catch((error) => {
-        if (this.discarded) return;
+        if (this.discarded || this.saved !== undefined) return;
         this.update({ status: "load-error", error: message(error) });
         throw error;
       })
@@ -86,6 +91,7 @@ class PaperNoteState {
   };
   edit = (body: string) => {
     if (this.discarded || this.saved === undefined) return;
+    if (this.snapshot.body !== body) this.editVersion++;
     // An in-flight PUT may replace the saved text; a concurrent revert must
     // still be written after that request finishes.
     this.pending = body !== this.saved || this.uncertain;
@@ -100,6 +106,7 @@ class PaperNoteState {
   flush = (): Promise<string> => {
     if (this.discarded) return Promise.resolve(this.snapshot.body);
     this.clearTimer();
+    if (this.externalWrite) return this.externalWrite.then(() => this.flush());
     if (this.merging) return this.merging.then(() => this.flush());
     if (this.needsRefresh) return this.refresh().then(() => this.flush());
     if (this.saving) return this.saving;
@@ -123,6 +130,7 @@ class PaperNoteState {
       this.discarded ||
       this.timer !== undefined ||
       this.saving ||
+      this.externalWrite ||
       this.merging ||
       !this.hasPending()
     )
@@ -141,7 +149,7 @@ class PaperNoteState {
     this.loading = api
       .documentNote(this.id)
       .then((remote) => {
-        if (this.discarded) return;
+        if (this.discarded || !this.needsRefresh) return;
         // Count Unicode characters, matching the server's note selection rule.
         const body =
           [...this.snapshot.body].length > [...remote.body].length
@@ -159,7 +167,7 @@ class PaperNoteState {
         this.scheduleSave();
       })
       .catch((error) => {
-        if (this.discarded) return;
+        if (this.discarded || !this.needsRefresh) return;
         // A failed refresh must block stale writes until a successful retry.
         this.update({ status: "load-error", error: message(error) });
         throw error;
@@ -173,6 +181,8 @@ class PaperNoteState {
   merge = (from: string[]): Promise<void> =>
     this.synchronize(() => api.mergeDocuments(this.id, from));
   synchronize = (change: () => Promise<unknown>): Promise<void> => {
+    if (this.externalWrite)
+      return this.externalWrite.then(() => this.synchronize(change));
     if (this.merging) return this.merging;
     this.clearTimer();
     this.merging = Promise.resolve()
@@ -236,10 +246,89 @@ class PaperNoteState {
     this.needsRefresh = false;
     this.update({ status: "saved", error: "" });
   };
+  hasUnsavedChanges = () => !this.discarded && (this.pending || this.uncertain);
+
+  // Let an in-flight PUT finish first, then hold autosave until the proposal
+  // response is reflected in the editor. Edits made during the request survive.
+  static async withExternalWrites<T>(
+    ids: string[],
+    change: () => Promise<T>,
+  ): Promise<T> {
+    if (!ids.length) return change();
+    const entries = [...new Set(ids)].map((id) => {
+      const note = getPaperNote(id);
+      return {
+        note,
+        version: note.editVersion,
+        release: note.subscribe(() => {}),
+      };
+    });
+    let unlock!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      unlock = resolve;
+    });
+    try {
+      // Acquire the selected notes together. Imports may already hold several
+      // notes, so never wait on another operation while holding only a subset.
+      for (;;) {
+        const busy = entries
+          .map(({ note }) => note.externalWrite ?? note.merging ?? note.saving)
+          .filter(Boolean);
+        if (!busy.length) break;
+        await Promise.all(busy);
+      }
+      for (const { note, version } of entries) {
+        note.clearTimer();
+        note.externalWrite = finished;
+        note.confirmedVersion = version;
+      }
+      return await change();
+    } finally {
+      for (const { note, release } of entries) {
+        if (note.externalWrite === finished) {
+          note.externalWrite = undefined;
+          note.confirmedVersion = undefined;
+          note.scheduleSave();
+        }
+        release();
+      }
+      unlock();
+    }
+  }
+  syncExternal(note: PaperNote, force: boolean) {
+    if (this.discarded) return;
+    const editedSinceClick =
+      this.confirmedVersion !== undefined &&
+      this.confirmedVersion !== this.editVersion;
+    const keepDraft = editedSinceClick || (!force && this.hasUnsavedChanges());
+    const body = keepDraft ? this.snapshot.body : note.body;
+    this.saved = note.body;
+    this.needsRefresh = false;
+    this.pending = body !== note.body;
+    this.clearTimer();
+    this.update({ body, status: this.pending ? "dirty" : "saved", error: "" });
+    this.scheduleSave();
+  }
   hasPending = () =>
     !this.discarded &&
-    (this.pending || !!this.saving || !!this.merging || this.needsRefresh);
+    (this.pending ||
+      !!this.saving ||
+      !!this.merging ||
+      !!this.externalWrite ||
+      this.needsRefresh);
 }
+
+export function hasUnsavedPaperNote(id: string) {
+  return notes.get(id)?.hasUnsavedChanges() ?? false;
+}
+export function syncExternalPaperNote(
+  id: string,
+  note: PaperNote,
+  { force = false } = {},
+) {
+  notes.get(id)?.syncExternal(note, force);
+}
+export const withExternalPaperNoteWrites = PaperNoteState.withExternalWrites;
 
 export function getPaperNote(id: string) {
   let note = notes.get(id);

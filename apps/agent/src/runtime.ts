@@ -46,6 +46,7 @@ export interface AgentRequest {
   workspace?: { directory: string; agentDir: string };
   workTrace?: boolean;
   disableRetry?: boolean;
+  cacheRetention?: "none" | "short" | "long";
   system: string;
   model: Model<Api>;
   key: string;
@@ -443,8 +444,10 @@ export async function runAgent(
             input.workTrace && m.stopReason === "toolUse" ? true : undefined,
         });
     }
-    if (event.type === "compaction_end" && event.result?.usage) {
-      emit({ type: "usage", model: model.id, usage: event.result.usage });
+    if (event.type === "compaction_end" && event.result) {
+      emit({ type: "compacted" });
+      if (event.result.usage)
+        emit({ type: "usage", model: model.id, usage: event.result.usage });
     }
     if (event.type === "compaction_start")
       emit({ type: "activity", message: "正在整理对话上下文" });
@@ -611,6 +614,7 @@ async function createState(
     options?: T,
   ) => ({
     ...options,
+    cacheRetention: current.input.cacheRetention ?? options?.cacheRetention ?? "short",
     ...(model.api === "openai-responses" && { maxRetries: 0 }),
     onProviderStreamEvent: async (event: unknown, currentModel: Model<Api>) => {
       current.diagnostics.provider(event);

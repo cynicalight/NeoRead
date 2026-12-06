@@ -267,17 +267,30 @@ export const useReaderStore = create<{
     set((state) => ({ theme: { ...state.theme, ...patch } })),
 }));
 let libraryRevision = 0;
+let documentUpdateRevision = 0;
+/** A proposal returns just the affected documents, including both sides of a relation. */
+export function syncUpdatedDocuments(updated: Document[]) {
+  if (!updated.length) return;
+  ++documentUpdateRevision;
+  const byId = new Map(updated.map((doc) => [doc.id, doc]));
+  useReaderStore.setState((state) => ({
+    documents: state.documents.map((doc) => byId.get(doc.id) ?? doc),
+    active: state.active ? byId.get(state.active.id) ?? state.active : null,
+  }));
+}
 export function forgetLibraryDocuments(ids: string[]) {
   ++libraryRevision;
   forgetProgress(ids);
   const state = useReaderStore.getState();
   state.setDocuments(state.documents.filter((d) => !ids.includes(d.id)));
 }
-export async function refreshLibrary() {
+export async function refreshLibrary(): Promise<void> {
   const revision = ++libraryRevision;
+  const updates = documentUpdateRevision;
   const documents = await api.documents();
-  if (revision === libraryRevision)
-    useReaderStore.getState().setDocuments(documents);
+  if (revision !== libraryRevision) return;
+  if (updates !== documentUpdateRevision) return refreshLibrary();
+  useReaderStore.getState().setDocuments(documents);
 }
 export async function refreshAIConfig() {
   const before = useReaderStore.getState().aiConfig;
