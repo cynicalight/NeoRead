@@ -34,6 +34,7 @@ import { PaperTitleTranslationSettings } from "./PaperTitleTranslationSettings";
 import { LibraryLocationSettings } from "./LibraryLocationSettings";
 import { CommandLineSettings } from "./CommandLineSettings";
 import { PrimaryLanguagePicker } from "./PrimaryLanguagePicker";
+import { choosePrimaryLanguage } from "./neoread-settings";
 import { ProviderIcon, providerLabel } from "./ProviderIdentity";
 import { TaskModels } from "./TaskModels";
 import { APIProfilesForm, APIModelForm } from "./APIAgentForm";
@@ -1102,7 +1103,7 @@ export function Settings({
               <div className="mt-3">
                 <PrimaryLanguagePicker
                   value={theme.primaryLanguage === "en" ? "en" : "zh"}
-                  onChange={(primaryLanguage) => setTheme({ primaryLanguage })}
+                  onChange={choosePrimaryLanguage}
                 />
               </div>
             </section>

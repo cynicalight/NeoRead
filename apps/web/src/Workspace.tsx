@@ -1766,7 +1766,7 @@ export function Workspace({
                 <IconButton label="加入对话" onClick={addQuote}>
                   <Quote />
                 </IconButton>
-                {!sourceReflow && (
+                {!sourceReflow && !nativeLanguage && (
                   <IconButton
                     label="划词翻译"
                     onClick={() => {

@@ -325,7 +325,12 @@ func (s *Server) documentLanguage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "文档不存在")
 		return
 	}
-	target := s.primaryLanguage()
+	// The reader names the language it is showing, so a choice still waiting
+	// for its settings save is not answered with the previous language.
+	target := r.URL.Query().Get("language")
+	if !validPrimaryLanguage(target) {
+		target = s.primaryLanguage()
+	}
 	samples := [][]string{}
 	cachePath := filepath.Join(s.Store.Root, "cache", d.ID, "language-sample.json")
 	signature := ""

@@ -643,10 +643,11 @@ export const api = {
   blocks: (id: string, signal?: AbortSignal) =>
     request<PDFBlock[]>(`/api/documents/${id}/blocks`, { signal }),
   /** Whether the document already reads in the reader's first language. */
-  documentLanguage: (id: string, signal?: AbortSignal) =>
-    request<{ sameLanguage: boolean }>(`/api/documents/${id}/language`, {
-      signal,
-    }),
+  documentLanguage: (id: string, language: "zh" | "en", signal?: AbortSignal) =>
+    request<{ sameLanguage: boolean }>(
+      `/api/documents/${id}/language?language=${language}`,
+      { signal },
+    ),
   aiConfig: (signal?: AbortSignal) =>
     request<AIConfig>("/api/ai/config", { signal }),
   agentQuota: (provider: "codex" | "claude", signal?: AbortSignal) =>

@@ -71,6 +71,12 @@ func TestPDFLanguageCacheRefreshesAfterParseAndLanguageChange(t *testing.T) {
 	if got := read(); got.SameLanguage {
 		t.Fatal(got)
 	}
+	// A language the reader chose but has not saved yet wins over the setting.
+	out := request(t, s, "GET", "/api/documents/doc/language?language=zh", nil)
+	var chosen languageEstimate
+	if out.Code != 200 || json.Unmarshal(out.Body.Bytes(), &chosen) != nil || !chosen.SameLanguage {
+		t.Fatal("requested language ignored", out.Body.String())
+	}
 }
 
 func TestEPUBLanguageOnlyReadsSampledChapters(t *testing.T) {

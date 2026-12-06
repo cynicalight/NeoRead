@@ -20,7 +20,11 @@ export function useDocumentLanguage(doc: Document, processing?: Processing) {
     const timer = setTimeout(() => {
       void (async () => {
         try {
-          const value = await api.documentLanguage(doc.id, controller.signal);
+          const value = await api.documentLanguage(
+            doc.id,
+            language,
+            controller.signal,
+          );
           if (!controller.signal.aborted)
             setResult({ revision, same: value.sameLanguage === true });
         } catch {

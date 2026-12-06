@@ -1,5 +1,8 @@
 import { useShortcut, loadBindings, isMac } from "./shortcuts/shortcuts";
-import { useSaveReaderSettings } from "./neoread-settings";
+import {
+  choosePrimaryLanguage,
+  useSaveReaderSettings,
+} from "./neoread-settings";
 import { Activity, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
@@ -1131,7 +1134,7 @@ export function App() {
         />
         <PrimaryLanguageDialog
           open={settingsHydrated && !theme.primaryLanguage}
-          onChoose={(primaryLanguage) => setTheme({ primaryLanguage })}
+          onChoose={choosePrimaryLanguage}
         />
         {!window.neoreadDesktop?.setCitationVisible && <CiteHost />}
         <NoteImagePreviewHost />
