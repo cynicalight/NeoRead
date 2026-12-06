@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import {
   AlertDialog,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -34,7 +33,7 @@ export function OCRHost() {
       open={candidates.length > 0}
       onOpenChange={(open) => !open && close()}
     >
-      <AlertDialogContent>
+      <AlertDialogContent showCloseButton>
         <AlertDialogHeader>
           <AlertDialogTitle>重新识别扫描页？</AlertDialogTitle>
           <AlertDialogDescription>
@@ -61,8 +60,7 @@ export function OCRHost() {
             </li>
           ))}
         </ul>
-        <AlertDialogFooter>
-          <AlertDialogCancel>暂不</AlertDialogCancel>
+        <AlertDialogFooter variant="action">
           <Button
             disabled={chosen.length === 0}
             onClick={() => confirmReparse(chosen.map((doc) => doc.id))}
