@@ -40,6 +40,10 @@ import {
   blockRange,
   resolveEPUBLocation,
 } from "./epub-web-location";
+import {
+  flashReferenceRanges,
+  quoteRange,
+} from "../translation/reflow-reference";
 import { EPUBBlockOverlay, epubBlockRect } from "./epub-block-focus";
 import "./epub-web.css";
 
@@ -1175,6 +1179,19 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     layer.setAttribute("aria-hidden", "true");
     layer.replaceChildren(...markers);
     if (layer.parentElement !== this.container) this.container.append(layer);
+  }
+  flashReference(location: DocumentLocation, text: string) {
+    if (location.type !== "epub" || this.disposed) return;
+    const ranges = resolveEPUBLocation(location, this.blocks)
+      .map((slice) => blockRange(this.container, slice))
+      .filter((range): range is Range => !!range);
+    // Older chapter-only citations can still identify their excerpt by text.
+    if (!ranges.length) {
+      const chapter = this.chapter(location.href);
+      const match = chapter && quoteRange(chapter.node, location.quote || text);
+      if (match) ranges.push(match);
+    }
+    flashReferenceRanges(ranges);
   }
   async focusEPUBLocations(locations: EPUBLocation[]) {
     // Every pointer, wheel and key input clears focus; most have none to clear.

@@ -2127,6 +2127,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/annotations/{annotation}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the assistant answer bound to this question in document or library chat */
+        get: operations["annotationAnswer"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/annotations/{annotation}": {
         parameters: {
             query?: never;
@@ -2656,38 +2673,11 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": {
-                        /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
-                        attachments?: string[];
-                        /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
-                        userMessageId?: string;
-                        prompt: string;
-                        /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
-                        skill?: string;
-                        context: string;
-                        /** @description Reading position captured when sending the question. Navigation context only; does not attach page text or establish evidence. */
-                        readingLocation?: components["schemas"]["DocumentLocation"];
-                        references?: {
-                            text: string;
-                            /** @enum {unknown} */
-                            kind?: "selection" | "section";
-                            location: components["schemas"]["DocumentLocation"];
-                            sourceId?: string;
-                            blockId?: string;
-                            pageImage?: components["schemas"]["PageImageEvidence"];
-                            corpusRevision?: string;
-                            contentHash?: string;
-                            /** @enum {string} */
-                            precision?: "page" | "block" | "paragraph";
-                        }[];
-                        /** @description Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration. */
-                        webSearch?: boolean;
-                    };
+                    "application/json": components["schemas"]["ChatRequest"];
                 };
             };
             responses: {
-                /** @description SSE v1: status, delta, fallback, error, done. See ChatStreamEvent. done is sent once only after confirmed upstream completion and successful assistant persistence. Fallback is allowed only before the first text delta. Disconnect cancels upstream; missing done requires checking messages, never automatic POST replay. */
+                /** @description SSE v1: status, delta, fallback, optional proposal and usage events, error, done. See ChatStreamEvent. done is sent once only after confirmed upstream completion and successful assistant persistence. Fallback is allowed only before the first text delta. Disconnect cancels upstream; missing done requires checking messages, never automatic POST replay. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -5143,6 +5133,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         body: string;
+                        /** @description Last observed note timestamp, or an empty string if no note exists yet. */
+                        expectedUpdatedAt?: string;
                     };
                 };
             };
@@ -5159,6 +5151,23 @@ export interface paths {
                         };
                     };
                 };
+                /** @description The note changed since the supplied timestamp */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: string;
+                            /** @constant */
+                            code: "note_conflict";
+                            note: {
+                                body: string;
+                                updatedAt: string;
+                            };
+                        };
+                    };
+                };
                 /** @description Error */
                 default: {
                     headers: {
@@ -5171,6 +5180,144 @@ export interface paths {
             };
         };
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/proposals/{proposalId}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply selected proposal items */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    proposalId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": components["schemas"]["ApplyChatProposalRequest"];
+                };
+            };
+            responses: {
+                /** @description Confirmation result. Item conflicts are recorded in the proposal. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ApplyChatProposalResult"];
+                    };
+                };
+                /** @description Unknown proposal */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Proposal already processed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/proposals/{proposalId}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                proposalId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss a pending proposal or the remaining items of a partially applied proposal */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    proposalId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Dismissed proposal */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DismissChatProposalResult"];
+                    };
+                };
+                /** @description Unknown proposal */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Proposal already processed */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -5225,6 +5372,187 @@ export interface paths {
                 };
             };
         };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/chat-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["libraryChatSessions"];
+        put?: never;
+        post: operations["createLibraryChatSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/chat-sessions/{session}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["deleteLibraryChatSession"];
+        options?: never;
+        head?: never;
+        patch: operations["updateLibraryChatSession"];
+        trace?: never;
+    };
+    "/api/library/chat-sessions/{session}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["libraryChatMessages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/chat-sessions/{session}/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["streamLibraryChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-runs/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List globally active AI chat runs and current concurrency slot usage */
+        get: operations["activeChatRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-runs/{run}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop one active document or library chat run by run ID */
+        post: operations["stopActiveChatRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-runs/{run}/steer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inject a mid-run steering instruction into an active Pi chat run */
+        post: operations["steerActiveChatRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/chat-sessions/{session}/chat/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["stopLibraryChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/chat-sessions/{session}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fork a library chat session up to an optional historical message */
+        post: operations["forkLibraryChatSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/chat-sessions/{session}/compact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compact stored conversation context for an idle library chat session */
+        post: operations["compactLibraryChatSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/chat-runs/{run}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["streamLibraryChatRun"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5563,34 +5891,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": {
-                        /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
-                        attachments?: string[];
-                        /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
-                        userMessageId?: string;
-                        prompt: string;
-                        /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
-                        skill?: string;
-                        context: string;
-                        /** @description Reading position captured when sending the question. Navigation context only; does not attach page text or establish evidence. */
-                        readingLocation?: components["schemas"]["DocumentLocation"];
-                        references?: {
-                            text: string;
-                            /** @enum {unknown} */
-                            kind?: "selection" | "section";
-                            location: components["schemas"]["DocumentLocation"];
-                            sourceId?: string;
-                            blockId?: string;
-                            pageImage?: components["schemas"]["PageImageEvidence"];
-                            corpusRevision?: string;
-                            contentHash?: string;
-                            /** @enum {string} */
-                            precision?: "page" | "block" | "paragraph";
-                        }[];
-                        /** @description Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration. */
-                        webSearch?: boolean;
-                    };
+                    "application/json": components["schemas"]["ChatRequest"];
                 };
             };
             responses: {
@@ -5620,6 +5921,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/chat-sessions/{session}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Fork a document chat session up to an optional historical message */
+        post: operations["forkDocumentChatSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{id}/chat-sessions/{session}/compact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compact stored conversation context for an idle document chat session */
+        post: operations["compactDocumentChatSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/chat-sessions/{session}/runs/{run}/continue": {
         parameters: {
             query?: never;
@@ -5629,7 +5964,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Continue this run from its persisted Pi checkpoint without repeating the user message */
+        /** Continue this run from its persisted Pi checkpoint, optionally adding a follow-up prompt or switching to the active model */
         post: {
             parameters: {
                 query?: never;
@@ -5641,7 +5976,14 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        prompt?: string;
+                        allowProviderSwitch?: boolean;
+                    };
+                };
+            };
             responses: {
                 /** @description Continuation accepted; same logical run identity */
                 202: {
@@ -6124,11 +6466,124 @@ export interface components {
             /** @description True only after the user confirms replacing the existing file. */
             overwrite: boolean;
         };
+        ChatRequest: {
+            mentions?: components["schemas"]["ChatMention"][];
+            /** @enum {unknown} */
+            provider: "codex" | "claude" | "kimi" | "api";
+            attachments?: string[];
+            /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, mentions, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
+            userMessageId?: string;
+            prompt: string;
+            /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
+            skill?: string;
+            context: string;
+            /** @description Reading position captured when sending the question. Navigation context only; does not attach page text or establish evidence. */
+            readingLocation?: components["schemas"]["DocumentLocation"];
+            references?: {
+                text: string;
+                /** @enum {unknown} */
+                kind?: "selection" | "section";
+                location: components["schemas"]["DocumentLocation"];
+                sourceId?: string;
+                documentId?: string;
+                fingerprint?: string;
+                blockId?: string;
+                pageImage?: components["schemas"]["PageImageEvidence"];
+                corpusRevision?: string;
+                contentHash?: string;
+                /** @enum {string} */
+                precision?: "page" | "block" | "paragraph";
+            }[];
+            /** @description Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration. */
+            webSearch?: boolean;
+        };
+        /** @description A user-selected reference. Text fields exclude control characters. Limits count Unicode code points. */
+        ChatMention: {
+            /** @enum {string} */
+            kind: "document" | "folder" | "tag" | "smart_category";
+            id?: string;
+            value?: string;
+            label: string;
+        };
+        ApplyChatProposalRequest: {
+            /** @description Omit to confirm pending items. Explicitly select a skipped or failed item to retry it. */
+            selectedItemIds?: string[];
+            /** @description Explicitly overwrite a concurrently changed note using the reviewed body. */
+            forceNoteOverwrite?: boolean;
+        };
+        ApplyChatProposalResult: {
+            proposal: components["schemas"]["ActionProposal"];
+            updatedDocuments: components["schemas"]["Document"][];
+            updatedNotes: {
+                documentId: string;
+                body: string;
+                updatedAt: string;
+            }[];
+            updatedAnnotations: components["schemas"]["Annotation"][];
+        };
+        DismissChatProposalResult: {
+            proposal: components["schemas"]["ActionProposal"];
+        };
+        /** @enum {string} */
+        ActionProposalKind: "paper_edits" | "note_update" | "annotation";
+        /** @enum {string} */
+        ActionProposalStatus: "pending" | "applied" | "partial" | "dismissed";
+        ActionProposalItem: {
+            id: string;
+            documentId: string;
+            kind: components["schemas"]["ActionProposalKind"];
+            /** @enum {string} */
+            status?: "pending" | "applied" | "skipped" | "failed";
+            summary: string;
+            reason?: string;
+            payload: {
+                [key: string]: unknown;
+            };
+            before?: {
+                [key: string]: unknown;
+            };
+            after?: {
+                [key: string]: unknown;
+            };
+            /** @description Values of conflicting fields at the last confirmation attempt. */
+            current?: {
+                [key: string]: unknown;
+            };
+            error?: string;
+        };
+        ActionProposal: {
+            id: string;
+            kind: components["schemas"]["ActionProposalKind"];
+            status: components["schemas"]["ActionProposalStatus"];
+            title?: string;
+            items: components["schemas"]["ActionProposalItem"][];
+            createdAt: string;
+            appliedAt?: string;
+            error?: string;
+        };
+        ChatTurnUsage: {
+            model?: string;
+            /** @description Includes cache reads and writes. */
+            inputTokens: number;
+            /** @description Input tokens including cache reads and writes in the last model call. */
+            lastInputTokens?: number;
+            /** @description Effective context window of the last model call, in tokens. */
+            contextWindow?: number;
+            outputTokens: number;
+            totalTokens: number;
+            cachedInputTokens?: number;
+            cacheWriteInputTokens?: number;
+            calls?: number;
+            elapsedMs?: number;
+        };
         Message: {
             id: string;
             documentId: string;
             /** @enum {unknown} */
             role: "user" | "assistant";
+            mentions?: components["schemas"]["ChatMention"][];
+            proposals?: components["schemas"]["ActionProposal"][];
+            usage?: components["schemas"]["ChatTurnUsage"];
             content: string;
             /** @description Name of the local skill explicitly selected for this user question. */
             skill?: string;
@@ -6150,6 +6605,8 @@ export interface components {
                 kind?: "selection" | "section";
                 location: components["schemas"]["DocumentLocation"];
                 sourceId?: string;
+                documentId?: string;
+                fingerprint?: string;
                 blockId?: string;
                 pageImage?: components["schemas"]["PageImageEvidence"];
                 corpusRevision?: string;
@@ -6199,6 +6656,14 @@ export interface components {
         };
         /** @description Decoded SSE event union for documentation and generated types only. Wire uses event: NAME and data: JSON lines; no envelope is transmitted. Append delta text verbatim. Only done confirms successful persistence. EOF is not completion. After error/done ignore late data. No automatic POST replay. */
         ChatStreamEvent: {
+            /** @constant */
+            event: "proposal";
+            data: components["schemas"]["ActionProposal"];
+        } | {
+            /** @constant */
+            event: "usage";
+            data: components["schemas"]["ChatTurnUsage"];
+        } | {
             /** @constant */
             event: "read_sources";
             data: {
@@ -6693,6 +7158,54 @@ export interface components {
             startedAt: string;
             finishedAt?: string;
         };
+        /** @description Resolved for every new turn. all includes live PDF and EPUB documents, filtered intersects the selected folder and tags with the smart category, and custom starts from the explicit document IDs. Explicit IDs and turn mentions add documents. */
+        LibraryChatScope: {
+            /** @enum {unknown} */
+            mode: "all" | "filtered" | "custom";
+            documentIds?: string[];
+            folder?: string;
+            tags?: string[];
+            smartCategoryId?: string;
+            /** @description Display only. Never used to identify or list sessions. */
+            label?: string;
+        };
+        LibraryChatPatch: {
+            title?: string;
+            scope?: components["schemas"]["LibraryChatScope"];
+        };
+        LibraryChatCreate: components["schemas"]["LibraryChatPatch"] & {
+            id?: string;
+            creationToken?: string;
+        };
+        LibraryChatSession: {
+            id: string;
+            title: string;
+            provider: string;
+            scope: components["schemas"]["LibraryChatScope"];
+            createdAt: string;
+            updatedAt: string;
+            latestRun?: components["schemas"]["ChatRun"];
+        };
+        LibraryChatMessages: {
+            messages: components["schemas"]["Message"][];
+            latestRun: components["schemas"]["ChatRun"] | null;
+        };
+        LibraryChatRequest: {
+            userMessageId?: string;
+            question?: string;
+            webSearch?: boolean;
+            skill?: string;
+            mentions?: components["schemas"]["ChatMention"][];
+            /** @enum {unknown} */
+            effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+            regenerate?: boolean;
+            continueRunId?: string;
+            /** @description Additional user instruction to send with the saved checkpoint on continuation. */
+            continuationPrompt?: string;
+        } | unknown | {
+            /** @constant */
+            regenerate: true;
+        } | unknown;
         ChatWorkspace: {
             id: string;
             directory: string;
@@ -6788,6 +7301,29 @@ export interface components {
             publishedAt?: string;
             truncated?: boolean;
         };
+        ActiveChatRun: {
+            id: string;
+            sessionId: string;
+            sessionTitle?: string;
+            /** @enum {unknown} */
+            kind: "document" | "library";
+            documentId?: string;
+            documentTitle?: string;
+            provider: string;
+            startedAt: string;
+        };
+        ForkSessionRequest: {
+            upToMessageId?: string;
+            title?: string;
+            excludeMessage?: boolean;
+        };
+        CompactSessionResult: {
+            ok: boolean;
+            beforeTokens: number;
+            afterTokens: number;
+            savedTokens: number;
+            compactedTurns: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -6796,4 +7332,541 @@ export interface components {
     pathItems: never;
 }
 export type $defs = Record<string, never>;
-export type operations = Record<string, never>;
+export interface operations {
+    annotationAnswer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                annotation: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Linked answer */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Message"];
+                };
+            };
+            /** @description Question or linked answer unavailable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    libraryChatSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryChatSession"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createLibraryChatSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["LibraryChatCreate"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryChatSession"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteLibraryChatSession: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Discard only the unmodified empty session owned by this creation token. */
+                "X-NeoRead-Discard-Creation"?: string;
+            };
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateLibraryChatSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryChatPatch"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryChatSession"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    libraryChatMessages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryChatMessages"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    streamLibraryChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Managed chat SSE. Reconnecting replays the run from the start. */
+            200: {
+                headers: {
+                    /** @description Use this run ID for replay. */
+                    "X-NeoRead-Run-ID"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    activeChatRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active chat runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        maxConcurrency: number;
+                        runs: components["schemas"]["ActiveChatRun"][];
+                    };
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    stopActiveChatRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Stop acknowledgement */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                        stopped: boolean;
+                    };
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    steerActiveChatRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    text: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Steer queued */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            /** @description Run finished, unsupported, or invalid text */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    stopLibraryChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        ok: boolean;
+                    };
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    forkLibraryChatSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ForkSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Forked library session */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryChatSession"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    compactLibraryChatSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Compaction summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactSessionResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    streamLibraryChatRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Managed chat SSE. Reconnecting replays the run from the start. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    forkDocumentChatSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ForkSessionRequest"];
+            };
+        };
+        responses: {
+            /** @description Forked document session */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentChatSession"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    compactDocumentChatSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                session: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Compaction summary */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactSessionResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+}

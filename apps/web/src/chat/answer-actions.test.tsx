@@ -56,3 +56,77 @@ it("keeps the copy icon when copying fails", async () => {
   expect(row().hasAttribute("data-copied")).toBe(false);
   expect(button().getAttribute("aria-label")).toBe("复制回答");
 });
+
+it("shows usage beside the time with Chinese token details", async () => {
+  expect(row().textContent).not.toContain("tokens");
+  await act(async () =>
+    root.render(
+      <AnswerActions
+        content="answer"
+        timestamp={new Date(0)}
+        usage={{
+          model: "fixture",
+          inputTokens: 10000,
+          outputTokens: 2372,
+          totalTokens: 12372,
+          cachedInputTokens: 8150,
+          cacheWriteInputTokens: 200,
+          elapsedMs: 2345,
+        }}
+      />,
+    ),
+  );
+  const usage = row().querySelector("time + span")!;
+  expect(usage.textContent).toBe("12.4k tokens · 缓存 82%");
+  expect(usage.getAttribute("title")).toBe(
+    "模型 fixture\n输入 10,000 tokens\n输出 2,372 tokens\n缓存读取 8,150 tokens\n缓存写入 200 tokens\n耗时 2.3 秒",
+  );
+});
+it.each([
+  [0, 0, ""],
+  [800, 0, ""],
+  [800, 810, " · 缓存 100%"],
+])(
+  "renders small totals and bounds cache percentages (%i, %i)",
+  async (input, cached, suffix) => {
+    await act(async () =>
+      root.render(
+        <AnswerActions
+          content="answer"
+          usage={{
+            inputTokens: Number(input),
+            outputTokens: 850 - Number(input),
+            totalTokens: 850,
+            cachedInputTokens: Number(cached),
+          }}
+        />,
+      ),
+    );
+    expect(row().textContent).toBe("850 tokens" + suffix);
+  },
+);
+
+it("invokes save-to-note and export-markdown callbacks", async () => {
+  const onSaveToNote = vi.fn();
+  const onExportMarkdown = vi.fn();
+  await act(async () =>
+    root.render(
+      <AnswerActions
+        content="answer"
+        onSaveToNote={onSaveToNote}
+        noteTargets={[{ id: "paper-1", title: "Paper 1" }]}
+        onExportMarkdown={onExportMarkdown}
+      />,
+    ),
+  );
+  const saveButton = row().querySelector<HTMLButtonElement>(
+    'button[aria-label="保存为论文笔记"]',
+  )!;
+  const exportButton = row().querySelector<HTMLButtonElement>(
+    'button[aria-label="导出带链接 Markdown"]',
+  )!;
+  await act(async () => saveButton.click());
+  await act(async () => exportButton.click());
+  expect(onSaveToNote).toHaveBeenCalledWith("paper-1");
+  expect(onExportMarkdown).toHaveBeenCalledTimes(1);
+});

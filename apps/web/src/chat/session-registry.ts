@@ -34,6 +34,7 @@ export function getChatSession(
       () => latestRun(signal),
     );
   const io: ChatTransport = {
+    supportsProviderSwitch: true,
     messages: (_id, signal) =>
       api.sessionMessages(documentId, sessionId, signal),
     latestRun,
@@ -41,13 +42,15 @@ export function getChatSession(
       run = active;
       await watch(active, signal, emit);
     },
-    continueRun: async (active, signal, emit) => {
+    continueRun: async (active, signal, emit, options) => {
       run = active;
       // Let the POST acceptance resolve before server cancellation, just like a new run.
       // Aborting the viewer stream must not hide a successfully accepted continuation.
-      starting = api
-        .continueChatRun(documentId, sessionId, active.id)
-        .catch(async (error) => {
+      starting = (
+        options
+          ? api.continueChatRun(documentId, sessionId, active.id, undefined, options)
+          : api.continueChatRun(documentId, sessionId, active.id)
+      ).catch(async (error) => {
           // The accepted continuation can outlive a lost POST response; only attach,
           // never issue another continuation or create a new question automatically.
           if (
@@ -92,6 +95,13 @@ export function getChatSession(
         starting = undefined;
         if (!signal.aborted) void refreshAIConfig().catch(() => {});
       }
+    },
+    steer: async (text) => {
+      const active = starting
+        ? await starting.catch(() => run ?? latestRun())
+        : (run ?? (await latestRun()));
+      if (!active) throw new Error("当前没有运行中的回答");
+      await api.steerChatRun(active.id, text);
     },
     cancel: async () => {
       const active = starting

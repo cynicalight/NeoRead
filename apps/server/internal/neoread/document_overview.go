@@ -79,23 +79,28 @@ func (s *Server) currentOverview(ctx context.Context, c *documentCorpus) (*docum
 	return &o, nil
 }
 func (s *Server) overviewState(ctx context.Context, documentID string) (documentOverview, error) {
-	d, err := s.Store.Document(documentID)
+	d, err := s.Store.documentContext(ctx, documentID)
 	if err != nil || d.DeletedAt != "" {
 		return documentOverview{}, sql.ErrNoRows
 	}
+	return s.overviewForDocument(ctx, d, true)
+}
+
+func (s *Server) overviewForDocument(ctx context.Context, d Document, withDetails bool) (documentOverview, error) {
+	documentID := d.ID
 	o, err := s.Store.loadOverview(ctx, documentID)
 	if err != nil {
 		return o, err
 	}
 	if o.Revision != "" {
 		var revision, fingerprint, corpusBody string
-		e := s.Store.DB.QueryRowContext(ctx, "SELECT revision,fingerprint,body FROM document_corpora WHERE document_id=?", documentID).Scan(&revision, &fingerprint, &corpusBody)
+		e := s.Store.DB.QueryRowContext(ctx, "SELECT revision,fingerprint,CASE WHEN ? THEN body ELSE '' END FROM document_corpora WHERE document_id=?", withDetails, documentID).Scan(&revision, &fingerprint, &corpusBody)
 		current, fe := s.corpusFingerprint(d)
 		if e != nil || fe != nil || o.Revision != revision || fingerprint != current || o.Version != overviewVersion {
 			o.Status = "stale"
 			o.Stale = true
 		}
-		if !o.Stale && o.Content != nil {
+		if withDetails && !o.Stale && o.Content != nil {
 			wanted := map[string]bool{}
 			for _, point := range append(append([]overviewPoint{}, o.Content.Findings...), o.Content.Limitations...) {
 				for _, block := range point.BlockIDs {
@@ -112,14 +117,16 @@ func (s *Server) overviewState(ctx context.Context, documentID string) (document
 			}
 		}
 	}
-	var draft string
-	if e := s.Store.DB.QueryRowContext(ctx, "SELECT body FROM document_overview_drafts WHERE document_id=?", documentID).Scan(&draft); e == nil {
-		var progress documentOverview
-		if json.Unmarshal([]byte(draft), &progress) == nil {
-			o.CompiledPassages, o.TotalPassages = progress.CompiledPassages, progress.TotalPassages
+	if withDetails {
+		var draft string
+		if e := s.Store.DB.QueryRowContext(ctx, "SELECT body FROM document_overview_drafts WHERE document_id=?", documentID).Scan(&draft); e == nil {
+			var progress documentOverview
+			if json.Unmarshal([]byte(draft), &progress) == nil {
+				o.CompiledPassages, o.TotalPassages = progress.CompiledPassages, progress.TotalPassages
+			}
+		} else if !errors.Is(e, sql.ErrNoRows) {
+			return o, e
 		}
-	} else if !errors.Is(e, sql.ErrNoRows) {
-		return o, e
 	}
 	var status, message string
 	err = s.Store.DB.QueryRowContext(ctx, "SELECT status,error FROM document_overview_jobs WHERE document_id=?", documentID).Scan(&status, &message)

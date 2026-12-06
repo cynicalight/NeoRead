@@ -765,17 +765,16 @@ func (c *chatInput) libraryAnnotations(ctx context.Context, raw json.RawMessage,
 		value.Quote, value.Note = documentExcerpt(a.Quote, 1000), documentExcerpt(a.Note, 1500)
 		value.Location = json.RawMessage(jsonText(compactDocumentLocation(a.Location)))
 		if a.AnswerID != "" {
-			var answer string
-			err := store.DB.QueryRowContext(ctx, "SELECT COALESCE(json_extract(body,'$.content'),'') FROM messages WHERE id=? AND document_id=? AND json_extract(body,'$.role')='assistant'", a.AnswerID, d.ID).Scan(&answer)
+			answer, err := store.annotationAnswer(ctx, d.ID, a.ID)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return nil, libraryFailure("read_annotation_answer", "annotation_answer_read_failed", "读取批注关联的回答失败。")
 			}
-			if strings.TrimSpace(answer) == "" {
+			if strings.TrimSpace(answer.Content) == "" {
 				missingAnswers++
 			} else {
 				attachedAnswers++
 			}
-			value.Answer = documentExcerpt(answer, 2500)
+			value.Answer = documentExcerpt(answer.Content, 2500)
 		}
 		items = append(items, value)
 		report.resources = append(report.resources, LibraryResource{Kind: "annotation", DocumentID: d.ID, Title: d.Title, Label: documentExcerpt(a.Quote, 96), AnnotationID: a.ID})
