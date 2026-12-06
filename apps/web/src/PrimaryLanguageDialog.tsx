@@ -34,7 +34,7 @@ export function PrimaryLanguageDialog({
             <strong className="font-semibold text-foreground">
               首语言应该选择你的母语，
             </strong>
-            与首语言相同的文档不会翻译，也只保留原文的阅读模式。之后可在设置 →
+            与首语言相同的文档不会翻译，也只保留原文和重排。之后可在设置 →
             阅读中更改。
           </DialogDescription>
         </DialogHeader>
