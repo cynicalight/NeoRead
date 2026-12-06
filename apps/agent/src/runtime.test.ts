@@ -12,6 +12,7 @@ import {
   SessionManager,
   type FileEntry,
 } from "@earendil-works/pi-coding-agent";
+import { expectCompletedCallback } from "../test/login-callback";
 import { traceResult } from "./work-trace";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -2280,24 +2281,17 @@ test.each([200, 400])(
         4000,
         "SDK did not settle browser login",
       );
-      expect((await callback!).status).toBe(200);
+      const response = await callback!;
+      expect(response.status).toBe(200);
       const [code] = await bounded(
         exited,
         1000,
         "Login credentials are saved but the worker stays alive waiting for the browser socket",
       );
-      expect(
-        diagnostics
-          .filter((event) => event.kind === "callback")
-          .map((event) => event.stage),
-      ).toEqual([
-        "listen_start",
-        "listening",
-        "received",
-        "accepted",
-        "completed",
-        "close_requested",
-      ]);
+      expectCompletedCallback(
+        diagnostics.filter((event) => event.kind === "callback"),
+        response,
+      );
       if (tokenStatus === 400)
         expect(diagnostics).toContainEqual(
           expect.objectContaining({
