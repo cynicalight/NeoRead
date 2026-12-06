@@ -152,7 +152,7 @@ beforeEach(() => {
       }
     },
   );
-  vi.stubGlobal("CSS", { highlights: registry });
+  vi.stubGlobal("CSS", { highlights: registry, escape: String });
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -900,4 +900,57 @@ it("anchors noted reflow highlights above their paragraph's right edge", async (
   await act(async () => root.unmount());
   root = createRoot(host);
   expect(pane.querySelector(".neoread-card-layer")).toBeNull();
+});
+
+const figureNote: Annotation = {
+  id: "figure",
+  documentId: "doc",
+  kind: "highlight",
+  quote: "",
+  note: "图片批注",
+  color: "#6cc58c",
+  createdAt: "",
+  location: { type: "epub", href: "other.xhtml", blockId: "img", start: 0, end: 0 },
+};
+const addBadge = () => {
+  const badge = document.createElement("button");
+  badge.className = "figure-note-marker";
+  badge.setAttribute("data-figure-note", "figure");
+  host.querySelector("section")!.append(badge);
+  return badge;
+};
+
+it("anchors image-block notes above their block's right edge", async () => {
+  await act(async () => root.render(<App reflow annotations={[figureNote]} />));
+  addBadge();
+  const found = noteAnchor("figure")!;
+  expect(found.container.parentElement).toBe(
+    host.querySelector(".translation-document"),
+  );
+  // The section is 100px wide from x = 0.
+  expect(found.topRight!.getBoundingClientRect()).toMatchObject({ x: 100, y: 0 });
+  // A badge whose note was cleared shows no card.
+  await act(async () =>
+    root.render(<App reflow annotations={[{ ...figureNote, note: "" }]} />),
+  );
+  expect(noteAnchor("figure")).toBeUndefined();
+});
+
+it("keeps a figure badge's hover from being cleared by a pending text dwell", async () => {
+  await act(async () => root.render(<App reflow annotations={[figureNote]} />));
+  const badge = addBadge();
+  const move = (target: Element) =>
+    act(async () => {
+      target.dispatchEvent(
+        new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 5 }),
+      );
+    });
+  // Crossing the text schedules a dwell; reaching the badge must cancel it.
+  await move(host.querySelector("[data-source-sentence]")!);
+  await move(badge);
+  events.annotationHover.mockClear();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(200);
+  });
+  expect(events.annotationHover).not.toHaveBeenCalled();
 });

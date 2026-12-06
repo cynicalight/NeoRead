@@ -549,8 +549,13 @@ export function useSentenceMarks(
         clearHover();
         return;
       }
-      // The badge reports its own annotation hover.
-      if (event.target.closest(`[${figureNoteAttribute}]`)) return;
+      // The badge reports its own annotation hover; a pending dwell from the
+      // text around it must not resolve to "no annotation" and close its card.
+      if (event.target.closest(`[${figureNoteAttribute}]`)) {
+        cancelEnter();
+        pointer.current = undefined;
+        return;
+      }
       pointer.current = {
         target: event.target,
         x: event.clientX,
@@ -728,6 +733,52 @@ export function useSentenceMarks(
         return {
           rect: visible,
           scale: factor > 0 ? factor / (96 / 72) : 1,
+          container: cardLayer(pane),
+          element: end.element,
+          start: end.start,
+          topRight: end.topRight,
+        };
+      }
+      // A note on an image block (figure, table, formula) has no text range;
+      // its card sits above the block, right-aligned, like reflowed text. The
+      // PDF page places its own figure notes.
+      if (
+        !latest.current.annotations.some((a) => a.id === id && a.note?.trim())
+      )
+        return;
+      for (const badge of host.querySelectorAll<HTMLElement>(
+        `[${figureNoteAttribute}~="${CSS.escape(id)}"]`,
+      )) {
+        const pane = badge.closest<HTMLElement>(
+          ".translation-document, .epub-web-reader",
+        );
+        const visible = pane && visibleIn(pane, badge.getBoundingClientRect());
+        if (!pane || !visible) continue;
+        let end = ends.get(id);
+        if (end?.node !== badge) {
+          // Translation rows hold their badge; the EPUB reader lays badges
+          // over its images and tags them with the block.
+          const block = () =>
+            badge.closest("section") ??
+            pane.querySelector(
+              `[data-epub-block=${JSON.stringify(badge.dataset.blockId ?? "")}]`,
+            ) ??
+            badge;
+          const element = live(badge, () => badge.getBoundingClientRect());
+          end = {
+            node: badge,
+            element,
+            start: element,
+            topRight: live(badge, () => {
+              const rect = block().getBoundingClientRect();
+              return new DOMRect(rect.right, rect.top, 0, 0);
+            }),
+          };
+          ends.set(id, end);
+        }
+        return {
+          rect: visible,
+          scale: 1,
           container: cardLayer(pane),
           element: end.element,
           start: end.start,
