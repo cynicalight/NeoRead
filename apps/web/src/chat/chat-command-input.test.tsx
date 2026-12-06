@@ -3,7 +3,7 @@ import { act, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, RequestError, type SkillDraft } from "@neoread/api";
-import type { DocumentChatSession } from "@neoread/core";
+import type { ChatMention, DocumentChatSession } from "@neoread/core";
 import { ChatCommandInput } from "./ChatCommandInput";
 import { createDocumentChatSession } from "./create-session";
 
@@ -46,35 +46,51 @@ const key = async (key: string, init: KeyboardEventInit = {}) => {
   });
 };
 
+const pickMention = vi.fn();
+function Composer({ withMentions = false }: { withMentions?: boolean }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const [value, setValue] = useState("");
+  const [skill, setSkill] = useState<string>();
+  const [mentions, setMentions] = useState<ChatMention[]>([
+    { kind: "folder", value: "论文", label: "论文" },
+    { kind: "tag", value: "待看", label: "待看" },
+  ]);
+  return (
+    <ChatCommandInput
+      documentId="doc"
+      sessionId="session"
+      inputRef={ref}
+      value={value}
+      onChange={setValue}
+      skill={skill}
+      onSkillChange={setSkill}
+      onNew={create}
+      onExit={exit}
+      {...(withMentions && {
+        mentions,
+        onRemoveMention: (index: number) => setMentions((items) => items.filter((_, i) => index !== i)),
+        mentionPopover: <span>选择提及</span>,
+        onMentionKeyDown: (event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            pickMention();
+          }
+        },
+      })}
+      onSend={() => {
+        send({ prompt: value, skill });
+        setValue("");
+        setSkill(undefined);
+      }}
+    />
+  );
+}
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
   vi.mocked(api.skills).mockResolvedValue([
     { name: "review", description: "检查推导", source: "agents" },
   ]);
-  function Composer() {
-    const ref = useRef<HTMLTextAreaElement>(null);
-    const [value, setValue] = useState("");
-    const [skill, setSkill] = useState<string>();
-    return (
-      <ChatCommandInput
-        documentId="doc"
-        sessionId="session"
-        inputRef={ref}
-        value={value}
-        onChange={setValue}
-        skill={skill}
-        onSkillChange={setSkill}
-        onNew={create}
-        onExit={exit}
-        onSend={() => {
-          send({ prompt: value, skill });
-          setValue("");
-          setSkill(undefined);
-        }}
-      />
-    );
-  }
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -163,6 +179,28 @@ it("attaches a removable skill chip to just one question", async () => {
   await type("下一问");
   await key("Enter");
   expect(send).toHaveBeenNthCalledWith(2, { prompt: "下一问", skill: undefined });
+});
+
+it("removes only the selected mention and gives slash commands and IME priority over the picker", async () => {
+  await act(async () => root.render(<Composer withMentions />));
+  const remove = host.querySelector<HTMLButtonElement>('[aria-label="移除提及 待看"]')!;
+  expect(host.textContent).toContain("@论文");
+  expect(host.textContent).toContain("@待看");
+  await act(async () => remove.click());
+  expect(host.textContent).toContain("@论文");
+  expect(host.textContent).not.toContain("@待看");
+  expect(document.activeElement).toBe(input);
+  await type("@论");
+  await key("Enter", { isComposing: true });
+  expect(pickMention).not.toHaveBeenCalled();
+  await key("Enter");
+  expect(pickMention).toHaveBeenCalledOnce();
+  await type("/rev");
+  expect(host.textContent).not.toContain("选择提及");
+  await key("Enter");
+  expect(host.querySelector('[aria-label="移除技能 review"]')).not.toBeNull();
+  expect(pickMention).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
 });
 
 const exampleDraft: SkillDraft = {

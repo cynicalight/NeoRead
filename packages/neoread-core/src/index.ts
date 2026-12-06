@@ -234,6 +234,8 @@ export interface PaperLibraryPreferences {
   columnWidths?: Partial<Record<"title" | PaperColumn, number>>;
   /** Width of the paper detail panel in CSS pixels. */
   detailWidth?: number;
+  /** Width of the library assistant panel in CSS pixels. */
+  agentWidth?: number;
   /** Look up metadata from the DOI or arXiv ID printed in imported PDFs. */
   autoLookup?: boolean;
   citationStyle?: "gb7714" | "apa" | "bibtex" | "ris" | "csl-json";
@@ -717,6 +719,9 @@ export interface Provider {
   status: string;
 }
 export interface SourceReference {
+  /** Owning paper and verified original-file fingerprint for library citations. */
+  documentId?: string;
+  fingerprint?: string;
   /** Rendered page evidence, separate from extracted text. */
   pageImage?: {
     page: number;
@@ -797,11 +802,84 @@ export interface WebSource {
   publishedAt?: string;
   truncated?: boolean;
 }
+export interface ChatTurnUsage {
+  model?: string;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
+  calls?: number;
+  elapsedMs?: number;
+}
+export interface ChatMention {
+  kind: "document" | "folder" | "tag" | "smart_category";
+  id?: string;
+  value?: string;
+  label: string;
+}
+export type ActionProposalKind = "paper_edits" | "note_update" | "annotation";
+export type ActionProposalStatus = "pending" | "applied" | "partial" | "dismissed";
+export interface ActionProposalItem {
+  id: string;
+  documentId: string;
+  kind: ActionProposalKind;
+  status?: "pending" | "applied" | "skipped" | "failed";
+  summary: string;
+  reason?: string;
+  payload: Record<string, unknown>;
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+  current?: Record<string, unknown>;
+  error?: string;
+}
+export interface ActionProposal {
+  id: string;
+  kind: ActionProposalKind;
+  status: ActionProposalStatus;
+  title?: string;
+  items: ActionProposalItem[];
+  createdAt: string;
+  appliedAt?: string;
+  error?: string;
+}
+export interface PaperNote {
+  body: string;
+  updatedAt?: string;
+}
+export interface ApplyChatProposalRequest {
+  selectedItemIds?: string[];
+  forceNoteOverwrite?: boolean;
+}
+export interface ApplyChatProposalResult {
+  proposal: ActionProposal;
+  updatedDocuments: Document[];
+  updatedNotes: { documentId: string; body: string; updatedAt: string }[];
+  updatedAnnotations: Annotation[];
+}
+export interface DismissChatProposalResult {
+  proposal: ActionProposal;
+}
+export interface ChatRequest {
+  provider: string;
+  prompt: string;
+  context: string;
+  mentions?: ChatMention[];
+  userMessageId?: string;
+  skill?: string;
+  webSearch?: boolean;
+  references?: SourceReference[];
+  attachments?: string[];
+  readingLocation?: DocumentLocation;
+}
 export type WorkTimelinePart =
   | { kind: "reasoning" | "commentary"; text: string }
   | { kind: "tool"; toolId: string };
 
 export interface Message {
+  mentions?: ChatMention[];
+  proposals?: ActionProposal[];
+  usage?: ChatTurnUsage;
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
   webSearch?: boolean;
@@ -1144,4 +1222,41 @@ export interface DocumentChatSession {
   createdAt: string;
   updatedAt: string;
   latestRun?: ChatRun;
+}
+
+/** Evaluated for each new turn. Explicit document IDs and turn mentions add to the selected scope. */
+export interface LibraryChatScope {
+  mode: "all" | "filtered" | "custom";
+  documentIds?: string[];
+  folder?: string;
+  tags?: string[];
+  smartCategoryId?: string;
+  /** Display name only. Session identity is independent of category names. */
+  label?: string;
+}
+
+export interface LibraryChatSession extends Omit<
+  DocumentChatSession,
+  "documentId"
+> {
+  scope: LibraryChatScope;
+}
+
+export type LibraryChatRequest = (
+  | { question: string }
+  | { regenerate: true; question?: string }
+  | { continueRunId: string; question?: string }
+) & {
+  userMessageId?: string;
+  webSearch?: boolean;
+  skill?: string;
+  mentions?: ChatMention[];
+  effort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+  regenerate?: boolean;
+  continueRunId?: string;
+};
+
+export interface LibraryChatMessages {
+  messages: Message[];
+  latestRun: ChatRun | null;
 }

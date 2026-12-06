@@ -70,30 +70,30 @@ type Server struct {
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
 	// conversionMu guards conversionRuns, the image conversions in flight.
-	conversionMu           sync.Mutex
-	conversionRuns         map[string]map[*conversionRun]struct{}
-	processingMu           sync.Mutex
+	conversionMu   sync.Mutex
+	conversionRuns map[string]map[*conversionRun]struct{}
+	processingMu   sync.Mutex
 	// processingWakes counts wakeProcessing runs, so work that hit a provider
 	// rejection can tell whether the user changed a connection meanwhile.
-	processingWakes        atomic.Uint64
-	bookLayout             bookLayoutState
-	ocrDownload            ocrDownload
-	ocrProbes              ocrProbes
-	processingControlMu    sync.Mutex
-	activeProcessing       map[string]*documentTask
-	blockedProcessing      map[string]bool
-	modelMu                sync.Mutex
-	modelCache             map[string]modelCatalogEntry
-	modelLoads             map[string]*modelCatalogLoad
-	paperRefresh           paperRefreshState
-	paperTitleBackfill      atomic.Bool
-	scholarMu              sync.Mutex
-	scholar                *scholar.Client
-	journalRankMu          sync.Mutex
-	journalRankLast        time.Time
-	journalRankRequests    singleflight.Group
-	capabilityRecheckMu    sync.Mutex
-	capabilityRechecks     map[string]capabilityRecheck
+	processingWakes     atomic.Uint64
+	bookLayout          bookLayoutState
+	ocrDownload         ocrDownload
+	ocrProbes           ocrProbes
+	processingControlMu sync.Mutex
+	activeProcessing    map[string]*documentTask
+	blockedProcessing   map[string]bool
+	modelMu             sync.Mutex
+	modelCache          map[string]modelCatalogEntry
+	modelLoads          map[string]*modelCatalogLoad
+	paperRefresh        paperRefreshState
+	paperTitleBackfill  atomic.Bool
+	scholarMu           sync.Mutex
+	scholar             *scholar.Client
+	journalRankMu       sync.Mutex
+	journalRankLast     time.Time
+	journalRankRequests singleflight.Group
+	capabilityRecheckMu sync.Mutex
+	capabilityRechecks  map[string]capabilityRecheck
 }
 
 func NewServer(s *Store, token, web string) *Server { return &Server{Store: s, Token: token, Web: web} }
@@ -181,6 +181,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/documents/{id}/attachments/{attachment}", s.deletePaperAttachment)
 	mux.HandleFunc("GET /api/documents/{id}/attachments/{attachment}/file", s.downloadPaperAttachment)
 	mux.HandleFunc("PUT /api/documents/{id}/note", s.saveDocumentNote)
+	mux.HandleFunc("POST /api/chat/proposals/{proposalId}/apply", s.applyChatProposal)
+	mux.HandleFunc("POST /api/chat/proposals/{proposalId}/dismiss", s.dismissChatProposal)
 	mux.HandleFunc("POST /api/documents/{id}/note-images", s.uploadNoteImage)
 	mux.HandleFunc("GET /api/note-images/{name}", s.downloadNoteImage)
 	mux.HandleFunc("POST /api/documents/{id}/metadata/lookup", s.lookupMetadata)
@@ -220,6 +222,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/classification", s.retryClassification)
 	mux.HandleFunc("POST /api/documents/{id}/annotations/undo", s.undoAnnotation)
 	mux.HandleFunc("GET /api/documents/{id}/annotations", s.annotations)
+	mux.HandleFunc("GET /api/documents/{id}/annotations/{annotation}/answer", s.annotationAnswer)
 	mux.HandleFunc("GET /api/documents/{id}/annotations/stream", s.streamAnnotationChanges)
 	mux.HandleFunc("POST /api/documents/{id}/annotations/recover", s.recoverAnnotations)
 	mux.HandleFunc("POST /api/annotations/migrate-legacy", s.migrateLegacyAnnotations)
@@ -243,6 +246,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/messages", s.messages)
 	mux.HandleFunc("GET /api/documents/{id}/messages/{message}/sources/{source}", s.validateChatEvidence)
 	mux.HandleFunc("POST /api/documents/{id}/chat", s.chat)
+	mux.HandleFunc("GET /api/library/chat-sessions", s.listLibraryChats)
+	mux.HandleFunc("POST /api/library/chat-sessions", s.createLibraryChat)
+	mux.HandleFunc("PATCH /api/library/chat-sessions/{session}", s.updateLibraryChat)
+	mux.HandleFunc("DELETE /api/library/chat-sessions/{session}", s.deleteLibraryChat)
+	mux.HandleFunc("GET /api/library/chat-sessions/{session}/messages", s.libraryChatMessages)
+	mux.HandleFunc("POST /api/library/chat-sessions/{session}/chat", s.startLibraryChat)
+	mux.HandleFunc("POST /api/library/chat-sessions/{session}/chat/stop", s.stopLibraryChat)
+	mux.HandleFunc("GET /api/library/chat-runs/{run}/stream", s.libraryRunStream)
 	mux.HandleFunc("GET /api/chat-workspaces", s.listChatWorkspaces)
 	mux.HandleFunc("POST /api/chat-workspaces/choose-directory", s.chooseChatWorkspaceDirectory)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions", s.listChatSessions)
@@ -1158,6 +1169,18 @@ func (s *Server) Close() {
 	s.workWorkers.close()
 	for _, task := range tasks {
 		<-task.done
+	}
+	s.chatMu.Lock()
+	var libraries []*chatRun
+	for _, run := range s.chatRuns {
+		if run.library {
+			run.cancel()
+			libraries = append(libraries, run)
+		}
+	}
+	s.chatMu.Unlock()
+	for _, run := range libraries {
+		<-run.done
 	}
 	s.ocrDownload.close()
 }

@@ -28,7 +28,7 @@ func lookupPaperVenue(ctx context.Context, d Document, service *GenerationServic
 	// A model answer without an actual successful web operation is not a lookup.
 	searched := false
 	for _, activity := range chat.toolSnapshot() {
-		if (activity.Tool == "web_search" || activity.Tool == "web_fetch") && activity.Status == "completed" {
+		if _, ok := webTools.lookup(activity.Tool); ok && activity.Status == "completed" {
 			searched = true
 		}
 	}

@@ -16,7 +16,125 @@ function stream(chunks: Uint8Array[]) {
 }
 const fixture =
   ': comment\r\nevent:status\r\ndata: {"status":"reading"}\r\n\r\nevent: delta\r\ndata: {"text":\r\ndata: "中文 👩🏽‍💻 é\\n"}\r\n\r\nevent:done\r\ndata:{"ok":true}\r\n\r\n';
+describe("proposal SSE frames", () => {
+  const item = {
+    id: "i1",
+    documentId: "doc",
+    kind: "note_update",
+    summary: "Update note",
+    payload: { note: "new", extra: [1, null] },
+  };
+  const proposal = {
+    id: "p1",
+    kind: "note_update",
+    status: "pending",
+    items: [item],
+    createdAt: "2026-12-01T00:00:00Z",
+  };
+  const decode = (data: unknown) =>
+    decodeFrame("event: proposal\ndata: " + JSON.stringify(data));
+
+  it("decodes minimal and updated snapshots including object payloads", () => {
+    for (const data of [
+      proposal,
+      { ...proposal, kind: "annotation", items: [], status: "dismissed" },
+      {
+        ...proposal,
+        kind: "paper_edits",
+        title: "Changes",
+        status: "partial",
+        appliedAt: proposal.createdAt,
+        error: "conflict",
+        items: [
+          {
+            ...item,
+            status: "failed",
+            before: {},
+            after: { note: "new" },
+            reason: "clarify",
+            error: "conflict",
+          },
+        ],
+      },
+    ])
+      expect(decode(data)).toEqual({ event: "proposal", data });
+  });
+
+  it.each([
+    null,
+    [],
+    { ...proposal, id: "" },
+    { ...proposal, status: "failed" },
+    { ...proposal, kind: ["note_update"] },
+    { ...proposal, items: null },
+    { ...proposal, createdAt: undefined },
+    { ...proposal, title: null },
+    { ...proposal, appliedAt: 3 },
+    { ...proposal, error: {} },
+    { ...proposal, extra: true },
+  ])("rejects malformed proposal %j", (data) => {
+    expect(() => decode(data)).toThrow();
+  });
+
+  it.each([
+    null,
+    [],
+    { ...item, id: 2 },
+    { ...item, documentId: undefined },
+    { ...item, kind: "unknown" },
+    { ...item, status: "partial" },
+    { ...item, summary: undefined },
+    { ...item, payload: undefined },
+    { ...item, payload: null },
+    { ...item, payload: [] },
+    { ...item, before: "old" },
+    { ...item, after: [] },
+    { ...item, reason: false },
+    { ...item, error: {} },
+    { ...item, extra: true },
+  ])("rejects malformed proposal item %j", (badItem) => {
+    expect(() => decode({ ...proposal, items: [item, badItem] })).toThrow();
+  });
+});
+
 describe("frozen SSE consumption", () => {
+  it("decodes per-turn usage with and without optional fields", () => {
+    const totals = { inputTokens: 9, outputTokens: 2, totalTokens: 11 };
+    for (const data of [
+      totals,
+      {
+        ...totals,
+        model: "m",
+        cachedInputTokens: 4,
+        cacheWriteInputTokens: 0,
+        elapsedMs: 150,
+        calls: 2,
+      },
+    ])
+      expect(
+        decodeFrame("event: usage\ndata: " + JSON.stringify(data)),
+      ).toEqual({ event: "usage", data });
+  });
+  it.each([
+    { totalTokens: undefined },
+    { outputTokens: -1 },
+    { inputTokens: "1" },
+    { calls: 1.5 },
+    { cachedInputTokens: -2 },
+    { cacheWriteInputTokens: null },
+    { model: 3 },
+    { elapsedMs: Number.MAX_SAFE_INTEGER + 1 },
+  ])("rejects malformed usage %j", (change) => {
+    const data = {
+      inputTokens: 9,
+      outputTokens: 2,
+      totalTokens: 11,
+      ...change,
+    };
+    expect(() =>
+      decodeFrame("event: usage\ndata: " + JSON.stringify(data)),
+    ).toThrow();
+  });
   it("keeps document tool activity separate from final text", async () => {
     const fixture = fixtures.find(
       (value) => value.name === "document-activity",

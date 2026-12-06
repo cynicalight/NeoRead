@@ -191,7 +191,9 @@ func TestAPIToolProbeAndNonAgentRetrieval(t *testing.T) {
 			t.Error("unsupported model received tools")
 		}
 		evidence = jsonText(request)
-		writeAPIReply(w, "Original nonce [S2]")
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, `data: {"choices":[{"index":0,"delta":{"content":"Original nonce [S2]"},"finish_reason":"stop"}]}`+"\n\n"+
+			`data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12,"prompt_tokens_details":{"cached_tokens":4,"cache_write_tokens":3}}}`+"\n\ndata: [DONE]\n\n")
 	}))
 	defer plain.Close()
 	in := AIInput{Prompt: "COBALT-19", Chat: &chatInput{Question: "COBALT-19", Agent: a}}
@@ -200,7 +202,17 @@ func TestAPIToolProbeAndNonAgentRetrieval(t *testing.T) {
 	if e != nil || a.Mode != "retrieval" || !strings.Contains(evidence, "serial transactions") || text.Len() == 0 {
 		t.Fatalf("retrieval: mode=%s %v", a.Mode, e)
 	}
-	_ = s
+	if err := s.saveDocumentAgentAnswer(t.Context(), a, text.String(), "api"); err != nil {
+		t.Fatal(err)
+	}
+	history, err := s.Store.chatHistory("doc")
+	if err != nil || len(history) != 1 {
+		t.Fatal(history, err)
+	}
+	u := history[0].Usage
+	if u == nil || u.Model != "plain" || u.Calls != 1 || u.InputTokens != 10 || u.OutputTokens != 2 || u.TotalTokens != 12 || u.CachedInputTokens == nil || *u.CachedInputTokens != 4 || u.CacheWriteInputTokens == nil || *u.CacheWriteInputTokens != 3 {
+		t.Fatalf("incorrect API tool usage: %+v", u)
+	}
 }
 func TestToolDecoderRejectsIncompleteAndAmbiguousCalls(t *testing.T) {
 	for _, body := range []string{

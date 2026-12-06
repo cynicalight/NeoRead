@@ -5,7 +5,7 @@ import {
   removeLibraryDocuments,
   toggleDocumentSelection,
 } from "./library-actions";
-import { useReaderStore, refreshLibrary } from "./store";
+import { useReaderStore, refreshLibrary, syncUpdatedDocuments } from "./store";
 vi.mock("@neoread/api", () => ({
   api: {
     trashDocument: vi.fn(),
@@ -60,4 +60,17 @@ it("does not resurrect a deleted document from an older poll", async () => {
     "b",
     "c",
   ]);
+});
+
+it("retains confirmed documents and still loads unrelated papers from an overlapping refresh", async () => {
+  let finish!: (docs: Document[]) => void;
+  const updated = { ...doc("a"), favorite: true };
+  vi.mocked(api.documents)
+    .mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce([updated, doc("new")]);
+  const refreshing = refreshLibrary();
+  syncUpdatedDocuments([updated]);
+  finish([doc("a"), doc("new")]);
+  await refreshing;
+  expect(useReaderStore.getState().documents).toEqual([updated, doc("new")]);
 });

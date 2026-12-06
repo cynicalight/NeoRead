@@ -34,6 +34,7 @@ import {
   MoreHorizontal,
   Tag,
   PanelLeft,
+  MessageSquare,
   Search,
   Star,
   StickyNote,
@@ -164,6 +165,7 @@ import {
 import { LibraryBatchButton } from "../LibraryBatchButton";
 import { SearchInput } from "../SearchInput";
 const AttachmentPreview = lazy(() => import("./AttachmentPreview"));
+const LibraryAgentPanel = lazy(() => import("./LibraryAgentPanel"));
 const PaperGraph = lazy(() => import("./PaperGraph"));
 
 export interface PaperLibraryProps {
@@ -388,7 +390,7 @@ export function PaperLibrary({
       if (
         e.button === 0 &&
         !(e.target as Element).closest(
-          '[data-base-ui-portal], [data-paper-id], [data-attachment-row], .detail-sheet, button, a, input, textarea, select, label, [role="button"], [role="separator"], [role="tab"], [contenteditable="true"]',
+          '[data-base-ui-portal], [data-paper-id], [data-attachment-row], .detail-sheet, .library-agent-panel, button, a, input, textarea, select, label, [role="button"], [role="separator"], [role="tab"], [contenteditable="true"]',
         )
       )
         ui.select(null);
@@ -823,8 +825,8 @@ export function PaperLibrary({
             </span>
           )}
         </div>
-        {view !== "trash" && (
-          <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {view !== "trash" && (<>
             <div className="search-field paper-search">
               <Search className="size-4" />
               <SearchInput
@@ -883,9 +885,22 @@ export function PaperLibrary({
                 </TabsTrigger>
               </TabsList>
             </Tabs>
-          </div>
-        )}
+          </>)}
+          <Button
+            size="sm"
+            variant={ui.agentOpen ? "secondary" : "ghost"}
+            aria-label="AI 助手"
+            title="AI 助手"
+            aria-pressed={ui.agentOpen}
+            aria-controls="library-agent-panel"
+            onClick={() => ui.setAgentOpen(!ui.agentOpen)}
+          >
+            <MessageSquare />
+            <span className="hidden lg:inline">AI 助手</span>
+          </Button>
+        </div>
       </header>
+      <div className="flex min-h-0 flex-1">
       {view === "trash" ? (
         <div className="library-content">
           <TrashView documents={trash} focusedId={selectedId} />
@@ -1311,6 +1326,16 @@ export function PaperLibrary({
           </DetailSheet>
         </div>
       )}
+        {ui.agentOpen && (
+          <Suspense fallback={null}>
+            <LibraryAgentPanel
+              documents={documents}
+              visible={visible}
+              onSettings={onSettings}
+            />
+          </Suspense>
+        )}
+      </div>
       {exportDocuments && (
         <ExportDocumentDialog
           key={exportDocuments.map((doc) => doc.id).join()}

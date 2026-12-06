@@ -221,6 +221,19 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it("flashes precisely the cited UTF-16 range in another chapter and clears it", async () => {
+  await open();
+  const location = { ...c.location, start: 8, end: 11 };
+  await reader.goTo(location);
+  vi.useFakeTimers();
+  reader.flashReference(location, "two");
+  const [range] = registry.get("neoread-reference-flash")!;
+  expect(range.toString()).toBe("two");
+  expect(range.startContainer.parentElement?.dataset.epubRun).toBe(c.id);
+  vi.advanceTimersByTime(3000);
+  expect(registry.has("neoread-reference-flash")).toBe(false);
+});
+
 it("renders ordered chapter placeholders, lazily inserts sanitized content without frames, and removes book IDs", async () => {
   await open();
   expect(

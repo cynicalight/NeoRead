@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ type chatRunEvent struct {
 	Data  json.RawMessage `json:"data"`
 }
 type chatRunRecord struct {
+	LibraryReads map[string]libraryReadProof `json:"libraryReads,omitempty"`
 	ChatRun
 	Events          []chatRunEvent       `json:"events"`
 	Checkpoint      *piCheckpoint        `json:"piCheckpoint,omitempty"`
@@ -35,6 +37,7 @@ type chatRunRecord struct {
 	ReadSourceScope *chatReadSourceScope `json:"readSourceScope,omitempty"`
 }
 type chatRun struct {
+	library     bool
 	ctx         context.Context
 	mu          sync.Mutex
 	record      chatRunRecord
@@ -77,6 +80,12 @@ func (r *chatRun) send(event string, value any) error {
 	r.events = append(r.events, e)
 	r.notify()
 	return nil
+}
+func (r *chatRun) table() string {
+	if r.library {
+		return "library_chat_runs"
+	}
+	return "chat_runs"
 }
 func (s *Store) latestChatRun(sessionID string) (ChatRun, error) {
 	var raw string
@@ -180,7 +189,7 @@ func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, docume
 	s.chatRuns[sessionID] = run
 	s.chatMu.Unlock()
 	s.logSkillAttachment(ctx, skill)
-	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
+	chat := &chatInput{Mentions: user.Mentions, WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
 	chat.piRunID = record.ID
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }
@@ -229,24 +238,45 @@ func (s *Server) finishChatRun(ctx context.Context, run *chatRun) {
 		if run.readSources != nil && len(run.readSources.byKey) > 0 {
 			scope := run.readSources.scope
 			run.record.ReadSourceScope = &scope
+			if run.library {
+				run.record.LibraryReads = make(map[string]libraryReadProof, len(run.readSources.byKey))
+				for key, p := range run.readSources.byKey {
+					run.record.LibraryReads[key] = p.library
+				}
+			}
 		}
 	}
 	run.record.FinishedAt = now()
 	run.record.Events = append(append([]chatRunEvent{}, run.events...), *terminal)
+
 	// Publish the terminal frame after the transcript save and worker cleanup.
-	_, err := s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=?", jsonText(run.record), run.record.ID)
+	_, err := s.Store.DB.Exec("UPDATE "+run.table()+" SET body=? WHERE id=?", jsonText(run.record), run.record.ID)
+	if run.library {
+		level := slog.LevelInfo
+		attrs := []any{"requestId", requestID(ctx), "chatSessionId", run.record.SessionID, "runId", run.record.ID, "status", run.record.Status}
+		if err != nil {
+			level = slog.LevelError
+			attrs = append(attrs, "errorCode", ErrorSave)
+		}
+		s.diagnosticEvent(level, "library_chat.run_finished", attrs...)
+	}
+
 	if err != nil && terminal.Event != "done" {
 		terminal = &chatRunEvent{"error", json.RawMessage(`{"error":"运行已结束，但无法保存运行状态；请同步会话历史"}`)}
 	}
-	run.events = append(run.events, *terminal)
-	run.settled = true
-	run.notify()
-	close(run.done)
+	// Release admission before waking terminal-event and stop subscribers.
+	// A client can start its next turn as soon as either operation returns.
 	run.mu.Unlock()
 	s.chatMu.Lock()
 	if s.chatRuns[run.record.SessionID] == run {
 		delete(s.chatRuns, run.record.SessionID)
 	}
+	run.mu.Lock()
+	run.events = append(run.events, *terminal)
+	run.settled = true
+	run.notify()
+	close(run.done)
+	run.mu.Unlock()
 	s.chatMu.Unlock()
 }
 func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
@@ -261,13 +291,19 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 		run = nil
 	}
 	s.chatMu.Unlock()
-	var events []chatRunEvent
+	var record chatRunRecord
 	if run == nil {
-		record, e := s.Store.readChatRun(session.ID, r.PathValue("run"))
-		if e != nil {
+		record, err = s.Store.readChatRun(session.ID, r.PathValue("run"))
+		if err != nil {
 			fail(w, 404, "运行不存在")
 			return
 		}
+	}
+	streamRunEvents(w, r, run, record)
+}
+func streamRunEvents(w http.ResponseWriter, r *http.Request, run *chatRun, record chatRunRecord) {
+	var events []chatRunEvent
+	if run == nil {
 		events = record.Events
 		if len(events) == 0 || (events[len(events)-1].Event != "done" && events[len(events)-1].Event != "error") {
 			event := "error"
@@ -326,7 +362,7 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 		case <-changed:
 		case <-time.After(15 * time.Second):
 			_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
-			if _, err = fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
 				return
 			}
 			if controller.Flush() != nil {

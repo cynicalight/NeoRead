@@ -40,6 +40,12 @@ func TestChatRegenerationReusesQuestionWithCurrentModel(t *testing.T) {
 			return
 		}
 		models = append(models, payload.Model)
+		for _, m := range payload.Messages {
+			if m.Role == "user" && !strings.Contains(jsonText(m.Content), "MENTION-LABEL") ||
+				(m.Role == "system" || m.Role == "developer") && strings.Contains(jsonText(m.Content), "MENTION-LABEL") {
+				t.Error("mentions must travel only in the current user turn")
+			}
+		}
 		if len(models) == 1 {
 			if !strings.Contains(jsonText(payload.Messages), "ORIGINAL-SKILL-BODY") {
 				t.Error("first request omitted selected skill")
@@ -58,7 +64,7 @@ func TestChatRegenerationReusesQuestionWithCurrentModel(t *testing.T) {
 	}))
 	defer upstream.Close()
 	configureDocumentAPI(t, s, upstream.URL)
-	body := `{"provider":"api","prompt":"RETRY-QUESTION","context":"original source","references":[],"readingLocation":{"type":"epub","href":"a.xhtml","progression":0},"userMessageId":"11111111111111111111111111111111","skill":"review"}`
+	body := `{"provider":"api","prompt":"RETRY-QUESTION","context":"original source","references":[],"readingLocation":{"type":"epub","href":"a.xhtml","progression":0},"userMessageId":"11111111111111111111111111111111","skill":"review","mentions":[{"kind":"folder","id":"f1","label":"MENTION-LABEL"}]}`
 	first := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(body))
 	if !strings.Contains(first.Body.String(), "event: error") {
 		t.Fatal("expected interrupted generation", first.Body.String())
@@ -67,8 +73,12 @@ func TestChatRegenerationReusesQuestionWithCurrentModel(t *testing.T) {
 	if len(before) != 1 || before[0].Role != "user" {
 		t.Fatal("failed answer persisted", before)
 	}
-	if before[0].Skill != "review" || before[0].Context != "original source" || strings.Contains(jsonText(before), "SKILL-BODY") {
+	if len(before[0].Mentions) != 1 || before[0].Mentions[0].ID != "f1" || before[0].Skill != "review" || before[0].Context != "original source" || strings.Contains(jsonText(before), "SKILL-BODY") {
 		t.Fatalf("skill selection was not persisted separately: %+v", before)
+	}
+	changedMention := strings.Replace(body, "MENTION-LABEL", "changed label", 1)
+	if out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(changedMention)); out.Code != 409 {
+		t.Fatal("retry accepted a different mention", out.Code, out.Body.String())
 	}
 	changedSkill := strings.Replace(body, `,"skill":"review"`, "", 1)
 	if out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(changedSkill)); out.Code != 409 {
