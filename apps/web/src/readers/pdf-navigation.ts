@@ -79,6 +79,27 @@ export class PDFReadingNavigation {
     );
     return !this.disposed && operation === this.operation;
   }
+  /**
+   * Scrolls at once with the zoom kept, as Zotero's navigateToPosition does
+   * for annotations: the area's top left lands just above the view center.
+   */
+  jumpTo(page: number, area: { x: number; y: number }) {
+    this.interrupt();
+    this.operation++;
+    const node = this.pageNode(page);
+    if (!node || this.disposed) return false;
+    this.onFocus(null);
+    const r = node.getBoundingClientRect(),
+      v = this.host.getBoundingClientRect();
+    const x = this.host.scrollLeft + r.left - v.left + area.x * r.width,
+      y = this.host.scrollTop + r.top - v.top + area.y * r.height;
+    // The browser keeps both offsets within the scrollable range.
+    this.host.scrollLeft = x - this.host.clientWidth / 2;
+    this.host.scrollTop = y - this.host.clientHeight / 2 - 5;
+    this.scrolled();
+    this.onSettled();
+    return true;
+  }
   private pageNode(n: number) {
     return this.viewer.getPageView(n - 1)?.div as HTMLElement | undefined;
   }

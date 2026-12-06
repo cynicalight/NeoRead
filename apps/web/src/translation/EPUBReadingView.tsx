@@ -200,9 +200,9 @@ export function EPUBReadingView({
   const dragging = useRef(false);
   const [focusedBlock, setFocusedBlock] = useState<string>();
   const hoverOwner = useRef<"source" | "translation" | undefined>(undefined);
-  const paragraphHover = useRef<
-    TranslationHover<EPUBReadingBlock> | undefined
-  >(undefined);
+  const paragraphHover = useRef<TranslationHover<EPUBReadingBlock> | undefined>(
+    undefined,
+  );
   useEffect(() => {
     if (reflow) return;
     const value = new TranslationHover<EPUBReadingBlock>(
@@ -507,7 +507,7 @@ export function EPUBReadingView({
       ),
     );
   };
-  const go = async (location: DocumentLocation) => {
+  const go = async (location: DocumentLocation, jump = false) => {
     if (location.type !== "epub") return;
     settled.cancel();
     clear();
@@ -528,7 +528,14 @@ export function EPUBReadingView({
     pinAnchor(location);
     setChapter(location.href.split("#")[0]);
     const block = epubBlocksAt(location, live.current.blocks)[0];
-    if (block) follow(block.id);
+    if (!block) return;
+    follow(block.id, 0.5, jump);
+    if (!jump) return;
+    // Translations far off screen carry estimated heights (content-visibility);
+    // place the paragraph again once the jump has laid them out.
+    const operation = translationMotion.current;
+    await layoutSettled();
+    if (operation === translationMotion.current) follow(block.id, 0.5, true);
   };
   // Like PDF: jump to the chapter first, so a paragraph far away is laid out
   // and measured truly, then focus it.
@@ -867,6 +874,7 @@ export function EPUBReadingView({
         const overrides: Partial<ReaderAdapter> = {
           goTo: go,
           focusLocation,
+          jumpToAnnotation: (location) => go(location, true),
           next: () => step(1),
           previous: () => step(-1),
           clearSelection: clear,

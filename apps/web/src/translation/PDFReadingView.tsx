@@ -206,7 +206,9 @@ export function PDFReadingView({
     side = useRef<"source" | "translation">("source"),
     reading = useRef<PDFReadingAnchor | undefined>(undefined);
   const settled = useSettledSourceFollow(
-    active && mode === "parallel" && !reflow && syncEnabled ? doc.id : undefined,
+    active && mode === "parallel" && !reflow && syncEnabled
+      ? doc.id
+      : undefined,
   );
   const pendingRestore = useRef(true);
   const progressSeeded = useRef(false);
@@ -572,7 +574,7 @@ export function PDFReadingView({
     settled.cancel();
     input(mode === "translation" || reflow ? "translation" : "source");
   };
-  const go = async (location: DocumentLocation) => {
+  const go = async (location: DocumentLocation, jump = false) => {
     startJump();
     const operation = explicitFocus.current.operation;
     if (location.type === "pdf") pinPage(location.page);
@@ -608,12 +610,23 @@ export function PDFReadingView({
     if (!reflow) {
       explicitFocus.current.moving = true;
       try {
-        await engine?.goTo(location);
+        await (jump && engine?.jumpToAnnotation
+          ? engine.jumpToAnnotation(location)
+          : engine?.goTo(location));
       } finally {
         if (operation === explicitFocus.current.operation)
           explicitFocus.current.moving = false;
       }
     }
+    if (!jump || !block) return;
+    // Translations far off screen carry estimated heights (content-visibility);
+    // place the paragraph again once the jump has laid them out.
+    await layoutSettled();
+    if (operation === explicitFocus.current.operation)
+      followTranslation(
+        reading.current ?? { blockId: block.id, fraction: 0 },
+        location.translation?.sentenceIndexes[0],
+      );
   };
   // Distant paragraphs are measured from estimated heights (content-visibility)
   // or before a zoom re-lays the pages, so a focus straight there misses on
@@ -807,6 +820,8 @@ export function PDFReadingView({
           };
         if (key === "focusLocation")
           return (l: DocumentLocation) => actions.current.focus(l);
+        if (key === "jumpToAnnotation")
+          return (l: DocumentLocation) => actions.current.go(l, true);
         if (key === "next" || key === "previous")
           return () => {
             if (!state.current.blocks.length) {
@@ -1487,7 +1502,9 @@ export function PDFReadingView({
                     syncEnabledRef.current
                   )
                     settled.follow(() => {
-                      void followTranslation(anchor, undefined, { smooth: true });
+                      void followTranslation(anchor, undefined, {
+                        smooth: true,
+                      });
                     });
                 },
                 blockHover: (block) => {
@@ -1599,9 +1616,11 @@ export function PDFReadingView({
                   ? sourceFont(theme.fontFamily)
                   : translationFont(theme.translationFontFamily),
                 fontWeight: sourceOnly
-                  ? (theme.fontWeight === "bold" ? 600 : 400)
+                  ? theme.fontWeight === "bold"
+                    ? 600
+                    : 400
                   : (theme.translationFontWeight ??
-                      defaultTheme.translationFontWeight) === "bold"
+                        defaultTheme.translationFontWeight) === "bold"
                     ? 600
                     : undefined,
                 lineHeight: theme.lineHeight,

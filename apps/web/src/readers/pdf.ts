@@ -401,7 +401,13 @@ export class PDFReaderAdapter implements ReaderAdapter {
       Math.min(view.bottom, top + view.height) - Math.max(view.top, top);
     return overlap > view.height / 2;
   }
-  async goTo(location: DocumentLocation) {
+  goTo(location: DocumentLocation) {
+    return this.navigate(location, false);
+  }
+  jumpToAnnotation(location: DocumentLocation) {
+    return this.navigate(location, true);
+  }
+  private async navigate(location: DocumentLocation, jump: boolean) {
     this.viewport.cancelAnimation();
     this.settleZoom();
     if (location.type !== "pdf" || !this.pdf) return;
@@ -412,11 +418,16 @@ export class PDFReaderAdapter implements ReaderAdapter {
     const pdfPage = await this.pdf.getPage(page);
     if (this.disposed || request !== this.navigationRequest) return;
     const viewport = pdfPage.getViewport({ scale: 1 });
-    let point =
-      location.rects?.[0] ||
-      (location.x !== undefined || location.y !== undefined
+    // An annotation's union of rects, like Zotero's bounding rect.
+    const rects = location.rects?.length ? location.rects : undefined;
+    let point = rects
+      ? {
+          x: Math.min(...rects.map((r) => r.x)),
+          y: Math.min(...rects.map((r) => r.y)),
+        }
+      : location.x !== undefined || location.y !== undefined
         ? { x: location.x ?? 0, y: location.y ?? 0 }
-        : undefined);
+        : undefined;
     if (!point && location.quote) {
       const content = await pdfPage.getTextContent();
       point = pdfQuotePoint(
@@ -426,7 +437,9 @@ export class PDFReaderAdapter implements ReaderAdapter {
       );
     }
     if (this.disposed || request !== this.navigationRequest) return;
-    const completed = await this.navigation.goTo(page, point);
+    const completed = jump
+      ? this.navigation.jumpTo(page, point ?? { x: 0, y: 0 })
+      : await this.navigation.goTo(page, point);
     if (!completed || this.disposed || request !== this.navigationRequest)
       return;
     this.location = { ...location, page };

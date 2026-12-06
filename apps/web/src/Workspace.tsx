@@ -650,8 +650,9 @@ export function Workspace({
     void adapter?.goTo(next).catch((e) => toast.error(e.message));
   };
   const focusAnnotation = (annotation: Annotation) => {
-    const go = adapter?.focusLocation
-      ? adapter.focusLocation(annotation.location)
+    // Like Zotero: jump straight there, without gliding or focusing a block.
+    const go = adapter?.jumpToAnnotation
+      ? adapter.jumpToAnnotation(annotation.location)
       : adapter?.goTo(annotation.location);
     void go?.catch((e) => toast.error(e.message));
   };
