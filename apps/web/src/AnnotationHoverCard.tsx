@@ -443,8 +443,11 @@ function NoteCard({
         collisionAvoidance={
           element
             ? atMarker
-            : topRight
-              ? inPane
+            : above || topRight
+              ? // Default cards stay above their line and shift sideways, like
+                // pinned ones; flipping would move them to the block's side
+                // whenever the page is scrolled horizontally.
+                inPane
               : dropped
                 ? shiftOnly
                 : undefined
