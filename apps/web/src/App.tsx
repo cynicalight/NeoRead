@@ -985,7 +985,9 @@ export function App() {
           onChooseFiles={(folder) => chooseFiles(folder)}
         />
         <GuideHost
-          ready={!loading && !error}
+          ready={
+            !loading && !error && settingsHydrated && !!theme.primaryLanguage
+          }
           version={version}
           hasDocuments={allDocuments.length > 0}
           open={guide}
