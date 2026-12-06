@@ -59,7 +59,7 @@ import {
 } from "./translation-block-actions";
 import { originalAssets, paragraphTools } from "./paragraph-tools";
 import { useStableHandlers } from "./useStableHandlers";
-import { addFigureNoteAnchors, figureNotes } from "../readers/figure-notes";
+import { figureNotes } from "../readers/figure-notes";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
 
@@ -210,7 +210,8 @@ export function EPUBReadingView({
           block,
           action,
           live.current.translations.find((t) => t.blockId === block.id),
-          (...args) => live.current.events.epubBlockAction?.(...args),
+          (b, a, translation) =>
+            live.current.events.epubBlockAction?.(b, a, translation),
         ),
       () => rowEvents.leave(),
       // Retranslating lives in the paragraph's hover capsule.
@@ -594,9 +595,6 @@ export function EPUBReadingView({
     if (!host) return;
     return installTranslationSelectionHighlight(host);
   }, [chapter, mode]);
-  useEffect(() => {
-    if (pane.current) return addFigureNoteAnchors(pane.current, "translation");
-  }, [mode]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),
     [annotations, blocks],
@@ -1144,7 +1142,6 @@ export function EPUBReadingView({
           <div
             ref={pane}
             className="translation-document"
-            data-card-host=""
             style={{
               fontSize: `${theme.translationFontSize ?? 1}rem`,
               fontFamily: translationFont(theme.translationFontFamily),
@@ -1242,7 +1239,6 @@ export function EPUBReadingView({
                   events={rowEvents}
                 />
               ))}
-            <div className="neoread-card-layer" />
           </div>
         }
       />

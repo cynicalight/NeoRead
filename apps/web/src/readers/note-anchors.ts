@@ -1,12 +1,10 @@
-import type { Annotation } from "@neoread/core";
-
 /**
- * Where each renderer currently shows the end of a noted annotation, so
- * annotation cards can sit at a remembered offset from it. A source returns an
- * anchor only while that end is visible inside its own scroll pane.
+ * Where the original PDF page shows the end of each noted annotation, so
+ * always-shown cards sit at a remembered offset from it, embedded in the page.
+ * Only the PDF page has stable geometry; reflowed, translated and EPUB text
+ * show notes on hover. A source returns an anchor only while that end is near
+ * the visible part of its scroll pane.
  */
-/** The reading pane an anchor sits in. */
-export type NoteSide = "source" | "translation";
 /** A live annotation end that positioning reads on every update. */
 export interface NoteAnchorElement {
   getBoundingClientRect(): DOMRect;
@@ -15,29 +13,17 @@ export interface NoteAnchorElement {
 }
 export interface NoteAnchor {
   rect: DOMRect;
-  /**
-   * CSS px per card unit: the PDF zoom, so cards scale with the page as if
-   * embedded in it; 1 where the document does not zoom.
-   */
+  /** CSS px per card unit: the PDF zoom, so cards scale with the page. */
   scale: number;
   /** The annotation end, read live, that positions the card. */
-  element?: NoteAnchorElement;
+  element: NoteAnchorElement;
   /**
-   * The card layer inside the scroll container of this end; cards there
-   * scroll with the page. The body otherwise.
+   * The card layer inside the PDF scroll container: cards there are page
+   * content and scroll with it on the compositor, clipped by the container.
    */
-  container?: HTMLElement;
-  /** The pane this end sits in; the source pane when omitted. */
-  side?: NoteSide;
+  container: HTMLElement;
 }
-/**
- * Finds an annotation end; `side` asks for the end in that pane when a source
- * shows the annotation in both.
- */
-export type NoteAnchorSource = (
-  id: string,
-  side?: NoteSide,
-) => NoteAnchor | undefined;
+export type NoteAnchorSource = (id: string) => NoteAnchor | undefined;
 
 const sources = new Set<NoteAnchorSource>();
 const listeners = new Set<() => void>();
@@ -62,30 +48,11 @@ export function subscribeNoteAnchors(listener: () => void) {
   };
 }
 
-/**
- * The pane an annotation was added in: translation marks keep their
- * translation location, and figure notes record the translation pane.
- */
-export function noteSide(annotation: Annotation): NoteSide {
-  const { location } = annotation;
-  return location.translation || location.noteSide === "translation"
-    ? "translation"
-    : "source";
-}
-
-/**
- * The visible end of an annotation, in the pane it was added in when both
- * panes show it, so parallel reading keeps its card beside that pane.
- */
-export function noteAnchor(id: string, side: NoteSide = "source") {
-  let fallback: NoteAnchor | undefined;
+export function noteAnchor(id: string) {
   for (const source of sources) {
-    const anchor = source(id, side);
-    if (!anchor) continue;
-    if ((anchor.side ?? "source") === side) return anchor;
-    fallback ??= anchor;
+    const anchor = source(id);
+    if (anchor) return anchor;
   }
-  return fallback;
 }
 
 /**
@@ -103,59 +70,11 @@ export function visibleIn(pane: Element, rect: DOMRect | undefined) {
     : undefined;
 }
 
-/** The last painted box of `range`, where its note marker sits. */
-export function lastClientRect(range: Range | undefined) {
-  return Array.from(range?.getClientRects?.() ?? [])
-    .filter((rect) => rect.width > 0 && rect.height > 0)
-    .at(-1);
-}
-
-/**
- * Live ends of noted ranges. Each stays the same object per annotation and
- * pane while its end element is unchanged, so positioning keeps its scroll
- * subscriptions between reads; the range itself is looked up on every read
- * because readers rebuild it on repaint.
- */
-export function rangeNoteEnds(
-  find: (id: string, side?: NoteSide) => Range | undefined,
-) {
-  const ends = new Map<string, NoteAnchorElement>();
-  return (id: string, side?: NoteSide) => {
-    const node = find(id, side)?.endContainer;
-    const element = node instanceof Element ? node : node?.parentElement;
-    if (!element) return;
-    const key = `${side}:${id}`;
-    let end = ends.get(key);
-    if (end?.contextElement !== element) {
-      end = {
-        contextElement: element,
-        getBoundingClientRect: () =>
-          lastClientRect(find(id, side)) ?? new DOMRect(),
-      };
-      ends.set(key, end);
-    }
-    return end;
-  };
-}
-
-/**
- * A layer for annotation cards, to append inside the scroll container
- * `scroller`. The cards are then page content: they scroll with the text on
- * the compositor, with no script per frame, and the container clips them. The
- * container is marked so anchors find the layer of the pane they sit in.
- */
-export function createCardLayer(scroller: HTMLElement) {
-  const layer = document.createElement("div");
-  layer.className = "neoread-card-layer";
-  scroller.dataset.cardHost = "";
-  return layer;
-}
-
-/** The card layer of the scroll container `element` sits in. */
-export function cardLayerFor(element: Element) {
+/** The card layer of the PDF scroll container holding `element`. */
+export function pdfCardLayer(element: Element) {
   return (
     element
-      .closest("[data-card-host]")
+      .closest(".pdf-container")
       ?.querySelector<HTMLElement>(":scope > .neoread-card-layer") ?? undefined
   );
 }

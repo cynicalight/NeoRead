@@ -29,7 +29,6 @@ import {
 } from "@neoread/ui/components/tooltip";
 import {
   noteAnchor,
-  noteSide,
   subscribeNoteAnchors,
   type NoteAnchorElement,
 } from "./readers/note-anchors";
@@ -74,19 +73,15 @@ const anchorRect = (anchor: SelectionAnchor) => ({
     ),
 });
 
-// A remembered position is kept on screen by shifting, never by flipping sides.
+// A dropped hover card is kept on screen by shifting, never by flipping sides.
 const shiftOnly = {
   side: "shift",
   align: "shift",
   fallbackAxisSide: "none",
 } as const;
-// Cards pinned to an annotation end stay at their page position, like page
-// content, except sideways: an offset saved in a narrower view (the PDF page
-// beside its margin) would put them past a full-width pane (reflow), where the
-// pane clips them. Shifting against their card layer, which scrolls with the
-// text, keeps them inside without moving them while reading scrolls.
+// Cards pinned to the PDF page stay at their page position, like page content.
 const atMarker = {
-  side: "shift",
+  side: "none",
   align: "none",
   fallbackAxisSide: "none",
 } as const;
@@ -131,13 +126,11 @@ function CardButton({
 }
 
 /**
- * Where a card opens: card units from a live marker element (it then follows
- * scrolling in step with the page), a top-left `point`, or beside a hovered
- * highlight.
+ * Where a card opens: card units from the live end of its annotation on the
+ * PDF page, scrolling with the page, or beside a hovered highlight.
  */
 type Placement =
   | { element: NoteAnchorElement; x: number; y: number }
-  | { point: { left: number; top: number } }
   | { beside: SelectionAnchor };
 
 const interactive = (target: EventTarget) =>
@@ -182,13 +175,14 @@ function NoteCard({
   scale: number;
   /** Remembered box in card units; otherwise the card fits its text. */
   size?: CardBox;
-  /** Clips the card to the reader viewport; the body otherwise. */
+  /** The PDF page's card layer for pinned cards; the body otherwise. */
   container?: HTMLElement;
   opacity: number;
   /** Hover cards close on outside press; always-shown cards stay. */
   dismissible: boolean;
   onEdit: (annotation: Annotation, card: DOMRect) => void;
-  onMoved: (left: number, top: number, box?: CardBox) => void;
+  /** A pinned card was dragged or resized; hover cards keep no layout. */
+  onMoved?: (left: number, top: number, box?: CardBox) => void;
   /** A drag or resize began; hover cards then stay until dismissed. */
   onDragStart?: () => void;
   onDismiss?: () => void;
@@ -196,17 +190,14 @@ function NoteCard({
   onPointerLeave?: () => void;
 }) {
   const [delta, setDelta] = useState({ x: 0, y: 0 });
-  // A drop keeps the card where it landed until the stored layout arrives.
+  // A dropped hover card stays where it landed.
   const [dropped, setDropped] = useState<{ left: number; top: number }>();
   const [resized, setResized] = useState<CardBox>();
   const element = "element" in place ? place : undefined;
-  const point = dropped ?? ("point" in place ? place.point : undefined);
   const at =
-    "point" in place
-      ? { x: place.point.left, top: place.point.top, bottom: place.point.top }
-      : "beside" in place
-        ? place.beside
-        : { x: place.x, top: place.y, bottom: place.y };
+    "beside" in place
+      ? place.beside
+      : { x: place.x, top: place.y, bottom: place.y };
   const key = `${anchorKey(at)}:${scale}:${size?.w}:${size?.h}`;
   const [placed, setPlaced] = useState(key);
   if (placed !== key) {
@@ -304,7 +295,7 @@ function NoteCard({
         setDropped({ left: rect.left, top: rect.top });
         setDelta({ x: 0, y: 0 });
       }
-      onMoved(rect.left, rect.top, next);
+      onMoved?.(rect.left, rect.top, next);
     };
     card.addEventListener("pointermove", move);
     card.addEventListener("pointerup", end);
@@ -352,11 +343,12 @@ function NoteCard({
         side="right"
         align="start"
         sideOffset={
-          element ? element.x * scale + delta.x : point ? 0 : 12 * scale
+          element ? element.x * scale + delta.x : dropped ? 0 : 12 * scale
         }
         alignOffset={element ? element.y * scale + delta.y : 0}
-        collisionAvoidance={element ? atMarker : point ? shiftOnly : undefined}
-        collisionBoundary={element && container ? container : undefined}
+        collisionAvoidance={
+          element ? atMarker : dropped ? shiftOnly : undefined
+        }
         initialFocus={false}
         finalFocus={false}
         // `zoom` scales size, text and padding with the document.
@@ -410,13 +402,14 @@ function NoteCard({
 }
 
 /**
- * Noted annotations whose end a reader places near the view, except the one
- * being edited; sources bound the distance, so cards mount before they show.
+ * Noted annotations whose end the PDF page places near the view, except the
+ * one being edited; sources bound the distance, so cards mount before they
+ * scroll into view.
  */
 function alwaysShown(annotations: Annotation[], editing?: string) {
   return annotations.flatMap((annotation) => {
     if (!annotation.note.trim() || annotation.id === editing) return [];
-    const found = noteAnchor(annotation.id, noteSide(annotation));
+    const found = noteAnchor(annotation.id);
     return found ? [{ annotation, ...found }] : [];
   });
 }
@@ -436,10 +429,13 @@ export function AnnotationHoverCard({
   annotations: Annotation[];
   editor?: AnnotationNoteEditor | null;
   onEdit: (annotation: Annotation, anchor: SelectionAnchor) => void;
-  /** Show cards for every visible note without hovering. */
+  /**
+   * Pin cards to the original PDF page without hovering. Reflowed, translated
+   * and EPUB text have no page geometry and always preview on hover.
+   */
   alwaysShow?: boolean;
   opacity?: number;
-  /** Remembered card layouts, relative to the end of each annotation. */
+  /** Remembered PDF card layouts, relative to the end of each annotation. */
   layouts?: Record<string, AnnotationCardLayout>;
   onLayout?: (id: string, layout: AnnotationCardLayout) => void;
 }) {
@@ -485,8 +481,8 @@ export function AnnotationHoverCard({
       window.removeEventListener("resize", interrupt);
     };
   }, []);
-  // Always-shown cards are page content and scroll with it; scrolling only
-  // mounts and unmounts cards as their annotations come near the view.
+  // Pinned cards are page content and scroll with it; scrolling only mounts
+  // and unmounts cards as their annotations come near the view.
   const [, setFrame] = useState(0);
   const shownIds = useRef("");
   const latest = useRef({ annotations, editing: editor?.annotationId });
@@ -530,12 +526,6 @@ export function AnnotationHoverCard({
     setOffset({ x: 0, y: 0 });
   }
 
-  const remembered = (id: string, rect: DOMRect, scale: number) => {
-    const saved = layouts[id];
-    return saved
-      ? { left: rect.right + saved.x * scale, top: rect.top + saved.y * scale }
-      : undefined;
-  };
   const box = (id: string) => {
     const { w, h } = layouts[id] ?? {};
     return w && h ? { w, h } : undefined;
@@ -552,28 +542,11 @@ export function AnnotationHoverCard({
             shown.ids.includes(a.id) && a.note.trim() && !covered.has(a.id),
         )
       : [];
-  const hoverAnchor = notes[0]
-    ? noteAnchor(notes[0].id, noteSide(notes[0]))
-    : undefined;
-  const hoverSaved = notes[0] && layouts[notes[0].id];
-  const hoverPlace: Placement =
-    hoverAnchor?.element && hoverSaved
-      ? { element: hoverAnchor.element, x: hoverSaved.x, y: hoverSaved.y }
-      : hoverAnchor && hoverSaved
-        ? {
-            point: remembered(
-              notes[0].id,
-              hoverAnchor.rect,
-              hoverAnchor.scale,
-            )!,
-          }
-        : { beside: shown?.anchor ?? { x: 0, top: 0, bottom: 0 } };
 
   // Layouts are stored in card units so they keep their place on the page
   // across zoom levels.
   const moved = (id: string, left: number, top: number, size?: CardBox) => {
-    const annotation = annotations.find((item) => item.id === id);
-    const found = annotation && noteAnchor(id, noteSide(annotation));
+    const found = noteAnchor(id);
     if (!found) return;
     const unit = (px: number) => Math.round((px / found.scale) * 10) / 10;
     const kept = box(id);
@@ -643,24 +616,15 @@ export function AnnotationHoverCard({
 
   return (
     <>
-      {always.map(({ annotation, rect, scale, element, container }) => (
+      {always.map(({ annotation, scale, element, container }) => (
         <NoteCard
           key={annotation.id}
           notes={[annotation]}
-          place={
-            element
-              ? {
-                  element,
-                  x: layouts[annotation.id]?.x ?? 12,
-                  y: layouts[annotation.id]?.y ?? 0,
-                }
-              : {
-                  point: remembered(annotation.id, rect, scale) ?? {
-                    left: rect.right + 12 * scale,
-                    top: rect.top,
-                  },
-                }
-          }
+          place={{
+            element,
+            x: layouts[annotation.id]?.x ?? 12,
+            y: layouts[annotation.id]?.y ?? 0,
+          }}
           scale={scale}
           size={box(annotation.id)}
           container={container}
@@ -674,14 +638,11 @@ export function AnnotationHoverCard({
         <NoteCard
           key={shown.ids.join(",")}
           notes={notes}
-          place={hoverPlace}
-          scale={hoverAnchor?.scale ?? 1}
-          size={box(notes[0].id)}
-          container={hoverAnchor?.container}
+          place={{ beside: shown.anchor }}
+          scale={1}
           opacity={opacity}
           dismissible
           onEdit={edit}
-          onMoved={(left, top, size) => moved(notes[0].id, left, top, size)}
           onDragStart={() => {
             pinned.current = true;
             cancel();

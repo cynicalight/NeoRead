@@ -1034,7 +1034,9 @@ export function Settings({
                 />
               </div>
               <div className="flex items-center justify-between gap-3 text-sm">
-                <span id="always-annotation-cards-label">始终显示批注浮窗</span>
+                <span id="always-annotation-cards-label">
+                  PDF 原文始终显示批注浮窗
+                </span>
                 <Switch
                   aria-labelledby="always-annotation-cards-label"
                   checked={theme.alwaysShowAnnotationCards !== false}

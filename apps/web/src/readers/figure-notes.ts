@@ -6,13 +6,6 @@ import type {
   ReaderAnnotationTarget,
   ReaderSelection,
 } from "@neoread/core";
-import {
-  addNoteAnchorSource,
-  cardLayerFor,
-  visibleIn,
-  type NoteAnchorElement,
-  type NoteSide,
-} from "./note-anchors";
 import { overlap } from "./pdf-reading";
 
 /**
@@ -28,23 +21,14 @@ type Block = PDFBlock | EPUBReadingBlock;
 /** Marks the badge as a block control, so readers' block and mark handlers skip it. */
 export const figureNoteAttribute = "data-figure-note";
 
-/** A figure note's selection; `pane` records a note added from translation. */
-export function figureSelection(
-  block: Block,
-  pane?: "translation",
-): ReaderSelection {
+export function figureSelection(block: Block): ReaderSelection {
   const caption = ("caption" in block && block.caption) || block.text;
   return {
     // A figure without a caption has no quote; its image identifies it.
     text: caption?.trim() ?? "",
     location:
       "page" in block
-        ? {
-            type: "pdf",
-            page: block.page,
-            rects: [block.bounds],
-            ...(pane && { noteSide: pane }),
-          }
+        ? { type: "pdf", page: block.page, rects: [block.bounds] }
         : {
             type: "epub",
             href: block.location.href,
@@ -52,7 +36,6 @@ export function figureSelection(
             blockId: block.id,
             start: 0,
             end: 0,
-            ...(pane && { noteSide: pane }),
           },
   };
 }
@@ -220,36 +203,4 @@ export function setFigureNoteIds(marker: Element, ids: string[]) {
   const value = ids.join(" ");
   if (marker.getAttribute(figureNoteAttribute) !== value)
     marker.setAttribute(figureNoteAttribute, value);
-}
-
-/** One live anchor per badge, so positioning keeps its scroll subscriptions. */
-const badgeAnchors = new WeakMap<Element, NoteAnchorElement>();
-
-/**
- * Always-shown note cards sit beside the badge of their figure, in the card
- * layer of the scroll container the badge sits in.
- */
-export function addFigureNoteAnchors(host: HTMLElement, side: NoteSide) {
-  return addNoteAnchorSource((id) => {
-    const marker = host.querySelector(
-      `[${figureNoteAttribute}~="${CSS.escape(id)}"]`,
-    );
-    const rect = visibleIn(host, marker?.getBoundingClientRect());
-    if (!marker || !rect) return;
-    let element = badgeAnchors.get(marker);
-    if (!element) {
-      element = {
-        contextElement: marker,
-        getBoundingClientRect: () => marker.getBoundingClientRect(),
-      };
-      badgeAnchors.set(marker, element);
-    }
-    return {
-      rect,
-      scale: 1,
-      element,
-      container: cardLayerFor(marker),
-      side,
-    };
-  });
 }

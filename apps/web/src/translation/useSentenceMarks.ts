@@ -38,10 +38,9 @@ import { figureNoteAttribute } from "../readers/figure-notes";
 import {
   addNoteAnchorSource,
   noteAnchorsChanged,
-  cardLayerFor,
-  rangeNoteEnds,
+  pdfCardLayer,
   visibleIn,
-  type NoteSide,
+  type NoteAnchorElement,
 } from "../readers/note-anchors";
 
 // Controls, block actions and annotation cards (rendered inside the reader
@@ -95,9 +94,7 @@ export function useSentenceMarks(
     document.head.append(style);
     let marks: Mark[] = [],
       names: string[] = [],
-      frame = 0,
-      // Marks before this index sit in translated text, the rest in source.
-      translatedMarks = 0;
+      frame = 0;
     // The EPUB adapter draws its own source marks; read them when hit-testing,
     // since it repaints on its own schedule.
     const allMarks = () => [...marks, ...(engine.annotationRanges?.() ?? [])];
@@ -209,7 +206,6 @@ export function useSentenceMarks(
       clearFormulaMarks(host, prefix);
       names = [];
       marks = translatedAnnotationRanges(host, annotations, translations);
-      translatedMarks = marks.length;
       for (const annotation of annotations)
         for (const range of pdfSourceMarkRanges(
           host,
@@ -595,37 +591,49 @@ export function useSentenceMarks(
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
     repaint.current = paint;
-    // The last noted range of an annotation, in `side`'s pane when it has one.
-    const notedEnd = (id: string, side?: NoteSide) => {
-      let found: { range: Range; side: NoteSide } | undefined;
-      for (let index = 0; index < marks.length; index++) {
-        const { annotation, range } = marks[index];
+    // Marks made in reflowed text keep paragraph anchors, not page
+    // rectangles, so on the PDF page their card sits at the end of their
+    // text-layer range. Reflowed and translated text shows notes on hover.
+    const notedEnd = (id: string) => {
+      let found: { range: Range; node: Element } | undefined;
+      for (const { annotation, range } of marks) {
         if (annotation.id !== id || !annotation.note?.trim()) continue;
-        const at = index < translatedMarks ? "translation" : "source";
-        if (!found || found.side !== side || at === side)
-          found = { range, side: at };
+        const end = range.endContainer;
+        const node = end instanceof Element ? end : end.parentElement;
+        if (node?.closest(".textLayer")) found = { range, node };
       }
       return found;
     };
-    const ends = rangeNoteEnds((id, side) => notedEnd(id, side)?.range);
-    const removeNoteAnchors = addNoteAnchorSource((id, side) => {
-      const element = ends(id, side);
-      const visible =
-        element && visibleIn(host, element.getBoundingClientRect());
-      if (!element || !visible) return;
-      // PDF text layers inherit PDF.js --scale-factor (zoom × 96/72); reflowed
-      // and translated text does not zoom.
+    const lastRect = (range: Range | undefined) =>
+      Array.from(range?.getClientRects() ?? [])
+        .filter((r) => r.width > 0 && r.height > 0)
+        .at(-1);
+    // One live end per annotation while its end node is unchanged, so card
+    // positioning keeps its anchor and scroll subscriptions between renders.
+    const ends = new Map<string, NoteAnchorElement>();
+    const removeNoteAnchors = addNoteAnchorSource((id) => {
+      const end = notedEnd(id);
+      const container = end && pdfCardLayer(end.node);
+      const visible = visibleIn(host, lastRect(end?.range));
+      if (!end || !container || !visible) return;
+      let element = ends.get(id);
+      if (element?.contextElement !== end.node) {
+        element = {
+          contextElement: end.node,
+          getBoundingClientRect: () =>
+            lastRect(notedEnd(id)?.range) ?? new DOMRect(),
+        };
+        ends.set(id, element);
+      }
+      // PDF text layers inherit PDF.js --scale-factor (zoom × 96/72).
       const factor = parseFloat(
-        getComputedStyle(element.contextElement).getPropertyValue(
-          "--scale-factor",
-        ),
+        getComputedStyle(end.node).getPropertyValue("--scale-factor"),
       );
       return {
         rect: visible,
         scale: factor > 0 ? factor / (96 / 72) : 1,
+        container,
         element,
-        container: cardLayerFor(element.contextElement),
-        side: notedEnd(id, side)?.side,
       };
     });
     paint();

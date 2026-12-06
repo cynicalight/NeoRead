@@ -16,8 +16,8 @@ const target: ReaderAnnotationTarget = {
   anchor: { x: 100, top: 80, bottom: 100 },
 };
 const annotations = [
-  { id: "a", note: "具体批注内容", location: { type: "pdf", page: 1 } },
-  { id: "b", note: "第二条批注", location: { type: "pdf", page: 1 } },
+  { id: "a", note: "具体批注内容" },
+  { id: "b", note: "第二条批注" },
 ] as Annotation[];
 const edit = vi.fn();
 const move = vi.fn();
@@ -213,6 +213,8 @@ it("drags without a mode switch, then stays open until dismissed", async () => {
   )!;
   await dragCard(card);
   expect(edit).not.toHaveBeenCalled();
+  // Hover cards keep no layout; only cards pinned to the PDF page do.
+  expect(move).not.toHaveBeenCalled();
   await render(null);
   await act(async () =>
     card.dispatchEvent(new MouseEvent("pointerout", { bubbles: true })),
@@ -229,140 +231,111 @@ it("drags without a mode switch, then stays open until dismissed", async () => {
   expect(document.querySelector("[data-annotation-preview]")).toBeNull();
 });
 
-it("remembers a dropped card in zoom-independent card units", async () => {
-  // The page is zoomed to 200%, so screen offsets halve when stored.
-  const remove = addNoteAnchorSource((id) =>
-    id === "a" ? { rect: new DOMRect(200, 300, 9, 9), scale: 2 } : undefined,
-  );
-  try {
-    await render(target, [annotations[0]]);
-    const card = document.querySelector<HTMLElement>(
-      "[data-annotation-preview]",
-    )!;
-    expect(card.style.zoom).toBe("2");
-    card.getBoundingClientRect = () => new DOMRect(260, 280, 288, 100);
-    await dragCard(card);
-    expect(move).toHaveBeenCalledExactlyOnceWith("a", { x: 25.5, y: -10 });
-  } finally {
-    remove();
-  }
-});
-
-it("pins always-shown PDF cards to the live note end inside the reader", async () => {
+/** A note end on the PDF page at (200, 300), with the page's card layer. */
+const pinAt = (id: string, scale: number) => {
   const page = document.createElement("div");
   const layer = document.createElement("div");
   document.body.append(page, layer);
-  onTestFinished(() => {
-    page.remove();
-    layer.remove();
-  });
-  const end = {
+  const element = {
     contextElement: page,
     getBoundingClientRect: () => new DOMRect(200, 300, 9, 9),
   };
-  const remove = addNoteAnchorSource((id) =>
-    id === "a"
+  const remove = addNoteAnchorSource((note) =>
+    note === id
       ? {
-          rect: end.getBoundingClientRect(),
-          scale: 2,
-          element: end,
+          rect: element.getBoundingClientRect(),
+          scale,
+          element,
           container: layer,
         }
       : undefined,
   );
-  try {
-    await render(null, [annotations[0]], null, {
-      alwaysShow: true,
-      layouts: { a: { x: 30, y: 5 } },
-    });
-    const card = document.querySelector<HTMLElement>(
-      "[data-annotation-preview]",
-    )!;
-    // Rendered in the reader's clipping layer, not over the toolbar.
-    expect(layer.contains(card)).toBe(true);
-    // Starts where the layout puts it (marker end + 30 × 2, top + 5 × 2),
-    // then follows the 40 × 20 px drag: 20 × 10 card units at 200%.
-    let calls = 0;
-    card.getBoundingClientRect = () =>
-      calls++
-        ? new DOMRect(309, 330, 288, 100)
-        : new DOMRect(269, 310, 288, 100);
-    await dragCard(card);
-    expect(card.className).toContain("data-open:animate-none");
-    expect(move).toHaveBeenCalledExactlyOnceWith("a", { x: 50, y: 15 });
-  } finally {
+  onTestFinished(() => {
     remove();
-  }
+    page.remove();
+    layer.remove();
+  });
+  return layer;
+};
+
+it("pins always-shown PDF cards to the live note end inside the reader", async () => {
+  const layer = pinAt("a", 2);
+  await render(null, [annotations[0]], null, {
+    alwaysShow: true,
+    layouts: { a: { x: 30, y: 5 } },
+  });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  // Rendered in the reader's clipping layer, not over the toolbar.
+  expect(layer.contains(card)).toBe(true);
+  // Starts where the layout puts it (marker end + 30 × 2, top + 5 × 2),
+  // then follows the 40 × 20 px drag: 20 × 10 card units at 200%.
+  let calls = 0;
+  card.getBoundingClientRect = () =>
+    calls++ ? new DOMRect(309, 330, 288, 100) : new DOMRect(269, 310, 288, 100);
+  await dragCard(card);
+  expect(card.className).toContain("data-open:animate-none");
+  expect(move).toHaveBeenCalledExactlyOnceWith("a", { x: 50, y: 15 });
 });
 
 it("resizes from an edge and keeps the box in card units", async () => {
-  const remove = addNoteAnchorSource((id) =>
-    id === "a" ? { rect: new DOMRect(200, 300, 9, 9), scale: 2 } : undefined,
-  );
-  try {
-    await render(target, [annotations[0]], null, {
-      layouts: { a: { x: 51, y: -20, w: 144, h: 50 } },
-    });
-    const card = document.querySelector<HTMLElement>(
-      "[data-annotation-preview]",
-    )!;
-    expect(card.style.width).toBe("144px");
-    expect(card.style.height).toBe("50px");
-    // A resized card fits its text to the box.
-    expect(
-      card.querySelector<HTMLElement>("[data-note-id]")!.parentElement!.style
-        .fontSize,
-    ).not.toBe("");
-    card.getBoundingClientRect = () => new DOMRect(260, 280, 288, 100);
-    await dragCard(card, card.querySelector('[data-resize="se"]')!);
-    // 40 × 20 screen px at 200% is 20 × 10 card units.
-    expect(move).toHaveBeenCalledExactlyOnceWith("a", {
-      x: 25.5,
-      y: -10,
-      w: 164,
-      h: 60,
-    });
-  } finally {
-    remove();
-  }
+  pinAt("a", 2);
+  await render(null, [annotations[0]], null, {
+    alwaysShow: true,
+    layouts: { a: { x: 51, y: -20, w: 144, h: 50 } },
+  });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  expect(card.style.width).toBe("144px");
+  expect(card.style.height).toBe("50px");
+  // A resized card fits its text to the box.
+  expect(
+    card.querySelector<HTMLElement>("[data-note-id]")!.parentElement!.style
+      .fontSize,
+  ).not.toBe("");
+  card.getBoundingClientRect = () => new DOMRect(260, 280, 288, 100);
+  await dragCard(card, card.querySelector('[data-resize="se"]')!);
+  // 40 × 20 screen px at 200% is 20 × 10 card units.
+  expect(move).toHaveBeenCalledExactlyOnceWith("a", {
+    x: 25.5,
+    y: -10,
+    w: 164,
+    h: 60,
+  });
 });
 
 it("always shows visible notes without hovering, ignoring outside presses", async () => {
-  const remove = addNoteAnchorSource((id) =>
-    id === "b" ? { rect: new DOMRect(200, 300, 9, 9), scale: 1 } : undefined,
+  pinAt("b", 1);
+  await render(null, annotations, null, { alwaysShow: true, opacity: 0.6 });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  const cards = document.querySelectorAll<HTMLElement>(
+    "[data-annotation-preview]",
   );
-  try {
-    await render(null, annotations, null, { alwaysShow: true, opacity: 0.6 });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(50);
-    });
-    const cards = document.querySelectorAll<HTMLElement>(
-      "[data-annotation-preview]",
-    );
-    expect(cards).toHaveLength(1);
-    expect(cards[0].textContent).toContain("第二条批注");
-    expect(cards[0].style.opacity).toBe("0.6");
-    await act(async () =>
-      document.body.dispatchEvent(
-        new MouseEvent("pointerdown", { bubbles: true }),
-      ),
-    );
-    expect(document.querySelectorAll("[data-annotation-preview]")).toHaveLength(
-      1,
-    );
-    // Double clicking an always-shown card edits its note.
-    const note = cards[0].querySelector("[data-note-id]")!;
-    await act(async () =>
-      note.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })),
-    );
-    expect(edit).not.toHaveBeenCalled();
-    await act(async () =>
-      note.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })),
-    );
-    expect(edit.mock.calls[0][0]).toBe(annotations[1]);
-  } finally {
-    remove();
-  }
+  expect(cards).toHaveLength(1);
+  expect(cards[0].textContent).toContain("第二条批注");
+  expect(cards[0].style.opacity).toBe("0.6");
+  await act(async () =>
+    document.body.dispatchEvent(
+      new MouseEvent("pointerdown", { bubbles: true }),
+    ),
+  );
+  expect(document.querySelectorAll("[data-annotation-preview]")).toHaveLength(
+    1,
+  );
+  // Double clicking an always-shown card edits its note.
+  const note = cards[0].querySelector("[data-note-id]")!;
+  await act(async () =>
+    note.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })),
+  );
+  expect(edit).not.toHaveBeenCalled();
+  await act(async () =>
+    note.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 })),
+  );
+  expect(edit.mock.calls[0][0]).toBe(annotations[1]);
 });
 
 it("renders saved Markdown in the hover preview", async () => {

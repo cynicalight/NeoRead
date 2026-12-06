@@ -64,7 +64,7 @@ import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
 import { blockImageCache } from "./block-images";
 import { useSentenceMarks } from "./useSentenceMarks";
-import { addFigureNoteAnchors, figureNotes } from "../readers/figure-notes";
+import { figureNotes } from "../readers/figure-notes";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import {
   selectedSideText,
@@ -415,9 +415,6 @@ export function PDFReadingView({
   useEffect(() => {
     if (pane.current) return installTranslationSelectionHighlight(pane.current);
   }, [mode, doc.id]);
-  useEffect(() => {
-    if (pane.current) return addFigureNoteAnchors(pane.current, "translation");
-  }, [mode, doc.id]);
   const translate = async (blockId: string, convert = false) => {
     try {
       if (convert) await api.convert(doc.id, blockId);
@@ -714,7 +711,8 @@ export function PDFReadingView({
           block,
           action,
           state.current.translations.find((t) => t.blockId === block.id),
-          (...args) => state.current.events.blockAction?.(...args),
+          (b, a, translation) =>
+            state.current.events.blockAction?.(b, a, translation),
         ),
       () => rowEvents.leave(),
       paragraphToolsFor,
@@ -1514,7 +1512,6 @@ export function PDFReadingView({
           (reflow || mode !== "source") && (
             <div
               className="translation-document"
-              data-card-host=""
               ref={pane}
               tabIndex={0}
               aria-label={sourceOnly ? "PDF 原文" : "论文译文"}
@@ -1620,7 +1617,6 @@ export function PDFReadingView({
                   events={rowEvents}
                 />
               ))}
-              <div className="neoread-card-layer" />
             </div>
           )
         }

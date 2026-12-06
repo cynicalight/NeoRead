@@ -1053,10 +1053,7 @@ export function Workspace({
       translation ? [source, translation] : [source],
     );
   // A figure has one note: its badge's note opens for editing instead.
-  const noteFigure = (
-    block: PDFBlock | EPUBReadingBlock,
-    pane?: "translation",
-  ) => {
+  const noteFigure = (block: PDFBlock | EPUBReadingBlock) => {
     const anchor = takeBlockActionAnchor();
     if (!anchor) return;
     const existing = annotations.find((a) => figureBlock(a, [block]));
@@ -1067,7 +1064,7 @@ export function Workspace({
     setHoveredAnnotation(null);
     setNoteKind("note");
     setEditingAnnotation(null);
-    setNoteSelection(figureSelection(block, pane));
+    setNoteSelection(figureSelection(block));
     setNote("");
     setNoteAnchor(anchor);
     adapter?.clearSelection();
@@ -1076,7 +1073,6 @@ export function Workspace({
     block: PDFBlock,
     action: PDFBlockAction,
     translation?: ReaderSelection,
-    pane?: "translation",
   ) => {
     if (action === "copy") {
       if (block.image)
@@ -1104,7 +1100,7 @@ export function Workspace({
       return;
     }
     if (action === "note") {
-      noteFigure(block, pane);
+      noteFigure(block);
       return;
     }
     const image: ImageAttachment = {
@@ -1150,7 +1146,6 @@ export function Workspace({
     block: EPUBReadingBlock,
     action: PDFBlockAction,
     translation?: ReaderSelection,
-    pane?: "translation",
   ) => {
     if (action === "copy") {
       if (block.image)
@@ -1170,7 +1165,7 @@ export function Workspace({
       return;
     }
     if (action === "note") {
-      noteFigure(block, pane);
+      noteFigure(block);
       return;
     }
     const image: ImageAttachment = {

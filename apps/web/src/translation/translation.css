@@ -75,8 +75,6 @@
   color: var(--muted-foreground);
 }
 .translation-document {
-  /* Holds the annotation card layer, which scrolls with the text. */
-  position: relative;
   flex: 1;
   min-width: 0;
   overflow: auto;
