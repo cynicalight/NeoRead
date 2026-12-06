@@ -139,7 +139,10 @@ const interactive = (target: EventTarget) =>
   target instanceof Element && !!target.closest("a, button, img");
 
 const MIN_BOX: CardBox = { w: 64, h: 16 };
-// Edges and corners resize the card; its interior drags it.
+/** Card units between a card's bottom edge and the line it sits above. */
+const CARD_GAP = 5;
+// Edges and corners straddle the border so outer-edge presses stay inside the
+// handle; its interior drags the card.
 const RESIZE_HANDLES = [
   ["n", "inset-x-2 top-0 h-1 cursor-ns-resize"],
   ["s", "inset-x-2 bottom-0 h-1 cursor-ns-resize"],
@@ -351,7 +354,9 @@ function NoteCard({
         // opens above the annotation's first line, like a hover card.
         side={element || dropped ? "right" : "top"}
         align="start"
-        sideOffset={element ? element.x * scale + delta.x : 0}
+        sideOffset={
+          element ? element.x * scale + delta.x : dropped ? 0 : CARD_GAP * scale
+        }
         alignOffset={element ? element.y * scale + delta.y : 0}
         collisionAvoidance={
           element ? atMarker : dropped ? shiftOnly : undefined
@@ -699,7 +704,7 @@ export function AnnotationHoverCard({
             }
             side="top"
             align="start"
-            sideOffset={0}
+            sideOffset={CARD_GAP}
             initialFocus={false}
             finalFocus={false}
             style={{ translate: `${offset.x}px ${offset.y}px` }}
