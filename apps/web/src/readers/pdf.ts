@@ -43,6 +43,7 @@ import { installPDFExternalLinks } from "./pdf-external-links";
 import { resolvePDFCitation } from "./pdf-citations";
 import { pdfObjectColors } from "./pdf-dark-mode";
 import { defaultTheme, installPDFMathFontText } from "@neoread/core";
+import { pdfCanvasDocument } from "../pdf-canvas-options";
 pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
 /** Milliseconds without zoom input before the pages take the previewed scale. */
 const zoomSettle = 200;
@@ -340,16 +341,14 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.container.dataset.darkContrast = theme.pdfDarkContrast ?? "soft";
   }
   async open(doc: Document) {
-    this.task = pdfjs.getDocument({
-      url: publicationURL(doc.id, "original.pdf"),
-      cMapUrl: "/pdf-assets/cmaps/",
-      cMapPacked: true,
-      standardFontDataUrl: "/pdf-assets/standard_fonts/",
-      wasmUrl: "/pdf-assets/wasm/",
-      // Glyph names identify renumbered math-font codes; processor text
-      // uses the same option, so both restore identical text.
-      fontExtraProperties: true,
-    });
+    this.task = pdfjs.getDocument(
+      pdfCanvasDocument({
+        url: publicationURL(doc.id, "original.pdf"),
+        // Glyph names identify renumbered math-font codes; processor text
+        // uses the same option, so both restore identical text.
+        fontExtraProperties: true,
+      }),
+    );
     this.pdf = await this.task.promise;
     if (this.disposed) return;
     // Restores math-font text in the text layer before any page renders.

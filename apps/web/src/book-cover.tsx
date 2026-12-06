@@ -5,6 +5,7 @@ import { api, coverURL, publicationURL } from "@neoread/api";
 import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics";
 import { reportDiagnostic } from "./diagnostics";
+import { pdfCanvasDocument } from "./pdf-canvas-options";
 
 /** Width of a rendered PDF cover: twice the grid card for sharp screens. */
 const coverWidth = 420;
@@ -41,19 +42,17 @@ export async function renderPDFCover(
   // Loaded on demand so the library does not carry the PDF engine.
   const pdfjs = await import("pdfjs-dist");
   pdfjs.GlobalWorkerOptions.workerSrc ||= workerURL;
-  const task = pdfjs.getDocument({
-    url: publicationURL(
-      doc.id,
-      `original.pdf${revision ? `?v=${revision}` : ""}`,
-    ),
-    // Fetch only the ranges the first page needs.
-    disableStream: true,
-    disableAutoFetch: true,
-    cMapUrl: "/pdf-assets/cmaps/",
-    cMapPacked: true,
-    standardFontDataUrl: "/pdf-assets/standard_fonts/",
-    wasmUrl: "/pdf-assets/wasm/",
-  });
+  const task = pdfjs.getDocument(
+    pdfCanvasDocument({
+      url: publicationURL(
+        doc.id,
+        `original.pdf${revision ? `?v=${revision}` : ""}`,
+      ),
+      // Fetch only the ranges the first page needs.
+      disableStream: true,
+      disableAutoFetch: true,
+    }),
+  );
   try {
     const pdf = await task.promise;
     const page = await pdf.getPage(1);
@@ -66,7 +65,7 @@ export async function renderPDFCover(
     canvas.height = Math.ceil(viewport.height);
     await page.render({
       canvas,
-      canvasContext: canvas.getContext("2d")!,
+      canvasContext: canvas.getContext("2d", { alpha: false })!,
       viewport,
       annotationMode: pdfjs.AnnotationMode.DISABLE,
       // JPEG has no alpha; transparent pages would turn black.

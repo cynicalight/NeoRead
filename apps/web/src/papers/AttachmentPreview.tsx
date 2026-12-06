@@ -33,6 +33,7 @@ import {
 } from "./attachments";
 import { toast } from "sonner";
 import { SearchInput } from "../SearchInput";
+import { pdfCanvasDocument } from "../pdf-canvas-options";
 pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
 
 export default function AttachmentPreview() {
@@ -133,18 +134,16 @@ function PreviewContent() {
         });
         links.externalLinkEnabled = false;
         links.setViewer(viewer);
-        task = pdfjs.getDocument({
-          ...paperAttachmentSource(preview.doc.id, preview.item.id),
-          // Request only needed ranges; disabling streaming is necessary for
-          // PDF.js to honor disableAutoFetch rather than consume the full file.
-          disableStream: true,
-          disableAutoFetch: true,
-          rangeChunkSize: 1 << 20,
-          cMapUrl: "/pdf-assets/cmaps/",
-          cMapPacked: true,
-          standardFontDataUrl: "/pdf-assets/standard_fonts/",
-          wasmUrl: "/pdf-assets/wasm/",
-        });
+        task = pdfjs.getDocument(
+          pdfCanvasDocument({
+            ...paperAttachmentSource(preview.doc.id, preview.item.id),
+            // Request only needed ranges; disabling streaming is necessary for
+            // PDF.js to honor disableAutoFetch rather than consume the full file.
+            disableStream: true,
+            disableAutoFetch: true,
+            rangeChunkSize: 1 << 20,
+          }),
+        );
         const pdfDocument = await task.promise;
         if (disposed) return;
         pdf.current = { viewer, bus };

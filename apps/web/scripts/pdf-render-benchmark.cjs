@@ -25,6 +25,7 @@ const resolve = (p) => p && path.resolve(cwd, p);
 const pdf = resolve(option("pdf"));
 const page = Number(option("page", "1"));
 const dpr = Number(option("dpr", "2"));
+const hwa = !argv.includes("--no-hwa");
 const pdfjs =
   resolve(option("pdfjs")) ||
   path.dirname(
@@ -54,6 +55,7 @@ const config = ${JSON.stringify({
   pdfjs: pathToFileURL(pdfjs).href,
   pdf: pathToFileURL(pdf).href,
   page,
+  hwa,
 })};
 const report = (value) => console.log("NEOREAD_PDF_BENCHMARK=" + JSON.stringify(value));
 try {
@@ -91,7 +93,11 @@ try {
   const scrollTo = (n) => { container.scrollTop = viewer.getPageView(n - 1).div.offsetTop + 100; };
 
   const opened = performance.now();
-  const doc = await pdfjsLib.getDocument({ url: config.pdf }).promise;
+  const doc = await pdfjsLib.getDocument({
+    url: config.pdf,
+    enableHWA: config.hwa,
+    enableWebGPU: config.hwa,
+  }).promise;
   const firstPaint = new Promise((r) => eventBus.on("pagerendered", r, { once: true }));
   viewer.setDocument(doc);
   linkService.setDocument(doc);

@@ -11,15 +11,19 @@ const fixture = vi.hoisted(() => ({
   refresh: vi.fn(),
   diagnostic: vi.fn(),
   viewerOptions: undefined as Record<string, unknown> | undefined,
+  documentOptions: undefined as Record<string, unknown> | undefined,
 }));
 vi.mock("../diagnostics", () => ({ reportDiagnostic: fixture.diagnostic }));
 vi.mock("pdfjs-dist", () => ({
   GlobalWorkerOptions: {},
   AnnotationMode: { ENABLE: 1 },
-  getDocument: () => ({
-    promise: Promise.resolve({ numPages: 1, getPage: async () => ({}) }),
-    destroy: vi.fn(),
-  }),
+  getDocument: (options: Record<string, unknown>) => {
+    fixture.documentOptions = options;
+    return {
+      promise: Promise.resolve({ numPages: 1, getPage: async () => ({}) }),
+      destroy: vi.fn(),
+    };
+  },
 }));
 vi.mock("pdfjs-dist/web/pdf_viewer.mjs", () => ({
   EventBus: class {
@@ -95,6 +99,10 @@ const doc = { id: "test", type: "pdf" } as Document;
 it("uses object colors and never reads back or hides a completed canvas", async () => {
   adapter.preferTheme({ ...defaultTheme, mode: "dark" });
   await adapter.open(doc);
+  expect(fixture.documentOptions).toMatchObject({
+    enableHWA: true,
+    enableWebGPU: true,
+  });
   const canvas = document.createElement("canvas");
   host.append(canvas);
   const readback = vi.spyOn(canvas, "getContext");
