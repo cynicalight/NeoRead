@@ -624,9 +624,14 @@ export function PDFReadingView({
     const request = ++focusRequest.current;
     if (block && !facade.current?.isNear?.(location)) {
       await go(location);
+      // Reader input while the layout settles supersedes this jump.
+      const operation = explicitFocus.current.operation;
       await layoutSettled();
-      // A newer jump takes over.
-      if (request !== focusRequest.current) return;
+      if (
+        request !== focusRequest.current ||
+        operation !== explicitFocus.current.operation
+      )
+        return;
     }
     const completed = block
       ? focusBlock(

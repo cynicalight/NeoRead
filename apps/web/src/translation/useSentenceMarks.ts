@@ -764,8 +764,10 @@ export function useSentenceMarks(
       for (const badge of host.querySelectorAll<HTMLElement>(
         `[${figureNoteAttribute}~="${CSS.escape(id)}"]`,
       )) {
+        // Source panes, or the only pane shown (reflow, translation-only); a
+        // parallel translation pane's badge mirrors the source's.
         const pane = badge.closest<HTMLElement>(
-          ".pdf-reading[data-reflow] .translation-document, .epub-web-reader",
+          '.translation-panes[data-mode="translation"] .translation-document, .epub-web-reader',
         );
         const visible = pane && visibleIn(pane, badge.getBoundingClientRect());
         if (!pane || !visible) continue;

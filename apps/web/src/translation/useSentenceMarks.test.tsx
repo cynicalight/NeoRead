@@ -106,17 +106,19 @@ function App({
         className={pdfSurface ? "pdf-reading" : undefined}
         data-reflow=""
       >
-        <div className="translation-document">
-          <section data-reflow-block="p1-b1">
-            <div data-reflow-source="p1-b1">
-              <span data-source-sentence="0">Original sentence.</span>
-            </div>
-            <div data-translation-block="p1-b1">
-              {translations.length > 0 && (
-                <div data-sentence="0">翻译句子。</div>
-              )}
-            </div>
-          </section>
+        <div className="translation-panes" data-mode="translation">
+          <div className="translation-document">
+            <section data-reflow-block="p1-b1">
+              <div data-reflow-source="p1-b1">
+                <span data-source-sentence="0">Original sentence.</span>
+              </div>
+              <div data-translation-block="p1-b1">
+                {translations.length > 0 && (
+                  <div data-sentence="0">翻译句子。</div>
+                )}
+              </div>
+            </section>
+          </div>
         </div>
       </div>
     );
@@ -914,7 +916,13 @@ const figureNote: Annotation = {
   note: "图片批注",
   color: "#6cc58c",
   createdAt: "",
-  location: { type: "epub", href: "other.xhtml", blockId: "img", start: 0, end: 0 },
+  location: {
+    type: "epub",
+    href: "other.xhtml",
+    blockId: "img",
+    start: 0,
+    end: 0,
+  },
 };
 const addBadge = () => {
   const badge = document.createElement("button");
@@ -934,7 +942,10 @@ it("anchors image-block notes above their block's right edge", async () => {
     host.querySelector(".translation-document"),
   );
   // The section is 100px wide from x = 0.
-  expect(found.topRight!.getBoundingClientRect()).toMatchObject({ x: 100, y: 0 });
+  expect(found.topRight!.getBoundingClientRect()).toMatchObject({
+    x: 100,
+    y: 0,
+  });
   // A badge whose note was cleared shows no card.
   await act(async () =>
     root.render(
@@ -964,7 +975,11 @@ it("keeps a figure badge's hover from being cleared by a pending text dwell", as
   const move = (target: Element) =>
     act(async () => {
       target.dispatchEvent(
-        new MouseEvent("pointermove", { bubbles: true, clientX: 10, clientY: 5 }),
+        new MouseEvent("pointermove", {
+          bubbles: true,
+          clientX: 10,
+          clientY: 5,
+        }),
       );
     });
   // Crossing the text schedules a dwell; reaching the badge must cancel it.
@@ -975,4 +990,21 @@ it("keeps a figure badge's hover from being cleared by a pending text dwell", as
     await vi.advanceTimersByTimeAsync(200);
   });
   expect(events.annotationHover).not.toHaveBeenCalled();
+});
+
+it("anchors a figure note's card in a translation-only pane", async () => {
+  await act(async () =>
+    root.render(<App pdfSurface annotations={[figureNote]} />),
+  );
+  const panes = document.createElement("div");
+  panes.className = "translation-panes";
+  panes.dataset.mode = "translation";
+  const pane = document.createElement("div");
+  pane.className = "translation-document";
+  const section = host.querySelector("section")!;
+  section.replaceWith(panes);
+  panes.append(pane);
+  pane.append(section);
+  addBadge();
+  expect(noteAnchor("figure")?.container.parentElement).toBe(pane);
 });

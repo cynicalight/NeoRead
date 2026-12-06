@@ -1081,7 +1081,10 @@ export function Workspace({
     );
   }, [active, annotations]);
   const removeFigureNote = (block: PDFBlock | EPUBReadingBlock) => {
-    const existing = annotations.find((a) => figureBlock(a, [block]));
+    // The noted match is what showed the button; never a plain highlight.
+    const existing = annotations.find(
+      (a) => a.note.trim() && figureBlock(a, [block]),
+    );
     if (existing) void removeAnnotation(existing.id);
   };
   const blockAction = (

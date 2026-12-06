@@ -2618,3 +2618,22 @@ it("jumps near a distant annotation before focusing it, and focuses a near one d
   expect(adapter.goTo).not.toHaveBeenCalled();
   expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-b1", "source");
 });
+
+it("drops a distant jump's focus when the reader scrolls while it settles", async () => {
+  vi.mocked(adapter.focusBlock!).mockClear();
+  await act(async () => {
+    const jump = fixture.ready!.focusLocation?.({
+      type: "pdf",
+      page: 1,
+      x: 0.1,
+      y: 0.2,
+    });
+    // The jump has landed; the layout is settling.
+    await new Promise(requestAnimationFrame);
+    host
+      .querySelector(".translation-source")!
+      .dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 80 }));
+    await jump;
+  });
+  expect(adapter.focusBlock).not.toHaveBeenCalled();
+});
