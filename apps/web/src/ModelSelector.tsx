@@ -404,11 +404,12 @@ export function catalogRevision(config: AIConfig | null | undefined) {
     config.api.url,
     config.api.protocol ?? "auto",
     ...(config.apiModels ?? []),
+    ...(config.apiDisabledModels ?? []).map((id) => `disabled:${id}`),
     ...checks,
   ].join("\n");
 }
 
-/** API models are offered only for tasks whose checks they passed. */
+/** API models are offered only when enabled and for tasks whose checks they passed. */
 export function usableModels(
   provider: string,
   models: AgentModel[],
@@ -417,6 +418,8 @@ export function usableModels(
   if (provider !== "api") return models;
   return models.filter(
     (model) =>
-      model.capability?.text && (task !== "vision" || model.capability.vision),
+      !model.disabled &&
+      model.capability?.text &&
+      (task !== "vision" || model.capability.vision),
   );
 }

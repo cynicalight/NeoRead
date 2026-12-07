@@ -991,6 +991,8 @@ export interface AIConfig {
   visionEfforts?: Record<string, Record<string, ReasoningEffort>>;
   /** Model IDs the user added beside the API endpoint's /models list. */
   apiModels?: string[];
+  /** API models kept in the list but never chosen or recommended. */
+  apiDisabledModels?: string[];
   /** Named connections; model settings are not stored with a profile. */
   apiProfiles?: APIProfile[];
   activeAPIProfile?: string;
@@ -1016,6 +1018,8 @@ export interface AgentModel {
   recommendedFor?: ModelTask[];
   /** API agent: a model ID the user added. */
   custom?: boolean;
+  /** API agent: the user disabled this model. */
+  disabled?: boolean;
   /** API agent: this model's own check result. */
   capability?: AICapability;
 }

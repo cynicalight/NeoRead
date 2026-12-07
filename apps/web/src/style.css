@@ -2630,12 +2630,71 @@ kbd {
 .api-model-list {
   max-height: 16rem;
   overflow-y: auto;
+  scrollbar-width: none;
+}
+.api-model-list::-webkit-scrollbar {
+  display: none;
 }
 .api-model-list .agent-check-status {
   margin-top: 0;
 }
 .api-model-list > li + li {
   border-top: 1px solid var(--border);
+}
+/* Disable/remove controls sit beside the name and appear with the row. */
+.api-model-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+.api-model-list li:hover .api-model-actions,
+.api-model-list li:focus-within .api-model-actions {
+  opacity: 1;
+}
+@media (hover: none) {
+  .api-model-actions {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .api-model-actions {
+    transition: none;
+  }
+}
+/* A disabled model is one control: clicking anywhere on the row enables it. */
+.api-model-disabled {
+  display: flex;
+  width: 100%;
+  min-height: 2.25rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-block: 0.25rem;
+  font-size: 0.875rem;
+  text-align: left;
+  color: var(--muted-foreground);
+  opacity: 0.6;
+  cursor: pointer;
+  transition: opacity 150ms ease-out;
+}
+.api-model-disabled:hover,
+.api-model-disabled:focus-visible {
+  opacity: 1;
+}
+.api-model-disabled:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm, 4px);
+}
+.api-model-disabled:disabled {
+  cursor: default;
+}
+@media (prefers-reduced-motion: reduce) {
+  .api-model-disabled {
+    transition: none;
+  }
 }
 
 /* Native macOS controls occupy this sidebar space; web/other platforms keep

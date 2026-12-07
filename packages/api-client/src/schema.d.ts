@@ -6479,6 +6479,8 @@ export interface components {
             recommendedFor?: ("chat" | "translation" | "vision")[];
             /** @description api provider: a model ID the user added. */
             custom?: boolean;
+            /** @description api provider: the user disabled this model; it is never chosen or recommended. */
+            disabled?: boolean;
             /** @description api provider: this model's current check result. */
             capability?: components["schemas"]["AICapability"];
         };
@@ -6531,6 +6533,8 @@ export interface components {
             };
             /** @description Model IDs the user added beside the api endpoint's /models list. */
             apiModels?: string[];
+            /** @description api models the user disabled. They stay listed but are never chosen, recommended or counted as capable. Omitted on PUT keeps the saved list. */
+            apiDisabledModels?: string[];
             /** @description Saved API connections without model settings. On PUT, an empty array deletes all profiles; a key omitted with hasKey true keeps the saved key for the same profile and base URL. */
             apiProfiles?: components["schemas"]["APIProfile"][];
             /** @description ID of the active connection. If the active profile is deleted, the first remaining profile is selected. */
