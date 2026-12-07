@@ -738,10 +738,15 @@ export function useSentenceMarks(
           };
           ends.set(id, end);
         }
-        // PDF text layers inherit PDF.js --scale-factor (zoom × 96/72);
-        // reflowed text does not zoom.
+        // PDF pages carry PDF.js --scale-factor (zoom × 96/72); reflowed text
+        // does not zoom. Read it from the page: a text layer keeps the value
+        // it was laid out at and follows a zoom with a transform.
         const factor = page
-          ? parseFloat(getComputedStyle(node).getPropertyValue("--scale-factor"))
+          ? parseFloat(
+              getComputedStyle(node.closest(".page") ?? node).getPropertyValue(
+                "--scale-factor",
+              ),
+            )
           : 0;
         return {
           rect: visible,
