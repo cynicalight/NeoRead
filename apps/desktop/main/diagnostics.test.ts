@@ -118,6 +118,30 @@ it("redacts structured secrets, credentials, URL parameters and user paths", () 
   expect(redactText("Authorization: Bearer opaque")).not.toContain("opaque");
 });
 
+it("allows only known tag recovery values through the renderer IPC validator", () => {
+  const event = {
+    level: "error",
+    event: "paper.tag_change.failed",
+    operation: "rename",
+    reasonCode: "preferences_failed",
+    documentsRefresh: "superseded",
+    trashRefresh: "failed",
+  };
+  expect(validateDiagnosticEvent(event)).toEqual(event);
+  for (const key of [
+    "operation",
+    "reasonCode",
+    "documentsRefresh",
+    "trashRefresh",
+  ]) {
+    expect(
+      validateDiagnosticEvent({ ...event, [key]: "private title" }),
+    ).toBeNull();
+  }
+  expect(validateDiagnosticEvent({ ...event, trashRefresh: 1 })).toBeNull();
+  expect(validateDiagnosticEvent({ ...event, event: "api.finish" })).toBeNull();
+});
+
 it("includes only valid custom brand colors in diagnostic settings", () => {
   expect(
     diagnosticSettings({

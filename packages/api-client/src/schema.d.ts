@@ -1081,6 +1081,14 @@ export interface paths {
                         /** @enum {string} */
                         level: "info" | "warn" | "error";
                         event: string;
+                        /** @enum {string} */
+                        operation?: "rename" | "remove";
+                        /** @enum {string} */
+                        reasonCode?: "invalid_response" | "change_failed" | "preferences_failed";
+                        /** @enum {string} */
+                        documentsRefresh?: "reloaded" | "superseded" | "failed";
+                        /** @enum {string} */
+                        trashRefresh?: "reloaded" | "superseded" | "failed";
                         detail?: string;
                         stack?: string;
                         requestId?: string;

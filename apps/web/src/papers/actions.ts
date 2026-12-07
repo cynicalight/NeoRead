@@ -268,7 +268,10 @@ export function changePaperLibraryTag(
         reportDiagnostic({
           level: "error",
           event: "paper.tag_change.failed",
-          detail: `operation=${to ? "rename" : "remove"} reasonCode=${failure} documents=${outcome(refreshed[0])} trash=${outcome(refreshed[1])}`,
+          operation: to ? "rename" : "remove",
+          reasonCode: failure,
+          documentsRefresh: outcome(refreshed[0]),
+          trashRefresh: outcome(refreshed[1]),
         });
       }
       if (refreshed.some((result) => result.status === "rejected"))
