@@ -101,6 +101,20 @@ export class PDFViewport {
     // prevent an explicit zoom from becoming the next resize basis.
     if (this.size?.width === this.host.clientWidth) this.reset();
   }
+  /**
+   * A zoom gesture settled. Its scale is the basis of the next resize; one
+   * settled by a resize still to be followed belongs to the width that resize
+   * starts from.
+   */
+  zoomed() {
+    if (!this.size || this.size.width === this.host.clientWidth) this.reset();
+    else
+      this.basis = { width: this.size.width, scale: this.viewer.currentScale };
+  }
+  /** The host's width the viewport last took. */
+  get width() {
+    return this.size?.width;
+  }
   private visible() {
     return (
       this.host.isConnected &&

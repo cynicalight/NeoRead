@@ -122,3 +122,23 @@ func TestDiagnosticsHTTPFailureKeepsPrivateMessageInResponseOnly(t *testing.T) {
 		t.Fatal("failure event missing")
 	}
 }
+
+func TestDiagnosticsLogOnlyNotableRequests(t *testing.T) {
+	for _, c := range []struct {
+		method   string
+		status   int
+		duration int64
+		want     bool
+	}{
+		{"GET", 200, 5, false},
+		{"HEAD", 304, 999, false},
+		{"GET", 200, 1000, true},
+		{"GET", 404, 1, true},
+		{"POST", 200, 1, true},
+		{"PATCH", 204, 1, true},
+	} {
+		if got := notableRequest(c.method, c.status, c.duration); got != c.want {
+			t.Errorf("%s %d %dms: got %v", c.method, c.status, c.duration, got)
+		}
+	}
+}

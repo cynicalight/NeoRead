@@ -9,7 +9,7 @@ patchedDependencies:
     hash: 496d99a6fc053e7ad4cac26decfc079a64763a350a28338597d8afb3460750ef
     path: patches/@earendil-works__pi-ai@1.3.0.patch
   pdfjs-dist@6.3.289:
-    hash: 9f0508bf92a80f79ae0f33df689407c4a6be11b43f8364b0c51a8a471d686e16
+    hash: 03e6c752d1fdc44d29859c087bf9c061360909f8f9ab6b6371cfaee0b139fed2
     path: patches/pdfjs-dist@6.3.289.patch
 
 importers:
@@ -120,7 +120,7 @@ importers:
         version: 1.30.0
       pdfjs-dist:
         specifier: 6.3.289
-        version: 6.3.289(patch_hash=9f0508bf92a80f79ae0f33df689407c4a6be11b43f8364b0c51a8a471d686e16)
+        version: 6.3.289(patch_hash=03e6c752d1fdc44d29859c087bf9c061360909f8f9ab6b6371cfaee0b139fed2)
     devDependencies:
       esbuild:
         specifier: ^0.25.0
@@ -172,7 +172,7 @@ importers:
         version: 1.17.1
       pdfjs-dist:
         specifier: 6.3.289
-        version: 6.3.289(patch_hash=9f0508bf92a80f79ae0f33df689407c4a6be11b43f8364b0c51a8a471d686e16)
+        version: 6.3.289(patch_hash=03e6c752d1fdc44d29859c087bf9c061360909f8f9ab6b6371cfaee0b139fed2)
       react:
         specifier: ^19.2.0
         version: 19.3.0
@@ -10559,7 +10559,7 @@ snapshots:
       pako: 1.0.11
       tslib: 1.14.1
 
-  pdfjs-dist@6.3.289(patch_hash=9f0508bf92a80f79ae0f33df689407c4a6be11b43f8364b0c51a8a471d686e16):
+  pdfjs-dist@6.3.289(patch_hash=03e6c752d1fdc44d29859c087bf9c061360909f8f9ab6b6371cfaee0b139fed2):
     optionalDependencies:
       '@napi-rs/canvas': 1.0.10
 

@@ -18,7 +18,6 @@ import {
   AlertDialogTitle,
   AlertDialogDescription,
   AlertDialogFooter,
-  AlertDialogCancel,
   AlertDialogAction,
 } from "@neoread/ui/components/alert-dialog";
 import {
@@ -468,7 +467,7 @@ export function DocumentTabs({
           setConfirming(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent showCloseButton={!closing}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               {warning?.blocked
@@ -488,9 +487,8 @@ export function DocumentTabs({
               {warning?.message ?? "阅读记录和对话不会丢失。"}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={closing}>返回阅读</AlertDialogCancel>
-            {!warning?.blocked && (
+          {!warning?.blocked && (
+            <AlertDialogFooter variant="action">
               <AlertDialogAction
                 disabled={closing}
                 onClick={(event) => {
@@ -500,8 +498,8 @@ export function DocumentTabs({
               >
                 关闭标签页
               </AlertDialogAction>
-            )}
-          </AlertDialogFooter>
+            </AlertDialogFooter>
+          )}
         </AlertDialogContent>
       </AlertDialog>
     </>

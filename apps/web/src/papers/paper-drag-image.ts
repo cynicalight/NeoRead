@@ -3,6 +3,7 @@ export function setPaperDragImage(
   transfer: DataTransfer,
   title: string,
   count: number,
+  unit = "篇论文",
 ) {
   const preview = document.createElement("div");
   preview.className = "paper-drag-preview";
@@ -15,7 +16,7 @@ export function setPaperDragImage(
   if (count > 1) {
     const badge = document.createElement("span");
     badge.className = "paper-drag-count";
-    badge.textContent = `${count} 篇论文`;
+    badge.textContent = `${count} ${unit}`;
     preview.append(badge);
   }
   document.body.append(preview);

@@ -15,9 +15,11 @@ import { LayoutSettings } from "./LayoutSettings";
 import { FormulaSettings } from "./FormulaSettings";
 import {
   ChevronLeft,
+  CloudDownload,
   FileText,
   Bot,
   CircleCheck,
+  CircleMinus,
   Highlighter,
   LoaderCircle,
   Monitor,
@@ -33,6 +35,8 @@ import { PaperRefreshSettings } from "./PaperRefreshSettings";
 import { PaperTitleTranslationSettings } from "./PaperTitleTranslationSettings";
 import { LibraryLocationSettings } from "./LibraryLocationSettings";
 import { CommandLineSettings } from "./CommandLineSettings";
+import { PrimaryLanguagePicker } from "./PrimaryLanguagePicker";
+import { choosePrimaryLanguage } from "./neoread-settings";
 import { ProviderIcon, providerLabel } from "./ProviderIdentity";
 import { TaskModels } from "./TaskModels";
 import { APIProfilesForm, APIModelForm } from "./APIAgentForm";
@@ -245,10 +249,6 @@ export function Settings({
   const [apiModelsError, setAPIModelsError] = useState("");
   const [apiDetails, setAPIDetails] = useState(false);
   const [piDetails, setPiDetails] = useState<string | null>(null);
-  const [probeWait, setProbeWait] = useState("");
-  const probeSeconds = Number(probeWait);
-  const validProbeWait =
-    Number.isInteger(probeSeconds) && probeSeconds >= 0 && probeSeconds <= 600;
   const [journalRank, setJournalRank] = useState<JournalRankConfig | null>(
     null,
   );
@@ -315,15 +315,10 @@ export function Settings({
     id: string,
     first: "text" | "vision",
     snapshot: AIConfig,
-    timeoutSeconds?: number,
   ) => {
     const model = id.startsWith("api:") ? id.slice(4) : undefined;
     const run = (stage: "text" | "vision") =>
-      model
-        ? timeoutSeconds
-          ? api.testAI("api", stage, model, timeoutSeconds)
-          : api.testAI("api", stage, model)
-        : api.testAI(id, stage);
+      model ? api.testAI("api", stage, model) : api.testAI(id, stage);
     let stage = first;
     const update = (capability: AICapability) => {
       const current = useReaderStore.getState().aiConfig;
@@ -365,7 +360,6 @@ export function Settings({
     ids: string[],
     firstStage: (id: string) => "text" | "vision",
     snapshot: AIConfig,
-    timeoutSeconds?: number,
   ) => {
     setTesting((current) => {
       const next = new Map(current);
@@ -380,7 +374,7 @@ export function Settings({
       ),
     );
     await Promise.all(
-      ids.map((id) => check(id, firstStage(id), snapshot, timeoutSeconds)),
+      ids.map((id) => check(id, firstStage(id), snapshot)),
     );
   };
   const warnWithoutVision = (models: AgentModel[]) => {
@@ -388,7 +382,10 @@ export function Settings({
     const current = useReaderStore.getState().aiConfig;
     if (current?.primary !== "api") return;
     const capabilities = current.capabilities;
-    const results = models.map(({ id }) => capabilities?.[`api:${id}`]);
+    // Disabled models are never used, so they cannot supply vision.
+    const results = models
+      .filter((model) => !model.disabled)
+      .map(({ id }) => capabilities?.[`api:${id}`]);
     if (
       results.length &&
       results.every((result) => result && !result.pendingVision) &&
@@ -458,6 +455,7 @@ export function Settings({
       const modelChecks = models
         .filter((model) => {
           const saved = config.capabilities[`api:${model.id}`];
+          if (model.disabled) return false;
           if (!force && saved && !saved.pendingVision) return false;
           return (
             force || !checked.current.has(JSON.stringify(["api", model.id]))
@@ -494,40 +492,10 @@ export function Settings({
   }, [open]);
   const checkModel = async (model: AgentModel) => {
     const snapshot = useReaderStore.getState().aiConfig;
-    if (!snapshot || !validProbeWait) return;
-    checked.current.add(JSON.stringify(["api", model.id]));
-    await checkAll(
-      [`api:${model.id}`],
-      () => "text",
-      snapshot,
-      probeSeconds || undefined,
-    );
-    warnWithoutVision(apiModels);
-  };
-  const checkTools = async (model: AgentModel) => {
-    const snapshot = useReaderStore.getState().aiConfig;
     if (!snapshot) return;
-    setSaving(true);
-    try {
-      const capability = await api.testAI("api", "tools", model.id);
-      const current = useReaderStore.getState().aiConfig;
-      if (current && current.api.url === snapshot.api.url)
-        setAIConfig({
-          ...current,
-          capabilities: {
-            ...current.capabilities,
-            [`api:${model.id}`]: capability,
-          },
-        });
-      if (capability.tools !== "passed")
-        toast.error(
-          capability.toolError || "当前模型不支持高级工具，但仍可正常问答",
-        );
-    } catch (error) {
-      toast.error((error as Error).message);
-    } finally {
-      setSaving(false);
-    }
+    checked.current.add(JSON.stringify(["api", model.id]));
+    await checkAll([`api:${model.id}`], () => "text", snapshot);
+    warnWithoutVision(apiModels);
   };
   const saveConfig = async (
     change: (latest: AIConfig) => AIConfig,
@@ -583,14 +551,42 @@ export function Settings({
       apiModels: change(latest.apiModels ?? []),
     }));
   };
-  const checkStatus = (id: string, capability?: AICapability) => (
+  const setAPIModelDisabled = (model: AgentModel, disabled: boolean) =>
+    saveConfig((latest) => {
+      const ids = (latest.apiDisabledModels ?? []).filter(
+        (id) => id !== model.id,
+      );
+      return {
+        ...latest,
+        apiDisabledModels: disabled ? [...ids, model.id] : ids,
+      };
+    });
+  // Bypasses the catalog cache to pick up the endpoint's current models.
+  const refetchAPIModels = async () => {
+    setRefreshingAPI(true);
+    try {
+      setAPIModels(await loadModelCatalog("api", undefined, true));
+      setAPIModelsError("");
+    } catch (error) {
+      setAPIModelsError((error as Error).message);
+    } finally {
+      setRefreshingAPI(false);
+      setModelRefresh((n) => n + 1);
+    }
+  };
+  // `compact` shortens the visible labels in the dense API model list.
+  const checkStatus = (
+    id: string,
+    capability?: AICapability,
+    compact = false,
+  ) => (
     <div className="flex flex-wrap gap-x-5">
       {(
         [
-          ["text", "文本推理"],
-          ["vision", "图片理解"],
+          ["text", "文本推理", "文本"],
+          ["vision", "图片理解", "图片"],
         ] as const
-      ).map(([kind, label]) => {
+      ).map(([kind, label, short]) => {
         const stage = testing.get(id);
         const pending =
           stage === "text" || (stage === "vision" && kind === "vision");
@@ -633,7 +629,7 @@ export function Settings({
                 </Tooltip>
               )}
             </span>
-            <span>{label}</span>
+            <span>{compact ? short : label}</span>
           </div>
         );
       })}
@@ -644,6 +640,7 @@ export function Settings({
     // is enough for the corresponding capability on this summary card.
     apiModels.some((model) => {
       const id = `api:${model.id}`;
+      if (model.disabled) return false;
       return (
         !errors[`${id}:text`] &&
         !errors[`${id}:${kind}`] &&
@@ -1046,7 +1043,7 @@ export function Settings({
               <div className="flex items-center justify-between gap-4 text-sm">
                 <span>批注浮窗透明度</span>
                 <span className="rounded bg-muted px-2 py-0.5 tabular-nums">
-                  {Math.round((theme.annotationCardOpacity ?? 0.9) * 100)}%
+                  {Math.round((theme.annotationCardOpacity ?? 0.8) * 100)}%
                 </span>
               </div>
               <Slider
@@ -1055,7 +1052,7 @@ export function Settings({
                 min={20}
                 max={100}
                 step={5}
-                value={[Math.round((theme.annotationCardOpacity ?? 0.9) * 100)]}
+                value={[Math.round((theme.annotationCardOpacity ?? 0.8) * 100)]}
                 onValueChange={(value) => {
                   const next = Array.isArray(value) ? value[0] : value;
                   setTheme({ annotationCardOpacity: next / 100 });
@@ -1093,6 +1090,18 @@ export function Settings({
             </section>
           </TabsContent>
           <TabsContent value="reading" className="settings-panel" keepMounted>
+            <section id="settings-primary-language" data-settings-block>
+              <h3 className="text-sm font-medium">首语言</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                与首语言相同的文档不会翻译，也只保留原文和重排。
+              </p>
+              <div className="mt-3">
+                <PrimaryLanguagePicker
+                  value={theme.primaryLanguage === "en" ? "en" : "zh"}
+                  onChange={choosePrimaryLanguage}
+                />
+              </div>
+            </section>
             <section id="settings-document-context" data-settings-block>
               <div className="flex items-center justify-between gap-3">
                 <h3
@@ -1445,141 +1454,125 @@ export function Settings({
                                 (p) => p.id === "api" && p.installed,
                               ) && (
                                 <div className="mt-6">
-                                  <h3 className="mb-1 text-sm font-medium">
-                                    模型
-                                  </h3>
-                                  <label className="mb-1 flex items-center gap-3 text-xs text-muted-foreground">
-                                    检测等待上限（秒）
-                                    <Input
-                                      type="number"
-                                      min={0}
-                                      max={600}
-                                      step={1}
-                                      value={probeWait}
-                                      onChange={(event) =>
-                                        setProbeWait(event.target.value)
-                                      }
-                                      aria-label="检测等待上限（秒）"
-                                      aria-describedby="api-probe-wait-help"
-                                      aria-invalid={!validProbeWait}
-                                      placeholder="默认"
-                                      className="h-7 w-24"
-                                    />
-                                  </label>
-                                  <p
-                                    id="api-probe-wait-help"
-                                    className="mb-3 text-xs text-muted-foreground"
-                                  >
-                                    留空默认文字 45 秒、识图 90 秒，最长 600 秒。
-                                  </p>
-                                  {!validProbeWait && (
-                                    <p
-                                      className="mb-2 text-xs text-destructive"
-                                      role="alert"
+                                  <div className="mb-1 flex items-center justify-between">
+                                    <h3 className="text-sm font-medium">模型</h3>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      aria-label="重新拉取模型列表"
+                                      title="重新拉取模型列表"
+                                      disabled={saving || refreshingAPI}
+                                      onClick={() => void refetchAPIModels()}
                                     >
-                                      请输入 0–600 的整数
-                                    </p>
-                                  )}
+                                      <CloudDownload
+                                        className={
+                                          refreshingAPI ? "animate-pulse" : ""
+                                        }
+                                      />
+                                    </Button>
+                                  </div>
                                   <ul className="api-model-list">
                                     {apiModels.map((model) => {
                                       const id = `api:${model.id}`;
                                       const result = config.capabilities[id];
-                                      const error =
+                                      // Failure details stay in each status icon's tooltip.
+                                      const retry =
+                                        result ||
                                         errors[`${id}:vision`] ||
-                                        errors[`${id}:text`] ||
-                                        result?.error;
-                                      const retry = result || error;
-                                      const timings = [
-                                        !errors[`${id}:text`] &&
-                                        result?.textFirstOutputMs != null
-                                          ? `文字响应 ${(result.textFirstOutputMs / 1000).toFixed(2)} 秒`
-                                          : "",
-                                        !errors[`${id}:text`] &&
-                                        !errors[`${id}:vision`] &&
-                                        result?.visionFirstOutputMs != null
-                                          ? `图片响应 ${(result.visionFirstOutputMs / 1000).toFixed(2)} 秒`
-                                          : "",
-                                      ]
-                                        .filter(Boolean)
-                                        .join(" · ");
+                                        errors[`${id}:text`];
+                                      if (model.disabled)
+                                        return (
+                                          <li key={model.id}>
+                                            <button
+                                              type="button"
+                                              className="api-model-disabled"
+                                              aria-label={`启用 ${model.id}`}
+                                              title="点击启用"
+                                              disabled={saving}
+                                              onClick={() =>
+                                                void setAPIModelDisabled(
+                                                  model,
+                                                  false,
+                                                )
+                                              }
+                                            >
+                                              <span className="min-w-0 truncate">
+                                                {model.name}
+                                              </span>
+                                              <span className="shrink-0 text-xs">
+                                                已停用
+                                              </span>
+                                            </button>
+                                          </li>
+                                        );
                                       return (
                                         <li
                                           key={model.id}
                                           className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 py-1"
                                         >
-                                          <span
-                                            className="min-w-0 flex-1 truncate text-sm"
-                                            title={model.id}
-                                          >
-                                            {model.name}
+                                          <span className="flex min-w-0 flex-1 items-center gap-1">
+                                            <span
+                                              className="min-w-0 truncate text-sm"
+                                              title={model.id}
+                                            >
+                                              {model.name}
+                                            </span>
+                                            <span className="api-model-actions">
+                                              <Button
+                                                variant="ghost"
+                                                size="icon-xs"
+                                                aria-label={`停用 ${model.id}`}
+                                                title="停用"
+                                                disabled={
+                                                  saving || testing.has(id)
+                                                }
+                                                onClick={() =>
+                                                  void setAPIModelDisabled(
+                                                    model,
+                                                    true,
+                                                  )
+                                                }
+                                              >
+                                                <CircleMinus className="size-3.5" />
+                                              </Button>
+                                              {model.custom && (
+                                                <Button
+                                                  variant="destructive-ghost"
+                                                  size="icon-xs"
+                                                  aria-label={`移除 ${model.id}`}
+                                                  title="移除"
+                                                  disabled={
+                                                    saving || testing.has(id)
+                                                  }
+                                                  onClick={() =>
+                                                    void saveAPIModels(
+                                                      (models) =>
+                                                        models.filter(
+                                                          (item) =>
+                                                            item !== model.id,
+                                                        ),
+                                                    )
+                                                  }
+                                                >
+                                                  <X className="size-3.5" />
+                                                </Button>
+                                              )}
+                                            </span>
                                           </span>
-                                          {(testing.has(id) ||
-                                            result ||
-                                            error) &&
-                                            checkStatus(id, result)}
+                                          {(testing.has(id) || retry) &&
+                                            checkStatus(id, result, true)}
                                           <Button
                                             variant="ghost"
-                                            size="sm"
-                                            disabled={
-                                              saving ||
-                                              testing.has(id) ||
-                                              !validProbeWait
-                                            }
+                                            size="icon-sm"
+                                            disabled={saving || testing.has(id)}
                                             aria-label={`${retry ? "重新检测" : "检测"} ${model.id}`}
+                                            title={retry ? "重新检测" : "检测"}
                                             onClick={() =>
                                               void checkModel(model)
                                             }
                                           >
-                                            {retry ? "重新检测" : "检测"}
+                                            <RefreshCw />
                                           </Button>
-                                          {result?.text && (
-                                            <Button
-                                              variant="ghost"
-                                              size="sm"
-                                              disabled={
-                                                saving || testing.has(id)
-                                              }
-                                              onClick={() =>
-                                                void checkTools(model)
-                                              }
-                                              title={result.toolError}
-                                            >
-                                              {result.tools === "passed"
-                                                ? "文档检索已通过"
-                                                : "测试文档检索"}
-                                            </Button>
-                                          )}
-                                          {model.custom && (
-                                            <Button
-                                              variant="destructive-ghost"
-                                              size="icon-sm"
-                                              aria-label={`移除 ${model.name}`}
-                                              title="移除"
-                                              disabled={
-                                                saving || testing.has(id)
-                                              }
-                                              onClick={() =>
-                                                void saveAPIModels((models) =>
-                                                  models.filter(
-                                                    (item) => item !== model.id,
-                                                  ),
-                                                )
-                                              }
-                                            >
-                                              <X />
-                                            </Button>
-                                          )}
-                                          {!testing.has(id) &&
-                                            (timings || error) && (
-                                              <div className="w-full break-words text-xs text-muted-foreground">
-                                                {timings && (
-                                                  <p title="本次首次收到思考或正文的耗时，不含模型列表加载，受网络和服务负载影响">
-                                                    {timings}
-                                                  </p>
-                                                )}
-                                                {error && <p>{error}</p>}
-                                              </div>
-                                            )}
                                         </li>
                                       );
                                     })}

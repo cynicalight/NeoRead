@@ -327,13 +327,16 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			case ErrorAuthentication, ErrorPermission:
 				return piEvent{}, generationError(e.ErrorCode, "模型授权失效，请检查连接后重试")
 			case ErrorBilling, ErrorLimit:
+				if e.ErrorCode == ErrorLimit && failure.UpstreamStatus == 429 {
+					return piEvent{}, generationError(e.ErrorCode, "模型服务繁忙或请求过于频繁（HTTP 429），请稍后重试")
+				}
 				return piEvent{}, generationError(e.ErrorCode, "模型额度或请求频率达到上限")
 			case ErrorTimeout:
 				return piEvent{}, generationError(ErrorTimeout, "模型请求超时")
 			case ErrorNetwork:
 				return piEvent{}, generationError(ErrorNetwork, "无法连接模型服务")
 			case ErrorUpstream:
-				return piEvent{}, generationError(ErrorUpstream, "模型服务请求失败")
+				return piEvent{}, generationError(ErrorUpstream, piUpstreamMessage(failure.UpstreamStatus))
 			default:
 				return piEvent{}, generationError(ErrorProtocol, "pi 模型调用失败或未正常结束，请检查模型配置后重试")
 			}
@@ -455,17 +458,6 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		return GenerateResult{}, generationError(ErrorCapability, "Work 模式需要支持工具调用的聊天模型")
 	}
 	useLibrary := req.Tools && in.Chat.SessionID != "" && library == nil
-	var imports *libraryImportRequest
-	if useLibrary && scopedWorkspace == nil {
-		imports = requestedLibraryImport(in.Chat.Question)
-		if imports == nil {
-			imports = &libraryImportRequest{}
-		}
-		imports.authorizePaper = sync.OnceValue(func() error {
-			return authorizeChatPaperImport(ctx, in.Chat.server, c, req, in.Chat.Question, in.UsageSink, in.UsageProvider)
-		})
-	}
-
 	endpoint := resolveAPIEndpoint(c)
 	server := in.Chat.server
 	if server == nil && a != nil {
@@ -638,16 +630,12 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 	if useLibrary {
 		for _, d := range libraryToolDefinitions {
-			if scopedWorkspace != nil && d.Name == "library_import_paper" {
+			if scopedWorkspace != nil && (d.Name == "library_import" || d.Name == "library_import_paper") {
 				continue
 			}
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		}
-		if imports != nil && len(imports.paths) > 0 {
-			d := libraryImportDefinition
-			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
-		}
-		request.System = libraryInstructions(request.System, imports, scopedWorkspace == nil)
+		request.System = libraryInstructions(request.System, scopedWorkspace == nil)
 	}
 	if cp := in.Chat.piResume; cp != nil {
 		request.Mode = "continue"
@@ -824,7 +812,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return in.Chat.callScopedWorkspaceTool(ctx, scopedWorkspace, workPermission, name, args, callID)
 		}
 		if _, ok := libraryToolTitles[name]; useLibrary && ok {
-			raw, err := in.Chat.callLibraryTool(ctx, name, args, callID, imports)
+			raw, err := in.Chat.callLibraryTool(ctx, name, args, callID)
 			if err != nil {
 				return nil, err
 			}

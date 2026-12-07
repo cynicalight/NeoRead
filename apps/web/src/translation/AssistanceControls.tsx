@@ -79,11 +79,15 @@ export function AssistanceControls({
       : job.status === "running"
         ? "识别中"
         : "等待识别"
-    : job?.retranslating
+    : job?.reparsing
       ? action === "pause"
-        ? "暂停重译"
-        : "继续重译"
-      : label;
+        ? "暂停识别"
+        : "继续识别"
+      : job?.retranslating
+        ? action === "pause"
+          ? "暂停重译"
+          : "继续重译"
+        : label;
   const run = () => api.setAssistance(documentId, action);
   return (
     <div className="assistance-controls">

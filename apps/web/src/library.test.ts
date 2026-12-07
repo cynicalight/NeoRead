@@ -7,6 +7,7 @@ import {
   matchTagBoard,
   tagKey,
 } from "./library";
+import { relocateDocumentPins } from "./papers/model";
 const makeDoc = (patch: Partial<Document>): Document => ({
   id: "1",
   type: "pdf",
@@ -48,46 +49,31 @@ const documents = [
     title: "A book",
   }),
 ];
-it("combines format, reading, favorite, search and all selected tags", () => {
+it("combines format, search and all selected tags", () => {
   const filters = {
     ...initialFilters,
     format: "pdf",
-    reading: "reading",
     tags: ["web", "安全"],
   };
   expect(
-    filterDocuments(documents, "favorites", " alice ", filters).map(
-      (d) => d.id,
-    ),
+    filterDocuments(documents, " alice ", filters).map((d) => d.id),
   ).toEqual(["paper"]);
   expect(
-    filterDocuments(documents, "all", "", {
+    filterDocuments(documents, "", {
       ...initialFilters,
       tags: ["WEB", "安全"],
     }).map((d) => d.id),
   ).toEqual(["paper"]);
   expect(
-    filterDocuments(documents, "all", "", { ...filters, format: "epub" }),
+    filterDocuments(documents, "", { ...filters, format: "epub" }),
   ).toEqual([]);
 });
-it("supports unread/finished boundaries and title/tag search without mutating the library", () => {
+it("searches titles and tags and sorts without mutating the library", () => {
   expect(
-    filterDocuments(documents, "all", "", {
-      ...initialFilters,
-      reading: "unread",
-    }).map((d) => d.id),
-  ).toEqual(["book"]);
-  expect(
-    filterDocuments(documents, "all", "", {
-      ...initialFilters,
-      reading: "finished",
-    }).map((d) => d.id),
-  ).toEqual(["article"]);
-  expect(
-    filterDocuments(documents, "all", "安全", initialFilters).map((d) => d.id),
+    filterDocuments(documents, "安全", initialFilters).map((d) => d.id),
   ).toEqual(["paper", "book"]);
   expect(
-    filterDocuments(documents, "all", "", {
+    filterDocuments(documents, "", {
       ...initialFilters,
       sort: "title",
     })[0].id,
@@ -96,6 +82,28 @@ it("supports unread/finished boundaries and title/tag search without mutating th
   expect(
     libraryTags(documents).filter((tag) => tag.toLowerCase() === "web"),
   ).toEqual(["Web"]);
+});
+
+it("moves document pins into the library that holds the document", () => {
+  const docs = [
+    makeDoc({ id: "b", library: "books" }),
+    makeDoc({ id: "p", library: "papers" }),
+  ];
+  expect(
+    relocateDocumentPins(
+      {
+        papers: { pinned: ["doc:b", "view:reading", "doc:p", "doc:gone"] },
+        books: { pinned: ["view:done"], cardScale: 1.2 },
+      },
+      docs,
+    ),
+  ).toEqual({
+    papers: { pinned: ["view:reading", "doc:p", "doc:gone"] },
+    books: { pinned: ["doc:b", "view:done"], cardScale: 1.2 },
+  });
+  expect(
+    relocateDocumentPins({ papers: { pinned: ["doc:p"] } }, docs),
+  ).toBeNull();
 });
 
 it("matches saved tag combinations in all/any mode and updates when document tags change", () => {

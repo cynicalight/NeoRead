@@ -1,23 +1,21 @@
 import { useShortcut, loadBindings, isMac } from "./shortcuts/shortcuts";
-import { useSaveReaderSettings } from "./neoread-settings";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  choosePrimaryLanguage,
+  useSaveReaderSettings,
+} from "./neoread-settings";
+import { Activity, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
-  Library,
-  Star,
   Search,
   Settings2,
   ArrowUpRight,
   FileText,
   Loader2,
   PanelLeft,
-  Pin,
   Command,
   X,
-  Tags,
   CirclePlus,
   Info,
-  Trash2,
   BookOpenText,
 } from "lucide-react";
 import { version } from "../../desktop/package.json";
@@ -58,13 +56,23 @@ import {
 import { TrashView } from "./TrashView";
 import { useCardZoom } from "./useCardZoom";
 import { PaperLibrary } from "./papers/PaperLibrary";
-import { PaperSidebar } from "./papers/PaperSidebar";
+import { LibrarySidebar } from "./LibrarySidebar";
 import { LibrarySidebarResizer } from "./LibrarySidebarResizer";
 import { LibraryBatchButton } from "./LibraryBatchButton";
-import { usePaperUI } from "./papers/state";
+import { useBookUI, usePaperUI } from "./papers/state";
+import { CategoryDialog } from "./papers/CategoryDialog";
+import { createCategory } from "./papers/actions";
+import {
+  categoryLeaf,
+  matchesView,
+  relocateDocumentPins,
+  viewLabel,
+  type BuiltinView,
+} from "./papers/model";
 import { ImportPaperDialog } from "./papers/ImportPaperDialog";
 import { LibraryModeSwitcher, libraryModes } from "./LibraryModeSwitcher";
 import { Settings } from "./Settings";
+import { PrimaryLanguageDialog } from "./PrimaryLanguageDialog";
 import {
   sectionTarget,
   searchSettingsDestinations,
@@ -119,12 +127,6 @@ export function App() {
   const mode = libraryMode(libraryPreferences);
   const papers = mode === "papers";
   const documents = allDocuments.filter((d) => d.library === mode);
-  const pinnedBooks = (libraryPreferences.papers?.pinned || []).flatMap(
-    (key) => {
-      const doc = documents.find((d) => `doc:${d.id}` === key);
-      return doc ? [doc] : [];
-    },
-  );
   const resolvedTheme = useResolvedTheme(theme);
   const { jobs, error: processingError } = useProcessing(pollOCR);
   useEffect(() => observeReparsedLayouts(jobs), [jobs]);
@@ -147,17 +149,25 @@ export function App() {
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [about, setAbout] = useState(false);
   const [guide, setGuide] = useState(false);
-  const [filter, setFilter] = useState("all");
+  const {
+    view: bookView,
+    setView: setBookView,
+    selectedId: detailId,
+    select: setDetailId,
+    naming: bookNaming,
+    namingParent: bookNamingParent,
+    setNaming: setBookNaming,
+  } = useBookUI();
   const [filters, setFilters] = useState(initialFilters);
   const [libraryView, setLibraryView] = useState<"grid" | "list">("grid");
   const [editingLibrary, setEditingLibrary] = useState(false);
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const bookPrefs = libraryPreferences.books;
   const [libraryBody, setLibraryBody] = useState<HTMLDivElement | null>(null);
   const [bookPane, setBookPane] = useState<HTMLDivElement | null>(null);
-  const bookScale = libraryPreferences.books?.cardScale || 1;
+  const bookScale = bookPrefs?.cardScale || 1;
   useCardZoom(
     bookPane,
-    !active && !papers && libraryView === "grid" && filter !== "trash",
+    !active && !papers && libraryView === "grid" && bookView !== "trash",
     bookScale,
     (cardScale) =>
       void updateLibraryPreferences({
@@ -167,6 +177,8 @@ export function App() {
         },
       }).catch((e) => toast.error(e.message)),
   );
+  // Batch selection belongs to one view.
+  useEffect(() => setEditingLibrary(false), [bookView]);
   const pressedEmpty = useRef(false);
   const [overviewDocument, setOverviewDocument] = useState<Document | null>(
     null,
@@ -212,6 +224,12 @@ export function App() {
     if (loading) return;
     void refreshTrash().catch((e) => toast.error(e.message));
   }, [mode, loading]);
+  // Pins follow their documents into the library that holds them.
+  useEffect(() => {
+    if (loading || error) return;
+    const next = relocateDocumentPins(libraryPreferences, allDocuments);
+    if (next) void updateLibraryPreferences(next).catch(() => {});
+  }, [loading, error, libraryPreferences, allDocuments]);
   useSaveReaderSettings(theme, settingsHydrated);
   const {
     mode: themeMode,
@@ -256,14 +274,13 @@ export function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
-  const currentPaperFolder = () => {
-    const view = usePaperUI.getState().view;
-    return currentMode() === "papers" &&
-      (view.startsWith("folder:") || view.startsWith("smart:"))
-      ? view
-      : "";
+  const currentFolder = () => {
+    const view = (
+      currentMode() === "papers" ? usePaperUI : useBookUI
+    ).getState().view;
+    return view.startsWith("folder:") || view.startsWith("smart:") ? view : "";
   };
-  const chooseFiles = (folder = currentPaperFolder()) => {
+  const chooseFiles = (folder = currentFolder()) => {
     if (window.neoreadDesktop) {
       setBusy(true);
       void window.neoreadDesktop
@@ -371,7 +388,7 @@ export function App() {
       window.clearInterval(timer);
     };
   }, []);
-  const importFiles = async (files: File[], folder = currentPaperFolder()) => {
+  const importFiles = async (files: File[], folder = currentFolder()) => {
     const target = currentMode();
     const accepted = files.filter((file) =>
       target === "papers"
@@ -437,7 +454,7 @@ export function App() {
   };
   const switchMode = (next: LibraryMode) => {
     if (next === mode) return;
-    setFilter("all");
+    setBookView("all");
     setFilters(initialFilters);
     setQuery("");
     setEditingLibrary(false);
@@ -487,15 +504,19 @@ export function App() {
     setEditingLibrary(false);
     void api.update(docs[0].id, {}).catch((e) => toast.error(e.message));
   };
-  const filtered = filterDocuments(
-    documents,
-    filter,
-    filter === "all" ? "" : query,
-    filters,
-  );
+  const bookContext = { subcategories: bookPrefs?.subcategoryItems !== false };
+  const filtered =
+    bookView === "tags" || bookView === "trash"
+      ? []
+      : filterDocuments(
+          documents.filter((d) =>
+            matchesView(d, bookView, jobsById, bookContext),
+          ),
+          bookView === "all" ? "" : query,
+          filters,
+        );
   const searchResults = filterDocuments(
     documents,
-    "all",
     commandQuery,
     initialFilters,
   );
@@ -503,6 +524,14 @@ export function App() {
     () => searchSettingsDestinations(commandQuery),
     [commandQuery],
   );
+  const bookTitle =
+    bookView === "tags"
+      ? "标签看板"
+      : bookView === "trash"
+        ? "回收站"
+        : bookView.startsWith("folder:")
+          ? categoryLeaf(bookView.slice(7))
+          : viewLabel("books", bookView as BuiltinView);
   const awaitingClassification = documents.some(
     (d) =>
       d.classificationStatus === "pending" ||
@@ -536,7 +565,7 @@ export function App() {
   };
   // A book that left the library (trash, move) cannot stay in the panel.
   const detail =
-    filter === "trash" || editingLibrary
+    bookView === "trash" || editingLibrary
       ? undefined
       : documents.find((d) => d.id === detailId);
   const bookActions: Omit<BookMenuActions, "export"> = {
@@ -587,7 +616,10 @@ export function App() {
           onLibrary={showLibrary}
           onSettings={() => setSettings(true)}
         />
-        {!active && (
+        {/* The library stays mounted while a document is open, like a
+            background tab: returning to it re-renders nothing, and its
+            effects (shortcuts, paste import) pause while hidden. */}
+        <Activity mode={active ? "hidden" : "visible"}>
           <div
             id="reader-library-panel"
             className="library-tab-panel"
@@ -614,82 +646,17 @@ export function App() {
                   <Search className="size-4.5" />
                 </Button>
               </div>
-              {papers ? (
-                <PaperSidebar
-                  documents={documents}
-                  jobs={jobsById}
-                  trashCount={trash.length}
-                  openDocument={openDocument}
-                  onNewCategory={() => usePaperUI.getState().setNaming([])}
-                />
-              ) : (
-                <nav className="space-y-1">
-                  {pinnedBooks.length > 0 && (
-                    <section className="paper-nav-section">
-                      <h3 className="paper-nav-heading">置顶</h3>
-                      {pinnedBooks.map((doc) => (
-                        <Button
-                          key={doc.id}
-                          variant="ghost"
-                          className="nav-item"
-                          title={doc.title}
-                          onClick={() => void openDocument(doc)}
-                        >
-                          <BookOpen className="size-4 shrink-0" />
-                          <span className="min-w-0 flex-1 truncate text-left">
-                            {doc.title}
-                          </span>
-                          <Pin className="size-3 shrink-0 text-muted-foreground" />
-                        </Button>
-                      ))}
-                    </section>
-                  )}
-                  {[
-                    {
-                      id: "all",
-                      label: papers ? "全部论文" : "全部图书",
-                      icon: Library,
-                      count: documents.length,
-                    },
-                    {
-                      id: "tags",
-                      label: "标签看板",
-                      icon: Tags,
-                      count: undefined,
-                    },
-                    {
-                      id: "favorites",
-                      label: "收藏",
-                      icon: Star,
-                      count: documents.filter((d) => d.favorite).length,
-                    },
-                    ...(trash.length || filter === "trash"
-                      ? [
-                          {
-                            id: "trash",
-                            label: "回收站",
-                            icon: Trash2,
-                            count: trash.length,
-                          },
-                        ]
-                      : []),
-                  ].map((item) => (
-                    <Button
-                      key={item.id}
-                      variant="ghost"
-                      className={`nav-item ${filter === item.id ? "active" : ""}`}
-                      onClick={() => {
-                        setFilter(item.id);
-                        setEditingLibrary(false);
-                      }}
-                    >
-                      <item.icon className="size-4" />
-                      <span>{item.label}</span>
-                      <span className="nav-count">{item.count}</span>
-                    </Button>
-                  ))}
-                </nav>
-              )}
+              <LibrarySidebar
+                key={mode}
+                library={mode}
+                documents={documents}
+                jobs={jobsById}
+                trashCount={trash.length}
+                openDocument={openDocument}
+                onNewCategory={() =>
+                  (papers ? usePaperUI : useBookUI).getState().setNaming([])
+                }
+              />
               <div className="sidebar-bottom">
                 <Button
                   data-tour="import"
@@ -786,19 +753,9 @@ export function App() {
                     >
                       <PanelLeft />
                     </Button>
-                    <h1 className="library-title">
-                      {filter === "tags"
-                        ? "标签看板"
-                        : filter === "trash"
-                          ? "回收站"
-                          : filter === "favorites"
-                            ? "收藏"
-                            : papers
-                              ? "全部论文"
-                              : "全部图书"}
-                    </h1>
+                    <h1 className="library-title">{bookTitle}</h1>
                   </div>
-                  {filter === "tags" ? (
+                  {bookView === "tags" ? (
                     <div className="search-field">
                       <Search className="size-4" />
                       <SearchInput
@@ -809,7 +766,7 @@ export function App() {
                         onClear={() => setQuery("")}
                       />
                     </div>
-                  ) : filter === "trash" ? null : (
+                  ) : bookView === "trash" ? null : (
                     <div className="library-topbar-actions">
                       <LibraryFilterBar
                         documents={documents}
@@ -829,21 +786,23 @@ export function App() {
                     style={{ "--card-scale": bookScale } as React.CSSProperties}
                   >
                     <div className="library-content">
-                      {filter === "favorites" && (
-                        <div className="library-controls">
-                          <div className="search-field">
-                            <Search className="size-4" />
-                            <SearchInput
-                              aria-label="搜索书库"
-                              placeholder="搜索标题、作者、标签…"
-                              value={query}
-                              onChange={(e) => setQuery(e.target.value)}
-                              onClear={() => setQuery("")}
-                            />
+                      {bookView !== "all" &&
+                        bookView !== "tags" &&
+                        bookView !== "trash" && (
+                          <div className="library-controls">
+                            <div className="search-field">
+                              <Search className="size-4" />
+                              <SearchInput
+                                aria-label="搜索书库"
+                                placeholder="搜索标题、作者、标签…"
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                onClear={() => setQuery("")}
+                              />
+                            </div>
                           </div>
-                        </div>
-                      )}
-                      {filter !== "tags" && filter !== "trash" && (
+                        )}
+                      {bookView !== "tags" && bookView !== "trash" && (
                         <LibraryTagFilters
                           documents={documents}
                           filters={filters}
@@ -871,9 +830,9 @@ export function App() {
                           <Loader2 className="animate-spin text-muted-foreground" />
                           <p>正在打开书库…</p>
                         </div>
-                      ) : filter === "trash" ? (
+                      ) : bookView === "trash" ? (
                         <TrashView documents={trash} />
-                      ) : filter === "tags" ? (
+                      ) : bookView === "tags" ? (
                         <TagBoards
                           documents={documents}
                           query={query}
@@ -890,7 +849,7 @@ export function App() {
                       ) : filtered.length ? (
                         <LibraryDocuments
                           openDocuments={openDocuments}
-                          key={JSON.stringify([filter, query, filters])}
+                          key={JSON.stringify([bookView, query, filters])}
                           documents={filtered}
                           libraryView={libraryView}
                           editing={editingLibrary}
@@ -919,11 +878,7 @@ export function App() {
                           <h2>
                             {documents.length
                               ? "没有符合筛选条件的文档"
-                              : filter === "favorites"
-                                ? "暂无收藏"
-                                : papers
-                                  ? "暂无论文"
-                                  : "暂无文档"}
+                              : "暂无文档"}
                           </h2>
                           {!!documents.length && (
                             <Button
@@ -931,7 +886,7 @@ export function App() {
                               onClick={() => {
                                 setFilters(initialFilters);
                                 setQuery("");
-                                setFilter("all");
+                                setBookView("all");
                               }}
                             >
                               显示全部图书
@@ -950,7 +905,7 @@ export function App() {
                       )}
                     </div>
                   </div>
-                  {filter !== "tags" && filter !== "trash" && (
+                  {bookView !== "tags" && bookView !== "trash" && (
                     <LibraryBatchButton
                       active={editingLibrary}
                       disabled={!filtered.length && !editingLibrary}
@@ -962,7 +917,7 @@ export function App() {
                     onClose={() => setDetailId(null)}
                     container={libraryBody}
                     label="图书详情"
-                    width={libraryPreferences.books?.detailWidth}
+                    width={bookPrefs?.detailWidth}
                     saveWidth={saveBookDetailWidth}
                   >
                     {detail && (
@@ -971,7 +926,7 @@ export function App() {
                         doc={detail}
                         actions={bookActions}
                         onSelectTag={(tag) => {
-                          setFilter("all");
+                          setBookView("all");
                           setFilters({
                             ...initialFilters,
                             tags: [tagKey(tag)],
@@ -987,10 +942,26 @@ export function App() {
                     )}
                   </DetailSheet>
                 </div>
+                {bookNaming && (
+                  <CategoryDialog
+                    count={bookNaming.length}
+                    itemLabel="本图书"
+                    parent={bookNamingParent}
+                    onClose={() => setBookNaming(null)}
+                    onSave={([name]) =>
+                      createCategory(
+                        "books",
+                        name,
+                        documents.filter((d) => bookNaming.includes(d.id)),
+                        bookNamingParent,
+                      )
+                    }
+                  />
+                )}
               </main>
             )}
           </div>
-        )}
+        </Activity>
         <DocumentOverviewDialog
           key={overviewDocument?.id}
           document={overviewDocument}
@@ -1016,7 +987,9 @@ export function App() {
           onChooseFiles={(folder) => chooseFiles(folder)}
         />
         <GuideHost
-          ready={!loading && !error}
+          ready={
+            !loading && !error && settingsHydrated && !!theme.primaryLanguage
+          }
           version={version}
           hasDocuments={allDocuments.length > 0}
           open={guide}
@@ -1162,6 +1135,10 @@ export function App() {
             openLargeAfterImport.current = false;
             setLargePapers([]);
           }}
+        />
+        <PrimaryLanguageDialog
+          open={settingsHydrated && !theme.primaryLanguage}
+          onChoose={choosePrimaryLanguage}
         />
         {!window.neoreadDesktop?.setCitationVisible && <CiteHost />}
         <NoteImagePreviewHost />

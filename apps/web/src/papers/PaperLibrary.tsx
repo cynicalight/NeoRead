@@ -146,7 +146,7 @@ import { CitationDialog } from "./CitationDialog";
 import { MergeDialog } from "./MergeDialog";
 import { SmartCategoryDialog } from "./SmartCategoryDialog";
 import { copyCitations, exportCitations } from "./CitationMenu";
-import { PAPER_DRAG_TYPE } from "./PaperSidebar";
+import { DOCUMENT_DRAG_TYPE } from "../LibrarySidebar";
 import { JournalRankBadges } from "./JournalRankBadges";
 import {
   dragHorizontally,
@@ -1420,6 +1420,7 @@ export function PaperLibrary({
           onClose={() => ui.setNaming(null)}
           onSave={([name]) =>
             createCategory(
+              "papers",
               name,
               documents.filter((d) => naming.includes(d.id)),
               ui.namingParent,
@@ -1462,7 +1463,7 @@ function PaperProcessing({ job }: { job?: Processing }) {
     retryLock.current = false;
     setRetrying(false);
   }, [job?.updatedAt]);
-  if (job?.manualTranslation && !job.enabled && job.phase !== "learning") {
+  if (job?.manualTranslation && !job.enabled && job.phase === "translating") {
     return (
       <Button
         size="xs"
@@ -1496,8 +1497,12 @@ function PaperProcessing({ job }: { job?: Processing }) {
     job.status === "complete"
   )
     return null;
-  const parsing = job.phase === "learning";
-  const status = parsing ? job.status : (job.translating?.status ?? job.status);
+  const parsing = job.phase === "learning" || !!job.reparsing;
+  const status = job.reparsing
+    ? (job.translating?.status ?? job.status)
+    : parsing
+      ? job.status
+      : (job.translating?.status ?? job.status);
   const name = parsing ? "解析" : "翻译";
   const label =
     status === "queued"
@@ -1818,7 +1823,7 @@ function PaperRow({
         }
         onDragStart={(e) => {
           const ids = dragIds();
-          e.dataTransfer.setData(PAPER_DRAG_TYPE, JSON.stringify(ids));
+          e.dataTransfer.setData(DOCUMENT_DRAG_TYPE, JSON.stringify(ids));
           e.dataTransfer.effectAllowed = "copy";
           dragImage.current?.();
           dragImage.current = setPaperDragImage(

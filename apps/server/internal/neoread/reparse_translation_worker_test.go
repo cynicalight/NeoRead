@@ -32,7 +32,7 @@ func queueReparseForTest(t *testing.T, s *Server, documentID string) Processing 
 	t.Helper()
 	response := request(t, s, "POST", "/api/documents/"+documentID+"/reparse", nil)
 	var p Processing
-	if response.Code != 202 || json.Unmarshal(response.Body.Bytes(), &p) != nil || p.DocumentID != documentID || p.Status != "queued" || !p.Retranslating {
+	if response.Code != 202 || json.Unmarshal(response.Body.Bytes(), &p) != nil || p.DocumentID != documentID || p.Status != "queued" || !p.Retranslating || !p.Reparsing {
 		t.Fatal("reparse did not accept a persistent translation task", response.Code, response.Body.String())
 	}
 	return p
@@ -50,6 +50,9 @@ func waitForReparseTranslation(t *testing.T, s *Server, documentID string) Proce
 			t.Fatal("reparse translation did not finish", p, err)
 		}
 		if (p.Status == "complete" || p.Status == "paused") && !p.Retranslating {
+			if p.Reparsing {
+				t.Fatal("finished reparse still reports parsing", p)
+			}
 			return p
 		}
 		select {

@@ -383,6 +383,7 @@ it("requires parallel mode before demonstrating source block focus", () => {
   const reading = {
     reading: true,
     readingModes: true,
+    parallelMode: true,
     pdfReading: true,
     library: "paper" as const,
   };
@@ -423,6 +424,17 @@ it("requires parallel mode before demonstrating source block focus", () => {
       parallel: true,
     }).id,
   ).toBe("assistant");
+});
+
+it("skips the mode demonstration for a first-language PDF", () => {
+  const reading = {
+    reading: true,
+    readingModes: true,
+    parallelMode: false,
+    pdfReading: true,
+    library: "paper" as const,
+  };
+  expect(at(index("modes"), reading).id).toBe("focus-block");
 });
 
 it("only offers 下一步 at Agent configuration and permits continuing without a model", () => {

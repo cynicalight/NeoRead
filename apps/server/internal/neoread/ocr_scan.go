@@ -87,7 +87,8 @@ func (s *Server) runCachedScanProbe(ctx context.Context, d Document, node, worke
 	child, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
 	started, runID := time.Now(), id()
-	s.diagnosticEvent(slog.LevelInfo, "ocr.scan_probe.start", "runId", runID, "documentId", d.ID, "fromPage", from)
+	ortProvider := s.layoutORTProvider()
+	s.diagnosticEvent(slog.LevelInfo, "ocr.scan_probe.start", "runId", runID, "documentId", d.ID, "fromPage", from, "ortProvider", ortProvider)
 	outcome, reason := "failed", "worker"
 	defer func() {
 		level := slog.LevelInfo
@@ -100,33 +101,56 @@ func (s *Server) runCachedScanProbe(ctx context.Context, d Document, node, worke
 			level = slog.LevelWarn
 		}
 		s.diagnosticEvent(level, "ocr.scan_probe.finish", "runId", runID, "documentId", d.ID,
-			"outcome", outcome, "errorCode", reason, "durationMs", time.Since(started).Milliseconds())
+			"outcome", outcome, "ortProvider", ortProvider, "errorCode", reason, "durationMs", time.Since(started).Milliseconds())
 	}()
-	cmd := runtimeenv.CommandContext(child, node, worker, "--input", s.Store.File(d), "--scan-only", "--from-page", strconv.Itoa(from))
-	cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1", "NODE_USE_ENV_PROXY=1", "ORT_DISABLE_TELEMETRY=1", "NEOREAD_OCR_ENGINE=none", "NEOREAD_OCR_MODEL_DIR=")
-	cmd.WaitDelay = 3 * time.Second
-	cmd.Dir = s.Store.Root
-	out, err := cmd.StdoutPipe()
-	if err != nil || cmd.Start() != nil {
-		return
-	}
-	scanner := bufio.NewScanner(out)
 	found := false
-	for scanner.Scan() {
-		var event layoutDiagnostic
-		if json.Unmarshal(scanner.Bytes(), &event) == nil && event.validScan() {
-			found = true
-			s.recordScan(runID, d.ID, event)
+	for {
+		lastStage := "bootstrap"
+		cmd := runtimeenv.CommandContext(child, node, worker, "--input", s.Store.File(d), "--scan-only", "--from-page", strconv.Itoa(from))
+		cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1", "NODE_USE_ENV_PROXY=1", "ORT_DISABLE_TELEMETRY=1",
+			"NEOREAD_ORT_EP="+ortProvider, "NEOREAD_OCR_ENGINE=none", "NEOREAD_OCR_MODEL_DIR=")
+		cmd.WaitDelay = 3 * time.Second
+		cmd.Dir = s.Store.Root
+		out, err := cmd.StdoutPipe()
+		if err != nil || cmd.Start() != nil {
+			return
 		}
-	}
-	if scanner.Err() != nil {
-		cancel()
-	}
-	if cmd.Wait() != nil || scanner.Err() != nil || ctx.Err() != nil {
-		return
+		scanner := bufio.NewScanner(out)
+		for scanner.Scan() {
+			var event layoutDiagnostic
+			if json.Unmarshal(scanner.Bytes(), &event) != nil {
+				continue
+			}
+			if event.Event == "diagnostic" && event.valid() {
+				lastStage = event.Stage
+			} else if event.validScan() {
+				found = true
+				s.recordScan(runID, d.ID, event)
+			}
+		}
+		if scanner.Err() != nil {
+			cancel()
+		}
+		waitErr := cmd.Wait()
+		if waitErr == nil && scanner.Err() == nil && ctx.Err() == nil {
+			break
+		}
+		if ctx.Err() != nil || child.Err() != nil || ortProvider == "cpu" || !layoutONNXStage(lastStage) {
+			return
+		}
+		exitCode := -1
+		signal := ""
+		if cmd.ProcessState != nil {
+			exitCode = cmd.ProcessState.ExitCode()
+			signal = layoutSignal(cmd.ProcessState)
+		}
+		s.layoutCPUOnly.Store(true)
+		ortProvider = "cpu"
+		s.diagnosticEvent(slog.LevelWarn, "pdf.parse.gpu_fallback", "runId", runID, "documentId", d.ID,
+			"stage", lastStage, "page", 0, "exitCode", exitCode, "exitCodeHex", layoutExitHex(exitCode), "signal", signal)
 	}
 	if !found {
-		_, err = s.Store.DB.Exec(`INSERT INTO ocr_scan_notices(document_id,state)
+		_, err := s.Store.DB.Exec(`INSERT INTO ocr_scan_notices(document_id,state)
 			SELECT id,0 FROM documents WHERE id=? ON CONFLICT(document_id) DO NOTHING`, d.ID)
 		if err != nil {
 			reason = "store"

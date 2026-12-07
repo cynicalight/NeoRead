@@ -13,7 +13,13 @@ import type {
   ReaderTheme,
   SelectionAnchor,
 } from "@neoread/core";
-import { Check, GripVertical, Sparkles } from "lucide-react";
+import { Check, GripVertical, Pencil, Sparkles, Trash2 } from "lucide-react";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@neoread/ui/components/context-menu";
 import { Button } from "@neoread/ui/components/button";
 import {
   Popover,
@@ -54,7 +60,10 @@ export interface AnnotationNoteEditor {
   onClose: () => void;
 }
 
-/** Card top-left from the end of its annotation, and an optional resized box. */
+/**
+ * Card top-left from the end of its annotation on the PDF page, and an
+ * optional resized box shared by every view of the annotation.
+ */
 export type AnnotationCardLayout = NonNullable<
   ReaderTheme["annotationCardLayouts"]
 >[string];
@@ -73,16 +82,23 @@ const anchorRect = (anchor: SelectionAnchor) => ({
     ),
 });
 
-// A remembered position is kept on screen by shifting, never by flipping sides.
+// A dropped hover card is kept on screen by shifting, never by flipping sides.
 const shiftOnly = {
   side: "shift",
   align: "shift",
   fallbackAxisSide: "none",
 } as const;
-// Cards pinned to a PDF marker stay at their page position, like page content.
+// Cards pinned to the PDF page stay at their page position, like page content.
 const atMarker = {
   side: "none",
   align: "none",
+  fallbackAxisSide: "none",
+} as const;
+// Cards in reflowed text stay above their line; sideways they shift to keep
+// inside the pane.
+const inPane = {
+  side: "none",
+  align: "shift",
   fallbackAxisSide: "none",
 } as const;
 
@@ -126,29 +142,33 @@ function CardButton({
 }
 
 /**
- * Where a card opens: card units from a live marker element (it then follows
- * scrolling in step with the page), a top-left `point`, or beside a hovered
- * highlight.
+ * Where a card opens: card units from the live end of its annotation on the
+ * PDF page, scrolling with the page, above the annotation's first line, above
+ * the right edge of its reflowed paragraph, or beside a hovered highlight.
  */
 type Placement =
   | { element: NoteAnchorElement; x: number; y: number }
-  | { point: { left: number; top: number } }
+  | { above: NoteAnchorElement }
+  | { topRight: NoteAnchorElement }
   | { beside: SelectionAnchor };
 
 const interactive = (target: EventTarget) =>
   target instanceof Element && !!target.closest("a, button, img");
 
 const MIN_BOX: CardBox = { w: 64, h: 16 };
-// Edges and corners resize the card; its interior drags it.
+/** Card units between a card's bottom edge and the line it sits above. */
+const CARD_GAP = 5;
+// Edges and corners straddle the border so outer-edge presses stay inside the
+// handle; its interior drags the card.
 const RESIZE_HANDLES = [
-  ["n", "inset-x-2 top-0 h-1 cursor-ns-resize"],
-  ["s", "inset-x-2 bottom-0 h-1 cursor-ns-resize"],
-  ["e", "inset-y-2 right-0 w-1.5 cursor-ew-resize"],
-  ["w", "inset-y-2 left-0 w-1.5 cursor-ew-resize"],
-  ["nw", "top-0 left-0 size-2.5 cursor-nwse-resize"],
-  ["se", "right-0 bottom-0 size-2.5 cursor-nwse-resize"],
-  ["ne", "top-0 right-0 size-2.5 cursor-nesw-resize"],
-  ["sw", "bottom-0 left-0 size-2.5 cursor-nesw-resize"],
+  ["n", "inset-x-2 -top-[3px] h-[7px] cursor-ns-resize"],
+  ["s", "inset-x-2 -bottom-[3px] h-[7px] cursor-ns-resize"],
+  ["e", "inset-y-2 -right-[3px] w-2 cursor-ew-resize"],
+  ["w", "inset-y-2 -left-[3px] w-2 cursor-ew-resize"],
+  ["nw", "-top-[3px] -left-[3px] size-[11px] cursor-nwse-resize"],
+  ["se", "-right-[3px] -bottom-[3px] size-[11px] cursor-nwse-resize"],
+  ["ne", "-top-[3px] -right-[3px] size-[11px] cursor-nesw-resize"],
+  ["sw", "-bottom-[3px] -left-[3px] size-[11px] cursor-nesw-resize"],
 ] as const;
 
 /**
@@ -165,8 +185,9 @@ function NoteCard({
   opacity,
   dismissible,
   onEdit,
+  onDelete,
   onMoved,
-  onDragStart,
+  onHold,
   onDismiss,
   onPointerEnter,
   onPointerLeave,
@@ -177,32 +198,44 @@ function NoteCard({
   scale: number;
   /** Remembered box in card units; otherwise the card fits its text. */
   size?: CardBox;
-  /** Clips the card to the reader viewport; the body otherwise. */
+  /** The PDF page's card layer for pinned cards; the body otherwise. */
   container?: HTMLElement;
   opacity: number;
   /** Hover cards close on outside press; always-shown cards stay. */
   dismissible: boolean;
   onEdit: (annotation: Annotation, card: DOMRect) => void;
-  onMoved: (left: number, top: number, box?: CardBox) => void;
-  /** A drag or resize began; hover cards then stay until dismissed. */
-  onDragStart?: () => void;
+  onDelete?: (annotation: Annotation) => void;
+  /** A pinned card was dragged or resized; hover cards keep no layout. */
+  onMoved?: (left: number, top: number, box?: CardBox) => void;
+  /** A drag, resize or menu began; hover cards then stay until dismissed. */
+  onHold?: () => void;
   onDismiss?: () => void;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
 }) {
   const [delta, setDelta] = useState({ x: 0, y: 0 });
-  // A drop keeps the card where it landed until the stored layout arrives.
+  // A dropped hover card stays where it landed.
   const [dropped, setDropped] = useState<{ left: number; top: number }>();
   const [resized, setResized] = useState<CardBox>();
+  /** The note the open context menu acts on. */
+  const [menuNote, setMenuNote] = useState<Annotation>();
   const element = "element" in place ? place : undefined;
-  const point = dropped ?? ("point" in place ? place.point : undefined);
+  // A new card opens above its annotation's first line, like a hover card.
+  const above = "above" in place ? place.above : undefined;
+  const pinned = above ?? element?.element;
+  // A card in reflowed text opens at its default place each time; a drag
+  // moves it from there while it stays mounted, and nothing stores it.
+  const topRight = "topRight" in place ? place.topRight : undefined;
   const at =
-    "point" in place
-      ? { x: place.point.left, top: place.point.top, bottom: place.point.top }
-      : "beside" in place
-        ? place.beside
-        : { x: place.x, top: place.y, bottom: place.y };
-  const key = `${anchorKey(at)}:${scale}:${size?.w}:${size?.h}`;
+    "beside" in place
+      ? place.beside
+      : element
+        ? { x: element.x, top: element.y, bottom: element.y }
+        : { x: 0, top: 0, bottom: 0 };
+  // A stored size must not reset a reflowed card's drag.
+  const key = topRight
+    ? "top-right"
+    : `${anchorKey(at)}:${scale}:${size?.w}:${size?.h}`;
   const [placed, setPlaced] = useState(key);
   if (placed !== key) {
     setPlaced(key);
@@ -212,7 +245,9 @@ function NoteCard({
   }
   const box = resized ?? size;
   const dragged = useRef(false);
+  const gesture = useRef<AbortController | null>(null);
   const popup = useRef<HTMLDivElement>(null);
+  useEffect(() => () => gesture.current?.abort(), []);
   // The popup mounts after this component, so fit once its content exists.
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const text = notes.map((note) => note.note).join("\n");
@@ -245,30 +280,75 @@ function NoteCard({
     if (event.button !== 0 || interactive(event.target)) return;
     // Dragging replaces text selection in the card; editing still allows it.
     event.preventDefault();
+    gesture.current?.abort();
+    const controller = new AbortController();
+    gesture.current = controller;
+    const { signal } = controller;
     const card = event.currentTarget;
-    const edge =
-      (event.target instanceof Element &&
-        event.target.closest<HTMLElement>("[data-resize]")?.dataset.resize) ||
-      "";
+    const handle =
+      event.target instanceof Element
+        ? event.target.closest<HTMLElement>("[data-resize]")
+        : null;
+    const edge = handle?.dataset.resize || "";
+    const pointerId = event.pointerId;
+    const trackButtons = (event.buttons & 1) === 1;
     const origin = { x: event.clientX, y: event.clientY };
+    // Reflowed cards add each gesture to the last; others start from zero.
+    const before = topRight ? delta : { x: 0, y: 0 };
     const start = card.getBoundingClientRect();
     const from = { w: start.width / scale, h: start.height / scale };
     let next: CardBox | undefined;
+    let finished = false;
     dragged.current = false;
+    const end = () => {
+      if (finished) return;
+      finished = true;
+      controller.abort();
+      const captured = handle ?? card;
+      if (captured.hasPointerCapture?.(pointerId))
+        captured.releasePointerCapture?.(pointerId);
+      if (!dragged.current) return;
+      const rect = card.getBoundingClientRect();
+      // Pinned cards keep their delta until the stored layout moves the
+      // offsets; other cards re-anchor where they landed.
+      if (!element && !topRight) {
+        setDropped({ left: rect.left, top: rect.top });
+        setDelta({ x: 0, y: 0 });
+      }
+      onMoved?.(rect.left, rect.top, next);
+    };
+    // Resize handles need no click disambiguation: capture immediately on the
+    // handle so outward drags from the very edge keep the resize cursor and
+    // never lose their release event outside the card.
+    if (handle) {
+      handle.setPointerCapture?.(pointerId);
+      handle.addEventListener("lostpointercapture", end, { signal });
+    }
     const move = (pointer: PointerEvent) => {
+      if (pointer.pointerId !== pointerId) return;
+      if (trackButtons && (pointer.buttons & 1) === 0) {
+        end();
+        return;
+      }
       const x = pointer.clientX - origin.x,
         y = pointer.clientY - origin.y;
-      // A press without movement stays a click, so double clicks reach the
-      // note under the pointer instead of a captured card.
-      if (!dragged.current) {
-        if (Math.hypot(x, y) <= 3) return;
-        dragged.current = true;
-        card.setPointerCapture?.(pointer.pointerId);
-        onDragStart?.();
-      }
       if (!edge) {
-        setDelta({ x, y });
+        // A press without movement stays a click, so double clicks reach the
+        // note under the pointer instead of a captured card.
+        if (!dragged.current) {
+          if (Math.hypot(x, y) <= 3) return;
+          dragged.current = true;
+          card.setPointerCapture?.(pointerId);
+          card.addEventListener("lostpointercapture", end, { signal });
+          onHold?.();
+        }
+        setDelta({ x: before.x + x, y: before.y + y });
         return;
+      }
+      if (!dragged.current) {
+        if (x === 0 && y === 0) return;
+        dragged.current = true;
+        onHold?.();
       }
       let { w, h } = from,
         { left, top } = start;
@@ -284,26 +364,20 @@ function NoteCard({
       }
       next = { w, h };
       setResized(next);
-      if (element) setDelta({ x: left - start.left, y: top - start.top });
+      // A reflowed card hangs from its bottom-right corner.
+      if (topRight)
+        setDelta({
+          x: before.x + left + w * scale - start.right,
+          y: before.y + top + h * scale - start.bottom,
+        });
+      else if (element)
+        setDelta({ x: left - start.left, y: top - start.top });
       else setDropped({ left, top });
     };
-    const end = () => {
-      card.removeEventListener("pointermove", move);
-      card.removeEventListener("pointerup", end);
-      card.removeEventListener("pointercancel", end);
-      if (!dragged.current) return;
-      const rect = card.getBoundingClientRect();
-      // Pinned cards keep their delta until the stored layout moves the
-      // offsets; other cards re-anchor where they landed.
-      if (!element) {
-        setDropped({ left: rect.left, top: rect.top });
-        setDelta({ x: 0, y: 0 });
-      }
-      onMoved(rect.left, rect.top, next);
-    };
-    card.addEventListener("pointermove", move);
-    card.addEventListener("pointerup", end);
-    card.addEventListener("pointercancel", end);
+    window.addEventListener("pointermove", move, { capture: true, signal });
+    window.addEventListener("pointerup", end, { capture: true, signal });
+    window.addEventListener("pointercancel", end, { capture: true, signal });
+    window.addEventListener("blur", end, { signal });
   };
   const click = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (dragged.current) {
@@ -336,21 +410,48 @@ function NoteCard({
         // Drags move the anchor or its offsets, so positioning and zoom stay
         // in step.
         anchor={
-          element
-            ? element.element
-            : anchorRect({
-                x: base.x + delta.x,
-                top: base.top + delta.y,
-                bottom: base.bottom + delta.y,
-              })
+          topRight
+            ? {
+                contextElement: topRight.contextElement,
+                getBoundingClientRect: () => {
+                  const rect = topRight.getBoundingClientRect();
+                  return new DOMRect(
+                    rect.x + delta.x,
+                    rect.y + delta.y,
+                    rect.width,
+                    rect.height,
+                  );
+                },
+              }
+            : element || above
+              ? pinned!
+              : anchorRect({
+                  x: base.x + delta.x,
+                  top: base.top + delta.y,
+                  bottom: base.bottom + delta.y,
+                })
         }
-        side="right"
-        align="start"
+        // A card pinned beside its page marker keeps that offset; a new one
+        // opens above the annotation's first line, like a hover card, and one
+        // in reflowed text ends at its paragraph's right edge.
+        side={element || dropped ? "right" : "top"}
+        align={topRight ? "end" : "start"}
         sideOffset={
-          element ? element.x * scale + delta.x : point ? 0 : 12 * scale
+          element ? element.x * scale + delta.x : dropped ? 0 : CARD_GAP * scale
         }
         alignOffset={element ? element.y * scale + delta.y : 0}
-        collisionAvoidance={element ? atMarker : point ? shiftOnly : undefined}
+        collisionAvoidance={
+          element
+            ? atMarker
+            : above || topRight
+              ? // Default cards stay above their line and shift sideways, like
+                // pinned ones; flipping would move them to the block's side
+                // whenever the page is scrolled horizontally.
+                inPane
+              : dropped
+                ? shiftOnly
+                : undefined
+        }
         initialFocus={false}
         finalFocus={false}
         // `zoom` scales size, text and padding with the document.
@@ -358,8 +459,7 @@ function NoteCard({
         // The popup's transition duration would otherwise animate `width`,
         // `height`, `zoom` and position, lagging behind resizes and PDF zoom.
         // Pinned cards mount as their marker scrolls into view; an open
-        // animation there reads as a pop-in instead of page content.
-        className={`pointer-events-auto relative cursor-grab overflow-hidden px-1 py-0.5 transition-none select-none active:cursor-grabbing ${element ? "data-open:animate-none" : ""} ${box ? "" : "max-h-[min(30rem,80vh)] w-max max-w-[min(18rem,calc(100vw-2rem))]"}`}
+        className={`pointer-events-auto relative cursor-grab px-1 py-0.5 transition-none select-none active:cursor-grabbing ${element || topRight ? "data-open:animate-none" : ""} ${box ? "" : "max-h-[min(30rem,80vh)] w-max max-w-[min(18rem,calc(100vw-2rem))]"}`}
         data-annotation-preview=""
         onPointerDown={press}
         onClick={click}
@@ -367,40 +467,87 @@ function NoteCard({
         onPointerLeave={onPointerLeave}
       >
         <PopoverTitle className="sr-only">批注</PopoverTitle>
-        <div
-          ref={setContent}
-          // Safe centering splits leftover width and height evenly yet falls
-          // back to the start on overflow, so the fit's scroll checks stay
-          // accurate. The single grid column spans the widest note, keeping
-          // separators equal.
-          className={`min-h-0 flex-1 ${box ? "grid place-content-center-safe overflow-hidden [overflow-wrap:anywhere]" : "overflow-y-auto"}`}
+        <ContextMenu
+          onOpenChange={(open) => {
+            if (open) onHold?.();
+          }}
         >
-          {notes.map((annotation) => (
-            <div
-              key={annotation.id}
-              data-note-id={annotation.id}
-              className="border-b pb-2 last:border-0 last:pb-0"
+          <ContextMenuTrigger
+            render={<div ref={setContent} />}
+            onContextMenu={(event) => {
+              const id =
+                event.target instanceof Element
+                  ? event.target.closest<HTMLElement>("[data-note-id]")?.dataset
+                      .noteId
+                  : undefined;
+              setMenuNote(notes.find((note) => note.id === id) ?? notes[0]);
+            }}
+            // Safe centering splits leftover width and height evenly yet falls
+            // back to the start on overflow, so the fit's scroll checks stay
+            // accurate. The single grid column spans the widest note, keeping
+            // separators equal.
+            className={`min-h-0 min-w-0 flex-1 ${box ? "grid place-content-center-safe overflow-hidden [overflow-wrap:anywhere]" : "overflow-x-hidden overflow-y-auto"}`}
+          >
+            {notes.map((annotation) => (
+              <div
+                key={annotation.id}
+                data-note-id={annotation.id}
+                className="border-b pb-2 last:border-0 last:pb-0"
+              >
+                <MessageMarkdown
+                  content={annotation.note}
+                  animated={false}
+                  literalHtml
+                  noteImages
+                />
+              </div>
+            ))}
+          </ContextMenuTrigger>
+          <ContextMenuContent data-annotation-preview="">
+            <ContextMenuItem
+              onClick={() =>
+                menuNote &&
+                onEdit(menuNote, popup.current!.getBoundingClientRect())
+              }
             >
-              <MessageMarkdown
-                content={annotation.note}
-                animated={false}
-                literalHtml
-                noteImages
-              />
-            </div>
-          ))}
-        </div>
+              <Pencil />
+              编辑
+            </ContextMenuItem>
+            {onDelete && (
+              <ContextMenuItem
+                variant="destructive"
+                onClick={() => menuNote && onDelete(menuNote)}
+              >
+                <Trash2 />
+                删除
+              </ContextMenuItem>
+            )}
+          </ContextMenuContent>
+        </ContextMenu>
         {RESIZE_HANDLES.map(([edge, position]) => (
           <div
             key={edge}
             aria-hidden="true"
             data-resize={edge}
-            className={`absolute ${position}`}
+            className={`absolute touch-none ${position}`}
           />
         ))}
       </PopoverContent>
     </Popover>
   );
+}
+
+/**
+ * Noted annotations whose end the PDF page places near the view, except the
+ * one being edited; sources bound the distance, so cards mount before they
+ * scroll into view.
+ */
+function alwaysShown(annotations: Annotation[], editing?: string) {
+  return annotations.flatMap((annotation) => {
+    if (!annotation.note.trim() || annotation.id === editing) return [];
+    const found = noteAnchor(annotation.id);
+    return found ? [{ annotation, ...found }] : [];
+  });
 }
 
 // Floating cards preview notes on highlights and edit them in place.
@@ -409,8 +556,9 @@ export function AnnotationHoverCard({
   annotations,
   editor,
   onEdit,
+  onDelete,
   alwaysShow = false,
-  opacity = 0.9,
+  opacity = 0.8,
   layouts = {},
   onLayout,
 }: {
@@ -418,10 +566,18 @@ export function AnnotationHoverCard({
   annotations: Annotation[];
   editor?: AnnotationNoteEditor | null;
   onEdit: (annotation: Annotation, anchor: SelectionAnchor) => void;
-  /** Show cards for every visible note without hovering. */
+  /** Removes the annotation a card's menu deletes. */
+  onDelete?: (annotation: Annotation) => void;
+  /**
+   * Show cards without hovering: pinned to the original PDF page, and at a
+   * default place in reflowed, translated and EPUB text.
+   */
   alwaysShow?: boolean;
   opacity?: number;
-  /** Remembered card layouts, relative to the end of each annotation. */
+  /**
+   * Remembered card layouts; positions apply on the PDF page only. Older
+   * versions may have stored malformed or extra values.
+   */
   layouts?: Record<string, AnnotationCardLayout>;
   onLayout?: (id: string, layout: AnnotationCardLayout) => void;
 }) {
@@ -467,24 +623,40 @@ export function AnnotationHoverCard({
       window.removeEventListener("resize", interrupt);
     };
   }, []);
-  // Always-shown cards follow their annotations while reading scrolls.
+  // Pinned cards are page content and scroll with it; scrolling only mounts
+  // and unmounts cards as their annotations come near the view.
   const [, setFrame] = useState(0);
+  const shownIds = useRef("");
+  const latest = useRef({ annotations, editing: editor?.annotationId });
+  latest.current = { annotations, editing: editor?.annotationId };
   useEffect(() => {
     if (!alwaysShow) return;
     let frame = 0;
-    const update = () => {
+    const schedule = (refresh: () => void) => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setFrame((n) => n + 1));
+      frame = requestAnimationFrame(refresh);
     };
-    const unsubscribe = subscribeNoteAnchors(update);
-    window.addEventListener("scroll", update, { capture: true, passive: true });
-    window.addEventListener("resize", update);
-    update();
+    const rerender = () => schedule(() => setFrame((n) => n + 1));
+    const scrolled = () =>
+      schedule(() => {
+        const { annotations, editing } = latest.current;
+        const ids = alwaysShown(annotations, editing)
+          .map(({ annotation }) => annotation.id)
+          .join(" ");
+        if (ids !== shownIds.current) setFrame((n) => n + 1);
+      });
+    const unsubscribe = subscribeNoteAnchors(rerender);
+    window.addEventListener("scroll", scrolled, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("resize", rerender);
+    rerender();
     return () => {
       unsubscribe();
       cancelAnimationFrame(frame);
-      window.removeEventListener("scroll", update, true);
-      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", scrolled, true);
+      window.removeEventListener("resize", rerender);
     };
   }, [alwaysShow]);
 
@@ -496,30 +668,24 @@ export function AnnotationHoverCard({
     setOffset({ x: 0, y: 0 });
   }
 
-  const remembered = (id: string, rect: DOMRect, scale: number) => {
-    const saved = layouts[id];
-    return saved
-      ? { left: rect.right + saved.x * scale, top: rect.top + saved.y * scale }
-      : undefined;
-  };
-  const box = (id: string) => {
-    const { w, h } = layouts[id] ?? {};
-    return w && h ? { w, h } : undefined;
+  // Only well-formed stored values apply; anything else falls back to the
+  // default place and size.
+  const stored = (id: string) => {
+    const layout: unknown = layouts?.[id];
+    const { x, y, w, h } = (
+      layout && typeof layout === "object" ? layout : {}
+    ) as Partial<Record<keyof AnnotationCardLayout, unknown>>;
+    const finite = (value: unknown): value is number =>
+      typeof value === "number" && Number.isFinite(value);
+    return {
+      at: finite(x) && finite(y) ? { x, y } : undefined,
+      box: finite(w) && finite(h) && w > 0 && h > 0 ? { w, h } : undefined,
+    };
   };
   const always = alwaysShow
-    ? annotations.flatMap((annotation) => {
-        if (!annotation.note.trim() || annotation.id === editor?.annotationId)
-          return [];
-        const found = noteAnchor(annotation.id);
-        if (
-          !found ||
-          found.rect.bottom < 0 ||
-          found.rect.top > window.innerHeight
-        )
-          return [];
-        return [{ annotation, ...found }];
-      })
+    ? alwaysShown(annotations, editor?.annotationId)
     : [];
+  shownIds.current = always.map(({ annotation }) => annotation.id).join(" ");
   const covered = new Set(always.map(({ annotation }) => annotation.id));
   const notes =
     !editor && shown
@@ -528,43 +694,36 @@ export function AnnotationHoverCard({
             shown.ids.includes(a.id) && a.note.trim() && !covered.has(a.id),
         )
       : [];
-  const hoverAnchor = notes[0] ? noteAnchor(notes[0].id) : undefined;
-  const hoverSaved = notes[0] && layouts[notes[0].id];
-  const hoverPlace: Placement =
-    hoverAnchor?.element && hoverSaved
-      ? { element: hoverAnchor.element, x: hoverSaved.x, y: hoverSaved.y }
-      : hoverAnchor && hoverSaved
-        ? {
-            point: remembered(
-              notes[0].id,
-              hoverAnchor.rect,
-              hoverAnchor.scale,
-            )!,
-          }
-        : { beside: shown?.anchor ?? { x: 0, top: 0, bottom: 0 } };
 
   // Layouts are stored in card units so they keep their place on the page
-  // across zoom levels.
+  // across zoom levels. Reflowed text stores only a resize, keeping the
+  // position the PDF page remembers.
   const moved = (id: string, left: number, top: number, size?: CardBox) => {
     const found = noteAnchor(id);
     if (!found) return;
+    const { at, box } = stored(id);
+    const kept = size ? { w: Math.round(size.w), h: Math.round(size.h) } : box;
+    if (found.topRight) {
+      if (size) onLayout?.(id, { ...at, ...kept });
+      return;
+    }
     const unit = (px: number) => Math.round((px / found.scale) * 10) / 10;
-    const kept = box(id);
     onLayout?.(id, {
       x: unit(left - found.rect.right),
       y: unit(top - found.rect.top),
-      ...(size
-        ? { w: Math.round(size.w), h: Math.round(size.h) }
-        : kept && { w: kept.w, h: kept.h }),
+      ...kept,
     });
   };
   const edit = (annotation: Annotation, card: DOMRect) => {
     close();
-    // The editor opens where the card was.
+    // Editing opens above the annotation's first line, like its hover card;
+    // the card's own position is only a fallback (image notes, other panels).
+    const start = noteAnchor(annotation.id)?.start?.getBoundingClientRect();
     onEdit(annotation, {
       x: card.left - 13,
-      top: card.top,
-      bottom: card.top + 1,
+      top: start ? start.top : card.top,
+      bottom: (start ? start.top : card.top) + 1,
+      ...(start && { first: start.top }),
     });
   };
 
@@ -572,18 +731,28 @@ export function AnnotationHoverCard({
     if (event.button !== 0) return;
     event.preventDefault();
     const handle = event.currentTarget;
+    const pointerId = event.pointerId;
+    const trackButtons = (event.buttons & 1) === 1;
     const start = { x: event.clientX - offset.x, y: event.clientY - offset.y };
-    handle.setPointerCapture(event.pointerId);
-    const move = (next: PointerEvent) =>
-      setOffset({ x: next.clientX - start.x, y: next.clientY - start.y });
+    handle.setPointerCapture?.(pointerId);
     const end = () => {
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", end);
       handle.removeEventListener("pointercancel", end);
+      handle.removeEventListener("lostpointercapture", end);
+    };
+    const move = (next: PointerEvent) => {
+      if (next.pointerId !== pointerId) return;
+      if (trackButtons && (next.buttons & 1) === 0) {
+        end();
+        return;
+      }
+      setOffset({ x: next.clientX - start.x, y: next.clientY - start.y });
     };
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", end);
     handle.addEventListener("pointercancel", end);
+    handle.addEventListener("lostpointercapture", end);
   };
   const grip = (
     <CardButton
@@ -616,46 +785,51 @@ export function AnnotationHoverCard({
 
   return (
     <>
-      {always.map(({ annotation, rect, scale, element, container }) => (
-        <NoteCard
-          key={annotation.id}
-          notes={[annotation]}
-          place={
-            element
-              ? {
-                  element,
-                  x: layouts[annotation.id]?.x ?? 12,
-                  y: layouts[annotation.id]?.y ?? 0,
-                }
-              : {
-                  point: remembered(annotation.id, rect, scale) ?? {
-                    left: rect.right + 12 * scale,
-                    top: rect.top,
-                  },
-                }
-          }
-          scale={scale}
-          size={box(annotation.id)}
-          container={container}
-          opacity={opacity}
-          dismissible={false}
-          onEdit={edit}
-          onMoved={(left, top, size) => moved(annotation.id, left, top, size)}
-        />
-      ))}
+      {always.map(
+        ({ annotation, scale, element, start, topRight, container }) => {
+          const { at, box } = stored(annotation.id);
+          return (
+            <NoteCard
+              key={annotation.id}
+              notes={[annotation]}
+              place={
+                topRight
+                  ? { topRight }
+                  : at
+                    ? { element, ...at }
+                    : { above: start ?? element }
+              }
+              scale={scale}
+              size={box}
+              container={container}
+              opacity={opacity}
+              dismissible={false}
+              onEdit={edit}
+              onDelete={onDelete}
+              onMoved={(left, top, size) =>
+                moved(annotation.id, left, top, size)
+              }
+            />
+          );
+        },
+      )}
       {shown && notes.length > 0 && (
         <NoteCard
           key={shown.ids.join(",")}
           notes={notes}
-          place={hoverPlace}
-          scale={hoverAnchor?.scale ?? 1}
-          size={box(notes[0].id)}
-          container={hoverAnchor?.container}
+          place={{ beside: shown.anchor }}
+          scale={1}
           opacity={opacity}
           dismissible
           onEdit={edit}
-          onMoved={(left, top, size) => moved(notes[0].id, left, top, size)}
-          onDragStart={() => {
+          onDelete={
+            onDelete &&
+            ((annotation) => {
+              close();
+              onDelete(annotation);
+            })
+          }
+          onHold={() => {
             pinned.current = true;
             cancel();
           }}
@@ -686,10 +860,18 @@ export function AnnotationHoverCard({
       >
         {editor && anchor && (
           <PopoverContent
-            anchor={anchorRect(anchor)}
-            side="right"
+            anchor={
+              anchor.first === undefined
+                ? anchorRect(anchor)
+                : anchorRect({
+                    x: anchor.x,
+                    top: anchor.first,
+                    bottom: anchor.bottom,
+                  })
+            }
+            side="top"
             align="start"
-            sideOffset={12}
+            sideOffset={CARD_GAP}
             initialFocus={false}
             finalFocus={false}
             style={{ translate: `${offset.x}px ${offset.y}px` }}

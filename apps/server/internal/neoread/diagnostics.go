@@ -55,7 +55,6 @@ func (s *Server) diagnosticHTTP(next http.Handler) http.Handler {
 		r = r.WithContext(context.WithValue(r.Context(), diagnosticRequestKey{}, rid))
 		w.Header().Set("X-NeoRead-Request-ID", rid)
 		out := &diagnosticResponse{ResponseWriter: w, server: s, requestID: rid}
-		s.diagnosticEvent(slog.LevelInfo, "http.start", "requestId", rid, "method", r.Method)
 		defer func() {
 			if recovered := recover(); recovered != nil {
 				s.diagnosticEvent(slog.LevelError, "http.panic", "requestId", rid, "stack", string(debug.Stack()))
@@ -71,15 +70,26 @@ func (s *Server) diagnosticHTTP(next http.Handler) http.Handler {
 			} else if status >= 400 {
 				level = slog.LevelWarn
 			}
+			elapsed := time.Since(started).Milliseconds()
+			if !notableRequest(r.Method, status, elapsed) {
+				return
+			}
 			// ServeMux patterns contain templates; URLs, query values and pub tokens never enter logs.
 			route := r.Pattern
 			if route == "" || strings.HasPrefix(route, "GET /pub/") {
 				route = "unmatched-or-resource"
 			}
-			s.diagnosticEvent(level, "http.finish", "requestId", rid, "route", route, "status", status, "durationMs", time.Since(started).Milliseconds())
+			s.diagnosticEvent(level, "http.finish", "requestId", rid, "route", route, "method", r.Method, "status", status, "durationMs", elapsed)
 		}()
 		next.ServeHTTP(out, r)
 	})
+}
+
+// Routine fast reads (polling, chapters, page assets) were over 90% of all
+// log lines. Writes, failures and slow calls are what a diagnosis needs.
+func notableRequest(method string, status int, durationMs int64) bool {
+	read := method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
+	return !read || status >= 400 || durationMs >= 1000
 }
 
 func (s *Server) recordDiagnostic(w http.ResponseWriter, r *http.Request) {

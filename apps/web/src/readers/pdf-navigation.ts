@@ -33,6 +33,8 @@ export class PDFReadingNavigation {
     private blocks: () => PDFBlock[],
     private events: ReaderEvents,
     private onFocus: (blockId: string | null) => void = () => {},
+    /** Called once a motion ends, to capture the view's reading anchor. */
+    private onSettled: () => void = () => {},
   ) {
     host.addEventListener("pointerdown", this.interrupt);
     host.addEventListener("scroll", this.scrolled, { passive: true });
@@ -58,6 +60,7 @@ export class PDFReadingNavigation {
       if (operation === this.operation) {
         this.moving = false;
         this.scrolled();
+        this.onSettled();
       }
     }
   }
@@ -76,13 +79,50 @@ export class PDFReadingNavigation {
     );
     return !this.disposed && operation === this.operation;
   }
+  /**
+   * Scrolls at once with the zoom kept, as Zotero's navigateToPosition does
+   * for annotations: the area's top lands just above the view center.
+   * Horizontally the view stays put while the area is fully in it; otherwise
+   * the area is centered, or its left edge shown when wider than the view.
+   */
+  jumpTo(page: number, area: { x: number; y: number; right?: number }) {
+    this.interrupt();
+    this.operation++;
+    const node = this.pageNode(page);
+    if (!node || this.disposed) return false;
+    this.onFocus(null);
+    const r = node.getBoundingClientRect(),
+      v = this.host.getBoundingClientRect();
+    const origin = this.host.scrollLeft + r.left - v.left;
+    const left = origin + area.x * r.width,
+      right = origin + (area.right ?? area.x) * r.width,
+      y = this.host.scrollTop + r.top - v.top + area.y * r.height;
+    const width = this.host.clientWidth;
+    // The browser keeps both offsets within the scrollable range.
+    if (left < this.host.scrollLeft || right > this.host.scrollLeft + width)
+      this.host.scrollLeft =
+        right - left <= width - 20 ? (left + right) / 2 - width / 2 : left - 10;
+    this.host.scrollTop = y - this.host.clientHeight / 2 - 5;
+    this.scrolled();
+    this.onSettled();
+    return true;
+  }
   private pageNode(n: number) {
     return this.viewer.getPageView(n - 1)?.div as HTMLElement | undefined;
+  }
+  private held = false;
+  /**
+   * Withholds reading-position reports while a zoom gesture rescales the pages
+   * under the view; releasing sends the position it ends on.
+   */
+  holdAnchor(held: boolean) {
+    this.held = held;
+    if (!held) this.scrolled();
   }
   private scrolled = () => {
     cancelAnimationFrame(this.frame);
     this.frame = requestAnimationFrame(() => {
-      if (this.disposed || this.moving) return;
+      if (this.disposed || this.moving || this.held) return;
       const anchor = this.anchor();
       if (anchor) this.events.readingAnchor?.(anchor);
     });
@@ -139,14 +179,13 @@ export class PDFReadingNavigation {
     if (this.host.classList.contains("pdf-block-reading")) this.updateInsets();
   }
   private updateInsets() {
-    this.host.style.setProperty(
-      "--reading-inset-x",
-      `${this.host.clientWidth / 2}px`,
-    );
-    this.host.style.setProperty(
-      "--reading-inset-y",
-      `${this.host.clientHeight / 2}px`,
-    );
+    // Set on the pages element, where the variables are registered as not
+    // inherited: on the scroll container every text span inherited them, and
+    // the first focus recomputed the style of the whole document.
+    const style = ((this.viewer.viewer as HTMLElement | null) ?? this.host)
+      .style;
+    style.setProperty("--reading-inset-x", `${this.host.clientWidth / 2}px`);
+    style.setProperty("--reading-inset-y", `${this.host.clientHeight / 2}px`);
     this.host.classList.add("pdf-block-reading");
   }
   async focusBlock(id: string, layout: "source" | "parallel" = "source") {
@@ -164,103 +203,169 @@ export class PDFReadingNavigation {
       // PDF viewport dimensions are points; PDF.js displays them at 96 / 72 CSS pixels.
       // Read the current panel width after any asynchronous page load, on every click.
       const viewport = page.getViewport({ scale: 1 });
-      const widthScale =
-        (this.host.clientWidth - 32) /
-        (viewport.width * (96 / 72) * block.bounds.width);
+      const cssWidth = viewport.width * (96 / 72) * block.bounds.width;
+      const cssHeight = viewport.height * (96 / 72) * block.bounds.height;
+      const widthScale = (this.host.clientWidth - 32) / cssWidth;
       const heightScale = block.image
-        ? (this.host.clientHeight - 32) /
-          (viewport.height * (96 / 72) * block.bounds.height)
+        ? (this.host.clientHeight - 32) / cssHeight
         : Infinity;
       const fitScale =
         Math.floor(Math.min(widthScale, heightScale) * 100) / 100;
       const maxScale = layout === "source" ? 1.5 : 2;
       const scale = Math.min(maxScale, Math.max(0.1, fitScale));
       const initialScale = this.viewer.currentScale;
-      const initial = node.getBoundingClientRect(),
+      const fitsCurrentScale =
+        cssWidth * initialScale <= this.host.clientWidth - 8 &&
+        (!block.image ||
+          cssHeight * initialScale <= this.host.clientHeight - 8);
+      // Within 5% of the target zoom, keep the current scale: a PDF.js resize
+      // re-renders every visible page, which flashes blur for no visible gain.
+      const panOnly =
+        initialScale > 0 &&
+        Math.abs(scale - initialScale) <= initialScale * 0.05 + 1e-9 &&
+        fitsCurrentScale;
+      const target = panOnly ? initialScale : scale;
+      const before = node.getBoundingClientRect(),
         view = this.host.getBoundingClientRect();
       const fromX =
-        initial.left -
+        before.left -
         view.left +
-        (block.bounds.x + block.bounds.width / 2) * initial.width;
-      const fromY = initial.top - view.top + block.bounds.y * initial.height;
+        (block.bounds.x + block.bounds.width / 2) * before.width;
+      const fromY = before.top - view.top + block.bounds.y * before.height;
+      // Lay out the target zoom before the motion starts. PDF.js then renders
+      // the sharper pages while the motion runs, and the motion scales the new
+      // canvas down instead of blowing up the old one, so the text stays
+      // crisp. Committing the zoom afterwards serialized the render behind the
+      // motion and, with its drawing delay, kept the stretched canvas longer.
+      if (Math.abs(target - initialScale) > 1e-9)
+        this.viewer.updateScale({ scaleFactor: target / initialScale });
+      this.updateInsets();
       this.onFocus(block.id);
       const element = this.viewer.viewer;
       if (!(element instanceof HTMLElement)) return false;
-      const elementRect = element.getBoundingClientRect();
+      const start = node.getBoundingClientRect(),
+        elementRect = element.getBoundingClientRect();
+      const width = this.host.clientWidth,
+        height = this.host.clientHeight;
+      // Viewport-relative, like `fromX`/`fromY`; the transform origin needs
+      // the element's own box instead.
+      const centerX =
+        start.left -
+        view.left +
+        (block.bounds.x + block.bounds.width / 2) * start.width;
+      const topY = start.top - view.top + block.bounds.y * start.height;
+      // A move that keeps the zoom scrolls the real container, exactly like a
+      // wheel scroll: no layer transform, so the pages never go blurry. Only
+      // pages already rendered can be reached this way, which a pan is.
+      if (panOnly) {
+        const toY = Math.max(
+          0,
+          (height - block.bounds.height * start.height) / 2,
+        );
+        await animatePDFScroll(
+          this.host,
+          this.host.scrollLeft + centerX - width / 2,
+          this.host.scrollTop + topY - toY,
+          () => this.disposed || operation !== this.operation,
+          () => {},
+        );
+        if (this.disposed || operation !== this.operation) return false;
+        const anchor = this.anchor();
+        if (anchor) this.events.readingAnchor?.(anchor);
+        return true;
+      }
       const originalTransform = element.style.transform;
       const originalOrigin = element.style.transformOrigin;
       const originalWillChange = element.style.willChange;
       const reduced = reducedMotion();
+      // The layout is already at the target zoom; undo it with a CSS scale so
+      // the first frame matches the old view, then grow it back to 1.
+      const shrink = initialScale / target;
+      const originX = centerX + view.left - elementRect.left,
+        originY = topY + view.top - elementRect.top;
       let started: number | undefined;
       let ease = 0;
       let animationFrame = 0;
-      await new Promise<void>((resolve) => {
-        const settle = () => {
-          this.settleFocus = undefined;
-          cancelAnimationFrame(animationFrame);
-          // Where the motion shows the block, including its final frame or the
-          // frame input interrupted. Committing the zoom must leave the block
-          // there: recomputing the target from the pre-zoom geometry drifted
-          // by page box rounding, the reading insets and the rounded zoom, so
-          // the page visibly jumped as the motion ended.
-          const shown = ease > 0 ? node.getBoundingClientRect() : undefined;
-          element.style.transform = originalTransform;
-          element.style.transformOrigin = originalOrigin;
-          element.style.willChange = originalWillChange;
-          // Commit geometry once, including when input interrupts the motion.
-          // Intermediate frames only transform the completed PDF canvas.
-          if (ease > 0) {
-            this.updateInsets();
-            const zoom =
-              Math.round((initialScale + (scale - initialScale) * ease) * 100) /
-              100;
-            const zoomed = Math.abs(this.viewer.currentScale - zoom) > 0.0001;
-            if (zoomed)
-              this.viewer.updateScale({
-                scaleFactor: zoom / this.viewer.currentScale,
-                drawingDelay: 300,
-              });
-            const r = node.getBoundingClientRect();
-            const centerX = block.bounds.x + block.bounds.width / 2;
+      let finishMotion!: () => void;
+      const promise = new Promise<void>((resolve) => {
+        finishMotion = resolve;
+      });
+      const settle = () => {
+        this.settleFocus = undefined;
+        cancelAnimationFrame(animationFrame);
+        // Where the motion shows the block, including its final frame or the
+        // frame input interrupted. Dropping the transform must leave the block
+        // there: reading it again from the layout would jump.
+        const shown = ease > 0 ? node.getBoundingClientRect() : undefined;
+        element.style.transform = originalTransform;
+        element.style.transformOrigin = originalOrigin;
+        element.style.willChange = originalWillChange;
+        // Intermediate frames only transform the finished pages.
+        if (ease > 0) {
+          const r = node.getBoundingClientRect();
+          const offsetX = block.bounds.x + block.bounds.width / 2;
+          // A panel resized mid-motion moved the pages under the frame the
+          // motion drew; center from the fresh layout instead of following it.
+          const resized =
+            this.host.clientWidth !== width ||
+            this.host.clientHeight !== height;
+          if (resized) {
+            this.host.scrollLeft +=
+              r.left -
+              view.left +
+              offsetX * r.width -
+              this.host.clientWidth / 2;
+            this.host.scrollTop +=
+              r.top -
+              view.top +
+              block.bounds.y * r.height -
+              Math.max(
+                0,
+                (this.host.clientHeight - block.bounds.height * r.height) / 2,
+              );
+          } else {
             this.host.scrollLeft +=
               r.left +
-              centerX * r.width -
-              (shown!.left + centerX * shown!.width);
+              offsetX * r.width -
+              (shown!.left + offsetX * shown!.width);
             this.host.scrollTop +=
               r.top +
               block.bounds.y * r.height -
               (shown!.top + block.bounds.y * shown!.height);
-            if (zoomed) this.viewer.refresh();
           }
-          resolve();
-        };
-        this.settleFocus = settle;
-        element.style.transformOrigin = `${initial.left + (block.bounds.x + block.bounds.width / 2) * initial.width - elementRect.left}px ${initial.top + block.bounds.y * initial.height - elementRect.top}px`;
-        element.style.willChange = "transform";
-        const frame = (now: number) => {
-          started ??= now;
-          const progress = reduced ? 1 : Math.min(1, (now - started) / 240);
-          ease = 1 - (1 - progress) ** 3;
-          const zoom = initialScale + (scale - initialScale) * ease;
-          // Follow the live panel size: the commit keeps the block where the
-          // last frame shows it, so a resize mid-motion must already be in it.
-          const width = this.host.clientWidth,
-            height = this.host.clientHeight;
-          const targetY = Math.max(
-            0,
-            (height -
-              (block.bounds.height * initial.height * zoom) / initialScale) /
-              2,
-          );
-          element.style.transform = `translate(${(width / 2 - fromX) * ease}px, ${(targetY - fromY) * ease}px) scale(${zoom / initialScale})`;
-          if (progress === 1) {
-            settle();
-            return;
-          }
-          animationFrame = requestAnimationFrame(frame);
-        };
+        }
+        finishMotion();
+      };
+      this.settleFocus = settle;
+      element.style.transformOrigin = `${originX}px ${originY}px`;
+      element.style.willChange = "transform";
+      const frame = (now: number) => {
+        started ??= now;
+        const progress = reduced ? 1 : Math.min(1, (now - started) / 240);
+        ease = 1 - (1 - progress) ** 3;
+        const scale = shrink + (1 - shrink) * ease;
+        // Follow the live panel size: the commit keeps the block where the
+        // last frame shows it, so a resize mid-motion must already be in it.
+        const targetX = this.host.clientWidth / 2;
+        const targetY = Math.max(
+          0,
+          (this.host.clientHeight -
+            block.bounds.height * start.height * scale) /
+            2,
+        );
+        // The transform origin is the block's own point, so a translate moves
+        // it verbatim: start on the old screen position, end centered.
+        const x = fromX + (targetX - fromX) * ease;
+        const y = fromY + (targetY - fromY) * ease;
+        element.style.transform = `translate(${x - centerX}px, ${y - topY}px) scale(${scale})`;
+        if (progress === 1) {
+          settle();
+          return;
+        }
         animationFrame = requestAnimationFrame(frame);
-      });
+      };
+      animationFrame = requestAnimationFrame(frame);
+      await promise;
       if (this.disposed || operation !== this.operation) return false;
       const anchor = this.anchor();
       if (anchor) this.events.readingAnchor?.(anchor);
@@ -269,6 +374,7 @@ export class PDFReadingNavigation {
       if (operation === this.operation) {
         this.moving = false;
         this.onFocus(null);
+        this.onSettled();
       }
     }
   }

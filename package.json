@@ -14,6 +14,7 @@
     "test": "pnpm test:go && vitest run",
     "test:go": "cd apps/server && go test ./...",
     "bench:pdf": "pnpm --filter @neoread/desktop exec electron ../web/scripts/pdf-render-benchmark.cjs",
+    "bench:pdf-engine": "pnpm --filter @neoread/desktop exec electron ../web/scripts/pdf-engine-benchmark.cjs",
     "pdfjs:patch": "node scripts/pdfjs-patches/apply.mjs",
     "api:generate": "openapi-typescript docs/openapi.yaml -o packages/api-client/src/schema.d.ts",
     "format": "prettier --write apps/web/src apps/desktop packages docs scripts",

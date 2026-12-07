@@ -1,5 +1,8 @@
 import type {
   Document,
+  LibraryMode,
+  LibraryPreferences,
+  LibrarySidebarPreferences,
   PaperColumn,
   PaperLibraryPreferences,
   SmartCategory,
@@ -37,6 +40,8 @@ export type PaperView =
   | `smart:${string}`
   | `tag:${string}`
   | "trash";
+/** Book views add the tag boards to the paper views. */
+export type BookView = PaperView | "tags";
 
 export const viewLabels: Record<BuiltinView, string> = {
   all: "全部论文",
@@ -56,6 +61,14 @@ export const managedViews: BuiltinView[] = [
   "unread",
   "done",
 ];
+/** Built-in views the book library shows; the rest depend on paper metadata. */
+export const bookViews: BuiltinView[] = ["all", ...managedViews, "unfiled"];
+export const viewLabel = (library: LibraryMode, view: BuiltinView) =>
+  library === "books" && view === "all"
+    ? "全部图书"
+    : library === "books" && view === "starred"
+      ? "收藏"
+      : viewLabels[view];
 export const statusLabels: Record<ReadingStatus, string> = {
   unread: "未读",
   reading: "在读",
@@ -402,7 +415,7 @@ export function duplicateGroups(
  * nested categories are listed even when no paper is filed directly in them.
  */
 export function paperCategories(
-  prefs: PaperLibraryPreferences,
+  prefs: LibrarySidebarPreferences,
   docs: Document[],
 ) {
   const saved = [...(prefs.categories || [])];
@@ -533,12 +546,12 @@ export function paperColors(
 }
 
 /** Rename a category and its subcategories in every preference list. */
-export function renameCategoryPreferences(
-  prefs: PaperLibraryPreferences,
+export function renameCategoryPreferences<T extends LibrarySidebarPreferences>(
+  prefs: T,
   categories: string[],
   from: string,
   to: string,
-): PaperLibraryPreferences {
+): T {
   const swap = (items?: string[]) =>
     items?.map((item) => renamePath(item, from, to, "folder:"));
   return {
@@ -554,11 +567,11 @@ export function renameCategoryPreferences(
   };
 }
 
-export function removeCategoryPreferences(
-  prefs: PaperLibraryPreferences,
+export function removeCategoryPreferences<T extends LibrarySidebarPreferences>(
+  prefs: T,
   categories: string[],
   name: string,
-): PaperLibraryPreferences {
+): T {
   const drop = (items?: string[]) =>
     items?.filter((item) => !insideKey(item, name, "folder:"));
   return {
@@ -638,7 +651,10 @@ export function siblingPosition(categories: string[], name: string) {
   return { index: siblings.indexOf(name), count: siblings.length };
 }
 
-export function togglePinned(prefs: PaperLibraryPreferences, key: string) {
+export function togglePinned<T extends LibrarySidebarPreferences>(
+  prefs: T,
+  key: string,
+): T {
   const pinned = prefs.pinned || [];
   return {
     ...prefs,
@@ -648,13 +664,47 @@ export function togglePinned(prefs: PaperLibraryPreferences, key: string) {
   };
 }
 
-export function setHidden(
-  prefs: PaperLibraryPreferences,
+export function setHidden<T extends LibrarySidebarPreferences>(
+  prefs: T,
   key: string,
   hidden: boolean,
-) {
+): T {
   const items = (prefs.hidden || []).filter((item) => item !== key);
   return { ...prefs, hidden: hidden ? [...items, key] : items };
+}
+
+/**
+ * Each library pins its own documents. Pins of documents now in the other
+ * library, e.g. books pinned when both libraries shared one list or
+ * documents moved since, follow them. Returns null when nothing moves.
+ */
+export function relocateDocumentPins(
+  prefs: Pick<LibraryPreferences, LibraryMode>,
+  docs: Pick<Document, "id" | "library">[],
+): Pick<LibraryPreferences, LibraryMode> | null {
+  const home = new Map(docs.map((doc) => [`doc:${doc.id}`, doc.library]));
+  const papers = prefs.papers?.pinned || [];
+  const books = prefs.books?.pinned || [];
+  // Unknown keys (views, categories, trashed documents) stay where they are.
+  const stays = (library: LibraryMode) => (key: string) =>
+    (home.get(key) ?? library) === library;
+  const toPapers = books.filter((key) => !stays("books")(key));
+  const toBooks = papers.filter((key) => !stays("papers")(key));
+  if (!toPapers.length && !toBooks.length) return null;
+  const merge = (arriving: string[], own: string[]) => [
+    ...arriving.filter((key) => !own.includes(key)),
+    ...own,
+  ];
+  return {
+    papers: {
+      ...prefs.papers,
+      pinned: merge(toPapers, papers.filter(stays("papers"))),
+    },
+    books: {
+      ...prefs.books,
+      pinned: merge(toBooks, books.filter(stays("books"))),
+    },
+  };
 }
 
 /** Recently opened papers, newest first, excluding pinned ones. */

@@ -14,7 +14,7 @@ func TestLibraryResourceLinksResolvePDFEPUBAndStaleBlocks(t *testing.T) {
 	chat := &chatInput{server: s, DocumentID: "doc"}
 	call := func(name, arguments string) []LibraryResource {
 		t.Helper()
-		result, err := chat.callLibraryTool(t.Context(), name, json.RawMessage(arguments), id(), nil)
+		result, err := chat.callLibraryTool(t.Context(), name, json.RawMessage(arguments), id())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,7 +87,7 @@ func TestLibraryResourceIDsContinueAcrossSessionTurns(t *testing.T) {
 	first := &chatInput{server: s, DocumentID: "doc"}
 	call := func(chat *chatInput, name, arguments string) LibraryResource {
 		t.Helper()
-		result, err := chat.callLibraryTool(t.Context(), name, json.RawMessage(arguments), id(), nil)
+		result, err := chat.callLibraryTool(t.Context(), name, json.RawMessage(arguments), id())
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -6,12 +6,6 @@ import {
   type AnnotationRange,
 } from "../translation/annotation-hover";
 import {
-  addNoteAnchorSource,
-  noteAnchorsChanged,
-  visibleIn,
-} from "./note-anchors";
-import {
-  addFigureNoteAnchors,
   createFigureNoteMarker,
   figureNoteAttribute,
   figureNotes,
@@ -127,18 +121,6 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       (block) => (this.events.epubBlockTools?.(block) ?? []) as BlockTool[],
     );
     const signal = this.abort.signal;
-    signal.addEventListener(
-      "abort",
-      addNoteAnchorSource((id) => {
-        const range = this.noted.find((note) => note.id === id)?.range;
-        const rect = Array.from(range?.getClientRects?.() ?? [])
-          .filter((r) => r.width > 0 && r.height > 0)
-          .at(-1);
-        const visible = visibleIn(container, rect);
-        return visible && { rect: visible, scale: 1 };
-      }),
-    );
-    signal.addEventListener("abort", addFigureNoteAnchors(container));
     // A loading image has no size yet; place its badge once it has one.
     container.addEventListener(
       "load",
@@ -942,7 +924,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       !target ||
       event.buttons ||
       window.getSelection()?.toString().trim() ||
-      target.closest("a,button,input,textarea")
+      target.closest("a,button,input,textarea,[data-annotation-preview]")
     ) {
       this.events.annotationHover?.(null);
       return;
@@ -969,6 +951,13 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     );
   };
   private click = (event: MouseEvent) => {
+    // Annotation cards sit in the reader's scroll pane and handle their own
+    // input, links included.
+    if (
+      event.target instanceof Element &&
+      event.target.closest("[data-annotation-preview]")
+    )
+      return;
     const link =
       event.target instanceof Element ? event.target.closest("a") : null;
     if (link && this.container.contains(link)) {
@@ -1167,7 +1156,6 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private placeNotes() {
     const layer = this.noteLayer;
     this.placeFigures();
-    noteAnchorsChanged();
     // Measuring would force a layout on every repaint; skip it without notes.
     if (!this.noted.length) {
       if (layer.parentElement) {

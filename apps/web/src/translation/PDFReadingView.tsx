@@ -48,6 +48,7 @@ import { toast } from "sonner";
 import { ReaderView } from "../ReaderView";
 import { overlap, ReadingSync } from "../readers/pdf-reading";
 import { animatePDFScroll } from "../readers/pdf-scroll";
+import { layoutSettled } from "../motion";
 import { TranslationPanes } from "./TranslationPanes";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
 import { formulaNumbers } from "./formulaNumbers";
@@ -64,7 +65,7 @@ import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
 import { blockImageCache } from "./block-images";
 import { useSentenceMarks } from "./useSentenceMarks";
-import { addFigureNoteAnchors, figureNotes } from "../readers/figure-notes";
+import { figureNotes } from "../readers/figure-notes";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import {
   selectedSideText,
@@ -100,6 +101,7 @@ export function PDFReadingView({
   active = true,
   theme,
   readingMode,
+  nativeLanguage = false,
   onReadingModeChange,
   annotations,
   blocks,
@@ -116,6 +118,8 @@ export function PDFReadingView({
   active?: boolean;
   theme: ReaderTheme;
   readingMode: ReadingMode;
+  /** The document is already in the reader's first language: no translation modes. */
+  nativeLanguage?: boolean;
   onReadingModeChange: (mode: ReadingMode) => void;
   annotations: Annotation[];
   blocks: PDFBlock[];
@@ -205,7 +209,9 @@ export function PDFReadingView({
     side = useRef<"source" | "translation">("source"),
     reading = useRef<PDFReadingAnchor | undefined>(undefined);
   const settled = useSettledSourceFollow(
-    active && mode === "parallel" && !reflow && syncEnabled ? doc.id : undefined,
+    active && mode === "parallel" && !reflow && syncEnabled
+      ? doc.id
+      : undefined,
   );
   const pendingRestore = useRef(true);
   const progressSeeded = useRef(false);
@@ -415,9 +421,6 @@ export function PDFReadingView({
   useEffect(() => {
     if (pane.current) return installTranslationSelectionHighlight(pane.current);
   }, [mode, doc.id]);
-  useEffect(() => {
-    if (pane.current) return addFigureNoteAnchors(pane.current);
-  }, [mode, doc.id]);
   const translate = async (blockId: string, convert = false) => {
     try {
       if (convert) await api.convert(doc.id, blockId);
@@ -574,7 +577,7 @@ export function PDFReadingView({
     settled.cancel();
     input(mode === "translation" || reflow ? "translation" : "source");
   };
-  const go = async (location: DocumentLocation) => {
+  const go = async (location: DocumentLocation, jump = false) => {
     startJump();
     const operation = explicitFocus.current.operation;
     if (location.type === "pdf") pinPage(location.page);
@@ -610,19 +613,48 @@ export function PDFReadingView({
     if (!reflow) {
       explicitFocus.current.moving = true;
       try {
-        await engine?.goTo(location);
+        await (jump && engine?.jumpToAnnotation
+          ? engine.jumpToAnnotation(location)
+          : engine?.goTo(location));
       } finally {
         if (operation === explicitFocus.current.operation)
           explicitFocus.current.moving = false;
       }
     }
+    if (!jump || !block) return;
+    // Translations far off screen carry estimated heights (content-visibility);
+    // place the paragraph again once the jump has laid them out.
+    await layoutSettled();
+    if (operation === explicitFocus.current.operation)
+      followTranslation(
+        reading.current ?? { blockId: block.id, fraction: 0 },
+        location.translation?.sentenceIndexes[0],
+      );
   };
+  // Distant paragraphs are measured from estimated heights (content-visibility)
+  // or before a zoom re-lays the pages, so a focus straight there misses on
+  // the first try. Jump close first, let the layout settle, then focus.
+  const focusRequest = useRef(0);
   const focus = async (location: DocumentLocation) => {
     const block = locationBlock(location);
+    const request = ++focusRequest.current;
+    if (block && !facade.current?.isNear?.(location)) {
+      await go(location);
+      // Reader input while the layout settles supersedes this jump.
+      const operation = explicitFocus.current.operation;
+      await layoutSettled();
+      if (
+        request !== focusRequest.current ||
+        operation !== explicitFocus.current.operation
+      )
+        return;
+    }
     const completed = block
       ? focusBlock(
           block,
-          mode === "translation" || reflow ? "translation" : "source",
+          state.current.mode === "translation" || state.current.reflow
+            ? "translation"
+            : "source",
         )
       : go(location);
     const operation = explicitFocus.current.operation;
@@ -794,6 +826,8 @@ export function PDFReadingView({
           };
         if (key === "focusLocation")
           return (l: DocumentLocation) => actions.current.focus(l);
+        if (key === "jumpToAnnotation")
+          return (l: DocumentLocation) => actions.current.go(l, true);
         if (key === "next" || key === "previous")
           return () => {
             if (!state.current.blocks.length) {
@@ -1284,7 +1318,7 @@ export function PDFReadingView({
   const toolbar = (
     <div className="translation-toolbar">
       {autoCenterHost === undefined && autoCenterButton}
-      {book && !sourceOnly && (
+      {book && !sourceOnly && !nativeLanguage && (
         <BookChapterControls
           documentId={doc.id}
           processing={processing}
@@ -1307,7 +1341,7 @@ export function PDFReadingView({
         <AssistanceControls
           document={doc}
           processing={processing}
-          showTranslation={!sourceOnly}
+          showTranslation={!sourceOnly && !nativeLanguage}
         />
       )}
       <Tabs
@@ -1316,11 +1350,15 @@ export function PDFReadingView({
       >
         <TabsList>
           <TabsTrigger value="source">原文</TabsTrigger>
-          <TabsTrigger value="parallel" data-tour="parallel-mode">
-            对照
-          </TabsTrigger>
+          {!nativeLanguage && (
+            <TabsTrigger value="parallel" data-tour="parallel-mode">
+              对照
+            </TabsTrigger>
+          )}
           <TabsTrigger value="reflow">重排</TabsTrigger>
-          <TabsTrigger value="translation">译文</TabsTrigger>
+          {!nativeLanguage && (
+            <TabsTrigger value="translation">译文</TabsTrigger>
+          )}
         </TabsList>
       </Tabs>
     </div>
@@ -1474,7 +1512,9 @@ export function PDFReadingView({
                     syncEnabledRef.current
                   )
                     settled.follow(() => {
-                      void followTranslation(anchor, undefined, { smooth: true });
+                      void followTranslation(anchor, undefined, {
+                        smooth: true,
+                      });
                     });
                 },
                 blockHover: (block) => {
@@ -1586,9 +1626,11 @@ export function PDFReadingView({
                   ? sourceFont(theme.fontFamily)
                   : translationFont(theme.translationFontFamily),
                 fontWeight: sourceOnly
-                  ? (theme.fontWeight === "bold" ? 600 : 400)
+                  ? theme.fontWeight === "bold"
+                    ? 600
+                    : 400
                   : (theme.translationFontWeight ??
-                      defaultTheme.translationFontWeight) === "bold"
+                        defaultTheme.translationFontWeight) === "bold"
                     ? 600
                     : undefined,
                 lineHeight: theme.lineHeight,
@@ -1608,7 +1650,7 @@ export function PDFReadingView({
                   block={block}
                   translation={byId.get(block.id)}
                   reflow={reflow}
-                  showTranslation={!sourceOnly}
+                  showTranslation={!sourceOnly && !nativeLanguage}
                   focused={focusedBlock === block.id}
                   searchHit={searchHits.has(block.id)}
                   annotated={annotatedIds.has(block.id)}

@@ -388,7 +388,7 @@ func TestMovePaperSubtreeWithPreferences(t *testing.T) {
 	request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"folders":["ML/Vision","Other"]}`))
 	request(t, s, "PUT", "/api/preferences/library", strings.NewReader(`{"mode":"books","papers":{"categories":["ML","ML/Vision","AI"]}}`))
 	move := func(prefs string) int {
-		return request(t, s, "POST", "/api/libraries/papers/folders", strings.NewReader(`{"from":"ML","to":"AI/ML","paperPreferences":`+prefs+`}`)).Code
+		return request(t, s, "POST", "/api/libraries/papers/folders", strings.NewReader(`{"from":"ML","to":"AI/ML","preferences":`+prefs+`}`)).Code
 	}
 	if got := move(`{"oversize":"` + strings.Repeat("x", 64<<10) + `"}`); got != 400 {
 		t.Fatal(got)
@@ -422,19 +422,46 @@ func TestMovePaperSubtreeWithPreferences(t *testing.T) {
 	folder := func(body string) int {
 		return request(t, s, "POST", "/api/libraries/papers/folders", strings.NewReader(body)).Code
 	}
-	if got := folder(`{"from":"AI/ML","to":"AI/ml","paperPreferences":{"categories":["AI","AI/ml","AI/ml/Vision"]}}`); got != 200 {
+	if got := folder(`{"from":"AI/ML","to":"AI/ml","preferences":{"categories":["AI","AI/ml","AI/ml/Vision"]}}`); got != 200 {
 		t.Fatalf("case-only rename returned %d", got)
 	}
 	if doc, err := s.Store.Document(d.ID); err != nil || strings.Join(doc.Folders, ",") != "AI/ml/Vision,Other,New" {
 		t.Fatal(doc.Folders, err)
 	}
-	if got := folder(`{"from":"AI/ml","paperPreferences":{"categories":["AI"]}}`); got != 200 {
+	if got := folder(`{"from":"AI/ml","preferences":{"categories":["AI"]}}`); got != 200 {
 		t.Fatalf("delete returned %d", got)
 	}
 	doc, err := s.Store.Document(d.ID)
 	prefs := request(t, s, "GET", "/api/preferences/library", nil).Body.String()
 	if err != nil || strings.Join(doc.Folders, ",") != "Other,New" || strings.Contains(prefs, "AI/ml") {
 		t.Fatal(doc.Folders, prefs, err)
+	}
+}
+
+func TestMoveBookFolderKeepsPaperPreferences(t *testing.T) {
+	s := testServer(t)
+	w := uploadTo(t, s, "books", "b.pdf", testPDF(1))
+	var d Document
+	_ = json.Unmarshal(w.Body.Bytes(), &d)
+	request(t, s, "PATCH", "/api/documents/"+d.ID, strings.NewReader(`{"folders":["Fiction"]}`))
+	request(t, s, "PUT", "/api/preferences/library", strings.NewReader(`{"papers":{"categories":["Fiction"]},"books":{"categories":["Fiction"],"cardScale":1.2}}`))
+	if got := request(t, s, "POST", "/api/libraries/books/folders", strings.NewReader(`{"from":"Fiction","to":"Novels","preferences":{"categories":["Novels"],"cardScale":1.2}}`)).Code; got != 200 {
+		t.Fatal(got)
+	}
+	doc, err := s.Store.Document(d.ID)
+	if err != nil || strings.Join(doc.Folders, ",") != "Novels" {
+		t.Fatal(doc.Folders, err)
+	}
+	var prefs struct {
+		Papers struct{ Categories []string } `json:"papers"`
+		Books  struct {
+			Categories []string
+			CardScale  float64 `json:"cardScale"`
+		} `json:"books"`
+	}
+	_ = json.Unmarshal(request(t, s, "GET", "/api/preferences/library", nil).Body.Bytes(), &prefs)
+	if strings.Join(prefs.Books.Categories, ",") != "Novels" || prefs.Books.CardScale != 1.2 || strings.Join(prefs.Papers.Categories, ",") != "Fiction" {
+		t.Fatalf("%+v", prefs)
 	}
 }
 

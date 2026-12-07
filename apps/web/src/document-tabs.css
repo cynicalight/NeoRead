@@ -302,6 +302,10 @@
 .reader-tab-panel[data-background] {
   position: absolute;
   inset: 0;
+  /* `height: 100%` would override `bottom` and push the panel past the app by
+     the tab bar: `.app` hides overflow but stays scrollable, so any
+     scrollIntoView then scrolls the tab bar out of view. */
+  height: auto;
   z-index: -1;
   content-visibility: hidden;
 }

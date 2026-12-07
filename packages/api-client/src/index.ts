@@ -1,5 +1,9 @@
 import { consumeAnnotationStream } from "./annotation-stream";
-import { diagnosticFetch, reportDiagnostic } from "./diagnostics";
+import {
+  diagnosticFetch,
+  reportDiagnostic,
+  reportRequestFinish,
+} from "./diagnostics";
 import {
   uploadAttachment,
   type AttachmentUploadOptions,
@@ -105,25 +109,26 @@ export function blockImageURL(
   );
 }
 export const client = createClient<paths>();
+const requestStarted = new WeakMap<Request, number>();
 client.use({
   onRequest({ request }) {
     request.headers.set("Authorization", `Bearer ${sessionToken}`);
-    reportDiagnostic({
-      level: "info",
-      event: "api.start",
-      route: diagnosticRoute(new URL(request.url).pathname),
-      method: request.method,
-    });
+    requestStarted.set(request, performance.now());
     return request;
   },
   onResponse({ request, response }) {
-    reportDiagnostic({
+    const started = requestStarted.get(request);
+    reportRequestFinish({
       level: response.ok ? "info" : "error",
       event: "api.finish",
       route: diagnosticRoute(new URL(request.url).pathname),
       method: request.method,
       status: response.status,
       requestId: response.headers.get("X-NeoRead-Request-ID") || undefined,
+      durationMs:
+        started === undefined
+          ? undefined
+          : Math.round(performance.now() - started),
     });
     return response;
   },
@@ -271,6 +276,15 @@ export const api = {
         method: "POST",
         headers: { "Content-Type": file.type || "application/octet-stream" },
         body: file,
+      },
+    ),
+  saveEPUBImageRaster: (id: string, blockId: string, png: Blob) =>
+    request<void>(
+      `/api/documents/${encodeURIComponent(id)}/blocks/${encodeURIComponent(blockId)}/image`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "image/png" },
+        body: png,
       },
     ),
   noteImage: async (path: string, signal?: AbortSignal): Promise<Blob> => {
@@ -653,6 +667,12 @@ export const api = {
     request<Processing>(`/api/documents/${id}/processing`, { method: "POST" }),
   blocks: (id: string, signal?: AbortSignal) =>
     request<PDFBlock[]>(`/api/documents/${id}/blocks`, { signal }),
+  /** Whether the document already reads in the reader's first language. */
+  documentLanguage: (id: string, language: "zh" | "en", signal?: AbortSignal) =>
+    request<{ sameLanguage: boolean }>(
+      `/api/documents/${id}/language?language=${language}`,
+      { signal },
+    ),
   aiConfig: (signal?: AbortSignal) =>
     request<AIConfig>("/api/ai/config", { signal }),
   agentQuota: (provider: "codex" | "claude", signal?: AbortSignal) =>
@@ -1182,11 +1202,12 @@ export const api = {
     library: LibraryMode,
     from: string,
     to?: string,
-    paperPreferences?: LibraryPreferences["papers"],
+    /** The library's sidebar preferences, saved in the same transaction. */
+    preferences?: LibraryPreferences[LibraryMode],
   ) =>
     request<{ changed: number }>(`/api/libraries/${library}/folders`, {
       method: "POST",
-      body: JSON.stringify({ from, to, paperPreferences }),
+      body: JSON.stringify({ from, to, preferences }),
     }),
   changeLibraryTag: (
     library: LibraryMode,

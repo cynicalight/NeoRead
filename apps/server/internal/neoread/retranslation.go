@@ -218,7 +218,7 @@ ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`,
 	}
 	p.TranslationBlocks = nil
 	p.TranslationScopeKind = ""
-	p.Enabled, p.Retranslating = true, true
+	p.Enabled, p.Retranslating, p.Reparsing = true, true, true
 	if !options.Automatic {
 		p.AutoTranslateMaxPages = nil
 	}

@@ -28,6 +28,8 @@ import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { useClickIntent } from "./DetailSheet";
 import { useReaderStore } from "./store";
 import { displayTitleTranslation } from "./library";
+import { DOCUMENT_DRAG_TYPE } from "./LibrarySidebar";
+import { setPaperDragImage } from "./papers/paper-drag-image";
 
 function BookTitleTranslation({ doc }: { doc: Document }) {
   const translated = displayTitleTranslation(doc);
@@ -85,6 +87,7 @@ export function LibraryDocuments({
   const [exportDocument, setExportDocument] = useState<Document | null>(null);
   const clickIntent = useClickIntent(activeId);
   const pending = useRef(false);
+  const dragImage = useRef<() => void>(undefined);
   const anchor = useRef<string | null>(null);
   const selected = new Set(
     documents.filter((d) => selection.has(d.id)).map((d) => d.id),
@@ -228,6 +231,24 @@ export function LibraryDocuments({
               }
               tabIndex={0}
               aria-label={doc.title}
+              draggable
+              onDragStart={(e) => {
+                const ids =
+                  selecting && selected.has(doc.id) ? [...selected] : [doc.id];
+                e.dataTransfer.setData(DOCUMENT_DRAG_TYPE, JSON.stringify(ids));
+                e.dataTransfer.effectAllowed = "copy";
+                dragImage.current?.();
+                dragImage.current = setPaperDragImage(
+                  e.dataTransfer,
+                  doc.title,
+                  ids.length,
+                  "本书",
+                );
+              }}
+              onDragEnd={() => {
+                dragImage.current?.();
+                dragImage.current = undefined;
+              }}
               onKeyDown={(e) => {
                 if (
                   e.target === e.currentTarget &&

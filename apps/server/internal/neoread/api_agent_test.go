@@ -137,6 +137,35 @@ func TestAPIAgentUsesOnlyCheckedModels(t *testing.T) {
 	}
 }
 
+func TestAPIAgentSkipsDisabledModels(t *testing.T) {
+	s := testServer(t)
+	upstream, calls := fakeAPI(t, func(int, apiCall) string { return "ok" })
+	config := AIConfig{Primary: "api", API: APIConnection{URL: upstream.URL + "/v1", Key: "sk-test"}, Models: map[string]string{"api": "deepseek-v4-pro"}}
+	passModels(&config, map[string]bool{"deepseek-flash": true, "deepseek-v4-pro": false})
+	config.APIDisabledModels = []string{"deepseek-v4-pro"}
+	// A disabled chat choice falls back to the remaining checked model.
+	if _, err := s.apiAgentAdapter(config, taskChat).Stream(t.Context(), GenerateRequest{AIInput{Prompt: "hi"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls()[len(calls())-1].Model; got != "deepseek-flash" {
+		t.Fatalf("disabled model was used: %q", got)
+	}
+	models, err := s.apiAgentModels(t.Context(), config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range models {
+		if m.ID == "deepseek-v4-pro" && (!m.Disabled || len(m.RecommendedFor) > 0) {
+			t.Fatalf("disabled model listed as usable: %+v", m)
+		}
+	}
+	// With every checked model disabled, nothing serves.
+	config.APIDisabledModels = []string{"deepseek-flash", "deepseek-v4-pro"}
+	if apiCapable(config, taskChat, false) || apiCapable(config, taskChat, true) {
+		t.Fatal("disabled models counted as capable")
+	}
+}
+
 func TestAPIAgentWithoutVisionModel(t *testing.T) {
 	s := testServer(t)
 	upstream, _ := fakeAPI(t, func(int, apiCall) string { return "ok" })

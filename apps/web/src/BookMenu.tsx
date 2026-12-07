@@ -18,6 +18,8 @@ import {
 } from "@neoread/ui/components/dropdown-menu";
 import { reparseDocument } from "./reparse-document";
 import { revealFile } from "./papers/actions";
+import { CategorySubmenu, ReadingStatusSubmenu } from "./papers/PaperMenu";
+import { useBookUI } from "./papers/state";
 
 const kits = {
   context: { Item: ContextMenuItem, Separator: ContextMenuSeparator },
@@ -45,6 +47,13 @@ export function BookMenuItems({
   const K = kits[kind];
   return (
     <>
+      <CategorySubmenu
+        kind={kind}
+        docs={[doc]}
+        onNew={() => useBookUI.getState().setNaming([doc.id])}
+      />
+      <ReadingStatusSubmenu kind={kind} docs={[doc]} />
+      <K.Separator />
       <K.Item onClick={() => actions.overview(doc)}>
         <BookOpen />
         文档概要

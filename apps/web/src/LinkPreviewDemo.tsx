@@ -5,6 +5,7 @@ import { defaultTheme, type LinkPreview, type ReaderTheme } from "@neoread/core"
 import { Button } from "@neoread/ui/components/button";
 import { LinkPreviewPanel } from "./LinkPreviewPanel";
 import { PDFLinkPreview } from "./readers/pdf-link-preview";
+import { pdfCanvasDocument } from "./pdf-canvas-options";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
 
@@ -40,13 +41,7 @@ export default function LinkPreviewDemo() {
         ? { data: new Uint8Array(await file.arrayBuffer()) }
         : { url: "/samples/reading-notes.pdf" };
       if (disposed) return;
-      task = pdfjs.getDocument({
-        ...source,
-        standardFontDataUrl: "/pdf-assets/standard_fonts/",
-        cMapUrl: "/pdf-assets/cmaps/",
-        cMapPacked: true,
-        wasmUrl: "/pdf-assets/wasm/",
-      });
+      task = pdfjs.getDocument(pdfCanvasDocument(source));
       const pdf = await task.promise;
       if (disposed) return;
       current = new PDFLinkPreview(
