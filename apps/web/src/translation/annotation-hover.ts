@@ -73,7 +73,11 @@ export const inside = (r: DOMRect, x: number, y: number) =>
   y >= r.top &&
   y <= r.bottom;
 
-/** Marks directly under the pointer, with the mark boxes that contain it. */
+/**
+ * Marks directly under the pointer, with every box of each match: the card's
+ * anchor then spans the annotation, so it opens above its first line even
+ * when the pointer is on a later line.
+ */
 export function annotationsAtPoint(
   host: HTMLElement,
   annotations: Annotation[],
@@ -84,13 +88,18 @@ export function annotationsAtPoint(
     Array.from(range.getClientRects()),
 ): { annotations: Annotation[]; rects: DOMRect[] } {
   const hits = new Map<string, DOMRect[]>();
-  const hit = (id: string, rect: DOMRect) =>
-    hits.set(id, [...(hits.get(id) ?? []), rect]);
   const wanted = new Set(annotations.map((a) => a.id));
+  /** Adds every box of an annotation once any box contains the point. */
+  const hit = (id: string, rects: DOMRect[]) => {
+    if (!rects.some((rect) => inside(rect, x, y))) return;
+    hits.set(id, [...(hits.get(id) ?? []), ...rects]);
+  };
   for (const { annotation, range } of marks) {
     if (!wanted.has(annotation.id)) continue;
-    for (const rect of rectsOf(range))
-      if (inside(rect, x, y)) hit(annotation.id, rect);
+    hit(
+      annotation.id,
+      rectsOf(range).filter((rect) => rect.width > 0 && rect.height > 0),
+    );
   }
   const pages = new Map<number, DOMRect | undefined>();
   for (const annotation of annotations) {
@@ -107,15 +116,18 @@ export function annotationsAtPoint(
       );
     const page = pages.get(location.page);
     if (!page) continue;
-    for (const r of location.rects ?? []) {
-      const rect = new DOMRect(
-        page.left + r.x * page.width,
-        page.top + r.y * page.height,
-        r.width * page.width,
-        r.height * page.height,
-      );
-      if (inside(rect, x, y)) hit(annotation.id, rect);
-    }
+    hit(
+      annotation.id,
+      (location.rects ?? []).map(
+        (r) =>
+          new DOMRect(
+            page.left + r.x * page.width,
+            page.top + r.y * page.height,
+            r.width * page.width,
+            r.height * page.height,
+          ),
+      ),
+    );
   }
   const found = annotations.filter(
     (a) => a.kind !== "bookmark" && hits.has(a.id),

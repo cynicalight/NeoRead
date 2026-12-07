@@ -98,3 +98,38 @@ it("ignores sentences on neighbouring lines whose text boxes only touch the mark
     annotationsInRects(host, [note], [], [new DOMRect(150, 110, 1, 1)]),
   ).toEqual([note]);
 });
+
+it("returns every marked box so a card can open above the first line", () => {
+  const host = document.createElement("div");
+  host.innerHTML = '<p data-epub-block="b">One two three four five six</p>';
+  document.body.append(host);
+  const text = host.firstElementChild!.firstChild!;
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  // A mark whose first line is partial and that continues on a second line.
+  vi.spyOn(range, "getClientRects").mockReturnValue([
+    new DOMRect(120, 100, 80, 20),
+    new DOMRect(20, 124, 300, 20),
+  ] as unknown as DOMRectList);
+  const annotation = {
+    id: "a",
+    kind: "highlight",
+    location: { type: "epub", href: "c.xhtml", blockId: "b" },
+    quote: "six",
+    note: "",
+    color: "#e6b94c",
+  } as Annotation;
+  // Pointing at the second line still reports the first line's box.
+  const hit = annotationsAtPoint(
+    host,
+    [annotation],
+    [{ annotation, range }],
+    150,
+    130,
+  );
+  expect(hit.annotations).toHaveLength(1);
+  expect(hit.rects.map((rect) => [rect.top, rect.left])).toEqual([
+    [100, 120],
+    [124, 20],
+  ]);
+});

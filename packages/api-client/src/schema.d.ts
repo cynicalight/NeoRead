@@ -125,6 +125,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/blocks/{block}/image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                block: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /** Store the renderer's PNG of an EPUB SVG image block for image chat, preview and copy */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    block: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "image/png": string;
+                };
+            };
+            responses: {
+                /** @description Stored */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Missing document or image block */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description The block's image is not SVG */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Image exceeds 16 MiB */
+                413: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Body is not a PNG */
+                415: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/note-images": {
         parameters: {
             query?: never;
@@ -1762,7 +1834,7 @@ export interface paths {
                          * @enum {unknown}
                          */
                         allowLarge?: "1";
-                        /** @description Optional target paper category. Applied only to a newly imported paper; an existing document keeps its folders. */
+                        /** @description Optional target category in either library. Applied only to a newly imported document; an existing document keeps its folders. */
                         folder?: string;
                         /** @description Saved smart category ID, mutually exclusive with folder. Its required tags are applied atomically to a newly imported paper. Existing documents keep their tags. */
                         smartCategory?: string;
@@ -4807,8 +4879,8 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        /** @description When renaming, moving or deleting (omit to) a paper folder, persist updated paper library preferences in the same transaction. */
-                        paperPreferences?: {
+                        /** @description When renaming, moving or deleting (omit to) a folder, persist this library's updated sidebar preferences in the same transaction. */
+                        preferences?: {
                             [key: string]: unknown;
                         };
                         from: string;
@@ -6615,6 +6687,7 @@ export interface components {
             enabled?: boolean;
             readonly manualTranslation?: boolean;
             readonly retranslating?: boolean;
+            readonly reparsing?: boolean;
             /**
              * @description Kind of the persisted translationBlocks scope. Chapter requests cancel and join paragraph work before replacing its scope. Missing kind with nonempty IDs denotes a paragraph scope.
              * @enum {string}
@@ -6741,6 +6814,8 @@ export interface components {
             recommendedFor?: ("chat" | "translation" | "vision")[];
             /** @description api provider: a model ID the user added. */
             custom?: boolean;
+            /** @description api provider: the user disabled this model; it is never chosen or recommended. */
+            disabled?: boolean;
             /** @description api provider: this model's current check result. */
             capability?: components["schemas"]["AICapability"];
         };
@@ -6793,6 +6868,8 @@ export interface components {
             };
             /** @description Model IDs the user added beside the api endpoint's /models list. */
             apiModels?: string[];
+            /** @description api models the user disabled. They stay listed but are never chosen, recommended or counted as capable. Omitted on PUT keeps the saved list. */
+            apiDisabledModels?: string[];
             /** @description Saved API connections without model settings. On PUT, an empty array deletes all profiles; a key omitted with hasKey true keeps the saved key for the same profile and base URL. */
             apiProfiles?: components["schemas"]["APIProfile"][];
             /** @description ID of the active connection. If the active profile is deleted, the first remaining profile is selected. */

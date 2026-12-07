@@ -201,6 +201,45 @@
                 },
             },
         },
+      "/api/documents/{id}/blocks/{block}/image":
+        {
+          "parameters":
+            [
+              {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "schema": { "type": "string" },
+              },
+              {
+                "name": "block",
+                "in": "path",
+                "required": true,
+                "schema": { "type": "string", "pattern": "^e-[0-9a-f]{32}$" },
+              },
+            ],
+          "put":
+            {
+              "summary": "Store the renderer's PNG of an EPUB SVG image block for image chat, preview and copy",
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "image/png":
+                        { "schema": { "type": "string", "format": "binary" } },
+                    },
+                },
+              "responses":
+                {
+                  "204": { "description": "Stored" },
+                  "404": { "description": "Missing document or image block" },
+                  "409": { "description": "The block's image is not SVG" },
+                  "413": { "description": "Image exceeds 16 MiB" },
+                  "415": { "description": "Body is not a PNG" },
+                },
+            },
+        },
       "/api/documents/{id}/note-images":
         {
           "parameters":
@@ -1777,7 +1816,7 @@
                                   "folder":
                                     {
                                       "type": "string",
-                                      "description": "Optional target paper category. Applied only to a newly imported paper; an existing document keeps its folders.",
+                                      "description": "Optional target category in either library. Applied only to a newly imported document; an existing document keeps its folders.",
                                     },
                                   "smartCategory":
                                     {
@@ -5124,7 +5163,7 @@
                               "type": "object",
                               "properties":
                                 {
-                                  "paperPreferences": { "type": "object", "additionalProperties": true, "description": "When renaming, moving or deleting (omit to) a paper folder, persist updated paper library preferences in the same transaction." },
+                                  "preferences": { "type": "object", "additionalProperties": true, "description": "When renaming, moving or deleting (omit to) a folder, persist this library's updated sidebar preferences in the same transaction." },
                                   "from": { "type": "string", "minLength": 1 },
                                   "to":
                                     {
@@ -7994,6 +8033,7 @@
                   "enabled": { "type": "boolean" },
                   "manualTranslation": { "type": "boolean", "readOnly": true },
                   "retranslating": { "type": "boolean", "readOnly": true },
+                  "reparsing": { "type": "boolean", "readOnly": true },
                   "translationScopeKind":
                     {
                       "type": "string",
@@ -8267,6 +8307,11 @@
                       "type": "boolean",
                       "description": "api provider: a model ID the user added.",
                     },
+                  "disabled":
+                    {
+                      "type": "boolean",
+                      "description": "api provider: the user disabled this model; it is never chosen or recommended.",
+                    },
                   "capability":
                     {
                       "$ref": "#/components/schemas/AICapability",
@@ -8368,6 +8413,12 @@
                     {
                       "type": "array",
                       "description": "Model IDs the user added beside the api endpoint's /models list.",
+                      "items": { "type": "string" },
+                    },
+                  "apiDisabledModels":
+                    {
+                      "type": "array",
+                      "description": "api models the user disabled. They stay listed but are never chosen, recommended or counted as capable. Omitted on PUT keeps the saved list.",
                       "items": { "type": "string" },
                     },
                   "apiProfiles":

@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 )
 
@@ -31,6 +32,18 @@ func piDiagnosticEnum(value string, allowed ...string) string {
 		}
 	}
 	return "unrecognized"
+}
+
+// piUpstreamMessage names the upstream status only; provider bodies stay out.
+func piUpstreamMessage(status int) string {
+	switch {
+	case status == 502 || status == 503 || status == 504:
+		return fmt.Sprintf("模型服务暂时不可用（HTTP %d），请稍后重试", status)
+	case status >= 400 && status <= 599:
+		return fmt.Sprintf("模型服务请求失败（HTTP %d）", status)
+	default:
+		return "模型服务请求失败"
+	}
 }
 
 func logPiFailure(ctx context.Context, runID string, err error, d piFailureDiagnostics, partialOutput, canContinue bool, durationMs int64) {

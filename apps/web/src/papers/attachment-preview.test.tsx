@@ -162,6 +162,8 @@ it("loads a 512 MB PDF through authenticated ranges without a whole-file blob", 
       httpHeaders: { Authorization: "Bearer test-secret" },
       disableStream: true,
       disableAutoFetch: true,
+      enableHWA: true,
+      enableWebGPU: true,
     }),
   );
   expect(mocks.getDocument.mock.calls[0][0]).not.toHaveProperty("data");

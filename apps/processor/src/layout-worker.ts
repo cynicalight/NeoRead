@@ -21,6 +21,7 @@ import type { TextSpan } from "./layout";
 import type { Canvas } from "@napi-rs/canvas";
 import { createAppleOCR } from "./apple-ocr";
 import { createPaddleOCR } from "./paddle-ocr";
+import { createInferenceSession } from "./onnx-providers";
 
 Object.assign(globalThis, { DOMMatrix, ImageData, Path2D });
 stage("pdfjs_load");
@@ -85,10 +86,9 @@ const modelPath = await resolveModel(values.model && resolve(values.model));
 // codes. Raw ONNX messages (which may contain paths) are never persisted.
 ort.env.logLevel = "verbose";
 stage("session_create", 0, ort.env.versions.node ?? "");
-const session = await ort.InferenceSession.create(modelPath, {
+const session = await createInferenceSession(modelPath, {
   intraOpNumThreads: 2,
   interOpNumThreads: 1,
-  executionProviders: ["cpu"],
   logSeverityLevel: 0,
   logVerbosityLevel: 1,
 });
@@ -98,7 +98,8 @@ if (file.byteLength > 512 * 1024 * 1024) throw new Error("PDF 超过 512 MB");
 stage("pdf_open");
 const loading = getDocument({
   data: new Uint8Array(file),
-  useSystemFonts: true,
+  // Linux system font substitutes can disappear from PDF.js canvas rendering.
+  useSystemFonts: process.platform !== "linux",
   cMapUrl: join(assets, "cmaps") + "/",
   cMapPacked: true,
   standardFontDataUrl: join(assets, "standard_fonts") + "/",

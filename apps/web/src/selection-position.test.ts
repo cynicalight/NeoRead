@@ -45,11 +45,14 @@ it("uses the focus end for reversed selections and translates EPUB iframe coordi
     x: 340,
     top: 90,
     bottom: 110,
+    first: 90,
   });
   expect(selectionAnchor(selected, { x: 180, y: 62 }, frame)).toEqual({
     x: 480,
     top: 110,
     bottom: 130,
+    // The selection's first line, where a new note opens above.
+    first: 90,
   });
   frame.remove();
 });

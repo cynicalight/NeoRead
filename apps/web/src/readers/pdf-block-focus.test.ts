@@ -238,7 +238,8 @@ it.each([false, true])(
       s.notify();
       await vi.advanceTimersByTimeAsync(144);
       expect(s.adapt).not.toHaveBeenCalled();
-      expect(s.viewer.currentScale).toBe(0.25);
+      // The zoom is committed before the motion, so pages re-render during it.
+      expect(s.viewer.currentScale).toBe(1.42);
       expect(s.rect("a").width).toBeGreaterThan(100);
       expect(await finish(first)).toBe(true);
       expect(s.viewer.currentScale).toBe(1.42);
@@ -283,7 +284,8 @@ it("smoothly scales and centers from the first click without a mode or an initia
       before.left + before.width / 2,
     );
     await vi.advanceTimersByTimeAsync(96);
-    expect(s.viewer.currentScale).toBe(1);
+    // The zoom is committed up front so PDF.js renders it concurrently.
+    expect(s.viewer.currentScale).toBe(1.42);
     expect(s.rect("a").width).toBeGreaterThan(before.width);
     expect(s.rect("a").width).toBeLessThan(400 * 1.42);
     await finish(pending);
@@ -414,23 +416,22 @@ it("cancels motion on wheel input and supports clicking again after manual zoom"
   }
 });
 
-it("coalesces focus zoom into one final redraw and does not redraw on an identical second focus", async () => {
+it("zooms once up front and does not rescale on an identical second focus", async () => {
   const s = setup();
   try {
     const pending = s.nav.focusBlock("a");
     await vi.advanceTimersByTimeAsync(128);
-    expect(s.viewer.refresh).not.toHaveBeenCalled();
-    expect(s.viewer.updateScale).not.toHaveBeenCalled();
-    await finish(pending);
-    expect(s.viewer.refresh).toHaveBeenCalledTimes(1);
+    // Committed before the motion so the sharper pages render while it runs.
     expect(s.viewer.updateScale).toHaveBeenCalledExactlyOnceWith({
       scaleFactor: 1.42,
-      drawingDelay: 300,
     });
+    await finish(pending);
+    expect(s.viewer.updateScale).toHaveBeenCalledTimes(1);
+    expect(s.viewer.refresh).not.toHaveBeenCalled();
     vi.mocked(s.viewer.updateScale).mockClear();
     await finish(s.nav.focusBlock("a"));
     expect(s.viewer.updateScale).not.toHaveBeenCalled();
-    expect(s.viewer.refresh).toHaveBeenCalledTimes(1);
+    expect(s.viewer.refresh).not.toHaveBeenCalled();
   } finally {
     s.nav.destroy();
   }
@@ -448,22 +449,24 @@ it("keeps a wide source-only block within the reading viewport", async () => {
   expect(s.rect("b").width).toBeLessThanOrEqual(368);
 });
 
-it("does not read page geometry or update PDF layout during intermediate focus frames", async () => {
+it("commits the zoom up front and reads no page geometry during the motion", async () => {
   const s = setup();
   try {
     const pending = s.nav.focusBlock("a");
     await vi.advanceTimersByTimeAsync(16);
+    expect(s.viewer.updateScale).toHaveBeenCalledTimes(1);
+    expect(s.viewer.currentScale).toBe(1.42);
     const reads = s.geometryReads();
     const top = s.host.scrollTop,
       left = s.host.scrollLeft;
     await vi.advanceTimersByTimeAsync(160);
     expect(s.geometryReads()).toBe(reads);
-    expect(s.viewer.updateScale).not.toHaveBeenCalled();
+    // Intermediate frames only transform the pages already laid out.
+    expect(s.viewer.updateScale).toHaveBeenCalledTimes(1);
     expect(s.host.scrollTop).toBe(top);
     expect(s.host.scrollLeft).toBe(left);
     expect(s.element.style.transform).toContain("scale(");
     await finish(pending);
-    expect(s.viewer.updateScale).toHaveBeenCalledTimes(1);
     expect(s.element.style.transform).toBe("");
     expect(s.element.style.willChange).toBe("");
     centered(s, "a");
@@ -472,7 +475,7 @@ it("does not read page geometry or update PDF layout during intermediate focus f
   }
 });
 
-it("commits the visible intermediate scale once on wheel interruption and clears the visual transform", async () => {
+it("drops the motion on wheel input without a second zoom or a jump", async () => {
   const s = setup();
   try {
     const pending = s.nav.focusBlock("a");
@@ -480,10 +483,14 @@ it("commits the visible intermediate scale once on wheel interruption and clears
     const visible = s.rect("a");
     s.host.dispatchEvent(new WheelEvent("wheel", { deltaY: 20 }));
     expect(s.viewer.updateScale).toHaveBeenCalledTimes(1);
-    expect(s.viewer.currentScale).toBeGreaterThan(1);
-    expect(s.viewer.currentScale).toBeLessThan(1.42);
-    expect(s.rect("a").width).toBeCloseTo(visible.width, -1);
-    expect(s.rect("a").left).toBeCloseTo(visible.left, -1);
+    expect(s.viewer.currentScale).toBe(1.42);
+    // The zoom was committed up front, so dropping the transform shows the
+    // target size where the motion had reached.
+    expect(s.rect("a").width).toBeGreaterThan(visible.width);
+    expect(s.rect("a").left + s.rect("a").width / 2).toBeCloseTo(
+      visible.left + visible.width / 2,
+      -1,
+    );
     expect(s.rect("a").top).toBeCloseTo(visible.top, -1);
     expect(s.element.style.transform).toBe("");
     expect(await finish(pending)).toBe(false);
@@ -492,38 +499,6 @@ it("commits the visible intermediate scale once on wheel interruption and clears
     s.nav.destroy();
   }
 });
-
-it("leaves the focused block where the motion showed it when the committed page size differs", async () => {
-  const s = setup();
-  try {
-    const node = s.viewer.getPageView(1).div;
-    const measure = node.getBoundingClientRect.bind(node);
-    // Page boxes round to whole pixels, so the committed page is not exactly
-    // the pre-zoom page scaled by the zoom ratio.
-    node.getBoundingClientRect = () => {
-      const r = measure();
-      return !s.element.style.transform &&
-        vi.mocked(s.viewer.updateScale).mock.calls.length > 0
-        ? new DOMRect(r.left, r.top, r.width, r.height + 30)
-        : r;
-    };
-    const pending = s.nav.focusBlock("image");
-    let shown: DOMRect | undefined;
-    while (!vi.mocked(s.viewer.updateScale).mock.calls.length) {
-      await vi.advanceTimersByTimeAsync(16);
-      if (s.element.style.transform) shown = s.rect("image");
-    }
-    expect(await finish(pending)).toBe(true);
-    const r = s.rect("image");
-    expect(Math.abs(r.top - shown!.top)).toBeLessThan(1);
-    expect(
-      Math.abs(r.left + r.width / 2 - (shown!.left + shown!.width / 2)),
-    ).toBeLessThan(1);
-  } finally {
-    s.nav.destroy();
-  }
-});
-
 it("applies reduced motion in one frame without a visual transform", async () => {
   motion.reduced = true;
   const s = setup();
@@ -560,3 +535,105 @@ it.each(["page", "anchor"])(
     }
   },
 );
+
+it("pans directly without transform blur or canvas redraw when target zoom is unchanged or within 5 percent", async () => {
+  const s = setup();
+  s.blocks.push(
+    {
+      id: "same",
+      page: 1,
+      label: "text",
+      text: "Identical target scale",
+      bounds: { x: 0.52, y: 0.2, width: 0.4, height: 0.2 },
+    },
+    {
+      id: "narrower",
+      page: 1,
+      label: "text",
+      text: "Narrower within 5%",
+      bounds: { x: 0.52, y: 0.55, width: 0.385, height: 0.18 },
+    },
+    {
+      id: "wider",
+      page: 2,
+      label: "text",
+      text: "Wider within 5%",
+      bounds: { x: 0.08, y: 0.15, width: 0.415, height: 0.2 },
+    },
+    {
+      id: "much-wider",
+      page: 2,
+      label: "text",
+      text: "Beyond 5% threshold",
+      bounds: { x: 0.08, y: 0.45, width: 0.44, height: 0.2 },
+    },
+  );
+  try {
+    await finish(s.nav.focusBlock("a"));
+    expect(s.viewer.currentScale).toBe(1.42);
+    vi.mocked(s.viewer.updateScale).mockClear();
+    vi.mocked(s.viewer.refresh).mockClear();
+
+    // These moves keep the zoom, so they scroll the container like a wheel
+    // scroll: no layer transform to resample the pages, and no re-render.
+    for (const id of ["same", "narrower", "wider"]) {
+      const fromLeft = s.host.scrollLeft;
+      const fromTop = s.host.scrollTop;
+      const pending = s.nav.focusBlock(id);
+      await vi.advanceTimersByTimeAsync(96);
+      expect(s.element.style.transform).toBe("");
+      expect(s.element.style.willChange).toBe("");
+      expect(s.viewer.updateScale).not.toHaveBeenCalled();
+      expect(s.viewer.refresh).not.toHaveBeenCalled();
+      expect(
+        Math.hypot(s.host.scrollLeft - fromLeft, s.host.scrollTop - fromTop),
+      ).toBeGreaterThan(0);
+      expect(await finish(pending)).toBe(true);
+      expect(s.viewer.currentScale).toBe(1.42);
+      expect(s.viewer.updateScale).not.toHaveBeenCalled();
+      expect(s.viewer.refresh).not.toHaveBeenCalled();
+      centered(s, id);
+    }
+
+    // Exact 5% boundary (1.40 -> 1.47) also stays on the pan-only path.
+    s.viewer.currentScaleValue = "1.4";
+    vi.mocked(s.viewer.updateScale).mockClear();
+    expect(await finish(s.nav.focusBlock("narrower"))).toBe(true);
+    expect(s.viewer.currentScale).toBe(1.4);
+    expect(s.viewer.updateScale).not.toHaveBeenCalled();
+    centered(s, "narrower");
+
+    // Exceeding the 5% threshold (1.40 -> 1.29, ~7.9% wider) adjusts zoom.
+    expect(await finish(s.nav.focusBlock("much-wider"))).toBe(true);
+    expect(s.viewer.updateScale).toHaveBeenCalledTimes(1);
+    expect(s.viewer.currentScale).toBe(1.29);
+    centered(s, "much-wider");
+  } finally {
+    s.nav.destroy();
+  }
+});
+
+it("still zooms down within 5 percent if keeping the current scale would clip a wide block", async () => {
+  const s = setup();
+  s.size.width = 1200;
+  s.blocks.push({
+    id: "near-full",
+    page: 1,
+    label: "text",
+    text: "Wide block near viewport width",
+    bounds: { x: 0.05, y: 0.5, width: 0.808, height: 0.2 },
+  });
+  try {
+    await finish(s.nav.focusBlock("a", "source"));
+    expect(s.viewer.currentScale).toBe(1.5);
+    vi.mocked(s.viewer.updateScale).mockClear();
+
+    // fitScale is 1.44 (4% below 1.5), but 808 * 1.5 = 1212px > 1200px viewport.
+    expect(await finish(s.nav.focusBlock("near-full", "source"))).toBe(true);
+    expect(s.viewer.updateScale).toHaveBeenCalledTimes(1);
+    expect(s.viewer.currentScale).toBe(1.44);
+    expect(s.rect("near-full").width).toBeLessThanOrEqual(s.size.width - 8);
+  } finally {
+    s.nav.destroy();
+  }
+});

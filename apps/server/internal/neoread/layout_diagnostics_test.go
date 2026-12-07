@@ -54,6 +54,20 @@ func init() {
 		}
 		os.Exit(0)
 	}
+	if stage := os.Getenv("NEOREAD_LAYOUT_TEST_GPU_FAIL_STAGE"); stage != "" {
+		if calls := os.Getenv("NEOREAD_LAYOUT_TEST_GPU_CALLS"); calls != "" {
+			f, err := os.OpenFile(calls, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+			if err == nil {
+				fmt.Fprintln(f, os.Getenv("NEOREAD_ORT_EP"))
+				_ = f.Close()
+			}
+		}
+		fmt.Printf(`{"event":"diagnostic","stage":%q,"status":"start","page":1}`+"\n", stage)
+		if os.Getenv("NEOREAD_ORT_EP") != "cpu" {
+			os.Exit(139)
+		}
+		os.Exit(0)
+	}
 }
 
 func TestLayoutDisablesTelemetry(t *testing.T) {
@@ -210,11 +224,11 @@ func TestLayoutStderrBounded(t *testing.T) {
 func TestLayoutNativeDiagnosticsAcrossWrites(t *testing.T) {
 	w := &layoutStderr{}
 	// Deliberately split the Crashpad message across pipe reads.
-	for _, part := range []string{"C:\\Users\\PRIVATE\\secret.pdf\n[crashpad_client_win.cc:868] not con", "nected\n", "Initializing session PRIVATE\n", "Session successfully initialized\n", strings.Repeat("PRIVATE", 20000), "\nFATAL ERROR: JavaScript heap out of memory"} {
+	for _, part := range []string{"C:\\Users\\PRIVATE\\secret.pdf\n[crashpad_client_win.cc:868] not con", "nected\n", "Initializing session PRIVATE\n", "WebGPU EP preferred layout: 1\n", "Node(s) placed on [WebGpuExecutionProvider]. Number of nodes: 1107\n", "Session successfully initialized\n", strings.Repeat("PRIVATE", 20000), "\nFATAL ERROR: JavaScript heap out of memory"} {
 		_, _ = w.Write([]byte(part))
 	}
 	codes := w.nativeCodes()
-	for _, code := range []string{"crashpad_not_connected", "ort_session_initialize", "ort_session_ready", "node_fatal_error", "javascript_heap_oom"} {
+	for _, code := range []string{"crashpad_not_connected", "ort_session_initialize", "ort_webgpu_provider", "ort_webgpu_partition", "ort_session_ready", "node_fatal_error", "javascript_heap_oom"} {
 		if !slices.Contains(codes, code) {
 			t.Errorf("missing %s: %v", code, codes)
 		}
@@ -227,6 +241,22 @@ func TestLayoutNativeDiagnosticsAcrossWrites(t *testing.T) {
 	}
 	if layoutExitHex(4294930435) != "0xFFFF7003" || layoutExitHex(-1) != "" {
 		t.Fatal("incorrect Windows exit code")
+	}
+}
+
+func TestLayoutStderrSkipsONNXTraceAfterSessionReady(t *testing.T) {
+	w := &layoutStderr{}
+	_, _ = w.Write([]byte("[I:onnxruntime:, inference_session.cc:3094 Initialize] Session successfully initialized\n"))
+	for range 1000 {
+		_, _ = w.Write([]byte("[I:onnxruntime:, webgpu_context.cc:512 Run] Starting program; WebGPU EP \n"))
+	}
+	_, _ = w.Write([]byte("[E:onnxruntime:, bfc_arena.cc:359 AllocateRawInternal] bad_alloc\n"))
+	codes, trace := w.nativeCodes(), w.nativeTrace()
+	if slices.Contains(codes, "ort_webgpu_provider") || slices.Contains(trace, "webgpu_context.cc:512") {
+		t.Fatalf("per-kernel trace classified after init: %v %v", codes, trace)
+	}
+	if !slices.Contains(codes, "native_bad_alloc") || trace[len(trace)-1] != "bfc_arena.cc:359" {
+		t.Fatalf("failure after init lost: %v %v", codes, trace)
 	}
 }
 
@@ -256,5 +286,54 @@ func TestLayoutNativeSourceTrace(t *testing.T) {
 	trace := w.nativeTrace()
 	if len(trace) != 32 || trace[31] != "inference_session.cc:49" || strings.Contains(strings.Join(trace, " "), "PRIVATE") {
 		t.Fatalf("unsafe/unbounded trace: %v", trace)
+	}
+}
+
+func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
+	for _, stage := range []string{"session_create", "page_inference", "page_ocr"} {
+		t.Run(stage, func(t *testing.T) {
+			s := testServer(t)
+			directory := filepath.Join(s.Store.Root, "logs")
+			logs, err := diagnostics.New(directory, "gpu-fallback-test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.SetDiagnostics(logs)
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := filepath.Join(t.TempDir(), "calls.txt")
+			t.Setenv("NEOREAD_NODE", executable)
+			t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
+			t.Setenv("NEOREAD_ORT_EP", "")
+			t.Setenv("NEOREAD_LAYOUT_TEST_GPU_FAIL_STAGE", stage)
+			t.Setenv("NEOREAD_LAYOUT_TEST_GPU_CALLS", calls)
+
+			work := filepath.Join(s.Store.Root, "work")
+			if err := s.runLayout(context.Background(), Document{ID: "doc-1"}, work, 0, 0, &Processing{}); err != nil {
+				t.Fatalf("parse did not recover via CPU fallback on %s: %v", stage, err)
+			}
+			// Subsequent parses in the same server session go straight to CPU.
+			if err := s.runLayout(context.Background(), Document{ID: "doc-2"}, work, 0, 0, &Processing{}); err != nil {
+				t.Fatalf("subsequent CPU parse failed: %v", err)
+			}
+			recorded, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Fields(string(recorded)); !slices.Equal(got, []string{"auto", "cpu", "cpu"}) {
+				t.Fatalf("unexpected provider sequence %v, want [auto cpu cpu]", got)
+			}
+			files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
+			var all strings.Builder
+			for _, file := range files {
+				b, _ := os.ReadFile(file)
+				all.Write(b)
+			}
+			if !strings.Contains(all.String(), `"event":"pdf.parse.gpu_fallback"`) {
+				t.Fatalf("missing gpu_fallback diagnostic event in %s", all.String())
+			}
+		})
 	}
 }

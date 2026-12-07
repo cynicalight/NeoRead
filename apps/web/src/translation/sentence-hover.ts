@@ -29,9 +29,12 @@ export class SentenceHover {
   private frame = 0;
   private style = document.createElement("style");
 
+  /** `scope` selects the reader host. Unscoped ::highlight() rules make every
+   *  style recalc in the app style highlight pseudos on every element. */
   constructor(
     private host: HTMLElement,
     private name: string,
+    scope = "",
   ) {
     const background = "var(--sentence-hover-background, var(--primary-10))";
     const rules: string[] = [];
@@ -40,9 +43,9 @@ export class SentenceHover {
         const highlight = this.levelName(slot, level);
         const paint = `color-mix(in srgb, ${background} ${(level * 100) / levels}%, transparent)`;
         rules.push(
-          `::highlight(${highlight}) { background-color: ${paint}; }`,
-          `.textLayer ::highlight(${highlight}) { color: transparent; }`,
-          ...formulaHighlightRules(highlight, { background: paint }),
+          `${scope}::highlight(${highlight}), ${scope} ::highlight(${highlight}) { background-color: ${paint}; }`,
+          `${scope} .textLayer ::highlight(${highlight}) { color: transparent; }`,
+          ...formulaHighlightRules(highlight, { background: paint }, scope),
         );
       }
     this.style.textContent = rules.join("\n");

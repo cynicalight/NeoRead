@@ -74,6 +74,7 @@ import { PDFReaderAdapter } from "./pdf";
 let adapter: PDFReaderAdapter;
 let host: HTMLDivElement;
 const zoom = vi.fn();
+const readingAnchor = vi.fn();
 function key(key: string, target: EventTarget = document, extra = {}) {
   const event = new KeyboardEvent("keydown", {
     key,
@@ -120,7 +121,7 @@ beforeEach(async () => {
   adapter = new PDFReaderAdapter(host, {
     location: vi.fn(),
     selection: vi.fn(),
-    ...{ zoom },
+    ...{ zoom, readingAnchor },
   });
   await adapter.open({ id: "zoom-fixture", type: "pdf" } as Document);
   await adapter.setTheme(defaultTheme);
@@ -150,75 +151,200 @@ it("finds text on a scanned page and returns the paragraph bounds instead of a n
   adapter.setBlocks([]);
   expect(await adapter.search("会计")).toEqual([]);
 });
+/** Runs with timers under control, so a zoom gesture can be left to rest. */
+const timed = async (run: () => unknown) => {
+  vi.useFakeTimers();
+  try {
+    await run();
+  } finally {
+    vi.useRealTimers();
+  }
+};
+/** A zoom is shown as a transform at once; the pages take it at rest. */
+const settle = () => vi.advanceTimersByTimeAsync(200);
+const preview = () =>
+  host.querySelector<HTMLElement>(".pdfViewer")!.style.transform;
 it.each(["+", "="])(
-  "zooms the PDF with Cmd %s and consumes the browser shortcut",
-  (value) => {
-    expect(key(value).defaultPrevented).toBe(true);
-    expect(state.scale).toBeGreaterThan(1);
-    expect(zoom).toHaveBeenLastCalledWith(state.scale);
-  },
+  "previews Cmd %s at once, lays the pages out at rest and consumes the browser shortcut",
+  (value) =>
+    timed(async () => {
+      expect(key(value).defaultPrevented).toBe(true);
+      expect(preview()).toContain("scale(1.1)");
+      expect(state.update).not.toHaveBeenCalled();
+      await settle();
+      expect(preview()).toBe("");
+      expect(state.scale).toBe(1.1);
+      expect(zoom).toHaveBeenLastCalledWith(1.1);
+    }),
 );
-it("supports zoom out, Ctrl shortcuts and reset to fit width", () => {
-  expect(
-    key("-", document, { metaKey: false, ctrlKey: true }).defaultPrevented,
-  ).toBe(true);
-  expect(state.scale).toBeLessThan(1);
-  expect(key("0").defaultPrevented).toBe(true);
-  expect(state.scaleValue).toBe("page-width");
-  expect(zoom).toHaveBeenLastCalledWith("width");
-});
+it("lays out and reports a held zoom once, where it settles", () =>
+  timed(async () => {
+    for (let i = 0; i < 4; i++) {
+      key("+");
+      await vi.advanceTimersByTimeAsync(60);
+    }
+    // Every step is on screen, but laying the pages out and reporting the
+    // zoom re-render the reader and the app around it.
+    expect(preview()).toContain("scale(1.46)");
+    expect(state.update).not.toHaveBeenCalled();
+    expect(zoom).not.toHaveBeenCalled();
+    await settle();
+    expect(state.update).toHaveBeenCalledTimes(1);
+    expect(state.scale).toBe(1.46);
+    expect(zoom).toHaveBeenCalledExactlyOnceWith(1.46);
+  }));
+it("supports zoom out, Ctrl shortcuts and reset to fit width", () =>
+  timed(async () => {
+    expect(
+      key("-", document, { metaKey: false, ctrlKey: true }).defaultPrevented,
+    ).toBe(true);
+    expect(preview()).toContain("scale(0.91)");
+    expect(key("0").defaultPrevented).toBe(true);
+    expect(state.scaleValue).toBe("page-width");
+    // Fit width replaces the zoom step still being previewed.
+    expect(preview()).toBe("");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(state.update).not.toHaveBeenCalled();
+    expect(zoom).toHaveBeenCalledExactlyOnceWith("width");
+  }));
 it.each([
   { ctrlKey: true, metaKey: false },
   { ctrlKey: false, metaKey: true },
-])(
-  "routes modified wheel input %j to PDF.js with the pointer as the zoom origin",
-  (modifiers) => {
+])("zooms on modified wheel input %j", (modifiers) =>
+  timed(async () => {
     expect(wheel(modifiers).defaultPrevented).toBe(true);
+    await settle();
     expect(state.scale).toBeGreaterThan(1);
-    expect(state.update).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        origin: [240, 320],
-        drawingDelay: expect.any(Number),
-      }),
-    );
     expect(wheel({ ...modifiers, deltaY: 40 }).defaultPrevented).toBe(true);
+    await settle();
     expect(state.scale).toBeLessThan(1);
-  },
+  }),
 );
-it("leaves ordinary scrolling and gestures outside the PDF untouched", () => {
-  expect(wheel({ ctrlKey: false }).defaultPrevented).toBe(false);
-  expect(wheel({}, document.body).defaultPrevented).toBe(false);
-  expect(
-    wheel({ ctrlKey: false, metaKey: true }, document.body).defaultPrevented,
-  ).toBe(false);
-  expect(state.update).not.toHaveBeenCalled();
-});
-it("accumulates small pinch deltas and handles line-based wheel input", () => {
-  for (let i = 0; i < 100; i++) wheel({ deltaY: -0.1 });
-  expect(state.scale).toBeGreaterThan(1);
-  const previous = state.scale;
-  wheel({ deltaY: -1, deltaMode: 1 });
-  expect(state.scale).toBeGreaterThan(previous);
-});
-it.each([100, 120, 100000])(
-  "limits a large wheel delta %s to a gentle step and reverses without drift",
-  (delta) => {
-    for (let i = 0; i < 10; i++) {
-      wheel({ deltaY: -delta });
-      expect(state.scale).toBeCloseTo(1.2, 2);
-      wheel({ deltaY: delta });
-      expect(state.scale).toBeCloseTo(1, 2);
+it("leaves ordinary scrolling and gestures outside the PDF untouched", () =>
+  timed(async () => {
+    expect(wheel({ ctrlKey: false }).defaultPrevented).toBe(false);
+    expect(wheel({}, document.body).defaultPrevented).toBe(false);
+    expect(
+      wheel({ ctrlKey: false, metaKey: true }, document.body).defaultPrevented,
+    ).toBe(false);
+    await settle();
+    expect(preview()).toBe("");
+    expect(state.update).not.toHaveBeenCalled();
+  }));
+it("shows every pinch delta as it arrives and handles line-based wheel input", () =>
+  timed(async () => {
+    const shown: string[] = [];
+    for (let i = 0; i < 100; i++) {
+      wheel({ deltaY: -0.1 });
+      const scale = /scale\(([.\d]+)\)/.exec(preview())![1];
+      if (shown.at(-1) !== scale) shown.push(scale);
     }
-    wheel({ deltaY: delta });
-    expect(state.scale).toBeCloseTo(1 / 1.2, 2);
-  },
+    // No delta waits for a frame or for another one. PDF.js lays pages out at
+    // whole percents, so those are the sizes the preview passes through.
+    expect(shown).toEqual(["1", "1.01", "1.02"]);
+    expect(state.update).not.toHaveBeenCalled();
+    await settle();
+    expect(state.update).toHaveBeenCalledTimes(1);
+    expect(state.scale).toBe(1.02);
+    wheel({ deltaY: -1, deltaMode: 1 });
+    await settle();
+    expect(state.scale).toBe(1.12);
+  }));
+it.each([100, 120, 100000])(
+  "limits a large pinch delta %s to a gentle step and reverses without drift",
+  (delta) =>
+    timed(async () => {
+      for (let i = 0; i < 10; i++) {
+        wheel({ deltaY: -delta });
+        await settle();
+        expect(state.scale).toBeCloseTo(1.2, 2);
+        wheel({ deltaY: delta });
+        await settle();
+        expect(state.scale).toBeCloseTo(1, 2);
+      }
+      wheel({ deltaY: delta });
+      await settle();
+      expect(state.scale).toBeCloseTo(1 / 1.2, 2);
+    }),
 );
-it("keeps small deltas proportional instead of applying a full wheel step", () => {
-  wheel({ deltaY: -20 });
-  expect(state.scale).toBeCloseTo(1.04, 2);
-  wheel({ deltaY: 20 });
-  expect(state.scale).toBeCloseTo(1, 2);
-});
+it("keeps small deltas proportional instead of applying a full wheel step", () =>
+  timed(async () => {
+    wheel({ deltaY: -20 });
+    await settle();
+    expect(state.scale).toBeCloseTo(1.04, 2);
+    wheel({ deltaY: 20 });
+    await settle();
+    expect(state.scale).toBeCloseTo(1, 2);
+  }));
+it("moves one fixed step per wheel notch, whatever delta the system gives it", () =>
+  timed(async () => {
+    let at = 1000;
+    const turn = (deltaY: number, gap = 60) => {
+      const event = new WheelEvent("wheel", {
+        metaKey: true,
+        deltaY,
+        clientX: 240,
+        clientY: 320,
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(event, "timeStamp", { value: (at += gap) });
+      host.dispatchEvent(event);
+    };
+    // macOS scales a notch by the wheel's speed: a slow one and a fast one.
+    turn(-4.000244140625);
+    expect(preview()).toContain("scale(1.1)");
+    turn(-92.3);
+    expect(preview()).toContain("scale(1.21)");
+    await settle();
+    expect(state.scale).toBe(1.21);
+    // Windows reports 100 per notch, and several notches in one event.
+    turn(100);
+    turn(300);
+    await settle();
+    expect(state.scale).toBe(0.83);
+    // A touch surface scrolled with the key held streams whole pixels.
+    for (let i = 0; i < 10; i++) turn(-10, 8);
+    await settle();
+    expect(state.scale).toBe(0.91);
+  }));
+it("keeps what is under the pointer in place when the pages take the zoom", () =>
+  timed(async () => {
+    const viewer = host.querySelector<HTMLElement>(".pdfViewer")!;
+    const page = document.createElement("div");
+    page.className = "page";
+    viewer.append(page);
+    state.pageNode = page;
+    // The page as laid out, then as the preview transforms it.
+    page.getBoundingClientRect = () => {
+      const left = 30 - host.scrollLeft,
+        top = 50 - host.scrollTop;
+      const shown = viewer.style.transform.match(
+        /translate\(([-.\d]+)px, ([-.\d]+)px\) scale\(([.\d]+)\)/,
+      );
+      const [x, y, ratio] = shown ? shown.slice(1).map(Number) : [0, 0, 1];
+      return new DOMRect(
+        x + ratio * left,
+        y + ratio * top,
+        1000 * state.scale * ratio,
+        1200 * state.scale * ratio,
+      );
+    };
+    const under = () => {
+      const rect = page.getBoundingClientRect();
+      return [(240 - rect.left) / rect.width, (320 - rect.top) / rect.height];
+    };
+    const before = under();
+    wheel({ metaKey: true, ctrlKey: false, deltaY: -100 });
+    expect(preview()).toContain("scale(1.1)");
+    expect(under()[0]).toBeCloseTo(before[0]);
+    expect(under()[1]).toBeCloseTo(before[1]);
+    await settle();
+    expect(preview()).toBe("");
+    expect(state.scale).toBe(1.1);
+    expect(under()[0]).toBeCloseTo(before[0]);
+    expect(under()[1]).toBeCloseTo(before[1]);
+  }));
 it.each([false, true])(
   "zooms from the visible scale after block focus (interrupted: %s)",
   async (interrupt) => {
@@ -241,13 +367,16 @@ it.each([false, true])(
         },
       ]);
       wheel({ deltaY: 100 });
-      expect(state.scale).toBeCloseTo(0.83, 2);
       const pending = adapter.focusBlock("focus-target", "source");
+      // Focusing first lays out and saves the zoom still being previewed.
+      expect(state.scale).toBeCloseTo(0.83, 2);
+      expect(zoom).toHaveBeenCalledWith(state.scale);
       await vi.advanceTimersByTimeAsync(interrupt ? 96 : 500);
       if (interrupt) host.dispatchEvent(new WheelEvent("wheel", { deltaY: 0 }));
       const focused = state.scale;
       expect(focused).toBeGreaterThan(1);
       wheel({ deltaY: 100 });
+      await vi.advanceTimersByTimeAsync(200);
       expect(state.scale).toBeCloseTo(focused / 1.2, 2);
       await vi.advanceTimersByTimeAsync(500);
       await pending;
@@ -276,26 +405,66 @@ it("does not zoom while typing or interacting with a modal", () => {
   expect(key("+", dialog).defaultPrevented).toBe(false);
   expect(state.update).not.toHaveBeenCalled();
 });
-it("keeps manual zoom across theme changes and resizing, then permits fit width", async () => {
-  key("+");
-  const manualScale = state.scale;
-  expect(manualScale).toBeGreaterThan(1);
-  await adapter.setTheme({ ...defaultTheme, mode: "dark", zoom: manualScale });
-  state.resize?.();
-  expect(state.scale).toBe(manualScale);
-  await adapter.setTheme({ ...defaultTheme, zoom: "width" });
-  expect(state.scaleValue).toBe("page-width");
-});
-it("bounds gesture zoom and removes event handlers on disposal", async () => {
-  for (let i = 0; i < 40; i++) wheel({ deltaY: -100000 });
-  expect(state.scale).toBe(5);
-  for (let i = 0; i < 40; i++) wheel({ deltaY: 100000 });
-  expect(state.scale).toBe(0.25);
-  await adapter.destroy();
-  state.update.mockClear();
-  expect(key("+").defaultPrevented).toBe(false);
-  expect(wheel().defaultPrevented).toBe(false);
-  expect(state.update).not.toHaveBeenCalled();
+it("keeps manual zoom across theme changes and resizing, then permits fit width", () =>
+  timed(async () => {
+    key("+");
+    await settle();
+    const manualScale = state.scale;
+    expect(manualScale).toBeGreaterThan(1);
+    await adapter.setTheme({
+      ...defaultTheme,
+      mode: "dark",
+      zoom: manualScale,
+    });
+    state.resize?.();
+    expect(state.scale).toBe(manualScale);
+    await adapter.setTheme({ ...defaultTheme, zoom: "width" });
+    expect(state.scaleValue).toBe("page-width");
+  }));
+it("bounds gesture zoom and removes event handlers on disposal", () =>
+  timed(async () => {
+    for (let i = 0; i < 40; i++) wheel({ deltaY: -100000 });
+    await settle();
+    expect(state.scale).toBe(5);
+    for (let i = 0; i < 40; i++) wheel({ deltaY: 100000 });
+    await settle();
+    expect(state.scale).toBe(0.25);
+    await adapter.destroy();
+    state.update.mockClear();
+    expect(key("+").defaultPrevented).toBe(false);
+    expect(wheel().defaultPrevented).toBe(false);
+    await settle();
+    expect(state.update).not.toHaveBeenCalled();
+  }));
+it("holds the reading position while a zoom gesture runs and reports where it settles", async () => {
+  vi.useFakeTimers();
+  try {
+    state.pageNode = document.createElement("div");
+    state.pageNode.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 1200);
+    adapter.setBlocks([
+      {
+        id: "target",
+        page: 1,
+        label: "text",
+        text: "Target",
+        bounds: { x: 0.1, y: 0.2, width: 0.4, height: 0.2 },
+      },
+    ]);
+    for (let i = 0; i < 3; i++) {
+      key("+");
+      // Zooming about a point scrolls the pages under the view.
+      host.dispatchEvent(new Event("scroll"));
+      await vi.advanceTimersByTimeAsync(60);
+    }
+    // Every report re-renders the app around the reader.
+    expect(readingAnchor).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(readingAnchor).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ blockId: "target" }),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("resizes a manually zoomed PDF with its pane and preserves horizontal and vertical content position", async () => {
@@ -340,6 +509,43 @@ it("resizes a manually zoomed PDF with its pane and preserves horizontal and ver
   } finally {
     vi.useRealTimers();
   }
+});
+it("keeps previewing when the scaled pages bring a scrollbar, and still follows a panel resize", async () => {
+  let width = 800,
+    height = 600;
+  Object.defineProperties(host, {
+    clientWidth: { get: () => width },
+    clientHeight: { get: () => height },
+  });
+  await adapter.setTheme({ ...defaultTheme, zoom: 1 });
+  await timed(async () => {
+    host.dispatchEvent(new Event("scroll"));
+    await vi.advanceTimersByTimeAsync(32);
+    state.update.mockClear();
+    key("+");
+    // The horizontal scrollbar takes its height from the view.
+    height = 588;
+    state.resize?.();
+    await vi.advanceTimersByTimeAsync(150);
+    expect(preview()).toContain("scale(1.1)");
+    expect(state.update).not.toHaveBeenCalled();
+    await settle();
+    expect(state.scale).toBe(1.1);
+    expect(state.update).toHaveBeenCalledTimes(1);
+
+    key("+");
+    width = 400;
+    state.resize?.();
+    await vi.advanceTimersByTimeAsync(150);
+    // The gesture settles at its own scale before the panel rescales it.
+    expect(preview()).toBe("");
+    expect(zoom).toHaveBeenCalledWith(1.21);
+    expect(zoom).toHaveBeenLastCalledWith(
+      expect.closeTo(0.6, 1),
+      "layout",
+      0.5,
+    );
+  });
 });
 
 it("keeps the original zoom basis when a sidebar toggle reverses mid-animation", async () => {
@@ -391,16 +597,18 @@ it("keyboard zoom settles the visible focus scale before applying its zoom step"
     ]);
     const pending = adapter.focusBlock("target", "source");
     await vi.advanceTimersByTimeAsync(96);
-    expect(state.scale).toBe(1);
+    // The focus zoom is already committed, so a zoom step applies to it
+    // directly instead of settling an interpolated intermediate scale first.
+    expect(state.scale).toBe(1.42);
     state.update.mockClear();
     key("+");
-    expect(state.update).toHaveBeenCalledTimes(2);
-    const settled =
-      Math.round(state.update.mock.calls[0][0].scaleFactor * 100) / 100;
-    expect(settled).toBeGreaterThan(1);
-    expect(settled).toBeLessThan(1.42);
-    expect(state.scale).toBeCloseTo(Math.round(settled * 1.1 * 100) / 100);
+    // The step is previewed on the committed focus zoom and laid out at rest.
+    expect(state.update).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(state.update).toHaveBeenCalledTimes(1);
+    expect(state.update.mock.calls[0][0].scaleFactor).toBeCloseTo(1.1, 2);
     const zoomed = state.scale;
+    expect(zoomed).toBeGreaterThan(1.42);
     await vi.advanceTimersByTimeAsync(500);
     await pending;
     expect(state.scale).toBe(zoomed);

@@ -6,7 +6,6 @@ import type {
   ReaderAnnotationTarget,
   ReaderSelection,
 } from "@neoread/core";
-import { addNoteAnchorSource, visibleIn } from "./note-anchors";
 import { overlap } from "./pdf-reading";
 
 /**
@@ -204,15 +203,4 @@ export function setFigureNoteIds(marker: Element, ids: string[]) {
   const value = ids.join(" ");
   if (marker.getAttribute(figureNoteAttribute) !== value)
     marker.setAttribute(figureNoteAttribute, value);
-}
-
-/** Always-shown note cards sit beside the badge of their figure. */
-export function addFigureNoteAnchors(host: HTMLElement) {
-  return addNoteAnchorSource((id) => {
-    const marker = host.querySelector(
-      `[${figureNoteAttribute}~="${CSS.escape(id)}"]`,
-    );
-    const rect = visibleIn(host, marker?.getBoundingClientRect());
-    return rect && { rect, scale: 1 };
-  });
 }

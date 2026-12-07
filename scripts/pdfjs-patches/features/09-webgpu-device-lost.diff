@@ -1,0 +1,112 @@
+diff --git a/build/pdf.mjs b/build/pdf.mjs
+--- a/build/pdf.mjs
++++ b/build/pdf.mjs
+@@ -9876,10 +9876,25 @@ class WebGPU {
+         return false;
+       }
+       this.#preferredFormat = navigator.gpu.getPreferredCanvasFormat();
+-      this.#device = await adapter.requestDevice();
++      const device = await adapter.requestDevice();
++      device.lost.then(() => {
++        if (this.#device === device) {
++          this.reset();
++        }
++      });
++      this.#device = device;
+       return true;
+     } catch {
++      this.#initPromise = null;
+       return false;
+     }
+   }
++  reset() {
++    this.#device = null;
++    this.#meshPipeline = null;
++    this.#initPromise = null;
++  }
+   init() {
+     return this.#initPromise ||= this.#initGPU();
+   }
+@@ -10020,4 +10035,7 @@ function drawMeshWithGPU(posData, colData, vertexCount, context, backgroundColor
+   return _webGPU.draw(posData, colData, vertexCount, context, backgroundColor, paddedWidth, paddedHeight, borderSize);
+ }
++function resetGPU() {
++  _webGPU.reset();
++}
+ 
+ ;// ./src/display/pattern_helper.js
+@@ -10323,9 +10341,16 @@ class MeshShadingPattern extends BaseShadingPattern {
+     const paddedWidth = width + BORDER_SIZE * 2;
+     const paddedHeight = height + BORDER_SIZE * 2;
+     const tmpCanvas = canvasFactory.create(paddedWidth, paddedHeight);
++    let drawnWithGPU = false;
+     if (isGPUReady() && this._vertexCount > 48) {
+-      tmpCanvas.context.drawImage(drawMeshWithGPU(this._posData, this._colData, this._vertexCount, context, backgroundColor, paddedWidth, paddedHeight, BORDER_SIZE), 0, 0);
+-    } else {
++      try {
++        tmpCanvas.context.drawImage(drawMeshWithGPU(this._posData, this._colData, this._vertexCount, context, backgroundColor, paddedWidth, paddedHeight, BORDER_SIZE), 0, 0);
++        drawnWithGPU = true;
++      } catch {
++        resetGPU();
++      }
++    }
++    if (!drawnWithGPU) {
+       const data = tmpCanvas.context.createImageData(width, height);
+       if (backgroundColor) {
+         const bytes = data.data;
+diff --git a/legacy/build/pdf.mjs b/legacy/build/pdf.mjs
+--- a/legacy/build/pdf.mjs
++++ b/legacy/build/pdf.mjs
+@@ -16323,10 +16323,25 @@ class WebGPU {
+         return false;
+       }
+       this.#preferredFormat = navigator.gpu.getPreferredCanvasFormat();
+-      this.#device = await adapter.requestDevice();
++      const device = await adapter.requestDevice();
++      device.lost.then(() => {
++        if (this.#device === device) {
++          this.reset();
++        }
++      });
++      this.#device = device;
+       return true;
+     } catch {
++      this.#initPromise = null;
+       return false;
+     }
+   }
++  reset() {
++    this.#device = null;
++    this.#meshPipeline = null;
++    this.#initPromise = null;
++  }
+   init() {
+     return this.#initPromise ||= this.#initGPU();
+   }
+@@ -16467,4 +16482,7 @@ function drawMeshWithGPU(posData, colData, vertexCount, context, backgroundColor
+   return _webGPU.draw(posData, colData, vertexCount, context, backgroundColor, paddedWidth, paddedHeight, borderSize);
+ }
++function resetGPU() {
++  _webGPU.reset();
++}
+ 
+ ;// ./src/display/pattern_helper.js
+@@ -16774,9 +16792,16 @@ class MeshShadingPattern extends BaseShadingPattern {
+     const paddedWidth = width + BORDER_SIZE * 2;
+     const paddedHeight = height + BORDER_SIZE * 2;
+     const tmpCanvas = canvasFactory.create(paddedWidth, paddedHeight);
++    let drawnWithGPU = false;
+     if (isGPUReady() && this._vertexCount > 48) {
+-      tmpCanvas.context.drawImage(drawMeshWithGPU(this._posData, this._colData, this._vertexCount, context, backgroundColor, paddedWidth, paddedHeight, BORDER_SIZE), 0, 0);
+-    } else {
++      try {
++        tmpCanvas.context.drawImage(drawMeshWithGPU(this._posData, this._colData, this._vertexCount, context, backgroundColor, paddedWidth, paddedHeight, BORDER_SIZE), 0, 0);
++        drawnWithGPU = true;
++      } catch {
++        resetGPU();
++      }
++    }
++    if (!drawnWithGPU) {
+       const data = tmpCanvas.context.createImageData(width, height);
+       if (backgroundColor) {
+         const bytes = data.data;

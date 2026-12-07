@@ -29,6 +29,8 @@ export interface TourState {
   library?: "paper" | "book";
   reading: boolean;
   readingModes: boolean;
+  /** The open PDF still offers the parallel mode the tour demonstrates. */
+  parallelMode?: boolean;
   pdfReading?: boolean;
   parallel?: boolean;
   sourceBlock?: boolean;
@@ -400,7 +402,9 @@ export const tourSteps: TourStep[] = [
   {
     id: "modes",
     done: (s) => !!s.pdfReading && !!s.parallel,
-    skip: (s) => !s.readingModes,
+    // A document in the reader's first language keeps only the original and
+    // reflow, so there is no 对照 to demonstrate.
+    skip: (s) => !s.readingModes || (!!s.pdfReading && !s.parallelMode),
     back: (s) => (!s.reading && s.library ? "open" : undefined),
     view: (s) =>
       s.pdfReading

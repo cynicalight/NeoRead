@@ -40,6 +40,8 @@ export function selectionAnchor(
     top: (frameRect?.top ?? 0) + ((frame?.clientTop ?? 0) + rect.top) * scaleY,
     bottom:
       (frameRect?.top ?? 0) + ((frame?.clientTop ?? 0) + rect.bottom) * scaleY,
+    first:
+      (frameRect?.top ?? 0) + ((frame?.clientTop ?? 0) + rects[0].top) * scaleY,
   };
 }
 export function isSelectionToolbar(target: EventTarget | null) {

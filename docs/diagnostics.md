@@ -30,6 +30,8 @@ Zotero / EndNote 批量导入成功后，`import.translation_policy` 记录本�
 
 桌面运行日志在应用 `userData/logs` 下；正式版与 `NeoRead Dev` 的路径分开。Go 服务通过 `--logs` 和 `--session` 使用同一目录与会话 ID，每个进程写独立文件。独立服务默认使用 `<library>/logs`。日志单文件约 5 MiB；单条完整授权错误正文可以使文件超过轮转大小。运行日志按最后修改时间最多保留 7 天、目录总量约 100 MiB；启动和轮转时以及运行中定期清理最旧文件。
 
+本地 HTTP 请求只在值得排查时记录：服务端 `http.finish` 与前端 `api.finish` 只写非读取请求（GET / HEAD / OPTIONS 以外）、状态码 ≥ 400 或耗时 ≥ 1 秒的请求，不再写 `http.start` / `api.start`。轮询、章节和页面资源等常规快速读取此前占日志九成以上；它们的 `requestId` 仍经响应头返回，下游事件照常携带。网络失败与取消仍记 `api.failed` / `api.cancelled`。
+
 原有 `<library>/cache/<documentId>/translation-failures/*.txt` 也纳入导出。它们继续遵循原有每份文档最多 10 个文件的保留策略，不在运行日志目录的 100 MiB 限额内。导出不修改或删除这些源文件。
 
 ZIP 包含：
@@ -147,7 +149,7 @@ ZIP 包含：
 
 - `chat.library_tool.start` 和 `chat.library_tool.finish` 使用同一个 `taskId`，同时记录 `requestId`、`runId` 和工具名。终态有阶段、原因码和耗时。参数校验、工具未授权、数据读取失败、部分结果、超时和主动取消可以区分。
 - `chat.library_import.file.start` 和 `chat.library_import.file.finish` 还带批内文件序号、格式和目标书库。失败原因可以定位到打开源文件、暂存、格式校验、写入原件、数据库事务和处理任务入队。批次终态汇总已导入、已存在、失败和取消数。
-- 联网导入使用同一组书库工具事件，工具名为 `library_import_paper`，失败阶段区分本轮意图校验、在线解析或下载、暂存和入库。诊断不记录论文链接、DOI、标题或模型判定的原始响应。
+- 联网导入使用同一组书库工具事件，工具名为 `library_import_paper`，失败阶段区分工具参数校验、在线解析或下载、暂存和入库。诊断不记录论文链接、DOI 或标题。
 - 筛选和正文工具记录受控范围、分页、结果数或是否有译文。搜索会报告因未解析或读取失败而未完整检索的文档数。聊天执行记录显示简短结果和失败提示，诊断事件仅保存受控字段，不采集原始路径、标题、搜索词、筛选文本、正文、工具结果或底层错误文本。
 
 ## Pi 模型失败诊断
@@ -178,11 +180,13 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 ## PDF 本地解析诊断
 
-`pdf.parse.start / spawned / stage / finish` 使用 `runId` 和 `documentId` 关联一次解析。记录原生 Canvas、ONNX Runtime、PDFium（`pdfium_load`）加载、PDF.js 加载、输出目录准备、模型校验、CPU 推理会话创建、PDF 读取与打开（PDF.js 为 `pdf_open`，PDFium 为 `pdfium_open`）、逐页渲染/推理/文本提取、附件与清单写入等阶段。页面由 PDFium 渲染；`pdfium_open` 失败表示 PDF.js 能打开而 PDFium 打不开此文件。`stage` 是正在执行的阶段；后续阶段出现表示前一阶段已返回。失败时记录白名单异常类型和系统错误码、异常指纹，最终事件记录退出码、耗时、取消状态，以及标准错误的字节数、有限尾部指纹和截断标记。
+`pdf.parse.start / spawned / stage / finish` 使用 `runId` 和 `documentId` 关联一次解析，并记录 `ortProvider`（`auto` 优先启用内置 ONNX WebGPU 后端，或降级为 `cpu`）。记录原生 Canvas、ONNX Runtime、PDFium（`pdfium_load`）加载、PDF.js 加载、输出目录准备、模型校验、推理会话创建（`session_create`）、PDF 读取与打开（PDF.js 为 `pdf_open`，PDFium 为 `pdfium_open`）、逐页渲染/推理/文本提取、附件与清单写入等阶段。页面由 PDFium 渲染；`pdfium_open` 失败表示 PDF.js 能打开而 PDFium 打不开此文件。`stage` 是正在执行的阶段；后续阶段出现表示前一阶段已返回。失败时记录白名单异常类型和系统错误码、异常指纹，最终事件记录退出码、耗时、取消状态，以及标准错误的字节数、有限尾部指纹和截断标记。
 
 不保存原始异常消息、调用栈或子进程标准错误正文，它们可能含 PDF 正文、文件名和用户路径。即使原生进程直接崩溃，Go 仍记录最后收到的阶段和退出码；尚未进入 JavaScript 时，最后阶段为 `bootstrap`。`exitCode=-1` 表示没有正常退出码（例如未启动或被信号终止）；被信号终止时 `signal` 记录信号名称（如 `segmentation fault`、`trace/breakpoint trap`、`killed`），否则为空。Windows 上崩溃体现在 `exitCodeHex`。`timeout` 表示解析子进程达到时间上限。本地解析失败时，`processing.finish` 的 `errorCode` 为 `local_parse`，不归入 `upstream`。
 
 解析子进程在 `page_render` 阶段崩溃（被信号终止，或 Windows 上以异常码退出）时，服务端跳过该页的渲染重新解析整个范围，每份文档最多跳过 3 页。每次运行各有一组 `pdf.parse.start / finish`：`start` 的 `skipRenderPages` 列出本次跳过的页，`finish` 的 `page` 是最后阶段所在页。被跳过的页只保留文字，不生成版面块，清单的 `warnings` 中有对应说明。
+
+在 `ortProvider=auto` 下，若解析或扫描抽查子进程在 `session_create`、`page_inference` 或 `page_ocr` 阶段异常退出或崩溃，服务端记录一条 `warn` 级别的 `pdf.parse.gpu_fallback`（含阶段、页码、退出码与信号），在当前服务生命周期内切换为 `NEOREAD_ORT_EP=cpu` 并立即重试本次任务。
 
 `ocr.scan.detected` 表示发现扫描正文，不表示文字识别已经完成。旧缓存的只读抽查记录 `ocr.scan_probe.start / finish`；实际识别进入 `pdf.parse.stage` 的 `page_ocr`。长 PDF 正常推进不会因为总时长超过 30 分钟而中断；超时针对后台 worker 无进展。`ocr.download.start / finish` 通过 `taskId` 对照用户主动下载模型的结果，记录模型版本、字节数、受控失败原因，不含 PDF 内容或 OCR 文本。
 
@@ -192,7 +196,7 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 阶段事件同步写入子进程管道，避免原生代码突然退出时丢失缓冲区内的最后阶段。每个阶段记录 Node/Electron 版本、进程 RSS、JS 堆与外部内存、系统可用及总内存；`session_create` 额外记录 ONNX Runtime 版本。系统可用内存是采样值，不能单独证明或排除内存不足。
 
-开启 ONNX 初始化详细输出后，Go 在内存中按固定特征提取 `nativeDiagnostics`：线程池创建、会话初始化、图优化、张量初始化、初始化完成，以及 Crashpad 未连接、分配失败、Node 致命错误等。只导出固定分类码，不保存原始行；未知消息仍仅保留字节数与尾部指纹。分类跨管道分片且保留早期特征，内存使用有上限。分类码表示观察到的消息，不能替代原生崩溃栈或作为单独的根因证明。
+开启 ONNX 初始化详细输出后，Go 在内存中按固定特征提取 `nativeDiagnostics`：线程池创建、会话初始化、WebGPU 或 CPU 执行后端启用与算子图划分、图优化、张量初始化、初始化完成，以及 Crashpad 未连接、分配失败、Node 致命错误等。只导出固定分类码，不保存原始行；未知消息仍仅保留字节数与尾部指纹。分类跨管道分片且保留早期特征，内存使用有上限。分类码表示观察到的消息，不能替代原生崩溃栈或作为单独的根因证明。会话初始化完成后，ONNX 的 info / verbose 行（WebGPU 下每个算子一行，每页上千行）不再分类，也不进入 `nativeTrace`；ONNX 警告、错误以及 Node / Electron 的失败消息照常分类。
 
 最终事件的 `nativeTrace` 额外保留最近 32 个白名单原生源码文件名与行号（例如 `inference_session.cc:534`），不含本机路径和原始消息。它用于对照原生库源码缩小初始化内部的失败范围。
 

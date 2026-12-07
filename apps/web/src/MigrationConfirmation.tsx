@@ -1,9 +1,8 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AlertDialog,
   AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -19,7 +18,6 @@ declare global {
 }
 
 export function MigrationConfirmation() {
-  const cancelRef = useRef<HTMLButtonElement>(null);
   const resume = new URLSearchParams(location.search).has("resume");
   const [pending, setPending] = useState(false);
   const [previewResult, setPreviewResult] = useState("");
@@ -52,7 +50,7 @@ export function MigrationConfirmation() {
           if (!open) decide(false);
         }}
       >
-        <AlertDialogContent initialFocus={cancelRef}>
+        <AlertDialogContent showCloseButton={!pending}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               {resume ? "继续迁移 Reader 数据？" : "迁移 Reader 数据？"}
@@ -66,10 +64,7 @@ export function MigrationConfirmation() {
               原有数据会完整保留。你也可以先跳过，之后再在设置中迁移。
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel ref={cancelRef} disabled={pending}>
-              暂不迁移
-            </AlertDialogCancel>
+          <AlertDialogFooter variant="action">
             <AlertDialogAction disabled={pending} onClick={() => decide(true)}>
               {resume ? "继续迁移" : "迁移并启动"}
             </AlertDialogAction>

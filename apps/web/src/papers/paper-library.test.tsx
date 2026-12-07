@@ -9,7 +9,7 @@ import { updateLibraryPreferences, useReaderStore } from "../store";
 import { PaperLibrary } from "./PaperLibrary";
 import { addTags, deleteCategory, renameCategory } from "./actions";
 import { doubleClickWindow } from "../DetailSheet";
-import { PaperSidebar } from "./PaperSidebar";
+import { LibrarySidebar } from "../LibrarySidebar";
 import { useLibraryComposers, usePaperUI } from "./state";
 import { savePaperPreferences } from "./actions";
 import { showColumn } from "./columns";
@@ -86,7 +86,8 @@ function Harness({ navOpen = true }: { navOpen?: boolean } = {}) {
   return (
     <>
       {navOpen && (
-        <PaperSidebar
+        <LibrarySidebar
+          library="papers"
           documents={documents}
           jobs={jobs}
           trashCount={0}
@@ -137,10 +138,7 @@ beforeEach(async () => {
   useReaderStore.setState({
     documents: docs,
     trash: [],
-    libraryPreferences: {
-      mode: "papers",
-      papers: { sort: "title", layout: "card" },
-    },
+    libraryPreferences: { mode: "papers", papers: { sort: "title" } },
   });
   useLibraryComposers.setState({ composers: {} });
   usePaperUI.setState({
@@ -2204,6 +2202,10 @@ it("expands child attachments in the table without adding paper selections", asy
   await act(async () =>
     useReaderStore.setState({
       documents: [{ ...docs[0], attachmentCount: 1 }, docs[1]],
+      libraryPreferences: {
+        mode: "papers",
+        papers: { sort: "title", layout: "card" },
+      },
     }),
   );
   // Cards keep attachments in the detail panel instead of inline rows.
@@ -2869,16 +2871,12 @@ it("opens picked papers together in document tabs and exits batch mode", async (
   expect(usePaperUI.getState().picking).toBe(false);
 });
 
-it("defaults to the table and honors saved card and author preferences", async () => {
-  await act(async () =>
-    useReaderStore.setState({
-      libraryPreferences: { mode: "papers", papers: { sort: "title" } },
-    }),
-  );
-  expect(host.querySelector(".paper-table")).not.toBeNull();
-  expect(
-    host.querySelector('[aria-label="表格"]')?.getAttribute("aria-selected"),
-  ).toBe("true");
+it("defaults to the table when no layout is saved", () => {
+  expect(host.querySelectorAll(".paper-table-row")).toHaveLength(2);
+  expect(button("表格").getAttribute("aria-selected")).toBe("true");
+});
+
+it("shows papers as cover cards and author lines that follow the setting", async () => {
   await act(async () =>
     useReaderStore.setState({
       libraryPreferences: {
@@ -2933,6 +2931,14 @@ it("defaults to the table and honors saved card and author preferences", async (
 });
 
 it("resizes paper cards with Cmd and the wheel or plus and minus keys", async () => {
+  await act(async () =>
+    useReaderStore.setState({
+      libraryPreferences: {
+        mode: "papers",
+        papers: { sort: "title", layout: "card" },
+      },
+    }),
+  );
   const scale = () =>
     useReaderStore.getState().libraryPreferences.papers?.cardScale;
   const pane = host.querySelector<HTMLElement>(".paper-list-pane")!;
@@ -3243,7 +3249,7 @@ it("does not persist a later preference snapshot containing a rejected folder mo
   await act(async () => {
     const moving = updateLibraryPreferences(
       { papers: { categories: ["AI/ML"] } },
-      { from: "ML", to: "AI/ML" },
+      { library: "papers", from: "ML", to: "AI/ML" },
     );
     const later = updateLibraryPreferences({
       papers: {
@@ -3273,9 +3279,9 @@ it("queues a category rename behind a pending folder move", async () => {
   await act(async () => {
     moving = updateLibraryPreferences(
       { papers: { categories: ["AI", "AI/ML"] } },
-      { from: "ML", to: "AI/ML" },
+      { library: "papers", from: "ML", to: "AI/ML" },
     );
-    renaming = renameCategory("AI/ML", "AI/Renamed");
+    renaming = renameCategory("papers", "AI/ML", "AI/Renamed");
   });
   expect(api.changeLibraryFolder).toHaveBeenCalledOnce();
   await act(async () => {
@@ -3299,7 +3305,7 @@ it("deletes a category and its tree in one folder request", async () => {
     useReaderStore.getState().setLibraryPreferences({
       papers: { categories: ["ML", "ML/Vision", "AI"] },
     });
-    await deleteCategory("ML");
+    await deleteCategory("papers", "ML");
   });
   expect(api.changeLibraryFolder).toHaveBeenCalledExactlyOnceWith(
     "papers",

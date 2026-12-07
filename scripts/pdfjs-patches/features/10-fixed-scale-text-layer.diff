@@ -1,0 +1,36 @@
+diff --git a/build/pdf.mjs b/build/pdf.mjs
+--- a/build/pdf.mjs
++++ b/build/pdf.mjs
+@@ -15230,8 +15230,16 @@
+       });
+     }
+     if (scale !== this.#scale) {
+-      onBefore?.();
+       this.#scale = scale;
++      // A layer the reader keeps at a fixed scale (data-fixed-scale) follows a
++      // zoom through one transform. --scale-x is the PDF width over the width
++      // measured at the same font size, so it does not depend on the scale:
++      // measuring every span again, with the layer hidden meanwhile, would
++      // only hold up the zoom.
++      if (this.#rootContainer.hasAttribute("data-fixed-scale")) {
++        return;
++      }
++      onBefore?.();
+       const params = {
+         div: null,
+         properties: null,
+diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
+--- a/web/pdf_viewer.mjs
++++ b/web/pdf_viewer.mjs
+@@ -6310,6 +6310,11 @@
+     this.accessibilityManager?.enable();
+   }
+   hide() {
++    // A fixed-scale layer stays aligned through a zoom by its transform;
++    // hiding and showing it would recompute the style of every span.
++    if (this.div.hasAttribute("data-fixed-scale")) {
++      return;
++    }
+     if (!this.div.hidden && this.#renderingDone) {
+       this.highlighter?.disable();
+       this.div.hidden = true;

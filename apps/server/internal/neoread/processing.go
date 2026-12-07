@@ -21,12 +21,15 @@ type ProcessingStage struct {
 	Warning string `json:"warning,omitempty"`
 }
 type Processing struct {
-	AutoTranslateMaxPages *int   `json:"autoTranslateMaxPages,omitempty"`
-	ManualTranslation     bool   `json:"manualTranslation,omitempty"`
-	Enabled               bool   `json:"enabled"`
-	EPUBManual            bool   `json:"epubManual,omitempty"`
-	Retranslating         bool   `json:"retranslating,omitempty"`
-	LayoutRevision        string `json:"layoutRevision,omitempty"`
+	AutoTranslateMaxPages *int `json:"autoTranslateMaxPages,omitempty"`
+	ManualTranslation     bool `json:"manualTranslation,omitempty"`
+	Enabled               bool `json:"enabled"`
+	EPUBManual            bool `json:"epubManual,omitempty"`
+	Retranslating         bool `json:"retranslating,omitempty"`
+	// Reparsing is set from a re-recognition request until its new layout is
+	// published; the run lives in the translation lane, but nothing is translated yet.
+	Reparsing      bool   `json:"reparsing,omitempty"`
+	LayoutRevision string `json:"layoutRevision,omitempty"`
 	// TranslationBlocks isolates explicit units from inactive full-document work.
 	TranslationBlocks    []string `json:"translationBlocks,omitempty"`
 	TranslationScopeKind string   `json:"translationScopeKind,omitempty"`
@@ -40,7 +43,7 @@ type Processing struct {
 	ConversionsTotal int              `json:"conversionsTotal,omitempty"`
 	// convertingUpdate marks a save from the image queue: only these replace
 	// the conversion stage, so text lane saves never overwrite its progress.
-	convertingUpdate bool
+	convertingUpdate  bool
 	lane              string
 	resetStages       bool
 	wakeStages        bool
@@ -689,10 +692,18 @@ func (s *Server) learnPDF(ctx context.Context, p *Processing) error {
 		return e
 	}
 	p.TranslationsDone, p.TranslationsTotal = translationCounts(items)
-	if limit := p.AutoTranslateMaxPages; limit != nil && (*limit == 0 || m.Pages > *limit) {
+	// A paper in the reader's first language needs no automatic translation;
+	// only an explicit request translates it, and a requested reparse is explicit.
+	inFirstLanguage := !p.Retranslating && d.Library != "books" &&
+		s.sameLanguagePDF(d.Metadata.Language, m)
+	if limit := p.AutoTranslateMaxPages; inFirstLanguage || (limit != nil && (*limit == 0 || m.Pages > *limit)) {
+		detail := "解析完成，等待手动翻译"
+		if inFirstLanguage {
+			detail = "解析完成，原文与首语言相同，未自动翻译"
+		}
 		p.Enabled = false
 		p.ManualTranslation = true
-		p.Phase, p.Status, p.Detail = "translating", "paused", "解析完成，等待手动翻译"
+		p.Phase, p.Status, p.Detail = "translating", "paused", detail
 		p.Translating = &ProcessingStage{Status: "paused", Detail: "等待手动翻译"}
 		return s.Store.saveProcessing(*p)
 	}

@@ -29,3 +29,13 @@ export function installMotionPreference(doc: Document) {
     delete doc.documentElement.dataset.reducedMotion;
   };
 }
+
+/**
+ * Resolves two frames later, once content a jump just brought into view has
+ * been laid out (lazily sized paragraphs, re-laid PDF pages).
+ */
+// The project targets ES2022, which has no Promise.withResolvers.
+export const layoutSettled = () =>
+  new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+  );
