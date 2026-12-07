@@ -1300,6 +1300,18 @@ kbd {
 .pdfViewer {
   --page-margin: 20px auto;
 }
+/* Set on .pdfViewer by the reader; not inherited, so changing them does not
+   restyle every text span below. */
+@property --reading-inset-x {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --reading-inset-y {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
 /* Insets let edge-column blocks and the first block reach the viewport center. */
 .pdf-block-reading .pdfViewer {
   width: max-content;

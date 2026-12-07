@@ -179,14 +179,13 @@ export class PDFReadingNavigation {
     if (this.host.classList.contains("pdf-block-reading")) this.updateInsets();
   }
   private updateInsets() {
-    this.host.style.setProperty(
-      "--reading-inset-x",
-      `${this.host.clientWidth / 2}px`,
-    );
-    this.host.style.setProperty(
-      "--reading-inset-y",
-      `${this.host.clientHeight / 2}px`,
-    );
+    // Set on the pages element, where the variables are registered as not
+    // inherited: on the scroll container every text span inherited them, and
+    // the first focus recomputed the style of the whole document.
+    const style = ((this.viewer.viewer as HTMLElement | null) ?? this.host)
+      .style;
+    style.setProperty("--reading-inset-x", `${this.host.clientWidth / 2}px`);
+    style.setProperty("--reading-inset-y", `${this.host.clientHeight / 2}px`);
     this.host.classList.add("pdf-block-reading");
   }
   async focusBlock(id: string, layout: "source" | "parallel" = "source") {

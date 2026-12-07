@@ -37,6 +37,13 @@ export class PDFZoomPreview {
   private offset = { x: 0, y: 0 };
   private free = { x: 0, y: 0 };
   private point = { x: NaN, y: NaN };
+  /**
+   * Holds the scroll range the pages had when the preview began. Scaled-down
+   * layers overflow less, and the browser clamped the scroll position to the
+   * shrinking range between two steps: the pages slid sideways, and the
+   * preview took the clamp for scrolling and kept the pages there.
+   */
+  private extentMarker?: HTMLElement;
   /** `pages` is the child of the scrolling `host` that holds the pages. */
   constructor(
     private host: HTMLElement,
@@ -87,6 +94,10 @@ export class PDFZoomPreview {
       element.style.transformOrigin = "0 0";
       element.style.willChange = "transform";
     }
+    const marker = (this.extentMarker ??= document.createElement("div"));
+    marker.setAttribute("aria-hidden", "true");
+    marker.style.cssText = `position:absolute;left:${host.scrollWidth - 1}px;top:${host.scrollHeight - 1}px;width:1px;height:1px;visibility:hidden;pointer-events:none`;
+    host.append(marker);
     return this.layers;
   }
   /**
@@ -170,6 +181,7 @@ export class PDFZoomPreview {
   }
   /** Removes the transform, leaving the pages as they are laid out. */
   clear() {
+    this.extentMarker?.remove();
     for (const layer of this.layers ?? []) {
       const style = layer.element.style;
       style.transform = layer.transform;

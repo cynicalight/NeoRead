@@ -15,6 +15,7 @@ import { PDFLocationHighlight } from "./pdf-location-highlight";
 import { PDFAnnotationLayer } from "./pdf-annotations";
 import { PDFLinkPreview } from "./pdf-link-preview";
 import { PDFOCRText } from "./pdf-ocr-text";
+import { PDFTextLayerScale } from "./pdf-text-scale";
 import * as pdfjs from "pdfjs-dist";
 import {
   EventBus,
@@ -134,6 +135,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   private navigation: PDFReadingNavigation;
   private pointer?: { x: number; y: number };
   private theme: ReaderTheme = defaultTheme;
+  private textScale: PDFTextLayerScale;
   private figureLinks: PDFFigureLinks;
   private ocrText: PDFOCRText;
   constructor(
@@ -207,9 +209,14 @@ export class PDFReaderAdapter implements ReaderAdapter {
         { pageWidth: number; pageHeight: number } | undefined;
       return dims && { width: dims.pageWidth, height: dims.pageHeight };
     });
+    this.textScale = new PDFTextLayerScale(
+      container,
+      () => this.viewer.currentScale,
+    );
     this.bus.on("scalechanging", () => {
-      if (!this.disposed && !this.resizingViewport)
-        this.viewport.scaleChanged();
+      if (this.disposed) return;
+      this.textScale.update();
+      if (!this.resizingViewport) this.viewport.scaleChanged();
     });
     this.bus.on("pagesinit", () => {
       // PDFViewer resets lang during setup. Explicitly mark it unknown before
@@ -272,8 +279,14 @@ export class PDFReaderAdapter implements ReaderAdapter {
       },
     );
     this.bus.on("textlayerrendered", (event?: { pageNumber?: number }) => {
+      const page = event?.pageNumber;
+      const div = page
+        ? (this.viewer.getPageView(page - 1)?.div as HTMLElement | undefined)
+        : undefined;
+      const layer = div?.querySelector<HTMLElement>(":scope > .textLayer");
+      if (layer) this.textScale.pin(layer);
       // Scan lines join the text layer before anything searches its text.
-      if (event?.pageNumber) this.ocrText.paint(event.pageNumber);
+      if (page) this.ocrText.paint(page);
       this.navigation.repaint();
       this.figureLinks.repaint(event?.pageNumber);
       this.locationHighlight.paint();
