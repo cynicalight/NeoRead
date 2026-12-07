@@ -1046,6 +1046,33 @@
                                       "maxLength": 80,
                                       "pattern": "^[a-z][a-z0-9_.-]{0,79}$",
                                     },
+                                  "operation":
+                                    {
+                                      "type": "string",
+                                      "enum": ["rename", "remove"],
+                                    },
+                                  "reasonCode":
+                                    {
+                                      "type": "string",
+                                      "enum":
+                                        [
+                                          "invalid_response",
+                                          "change_failed",
+                                          "preferences_failed",
+                                        ],
+                                    },
+                                  "documentsRefresh":
+                                    {
+                                      "type": "string",
+                                      "enum":
+                                        ["reloaded", "superseded", "failed"],
+                                    },
+                                  "trashRefresh":
+                                    {
+                                      "type": "string",
+                                      "enum":
+                                        ["reloaded", "superseded", "failed"],
+                                    },
                                   "detail":
                                     { "type": "string", "maxLength": 512 },
                                   "stack":
@@ -1059,6 +1086,24 @@
                                   "status": { "type": "number", "minimum": 0 },
                                   "durationMs":
                                     { "type": "number", "minimum": 0 },
+                                },
+                              "if":
+                                {
+                                  "properties":
+                                    {
+                                      "event":
+                                        { "const": "paper.tag_change.failed" },
+                                    },
+                                },
+                              "else":
+                                {
+                                  "properties":
+                                    {
+                                      "operation": false,
+                                      "reasonCode": false,
+                                      "documentsRefresh": false,
+                                      "trashRefresh": false,
+                                    },
                                 },
                             },
                         },

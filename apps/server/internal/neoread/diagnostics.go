@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -92,6 +93,14 @@ func notableRequest(method string, status int, durationMs int64) bool {
 	return !read || status >= 400 || durationMs >= 1000
 }
 
+var refreshOutcomes = []string{"reloaded", "superseded", "failed"}
+var tagChangeDiagnosticFields = map[string][]string{
+	"operation":        {"rename", "remove"},
+	"reasonCode":       {"invalid_response", "change_failed", "preferences_failed"},
+	"documentsRefresh": refreshOutcomes,
+	"trashRefresh":     refreshOutcomes,
+}
+
 func (s *Server) recordDiagnostic(w http.ResponseWriter, r *http.Request) {
 	if s.Diagnostics == nil {
 		fail(w, 503, "本地日志尚未启用")
@@ -103,7 +112,16 @@ func (s *Server) recordDiagnostic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	allowed := map[string]bool{"level": true, "event": true, "detail": true, "stack": true, "requestId": true, "route": true, "method": true, "status": true, "durationMs": true}
+	event, _ := in["event"].(string)
 	for key, v := range in {
+		if choices, ok := tagChangeDiagnosticFields[key]; ok && event == "paper.tag_change.failed" {
+			value, ok := v.(string)
+			if !ok || !slices.Contains(choices, value) {
+				fail(w, 400, "无效的标签日志字段")
+				return
+			}
+			continue
+		}
 		if !allowed[key] {
 			fail(w, 400, "无效的日志字段")
 			return
@@ -136,7 +154,6 @@ func (s *Server) recordDiagnostic(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	event, _ := in["event"].(string)
 	level, _ := in["level"].(string)
 	if !regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,79}$`).MatchString(event) || (level != "info" && level != "warn" && level != "error") {
 		fail(w, 400, "无效的日志事件")

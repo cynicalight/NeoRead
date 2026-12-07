@@ -57,6 +57,50 @@ func TestDiagnosticsAuthenticationAndRequestCorrelation(t *testing.T) {
 	}
 }
 
+func TestRendererTagRecoveryDiagnostics(t *testing.T) {
+	s := testServer(t)
+	logs, err := diagnostics.New(filepath.Join(s.Store.Root, "logs"), "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetDiagnostics(logs)
+	event := map[string]any{
+		"event": "paper.tag_change.failed", "level": "error", "operation": "remove",
+		"reasonCode": "change_failed", "documentsRefresh": "failed", "trashRefresh": "reloaded",
+	}
+	send := func() int {
+		t.Helper()
+		body, err := json.Marshal(event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return request(t, s, "POST", "/api/diagnostics/events", bytes.NewReader(body)).Code
+	}
+	if got := send(); got != http.StatusNoContent {
+		t.Fatalf("valid tag recovery event returned %d", got)
+	}
+	for key, invalid := range map[string]any{
+		"operation": "private tag", "reasonCode": "private error", "documentsRefresh": 1,
+		"trashRefresh": "private title", "event": "api.finish",
+	} {
+		before := event[key]
+		event[key] = invalid
+		if got := send(); got != http.StatusBadRequest {
+			t.Errorf("invalid %s returned %d", key, got)
+		}
+		event[key] = before
+	}
+	saved := exportedDiagnosticEvents(t, logs, s.Store.Root)["renderer.paper.tag_change.failed"]
+	if len(saved) != 1 {
+		t.Fatalf("expected one accepted tag event, got %d", len(saved))
+	}
+	for _, key := range []string{"operation", "reasonCode", "documentsRefresh", "trashRefresh"} {
+		if saved[0][key] != event[key] {
+			t.Errorf("exported %s = %v, want %v", key, saved[0][key], event[key])
+		}
+	}
+}
+
 func TestDiagnosticsWrapperPreservesFlushAndCancellation(t *testing.T) {
 	s := testServer(t)
 	recorder := httptest.NewRecorder()

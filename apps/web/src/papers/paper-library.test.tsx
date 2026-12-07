@@ -310,8 +310,10 @@ it("reloads tags after losing the acknowledgement of a library-wide removal", as
   expect(reportDiagnostic).toHaveBeenCalledWith({
     event: "paper.tag_change.failed",
     level: "error",
-    detail:
-      "operation=remove reasonCode=change_failed documents=failed trash=reloaded",
+    operation: "remove",
+    reasonCode: "change_failed",
+    documentsRefresh: "failed",
+    trashRefresh: "reloaded",
   });
   vi.mocked(api.documents).mockRejectedValueOnce(new Error("offline"));
   await act(async () => {
@@ -3576,8 +3578,10 @@ it("reports a truncated rename response and its recovery without logging user da
   expect(reportDiagnostic).toHaveBeenCalledWith({
     event: "paper.tag_change.failed",
     level: "error",
-    detail:
-      "operation=rename reasonCode=invalid_response documents=reloaded trash=reloaded",
+    operation: "rename",
+    reasonCode: "invalid_response",
+    documentsRefresh: "reloaded",
+    trashRefresh: "reloaded",
   });
 });
 
