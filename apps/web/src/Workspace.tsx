@@ -1063,9 +1063,12 @@ export function Workspace({
       "解释一下这段内容。",
       translation ? [source, translation] : [source],
     );
-  // A figure has one note: its badge's note opens for editing instead.
-  const noteFigure = (block: PDFBlock | EPUBReadingBlock) => {
-    const anchor = takeBlockActionAnchor();
+  // A figure has one note: its badge's note opens for editing instead. The
+  // anchor is the clicked button, readable only during the click.
+  const noteFigure = (
+    block: PDFBlock | EPUBReadingBlock,
+    anchor = takeBlockActionAnchor(),
+  ) => {
     if (!anchor) return;
     const existing = annotations.find((a) => figureBlock(a, [block]));
     if (existing) {
@@ -1206,14 +1209,20 @@ export function Workspace({
       );
       return;
     }
+    // The note editor's anchor is gone once the SVG has been converted.
+    const anchor = action === "note" ? takeBlockActionAnchor() : undefined;
     prepareEPUBImage(doc.id, block).then(
-      () => epubImageAction(block, action),
+      () => epubImageAction(block, action, anchor),
       () => toast.error("无法转换这张矢量图"),
     );
   };
-  const epubImageAction = (block: EPUBReadingBlock, action: PDFBlockAction) => {
+  const epubImageAction = (
+    block: EPUBReadingBlock,
+    action: PDFBlockAction,
+    anchor?: SelectionAnchor,
+  ) => {
     if (action === "note") {
-      noteFigure(block);
+      noteFigure(block, anchor);
       return;
     }
     const image: ImageAttachment = {
