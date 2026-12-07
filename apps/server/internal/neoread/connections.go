@@ -26,12 +26,13 @@ import (
 )
 
 type APIConnection struct {
-	pi       *piConnection
-	Protocol string `json:"protocol,omitempty"`
-	URL      string `json:"url"`
-	Model    string `json:"model"`
-	Key      string `json:"key,omitempty"`
-	HasKey   bool   `json:"hasKey"`
+	ModelSettings *APIModelSettingsMap `json:"modelSettings,omitempty"`
+	pi            *piConnection
+	Protocol      string `json:"protocol,omitempty"`
+	URL           string `json:"url"`
+	Model         string `json:"model"`
+	Key           string `json:"key,omitempty"`
+	HasKey        bool   `json:"hasKey"`
 }
 type Capability struct {
 	TextFirstOutputMs   *int64 `json:"textFirstOutputMs,omitempty"`
@@ -47,11 +48,12 @@ type Capability struct {
 	Fingerprint         string `json:"-"`
 }
 type AIConfig struct {
-	piConnections map[string]APIConnection
-	WebSearch     *WebSearchConfig             `json:"webSearch,omitempty"`
-	Primary       string                       `json:"primary"`
-	Models        map[string]string            `json:"models"`
-	Efforts       map[string]map[string]string `json:"efforts,omitempty"`
+	AccountEfforts map[string]AccountEfforts `json:"accountEfforts,omitempty"`
+	piConnections  map[string]APIConnection
+	WebSearch      *WebSearchConfig             `json:"webSearch,omitempty"`
+	Primary        string                       `json:"primary"`
+	Models         map[string]string            `json:"models"`
+	Efforts        map[string]map[string]string `json:"efforts,omitempty"`
 	// Translation choices are independent of chat. An empty model means
 	// NeoRead picks the fast tier from the live catalog.
 	TranslationModels  map[string]string            `json:"translationModels,omitempty"`
@@ -127,11 +129,11 @@ func (s *Server) readAIConfig() AIConfig {
 	c := AIConfig{piConnections: connections, Models: map[string]string{}, Capabilities: map[string]Capability{}}
 	b, err := os.ReadFile(filepath.Join(s.Store.Root, "ai-connections.json"))
 	if err != nil {
-		return c
+		return c.bindAccountEfforts()
 	}
 	var stored savedConfig
 	if json.Unmarshal(b, &stored) != nil {
-		return c
+		return c.bindAccountEfforts()
 	}
 	c = stored.Config
 	c.piConnections = connections
@@ -159,7 +161,7 @@ func (s *Server) readAIConfig() AIConfig {
 	}
 	s.migrateRetiredAPI(&c)
 	c.migrateAPIProfile()
-	return c
+	return c.bindAccountEfforts()
 }
 func (s *Server) writeAIConfig(c AIConfig) error {
 	saved := savedConfig{Config: c, Fingerprints: map[string]string{}}
@@ -257,7 +259,7 @@ func publicConfig(c AIConfig) AIConfig {
 	}
 	c.API.HasKey = c.API.Key != ""
 	c.API.Key = ""
-	// 设置页只显示三种协议；旧配置按地址推断出的实际协议展示。
+	// Expose the effective protocol for legacy connections.
 	if c.API.URL != "" {
 		c.API.Protocol = resolveAPIEndpoint(c.API).Protocol
 	}
@@ -292,6 +294,9 @@ func validateAPI(c APIConnection) error {
 
 // The API agent chooses models per task, so only the endpoint is required.
 func validateAgentAPI(c APIConnection) error {
+	if err := c.validateModelSettings(); err != nil {
+		return err
+	}
 	if e := validateAPIProtocol(c.Protocol); e != nil {
 		return e
 	}
@@ -301,7 +306,7 @@ func validateAgentAPI(c APIConnection) error {
 	return validateAPIURL(c.URL)
 }
 
-// 旧配置的空值和 auto 仍按地址推断；新保存的连接由用户明确选择三种协议之一。
+// Infer the protocol for legacy connections; new connections specify it explicitly.
 func validateAPIProtocol(protocol string) error {
 	if protocol != "" && protocol != "auto" && !validAPIProtocol(protocol) {
 		return errors.New("无效的 API 协议")
@@ -370,6 +375,11 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	defer s.configMu.Unlock()
 	old := s.readAIConfig()
 	c.piConnections = old.piConnections
+	if err := c.mergeAccountEfforts(old); err != nil {
+		fail(w, 400, err.Error())
+		return
+	}
+
 	if c.WebSearch == nil {
 		c.WebSearch = old.WebSearch
 	} else if err := mergeWebSearchConfig(c.WebSearch, old.WebSearch); err != nil {
@@ -604,11 +614,8 @@ func (s *Server) probeConnection(parent context.Context, c AIConfig, p string, i
 		if selected == "" && efforts["api"][""] != "" {
 			effort = efforts["api"][""]
 		}
-		if effort == "" {
-			effort = "medium"
-		}
-		choice := apiModelChoice{model, effort}
-		adapter = apiAgentAdapter{c.API, choice, choice, taskChat, s.apiCatalog(c.API)}
+		choice := taskModelChoice{model, effort}
+		adapter = apiAgentAdapter{c.API, choice, choice, taskChat, func(ctx context.Context) ([]AgentModel, error) { return s.apiAgentModels(ctx, c) }}
 	}
 	if p == "text-api" {
 		adapter = apiAdapter{c.TextAPI}
@@ -669,7 +676,7 @@ func (s *Server) invoke(ctx context.Context, c AIConfig, p string, in AIInput, d
 }
 
 func validEffort(provider, effort string) bool {
-	return validAgent(provider) && (effort == "low" || effort == "medium" || effort == "high" || effort == "max")
+	return validAgent(provider) && effortID.MatchString(effort)
 }
 
 const visionPrompt = "Inspect the attached image. It contains one horizontal row of 8 colored squares. Reply with exactly 8 uppercase color names in left-to-right order, separated by single spaces. Allowed names: RED BLUE GREEN YELLOW. No punctuation or tools."

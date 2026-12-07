@@ -93,7 +93,7 @@ func TestAPIErrorDoesNotRetryAndLogsEffort(t *testing.T) {
 	}))
 	defer server.Close()
 	ctx := context.WithValue(t.Context(), apiAttemptKey{}, "attempt_test")
-	_, err := streamCompletion(ctx, APIConnection{URL: server.URL, Key: "SECRET_KEY"}, completionRequest{Model: "claude-custom", Effort: "max"}, AIInput{Prompt: "private question"}, nil)
+	_, err := streamCompletion(ctx, APIConnection{URL: server.URL, Key: "SECRET_KEY"}, completionRequest{Model: "claude-custom", Effort: "max", SupportedEfforts: []string{"low", "high", "xhigh"}}, AIInput{Prompt: "private question"}, nil)
 	if calls != 1 || errorKind(err) != ErrorConfiguration {
 		t.Fatalf("calls=%d err=%v", calls, err)
 	}

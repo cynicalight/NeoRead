@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -59,6 +58,7 @@ func decodeGeminiModels(body []byte) ([]AgentModel, error) {
 	}
 	var result struct {
 		Models []struct {
+			modelEffortMetadata
 			Name                       string   `json:"name"`
 			DisplayName                string   `json:"displayName"`
 			InputTokenLimit            int      `json:"inputTokenLimit"`
@@ -97,10 +97,10 @@ func decodeGeminiModels(body []byte) ([]AgentModel, error) {
 		}
 		window := validContextWindow(m.InputTokenLimit)
 		output := validContextWindow(m.OutputTokenLimit)
-		models = append(models, AgentModel{ID: id, Name: name, ContextWindow: window, MaxOutputTokens: output})
+		models = append(models, AgentModel{ID: id, Name: name, ContextWindow: window, MaxOutputTokens: output, SupportedEfforts: m.levels()})
 	}
 	if len(models) == 0 {
-		return nil, errors.New("API 未返回可用模型")
+		return nil, errEmptyCatalog
 	}
 	return models, nil
 }

@@ -63,25 +63,17 @@ func TestGeminiEndpointAndReasoningRules(t *testing.T) {
 		t.Fatalf("relay endpoint: %+v", relay)
 	}
 
-	official := resolveAPIEndpoint(APIConnection{URL: "https://generativelanguage.googleapis.com", Protocol: "gemini"})
-	rLevel := reasoningRule(official, "models/gemini-3-pro-preview", nil)
+	conn := APIConnection{URL: "https://generativelanguage.googleapis.com", Protocol: "gemini"}
+	rLevel := discoveredRule(conn, AgentModel{SupportedEfforts: []string{"low", "high"}})
 	pLevel := map[string]any{}
-	rLevel.apply(pLevel, "gemini", "medium", rLevel.resolve("medium"))
+	rLevel.apply(pLevel, "gemini", rLevel.resolve("medium"))
 	applyOutputLimit(pLevel, "gemini", 65536)
-	if rLevel.Mode != "levels" || jsonText(pLevel) != `{"generationConfig":{"maxOutputTokens":65536,"thinkingConfig":{"includeThoughts":true,"thinkingLevel":"HIGH"}}}` {
-		t.Fatalf("gemini 3 pro rule=%+v payload=%s", rLevel, jsonText(pLevel))
+	if jsonText(pLevel) != `{"generationConfig":{"maxOutputTokens":65536,"thinkingConfig":{"includeThoughts":true,"thinkingLevel":"LOW"}}}` {
+		t.Fatal(pLevel)
 	}
-
-	rBudget := reasoningRule(official, "gemini-2.5-pro", nil)
-	pBudget := map[string]any{}
-	rBudget.apply(pBudget, "gemini", "high", rBudget.resolve("high"))
-	if rBudget.Mode != "budget" || jsonText(pBudget) != `{"generationConfig":{"thinkingConfig":{"includeThoughts":true,"thinkingBudget":8192}}}` {
-		t.Fatalf("gemini 2.5 pro rule=%+v payload=%s", rBudget, jsonText(pBudget))
-	}
-
-	rRelay := reasoningRule(relay, "gemini-2.5-flash", nil)
+	rRelay := discoveredRule(conn, AgentModel{ID: "gemini-2.5-flash"})
 	pRelay := map[string]any{}
-	rRelay.apply(pRelay, "gemini", "medium", rRelay.resolve("medium"))
+	rRelay.apply(pRelay, "gemini", rRelay.resolve("medium"))
 	if rRelay.Mode != "unknown" || len(pRelay) != 0 {
 		t.Fatalf("unadvertised relay must not guess thinking mode: rule=%+v payload=%s", rRelay, jsonText(pRelay))
 	}

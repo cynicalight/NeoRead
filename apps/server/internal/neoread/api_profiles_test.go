@@ -98,6 +98,10 @@ func TestAPIProfilesPreserveInactiveConnectionsOnLegacySave(t *testing.T) {
 func TestAPIProfilesRefreshCatalogOnSwitch(t *testing.T) {
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/models" {
+			http.NotFound(w, r)
+			return
+		}
 		calls.Add(1)
 		if r.Header.Get("Authorization") == "Bearer fixture-first-secret" {
 			_, _ = io.WriteString(w, `{"data":[{"id":"catalog-only-first"}]}`)

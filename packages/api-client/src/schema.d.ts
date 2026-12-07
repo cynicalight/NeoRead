@@ -6438,6 +6438,9 @@ export interface components {
             toolSchemaVersion?: string;
         };
         APIConnection: {
+            modelSettings?: {
+                [key: string]: components["schemas"]["APIModelSettings"];
+            };
             /**
              * @description openai is Chat Completions. Responses return the protocol in use; auto is accepted only for configurations saved before the explicit choice.
              * @default openai
@@ -6449,7 +6452,18 @@ export interface components {
             key?: string;
             hasKey: boolean;
         };
+        APIModelSettings: {
+            contextWindow?: number;
+            maxOutput?: number;
+            manualEfforts?: components["schemas"]["ReasoningEffort"][];
+            thinkingLevelMap?: {
+                [key: string]: string | null;
+            } | null;
+        };
         APIProfile: {
+            modelSettings?: {
+                [key: string]: components["schemas"]["APIModelSettings"];
+            };
             id: string;
             name: string;
             /** @enum {string} */
@@ -6462,14 +6476,8 @@ export interface components {
             /** @description Provider-reported context capacity; omitted when unavailable */
             contextWindow?: number;
             maxOutputTokens?: number;
-            effortInfo?: {
-                /** @enum {string} */
-                mode: "levels" | "budget" | "fixed" | "unknown";
-                note: string;
-                mappings?: {
-                    [key: string]: string;
-                };
-            };
+            effortInfo?: components["schemas"]["ModelEffortInfo"];
+            detectedEffortInfo?: components["schemas"]["ModelEffortInfo"];
             id: string;
             name: string;
             description: string;
@@ -6484,8 +6492,22 @@ export interface components {
             /** @description api provider: this model's current check result. */
             capability?: components["schemas"]["AICapability"];
         };
-        /** @enum {string} */
-        ReasoningEffort: "low" | "medium" | "high" | "max";
+        ModelEffortInfo: {
+            /** @enum {string} */
+            mode: "levels" | "budget" | "fixed" | "unknown";
+            note: string;
+            default?: components["schemas"]["ReasoningEffort"];
+            source?: string;
+            budgetPresets?: {
+                [key: string]: number;
+            };
+            available?: components["schemas"]["ReasoningEffort"][];
+            mappings?: {
+                [key: string]: string;
+            };
+        };
+        /** @description Selection ID scoped to the model's effortInfo. */
+        ReasoningEffort: string;
         WebSearchConfig: {
             /**
              * @description Empty disables the search API.
@@ -6500,11 +6522,19 @@ export interface components {
         };
         AIConfig: {
             webSearch?: components["schemas"]["WebSearchConfig"];
+            accountEfforts?: {
+                [key: string]: {
+                    connectionId: string;
+                    models?: {
+                        [key: string]: components["schemas"]["ReasoningEffort"][];
+                    };
+                };
+            };
             primary: string;
             models: {
                 [key: string]: string;
             };
-            /** @description NeoRead effort by provider and model ID. Defaults to medium; adapted to SDK-native values on invocation. */
+            /** @description NeoRead effort by provider and model ID. Uses the middle available level by default (lower middle for even counts). */
             efforts?: {
                 [key: string]: {
                     [key: string]: components["schemas"]["ReasoningEffort"];
@@ -6516,7 +6546,7 @@ export interface components {
             };
             /** @description Translation style and terminology preferences. Empty resets to default; omission preserves the saved value. Does not replace source-alignment or output-format rules. */
             translationPrompt?: string;
-            /** @description Translation effort by provider and model ID. Defaults to medium. */
+            /** @description Translation effort by provider and model ID. Uses the model catalog default. */
             translationEfforts?: {
                 [key: string]: {
                     [key: string]: components["schemas"]["ReasoningEffort"];
@@ -6558,7 +6588,7 @@ export interface components {
             blockId: string;
             sourceHash: string;
             /**
-             * @description idle: a book paragraph that has not been requested. failed with error "重新解析后匹配错误": an earlier translation lost its correspondence to a replaced layout and no new translation is queued.
+             * @description idle: a book paragraph that has not been requested. failed with a reparse matching error: an earlier translation lost its correspondence to a replaced layout and no new translation is queued.
              * @enum {unknown}
              */
             status: "idle" | "pending" | "running" | "complete" | "failed";

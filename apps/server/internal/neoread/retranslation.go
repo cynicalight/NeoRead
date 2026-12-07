@@ -21,8 +21,8 @@ type translationRunOptions struct {
 }
 
 func snapshotTranslationOptions(c AIConfig) translationRunOptions {
-	model := c.TranslationModels[c.Primary]
-	o := translationRunOptions{Provider: c.Primary, Model: model, Effort: c.TranslationEfforts[c.Primary][model]}
+	choice := c.taskChoice(c.Primary, taskTranslation)
+	o := translationRunOptions{Provider: c.Primary, Model: choice.model, Effort: choice.level}
 	if c.TranslationPrompt != nil {
 		o.Prompt = *c.TranslationPrompt
 	}

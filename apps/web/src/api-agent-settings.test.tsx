@@ -200,6 +200,7 @@ beforeEach(() => {
         description: "",
         isDefault: false,
         custom: !(id in listed),
+        disabled: config.apiDisabledModels?.includes(id),
         capability: config.capabilities[`api:${id}`],
       }),
     ),
@@ -703,7 +704,9 @@ it.each([
   const theme = useReaderStore.getState().theme;
   try {
     useReaderStore.getState().setTheme({ [key]: false });
-    await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
+    await act(async () =>
+      root.render(<Settings open onOpenChange={() => {}} />),
+    );
     const control = host.querySelector<HTMLElement>(
       `[role="switch"][aria-label="${name}"]`,
     )!;
@@ -719,4 +722,88 @@ it.each([
   } finally {
     await act(async () => useReaderStore.getState().setTheme(theme));
   }
+});
+
+it("edits an unknown account model once in its connection settings", async () => {
+  config.primary = "kimi";
+  config.models = { kimi: "k-unknown" };
+  config.accountEfforts = { kimi: { connectionId: "active-login" } };
+  config.capabilities = {
+    kimi: { text: true, vision: true, checkedAt: "now" },
+  };
+  vi.mocked(api.providers).mockResolvedValue([
+    { id: "kimi", installed: true, authenticated: true, status: "已连接" },
+  ]);
+  vi.mocked(api.agentModels).mockResolvedValue([
+    {
+      id: "k-unknown",
+      name: "Kimi custom",
+      description: "",
+      isDefault: true,
+      effortInfo: { mode: "unknown", note: "" },
+    },
+    {
+      id: "k-fixed",
+      name: "Kimi fixed",
+      description: "",
+      isDefault: false,
+      effortInfo: { mode: "fixed", note: "" },
+    },
+  ]);
+  await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
+  expect(
+    host.querySelector('[aria-label="填写思考档位 k-unknown"]'),
+  ).toBeNull();
+  await expand();
+  await click('[data-agent="kimi"] button[aria-label^="配置"]');
+  expect(
+    host.querySelectorAll('[aria-label="填写思考档位 k-unknown"]'),
+  ).toHaveLength(1);
+  expect(host.querySelector('[aria-label="填写思考档位 k-fixed"]')).toBeNull();
+  await click('[aria-label="填写思考档位 k-unknown"]');
+  const field = host.querySelector<HTMLInputElement>(
+    '[aria-label="第 1 个思考档位"]',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(field, "deep");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () =>
+    field
+      .closest("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+  expect(config.accountEfforts?.kimi?.models).toEqual({
+    "k-unknown": ["deep"],
+  });
+});
+
+it("keeps API model settings and the disable/enable controls in the API configuration", async () => {
+  const id = "deepseek-flash";
+  const profile = {
+    id: "local",
+    name: "Local",
+    url: "http://localhost:8000",
+    hasKey: false,
+    protocol: "openai" as const,
+  };
+  config = {
+    ...config,
+    activeAPIProfile: "local",
+    apiProfiles: [profile],
+    api: { ...config.api, ...profile },
+  };
+  await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
+  expect(
+    host.querySelector("#settings-task-models")?.textContent,
+  ).not.toContain("填写档位");
+  await openAPI();
+  expect(host.querySelector(`[aria-label="模型设置 ${id}"]`)).not.toBeNull();
+  await click(`[aria-label="停用 ${id}"]`);
+  expect(config.apiDisabledModels).toContain(id);
+  await click(`[aria-label="启用 ${id}"]`);
+  expect(config.apiDisabledModels).not.toContain(id);
 });

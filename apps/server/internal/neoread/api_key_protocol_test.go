@@ -31,7 +31,7 @@ func TestAPIProtocolValidationAndLegacyDisplay(t *testing.T) {
 	if shown.API.Protocol != "anthropic" {
 		t.Fatalf("legacy protocol shown as %q", shown.API.Protocol)
 	}
-	// 设置页原样回存推断出的协议时，旧值与检测结果保持不变。
+	// Round-tripping the inferred protocol preserves the legacy value and check result.
 	body := `{"primary":"api","models":{},"api":{"url":"https://api.anthropic.com","protocol":"anthropic","hasKey":true},"textAPI":{"url":"","model":"","hasKey":false},"imageAPI":{"url":"","model":"","hasKey":false},"capabilities":{}}`
 	if w := request(t, s, "PUT", "/api/ai/config", strings.NewReader(body)); w.Code != 200 {
 		t.Fatal(w.Code, w.Body.String())
@@ -69,7 +69,7 @@ func TestAPIKeyResponsesTranslation(t *testing.T) {
 		io.WriteString(w, responsesTestWire("译文"))
 	}))
 	t.Cleanup(upstream.Close)
-	adapter := apiAgentAdapter{conn: APIConnection{URL: upstream.URL + "/v1", Key: "sk-test", Protocol: "responses"}, text: apiModelChoice{"gpt-test", "high"}, catalog: func(context.Context) ([]AgentModel, error) { return nil, fmt.Errorf("catalog unavailable") }}
+	adapter := apiAgentAdapter{conn: APIConnection{URL: upstream.URL + "/v1", Key: "sk-test", Protocol: "responses"}, text: taskModelChoice{"gpt-test", "high"}, catalog: func(context.Context) ([]AgentModel, error) { return nil, fmt.Errorf("catalog unavailable") }}
 	var metrics []ModelTokens
 	for _, prompt := range []string{"batch-1", "batch-2"} {
 		result, err := adapter.Stream(t.Context(), GenerateRequest{AIInput{Prompt: prompt, SystemPrompt: "translate"}}, func(e ProviderEvent) error {
@@ -80,7 +80,7 @@ func TestAPIKeyResponsesTranslation(t *testing.T) {
 			t.Fatalf("result=%+v err=%v", result, err)
 		}
 	}
-	if len(bodies) != 2 || bodies[0]["instructions"] != "translate" || jsonText(bodies[0]["reasoning"]) != `{"effort":"high"}` {
+	if len(bodies) != 2 || bodies[0]["instructions"] != "translate" || bodies[0]["reasoning"] != nil {
 		t.Fatalf("first request: %+v", bodies)
 	}
 	input, _ := bodies[1]["input"].([]any)
@@ -101,7 +101,7 @@ func TestAPIKeyCatalogOutputLimit(t *testing.T) {
 		io.WriteString(w, responsesTestWire("ok"))
 	}))
 	t.Cleanup(upstream.Close)
-	adapter := apiAgentAdapter{conn: APIConnection{URL: upstream.URL, Key: "sk-test", Protocol: "responses"}, text: apiModelChoice{"gpt-test", "high"}, catalog: func(context.Context) ([]AgentModel, error) {
+	adapter := apiAgentAdapter{conn: APIConnection{URL: upstream.URL, Key: "sk-test", Protocol: "responses"}, text: taskModelChoice{"gpt-test", "high"}, catalog: func(context.Context) ([]AgentModel, error) {
 		return []AgentModel{{ID: "gpt-test", MaxOutputTokens: 4096}}, nil
 	}}
 	if _, err := adapter.Stream(t.Context(), GenerateRequest{AIInput{Prompt: "hi"}}, nil); err != nil {

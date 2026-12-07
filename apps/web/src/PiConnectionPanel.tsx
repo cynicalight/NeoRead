@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -45,6 +45,7 @@ export function PiConnectionPanel({
   autoConnect,
   onBack,
   onChange,
+  children,
 }: {
   provider: string;
   connected: boolean;
@@ -52,6 +53,7 @@ export function PiConnectionPanel({
   autoConnect: boolean;
   onBack: () => void;
   onChange: () => void;
+  children?: ReactNode;
 }) {
   const label = providerLabel(provider);
   const [phase, setPhase] = useState<Phase>("idle");
@@ -314,6 +316,7 @@ export function PiConnectionPanel({
             </Button>
           )}
         </div>
+        {linked && phase !== "disconnecting" && children}
       </div>
     </div>
   );

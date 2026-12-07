@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { loadModelCatalog } from "./model-catalog";
+import { ModelSettingsButton } from "./ModelSettingsButton";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -21,6 +22,12 @@ const models: AgentModel[] = [
     description: "First model",
     isDefault: true,
     aliases: ["fast"],
+    effortInfo: {
+      mode: "levels",
+      note: "",
+      available: ["low", "medium", "high", "max"],
+      default: "medium",
+    },
   },
   {
     id: "model-b",
@@ -184,29 +191,89 @@ async function effortKey(key: string) {
     slider.dispatchEvent(new KeyboardEvent("keyup", { key, bubbles: true }));
   });
 }
-it.each(["codex", "claude", "kimi"])(
-  "always offers four effort levels for %s",
-  async (provider) => {
+it.each([
+  {
+    provider: "codex",
+    available: ["low", "medium", "high", "xhigh"],
+    preferred: "medium",
+    last: "xhigh",
+    label: "XHigh",
+  },
+  {
+    provider: "claude",
+    available: ["low", "medium", "high", "max"],
+    preferred: "high",
+    last: "max",
+    label: "Max",
+  },
+  {
+    provider: "kimi",
+    available: ["low", "high", "max"],
+    preferred: "high",
+    last: "max",
+    label: "Max",
+  },
+  {
+    provider: "api",
+    available: ["quick", "deep"],
+    preferred: "quick",
+    last: "deep",
+    label: "deep",
+  },
+])(
+  "uses $provider's catalog stops and default",
+  async ({ provider, available, preferred, last, label }) => {
     config = {
       ...config,
       primary: provider,
       models: { [provider]: "model-a" },
     };
     useReaderStore.setState({ aiConfig: config });
+    vi.mocked(api.agentModels).mockResolvedValue([
+      {
+        ...models[0]!,
+        effortInfo: { mode: "levels", note: "", available, default: preferred },
+      },
+    ]);
     await render();
     await openEffort();
     const slider = document.querySelector('input[type="range"]')!;
-    expect(slider.getAttribute("min")).toBe("0");
-    expect(slider.getAttribute("max")).toBe("3");
-    expect(slider.getAttribute("aria-valuetext")).toBe("中");
+    expect(slider.getAttribute("max")).toBe(String(available.length - 1));
+    expect((slider as HTMLInputElement).value).toBe(
+      String(available.indexOf(preferred)),
+    );
     await effortKey("End");
     expect(api.saveAIConfig).toHaveBeenCalledWith({
       ...config,
-      efforts: { [provider]: { "model-a": "max" } },
+      efforts: { [provider]: { "model-a": last } },
     });
-    expect(document.querySelector(".effort-title")?.textContent).toBe("最高");
+    expect(document.querySelector(".effort-title")?.textContent).toBe(label);
   },
 );
+it("displays the middle available level when a saved level disappears", async () => {
+  config = { ...config, efforts: { codex: { "model-a": "max" } } };
+  useReaderStore.setState({ aiConfig: config });
+  vi.mocked(api.agentModels).mockResolvedValue([
+    {
+      ...models[0]!,
+      effortInfo: {
+        mode: "levels",
+        note: "",
+        available: ["minimal", "low", "high", "xhigh"],
+        default: "low",
+      },
+    },
+  ]);
+  await render();
+  await openEffort();
+  const slider = document.querySelector<HTMLInputElement>(
+    'input[type="range"]',
+  )!;
+  expect(slider.value).toBe("1");
+  expect(slider.getAttribute("aria-valuetext")).toBe("Low");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("Low");
+  expect(api.saveAIConfig).not.toHaveBeenCalled();
+});
 it("restores the previous effort if saving fails", async () => {
   config = { ...config, efforts: { codex: { "model-a": "high" } } };
   useReaderStore.setState({ aiConfig: config });
@@ -214,7 +281,7 @@ it("restores the previous effort if saving fails", async () => {
   await render();
   await openEffort();
   await effortKey("Home");
-  expect(document.querySelector(".effort-title")?.textContent).toBe("高");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("High");
   expect(useReaderStore.getState().aiModelSaving).toBe(false);
 });
 it("resets to Medium while preserving other model preferences", async () => {
@@ -242,7 +309,7 @@ it("resets to Medium while preserving other model preferences", async () => {
       codex: { "model-a": "medium", "model-b": "low" },
     },
   });
-  expect(document.querySelector(".effort-title")?.textContent).toBe("中");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("Medium");
 });
 it("does not save effort to a model that changed elsewhere", async () => {
   await render();
@@ -293,12 +360,12 @@ it("drags the thumb through effort levels and saves only on release", async () =
   await act(async () => {
     document.dispatchEvent(pointer("pointermove", 196));
   });
-  expect(document.querySelector(".effort-title")?.textContent).toBe("高");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("High");
   expect(api.saveAIConfig).not.toHaveBeenCalled();
   await act(async () => {
     document.dispatchEvent(pointer("pointermove", 287));
   });
-  expect(document.querySelector(".effort-title")?.textContent).toBe("最高");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("Max");
   await act(async () => {
     document.dispatchEvent(pointer("pointerup", 287, 0));
   });
@@ -327,7 +394,7 @@ it("keeps the slider interactive during saving and persists the latest choice", 
   ).toBe(false);
   expect(document.querySelector(".effort-panel")).toBe(panel);
   await effortKey("Home");
-  expect(document.querySelector(".effort-title")?.textContent).toBe("低");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("Low");
   expect(api.saveAIConfig).toHaveBeenCalledTimes(1);
   await act(async () =>
     finish({ ...config, efforts: { codex: { "model-a": "max" } } }),
@@ -336,7 +403,7 @@ it("keeps the slider interactive during saving and persists the latest choice", 
   expect(useReaderStore.getState().aiConfig?.efforts?.codex?.["model-a"]).toBe(
     "low",
   );
-  expect(document.querySelector(".effort-title")?.textContent).toBe("低");
+  expect(document.querySelector(".effort-title")?.textContent).toBe("Low");
   expect(useReaderStore.getState().aiModelSaving).toBe(false);
 });
 it("reads only cached models and does not reload on open or capability changes", async () => {
@@ -409,4 +476,195 @@ it("keeps a published settings snapshot when an older cached read finishes", asy
   expect(host.querySelector(".model-trigger-name")?.textContent).not.toBe(
     "Model A",
   );
+});
+
+it("slides only over the configured model's available levels", async () => {
+  const id = "model-a";
+  config = {
+    ...config,
+    primary: "api",
+    models: { api: id },
+    efforts: { api: { [id]: "low" } },
+    api: {
+      ...config.api,
+      modelSettings: {
+        [id]: {
+          thinkingLevelMap: {
+            off: null,
+            minimal: null,
+            medium: null,
+            max: null,
+            xhigh: "xhigh",
+          },
+        },
+      },
+    },
+  };
+  useReaderStore.setState({ aiConfig: config });
+  vi.mocked(api.agentModels).mockResolvedValue([
+    {
+      ...models[0]!,
+      effortInfo: {
+        mode: "levels",
+        note: "",
+        available: ["low", "high", "xhigh"],
+      },
+    },
+  ]);
+  await render();
+  await openEffort();
+  const slider = document.querySelector('input[type="range"]')!;
+  expect(slider.getAttribute("max")).toBe("2");
+  await effortKey("ArrowRight");
+  expect(
+    vi.mocked(api.saveAIConfig).mock.lastCall?.[0].efforts?.api?.[id],
+  ).toBe("high");
+  await effortKey("End");
+  expect(
+    vi.mocked(api.saveAIConfig).mock.lastCall?.[0].efforts?.api?.[id],
+  ).toBe("xhigh");
+});
+
+async function openModelSettings(
+  onSave: Parameters<typeof ModelSettingsButton>[0]["onSave"],
+  effortInfo: AgentModel["effortInfo"],
+  settings?: Parameters<typeof ModelSettingsButton>[0]["settings"],
+) {
+  await act(async () =>
+    root.render(
+      <ModelSettingsButton
+        model={{ ...models[0]!, effortInfo }}
+        connectionId="local"
+        disabled={false}
+        settings={settings}
+        onSave={onSave}
+      />,
+    ),
+  );
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[aria-label="模型设置 model-a"]')!
+      .click(),
+  );
+  return document.querySelector<HTMLElement>('[role="dialog"]')!;
+}
+
+async function submitSettings(dialog: Element) {
+  await act(async () =>
+    dialog
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+}
+
+it("keeps all seven levels editable when one is unavailable", async () => {
+  const onSave = vi.fn(async () => true);
+  const available = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  const editor = await openModelSettings(
+    onSave,
+    { mode: "levels", note: "", available },
+    { thinkingLevelMap: { medium: null, xhigh: "high", low: null } },
+  );
+  const rows = Array.from(
+    editor.querySelectorAll<HTMLButtonElement>("fieldset button"),
+  );
+  expect(rows.map((r) => r.querySelector("span")?.textContent)).toEqual([
+    "关闭",
+    "Minimal",
+    "Low",
+    "Medium",
+    "High",
+    "XHigh",
+    "Max",
+  ]);
+  const medium = rows[3]!;
+  expect(medium.textContent).toContain("禁用");
+  await act(async () => medium.click());
+  const radios = Array.from(
+    document.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+  );
+  expect(radios).toHaveLength(3);
+  expect(radios[1]!.checked).toBe(true);
+  await act(async () => radios[2]!.click());
+  expect(
+    document.querySelector<HTMLInputElement>('[aria-label="Medium 发送值"]')
+      ?.value,
+  ).toBe("medium");
+  await act(async () =>
+    document
+      .querySelector<HTMLInputElement>('[aria-label="Medium 发送值"]')!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+  );
+  await act(async () => rows[5]!.click());
+  const enable = Array.from(
+    document.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+  ).find(
+    (radio) =>
+      radio.closest("label")?.textContent?.includes("启用") &&
+      radio.closest("label")?.textContent?.includes("xhigh"),
+  );
+  expect(enable).toBeDefined();
+  await act(async () => enable!.click());
+  await submitSettings(editor);
+  expect(onSave).toHaveBeenCalledWith("local", {
+    thinkingLevelMap: { low: null, medium: "medium", xhigh: "xhigh" },
+  });
+});
+
+it("inserts, deletes and reloads numbered manual effort rows in order", async () => {
+  const onSave = vi.fn(async () => true);
+  const unknown = { mode: "unknown", note: "" } as const;
+  const dialog = await openModelSettings(onSave, unknown);
+  const fields = () =>
+    Array.from(dialog.querySelectorAll<HTMLInputElement>("fieldset input"));
+  const button = (label: string) =>
+    dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+  const typeValue = async (index: number, value: string) =>
+    act(async () => {
+      const field = fields()[index]!;
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  expect(fields().map((field) => field.value)).toEqual([""]);
+  await typeValue(0, "discard");
+  await act(async () => button("删除第 1 个档位").click());
+  expect(fields().map((field) => field.value)).toEqual([""]);
+  await typeValue(0, "quick");
+  await act(async () => button("在第 1 行后添加档位").click());
+  await typeValue(1, "ultra");
+  await act(async () => button("在第 1 行后添加档位").click());
+  expect(document.activeElement).toBe(fields()[1]);
+  await typeValue(1, "deep");
+  await act(async () => button("在第 2 行后添加档位").click());
+  await typeValue(2, "deep");
+  expect(
+    dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled,
+  ).toBe(true);
+  await act(async () => button("删除第 3 个档位").click());
+  expect(
+    fields().map((field) => [field.getAttribute("aria-label"), field.value]),
+  ).toEqual([
+    ["第 1 个思考档位", "quick"],
+    ["第 2 个思考档位", "deep"],
+    ["第 3 个思考档位", "ultra"],
+  ]);
+  await submitSettings(dialog);
+  expect(onSave).toHaveBeenCalledWith(
+    "local",
+    expect.objectContaining({ manualEfforts: ["quick", "deep", "ultra"] }),
+  );
+  const reopened = await openModelSettings(onSave, unknown, {
+    manualEfforts: ["quick", "deep", "ultra"],
+  });
+  expect(
+    Array.from(
+      reopened.querySelectorAll<HTMLInputElement>("fieldset input"),
+      (field) => field.value,
+    ),
+  ).toEqual(["quick", "deep", "ultra"]);
 });
