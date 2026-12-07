@@ -563,9 +563,8 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	if err := ctx.Err(); err != nil {
 		return Document{}, http.StatusRequestTimeout, err
 	}
-	tags, categoryErr := s.importCategoryTags(library, folder, smartCategory)
-	if categoryErr != nil {
-		return failure(400, "validate", "invalid_category", categoryErr.Error())
+	if _, err := importCategoryTags(s.Store.DB, library, folder, smartCategory); err != nil {
+		return failure(400, "validate", "invalid_category", err.Error())
 	}
 	f, err := os.Open(temp)
 	if err != nil {
@@ -627,7 +626,7 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 		}
 	}
 	d := Document{ID: docID, Type: kind, Title: strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename)), Size: size, CreatedAt: now(), LastOpenedAt: "", Library: library}
-	d.Category, d.CategorySource, d.ClassificationStatus, d.Tags, d.Folders = "article", "default", "pending", tags, []string{}
+	d.Category, d.CategorySource, d.ClassificationStatus, d.Folders = "article", "default", "pending", []string{}
 	if kind == "pdf" && library == "books" {
 		// Classification reads parsed text, which books gain chapter by chapter.
 		d.ClassificationStatus = "idle"
@@ -694,16 +693,21 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 			}
 		}
 	}
+	tx, err := s.Store.DB.Begin()
+	if err != nil {
+		return failure(500, "persist", "transaction_begin_failed", "无法写入书库")
+	}
+	defer tx.Rollback()
+	// A tag may have been renamed while we hashed or inspected the file.
+	// Resolve the current rule in the transaction that inserts the paper.
+	d.Tags, err = importCategoryTags(tx, library, folder, smartCategory)
+	if err != nil {
+		return failure(400, "validate", "invalid_category", err.Error())
+	}
 	dest := s.Store.File(d)
 	if err = os.Rename(temp, dest); err != nil {
 		return failure(500, "save_original", "original_rename_failed", "无法保存原文件")
 	}
-	tx, err := s.Store.DB.Begin()
-	if err != nil {
-		_ = os.Remove(dest)
-		return failure(500, "persist", "transaction_begin_failed", "无法写入书库")
-	}
-	defer tx.Rollback()
 	folders, _ := json.Marshal(d.Folders)
 	tagJSON, _ := json.Marshal(d.Tags)
 	persistReason := "document_insert_failed"
