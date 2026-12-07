@@ -63,13 +63,15 @@ type AIConfig struct {
 	VisionEfforts map[string]map[string]string `json:"visionEfforts,omitempty"`
 	// API is the endpoint of the "api" agent; API.Model is unused. APIModels
 	// are model IDs the user added beside the endpoint's /models list.
-	API              APIConnection         `json:"api"`
-	APIModels        []string              `json:"apiModels"`
-	APIProfiles      []APIProfile          `json:"apiProfiles,omitempty"`
-	ActiveAPIProfile string                `json:"activeAPIProfile,omitempty"`
-	TextAPI          APIConnection         `json:"textAPI"`
-	ImageAPI         APIConnection         `json:"imageAPI"`
-	Capabilities     map[string]Capability `json:"capabilities"`
+	// Disabled models stay listed but are never chosen or recommended.
+	API               APIConnection         `json:"api"`
+	APIModels         []string              `json:"apiModels"`
+	APIDisabledModels []string              `json:"apiDisabledModels,omitempty"`
+	APIProfiles       []APIProfile          `json:"apiProfiles,omitempty"`
+	ActiveAPIProfile  string                `json:"activeAPIProfile,omitempty"`
+	TextAPI           APIConnection         `json:"textAPI"`
+	ImageAPI          APIConnection         `json:"imageAPI"`
+	Capabilities      map[string]Capability `json:"capabilities"`
 }
 type savedConfig struct {
 	Config       AIConfig          `json:"config"`
@@ -396,18 +398,19 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	if c.APIModels == nil {
 		c.APIModels = old.APIModels
 	}
-	added := []string{}
-	for _, id := range c.APIModels {
-		id = strings.TrimSpace(id)
-		if id != "" && !slices.Contains(added, id) {
-			added = append(added, id)
-		}
+	if c.APIDisabledModels == nil {
+		c.APIDisabledModels = old.APIDisabledModels
 	}
-	if len(added) > 50 || slices.ContainsFunc(added, func(id string) bool { return len(id) > 200 }) {
+	var ok bool
+	if c.APIModels, ok = modelIDs(c.APIModels, 50); !ok {
 		fail(w, 400, "手动添加的模型过多或名称过长")
 		return
 	}
-	c.APIModels = added
+	// Upstream catalogs can list hundreds of models.
+	if c.APIDisabledModels, ok = modelIDs(c.APIDisabledModels, 2000); !ok {
+		fail(w, 400, "停用的模型过多或名称过长")
+		return
+	}
 	// Omitted keys preserve secrets; hasKey=false plus empty key explicitly clears one.
 	if c.TextAPI.Key == "" && c.TextAPI.HasKey {
 		c.TextAPI.Key = old.TextAPI.Key
@@ -699,4 +702,20 @@ func visionProbe() ([]byte, string, error) {
 		return nil, "", err
 	}
 	return data.Bytes(), strings.Join(answer, " "), nil
+}
+
+// modelIDs trims and deduplicates saved model IDs; false means the list
+// exceeds limit entries or holds an over-long ID.
+func modelIDs(ids []string, limit int) ([]string, bool) {
+	out := []string{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if len(id) > 200 {
+			return nil, false
+		}
+		if id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out, len(out) <= limit
 }

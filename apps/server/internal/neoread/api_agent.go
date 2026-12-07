@@ -32,15 +32,24 @@ type apiModelChoice struct{ model, level string }
 
 func apiCapabilityKey(model string) string { return "api:" + model }
 
+// apiModelDisabled reports a model the user disabled. It stays listed but is
+// never chosen, recommended or counted as capable.
+func apiModelDisabled(c AIConfig, model string) bool {
+	return slices.Contains(c.APIDisabledModels, model)
+}
+
 // apiTaskModel is the user's choice for a task; empty means automatic.
 func apiTaskModel(c AIConfig, task modelTask, vision bool) string {
+	model := c.Models["api"]
 	if vision {
-		return c.VisionModels["api"]
+		model = c.VisionModels["api"]
+	} else if task == taskTranslation {
+		model = c.TranslationModels["api"]
 	}
-	if task == taskTranslation {
-		return c.TranslationModels["api"]
+	if apiModelDisabled(c, model) {
+		return ""
 	}
-	return c.Models["api"]
+	return model
 }
 
 // apiCapable reports whether the API agent can serve a task: the chosen model
@@ -50,7 +59,8 @@ func apiCapable(c AIConfig, task modelTask, vision bool) bool {
 		return capable(c, apiCapabilityKey(model), vision)
 	}
 	for key := range c.Capabilities {
-		if strings.HasPrefix(key, "api:") && capable(c, key, vision) {
+		model, ok := strings.CutPrefix(key, "api:")
+		if ok && !apiModelDisabled(c, model) && capable(c, key, vision) {
 			return true
 		}
 	}
@@ -74,6 +84,9 @@ func (s *Server) apiAgentAdapter(c AIConfig, task modelTask) piAPIAdapter {
 	}
 	choice := func(models map[string]string, efforts map[string]map[string]string) apiModelChoice {
 		model := models["api"]
+		if apiModelDisabled(c, model) {
+			model = ""
+		}
 		level := efforts["api"][model]
 		if level == "" {
 			level = "medium"
@@ -221,6 +234,7 @@ func (s *Server) apiAgentModels(ctx context.Context, c AIConfig) ([]AgentModel, 
 		return nil, err
 	}
 	for i := range models {
+		models[i].Disabled = slices.Contains(c.APIDisabledModels, models[i].ID)
 		models[i].EffortInfo = reasoningRule(resolveAPIEndpoint(c.API), models[i].ID, models[i].SupportedEfforts).info()
 		key := apiCapabilityKey(models[i].ID)
 		if result, ok := c.Capabilities[key]; ok && result.Fingerprint == configPrint(c, key) {
@@ -230,7 +244,7 @@ func (s *Server) apiAgentModels(ctx context.Context, c AIConfig) ([]AgentModel, 
 	for _, task := range []modelTask{taskChat, taskTranslation, taskVision} {
 		passed := []AgentModel{}
 		for _, m := range models {
-			if m.Capability != nil && m.Capability.Text && (task != taskVision || m.Capability.Vision) {
+			if !m.Disabled && m.Capability != nil && m.Capability.Text && (task != taskVision || m.Capability.Vision) {
 				passed = append(passed, m)
 			}
 		}

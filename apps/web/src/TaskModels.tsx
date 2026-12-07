@@ -149,7 +149,7 @@ export function TaskModels({
       };
     });
 
-  const untested = models.some((m) => !m.capability);
+  const untested = models.some((m) => !m.disabled && !m.capability);
   const noVision =
     provider === "api" &&
     !loading &&
