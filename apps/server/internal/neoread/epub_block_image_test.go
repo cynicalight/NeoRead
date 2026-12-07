@@ -112,6 +112,10 @@ func TestEPUBWebPAndSVGImagesAttachAsPNG(t *testing.T) {
 	if _, _, err := s.readBlockImage(doc.ID, svg); err == nil || !strings.Contains(err.Error(), "矢量图尚未转换") {
 		t.Fatalf("SVG without raster: %v", err)
 	}
+	// Previews such as note thumbnails show the original until the raster exists.
+	if w := request(t, s, "GET", "/pub/test-secret/"+doc.ID+"/assets/"+svg+".png", nil); w.Code != 200 || w.Header().Get("Content-Type") != "image/svg+xml" || w.Body.String() != files["check/fig.svg"] {
+		t.Fatalf("SVG before raster: %d %s %s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	}
 	put := func(id string, body []byte) int {
 		return request(t, s, "PUT", "/api/documents/"+doc.ID+"/blocks/"+id+"/image", bytes.NewReader(body)).Code
 	}

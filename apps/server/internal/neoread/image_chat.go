@@ -34,6 +34,9 @@ func epubVectorImage(name string) bool {
 	return strings.EqualFold(path.Ext(name), ".svg")
 }
 
+// errEPUBRasterMissing: an SVG block whose PNG the renderer has not stored yet.
+var errEPUBRasterMissing = errors.New("矢量图尚未转换，请在阅读器中重新操作这张图")
+
 // epubImageBlock finds an image block by its generated ID.
 func (s *Server) epubImageBlock(documentID, blockID string) (EPUBReadingBlock, error) {
 	if !epubBlockIDPattern.MatchString(blockID) {
@@ -74,7 +77,7 @@ func (s *Server) readEPUBBlockImage(documentID, blockID string) (PDFBlock, []byt
 	defer root.Close()
 	file, err := root.Open(filepath.FromSlash(name))
 	if vector && errors.Is(err, os.ErrNotExist) {
-		return block, nil, errors.New("矢量图尚未转换，请在阅读器中重新操作这张图")
+		return block, nil, errEPUBRasterMissing
 	}
 	if err != nil {
 		return block, nil, errors.New("图片附件不可读")
@@ -220,7 +223,13 @@ func (s *Server) readBlockImage(documentID, blockID string) (PDFBlock, []byte, e
 	return PDFBlock{}, nil, errors.New("这份文档中没有此图片")
 }
 func (s *Server) blockImage(w http.ResponseWriter, r *http.Request, documentID, blockID string) {
-	_, data, err := s.readBlockImage(documentID, blockID)
+	block, data, err := s.readBlockImage(documentID, blockID)
+	if errors.Is(err, errEPUBRasterMissing) {
+		// Note thumbnails load before the reader has converted the SVG; the
+		// original displays the same figure, as the publication route serves it.
+		s.epubVectorFallback(w, r, documentID, block.Image)
+		return
+	}
 	if err != nil {
 		fail(w, 404, err.Error())
 		return
@@ -228,6 +237,30 @@ func (s *Server) blockImage(w http.ResponseWriter, r *http.Request, documentID, 
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "private, no-cache")
 	http.ServeContent(w, r, blockID+".png", time.Time{}, bytes.NewReader(data))
+}
+
+func (s *Server) epubVectorFallback(w http.ResponseWriter, r *http.Request, documentID, name string) {
+	name, err := safeResource(name)
+	if err != nil {
+		fail(w, 404, "图片附件不可读")
+		return
+	}
+	root, err := os.OpenRoot(filepath.Join(s.Store.Root, "cache", documentID))
+	if err != nil {
+		fail(w, 404, "图片附件不可读")
+		return
+	}
+	defer root.Close()
+	file, err := root.Open(filepath.FromSlash(name))
+	if err != nil {
+		fail(w, 404, "图片附件不可读")
+		return
+	}
+	defer file.Close()
+	w.Header().Set("Content-Type", "image/svg+xml")
+	// A later request returns the PNG once the renderer has stored it.
+	w.Header().Set("Cache-Control", "private, no-cache")
+	http.ServeContent(w, r, "", time.Time{}, file)
 }
 
 // imageParagraphs uses the manifest's reading order, including across pages.
