@@ -38,7 +38,9 @@ import { figureNoteAttribute } from "../readers/figure-notes";
 import {
   addNoteAnchorSource,
   noteAnchorsChanged,
+  cardLayer,
   visibleIn,
+  type NoteAnchorElement,
 } from "../readers/note-anchors";
 
 // Controls, block actions and annotation cards (rendered inside the reader
@@ -88,6 +90,10 @@ export function useSentenceMarks(
     if (!host || !engine || typeof Highlight === "undefined" || !CSS.highlights)
       return;
     const registry = CSS.highlights;
+    // Rules apply only inside this reader: global ::highlight() rules cost
+    // every element in the app a pseudo-style per name on each recalc.
+    host.dataset.sentenceMarks = prefix;
+    const scope = `[data-sentence-marks="${prefix}"]`;
     const style = document.createElement("style");
     document.head.append(style);
     let marks: Mark[] = [],
@@ -135,7 +141,7 @@ export function useSentenceMarks(
     };
     const hover = host.classList.contains("pdf-reading")
       ? new PDFSentenceHover(host)
-      : new SentenceHover(host, `${prefix}-hover`);
+      : new SentenceHover(host, `${prefix}-hover`, scope);
     let enterTimer: ReturnType<typeof setTimeout> | undefined;
     let leaveTimer: ReturnType<typeof setTimeout> | undefined;
     let anchor: { x: number; y: number } | undefined;
@@ -224,26 +230,31 @@ export function useSentenceMarks(
         if (!groups.has(name)) {
           groups.set(name, []);
           rules.push(
-            `::highlight(${name}) { ${kind === "underline" ? `text-decoration: underline 2px ${color};` : `background-color: ${color}66;`} }`,
+            `${scope}::highlight(${name}), ${scope} ::highlight(${name}) { ${kind === "underline" ? `text-decoration: underline 2px ${color};` : `background-color: ${color}66;`} }`,
           );
-          rules.push(`.textLayer ::highlight(${name}) { color: transparent; }`);
+          rules.push(
+            `${scope} .textLayer ::highlight(${name}) { color: transparent; }`,
+          );
           rules.push(
             ...formulaHighlightRules(
               name,
               kind === "underline"
                 ? { underline: color }
                 : { background: `${color}66` },
+              scope,
             ),
           );
         }
         groups.get(name)!.push(mark.range);
       }
       rules.push(
-        `::highlight(${searchName}) { background-color: color-mix(in srgb, var(--primary) 25%, transparent); }`,
-        `.textLayer ::highlight(${searchName}) { color: transparent; }`,
-        ...formulaHighlightRules(searchName, {
-          background: "color-mix(in srgb, var(--primary) 25%, transparent)",
-        }),
+        `${scope}::highlight(${searchName}), ${scope} ::highlight(${searchName}) { background-color: color-mix(in srgb, var(--primary) 25%, transparent); }`,
+        `${scope} .textLayer ::highlight(${searchName}) { color: transparent; }`,
+        ...formulaHighlightRules(
+          searchName,
+          { background: "color-mix(in srgb, var(--primary) 25%, transparent)" },
+          scope,
+        ),
       );
       const css = rules.join("\n");
       if (style.textContent !== css) style.textContent = css;
@@ -317,6 +328,49 @@ export function useSentenceMarks(
           markFormulas(host, searchName, ranges);
         }
       }
+      // Noted highlights get the same small bubble beside their last line as
+      // the PDF and EPUB readers draw; those draw their own, so only the
+      // reflow and translation panes are marked here.
+      const layers = new Map<Element, HTMLElement>();
+      const noted = new Map<string, { annotation: Annotation; range: Range }>();
+      for (const mark of marks)
+        if (mark.annotation.note?.trim()) noted.set(mark.annotation.id, mark);
+      for (const { annotation, range } of noted.values()) {
+        const node = range.endContainer;
+        const pane = (
+          node instanceof Element ? node : node.parentElement
+        )?.closest<HTMLElement>(".translation-document");
+        const rect = Array.from(range.getClientRects())
+          .filter((box) => box.width > 0 && box.height > 0)
+          .at(-1);
+        if (!pane || !rect) continue;
+        let layer = layers.get(pane);
+        if (!layer) {
+          layer =
+            pane.querySelector<HTMLElement>(":scope > .neoread-note-layer") ??
+            undefined;
+          if (!layer) {
+            layer = document.createElement("div");
+            layer.className = "neoread-note-layer";
+            pane.append(layer);
+          }
+          layer.replaceChildren();
+          layers.set(pane, layer);
+        }
+        const view = pane.getBoundingClientRect();
+        const marker = document.createElement("span");
+        marker.className = "neoread-note-marker";
+        marker.style.setProperty("--annotation-color", annotation.color);
+        marker.style.left = `${rect.right - view.left + pane.scrollLeft}px`;
+        marker.style.top = `${rect.top - view.top + pane.scrollTop}px`;
+        layer.append(marker);
+      }
+      host
+        .querySelectorAll<HTMLElement>(".neoread-note-layer")
+        .forEach((layer) => {
+          if (layer.parentElement && !layers.has(layer.parentElement))
+            layer.remove();
+        });
       noteAnchorsChanged();
       if (pointer.current && activeRanges.length && leaveTimer === undefined)
         resolveHover(pointer.current);
@@ -495,8 +549,13 @@ export function useSentenceMarks(
         clearHover();
         return;
       }
-      // The badge reports its own annotation hover.
-      if (event.target.closest(`[${figureNoteAttribute}]`)) return;
+      // The badge reports its own annotation hover; a pending dwell from the
+      // text around it must not resolve to "no annotation" and close its card.
+      if (event.target.closest(`[${figureNoteAttribute}]`)) {
+        cancelEnter();
+        pointer.current = undefined;
+        return;
+      }
       pointer.current = {
         target: event.target,
         x: event.clientX,
@@ -589,26 +648,165 @@ export function useSentenceMarks(
     const resize = new ResizeObserver(schedule);
     resize.observe(host);
     repaint.current = paint;
-    const removeNoteAnchors = addNoteAnchorSource((id) => {
-      const range = marks
-        .filter(
-          (mark) => mark.annotation.id === id && mark.annotation.note?.trim(),
-        )
-        .at(-1)?.range;
-      const rect = Array.from(range?.getClientRects() ?? [])
-        .filter((r) => r.width > 0 && r.height > 0)
-        .at(-1);
-      const visible = visibleIn(host, rect);
-      if (!visible || !range) return;
-      // PDF text layers inherit PDF.js --scale-factor (zoom × 96/72); reflowed
-      // and translated text does not zoom.
-      const node = range.endContainer;
-      const factor = parseFloat(
-        getComputedStyle(
-          node instanceof Element ? node : node.parentElement!,
-        ).getPropertyValue("--scale-factor"),
+    // Noted text shows its card in the scroll pane it sits in: on the PDF
+    // page at the end of its text-layer range (marks made in reflowed text
+    // keep paragraph anchors, not page rectangles); in reflowed, translated
+    // and EPUB text above the first line, at the paragraph's right edge.
+    const elementOf = (node: Node) =>
+      node instanceof Element ? node : node.parentElement;
+    const paintedRects = (range: Range | undefined) =>
+      Array.from(range?.getClientRects() ?? []).filter(
+        (r) => r.width > 0 && r.height > 0,
       );
-      return { rect: visible, scale: factor > 0 ? factor / (96 / 72) : 1 };
+    const lastRect = (range: Range | undefined) => paintedRects(range).at(-1);
+    const firstRect = (range: Range | undefined) => paintedRects(range)[0];
+    const live = (
+      node: Element,
+      rect: () => DOMRect | undefined,
+    ): NoteAnchorElement => ({
+      contextElement: node,
+      getBoundingClientRect: () => rect() ?? new DOMRect(),
+    });
+    // One set of live ends per annotation while its end node is unchanged, so
+    // card positioning keeps its anchor and scroll subscriptions between
+    // renders; the ranges are looked up on every read, since repaints rebuild
+    // them.
+    const ends = new Map<
+      string,
+      {
+        node: Element;
+        element: NoteAnchorElement;
+        start: NoteAnchorElement;
+        topRight?: NoteAnchorElement;
+      }
+    >();
+    // A note stays on the side it was made on: source notes in source text
+    // (the PDF page, reflowed source, EPUB chapters), translation notes in
+    // translated text. Linked marks and figure badges on the other side of a
+    // parallel view never host its card. Translated text is a translation
+    // pane's row or a reflowed paragraph's sentences; a reflowed table or
+    // formula shown as the original is source text.
+    const onSide = (annotation: Annotation, range: Range) =>
+      !!elementOf(range.endContainer)?.closest(
+        ".translation-sentences, section[data-translation-block]",
+      ) === !!annotation.location.translation;
+    const removeNoteAnchors = addNoteAnchorSource((id) => {
+      for (const { annotation, range } of allMarks()) {
+        if (annotation.id !== id || !annotation.note?.trim()) continue;
+        if (!onSide(annotation, range)) continue;
+        const pane = elementOf(range.endContainer)?.closest<HTMLElement>(
+          ".pdf-container, .translation-document, .epub-web-reader",
+        );
+        if (!pane) continue;
+        // The noted ranges in this pane, read live: repaints rebuild them.
+        const ranges = () =>
+          allMarks().flatMap((mark) =>
+            mark.annotation.id === id &&
+            onSide(mark.annotation, mark.range) &&
+            pane.contains(mark.range.endContainer)
+              ? [mark.range]
+              : [],
+          );
+        const last = ranges().at(-1)!;
+        const node = elementOf(last.endContainer)!;
+        const visible = visibleIn(pane, lastRect(last));
+        if (!visible) continue;
+        const page = !!node.closest(".textLayer");
+        let end = ends.get(id);
+        if (end?.node !== node) {
+          end = {
+            node,
+            element: live(node, () => lastRect(ranges().at(-1))),
+            start: live(node, () => firstRect(ranges()[0])),
+            topRight: page
+              ? undefined
+              : live(node, () => {
+                  const first = ranges()[0];
+                  const line = firstRect(first);
+                  if (!line) return;
+                  const paragraph =
+                    elementOf(first.startContainer)?.closest(
+                      "[data-reflow-block], [data-translation-block], [data-epub-block], .epub-web-chapter",
+                    ) ?? pane;
+                  return new DOMRect(
+                    paragraph.getBoundingClientRect().right,
+                    line.top,
+                    0,
+                    0,
+                  );
+                }),
+          };
+          ends.set(id, end);
+        }
+        // PDF pages carry PDF.js --scale-factor (zoom × 96/72); reflowed text
+        // does not zoom. Read it from the page: a text layer keeps the value
+        // it was laid out at and follows a zoom with a transform.
+        const factor = page
+          ? parseFloat(
+              getComputedStyle(node.closest(".page") ?? node).getPropertyValue(
+                "--scale-factor",
+              ),
+            )
+          : 0;
+        return {
+          rect: visible,
+          scale: factor > 0 ? factor / (96 / 72) : 1,
+          container: cardLayer(pane),
+          element: end.element,
+          start: end.start,
+          topRight: end.topRight,
+        };
+      }
+      // A note on an image block (figure, table, formula) has no text range;
+      // its card sits above the block, right-aligned, like reflowed text.
+      // Figure notes belong to the source: the PDF page places its own, and
+      // badges count only in reflowed PDF source and EPUB chapters, never in
+      // a parallel translation pane.
+      if (
+        !latest.current.annotations.some((a) => a.id === id && a.note?.trim())
+      )
+        return;
+      for (const badge of host.querySelectorAll<HTMLElement>(
+        `[${figureNoteAttribute}~="${CSS.escape(id)}"]`,
+      )) {
+        // Source panes, or the only pane shown (reflow, translation-only); a
+        // parallel translation pane's badge mirrors the source's.
+        const pane = badge.closest<HTMLElement>(
+          '.translation-panes[data-mode="translation"] .translation-document, .epub-web-reader',
+        );
+        const visible = pane && visibleIn(pane, badge.getBoundingClientRect());
+        if (!pane || !visible) continue;
+        let end = ends.get(id);
+        if (end?.node !== badge) {
+          // Translation rows hold their badge; the EPUB reader lays badges
+          // over its images and tags them with the block.
+          const block = () =>
+            badge.closest("section") ??
+            pane.querySelector(
+              `[data-epub-block=${JSON.stringify(badge.dataset.blockId ?? "")}]`,
+            ) ??
+            badge;
+          const element = live(badge, () => badge.getBoundingClientRect());
+          end = {
+            node: badge,
+            element,
+            start: element,
+            topRight: live(badge, () => {
+              const rect = block().getBoundingClientRect();
+              return new DOMRect(rect.right, rect.top, 0, 0);
+            }),
+          };
+          ends.set(id, end);
+        }
+        return {
+          rect: visible,
+          scale: 1,
+          container: cardLayer(pane),
+          element: end.element,
+          start: end.start,
+          topRight: end.topRight,
+        };
+      }
     });
     paint();
     host.addEventListener("pointermove", move);
@@ -633,12 +831,18 @@ export function useSentenceMarks(
       window.removeEventListener("scroll", interruptHover, true);
       repaint.current = undefined;
       removeNoteAnchors();
+      host
+        .querySelectorAll(
+          ".translation-document > .neoread-card-layer, .epub-web-reader > .neoread-card-layer",
+        )
+        .forEach((layer) => layer.remove());
       latest.current.events.annotationHover?.(null);
       hover.destroy();
       names.forEach((name) => registry.delete(name));
       registry.delete(searchName);
       clearFormulaMarks(host, prefix);
       style.remove();
+      delete host.dataset.sentenceMarks;
     };
   }, [root, engine, linked, mode, prefix]);
   useEffect(() => {

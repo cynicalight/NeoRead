@@ -59,7 +59,7 @@ export const settingsDestinations: SettingsDestination[] = [
   {
     id: "settings-web-search",
     tab: "agent",
-    title: "网络搜索",
+    title: "联网搜索",
     keywords: "web search 搜索 联网",
   },
   {
@@ -77,7 +77,7 @@ export const settingsDestinations: SettingsDestination[] = [
   {
     id: "settings-custom-prompts",
     tab: "agent",
-    title: "常用 prompt",
+    title: "常用提示词",
     keywords: "prompt 自定义",
   },
   {
@@ -111,9 +111,15 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "列 column 表格 table",
   },
   {
+    id: "settings-primary-language",
+    tab: "reading",
+    title: "首语言",
+    keywords: "语言 language 翻译 translation 首语言 primary",
+  },
+  {
     id: "settings-document-context",
     tab: "reading",
-    title: "文档上下文上限",
+    title: "对话阅读长度",
     keywords: "context token 上下文",
   },
   {
@@ -131,14 +137,14 @@ export const settingsDestinations: SettingsDestination[] = [
   {
     id: "settings-layout",
     tab: "reading",
-    title: "版面解析",
-    keywords: "layout 版面 子图 置信度 图片",
+    title: "图片识别",
+    keywords: "layout 版面 解析 子图 置信度 图片",
   },
   {
     id: "settings-formula",
     tab: "reading",
-    title: "公式与表格转换",
-    keywords: "formula 公式 表格 table 并发 concurrency 原图 image",
+    title: "公式与表格识别",
+    keywords: "formula 公式 表格 table 转换 并发 concurrency 原图 image",
   },
   {
     id: "settings-highlight-colors",
@@ -167,7 +173,7 @@ export const settingsDestinations: SettingsDestination[] = [
   {
     id: "settings-annotation-migration",
     tab: "diagnostics",
-    title: "旧版批注数据迁移",
+    title: "旧版批注迁移",
     keywords: "迁移 migration 批注 旧版 排序",
   },
   {

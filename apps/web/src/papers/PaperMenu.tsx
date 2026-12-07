@@ -92,6 +92,94 @@ export interface PaperMenuActions {
   addAttachment?: (doc: Document, kind: "file" | "link") => void;
 }
 
+/** Check categories for the documents; they all belong to one library. */
+export function CategorySubmenu({
+  kind,
+  docs,
+  onNew,
+}: {
+  kind: keyof typeof kits;
+  docs: Document[];
+  onNew: () => void;
+}) {
+  const K = kits[kind];
+  const library = docs[0]?.library ?? "papers";
+  const all = useReaderStore((s) => s.documents);
+  const prefs = useReaderStore((s) => s.libraryPreferences[library]) || {};
+  const categories = paperCategories(
+    prefs,
+    all.filter((d) => d.library === library),
+  );
+  return (
+    <K.Sub>
+      <K.SubTrigger>分类</K.SubTrigger>
+      <K.SubContent className="max-h-80 min-w-44">
+        {flattenCategories(categoryTree(categories)).map((node) => {
+          const { name } = node;
+          const inside = docs.every((d) =>
+            d.folders.some((f) => f.toLowerCase() === name.toLowerCase()),
+          );
+          return (
+            <K.Checkbox
+              key={name}
+              checked={inside}
+              onCheckedChange={() =>
+                void (inside
+                  ? removeFromCategory(docs, name)
+                  : addToCategory(docs, name))
+              }
+            >
+              <span
+                className="truncate"
+                style={{ paddingLeft: node.depth * 12 }}
+              >
+                {node.label}
+              </span>
+            </K.Checkbox>
+          );
+        })}
+        {categories.length > 0 && <K.Separator />}
+        <K.Item onClick={onNew}>
+          <FolderPlus />
+          新建分类并放入…
+        </K.Item>
+      </K.SubContent>
+    </K.Sub>
+  );
+}
+
+export function ReadingStatusSubmenu({
+  kind,
+  docs,
+}: {
+  kind: keyof typeof kits;
+  docs: Document[];
+}) {
+  const K = kits[kind];
+  const status = docs.every((d) => d.readingStatus === docs[0].readingStatus)
+    ? docs[0].readingStatus
+    : "";
+  return (
+    <K.Sub>
+      <K.SubTrigger>阅读状态</K.SubTrigger>
+      <K.SubContent>
+        <K.RadioGroup
+          value={status}
+          onValueChange={(value: string) =>
+            void setReadingStatus(docs, value as ReadingStatus)
+          }
+        >
+          {(Object.keys(statusLabels) as ReadingStatus[]).map((key) => (
+            <K.Radio key={key} value={key}>
+              {statusLabels[key]}
+            </K.Radio>
+          ))}
+        </K.RadioGroup>
+      </K.SubContent>
+    </K.Sub>
+  );
+}
+
 /** Menu items for one paper, or for every picked paper when it is picked. */
 export function PaperMenuItems({
   kind,
@@ -110,16 +198,9 @@ export function PaperMenuItems({
   const K = kits[kind];
   const all = useReaderStore((s) => s.documents);
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
-  const categories = paperCategories(
-    prefs,
-    all.filter((d) => d.library === "papers"),
-  );
   const tags = paperTags(all.filter((d) => d.library === "papers"));
   const one = docs.length === 1 ? docs[0] : undefined;
   const starred = docs.every((d) => d.favorite);
-  const status = docs.every((d) => d.readingStatus === docs[0].readingStatus)
-    ? docs[0].readingStatus
-    : "";
   const pinKey = one ? `doc:${one.id}` : "";
   const link = one ? paperLink(one.metadata) : "";
   return (
@@ -151,40 +232,11 @@ export function PaperMenuItems({
       )}
       {kind === "dropdown" && (
         <>
-          <K.Sub>
-            <K.SubTrigger>分类</K.SubTrigger>
-            <K.SubContent className="max-h-80 min-w-44">
-              {flattenCategories(categoryTree(categories)).map((node) => {
-                const { name } = node;
-                const inside = docs.every((d) =>
-                  d.folders.some((f) => f.toLowerCase() === name.toLowerCase()),
-                );
-                return (
-                  <K.Checkbox
-                    key={name}
-                    checked={inside}
-                    onCheckedChange={() =>
-                      void (inside
-                        ? removeFromCategory(docs, name)
-                        : addToCategory(docs, name))
-                    }
-                  >
-                    <span
-                      className="truncate"
-                      style={{ paddingLeft: node.depth * 12 }}
-                    >
-                      {node.label}
-                    </span>
-                  </K.Checkbox>
-                );
-              })}
-              {categories.length > 0 && <K.Separator />}
-              <K.Item onClick={() => actions.newCategory(docs)}>
-                <FolderPlus />
-                新建分类并放入…
-              </K.Item>
-            </K.SubContent>
-          </K.Sub>
+          <CategorySubmenu
+            kind={kind}
+            docs={docs}
+            onNew={() => actions.newCategory(docs)}
+          />
           <K.Sub>
             <K.SubTrigger>标签</K.SubTrigger>
             <K.SubContent className="max-h-80 min-w-44">
@@ -207,23 +259,7 @@ export function PaperMenuItems({
               </K.Item>
             </K.SubContent>
           </K.Sub>
-          <K.Sub>
-            <K.SubTrigger>阅读状态</K.SubTrigger>
-            <K.SubContent>
-              <K.RadioGroup
-                value={status}
-                onValueChange={(value: string) =>
-                  void setReadingStatus(docs, value as ReadingStatus)
-                }
-              >
-                {(Object.keys(statusLabels) as ReadingStatus[]).map((key) => (
-                  <K.Radio key={key} value={key}>
-                    {statusLabels[key]}
-                  </K.Radio>
-                ))}
-              </K.RadioGroup>
-            </K.SubContent>
-          </K.Sub>
+          <ReadingStatusSubmenu kind={kind} docs={docs} />
         </>
       )}
       {one && one.type === "pdf" && actions.addAttachment && (
@@ -251,7 +287,7 @@ export function PaperMenuItems({
           <K.Separator />
           <K.Item onClick={() => void reparseDocument(one)}>
             <RefreshCw />
-            重新解析
+            重新识别
           </K.Item>
           {kind === "dropdown" && (
             <>

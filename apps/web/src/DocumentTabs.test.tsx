@@ -159,7 +159,7 @@ it("warns before discarding a background draft and disposes only the explicitly 
   await click("Beta");
   await click("关闭标签页：Alpha");
   expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
-  await click("返回阅读");
+  await click("Close");
   expect(fixture.unmounts).toEqual([]);
   await click("关闭标签页：Alpha");
   await click("关闭标签页");
@@ -284,7 +284,7 @@ it("keeps every tab if a group contains a saving document, and identifies affect
     "批注正在保存",
   );
   expect(useReaderStore.getState().tabIds).toHaveLength(3);
-  await click("返回阅读");
+  await click("Close");
   remove();
 });
 it("closes a background tab with the middle button and restores keyboard focus to the active tab", async () => {

@@ -1,9 +1,8 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   AlertDialog,
   AlertDialogAction,
-  AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
@@ -19,7 +18,6 @@ declare global {
 }
 
 export function MigrationConfirmation() {
-  const cancelRef = useRef<HTMLButtonElement>(null);
   const resume = new URLSearchParams(location.search).has("resume");
   const [pending, setPending] = useState(false);
   const [previewResult, setPreviewResult] = useState("");
@@ -52,24 +50,21 @@ export function MigrationConfirmation() {
           if (!open) decide(false);
         }}
       >
-        <AlertDialogContent initialFocus={cancelRef}>
+        <AlertDialogContent showCloseButton={!pending}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               {resume ? "继续迁移 Reader 数据？" : "迁移 Reader 数据？"}
             </AlertDialogTitle>
             <AlertDialogDescription>
+              请先退出旧版 Reader。
               {resume
-                ? "上次迁移尚未完成。确认后将继续迁移，并校验已复制的数据。"
-                : "检测到旧 Reader 的书库或配置。确认后将复制到 NeoRead，并校验迁移结果。"}
+                ? "上次迁移还未完成，确认后将继续把数据复制到 NeoRead。"
+                : "发现旧版 Reader 的书库和配置，确认后会复制到 NeoRead。"}
               <br />
-              迁移是可选的，旧数据会保留。可以跳过并继续使用
-              NeoRead，之后在设置中自行导入或迁移书库。迁移前请先退出旧 Reader。
+              原有数据会完整保留。你也可以先跳过，之后再在设置中迁移。
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel ref={cancelRef} disabled={pending}>
-              暂不迁移
-            </AlertDialogCancel>
+          <AlertDialogFooter variant="action">
             <AlertDialogAction disabled={pending} onClick={() => decide(true)}>
               {resume ? "继续迁移" : "迁移并启动"}
             </AlertDialogAction>

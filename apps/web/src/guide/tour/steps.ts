@@ -29,6 +29,8 @@ export interface TourState {
   library?: "paper" | "book";
   reading: boolean;
   readingModes: boolean;
+  /** The open PDF still offers the parallel mode the tour demonstrates. */
+  parallelMode?: boolean;
   pdfReading?: boolean;
   parallel?: boolean;
   sourceBlock?: boolean;
@@ -319,7 +321,7 @@ export const tourSteps: TourStep[] = [
         ? closeDeck()
         : {
             title: "为任务选择模型",
-            body: "问答需要推理，选能力强的模型；翻译调用量大，选快速模型即可，Effort 也可以调低。保持默认也能使用。设置好后，点击右上角关闭。",
+            body: "问答建议选能力更强的模型；翻译消耗较多，选快速模型就行，思考强度也可以调低。保持默认也能直接用，调好后点右上角关闭。",
             click: [
               tour("task-models"),
               `${tour("settings")} > [data-slot="dialog-close"]`,
@@ -338,7 +340,7 @@ export const tourSteps: TourStep[] = [
         ? closeDeck()
         : {
             title: s.primaryReady ? "Agent 已就绪" : "稍后配置 Agent",
-            body: "关闭设置，接下来了解导入入口并体验示例论文。",
+            body: "关闭设置，接下来用示例论文快速体验一下。",
             next: "关闭设置并继续",
             nextTarget: `${tour("settings")} > [data-slot="dialog-close"]`,
             click: [`${tour("settings")} > [data-slot="dialog-close"]`],
@@ -371,8 +373,8 @@ export const tourSteps: TourStep[] = [
     id: "import-dialog",
     done: (s) => !s.importDialog,
     view: () => ({
-      title: "粘贴链接或选择 PDF",
-      body: "NeoRead 支持导入本地 pdf、粘贴论文链接、arXiv 编号，也可以选择直接从 Zotero 中迁移完整的论文库。\n**可以在新手引导结束后，导入自己的论文，接下来直接用示例论文演示。**",
+      title: "导入论文",
+      body: "支持拖入 PDF、粘贴链接或 arXiv 编号，也能从 Zotero 一键导入。我们先用示例论文体验一下。",
       focus: [tour("import-dialog")],
       click: [closeImport],
       pointer: { gesture: "click", target: closeImport },
@@ -388,8 +390,8 @@ export const tourSteps: TourStep[] = [
         s.library === "book"
           ? "点击封面开始阅读。"
           : s.examplePaper
-            ? "**双击示例论文 Attention Is All You Need** 开始阅读。这篇论文已完成解析和中文翻译，可以直接体验阅读功能。"
-            : "**双击论文**开始阅读。论文解析完成后即可打开，翻译会在后台继续。",
+            ? "**双击示例论文 Attention Is All You Need** 开始阅读，正文和中文译文都已准备好。"
+            : "**双击论文**开始阅读。处理完就能先看原文，翻译会在后台继续。",
       click: [s.libraryTarget ?? libraryItem],
       pointer: {
         gesture: s.library === "book" ? "click" : "double",
@@ -400,7 +402,9 @@ export const tourSteps: TourStep[] = [
   {
     id: "modes",
     done: (s) => !!s.pdfReading && !!s.parallel,
-    skip: (s) => !s.readingModes,
+    // A document in the reader's first language keeps only the original and
+    // reflow, so there is no 对照 to demonstrate.
+    skip: (s) => !s.readingModes || (!!s.pdfReading && !s.parallelMode),
     back: (s) => (!s.reading && s.library ? "open" : undefined),
     view: (s) =>
       s.pdfReading
@@ -427,7 +431,7 @@ export const tourSteps: TourStep[] = [
       s.blockFocused
         ? {
             title: "聚焦原文段落",
-            body: "原文段落已聚焦，右侧译文也定位到对应段落。阅读时可以点击其他段落，继续对照查看。",
+            body: "这段原文已聚焦，右侧译文也同步对齐了。阅读时点任意段落都可以这样对照。",
             focus: [
               tour("source-block"),
               "[data-translation-block][data-focused]",
@@ -437,13 +441,13 @@ export const tourSteps: TourStep[] = [
         : s.sourceBlock
           ? {
               title: "聚焦原文段落",
-              body: "点击鼠标指向的原文段落，聚焦这一段，并让右侧译文定位到对应内容。",
+              body: "点击这段原文，右侧译文会自动滚到对应位置。",
               click: [tour("source-block")],
               pointer: { gesture: "click", target: tour("source-block") },
             }
           : {
-              title: "准备段落演示",
-              body: "段落加载后，会在这里演示原文与译文的聚焦效果。",
+              title: "正在加载页面",
+              body: "页面加载好后，就可以点击段落体验对照聚焦。",
             },
   },
   {
@@ -454,7 +458,7 @@ export const tourSteps: TourStep[] = [
       s.assistant
         ? {
             title: "向 AI 提问",
-            body: "选中文字后，在浮动工具栏点「问 AI」，回答会出现在这里。也可以引用多段文字，或直接在输入框提问。点击输入框继续。",
+            body: "选中文字点「问 AI」，回答就会出现在这里；也可以引用多段文字，或直接在下方提问。点输入框继续。",
             focus: [tour("assistant")],
             click: [tour("compose")],
             advanceOn: tour("compose"),

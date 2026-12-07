@@ -355,7 +355,7 @@ describe("tour steps", () => {
       libraryTarget,
     }).view;
     expect(view?.body).toContain("Attention Is All You Need");
-    expect(view?.body).toContain("已完成解析和中文翻译");
+    expect(view?.body).toContain("正文和中文译文都已准备好");
     expect(view?.click).toEqual([libraryTarget]);
     expect(view?.pointer).toMatchObject({
       gesture: "double",
@@ -383,6 +383,7 @@ it("requires parallel mode before demonstrating source block focus", () => {
   const reading = {
     reading: true,
     readingModes: true,
+    parallelMode: true,
     pdfReading: true,
     library: "paper" as const,
   };
@@ -423,6 +424,17 @@ it("requires parallel mode before demonstrating source block focus", () => {
       parallel: true,
     }).id,
   ).toBe("assistant");
+});
+
+it("skips the mode demonstration for a first-language PDF", () => {
+  const reading = {
+    reading: true,
+    readingModes: true,
+    parallelMode: false,
+    pdfReading: true,
+    library: "paper" as const,
+  };
+  expect(at(index("modes"), reading).id).toBe("focus-block");
 });
 
 it("only offers 下一步 at Agent configuration and permits continuing without a model", () => {

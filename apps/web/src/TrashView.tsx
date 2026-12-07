@@ -141,7 +141,7 @@ export function TrashView({
               彻底删除 {purging?.length ?? 0} 份？
             </AlertDialogTitle>
             <AlertDialogDescription>
-              将删除书库中的副本、附件、批注、笔记、对话和阅读记录，无法恢复。导入前的原始文件不受影响。
+              彻底删除后，批注、笔记和对话都无法恢复。电脑里原来的文件不受影响。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter variant="action">

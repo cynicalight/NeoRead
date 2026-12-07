@@ -63,10 +63,7 @@ export function LibraryFilterBar({
   count: number;
 }) {
   const tags = libraryTags(documents);
-  const changed =
-    filters.format !== "all" ||
-    filters.reading !== "all" ||
-    filters.tags.length > 0;
+  const changed = filters.format !== "all" || filters.tags.length > 0;
   return (
     <div className="library-filter-bar">
       <Choice
@@ -74,17 +71,6 @@ export function LibraryFilterBar({
         value={filters.format}
         options={{ all: "全部格式", epub: "EPUB", pdf: "PDF" }}
         onChange={(format) => onChange({ ...filters, format })}
-      />
-      <Choice
-        label="阅读状态筛选"
-        value={filters.reading}
-        options={{
-          all: "全部阅读状态",
-          unread: "未读",
-          reading: "阅读中",
-          finished: "已读完",
-        }}
-        onChange={(reading) => onChange({ ...filters, reading })}
       />
       <Select
         multiple

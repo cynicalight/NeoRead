@@ -47,6 +47,7 @@ import { installTranslationSelectionHighlight } from "./selection-highlight";
 import { epubBlocksAt } from "./epub-links";
 import { ReadingSync } from "../readers/pdf-reading";
 import { animatePDFScroll } from "../readers/pdf-scroll";
+import { layoutSettled } from "../motion";
 import { isSelectionToolbar } from "../readers/selection-anchor";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
 import { defaultTheme } from "@neoread/core";
@@ -59,7 +60,7 @@ import {
 } from "./translation-block-actions";
 import { originalAssets, paragraphTools } from "./paragraph-tools";
 import { useStableHandlers } from "./useStableHandlers";
-import { addFigureNoteAnchors, figureNotes } from "../readers/figure-notes";
+import { figureNotes } from "../readers/figure-notes";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
 
@@ -87,9 +88,12 @@ export function EPUBReadingView({
   toolbarHost,
   processing,
   readingMode,
+  nativeLanguage = false,
   onReadingModeChange,
 }: ComponentProps<typeof ReaderView> & {
   readingMode: ReadingMode;
+  /** The book is already in the reader's first language: source only. */
+  nativeLanguage?: boolean;
   onReadingModeChange: (mode: ReadingMode) => void;
   toolbarHost?: HTMLElement | null;
   autoCenterHost?: HTMLElement | null;
@@ -199,9 +203,9 @@ export function EPUBReadingView({
   const dragging = useRef(false);
   const [focusedBlock, setFocusedBlock] = useState<string>();
   const hoverOwner = useRef<"source" | "translation" | undefined>(undefined);
-  const paragraphHover = useRef<
-    TranslationHover<EPUBReadingBlock> | undefined
-  >(undefined);
+  const paragraphHover = useRef<TranslationHover<EPUBReadingBlock> | undefined>(
+    undefined,
+  );
   useEffect(() => {
     if (reflow) return;
     const value = new TranslationHover<EPUBReadingBlock>(
@@ -236,6 +240,7 @@ export function EPUBReadingView({
   }, [reflow, doc.id]);
   useEffect(() => {
     paragraphHover.current?.refresh();
+    engine.current?.refreshBlockTools?.();
   }, [translations, processing?.enabled, processing?.status]);
   const pressedBlock = useRef<{ id: string; x: number; y: number }>(undefined);
   // An explicit block focus owns both panes until its motion settles.
@@ -505,7 +510,7 @@ export function EPUBReadingView({
       ),
     );
   };
-  const go = async (location: DocumentLocation) => {
+  const go = async (location: DocumentLocation, jump = false) => {
     if (location.type !== "epub") return;
     settled.cancel();
     clear();
@@ -526,7 +531,31 @@ export function EPUBReadingView({
     pinAnchor(location);
     setChapter(location.href.split("#")[0]);
     const block = epubBlocksAt(location, live.current.blocks)[0];
-    if (block) follow(block.id);
+    if (!block) return;
+    follow(block.id, 0.5, jump);
+    if (!jump) return;
+    // Translations far off screen carry estimated heights (content-visibility);
+    // place the paragraph again once the jump has laid them out.
+    const operation = translationMotion.current;
+    await layoutSettled();
+    if (operation === translationMotion.current) follow(block.id, 0.5, true);
+  };
+  // Like PDF: jump to the chapter first, so a paragraph far away is laid out
+  // and measured truly, then focus it.
+  const focusLocation = async (location: DocumentLocation) => {
+    await go(location);
+    if (location.type !== "epub") return;
+    const block = epubBlocksAt(location, live.current.blocks)[0];
+    if (!block) return;
+    const operation = translationMotion.current;
+    await layoutSettled();
+    if (operation !== translationMotion.current) return;
+    focusBlock(
+      block.id,
+      live.current.mode === "translation" && !live.current.reflow
+        ? "translation"
+        : "source",
+    );
   };
   const step = async (direction: number) => {
     if (live.current.mode !== "translation" || live.current.reflow) {
@@ -594,9 +623,6 @@ export function EPUBReadingView({
     if (!host) return;
     return installTranslationSelectionHighlight(host);
   }, [chapter, mode]);
-  useEffect(() => {
-    if (pane.current) return addFigureNoteAnchors(pane.current);
-  }, [mode]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),
     [annotations, blocks],
@@ -803,7 +829,9 @@ export function EPUBReadingView({
       .then(refreshChapter)
       .catch((e) => toast.error(e.message));
   };
-  const toolbar = (
+  // A book in the reader's first language has nothing to translate or compare:
+  // its only mode is the original, so the toolbar offers nothing.
+  const toolbar = nativeLanguage ? null : (
     <div className="translation-toolbar">
       <BookChapterControls
         documentId={doc.id}
@@ -850,6 +878,8 @@ export function EPUBReadingView({
         }
         const overrides: Partial<ReaderAdapter> = {
           goTo: go,
+          focusLocation,
+          jumpToAnnotation: (location) => go(location, true),
           next: () => step(1),
           previous: () => step(-1),
           clearSelection: clear,
@@ -890,6 +920,23 @@ export function EPUBReadingView({
             return;
           }
           events.epubBlockAction?.(block, action);
+        },
+        // Reflowed translations sit under their source paragraph; their
+        // actions join that paragraph's hover capsule.
+        epubBlockTools: (block) => {
+          const { reflow, mode, translations, processing, assets } =
+            live.current;
+          if (!reflow || mode === "source" || block.image) return [];
+          return paragraphTools(
+            block,
+            translations.find((t) => t.blockId === block.id),
+            {
+              paused:
+                processing?.enabled === false ||
+                processing?.status === "paused",
+              ...assets,
+            },
+          ).map((tool) => ({ ...tool, run: () => rowEvents.retry(block.id) }));
         },
         epubBlocksChanged: (items) => {
           // Called while the reader inserts a chapter: measuring an empty
@@ -1114,6 +1161,7 @@ export function EPUBReadingView({
                     }
                     {...assets}
                     retry={() => retry(id)}
+                    inlineTools={false}
                   />,
                   node,
                   id,
@@ -1202,8 +1250,8 @@ export function EPUBReadingView({
             {!blocks.length && (
               <p className="translation-warning">
                 {processing?.status === "complete"
-                  ? "此书没有可翻译的正文文字"
-                  : "正在读取正文段落…"}
+                  ? "这本书没有可翻译的正文"
+                  : "正在加载正文…"}
               </p>
             )}
             {/* The pane is collapsed in source mode; skip its paragraphs. */}

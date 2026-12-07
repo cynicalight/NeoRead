@@ -104,14 +104,14 @@ func TestLibraryImportReportsEachFailureBoundary(t *testing.T) {
 		END`); err != nil {
 		t.Fatal(err)
 	}
-	batch := &libraryImportRequest{paths: []string{
+	batch := libraryImportRequest{Paths: []string{
 		filepath.Join(dir, "PRIVATE_MISSING_FILENAME.pdf"),
 		write("PRIVATE_INVALID_FILENAME.pdf", []byte("PRIVATE_PDF_CONTENT")),
 		write("PRIVATE_ORIGINAL_FILENAME.pdf", blocked),
 		write("PRIVATE_DATABASE_FILENAME.pdf", append(bytes.Clone(samplePDF), []byte("\n% database failure")...)),
 		write("PRIVATE_OK_FILENAME.pdf", samplePDF),
 	}}
-	raw, err := chat.callLibraryTool(ctx, "library_import", json.RawMessage("{}"), "trace", batch)
+	raw, err := chat.callLibraryTool(ctx, "library_import", json.RawMessage(jsonText(batch)), "trace")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,8 @@ func TestLibraryToolsReturnClassifiedErrors(t *testing.T) {
 		{"library_read", `{"side":"both"}`, "ALTER TABLE translations RENAME TO unavailable_translations", "read_translation", "translation_read_failed"},
 		{"library_annotations", "{}", `INSERT INTO annotations VALUES('bad','doc','{"kind":"note","note":42,"quote":"PRIVATE_ANNOTATION"}')`, "decode_annotations", "annotation_record_invalid"},
 		{"library_note", "{}", "ALTER TABLE document_notes RENAME TO unavailable_notes", "read_note", "paper_note_read_failed"},
-		{"library_import", "{}", "", "authorize", "import_authorization_missing"},
+		{"library_import", "{}", "", "validate_arguments", "invalid_import_arguments"},
+		{"library_import", `{"paths":["relative.pdf"]}`, "", "validate_arguments", "invalid_import_path"},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {
 			s := textFixture(t)
@@ -177,7 +178,7 @@ func TestLibraryToolsReturnClassifiedErrors(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			raw, err := chat.callLibraryTool(ctx, tc.tool, json.RawMessage(tc.args), "trace", nil)
+			raw, err := chat.callLibraryTool(ctx, tc.tool, json.RawMessage(tc.args), "trace")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -210,7 +211,7 @@ func TestLibrarySearchReportsUnreadableDocumentsAndKeepsMatches(t *testing.T) {
 	}
 	logs, ctx := libraryToolTestLogs(t, s)
 	chat := &chatInput{server: s, piRunID: "chat-run"}
-	raw, err := chat.callLibraryTool(ctx, "library_search", json.RawMessage(`{"query":"transactions"}`), "trace", nil)
+	raw, err := chat.callLibraryTool(ctx, "library_search", json.RawMessage(`{"query":"transactions"}`), "trace")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +235,7 @@ func TestLibraryToolCancellationRecordsTerminalOutcome(t *testing.T) {
 	ctx, cancel := context.WithCancel(root)
 	cancel()
 	chat := &chatInput{server: s, piRunID: "chat-run"}
-	if _, err := chat.callLibraryTool(ctx, "library_status", json.RawMessage("{}"), "trace", nil); err != context.Canceled {
+	if _, err := chat.callLibraryTool(ctx, "library_status", json.RawMessage("{}"), "trace"); err != context.Canceled {
 		t.Fatalf("unexpected cancel error: %v", err)
 	}
 	events := libraryToolExportedEvents(t, logs, s.Store.Root)

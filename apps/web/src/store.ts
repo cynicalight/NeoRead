@@ -95,24 +95,19 @@ export const useReaderStore = create<{
     }),
   openMany: (documents) => {
     ++openRevision;
-    const before = get();
-    const apply = () =>
-      set((state) => {
-        if (!documents.length) return state;
-        const active = documents[0];
-        return {
-          ...sessionPatch(
-            state.theme,
-            [...new Set([...state.tabIds, ...documents.map((d) => d.id)])],
-            active,
-          ),
-          visitedTabs: [...new Set([...state.visitedTabs, active.id])],
-          sessionReady: true,
-        };
-      });
-    // Leaving the library animates its tray into the reader's.
-    if (before.active || !documents.length) apply();
-    else trayTransition(apply);
+    set((state) => {
+      if (!documents.length) return state;
+      const active = documents[0];
+      return {
+        ...sessionPatch(
+          state.theme,
+          [...new Set([...state.tabIds, ...documents.map((d) => d.id)])],
+          active,
+        ),
+        visitedTabs: [...new Set([...state.visitedTabs, active.id])],
+        sessionReady: true,
+      };
+    });
   },
   closeTab: (id) => get().closeTabs([id]),
   moveTab: (id, index) =>
@@ -246,22 +241,17 @@ export const useReaderStore = create<{
     }),
   open: (active) => {
     ++openRevision;
-    const before = get();
-    const apply = () =>
-      set((state) => ({
-        ...sessionPatch(
-          state.theme,
-          active ? [...new Set([...state.tabIds, active.id])] : state.tabIds,
-          active,
-        ),
-        visitedTabs: active
-          ? [...new Set([...state.visitedTabs, active.id])]
-          : state.visitedTabs,
-        sessionReady: true,
-      }));
-    // Entering or leaving the library morphs its tray into the reader's.
-    if (!active !== !before.active) trayTransition(apply);
-    else apply();
+    set((state) => ({
+      ...sessionPatch(
+        state.theme,
+        active ? [...new Set([...state.tabIds, active.id])] : state.tabIds,
+        active,
+      ),
+      visitedTabs: active
+        ? [...new Set([...state.visitedTabs, active.id])]
+        : state.visitedTabs,
+      sessionReady: true,
+    }));
   },
   setTheme: (patch) =>
     set((state) => ({ theme: { ...state.theme, ...patch } })),
@@ -318,7 +308,7 @@ let pendingFolderMove: Promise<void> | undefined;
 /** Apply locally at once; writes are serialized so the last change wins. */
 export function updateLibraryPreferences(
   patch: Partial<LibraryPreferences>,
-  move?: { from: string; to?: string },
+  move?: { library: LibraryMode; from: string; to?: string },
 ) {
   const state = useReaderStore.getState();
   const next = { ...state.libraryPreferences, ...patch };
@@ -332,10 +322,10 @@ export function updateLibraryPreferences(
       await dependency;
       if (move)
         await api.changeLibraryFolder(
-          "papers",
+          move.library,
           move.from,
           move.to,
-          next.papers,
+          next[move.library],
         );
       else await api.saveLibraryPreferences(next);
     });

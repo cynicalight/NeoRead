@@ -301,7 +301,7 @@ it("groups proxy settings and log export under diagnostics without a network tab
   const panel = input("代理地址").closest('[role="tabpanel"]')!;
   expect(panel.getAttribute("aria-labelledby")).toBe(diagnostics.id);
   expect(panel.textContent).toContain("chatgpt.com/robots.txt");
-  expect(panel.textContent).toContain("重新识别论文标题，并查找论文信息");
+  expect(panel.textContent).toContain("刷新论文信息");
   const startButton = Array.from(
     panel.querySelectorAll<HTMLButtonElement>("button"),
   ).find((button) => button.textContent === "开始")!;
@@ -479,7 +479,7 @@ it("keeps selection auto-copy opt-in and lets reading settings toggle it", async
   }
 });
 
-it("rechecks a saved API model with a per-stage wait limit without changing configuration", async () => {
+it("rechecks a saved API model without changing configuration", async () => {
   config.api = { url: "https://api.example.com", model: "", hasKey: true };
   listed = { "slow-model": true };
   config.capabilities = {
@@ -495,31 +495,17 @@ it("rechecks a saved API model with a per-stage wait limit without changing conf
   const retry = () =>
     host.querySelector<HTMLButtonElement>('[aria-label="重新检测 slow-model"]');
   expect(retry()).not.toBeNull();
-  await type("检测等待上限（秒）", "120");
-  await act(async () => retry()!.click());
-  expect(api.testAI).toHaveBeenCalledWith("api", "text", "slow-model", 120);
-  expect(api.testAI).toHaveBeenCalledWith("api", "vision", "slow-model", 120);
-  expect(retry()).not.toBeNull();
-  await type("检测等待上限（秒）", "601");
-  expect(retry()!.disabled).toBe(true);
-  await type("检测等待上限（秒）", "0");
-  vi.mocked(api.testAI).mockClear();
   await act(async () => retry()!.click());
   expect(api.testAI).toHaveBeenCalledWith("api", "text", "slow-model");
+  expect(api.testAI).toHaveBeenCalledWith("api", "vision", "slow-model");
+  expect(retry()).not.toBeNull();
   expect(api.saveAIConfig).not.toHaveBeenCalled();
 }, 30_000);
 
-it("shows the latest first-output observations including zero, without inventing missing timings", async () => {
+it("keeps saved failure details out of the model row", async () => {
   config.api = { url: "https://api.example.com", model: "", hasKey: true };
   listed = { observed: true, old: false };
   config.capabilities = {
-    "api:observed": {
-      text: true,
-      vision: true,
-      checkedAt: "saved",
-      textFirstOutputMs: 0,
-      visionFirstOutputMs: 1250,
-    },
     "api:old": {
       text: false,
       vision: false,
@@ -530,14 +516,15 @@ it("shows the latest first-output observations including zero, without inventing
   await act(async () => root.render(<Settings open onOpenChange={() => {}} />));
   await openAPI();
   const rows = host.querySelectorAll(".api-model-list li");
-  expect(rows[0].textContent).toContain("文本首输出 0.00 s");
-  expect(rows[0].textContent).toContain("图片首输出 1.25 s");
-  expect(rows[1].textContent).not.toContain("首输出");
-  expect(rows[1].textContent).toContain("连接失败");
+  // Failure details live in the status icon's tooltip, not inline.
+  expect(rows[1].textContent).not.toContain("连接失败");
+  expect(
+    rows[1].querySelector('[aria-label="文本推理：未通过"]'),
+  ).not.toBeNull();
 });
 
 it.each(["text", "vision"] as const)(
-  "does not show stale observations after a %s request fails",
+  "marks the model failed after a %s request fails",
   async (failedStage) => {
     config.api = { url: "https://api.example.com", model: "", hasKey: true };
     listed = { observed: true };
@@ -546,8 +533,6 @@ it.each(["text", "vision"] as const)(
         text: true,
         vision: true,
         checkedAt: "saved",
-        textFirstOutputMs: 1234,
-        visionFirstOutputMs: 2345,
       },
     };
     vi.mocked(api.testAI).mockImplementation(async (_provider, stage) => {
@@ -557,7 +542,6 @@ it.each(["text", "vision"] as const)(
         vision: false,
         checkedAt: "new",
         pendingVision: true,
-        textFirstOutputMs: 100,
       };
     });
     await act(async () =>
@@ -570,11 +554,11 @@ it.each(["text", "vision"] as const)(
         .click(),
     );
     const row = host.querySelector(".api-model-list li")!;
-    expect(row.textContent).toContain("Failed to fetch");
-    expect(row.textContent).not.toContain("1.23 s");
-    expect(row.textContent).not.toContain("2.35 s");
-    if (failedStage === "text") expect(row.textContent).not.toContain("首输出");
-    else expect(row.textContent).toContain("文本首输出 0.10 s");
+    expect(
+      row.querySelector(
+        `[aria-label="${failedStage === "text" ? "文本推理" : "图片理解"}：未通过"]`,
+      ),
+    ).not.toBeNull();
   },
 );
 
@@ -694,7 +678,7 @@ it("saves the last navigated ready agent when the previous save is still running
   const navigate = async (key: string) => {
     await act(async () => {
       host
-        .querySelector('[role="radiogroup"]')!
+        .querySelector('[role="radiogroup"][aria-label="Agent"]')!
         .dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
     });
   };
@@ -713,7 +697,7 @@ it("saves the last navigated ready agent when the previous save is still running
 
 it.each([
   ["自动复制选中文字", "autoCopySelection"],
-  ["原文译文悬停关联", "linkTranslationAnnotations"],
+  ["悬停时对照原文和译文", "linkTranslationAnnotations"],
   ["点击段落聚焦", "blockFocus"],
 ] as const)("changes %s only when its switch is clicked", async (name, key) => {
   const theme = useReaderStore.getState().theme;

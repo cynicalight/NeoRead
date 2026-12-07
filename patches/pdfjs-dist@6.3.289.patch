@@ -1,8 +1,63 @@
 diff --git a/build/pdf.mjs b/build/pdf.mjs
-index c55a629aa4482ce73d02e19d4e5eddeba8976e97..06fe7cbb30749e66b6409ac7cccbdc0a2a128dfb 100644
+index c55a629aa4482ce73d02e19d4e5eddeba8976e97..8e05933e4fe0c39851d7c7616092766764777d57 100644
 --- a/build/pdf.mjs
 +++ b/build/pdf.mjs
-@@ -10905,6 +10905,30 @@ const LINE_JOIN_STYLES = ["miter", "round", "bevel"];
+@@ -9876,12 +9876,24 @@ class WebGPU {
+         return false;
+       }
+       this.#preferredFormat = navigator.gpu.getPreferredCanvasFormat();
+-      this.#device = await adapter.requestDevice();
++      const device = await adapter.requestDevice();
++      device.lost.then(() => {
++        if (this.#device === device) {
++          this.reset();
++        }
++      });
++      this.#device = device;
+       return true;
+     } catch {
++      this.#initPromise = null;
+       return false;
+     }
+   }
++  reset() {
++    this.#device = null;
++    this.#meshPipeline = null;
++    this.#initPromise = null;
++  }
+   init() {
+     return this.#initPromise ||= this.#initGPU();
+   }
+@@ -10020,6 +10032,9 @@ function loadMeshShader() {
+ function drawMeshWithGPU(posData, colData, vertexCount, context, backgroundColor, paddedWidth, paddedHeight, borderSize) {
+   return _webGPU.draw(posData, colData, vertexCount, context, backgroundColor, paddedWidth, paddedHeight, borderSize);
+ }
++function resetGPU() {
++  _webGPU.reset();
++}
+ 
+ ;// ./src/display/pattern_helper.js
+ 
+@@ -10323,9 +10338,16 @@ class MeshShadingPattern extends BaseShadingPattern {
+     const paddedWidth = width + BORDER_SIZE * 2;
+     const paddedHeight = height + BORDER_SIZE * 2;
+     const tmpCanvas = canvasFactory.create(paddedWidth, paddedHeight);
++    let drawnWithGPU = false;
+     if (isGPUReady() && this._vertexCount > 48) {
+-      tmpCanvas.context.drawImage(drawMeshWithGPU(this._posData, this._colData, this._vertexCount, context, backgroundColor, paddedWidth, paddedHeight, BORDER_SIZE), 0, 0);
+-    } else {
++      try {
++        tmpCanvas.context.drawImage(drawMeshWithGPU(this._posData, this._colData, this._vertexCount, context, backgroundColor, paddedWidth, paddedHeight, BORDER_SIZE), 0, 0);
++        drawnWithGPU = true;
++      } catch {
++        resetGPU();
++      }
++    }
++    if (!drawnWithGPU) {
+       const data = tmpCanvas.context.createImageData(width, height);
+       if (backgroundColor) {
+         const bytes = data.data;
+@@ -10905,7 +10927,34 @@ const LINE_JOIN_STYLES = ["miter", "round", "bevel"];
  const NORMAL_CLIP = {};
  const EO_CLIP = {};
  class CanvasGraphics {
@@ -31,9 +86,13 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..06fe7cbb30749e66b6409ac7cccbdc0a
 +    }
 +  }
    static #SCALE_MATRIX = null;
++  // Constant alpha of enclosing transparency groups painted in place.
++  #groupAlpha = 1;
++  #groupAlphaStack = [];
    #knockoutGroupLevel = 0;
    #knockoutElementDepth = 0;
-@@ -10973,7 +10997,7 @@ class CanvasGraphics {
+   #knockoutTempCanvasEntry = null;
+@@ -10973,7 +11022,7 @@ class CanvasGraphics {
      const width = this.ctx.canvas.width;
      const height = this.ctx.canvas.height;
      const savedFillStyle = this.ctx.fillStyle;
@@ -42,7 +101,16 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..06fe7cbb30749e66b6409ac7cccbdc0a
      this.ctx.fillRect(0, 0, width, height);
      this.ctx.fillStyle = savedFillStyle;
      if (transparency) {
-@@ -11108,7 +11132,7 @@ class CanvasGraphics {
+@@ -11075,6 +11124,8 @@ class CanvasGraphics {
+     }
+   }
+   endDrawing() {
++    this.#groupAlpha = 1;
++    this.#groupAlphaStack.length = 0;
+     this.#restoreInitialState();
+     for (const canvas of this.smaskGroupCanvases) {
+       this.canvasFactory.destroy(canvas);
+@@ -11108,7 +11159,7 @@ class CanvasGraphics {
      this.#drawFilter();
    }
    #drawFilter() {
@@ -51,7 +119,7 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..06fe7cbb30749e66b6409ac7cccbdc0a
        const hcmFilterId = this.filterFactory.addHCMFilter(this.pageColors.foreground, this.pageColors.background);
        if (hcmFilterId !== "none") {
          const savedFilter = this.ctx.filter;
-@@ -11198,7 +11222,10 @@ class CanvasGraphics {
+@@ -11198,7 +11249,10 @@ class CanvasGraphics {
        width,
        height
      } = img;
@@ -63,7 +131,21 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..06fe7cbb30749e66b6409ac7cccbdc0a
      const isPatternFill = this.current.patternFill;
      const currentTransform = getCurrentTransform(ctx);
      let cache, cacheKey, scaled, maskCanvas;
-@@ -11870,6 +11897,7 @@ class CanvasGraphics {
+@@ -11333,11 +11387,11 @@ class CanvasGraphics {
+           break;
+         case "CA":
+           this.dependencyTracker?.recordSimpleData("strokeAlpha", opIdx);
+-          this.current.strokeAlpha = value;
++          this.current.strokeAlpha = value * this.#groupAlpha;
+           break;
+         case "ca":
+           this.dependencyTracker?.recordSimpleData("fillAlpha", opIdx);
+-          this.ctx.globalAlpha = this.current.fillAlpha = value;
++          this.ctx.globalAlpha = this.current.fillAlpha = value * this.#groupAlpha;
+           break;
+         case "BM":
+           this.dependencyTracker?.recordSimpleData("globalCompositeOperation", opIdx);
+@@ -11870,6 +11924,7 @@ class CanvasGraphics {
      this.ctx.closePath();
    }
    stroke(opIdx, path, consumePath = true) {
@@ -71,7 +153,7 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..06fe7cbb30749e66b6409ac7cccbdc0a
      const started = consumePath && this.#beginKnockoutElement(this.current.strokeAlpha);
      const ctx = this.ctx;
      const strokeColor = this.current.strokeColor;
-@@ -11901,6 +11929,7 @@ class CanvasGraphics {
+@@ -11901,6 +11956,7 @@ class CanvasGraphics {
      this.stroke(opIdx, path);
    }
    fill(opIdx, path, consumePath = true) {
@@ -79,7 +161,7 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..06fe7cbb30749e66b6409ac7cccbdc0a
      const started = consumePath && this.#beginKnockoutElement(this.current.fillAlpha);
      const ctx = this.ctx;
      const fillColor = this.current.fillColor;
-@@ -11975,6 +12004,7 @@ class CanvasGraphics {
+@@ -11975,6 +12031,7 @@ class CanvasGraphics {
      this.consumePath(opIdx, path);
    }
    rawFillPath(opIdx, path) {
@@ -87,7 +169,7 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..06fe7cbb30749e66b6409ac7cccbdc0a
      const started = this.#beginKnockoutElement(this.current.fillAlpha);
      this.ctx.fill(path);
      this.dependencyTracker?.recordDependencies(opIdx, Dependencies.rawFillPath).recordOperation(opIdx);
-@@ -12205,6 +12235,9 @@ class CanvasGraphics {
+@@ -12205,6 +12262,9 @@ class CanvasGraphics {
      return shadow(this, "isFontSubpixelAAEnabled", enabled);
    }
    showText(opIdx, glyphs) {
@@ -97,7 +179,64 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..06fe7cbb30749e66b6409ac7cccbdc0a
      if (this.dependencyTracker) {
        this.dependencyTracker.recordDependencies(opIdx, Dependencies.showText).resetBBox(opIdx);
        if (this.current.textRenderingMode & TextRenderingMode.ADD_TO_PATH_FLAG) {
-@@ -12942,7 +12975,10 @@ class CanvasGraphics {
+@@ -12411,8 +12471,8 @@ class CanvasGraphics {
+       } else if (this.contentVisible) {
+         this.save();
+         if (operatorList.fnArray[0] === OPS.setCharWidth) {
+-          current.fillAlpha = current.strokeAlpha = 1;
+-          ctx.globalAlpha = 1;
++          current.fillAlpha = current.strokeAlpha = this.#groupAlpha;
++          ctx.globalAlpha = this.#groupAlpha;
+         }
+         ctx.scale(fontSize, fontSize);
+         ctx.transform(...fontMatrix);
+@@ -12555,6 +12615,10 @@ class CanvasGraphics {
+     this.baseTransform = this.baseTransformStack.pop();
+   }
+   beginGroup(opIdx, group) {
++    // Draw knockout groups as ordinary groups, as macOS Preview does. Exact
++    // knockout needs two offscreen canvases per group; vector charts with
++    // thousands of them took seconds to paint for barely visible differences.
++    if (group.knockout) group = { ...group, knockout: false };
+     if (!this.contentVisible) {
+       return;
+     }
+@@ -12567,7 +12631,16 @@ class CanvasGraphics {
+       this.current.activeSMask = null;
+     }
+     const currentCtx = this.ctx;
+-    if ((!group.needsIsolation || !group.isolated && !group.hasSoftMask) && !group.knockout && !group.isGray && this.#knockoutGroupLevel === 0 && currentCtx.globalAlpha === 1 && currentCtx.globalCompositeOperation === "source-over" && !inSMaskMode) {
++    if ((!group.needsIsolation || !group.isolated && !group.hasSoftMask) && !group.knockout && !group.isGray && this.#knockoutGroupLevel === 0 && currentCtx.globalCompositeOperation === "source-over" && !inSMaskMode) {
++      // A group with constant alpha is painted in place with that alpha folded
++      // into its contents, as if each object were semi-transparent. Only
++      // objects overlapping within one group differ; compositing thousands of
++      // marker groups through offscreen canvases took seconds per page.
++      this.#groupAlphaStack.push(this.#groupAlpha);
++      if (currentCtx.globalAlpha !== 1) {
++        this.#groupAlpha = currentCtx.globalAlpha;
++        this.current.fillAlpha = this.current.strokeAlpha = this.#groupAlpha;
++      }
+       if (group.bbox) {
+         let clip = new Path2D();
+         const [x0, y0, x1, y1] = group.bbox;
+@@ -12659,6 +12732,8 @@ class CanvasGraphics {
+     copyCtxState(currentCtx, groupCtx);
+     this.ctx = groupCtx;
+     this.dependencyTracker?.inheritSimpleDataAsFutureForcedDependencies(["fillAlpha", "strokeAlpha", "globalCompositeOperation"]).pushBaseTransform(currentCtx);
++    this.#groupAlphaStack.push(this.#groupAlpha);
++    this.#groupAlpha = 1;
+     this.setGState(opIdx, [["BM", "source-over"], ["ca", 1], ["CA", 1], ["TR", null]]);
+     this.groupStack.push(currentCtx);
+     this.#groupStackMeta.push({
+@@ -12679,6 +12754,7 @@ class CanvasGraphics {
+       return;
+     }
+     this.groupLevel--;
++    this.#groupAlpha = this.#groupAlphaStack.pop() ?? 1;
+     const groupCtx = this.ctx;
+     const ctx = this.groupStack.pop();
+     const groupMeta = this.#groupStackMeta.pop();
+@@ -12942,7 +13018,10 @@ class CanvasGraphics {
      }
      const started = this.#beginKnockoutElement(this.current.fillAlpha);
      const ctx = this.ctx;
@@ -109,7 +248,7 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..06fe7cbb30749e66b6409ac7cccbdc0a
      const isPatternFill = this.current.patternFill;
      this.dependencyTracker?.resetBBox(opIdx).recordDependencies(opIdx, Dependencies.transformAndFill);
      for (const image of images) {
-@@ -13117,6 +13153,7 @@ class CanvasGraphics {
+@@ -13117,6 +13196,7 @@ class CanvasGraphics {
      this.#endKnockoutElement(started);
    }
    paintSolidColorImageMask(opIdx) {
@@ -117,11 +256,84 @@ index c55a629aa4482ce73d02e19d4e5eddeba8976e97..06fe7cbb30749e66b6409ac7cccbdc0a
      if (!this.contentVisible) {
        return;
      }
+@@ -15150,8 +15230,16 @@ class TextLayer {
+       });
+     }
+     if (scale !== this.#scale) {
+-      onBefore?.();
+       this.#scale = scale;
++      // A layer the reader keeps at a fixed scale (data-fixed-scale) follows a
++      // zoom through one transform. --scale-x is the PDF width over the width
++      // measured at the same font size, so it does not depend on the scale:
++      // measuring every span again, with the layer hidden meanwhile, would
++      // only hold up the zoom.
++      if (this.#rootContainer.hasAttribute("data-fixed-scale")) {
++        return;
++      }
++      onBefore?.();
+       const params = {
+         div: null,
+         properties: null,
 diff --git a/legacy/build/pdf.mjs b/legacy/build/pdf.mjs
-index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8693f5351 100644
+index 993f35056cbb76d09d83c25dccd96fe1916ee372..c4a23c5711f4cad4efe640265cc8742b871eaf0a 100644
 --- a/legacy/build/pdf.mjs
 +++ b/legacy/build/pdf.mjs
-@@ -17364,6 +17364,30 @@ const LINE_JOIN_STYLES = ["miter", "round", "bevel"];
+@@ -16323,12 +16323,24 @@ class WebGPU {
+         return false;
+       }
+       this.#preferredFormat = navigator.gpu.getPreferredCanvasFormat();
+-      this.#device = await adapter.requestDevice();
++      const device = await adapter.requestDevice();
++      device.lost.then(() => {
++        if (this.#device === device) {
++          this.reset();
++        }
++      });
++      this.#device = device;
+       return true;
+     } catch {
++      this.#initPromise = null;
+       return false;
+     }
+   }
++  reset() {
++    this.#device = null;
++    this.#meshPipeline = null;
++    this.#initPromise = null;
++  }
+   init() {
+     return this.#initPromise ||= this.#initGPU();
+   }
+@@ -16467,6 +16479,9 @@ function loadMeshShader() {
+ function drawMeshWithGPU(posData, colData, vertexCount, context, backgroundColor, paddedWidth, paddedHeight, borderSize) {
+   return _webGPU.draw(posData, colData, vertexCount, context, backgroundColor, paddedWidth, paddedHeight, borderSize);
+ }
++function resetGPU() {
++  _webGPU.reset();
++}
+ 
+ ;// ./src/display/pattern_helper.js
+ 
+@@ -16774,9 +16789,16 @@ class MeshShadingPattern extends BaseShadingPattern {
+     const paddedWidth = width + BORDER_SIZE * 2;
+     const paddedHeight = height + BORDER_SIZE * 2;
+     const tmpCanvas = canvasFactory.create(paddedWidth, paddedHeight);
++    let drawnWithGPU = false;
+     if (isGPUReady() && this._vertexCount > 48) {
+-      tmpCanvas.context.drawImage(drawMeshWithGPU(this._posData, this._colData, this._vertexCount, context, backgroundColor, paddedWidth, paddedHeight, BORDER_SIZE), 0, 0);
+-    } else {
++      try {
++        tmpCanvas.context.drawImage(drawMeshWithGPU(this._posData, this._colData, this._vertexCount, context, backgroundColor, paddedWidth, paddedHeight, BORDER_SIZE), 0, 0);
++        drawnWithGPU = true;
++      } catch {
++        resetGPU();
++      }
++    }
++    if (!drawnWithGPU) {
+       const data = tmpCanvas.context.createImageData(width, height);
+       if (backgroundColor) {
+         const bytes = data.data;
+@@ -17364,7 +17386,34 @@ const LINE_JOIN_STYLES = ["miter", "round", "bevel"];
  const NORMAL_CLIP = {};
  const EO_CLIP = {};
  class CanvasGraphics {
@@ -150,9 +362,13 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8
 +    }
 +  }
    static #SCALE_MATRIX = null;
++  // Constant alpha of enclosing transparency groups painted in place.
++  #groupAlpha = 1;
++  #groupAlphaStack = [];
    #knockoutGroupLevel = 0;
    #knockoutElementDepth = 0;
-@@ -17432,7 +17456,7 @@ class CanvasGraphics {
+   #knockoutTempCanvasEntry = null;
+@@ -17432,7 +17481,7 @@ class CanvasGraphics {
      const width = this.ctx.canvas.width;
      const height = this.ctx.canvas.height;
      const savedFillStyle = this.ctx.fillStyle;
@@ -161,7 +377,16 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8
      this.ctx.fillRect(0, 0, width, height);
      this.ctx.fillStyle = savedFillStyle;
      if (transparency) {
-@@ -17567,7 +17591,7 @@ class CanvasGraphics {
+@@ -17534,6 +17583,8 @@ class CanvasGraphics {
+     }
+   }
+   endDrawing() {
++    this.#groupAlpha = 1;
++    this.#groupAlphaStack.length = 0;
+     this.#restoreInitialState();
+     for (const canvas of this.smaskGroupCanvases) {
+       this.canvasFactory.destroy(canvas);
+@@ -17567,7 +17618,7 @@ class CanvasGraphics {
      this.#drawFilter();
    }
    #drawFilter() {
@@ -170,7 +395,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8
        const hcmFilterId = this.filterFactory.addHCMFilter(this.pageColors.foreground, this.pageColors.background);
        if (hcmFilterId !== "none") {
          const savedFilter = this.ctx.filter;
-@@ -17657,7 +17681,10 @@ class CanvasGraphics {
+@@ -17657,7 +17708,10 @@ class CanvasGraphics {
        width,
        height
      } = img;
@@ -182,7 +407,21 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8
      const isPatternFill = this.current.patternFill;
      const currentTransform = getCurrentTransform(ctx);
      let cache, cacheKey, scaled, maskCanvas;
-@@ -18329,6 +18356,7 @@ class CanvasGraphics {
+@@ -17792,11 +17846,11 @@ class CanvasGraphics {
+           break;
+         case "CA":
+           this.dependencyTracker?.recordSimpleData("strokeAlpha", opIdx);
+-          this.current.strokeAlpha = value;
++          this.current.strokeAlpha = value * this.#groupAlpha;
+           break;
+         case "ca":
+           this.dependencyTracker?.recordSimpleData("fillAlpha", opIdx);
+-          this.ctx.globalAlpha = this.current.fillAlpha = value;
++          this.ctx.globalAlpha = this.current.fillAlpha = value * this.#groupAlpha;
+           break;
+         case "BM":
+           this.dependencyTracker?.recordSimpleData("globalCompositeOperation", opIdx);
+@@ -18329,6 +18383,7 @@ class CanvasGraphics {
      this.ctx.closePath();
    }
    stroke(opIdx, path, consumePath = true) {
@@ -190,7 +429,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8
      const started = consumePath && this.#beginKnockoutElement(this.current.strokeAlpha);
      const ctx = this.ctx;
      const strokeColor = this.current.strokeColor;
-@@ -18360,6 +18388,7 @@ class CanvasGraphics {
+@@ -18360,6 +18415,7 @@ class CanvasGraphics {
      this.stroke(opIdx, path);
    }
    fill(opIdx, path, consumePath = true) {
@@ -198,7 +437,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8
      const started = consumePath && this.#beginKnockoutElement(this.current.fillAlpha);
      const ctx = this.ctx;
      const fillColor = this.current.fillColor;
-@@ -18434,6 +18463,7 @@ class CanvasGraphics {
+@@ -18434,6 +18490,7 @@ class CanvasGraphics {
      this.consumePath(opIdx, path);
    }
    rawFillPath(opIdx, path) {
@@ -206,7 +445,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8
      const started = this.#beginKnockoutElement(this.current.fillAlpha);
      this.ctx.fill(path);
      this.dependencyTracker?.recordDependencies(opIdx, Dependencies.rawFillPath).recordOperation(opIdx);
-@@ -18664,6 +18694,9 @@ class CanvasGraphics {
+@@ -18664,6 +18721,9 @@ class CanvasGraphics {
      return shadow(this, "isFontSubpixelAAEnabled", enabled);
    }
    showText(opIdx, glyphs) {
@@ -216,7 +455,64 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8
      if (this.dependencyTracker) {
        this.dependencyTracker.recordDependencies(opIdx, Dependencies.showText).resetBBox(opIdx);
        if (this.current.textRenderingMode & TextRenderingMode.ADD_TO_PATH_FLAG) {
-@@ -19401,7 +19434,10 @@ class CanvasGraphics {
+@@ -18870,8 +18930,8 @@ class CanvasGraphics {
+       } else if (this.contentVisible) {
+         this.save();
+         if (operatorList.fnArray[0] === OPS.setCharWidth) {
+-          current.fillAlpha = current.strokeAlpha = 1;
+-          ctx.globalAlpha = 1;
++          current.fillAlpha = current.strokeAlpha = this.#groupAlpha;
++          ctx.globalAlpha = this.#groupAlpha;
+         }
+         ctx.scale(fontSize, fontSize);
+         ctx.transform(...fontMatrix);
+@@ -19014,6 +19074,10 @@ class CanvasGraphics {
+     this.baseTransform = this.baseTransformStack.pop();
+   }
+   beginGroup(opIdx, group) {
++    // Draw knockout groups as ordinary groups, as macOS Preview does. Exact
++    // knockout needs two offscreen canvases per group; vector charts with
++    // thousands of them took seconds to paint for barely visible differences.
++    if (group.knockout) group = { ...group, knockout: false };
+     if (!this.contentVisible) {
+       return;
+     }
+@@ -19026,7 +19090,16 @@ class CanvasGraphics {
+       this.current.activeSMask = null;
+     }
+     const currentCtx = this.ctx;
+-    if ((!group.needsIsolation || !group.isolated && !group.hasSoftMask) && !group.knockout && !group.isGray && this.#knockoutGroupLevel === 0 && currentCtx.globalAlpha === 1 && currentCtx.globalCompositeOperation === "source-over" && !inSMaskMode) {
++    if ((!group.needsIsolation || !group.isolated && !group.hasSoftMask) && !group.knockout && !group.isGray && this.#knockoutGroupLevel === 0 && currentCtx.globalCompositeOperation === "source-over" && !inSMaskMode) {
++      // A group with constant alpha is painted in place with that alpha folded
++      // into its contents, as if each object were semi-transparent. Only
++      // objects overlapping within one group differ; compositing thousands of
++      // marker groups through offscreen canvases took seconds per page.
++      this.#groupAlphaStack.push(this.#groupAlpha);
++      if (currentCtx.globalAlpha !== 1) {
++        this.#groupAlpha = currentCtx.globalAlpha;
++        this.current.fillAlpha = this.current.strokeAlpha = this.#groupAlpha;
++      }
+       if (group.bbox) {
+         let clip = new Path2D();
+         const [x0, y0, x1, y1] = group.bbox;
+@@ -19118,6 +19191,8 @@ class CanvasGraphics {
+     copyCtxState(currentCtx, groupCtx);
+     this.ctx = groupCtx;
+     this.dependencyTracker?.inheritSimpleDataAsFutureForcedDependencies(["fillAlpha", "strokeAlpha", "globalCompositeOperation"]).pushBaseTransform(currentCtx);
++    this.#groupAlphaStack.push(this.#groupAlpha);
++    this.#groupAlpha = 1;
+     this.setGState(opIdx, [["BM", "source-over"], ["ca", 1], ["CA", 1], ["TR", null]]);
+     this.groupStack.push(currentCtx);
+     this.#groupStackMeta.push({
+@@ -19138,6 +19213,7 @@ class CanvasGraphics {
+       return;
+     }
+     this.groupLevel--;
++    this.#groupAlpha = this.#groupAlphaStack.pop() ?? 1;
+     const groupCtx = this.ctx;
+     const ctx = this.groupStack.pop();
+     const groupMeta = this.#groupStackMeta.pop();
+@@ -19401,7 +19477,10 @@ class CanvasGraphics {
      }
      const started = this.#beginKnockoutElement(this.current.fillAlpha);
      const ctx = this.ctx;
@@ -228,7 +524,7 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8
      const isPatternFill = this.current.patternFill;
      this.dependencyTracker?.resetBBox(opIdx).recordDependencies(opIdx, Dependencies.transformAndFill);
      for (const image of images) {
-@@ -19576,6 +19612,7 @@ class CanvasGraphics {
+@@ -19576,6 +19655,7 @@ class CanvasGraphics {
      this.#endKnockoutElement(started);
    }
    paintSolidColorImageMask(opIdx) {
@@ -237,10 +533,89 @@ index 993f35056cbb76d09d83c25dccd96fe1916ee372..d900eb33608cb069467da5a3b549cef8
        return;
      }
 diff --git a/web/pdf_viewer.mjs b/web/pdf_viewer.mjs
-index 29b3492cd9cb0869a906785739c34fc364ec1c17..0c67cec14063c3399c95738da0672aca5dae44ce 100644
+index 29b3492cd9cb0869a906785739c34fc364ec1c17..8ef91bb6d6d7dd64be33ce54e381bd28a980577d 100644
 --- a/web/pdf_viewer.mjs
 +++ b/web/pdf_viewer.mjs
-@@ -5044,8 +5044,11 @@ class BasePDFPageView extends RenderableView {
+@@ -1814,6 +1814,7 @@ class AnnotationLayerBuilder {
+   #onAppend = null;
+   #eventAC = null;
+   #linksInjected = false;
++  #rendering = null;
+   constructor({
+     pdfPage,
+     linkService,
+@@ -1870,6 +1871,32 @@ class AnnotationLayerBuilder {
+       });
+       return;
+     }
++    // Fetching annotations can take the worker as long as extracting the
++    // page's text, and requests run one at a time. Zoom steps that redraw the
++    // page before the first fetch returns wait for it instead of queueing
++    // more, then apply their viewport through the update above.
++    if (this.#rendering) {
++      await this.#rendering.catch(() => {});
++      if (this._cancelled) {
++        return;
++      }
++      return this.render({
++        viewport,
++        intent,
++        structTreeLayer,
++        optionalContentConfigPromise
++      });
++    }
++    const rendering = this.#rendering = this.#render(viewport, intent, structTreeLayer, optionalContentConfigPromise);
++    try {
++      await rendering;
++    } finally {
++      if (this.#rendering === rendering) {
++        this.#rendering = null;
++      }
++    }
++  }
++  async #render(viewport, intent, structTreeLayer, optionalContentConfigPromise) {
+     const [annotations, hasJSActions, fieldObjects, optionalContentConfig] = await Promise.all([this.pdfPage.getAnnotations({
+       intent
+     }), this._hasJSActionsPromise, this._fieldObjectsPromise, optionalContentConfigPromise]);
+@@ -1910,6 +1937,9 @@ class AnnotationLayerBuilder {
+       });
+     }
+   }
++  get isRendering() {
++    return !!this.#rendering;
++  }
+   #initAnnotationLayer(viewport, structTreeLayer) {
+     this.annotationLayer = new AnnotationLayer({
+       div: this.div,
+@@ -5002,7 +5032,7 @@ class BasePDFPageView extends RenderableView {
+       }
+       if (prevCanvas) {
+         prevCanvas.replaceWith(canvas);
+-        prevCanvas.width = prevCanvas.height = 0;
++        this._retireCanvas(prevCanvas);
+       } else {
+         onShow(canvas);
+       }
+@@ -5024,6 +5054,9 @@ class BasePDFPageView extends RenderableView {
+     }
+     cont();
+   };
++  _retireCanvas(canvas) {
++    canvas.width = canvas.height = 0;
++  }
+   _resetCanvas() {
+     const {
+       canvas
+@@ -5032,7 +5065,7 @@ class BasePDFPageView extends RenderableView {
+       return;
+     }
+     canvas.remove();
+-    canvas.width = canvas.height = 0;
++    this._retireCanvas(canvas);
+     this.canvas = null;
+     this.#resetTempCanvas();
+   }
+@@ -5044,8 +5077,11 @@ class BasePDFPageView extends RenderableView {
    }
    async _drawCanvas(options, onCancel, onFinish) {
      const renderTask = this.renderTask = this.pdfPage.render(options);
@@ -253,7 +628,7 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..0c67cec14063c3399c95738da0672aca
        if (error instanceof RenderingCancelledException) {
          onCancel();
          this.#renderError = null;
-@@ -5054,16 +5057,23 @@ class BasePDFPageView extends RenderableView {
+@@ -5054,16 +5090,23 @@ class BasePDFPageView extends RenderableView {
      let error = null;
      try {
        await renderTask.promise;
@@ -279,7 +654,196 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..0c67cec14063c3399c95738da0672aca
          this.renderTask = null;
          if (this.enableOptimizedPartialRendering) {
            this.recordedBBoxes ??= renderTask.recordedBBoxes;
-@@ -6933,8 +6943,14 @@ class PDFPageView extends BasePDFPageView {
+@@ -6181,7 +6224,9 @@ class TextLayerBuilder {
+   #enablePermissions = false;
+   #onAppend = null;
+   #renderingDone = false;
++  #rendering = null;
+   #textLayer = null;
++  #viewport = null;
+   static #textLayers = new Map();
+   static #selectionChangeAC = null;
+   constructor({
+@@ -6215,7 +6260,25 @@ class TextLayerBuilder {
+       this.show();
+       return;
+     }
++    // Extracting a page's text can take the worker seconds on pages with large
++    // vector figures, and every other page waits behind it. A render already
++    // streaming keeps going and applies the latest viewport when it ends.
++    if (this.#rendering && !textContentParams) {
++      this.#viewport = viewport;
++      return this.#rendering;
++    }
+     this.cancel();
++    const rendering = this.#rendering = this.#render(viewport, images, textContentParams);
++    try {
++      await rendering;
++    } finally {
++      if (this.#rendering === rendering) {
++        this.#rendering = null;
++      }
++    }
++  }
++  async #render(viewport, images, textContentParams) {
++    this.#viewport = viewport;
+     this.#textLayer = new TextLayer({
+       textContentSource: this.pdfPage.streamTextContent(textContentParams || {
+         includeMarkedContent: true,
+@@ -6233,6 +6296,11 @@ class TextLayerBuilder {
+     this.accessibilityManager?.setTextMapping(textDivs);
+     await this.#textLayer.render();
+     this.#renderingDone = true;
++    if (this.#viewport !== viewport) {
++      this.#textLayer.update({
++        viewport: this.#viewport
++      });
++    }
+     const endOfContent = document.createElement("div");
+     endOfContent.className = "endOfContent";
+     this.div.append(endOfContent);
+@@ -6242,6 +6310,11 @@ class TextLayerBuilder {
+     this.accessibilityManager?.enable();
+   }
+   hide() {
++    // A fixed-scale layer stays aligned through a zoom by its transform;
++    // hiding and showing it would recompute the style of every span.
++    if (this.div.hasAttribute("data-fixed-scale")) {
++      return;
++    }
+     if (!this.div.hidden && this.#renderingDone) {
+       this.highlighter?.disable();
+       this.div.hidden = true;
+@@ -6254,6 +6327,7 @@ class TextLayerBuilder {
+     }
+   }
+   cancel() {
++    this.#rendering = null;
+     this.#textLayer?.cancel();
+     this.#textLayer = null;
+     this.#renderingDone = false;
+@@ -6480,7 +6554,82 @@ const DEFAULT_LAYER_PROPERTIES = {
+   }
+ };
+ const LAYERS_ORDER = new Map([["canvasWrapper", 0], ["textLayer", 1], ["annotationLayer", 2], ["annotationEditorLayer", 3], ["xfaLayer", 3]]);
++// Completed canvases of pages that are slow to draw, keyed by pixel density
++// (canvas pixels per PDF unit). A canvas replaced by a zoom or dropped from the
++// page buffer is kept here; drawing the page again at a density it covers
++// shows those pixels instead of repainting. Oldest entries go first once the
++// byte budget is exceeded. Canvases on screen are owned by their page view.
++const SLOW_PAGE_DRAW_MS = 150;
++const pageCanvasMeta = new WeakMap();
++// A canvas at least as dense as the screen needs stays sharp when shown
++// smaller; up to twice as dense keeps the wasted pixels bounded.
++function canvasCovers(meta, density, variant) {
++  return !!meta && meta.variant === variant && meta.density >= density * 0.99 && meta.density <= density * 2;
++}
++class PDFPageCanvasCache {
++  #bytes = 0;
++  #entries = new Map();
++  #maxBytes;
++  constructor(maxBytes) {
++    this.#maxBytes = maxBytes;
++  }
++  put(view, canvas) {
++    const meta = pageCanvasMeta.get(canvas);
++    const bytes = canvas.width * canvas.height * 4;
++    if (!meta || bytes === 0 || bytes > this.#maxBytes) {
++      return false;
++    }
++    canvas.remove();
++    for (const [other, entry] of this.#entries) {
++      if (entry.view === view && entry.variant === meta.variant && entry.density === meta.density) {
++        this.#drop(other);
++      }
++    }
++    this.#entries.set(canvas, { view, bytes, ...meta });
++    this.#bytes += bytes;
++    for (const other of this.#entries.keys()) {
++      if (this.#bytes <= this.#maxBytes) {
++        break;
++      }
++      this.#drop(other);
++    }
++    return true;
++  }
++  // The smallest cached canvas that covers the density.
++  take(view, density, variant) {
++    let best = null;
++    for (const [canvas, entry] of this.#entries) {
++      if (entry.view === view && canvasCovers(entry, density, variant) && (!best || entry.density < this.#entries.get(best).density)) {
++        best = canvas;
++      }
++    }
++    if (best) {
++      this.#bytes -= this.#entries.get(best).bytes;
++      this.#entries.delete(best);
++    }
++    return best;
++  }
++  purge(view) {
++    for (const [canvas, entry] of this.#entries) {
++      if (entry.view === view) {
++        this.#drop(canvas);
++      }
++    }
++  }
++  clear() {
++    for (const canvas of this.#entries.keys()) {
++      this.#drop(canvas);
++    }
++  }
++  #drop(canvas) {
++    this.#bytes -= this.#entries.get(canvas).bytes;
++    this.#entries.delete(canvas);
++    canvas.width = canvas.height = 0;
++  }
++}
+ class PDFPageView extends BasePDFPageView {
++  #canvasCache = null;
++  #slowToDraw = false;
+   #abortSignal = null;
+   #annotationMode = AnnotationMode.ENABLE_FORMS;
+   #canvasWrapper = null;
+@@ -6492,8 +6641,6 @@ class PDFPageView extends BasePDFPageView {
+   #needsRestrictedScaling = false;
+   #originalViewport = null;
+   #previousRotation = null;
+-  #scaleRoundX = 1;
+-  #scaleRoundY = 1;
+   #textLayerMode = TextLayerMode.ENABLE;
+   #userUnit = 1;
+   #useThumbnailCanvas = {
+@@ -6510,6 +6657,7 @@ class PDFPageView extends BasePDFPageView {
+     } = options;
+     this.renderingId = "page" + this.id;
+     this.#layerProperties = options.layerProperties || DEFAULT_LAYER_PROPERTIES;
++    this.#canvasCache = options.canvasCache || null;
+     this.#abortSignal = options.abortSignal || null;
+     this.pdfPage = null;
+     this.pageLabel = null;
+@@ -6826,6 +6974,20 @@ class PDFPageView extends BasePDFPageView {
+     }
+     this.#dispatchLayerRendered("linkannotationsadded", error);
+   }
++  _retireCanvas(canvas) {
++    if (!this.#canvasCache?.put(this, canvas)) {
++      super._retireCanvas(canvas);
++    }
++  }
++  #canvasVariant() {
++    return `${this.viewport.rotation}|${this.#isEditing ? 1 : 0}`;
++  }
++  #dropCachedCanvases() {
++    this.#canvasCache?.purge(this);
++    if (this.canvas) {
++      pageCanvasMeta.delete(this.canvas);
++    }
++  }
+   _resetCanvas() {
+     super._resetCanvas();
+     this.#originalViewport = null;
+@@ -6933,14 +7095,22 @@ class PDFPageView extends BasePDFPageView {
      scale = 0,
      rotation = null,
      optionalContentConfigPromise = null,
@@ -291,11 +855,19 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..0c67cec14063c3399c95738da0672aca
 +    if (colorsChanged) {
 +      this.pageColors = pageColors;
 +      if (this.detailView) this.detailView.pageColors = pageColors;
++      this.#dropCachedCanvases();
 +    }
      this.scale = scale || this.scale;
      if (typeof rotation === "number") {
        this.rotation = rotation;
-@@ -6960,7 +6976,7 @@ class PDFPageView extends BasePDFPageView {
+     }
+     if (optionalContentConfigPromise instanceof Promise) {
+       this._optionalContentConfigPromise = optionalContentConfigPromise;
++      this.#dropCachedCanvases();
+       optionalContentConfigPromise.then(optionalContentConfig => {
+         if (optionalContentConfigPromise !== this._optionalContentConfigPromise) {
+           return;
+@@ -6960,7 +7130,7 @@ class PDFPageView extends BasePDFPageView {
      }
      this.#computeScale();
      if (this.canvas) {
@@ -304,25 +876,268 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..0c67cec14063c3399c95738da0672aca
        const postponeDrawing = drawingDelay >= 0 && drawingDelay < 1000;
        if (postponeDrawing || onlyCssZoom) {
          if (postponeDrawing && !onlyCssZoom && this.renderingState !== RenderingStates.FINISHED) {
-@@ -7251,8 +7267,15 @@ class PDFPageView extends BasePDFPageView {
-     const recordImages = this.imagesRightClickMinSize !== -1 && !this.imageCoordinates;
-     const transform = outputScale.scaled ? [outputScale.sx, 0, 0, outputScale.sy, 0, 0] : null;
-     const resultPromise = this._drawCanvas(this._getRenderingContext(canvas, transform, recordBBoxes, recordImages), () => {
+@@ -7016,7 +7186,21 @@ class PDFPageView extends BasePDFPageView {
+       outputScale.sy *= invScale;
+       this.#needsRestrictedScaling = true;
+     } else {
+-      this.#needsRestrictedScaling = outputScale.limitCanvas(width, height, this.maxCanvasPixels, this.maxCanvasDim, this.capCanvasAreaFactor);
++      // Pages that drew slowly use √2 density levels, so nearby zooms resolve
++      // to one cached canvas. They may also use twice the pixel budget: a
++      // reduced page plus a detail canvas would paint the page twice.
++      const slow = this.#slowToDraw;
++      const maxPixels = slow ? 2 * this.maxCanvasPixels : this.maxCanvasPixels;
++      if (slow) {
++        const density = this.viewport.scale * outputScale.sx;
++        const factor = Math.SQRT2 ** Math.ceil(2 * Math.log2(density) - 1e-6) / density;
++        outputScale.sx *= factor;
++        outputScale.sy *= factor;
++        if (outputScale.limitCanvas(width, height, maxPixels, this.maxCanvasDim, this.capCanvasAreaFactor)) {
++          outputScale.sx = outputScale.sy = OutputScale.pixelRatio;
++        }
++      }
++      this.#needsRestrictedScaling = outputScale.limitCanvas(width, height, maxPixels, this.maxCanvasDim, this.capCanvasAreaFactor);
+       if (this.#needsRestrictedScaling && this.enableDetailCanvas) {
+         const factor = this.enableOptimizedPartialRendering ? 4 : 2;
+         outputScale.sx /= factor;
+@@ -7038,7 +7222,7 @@ class PDFPageView extends BasePDFPageView {
+       this.textLayer.cancel();
+       this.textLayer = null;
+     }
+-    if (this.annotationLayer && (!keepAnnotationLayer || !this.annotationLayer.div)) {
++    if (this.annotationLayer && (!keepAnnotationLayer || !this.annotationLayer.div && !this.annotationLayer.isRendering)) {
+       this.annotationLayer.cancel();
+       this.annotationLayer = null;
+       this._annotationCanvasMap = null;
+@@ -7217,49 +7401,102 @@ class PDFPageView extends BasePDFPageView {
+       height
+     } = viewport;
+     this.#originalViewport = viewport;
+-    const {
+-      canvas,
+-      prevCanvas
+-    } = this._createCanvas(newCanvas => {
+-      canvasWrapper.prepend(newCanvas);
+-    });
+-    canvas.setAttribute("role", "presentation");
+     if (!this.outputScale) {
+       this.#computeScale();
+     }
+     const {
+       outputScale
+     } = this;
+-    this.#hasRestrictedScaling = this.#needsRestrictedScaling;
+-    const sfx = approximateFraction(outputScale.sx);
+-    const sfy = approximateFraction(outputScale.sy);
+-    const canvasWidth = canvas.width = floorToDivide(calcRound(width * outputScale.sx), sfx[0]);
+-    const canvasHeight = canvas.height = floorToDivide(calcRound(height * outputScale.sy), sfy[0]);
+-    const pageWidth = floorToDivide(calcRound(width), sfx[1]);
+-    const pageHeight = floorToDivide(calcRound(height), sfy[1]);
+-    outputScale.sx = canvasWidth / pageWidth;
+-    outputScale.sy = canvasHeight / pageHeight;
+-    if (this.#scaleRoundX !== sfx[1]) {
+-      div.style.setProperty("--scale-round-x", `${sfx[1]}px`);
+-      this.#scaleRoundX = sfx[1];
+-    }
+-    if (this.#scaleRoundY !== sfy[1]) {
+-      div.style.setProperty("--scale-round-y", `${sfy[1]}px`);
+-      this.#scaleRoundY = sfy[1];
+-    }
+-    const recordBBoxes = this.enableOptimizedPartialRendering && this.#hasRestrictedScaling && !this.recordedBBoxes;
+-    const recordImages = this.imagesRightClickMinSize !== -1 && !this.imageCoordinates;
+-    const transform = outputScale.scaled ? [outputScale.sx, 0, 0, outputScale.sy, 0, 0] : null;
+-    const resultPromise = this._drawCanvas(this._getRenderingContext(canvas, transform, recordBBoxes, recordImages), () => {
 -      prevCanvas?.remove();
 -      this._resetCanvas();
-+      if (this.pageColors?.mapColor && prevCanvas) {
-+        // A cancelled replacement must not discard the last completed frame.
-+        canvas.remove();
-+        canvas.width = canvas.height = 0;
-+        this.canvas = prevCanvas;
-+      } else {
-+        prevCanvas?.remove();
-+        this._resetCanvas();
+-    }, renderTask => {
+-      this.#useThumbnailCanvas.regularAnnotations = !renderTask.separateAnnots;
+-      this.dispatchPageRendered(false, false);
+-    }).then(async () => {
++    const variant = this.#canvasVariant();
++    // The screen's density at this zoom; the canvas on screen or a cached one
++    // that covers it is shown as is.
++    const density = viewport.scale * OutputScale.pixelRatio;
++    const prevCanvas = this.canvas;
++    const cachedCanvas = this.#needsRestrictedScaling ? null : prevCanvas && canvasCovers(pageCanvasMeta.get(prevCanvas), density, variant) ? prevCanvas : this.#canvasCache?.take(this, density, variant);
++    let drawn,
++      drawStarted = 0,
++      drawDuration = 0;
++    if (cachedCanvas) {
++      cachedCanvas.style.transform = "";
++      if (cachedCanvas !== prevCanvas) {
++        this.canvas = cachedCanvas;
++        if (prevCanvas) {
++          prevCanvas.replaceWith(cachedCanvas);
++          this._retireCanvas(prevCanvas);
++        } else {
++          canvasWrapper.prepend(cachedCanvas);
++        }
 +      }
-     }, renderTask => {
-       this.#useThumbnailCanvas.regularAnnotations = !renderTask.separateAnnots;
-       this.dispatchPageRendered(false, false);
-@@ -9173,7 +9196,9 @@ class PDFViewer {
++      this.#hasRestrictedScaling = false;
++      outputScale.sx = cachedCanvas.width / width;
++      outputScale.sy = cachedCanvas.height / height;
++      this.renderingState = RenderingStates.FINISHED;
++      drawn = Promise.resolve().then(() => this.dispatchPageRendered(false, false));
++    } else {
++      const {
++        canvas,
++        prevCanvas
++      } = this._createCanvas(newCanvas => {
++        canvasWrapper.prepend(newCanvas);
++      });
++      canvas.setAttribute("role", "presentation");
++      this.#hasRestrictedScaling = this.#needsRestrictedScaling;
++      // The page box is the viewport size rounded down to whole CSS pixels
++      // (--scale-round-x/y stay 1px). PDF.js rounded it to the denominator of
++      // the canvas resolution instead, set only when a draw started: the page
++      // resized by a few pixels as the sharp canvas replaced the scaled one,
++      // and every page above the viewport shifted the content.
++      const pageWidth = Math.max(1, Math.floor(width + 1e-3));
++      const pageHeight = Math.max(1, Math.floor(height + 1e-3));
++      const canvasWidth = canvas.width = Math.max(1, Math.round(pageWidth * outputScale.sx));
++      const canvasHeight = canvas.height = Math.max(1, Math.round(pageHeight * outputScale.sy));
++      outputScale.sx = canvasWidth / pageWidth;
++      outputScale.sy = canvasHeight / pageHeight;
++      const recordBBoxes = this.enableOptimizedPartialRendering && this.#hasRestrictedScaling && !this.recordedBBoxes;
++      const recordImages = this.imagesRightClickMinSize !== -1 && !this.imageCoordinates;
++      const transform = outputScale.scaled ? [outputScale.sx, 0, 0, outputScale.sy, 0, 0] : null;
++      drawStarted = performance.now();
++      drawn = this._drawCanvas(this._getRenderingContext(canvas, transform, recordBBoxes, recordImages), () => {
++        if (prevCanvas) {
++          // A cancelled replacement keeps the last completed frame, scaled,
++          // instead of blanking the page until a later draw completes.
++          canvas.remove();
++          canvas.width = canvas.height = 0;
++          this.canvas = prevCanvas;
++        } else {
++          this._resetCanvas();
++        }
++      }, renderTask => {
++        drawDuration = performance.now() - drawStarted;
++        this.#useThumbnailCanvas.regularAnnotations = !renderTask.separateAnnots;
++        this.dispatchPageRendered(false, false);
++      });
++    }
++    // The rendering queue moves on once the page is painted. Text and
++    // annotation layers finish in the background: extracting the text of a
++    // page with large vector figures can take the worker seconds, and waiting
++    // for it left every later page blank.
++    const layersRendered = drawn.then(async () => {
+       if (this.renderingState !== RenderingStates.FINISHED) {
+         return;
+       }
++      if (drawDuration >= SLOW_PAGE_DRAW_MS) {
++        this.#slowToDraw = true;
++        if (!this.#hasRestrictedScaling && this.#useThumbnailCanvas.regularAnnotations) {
++          pageCanvasMeta.set(this.canvas, {
++            density: this.canvas.width * viewport.scale / width,
++            variant
++          });
++        }
++      }
++      // The worker handles one request at a time; extracting text before
++      // other visible pages are painted would keep them blank.
++      if (this.renderingQueue) {
++        await this.renderingQueue.whenIdle();
++        if (this.renderingState !== RenderingStates.FINISHED || this.pdfPage !== pdfPage) {
++          return;
++        }
++      }
+       this.structTreeLayer ||= new StructTreeLayerBuilder(pdfPage, viewport.rawDims);
+       const textLayerPromise = this.textLayer ? this.#renderTextLayer() : null;
+       if (this.annotationLayer) {
+@@ -7295,6 +7532,9 @@ class PDFPageView extends BasePDFPageView {
+         });
+         this.#renderAnnotationEditorLayer();
+       }
++    }, () => {});
++    layersRendered.catch(reason => {
++      console.error("PDFPageView layers:", reason);
+     });
+     if (pdfPage.isPureXfa) {
+       if (!this.xfaLayer) {
+@@ -7312,7 +7552,7 @@ class PDFPageView extends BasePDFPageView {
+     }
+     div.setAttribute("data-loaded", true);
+     this.dispatchPageRender();
+-    return resultPromise;
++    return drawn;
+   }
+   setPageLabel(label) {
+     this.pageLabel = typeof label === "string" ? label : null;
+@@ -7783,6 +8023,7 @@ class PDFScriptingManagerComponents extends PDFScriptingManager {
+ const CLEANUP_TIMEOUT = 30000;
+ class PDFRenderingQueue {
+   #highestPriorityPage = null;
++  #idleWaiters = [];
+   #idleTimeout = null;
+   #pdfThumbnailViewer = null;
+   #pdfViewer = null;
+@@ -7800,6 +8041,12 @@ class PDFRenderingQueue {
+   setThumbnailViewer(pdfThumbnailViewer) {
+     this.#pdfThumbnailViewer = pdfThumbnailViewer;
+   }
++  // Resolves once no visible or pre-rendered page is waiting to be drawn.
++  whenIdle() {
++    return new Promise(resolve => {
++      this.#idleWaiters.push(resolve);
++    });
++  }
+   isHighestPriority(view) {
+     return this.#highestPriorityPage === view.renderingId;
+   }
+@@ -7817,6 +8064,11 @@ class PDFRenderingQueue {
+     if (this.printing) {
+       return;
+     }
++    const idleWaiters = this.#idleWaiters;
++    this.#idleWaiters = [];
++    for (const resolve of idleWaiters) {
++      resolve();
++    }
+     if (this.onIdle) {
+       this.#idleTimeout = setTimeout(this.onIdle.bind(this), CLEANUP_TIMEOUT);
+     }
+@@ -7968,7 +8220,14 @@ class PDFPageViewBuffer {
+     this.#buf.delete(firstView);
+   }
+ }
++// Pages zoomed past maxCanvasPixels show a reduced canvas plus a detail
++// canvas for the visible area. PDF.js drops the detail canvas as soon as the
++// page scrolls out, so scrolling back repaints it. Keep it for the pages most
++// recently on screen; each detail canvas is bounded by maxCanvasPixels.
++const KEPT_DETAIL_VIEWS = 4;
+ class PDFViewer {
++  #keptDetailViews = new Set();
++  #canvasCache = null;
+   #buffer = null;
+   #altTextManager = null;
+   #annotationEditorHighlightColors = null;
+@@ -8044,6 +8303,7 @@ class PDFViewer {
+     this.enablePrintAutoRotate = options.enablePrintAutoRotate || false;
+     this.removePageBorders = options.removePageBorders || false;
+     this.maxCanvasPixels = options.maxCanvasPixels;
++    this.#canvasCache = new PDFPageCanvasCache(256 * 1024 * 1024);
+     this.maxCanvasDim = options.maxCanvasDim;
+     this.capCanvasAreaFactor = options.capCanvasAreaFactor;
+     this.enableDetailCanvas = options.enableDetailCanvas ?? true;
+@@ -8531,6 +8791,7 @@ class PDFViewer {
+           annotationMode,
+           imageResourcesPath: this.imageResourcesPath,
+           maxCanvasPixels: this.maxCanvasPixels,
++          canvasCache: this.#canvasCache,
+           maxCanvasDim: this.maxCanvasDim,
+           capCanvasAreaFactor: this.capCanvasAreaFactor,
+           enableDetailCanvas: this.enableDetailCanvas,
+@@ -8737,6 +8998,8 @@ class PDFViewer {
+     }
+   }
+   _resetView() {
++    this.#keptDetailViews.clear();
++    this.#canvasCache?.clear();
+     this._pages = [];
+     this._currentPageNumber = 1;
+     this._currentScale = (/* inlined export .UNKNOWN_SCALE */0);
+@@ -9173,10 +9436,22 @@ class PDFViewer {
        view,
        visibleArea
      } of visiblePages) {
@@ -330,10 +1145,24 @@ index 29b3492cd9cb0869a906785739c34fc364ec1c17..0c67cec14063c3399c95738da0672aca
 +      // Do not invalidate/recreate detail tiles on every animated zoom frame.
 +      // forceRendering already postpones detail rendering until this timer clears.
 +      if (this.#scaleTimeoutId === null) view.updateVisibleArea(visibleArea);
++      this.#keptDetailViews.delete(view);
      }
      for (const view of this.#buffer) {
-       if (!visible.ids.has(view.id)) {
-@@ -9644,9 +9669,11 @@ class PDFViewer {
+-      if (!visible.ids.has(view.id)) {
++      if (!visible.ids.has(view.id) && view.detailView) {
++        this.#keptDetailViews.add(view);
++      }
++    }
++    for (const view of this.#keptDetailViews) {
++      // Pages evicted from the buffer have already released their detail view.
++      if (!view.detailView) {
++        this.#keptDetailViews.delete(view);
++      } else if (this.#keptDetailViews.size > KEPT_DETAIL_VIEWS) {
++        this.#keptDetailViews.delete(view);
+         view.updateVisibleArea(null);
+       }
+     }
+@@ -9644,9 +9919,11 @@ class PDFViewer {
      });
    }
    #updateContainerHeightCss(height = this.container.clientHeight) {

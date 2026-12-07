@@ -95,7 +95,7 @@ export function BookChapterControls({
             <AlertDialogHeader>
               <AlertDialogTitle>重新翻译本章？</AlertDialogTitle>
               <AlertDialogDescription>
-                将使用当前翻译模型和已保存的翻译提示词重新翻译本章。旧译文会在新结果完成后逐段替换。
+                会用当前模型重新翻译本章，完成前旧译文照常显示。
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter variant="action">
@@ -127,7 +127,7 @@ export function BookChapterControls({
         variant="ghost"
         size="sm"
         disabled={busy || stale || !phase}
-        title={working ? undefined : "翻译当前完整章节，复用已完成译文"}
+        title={working ? undefined : "翻译本章未译内容"}
         onClick={() =>
           void act(
             working ? () => api.setAssistance(documentId, "pause") : onRequest,

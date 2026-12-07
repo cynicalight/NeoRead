@@ -205,7 +205,7 @@ export function WebSearchSettings({
                 ? "地址已更改，填写此服务的 API Key 后自动保存。"
                 : !value?.hasKey && !key
                   ? "填写搜索 API Key 后自动启用。"
-                  : "支持 DeepSeek Search / Fetch 协议，聊天模型与搜索服务分别配置。"}
+                  : "联网搜索与聊天模型分开配置，互不影响。"}
           </p>
         )}
         {value?.hasKey && (
@@ -234,7 +234,7 @@ export function WebSearchSettings({
                 });
               }}
             >
-              移除搜索密钥
+              移除 API Key
             </Button>
           </div>
         )}

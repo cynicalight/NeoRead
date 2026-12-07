@@ -75,15 +75,19 @@ export function AssistanceControls({
   const finished = complete;
   const actionLabel = paperParsing
     ? job.status === "failed"
-      ? "重试解析"
+      ? "重试识别"
       : job.status === "running"
-        ? "解析中"
-        : "等待解析"
-    : job?.retranslating
+        ? "识别中"
+        : "等待识别"
+    : job?.reparsing
       ? action === "pause"
-        ? "暂停重译"
-        : "继续重译"
-      : label;
+        ? "暂停识别"
+        : "继续识别"
+      : job?.retranslating
+        ? action === "pause"
+          ? "暂停重译"
+          : "继续重译"
+        : label;
   const run = () => api.setAssistance(documentId, action);
   return (
     <div className="assistance-controls">
@@ -93,7 +97,7 @@ export function AssistanceControls({
           size="sm"
           aria-label={actionLabel}
           disabled={busy || !job || parsingPending}
-          title={job?.enabled ? job.detail : "使用当前 AI 连接翻译全文与公式"}
+          title={job?.enabled ? job.detail : "翻译全文和公式"}
           onClick={async () => {
             const operation = ++serial.current;
             setBusy(true);
@@ -128,8 +132,8 @@ export function AssistanceControls({
                 variant="ghost"
                 size="icon-sm"
                 disabled={busy}
-                title="重新解析并翻译"
-                aria-label="重新解析并翻译"
+                title="重新识别并翻译"
+                aria-label="重新识别并翻译"
               />
             }
           >
@@ -137,10 +141,9 @@ export function AssistanceControls({
           </AlertDialogTrigger>
           <AlertDialogContent showCloseButton={!busy}>
             <AlertDialogHeader>
-              <AlertDialogTitle>重新解析并翻译全文？</AlertDialogTitle>
+              <AlertDialogTitle>重新识别并翻译全文？</AlertDialogTitle>
               <AlertDialogDescription>
-                将在后台重新解析全文版面，再使用当前 Agent
-                翻译模型和已保存的翻译提示词翻译新版的所有段落，包括未变化的段落。这是手动翻译请求，不受自动翻译页数上限限制。解析成功前保留现有内容；仍能对应原文的旧译文会在新结果完成后逐段替换。
+                会重新识别全文并全部重译。完成前旧译文照常显示，不受自动翻译页数限制。
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter variant="action">
@@ -158,7 +161,7 @@ export function AssistanceControls({
                       trackReparsePublication(doc, next);
                       setConfirming(false);
                       setSaved(next);
-                      toast.success("已开始重新解析并翻译全文");
+                      toast.success("已开始重新识别并翻译全文");
                     }
                   } catch (e) {
                     if (operation === serial.current)
@@ -168,7 +171,7 @@ export function AssistanceControls({
                   }
                 }}
               >
-                {busy ? "正在开始…" : "开始重新解析并翻译"}
+                {busy ? "正在开始…" : "开始重新识别并翻译"}
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

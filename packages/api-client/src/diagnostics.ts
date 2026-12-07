@@ -15,14 +15,34 @@ export function reportDiagnostic(event: DiagnosticEvent) {
     /* Logging cannot change API behavior. */
   }
 }
+const readMethods: Record<string, true> = {
+  GET: true,
+  HEAD: true,
+  OPTIONS: true,
+};
+/**
+ * Routine fast reads (polling, chapters) were over 90% of all log lines;
+ * writes, failures and slow calls are what a diagnosis needs.
+ */
+export function reportRequestFinish(
+  event: DiagnosticEvent & { method: string; status?: number },
+) {
+  if (
+    readMethods[event.method.toUpperCase()] &&
+    event.status !== undefined &&
+    event.status < 400 &&
+    (event.durationMs ?? 0) < 1000
+  )
+    return;
+  reportDiagnostic(event);
+}
 export async function diagnosticFetch(path: string, init: RequestInit = {}) {
   const started = performance.now();
   const route = diagnosticRoute(path);
   const method = init.method || "GET";
-  reportDiagnostic({ level: "info", event: "api.start", route, method });
   try {
     const response = await fetch(path, init);
-    reportDiagnostic({
+    reportRequestFinish({
       level: response.ok ? "info" : "error",
       event: "api.finish",
       route,

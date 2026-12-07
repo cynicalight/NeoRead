@@ -154,7 +154,7 @@ it("refreshes the cover after a restart accepted through the reader", async () =
   const old = cover();
   await act(async () =>
     host
-      .querySelector<HTMLButtonElement>('[aria-label="重新解析并翻译"]')!
+      .querySelector<HTMLButtonElement>('[aria-label="重新识别并翻译"]')!
       .click(),
   );
   await act(async () =>
@@ -163,7 +163,7 @@ it("refreshes the cover after a restart accepted through the reader", async () =
         '[role="alertdialog"] button',
       ),
     ]
-      .find((button) => button.textContent === "开始重新解析并翻译")!
+      .find((button) => button.textContent === "开始重新识别并翻译")!
       .click(),
   );
   expect(cover()).toBe(old);

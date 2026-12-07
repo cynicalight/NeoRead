@@ -379,7 +379,7 @@ it("shows Work request and live output in the same expanded card through failure
       Array.from(host.querySelectorAll("code"), (node) => node.textContent),
     ).toEqual(["printf start", "notes.md"]);
     await act(async () => command.click());
-    expect(host.textContent).toContain("请求参数");
+    expect(host.textContent).toContain("参数");
     expect(host.textContent).toContain("实时输出");
     const failed: ToolActivity = {
       ...shell,

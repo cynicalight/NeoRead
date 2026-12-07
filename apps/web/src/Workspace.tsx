@@ -1,5 +1,6 @@
 import { CustomPrompts } from "./chat/CustomPrompts";
 import { useAnnotationUpdates } from "./useAnnotationUpdates";
+import { prepareEPUBImage } from "./readers/epub-image-raster";
 import { webSearchEnabled } from "./chat/web-search";
 import { NavigationTree } from "./NavigationTree";
 import { label, useBindings, useShortcut } from "./shortcuts/shortcuts";
@@ -110,7 +111,7 @@ import { ChatCommandInput } from "./chat/ChatCommandInput";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
 import { ImagePreview, imageLabel } from "./ImagePreview";
-import { takeBlockActionAnchor } from "./BlockActions";
+import { setNotedFigure, takeBlockActionAnchor } from "./BlockActions";
 import {
   figureBlock,
   figureImages,
@@ -138,7 +139,8 @@ import { PaperNote } from "./PaperNote";
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { EPUBReadingView } from "./translation/EPUBReadingView";
 import { PDFReadingView } from "./translation/PDFReadingView";
-import type { ReadingMode } from "./translation/reading-mode";
+import { clampReadingMode, type ReadingMode } from "./translation/reading-mode";
+import { useDocumentLanguage } from "./translation/useDocumentLanguage";
 import { documentTabsShown, useReaderStore } from "./store";
 import { scheduleProgress, flushProgress } from "./progress";
 import { pdfModeLocation, savePDFProgress } from "./pdf-progress";
@@ -194,7 +196,7 @@ export function Workspace({
   onSettings: () => void;
 }) {
   const { aiConfig, setAIConfig, aiModelSaving } = useReaderStore();
-  const readingMode = useReaderStore(
+  const storedReadingMode = useReaderStore(
     (state) => state.theme.documentReadingModes?.[doc.id] ?? "source",
   );
   const setReadingMode = (mode: ReadingMode) => {
@@ -211,6 +213,15 @@ export function Workspace({
     setTheme,
     onZoom,
   } = useDocumentTheme(sharedTheme, doc, active);
+  const [blocks, setBlocks] = useState<PDFBlock[]>([]);
+  // A document in the reader's first language has nothing to compare with a
+  // translation, so its translation-only modes stay out of reach.
+  const nativeLanguage = useDocumentLanguage(doc, processing);
+  const readingMode = clampReadingMode(
+    storedReadingMode,
+    doc.type,
+    nativeLanguage,
+  );
   const sourceReflow =
     doc.type === "pdf" &&
     readingMode === "source" &&
@@ -224,7 +235,6 @@ export function Workspace({
   const assistantFamily = theme.assistantFontFamily ?? "sans-serif";
   const linkTarget = useReaderStore((s) => s.linkTarget);
   const [annotationsLoaded, setAnnotationsLoaded] = useState(false);
-  const [blocks, setBlocks] = useState<PDFBlock[]>([]);
   const [adapter, setAdapter] = useState<ReaderAdapter>();
   const [readingToolbar, setReadingToolbar] = useState<HTMLDivElement | null>(
     null,
@@ -649,8 +659,9 @@ export function Workspace({
     void adapter?.goTo(next).catch((e) => toast.error(e.message));
   };
   const focusAnnotation = (annotation: Annotation) => {
-    const go = adapter?.focusLocation
-      ? adapter.focusLocation(annotation.location)
+    // Like Zotero: jump straight there, without gliding or focusing a block.
+    const go = adapter?.jumpToAnnotation
+      ? adapter.jumpToAnnotation(annotation.location)
       : adapter?.goTo(annotation.location);
     void go?.catch((e) => toast.error(e.message));
   };
@@ -676,7 +687,7 @@ export function Workspace({
         adapter.focusLocation
           ? adapter.focusLocation(position)
           : adapter.goTo(position)
-      ).catch(() => toast.info("原文位置无法打开，已打开文档"));
+      ).catch(() => toast.info("已打开文档，但没找到对应的原文位置"));
     } else if (linkTarget.page && doc.type === "pdf")
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })
@@ -885,7 +896,7 @@ export function Workspace({
     setAnswering((ids) => new Set(ids).add(annotation.id));
     try {
       const answerId = await send(
-        `请回答我在阅读时提出的问题：${annotation.note}\n回答时区分原文依据与你的推断。`,
+        `回答一下我阅读时的这个问题：${annotation.note}`,
         annotation.quote
           ? [{ text: annotation.quote, location: annotation.location }]
           : [],
@@ -962,15 +973,15 @@ export function Workspace({
   ) => {
     if (abort.current || session.getSnapshot().busy || aiModelSaving) return;
     if (!provider) {
-      toast.info("请先在设置中选择 Agent SDK");
+      toast.info("请先在设置中配置 AI");
       onSettings();
       return;
     }
     if (!question.trim() && attachments.length)
-      question = "请解释附件中的图表或公式。";
+      question = "解释一下这张图或公式。";
     if (!question.trim()) return;
     if (!session.getSnapshot().loaded) {
-      toast.error("对话记录尚未加载，请重新加载。");
+      toast.error("对话还没加载好，请重试。");
       return;
     }
     setSending(true);
@@ -1049,14 +1060,15 @@ export function Workspace({
   // Requests from the translation pane quote the translation after its source.
   const explainBlock = (source: ReaderSelection, translation?: ReaderSelection) =>
     void send(
-      translation
-        ? "请解释这段原文的含义，引用依次为原文及其译文；区分原文结论与你的补充说明。"
-        : "请解释这段原文的含义，区分原文结论与你的补充说明。",
+      "解释一下这段内容。",
       translation ? [source, translation] : [source],
     );
-  // A figure has one note: its badge's note opens for editing instead.
-  const noteFigure = (block: PDFBlock | EPUBReadingBlock) => {
-    const anchor = takeBlockActionAnchor();
+  // A figure has one note: its badge's note opens for editing instead. The
+  // anchor is the clicked button, readable only during the click.
+  const noteFigure = (
+    block: PDFBlock | EPUBReadingBlock,
+    anchor = takeBlockActionAnchor(),
+  ) => {
     if (!anchor) return;
     const existing = annotations.find((a) => figureBlock(a, [block]));
     if (existing) {
@@ -1070,6 +1082,24 @@ export function Workspace({
     setNote("");
     setNoteAnchor(anchor);
     adapter?.clearSelection();
+  };
+  // Toolbars of noted image blocks offer to delete the note.
+  useEffect(() => {
+    if (!active) return;
+    return setNotedFigure((block) =>
+      annotations.some(
+        (a) =>
+          a.note.trim() &&
+          figureBlock(a, [block as PDFBlock | EPUBReadingBlock]),
+      ),
+    );
+  }, [active, annotations]);
+  const removeFigureNote = (block: PDFBlock | EPUBReadingBlock) => {
+    // The noted match is what showed the button; never a plain highlight.
+    const existing = annotations.find(
+      (a) => a.note.trim() && figureBlock(a, [block]),
+    );
+    if (existing) void removeAnnotation(existing.id);
   };
   const blockAction = (
     block: PDFBlock,
@@ -1101,6 +1131,10 @@ export function Workspace({
         );
       return;
     }
+    if (action === "removeNote") {
+      removeFigureNote(block);
+      return;
+    }
     if (action === "note") {
       noteFigure(block);
       return;
@@ -1123,7 +1157,7 @@ export function Workspace({
     setRightTab("ai");
     if (action === "explain") {
       void send(
-        "请详细解释这张图表或公式，说明图中信息、符号及其在原文中的含义，区分事实与推断。",
+        "解释一下这张图和里面的符号在文中的意思。",
         [],
         false,
         [image],
@@ -1143,20 +1177,16 @@ export function Workspace({
     requestAnimationFrame(() => composeInput.current?.focus());
   };
   // EPUB paragraphs offer the PDF block actions; image blocks are served as
-  // PNG under the same block image path.
+  // PNG under the same block image path. SVG images get that PNG from the
+  // renderer first.
   const epubBlockAction = (
     block: EPUBReadingBlock,
     action: PDFBlockAction,
     translation?: ReaderSelection,
   ) => {
-    if (action === "copy") {
-      if (block.image)
-        void copyImage(blockImageURL(doc.id, block.id), block.text.trim());
-      else void copyText(block.text.trim());
-      return;
-    }
     if (!block.image) {
-      if (action === "explain")
+      if (action === "copy") void copyText(block.text.trim());
+      else if (action === "explain")
         explainBlock(
           {
             text: block.text,
@@ -1166,8 +1196,33 @@ export function Workspace({
         );
       return;
     }
+    if (action === "removeNote") {
+      removeFigureNote(block);
+      return;
+    }
+    // Copy starts here so the clipboard write stays inside the click.
+    if (action === "copy") {
+      void copyImage(
+        blockImageURL(doc.id, block.id),
+        block.text.trim(),
+        prepareEPUBImage(doc.id, block),
+      );
+      return;
+    }
+    // The note editor's anchor is gone once the SVG has been converted.
+    const anchor = action === "note" ? takeBlockActionAnchor() : undefined;
+    prepareEPUBImage(doc.id, block).then(
+      () => epubImageAction(block, action, anchor),
+      () => toast.error("无法转换这张矢量图"),
+    );
+  };
+  const epubImageAction = (
+    block: EPUBReadingBlock,
+    action: PDFBlockAction,
+    anchor?: SelectionAnchor,
+  ) => {
     if (action === "note") {
-      noteFigure(block);
+      noteFigure(block, anchor);
       return;
     }
     const image: ImageAttachment = {
@@ -1187,13 +1242,7 @@ export function Workspace({
     }
     setRight(true);
     setRightTab("ai");
-    void send(
-      "请详细解释这张插图，说明图中信息及其在书中的含义，区分事实与推断。",
-      [],
-      false,
-      [image],
-      true,
-    );
+    void send("解释一下这张图。", [], false, [image], true);
   };
   const imageAttachments = (items: ImageAttachment[], removable = false) => (
     <div className="image-attachments">
@@ -1287,7 +1336,7 @@ export function Workspace({
         if (closeState.current.busy || closeState.current.draft)
           return {
             message:
-              "关闭后会清除未发送的问题、附件和未保存的批注。已保存的阅读记录与对话会保留，后台回答会继续，可重新打开查看。",
+              "关闭会丢弃未发送的内容和未保存的批注，已保存的记录不会受影响。",
           };
         return null;
       }),
@@ -1585,6 +1634,12 @@ export function Workspace({
         <ResizablePanel id="reading" minSize="30%">
           <div
             className="reading-pane"
+            // Figure note badges share the note cards' opacity.
+            style={
+              {
+                "--annotation-card-opacity": theme.annotationCardOpacity ?? 0.8,
+              } as CSSProperties
+            }
             ref={readingPane}
             onContextMenu={(event) => {
               // Readers may rebuild the text (sides, parts), so keep their own.
@@ -1608,6 +1663,7 @@ export function Workspace({
                 <ReadingView
                   active={active}
                   readingMode={readingMode}
+                  nativeLanguage={nativeLanguage}
                   onReadingModeChange={setReadingMode}
                   sidebarsOpen={{ left, right }}
                   document={doc}
@@ -1709,17 +1765,17 @@ export function Workspace({
                   label="问 AI"
                   onClick={() =>
                     void send(
-                      "请解释这段文字的含义，区分原文结论与你的补充说明。",
+                      "解释一下这段内容。",
                       [selection],
                     )
                   }
                 >
                   <Sparkles />
                 </IconButton>
-                <IconButton label="引用到对话" onClick={addQuote}>
+                <IconButton label="加入对话" onClick={addQuote}>
                   <Quote />
                 </IconButton>
-                {!sourceReflow && (
+                {!sourceReflow && !nativeLanguage && (
                   <IconButton
                     label="划词翻译"
                     onClick={() => {
@@ -1863,7 +1919,7 @@ export function Workspace({
                           disabled={sending}
                           onClick={() => {
                             setPrompt(
-                              "列出当前工作区的顶层文件和文件夹，并简要说明它们的用途。",
+                              "看看工作区里有哪些文件和文件夹，简单介绍一下各自的用途。",
                             );
                             composeInput.current?.focus();
                           }}
@@ -1877,7 +1933,7 @@ export function Workspace({
                           disabled={!adapter || sending}
                           onClick={() => {
                             setPrompt(
-                              "阅读当前文档，将主要内容整理成 Markdown 笔记并保存到工作区。",
+                              "读一下当前文档，把主要内容整理成 Markdown 笔记存到工作区。",
                             );
                             composeInput.current?.focus();
                           }}
@@ -1895,8 +1951,8 @@ export function Workspace({
                           onClick={() =>
                             void send(
                               doc.type === "epub"
-                                ? "请总结当前章节的核心内容，并列出值得思考的问题。"
-                                : "请总结当前 PDF 页的主要内容，保留重要术语。",
+                                ? "总结一下这一章讲了什么。"
+                                : "总结一下这一页讲了什么。",
                               [],
                               true,
                             )
@@ -1912,7 +1968,7 @@ export function Workspace({
                           disabled={!adapter}
                           onClick={() =>
                             void send(
-                              "请找出当前内容的核心概念，并用简明的语言解释。",
+                              "这一段有哪些关键概念？帮我解释一下。",
                               [],
                               true,
                             )
@@ -2079,7 +2135,11 @@ export function Workspace({
 
       <SelectionTranslation
         key={doc.id}
-        selection={active && !sourceReflow ? translationSelection : null}
+        selection={
+          active && !sourceReflow && !nativeLanguage
+            ? translationSelection
+            : null
+        }
         onClose={() => setTranslationSelection(null)}
       />
       <AnnotationHoverCard
@@ -2112,8 +2172,9 @@ export function Workspace({
             : null
         }
         onEdit={editAnnotationNote}
+        onDelete={(annotation) => void removeAnnotation(annotation.id)}
         alwaysShow={active && theme.alwaysShowAnnotationCards !== false}
-        opacity={theme.annotationCardOpacity ?? 0.9}
+        opacity={theme.annotationCardOpacity ?? 0.8}
         layouts={theme.annotationCardLayouts}
         onLayout={(id, layout) => {
           const state = useReaderStore.getState();

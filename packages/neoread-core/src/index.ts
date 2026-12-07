@@ -196,11 +196,10 @@ export interface JournalRankConfig {
   selected: string[];
   available: { key: string; name: string }[];
 }
-export interface PaperLibraryPreferences {
-  /** Category (folder) order, including categories without papers. */
+/** Sidebar organization kept separately by the book and paper libraries. */
+export interface LibrarySidebarPreferences {
+  /** Category (folder) order, including categories without documents. */
   categories?: string[];
-  /** Categories that collect every paper carrying all of their tags. */
-  smartCategories?: SmartCategory[];
   /** Pinned sidebar entries: "view:<id>", "folder:<path>", "smart:<id>" or "doc:<id>". */
   pinned?: string[];
   /** Hidden built-in views ("view:<id>") and categories ("folder:<path>", "smart:<id>"). */
@@ -209,12 +208,16 @@ export interface PaperLibraryPreferences {
   collapsed?: string[];
   /** Folded sidebar sections, by heading ("置顶", "阅读", "分类", "最近阅读"). */
   collapsedSections?: string[];
-  /** A category also lists papers filed in its subcategories (default on). */
+  /** A category also lists documents filed in its subcategories (default on). */
   subcategoryItems?: boolean;
-  /** Paper pairs ("<id>:<id>", ids sorted) marked as not duplicates. */
-  notDuplicates?: string[];
   /** Colored categories; the n-th one is toggled with the number key n. */
   colorCategories?: { name: string; color: string }[];
+}
+export interface PaperLibraryPreferences extends LibrarySidebarPreferences {
+  /** Categories that collect every paper carrying all of their tags. */
+  smartCategories?: SmartCategory[];
+  /** Paper pairs ("<id>:<id>", ids sorted) marked as not duplicates. */
+  notDuplicates?: string[];
   sort?: PaperSort;
   /** Reverse the natural order of `sort`. */
   sortReverse?: boolean;
@@ -239,6 +242,12 @@ export interface PaperLibraryPreferences {
   citationStyle?: "gb7714" | "apa" | "bibtex" | "ris" | "csl-json";
   citationOrder?: "author" | "year" | "custom";
 }
+export interface BookLibraryPreferences extends LibrarySidebarPreferences {
+  /** Width of the book detail panel in CSS pixels. */
+  detailWidth?: number;
+  /** Size of book cards relative to the default. */
+  cardScale?: number;
+}
 export interface SmartCategory {
   id: string;
   name: string;
@@ -254,12 +263,7 @@ export interface LibraryPreferences {
   /** Show saved title translations in both libraries (default off). */
   showBilingualTitles?: boolean;
   papers?: PaperLibraryPreferences;
-  books?: {
-    /** Width of the book detail panel in CSS pixels. */
-    detailWidth?: number;
-    /** Size of book cards relative to the default. */
-    cardScale?: number;
-  };
+  books?: BookLibraryPreferences;
 }
 /** First-run guide and release notes, stored with the library. */
 export interface GuidePreferences {
@@ -361,6 +365,8 @@ export interface SelectionAnchor {
   x: number;
   top: number;
   bottom: number;
+  /** Top of the selection's first painted line; editors open above it. */
+  first?: number;
 }
 export interface ReaderSelection {
   /** Independent sides selected together, saved as separate highlights. */
@@ -400,6 +406,8 @@ export interface ReaderTheme {
   autoCopySelection?: boolean;
   /** Remembered library navigation sidebar width, in CSS pixels. */
   librarySidebarWidth?: number;
+  /** The language the reader reads natively: matching documents skip translation. */
+  primaryLanguage?: "zh" | "en";
   autoTranslatePDF?: boolean;
   /** 0 means manual only; otherwise auto translate papers up to this many pages. */
   autoTranslateMaxPages?: number;
@@ -466,17 +474,21 @@ export interface ReaderTheme {
   highlightColors?: HighlightColor[];
   /** Reflowable EPUB text scrolls vertically unless pages are chosen. */
   epubFlow?: "scroll" | "paginated";
-  /** Show annotation note cards for visible notes without hovering. */
+  /**
+   * Show note cards without hovering: pinned to the original PDF page, and at
+   * a default place in reflowed, translated and EPUB text.
+   */
   alwaysShowAnnotationCards?: boolean;
   /** Annotation note card opacity, 0.2–1. */
   annotationCardOpacity?: number;
   /**
-   * Per annotation: card top-left from the end of its annotation and an
-   * optional resized box, in card units (CSS px at 100% PDF zoom).
+   * Per annotation, in card units (CSS px at 100% PDF zoom): the card's
+   * top-left from the end of its annotation on the PDF page, and an optional
+   * resized box shared by every view. Reflowed text stores no position.
    */
   annotationCardLayouts?: Record<
     string,
-    { x: number; y: number; w?: number; h?: number }
+    { x?: number; y?: number; w?: number; h?: number }
   >;
   /** The text selection toolbar opens on right click instead of on selecting. */
   selectionToolbarOnContextMenu?: boolean;
@@ -536,11 +548,17 @@ export const defaultTheme: ReaderTheme = {
   blockFocus: true,
   epubFlow: "scroll",
   alwaysShowAnnotationCards: true,
-  annotationCardOpacity: 0.9,
+  annotationCardOpacity: 0.8,
   selectionToolbarOnContextMenu: false,
 };
 export type PDFBlockAction =
-  "attach" | "preview" | "copy" | "explain" | "translate" | "note";
+  | "attach"
+  | "preview"
+  | "copy"
+  | "explain"
+  | "translate"
+  | "note"
+  | "removeNote";
 export interface ReadingAnchor {
   blockId: string;
   fraction: number;
@@ -570,6 +588,16 @@ export interface LinkPreview {
   /** Re-render the crop from the PDF at the requested physical pixel width. */
   renderImage?: (width: number, signal: AbortSignal) => Promise<string>;
 }
+/**
+ * A paragraph-specific icon action in a hovered block's toolbar, shown before
+ * the shared ones. `icon` is an element of the renderer's UI framework.
+ */
+export interface ReaderBlockTool {
+  action: string;
+  label: string;
+  icon: unknown;
+  run: () => void;
+}
 export interface ReaderEvents {
   /** Show (or hide with null) a preview of an internal link's target. */
   linkPreview?: (preview: LinkPreview | null) => void;
@@ -594,6 +622,8 @@ export interface ReaderEvents {
     action: PDFBlockAction,
     translation?: ReaderSelection,
   ) => void;
+  /** Paragraph-specific actions for a hovered EPUB paragraph's toolbar. */
+  epubBlockTools?: (block: EPUBReadingBlock) => ReaderBlockTool[];
   blockHover?: (block: PDFBlock | null) => void;
   annotation?: (target: ReaderAnnotationTarget | null) => void;
   /** Hover preview only; never select or copy annotation text. */
@@ -672,6 +702,8 @@ export interface ReaderAdapter {
   focusBlock?(blockId: string, layout: "source" | "parallel"): Promise<void>;
   /** Center the paragraph containing a saved location, like clicking it. */
   focusLocation?(location: DocumentLocation): Promise<void>;
+  /** Scroll a saved annotation into view at once, keeping the zoom. */
+  jumpToAnnotation?(location: DocumentLocation): Promise<void>;
   /** Center the source block for a chat reference when one can be located. */
   focusReference?(location: DocumentLocation, text: string): Promise<boolean>;
   /** Briefly mark the source block after following a chat reference. */
@@ -687,6 +719,8 @@ export interface ReaderAdapter {
   /** Drop a saved snapshot after newer input supersedes its restoration. */
   discardSourceZoom?(): void;
   cancelBlockFocus?(): void;
+  /** Re-render the hovered paragraph's toolbar after its tools changed. */
+  refreshBlockTools?(): void;
   destroy(): Promise<void>;
 }
 export function locationLabel(location?: DocumentLocation): string {
@@ -889,6 +923,8 @@ export interface ProcessingStage {
 }
 export interface Processing {
   retranslating?: boolean;
+  /** A re-recognition still parsing its new layout; nothing is translated yet. */
+  reparsing?: boolean;
   /** Changes when a reparse publishes new source; readers reload source and translations. */
   layoutRevision?: string;
   autoTranslateMaxPages?: number;
@@ -1028,6 +1064,8 @@ export interface AIConfig {
   visionEfforts?: Record<string, Record<string, ReasoningEffort>>;
   /** Model IDs the user added beside the API endpoint's /models list. */
   apiModels?: string[];
+  /** API models kept in the list but never chosen or recommended. */
+  apiDisabledModels?: string[];
   /** Named connections; model settings are not stored with a profile. */
   apiProfiles?: APIProfile[];
   activeAPIProfile?: string;
@@ -1053,6 +1091,8 @@ export interface AgentModel {
   recommendedFor?: ModelTask[];
   /** API agent: a model ID the user added. */
   custom?: boolean;
+  /** API agent: the user disabled this model. */
+  disabled?: boolean;
   /** API agent: this model's own check result. */
   capability?: AICapability;
 }

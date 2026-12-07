@@ -32,8 +32,13 @@ export const efforts: ReasoningEffort[] = ["low", "medium", "high", "max"];
 // the controlled value is a one-element array. Keyboard input can emit an array.
 const effortFromSlider = (value: number | readonly number[]) =>
   efforts[typeof value === "number" ? value : value[0]!]!;
-export const effortLabel = (value: ReasoningEffort) =>
-  value[0]!.toUpperCase() + value.slice(1);
+const effortLabels: Record<ReasoningEffort, string> = {
+  low: "低",
+  medium: "中",
+  high: "高",
+  max: "最高",
+};
+export const effortLabel = (value: ReasoningEffort) => effortLabels[value];
 // Use the same GPT label before and after the SDK catalog arrives.
 export const modelDisplayName = (id: string, name = id) =>
   /^gpt-\d/i.test(id)
@@ -174,7 +179,7 @@ export function ModelSelector({
       const latest = await api.aiConfig();
       if (latest.primary !== provider) {
         setAIConfig(latest);
-        throw new Error("Agent SDK 已改变，请重新选择模型");
+        throw new Error("AI 连接已改变，请重新选择模型");
       }
       setAIConfig(
         await api.saveAIConfig({
@@ -209,7 +214,7 @@ export function ModelSelector({
           (latest.models[provider] ?? "") !== configuredModel
         ) {
           setAIConfig(latest);
-          throw new Error("模型已改变，请重新选择 Effort");
+          throw new Error("模型已改变，请重新选择思考强度");
         }
         setAIConfig(
           await api.saveAIConfig({
@@ -259,7 +264,7 @@ export function ModelSelector({
       <PopoverTrigger
         render={<Button variant="ghost" size="sm" />}
         className="model-select-trigger"
-        aria-label="选择模型和 Effort"
+        aria-label="选择模型和思考强度"
         disabled={disabled}
       >
         <ProviderIcon provider={provider} size={20} />
@@ -285,8 +290,8 @@ export function ModelSelector({
             variant="ghost"
             size="icon"
             className="effort-reset"
-            aria-label="恢复默认 Effort"
-            title="恢复默认 Effort（Medium）"
+            aria-label="恢复默认思考强度"
+            title="恢复默认思考强度（中）"
             disabled={
               disabled ||
               fixedEffort ||
@@ -365,7 +370,7 @@ export function ModelSelector({
                 "--effort-position": efforts.indexOf(effort) / 3,
               } as CSSProperties
             }
-            thumbLabel="Effort"
+            thumbLabel="思考强度"
             getAriaValueText={(_, value) => effortLabel(efforts[value]!)}
             onValueChange={(value, details) => {
               setAnimateEffort(details.reason !== "keyboard");
@@ -399,11 +404,12 @@ export function catalogRevision(config: AIConfig | null | undefined) {
     config.api.url,
     config.api.protocol ?? "auto",
     ...(config.apiModels ?? []),
+    ...(config.apiDisabledModels ?? []).map((id) => `disabled:${id}`),
     ...checks,
   ].join("\n");
 }
 
-/** API models are offered only for tasks whose checks they passed. */
+/** API models are offered only when enabled and for tasks whose checks they passed. */
 export function usableModels(
   provider: string,
   models: AgentModel[],
@@ -412,6 +418,8 @@ export function usableModels(
   if (provider !== "api") return models;
   return models.filter(
     (model) =>
-      model.capability?.text && (task !== "vision" || model.capability.vision),
+      !model.disabled &&
+      model.capability?.text &&
+      (task !== "vision" || model.capability.vision),
   );
 }

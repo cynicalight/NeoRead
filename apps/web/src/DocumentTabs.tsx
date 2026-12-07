@@ -18,7 +18,6 @@ import {
   AlertDialogTitle,
   AlertDialogDescription,
   AlertDialogFooter,
-  AlertDialogCancel,
   AlertDialogAction,
 } from "@neoread/ui/components/alert-dialog";
 import {
@@ -121,7 +120,7 @@ export function DocumentTabs({
       void refreshLibrary().catch((e) => toast.error(e.message));
     } catch (error) {
       toast.error(
-        `阅读进度保存失败，标签页已保留：${(error as Error).message}`,
+        `阅读进度保存失败，暂未关闭标签页：${(error as Error).message}`,
       );
     } finally {
       pendingClose.current = false;
@@ -468,7 +467,7 @@ export function DocumentTabs({
           setConfirming(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent showCloseButton={!closing}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               {warning?.blocked
@@ -485,12 +484,11 @@ export function DocumentTabs({
                   .join("、")}
                 {targets.length > 3 ? `等 ${targets.length} 份文档` : ""}
               </span>
-              {warning?.message ?? "已保存的阅读记录和对话会保留。"}
+              {warning?.message ?? "阅读记录和对话不会丢失。"}
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={closing}>返回阅读</AlertDialogCancel>
-            {!warning?.blocked && (
+          {!warning?.blocked && (
+            <AlertDialogFooter variant="action">
               <AlertDialogAction
                 disabled={closing}
                 onClick={(event) => {
@@ -500,8 +498,8 @@ export function DocumentTabs({
               >
                 关闭标签页
               </AlertDialogAction>
-            )}
-          </AlertDialogFooter>
+            </AlertDialogFooter>
+          )}
         </AlertDialogContent>
       </AlertDialog>
     </>

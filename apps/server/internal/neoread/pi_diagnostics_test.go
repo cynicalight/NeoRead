@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -140,6 +141,51 @@ lines.once('line', line=>{
 				if e["reasonCode"] != "worker_interrupted" {
 					t.Fatal(e)
 				}
+			}
+		})
+	}
+}
+
+func TestPiWorkerUpstreamFailureNamesStatus(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		code   ErrorKind
+		status int
+		want   string
+	}{
+		{ErrorUpstream, 502, "模型服务暂时不可用（HTTP 502），请稍后重试"},
+		{ErrorUpstream, 500, "模型服务请求失败（HTTP 500）"},
+		{ErrorUpstream, 999, "模型服务请求失败"},
+		{ErrorLimit, 429, "模型服务繁忙或请求过于频繁（HTTP 429），请稍后重试"},
+		{ErrorBilling, 429, "模型额度或请求频率达到上限"},
+	} {
+		t.Run(fmt.Sprintf("%s-%d", tc.code, tc.status), func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.Mkdir(filepath.Join(root, "ai-work"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			worker := filepath.Join(root, "fixture.mjs")
+			script := `import {createInterface} from 'node:readline';
+const lines=createInterface({input:process.stdin});
+lines.once('line', line=>{
+ const {input}=JSON.parse(line);
+ process.stdout.write(JSON.stringify({version:1,runId:input.runId,type:'error',message:'PRIVATE_UPSTREAM_BODY',canContinue:true,
+  errorCode:process.env.FIXTURE_CODE,diagnostics:{phase:'request',reasonCode:'http_error',upstreamStatus:Number(process.env.FIXTURE_STATUS),requestCount:3}})+'\n');
+ lines.close(); process.stdin.destroy();
+});`
+			if err := os.WriteFile(worker, []byte(script), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("NEOREAD_NODE", node)
+			t.Setenv("NEOREAD_AGENT", worker)
+			t.Setenv("FIXTURE_CODE", string(tc.code))
+			t.Setenv("FIXTURE_STATUS", fmt.Sprint(tc.status))
+			_, runErr := runPiWorker(t.Context(), root, piRequest{RunID: "run-fixture"}, func(piEvent) error { return nil }, nil)
+			if runErr == nil || runErr.Error() != tc.want || errorKind(runErr) != tc.code {
+				t.Fatalf("got %v (%s), want %q", runErr, errorKind(runErr), tc.want)
 			}
 		})
 	}

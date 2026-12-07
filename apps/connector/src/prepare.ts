@@ -71,7 +71,7 @@ export async function prepareCandidate(
         credentials: "include",
         redirect: "error",
       });
-      if (!response.ok) throw Error(`ScienceDirect 页面读取失败 (${response.status})；请在浏览器中打开原文后重试`);
+      if (!response.ok) throw Error("无法打开 ScienceDirect 页面，请在浏览器中打开原文后重试");
       const finalURL = response.url || publisherSource;
       if (scienceDirectArticleURL(finalURL) === publisherSource)
         latest = detectPage(await response.text(), finalURL);

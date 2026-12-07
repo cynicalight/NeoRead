@@ -26,6 +26,7 @@ import {
 } from "lucide-react";
 import type {
   Document,
+  LibraryMode,
   Processing,
   ReadingStatus,
   SmartCategory,
@@ -61,18 +62,18 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@neoread/ui/components/alert-dialog";
-import { useReaderStore } from "../store";
+import { useReaderStore } from "./store";
 import {
   addToCategory,
   deleteCategory,
-  dropPaperCategory,
+  dropCategory,
   renameCategory,
-  savePaperPreferences,
+  saveSectionPreferences,
   setReadingStatus,
   setStarred,
-} from "./actions";
+} from "./papers/actions";
 import { toast } from "sonner";
-import { shortTitle } from "./format";
+import { shortTitle } from "./papers/format";
 import {
   categoryColors,
   categoryLeaf,
@@ -91,18 +92,18 @@ import {
   setHidden,
   siblingPosition,
   togglePinned,
-  viewLabels,
+  viewLabel,
   withinCategory,
   type BuiltinView,
   type CategoryNode,
   type CategoryPlacement,
   type PaperView,
-} from "./model";
-import { usePaperUI } from "./state";
-import { exportCitations } from "./CitationMenu";
+} from "./papers/model";
+import { useBookUI, usePaperUI } from "./papers/state";
+import { exportCitations } from "./papers/CitationMenu";
 
-/** Drag payload for papers moved onto sidebar targets. */
-export const PAPER_DRAG_TYPE = "application/x-neoread-papers";
+/** Drag payload for documents moved onto sidebar targets. */
+export const DOCUMENT_DRAG_TYPE = "application/x-neoread-papers";
 
 const categoryDragType = "application/x-neoread-category";
 
@@ -126,7 +127,7 @@ const viewIcons: Record<BuiltinView, typeof Library> = {
   duplicates: Copy,
 };
 
-/** True while ⌥ is held, to show the categories of the selected paper. */
+/** True while ⌥ is held, to show the categories of the selected document. */
 function useAltKey() {
   const [down, setDown] = useState(false);
   useEffect(() => {
@@ -146,7 +147,7 @@ function useAltKey() {
 
 function droppedIds(e: React.DragEvent) {
   try {
-    const ids: unknown = JSON.parse(e.dataTransfer.getData(PAPER_DRAG_TYPE));
+    const ids: unknown = JSON.parse(e.dataTransfer.getData(DOCUMENT_DRAG_TYPE));
     return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
   } catch {
     return [];
@@ -190,7 +191,7 @@ function SidebarRow({
       onDragOver={
         onDrop
           ? (e) => {
-              if (!e.dataTransfer.types.includes(PAPER_DRAG_TYPE)) return;
+              if (!e.dataTransfer.types.includes(DOCUMENT_DRAG_TYPE)) return;
               e.preventDefault();
               e.dataTransfer.dropEffect = "copy";
               setOver(true);
@@ -254,22 +255,34 @@ function SectionToggle({
   );
 }
 
-export function PaperSidebar({
+/**
+ * Sidebar of the book or paper library. Both keep their own pins, categories
+ * and folded sections; smart categories, colors, citations and paper-only
+ * views stay in the paper library.
+ */
+export function LibrarySidebar({
+  library,
   documents,
   jobs,
   trashCount,
   openDocument,
   onNewCategory,
 }: {
+  library: LibraryMode;
   documents: Document[];
   jobs: Map<string, Processing>;
   trashCount: number;
   openDocument: (doc: Document) => void;
   onNewCategory: () => void;
 }) {
-  const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
-  const { view, setView, select, selectedId, setNaming, setSmartEditing } =
-    usePaperUI();
+  const papers = library === "papers";
+  const prefs = useReaderStore((s) => s.libraryPreferences[library]) || {};
+  const paperPrefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
+  const save = (change: (p: typeof prefs) => typeof prefs) =>
+    saveSectionPreferences(library, change);
+  const paperUI = usePaperUI();
+  const bookUI = useBookUI();
+  const { view, select, selectedId, setNaming } = papers ? paperUI : bookUI;
   const draggedCategory = useRef<string | null>(null);
   const movingCategory = useRef(false);
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -277,7 +290,7 @@ export function PaperSidebar({
   const collapsedSections = prefs.collapsedSections || [];
   const isOpen = (name: string) => !collapsedSections.includes(name);
   const toggleSection = (name: string) =>
-    void savePaperPreferences((p) => {
+    void save((p) => {
       const items = p.collapsedSections || [];
       return {
         ...p,
@@ -298,10 +311,12 @@ export function PaperSidebar({
   const hidden = prefs.hidden || [];
   const subcategoryItems = prefs.subcategoryItems !== false;
   const categories = paperCategories(prefs, documents);
-  const duplicates = duplicateGroups(documents, prefs.notDuplicates).flat()
-    .length;
-  const smart = prefs.smartCategories || [];
+  const duplicates = papers
+    ? duplicateGroups(documents, paperPrefs.notDuplicates).flat().length
+    : 0;
+  const smart = (papers && paperPrefs.smartCategories) || [];
   const context = { subcategories: subcategoryItems, smart };
+  const noun = papers ? "篇论文" : "本书";
   const count = (v: PaperView, subcategories = subcategoryItems) =>
     v === "duplicates"
       ? duplicates
@@ -309,18 +324,18 @@ export function PaperSidebar({
           matchesView(d, v, jobs, { subcategories, smart }),
         ).length;
   const byId = new Map(documents.map((d) => [d.id, d]));
-  // Holding ⌥ marks every category that holds the selected paper.
+  // Holding ⌥ marks every category that holds the selected document.
   const marked = alt && selectedId ? byId.get(selectedId) : undefined;
   const docsFor = (ids: string[]) =>
     ids.map((id) => byId.get(id)).filter((d): d is Document => !!d);
-  const choose = (next: PaperView) => {
-    setView(next);
+  const choose = (next: PaperView | "tags") => {
+    if (papers) {
+      if (next !== "tags") paperUI.setView(next);
+    } else bookUI.setView(next);
     select(null);
   };
   const pinItem = (key: string) => (
-    <ContextMenuItem
-      onClick={() => void savePaperPreferences((p) => togglePinned(p, key))}
-    >
+    <ContextMenuItem onClick={() => void save((p) => togglePinned(p, key))}>
       <Pin />
       {pinned.includes(key) ? "取消置顶" : "置顶"}
     </ContextMenuItem>
@@ -328,7 +343,7 @@ export function PaperSidebar({
   const hideItem = (key: string) => (
     <ContextMenuItem
       onClick={() => {
-        void savePaperPreferences((p) => setHidden(p, key, true));
+        void save((p) => setHidden(p, key, true));
         if (view === key.replace(/^view:/, "")) choose("all");
       }}
     >
@@ -340,7 +355,7 @@ export function PaperSidebar({
     <SidebarRow
       key={`view:${v}`}
       icon={viewIcons[v]}
-      label={viewLabels[v]}
+      label={viewLabel(library, v)}
       count={count(v)}
       active={view === v}
       pinned={isPinned}
@@ -366,7 +381,7 @@ export function PaperSidebar({
     (prefs.collapsed || []).map((name) => name.toLowerCase()),
   );
   const toggleCollapsed = (name: string) =>
-    void savePaperPreferences((p) => {
+    void save((p) => {
       const items = p.collapsed || [];
       return {
         ...p,
@@ -405,11 +420,13 @@ export function PaperSidebar({
               toast.error("分类名不能包含“/”");
               return;
             }
-            void renameCategory(name, parent ? `${parent}/${leaf}` : leaf).then(
-              (ok) => {
-                if (ok) setRenaming(null);
-              },
-            );
+            void renameCategory(
+              library,
+              name,
+              parent ? `${parent}/${leaf}` : leaf,
+            ).then((ok) => {
+              if (ok) setRenaming(null);
+            });
           }}
         >
           <Folder className="size-4" />
@@ -431,7 +448,7 @@ export function PaperSidebar({
       );
     const position = siblingPosition(categories, name);
     const hasChildren = node.children.length > 0;
-    const colored = prefs.colorCategories || [];
+    const colored = (papers && paperPrefs.colorCategories) || [];
     const colorIndex = colored.findIndex((item) => item.name === name);
     const row = (
       <SidebarRow
@@ -461,7 +478,7 @@ export function PaperSidebar({
             <ContextMenuItem
               disabled={position.index <= 0}
               onClick={() =>
-                void savePaperPreferences((p) => ({
+                void save((p) => ({
                   ...p,
                   categories: moveCategory(categories, name, -1),
                 }))
@@ -474,7 +491,7 @@ export function PaperSidebar({
                 position.index < 0 || position.index >= position.count - 1
               }
               onClick={() =>
-                void savePaperPreferences((p) => ({
+                void save((p) => ({
                   ...p,
                   categories: moveCategory(categories, name, 1),
                 }))
@@ -483,69 +500,76 @@ export function PaperSidebar({
               下移
             </ContextMenuItem>
             {!isPinned && hideItem(key)}
-            <ContextMenuSub>
-              <ContextMenuSubTrigger>颜色</ContextMenuSubTrigger>
-              <ContextMenuSubContent className="w-40">
-                <ContextMenuRadioGroup
-                  value={colored[colorIndex]?.color || ""}
-                  onValueChange={(value: string) => {
-                    const next = setCategoryColor(prefs, name, value || null);
-                    if (next) void savePaperPreferences(() => next);
-                    else
-                      toast.error(
-                        `最多 ${MAX_COLOR_CATEGORIES} 个彩色分类，对应数字键 1–9`,
+            {papers && (
+              <ContextMenuSub>
+                <ContextMenuSubTrigger>颜色</ContextMenuSubTrigger>
+                <ContextMenuSubContent className="w-40">
+                  <ContextMenuRadioGroup
+                    value={colored[colorIndex]?.color || ""}
+                    onValueChange={(value: string) => {
+                      const next = setCategoryColor(
+                        paperPrefs,
+                        name,
+                        value || null,
                       );
-                  }}
-                >
-                  {categoryColors.map((c) => (
-                    <ContextMenuRadioItem key={c.value} value={c.value}>
-                      <span
-                        className="color-dot"
-                        style={{ background: c.value }}
-                      />
-                      {c.label}
+                      if (next) void saveSectionPreferences("papers", () => next);
+                      else
+                        toast.error(
+                          `最多 ${MAX_COLOR_CATEGORIES} 个彩色分类，对应数字键 1–9`,
+                        );
+                    }}
+                  >
+                    {categoryColors.map((c) => (
+                      <ContextMenuRadioItem key={c.value} value={c.value}>
+                        <span
+                          className="color-dot"
+                          style={{ background: c.value }}
+                        />
+                        {c.label}
+                      </ContextMenuRadioItem>
+                    ))}
+                    <ContextMenuRadioItem value="">
+                      无颜色
                     </ContextMenuRadioItem>
-                  ))}
-                  <ContextMenuRadioItem value="">无颜色</ContextMenuRadioItem>
-                </ContextMenuRadioGroup>
-                {colorIndex >= 0 && (
-                  <>
-                    <ContextMenuSeparator />
-                    <ContextMenuItem disabled>
-                      快捷键
-                      <ContextMenuShortcut>
-                        {colorIndex + 1}
-                      </ContextMenuShortcut>
-                    </ContextMenuItem>
-                  </>
-                )}
-              </ContextMenuSubContent>
-            </ContextMenuSub>
+                  </ContextMenuRadioGroup>
+                  {colorIndex >= 0 && (
+                    <>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem disabled>
+                        快捷键
+                        <ContextMenuShortcut>
+                          {colorIndex + 1}
+                        </ContextMenuShortcut>
+                      </ContextMenuItem>
+                    </>
+                  )}
+                </ContextMenuSubContent>
+              </ContextMenuSub>
+            )}
             {hasChildren && (
               <ContextMenuCheckboxItem
                 checked={subcategoryItems}
                 onCheckedChange={(checked) =>
-                  void savePaperPreferences((p) => ({
-                    ...p,
-                    subcategoryItems: checked,
-                  }))
+                  void save((p) => ({ ...p, subcategoryItems: checked }))
                 }
               >
-                显示子分类中的论文
+                {papers ? "显示子分类中的论文" : "显示子分类中的图书"}
               </ContextMenuCheckboxItem>
             )}
             <ContextMenuSeparator />
-            <ContextMenuItem
-              onClick={() =>
-                exportCitations(
-                  documents.filter((d) => matchesView(d, key, jobs, context)),
-                  categoryLeaf(name),
-                )
-              }
-            >
-              <FileDown />
-              导出引用
-            </ContextMenuItem>
+            {papers && (
+              <ContextMenuItem
+                onClick={() =>
+                  exportCitations(
+                    documents.filter((d) => matchesView(d, key, jobs, context)),
+                    categoryLeaf(name),
+                  )
+                }
+              >
+                <FileDown />
+                导出引用
+              </ContextMenuItem>
+            )}
             <ContextMenuItem
               variant="destructive"
               onClick={() => setDeleting(name)}
@@ -611,11 +635,14 @@ export function PaperSidebar({
           event.stopPropagation();
           draggedCategory.current = null;
           movingCategory.current = true;
-          void dropPaperCategory(from, name, categoryPlacement(event)).finally(
-            () => {
-              movingCategory.current = false;
-            },
-          );
+          void dropCategory(
+            library,
+            from,
+            name,
+            categoryPlacement(event),
+          ).finally(() => {
+            movingCategory.current = false;
+          });
         }}
       >
         {hasChildren && (
@@ -634,11 +661,11 @@ export function PaperSidebar({
       </div>
     );
   };
-  const paperRow = (doc: Document, isPinned = false) => (
+  const documentRow = (doc: Document, isPinned = false) => (
     <SidebarRow
       key={`doc:${doc.id}`}
-      icon={FileText}
-      label={shortTitle(doc)}
+      icon={papers ? FileText : BookOpen}
+      label={papers ? shortTitle(doc) : doc.title}
       title={doc.title}
       pinned={isPinned}
       onSelect={() => openDocument(doc)}
@@ -662,7 +689,9 @@ export function PaperSidebar({
     />
   );
   const newSmart = () =>
-    setSmartEditing({ id: crypto.randomUUID(), name: "", tags: [] });
+    usePaperUI
+      .getState()
+      .setSmartEditing({ id: crypto.randomUUID(), name: "", tags: [] });
   const smartRow = (item: SmartCategory, isPinned = false) => {
     const key = `smart:${item.id}` as const;
     return (
@@ -678,7 +707,9 @@ export function PaperSidebar({
         menu={
           <>
             {pinItem(key)}
-            <ContextMenuItem onClick={() => setSmartEditing(item)}>
+            <ContextMenuItem
+              onClick={() => usePaperUI.getState().setSmartEditing(item)}
+            >
               <Pencil />
               编辑
             </ContextMenuItem>
@@ -698,7 +729,7 @@ export function PaperSidebar({
             <ContextMenuItem
               variant="destructive"
               onClick={() => {
-                void savePaperPreferences((p) =>
+                void saveSectionPreferences("papers", (p) =>
                   removeSmartCategory(p, item.id),
                 );
                 if (view === key) choose("all");
@@ -716,12 +747,12 @@ export function PaperSidebar({
     const subs = categories.filter(
       (item) => item !== name && withinCategory(item, name),
     ).length;
-    const papers = count(`folder:${name}`, true);
+    const items = count(`folder:${name}`, true);
     return [
       subs && `其中的 ${subs} 个子分类也会删除。`,
-      papers
-        ? `${papers} 篇论文不会被删除，只是不再属于这些分类。`
-        : "分类中没有论文。",
+      items
+        ? `${items} ${noun}不会被删除，只是不再属于这些分类。`
+        : `分类中没有${papers ? "论文" : "图书"}。`,
     ]
       .filter(Boolean)
       .join("");
@@ -730,7 +761,7 @@ export function PaperSidebar({
     .map((key) => {
       if (key.startsWith("doc:")) {
         const doc = byId.get(key.slice(4));
-        return doc ? paperRow(doc, true) : null;
+        return doc ? documentRow(doc, true) : null;
       }
       if (key.startsWith("smart:")) {
         const item = smart.find((s) => s.id === key.slice(6));
@@ -758,13 +789,21 @@ export function PaperSidebar({
       : key.startsWith("smart:")
         ? smart.find((s) => s.id === key.slice(6))?.name || ""
         : managedViews.includes(key.slice(5) as BuiltinView)
-          ? viewLabels[key.slice(5) as BuiltinView]
+          ? viewLabel(library, key.slice(5) as BuiltinView)
           : "";
   const hiddenItems = hidden.filter((key) => hiddenLabel(key));
   return (
     <div className="paper-sidebar">
-      <nav className="space-y-1" aria-label="论文库">
+      <nav className="space-y-1" aria-label={papers ? "论文库" : "图书库"}>
         {viewRow("all")}
+        {!papers && (
+          <SidebarRow
+            icon={Tags}
+            label="标签看板"
+            active={view === "tags"}
+            onSelect={() => choose("tags")}
+          />
+        )}
       </nav>
       {pinnedRows.length > 0 && (
         <section>
@@ -783,8 +822,8 @@ export function PaperSidebar({
                   !pinned.includes(`view:${v}`),
               )
               .map((v) => viewRow(v))}
-            {count("processing") > 0 && viewRow("processing")}
-            {count("questions") > 0 && viewRow("questions")}
+            {papers && count("processing") > 0 && viewRow("processing")}
+            {papers && count("questions") > 0 && viewRow("questions")}
             {(duplicates > 0 || view === "duplicates") && viewRow("duplicates")}
           </nav>
         )}
@@ -793,29 +832,41 @@ export function PaperSidebar({
         <h3 className="paper-nav-heading">
           <span className="flex items-center">
             分类
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label="新建分类"
-                  />
-                }
+            {papers ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label="新建分类"
+                    />
+                  }
+                >
+                  <Plus />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44">
+                  <DropdownMenuItem onClick={onNewCategory}>
+                    <Folder />
+                    新建分类
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={newSmart}>
+                    <Tags />
+                    新建智能标签分类
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label="新建分类"
+                title="新建分类"
+                onClick={onNewCategory}
               >
                 <Plus />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
-                <DropdownMenuItem onClick={onNewCategory}>
-                  <Folder />
-                  新建分类
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={newSmart}>
-                  <Tags />
-                  新建智能标签分类
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              </Button>
+            )}
           </span>
           {sectionToggle("分类")}
         </h3>
@@ -850,11 +901,7 @@ export function PaperSidebar({
                   {hiddenItems.map((key) => (
                     <DropdownMenuItem
                       key={key}
-                      onClick={() =>
-                        void savePaperPreferences((p) =>
-                          setHidden(p, key, false),
-                        )
-                      }
+                      onClick={() => void save((p) => setHidden(p, key, false))}
                     >
                       <Eye />
                       显示“{hiddenLabel(key)}”
@@ -873,7 +920,7 @@ export function PaperSidebar({
           </h3>
           {isOpen("最近阅读") && (
             <nav className="space-y-0.5">
-              {recent.map((doc) => paperRow(doc))}
+              {recent.map((doc) => documentRow(doc))}
             </nav>
           )}
         </section>
@@ -906,7 +953,7 @@ export function PaperSidebar({
             <AlertDialogAction
               variant="destructive"
               onClick={() => {
-                if (deleting) void deleteCategory(deleting);
+                if (deleting) void deleteCategory(library, deleting);
                 setDeleting(null);
               }}
             >

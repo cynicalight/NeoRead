@@ -10,6 +10,8 @@
   padding: 1.5rem var(--reading-margin, 32px);
   overflow-wrap: anywhere;
   display: flow-root;
+  /* Keep positioned chapter descendants inside their own chapter without clipping overlays. */
+  contain: layout;
 }
 .epub-web-chapter p {
   margin: 0 0 1em;

@@ -73,3 +73,43 @@ it("reports a failed figure fetch in the desktop app", async () => {
     id: "neoread-clipboard",
   });
 });
+it("writes the browser clipboard before the figure is ready", async () => {
+  let finish!: () => void;
+  const ready = new Promise<void>((resolve) => (finish = resolve));
+  const write = vi.fn(
+    async ([item]: { items: Record<string, Promise<Blob>> }[]) => {
+      await item.items["image/png"];
+    },
+  );
+  const fetch = vi
+    .fn()
+    .mockResolvedValue(new Response(new Uint8Array([137, 80])));
+  vi.stubGlobal("navigator", { clipboard: { write } });
+  vi.stubGlobal("window", {});
+  vi.stubGlobal("fetch", fetch);
+  vi.stubGlobal(
+    "ClipboardItem",
+    class {
+      constructor(readonly items: Record<string, Promise<Blob>>) {}
+    },
+  );
+  const copied = copyImage("/pub/t/doc/assets/fig.png", "", ready);
+  expect(write).toHaveBeenCalledOnce();
+  expect(fetch).not.toHaveBeenCalled();
+  finish();
+  expect(await copied).toBe(true);
+  expect(fetch).toHaveBeenCalledWith("/pub/t/doc/assets/fig.png");
+});
+it("reports a figure that could not be prepared", async () => {
+  const writeClipboardImage = vi.fn();
+  vi.stubGlobal("window", { neoreadDesktop: { writeClipboardImage } });
+  await copyImage(
+    "/pub/t/doc/assets/fig.png",
+    "",
+    Promise.reject(new Error("svg")),
+  );
+  expect(writeClipboardImage).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith("复制图片失败", {
+    id: "neoread-clipboard",
+  });
+});

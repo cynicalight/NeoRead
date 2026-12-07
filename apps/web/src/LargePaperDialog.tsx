@@ -37,9 +37,9 @@ export function LargePaperDialog({
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>检测到 PDF 过大</AlertDialogTitle>
+          <AlertDialogTitle>这份 PDF 页数较多</AlertDialogTitle>
           <AlertDialogDescription>
-            请确认是否是论文？如果是图书类，请导入图书库。
+            这是一本书吗？如果是书，建议放到图书库。
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

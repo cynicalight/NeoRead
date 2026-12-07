@@ -77,6 +77,7 @@ type Server struct {
 	// rejection can tell whether the user changed a connection meanwhile.
 	processingWakes        atomic.Uint64
 	bookLayout             bookLayoutState
+	layoutCPUOnly          atomic.Bool
 	ocrDownload            ocrDownload
 	ocrProbes              ocrProbes
 	processingControlMu    sync.Mutex
@@ -184,6 +185,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/chat/proposals/{proposalId}/apply", s.applyChatProposal)
 	mux.HandleFunc("POST /api/chat/proposals/{proposalId}/dismiss", s.dismissChatProposal)
 	mux.HandleFunc("POST /api/documents/{id}/note-images", s.uploadNoteImage)
+	mux.HandleFunc("PUT /api/documents/{id}/blocks/{block}/image", s.saveEPUBBlockRaster)
 	mux.HandleFunc("GET /api/note-images/{name}", s.downloadNoteImage)
 	mux.HandleFunc("POST /api/documents/{id}/metadata/lookup", s.lookupMetadata)
 	mux.HandleFunc("POST /api/libraries/papers/title-translations", s.backfillPaperTitles)
@@ -200,6 +202,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/translations/chapter", s.requestEPUBTranslationChapter)
 	mux.HandleFunc("POST /api/documents/{id}/translations/chapter-status", s.translationChapterState)
 	mux.HandleFunc("GET /api/documents/{id}/blocks", s.documentBlocks)
+	mux.HandleFunc("GET /api/documents/{id}/language", s.documentLanguage)
 	mux.HandleFunc("GET /api/documents/{id}/epub-blocks", s.epubBlocks)
 	mux.HandleFunc("GET /api/documents/{id}/epub-chapters", s.epubChapters)
 	mux.HandleFunc("GET /api/documents/{id}/epub-chapter", s.epubChapterHTML)
@@ -314,6 +317,13 @@ func (s *Server) Handler() http.Handler {
 			n, ok := value.(float64)
 			if !ok || n < 0 || n > 150 || n != float64(int(n)) || int(n)%10 != 0 {
 				fail(w, 400, "自动翻译页数须为 0—150 之间的 10 的整数倍")
+				return
+			}
+		}
+		if value, exists := v["primaryLanguage"]; exists {
+			language, ok := value.(string)
+			if !ok || !validPrimaryLanguage(language) {
+				fail(w, 400, "首语言须为 zh 或 en")
 				return
 			}
 		}
@@ -586,12 +596,12 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	if kind == "epub" {
 		d.Category = "book"
 	}
+	if folder != "" {
+		d.Folders = []string{folder}
+	}
 	if library == "papers" {
 		// The library choice is the user's classification; no AI guess is needed.
 		d.Category, d.CategorySource, d.ClassificationStatus = "paper", "manual", "done"
-		if folder != "" {
-			d.Folders = []string{folder}
-		}
 	}
 	var texts map[string]string
 	metadata := "{}"
