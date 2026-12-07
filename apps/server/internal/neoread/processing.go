@@ -21,12 +21,15 @@ type ProcessingStage struct {
 	Warning string `json:"warning,omitempty"`
 }
 type Processing struct {
-	AutoTranslateMaxPages *int   `json:"autoTranslateMaxPages,omitempty"`
-	ManualTranslation     bool   `json:"manualTranslation,omitempty"`
-	Enabled               bool   `json:"enabled"`
-	EPUBManual            bool   `json:"epubManual,omitempty"`
-	Retranslating         bool   `json:"retranslating,omitempty"`
-	LayoutRevision        string `json:"layoutRevision,omitempty"`
+	AutoTranslateMaxPages *int `json:"autoTranslateMaxPages,omitempty"`
+	ManualTranslation     bool `json:"manualTranslation,omitempty"`
+	Enabled               bool `json:"enabled"`
+	EPUBManual            bool `json:"epubManual,omitempty"`
+	Retranslating         bool `json:"retranslating,omitempty"`
+	// Reparsing is set from a re-recognition request until its new layout is
+	// published; the run lives in the translation lane, but nothing is translated yet.
+	Reparsing      bool   `json:"reparsing,omitempty"`
+	LayoutRevision string `json:"layoutRevision,omitempty"`
 	// TranslationBlocks isolates explicit units from inactive full-document work.
 	TranslationBlocks    []string `json:"translationBlocks,omitempty"`
 	TranslationScopeKind string   `json:"translationScopeKind,omitempty"`
@@ -40,7 +43,7 @@ type Processing struct {
 	ConversionsTotal int              `json:"conversionsTotal,omitempty"`
 	// convertingUpdate marks a save from the image queue: only these replace
 	// the conversion stage, so text lane saves never overwrite its progress.
-	convertingUpdate bool
+	convertingUpdate  bool
 	lane              string
 	resetStages       bool
 	wakeStages        bool

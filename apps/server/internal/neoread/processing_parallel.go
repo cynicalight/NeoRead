@@ -15,12 +15,17 @@ func mergeProcessing(current, update Processing) Processing {
 	}
 	if update.lane != "" {
 		current.Translating = &ProcessingStage{Status: update.Status, Detail: update.Detail, Warning: update.Warning}
+		// The lane runs the re-recognition layout and owns when it ends.
+		current.Reparsing = update.Reparsing
 		if update.WaitReason != "" || current.Converting == nil || current.Converting.Status != "waiting" {
 			current.WaitReason = update.WaitReason
 		}
 		current.TranslationsDone, current.TranslationsTotal = update.TranslationsDone, update.TranslationsTotal
 		if update.LayoutRevision != "" {
 			current.LayoutRevision = update.LayoutRevision
+		}
+		// Re-recognition reports its page progress before any revision exists.
+		if update.LayoutRevision != "" || update.Reparsing {
 			current.PagesDone, current.PagesTotal = update.PagesDone, update.PagesTotal
 		}
 		if update.Status == "complete" {

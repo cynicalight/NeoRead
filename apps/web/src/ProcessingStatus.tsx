@@ -83,11 +83,7 @@ export function processingStages(job: Processing) {
   return [
     {
       key: "learning",
-      label: learned
-        ? job.incomplete
-          ? "已处理部分"
-          : "处理完成"
-        : "处理中",
+      label: learned ? (job.incomplete ? "已处理部分" : "处理完成") : "处理中",
       icon: ScanLine,
       done: learned,
       active: !learned && job.status === "running",
@@ -160,8 +156,21 @@ function stageLabel(
   if (status === "failed") return name === "翻译" ? "翻译中断" : `${name}失败`;
   return label;
 }
+/**
+ * Re-recognition parses inside the translation run; until its new layout is
+ * published nothing is being translated, so it reads as parsing.
+ */
+export function displayedProcessing(job: Processing): Processing {
+  return job.reparsing
+    ? {
+        ...job,
+        phase: "learning",
+        status: job.translating?.status ?? job.status,
+      }
+    : job;
+}
 export function CoverProcessing({
-  job,
+  job: reported,
   onSettings,
   unavailable = false,
   learningName = "处理",
@@ -171,6 +180,7 @@ export function CoverProcessing({
   unavailable?: boolean;
   learningName?: "处理" | "学习" | "解析";
 }) {
+  const job = displayedProcessing(reported);
   const nextPhase = coverPhase(job);
   const [phase, setPhase] = useState(nextPhase);
   const [retrying, setRetrying] = useState(false);
@@ -280,7 +290,9 @@ export function CoverProcessing({
                   size="xs"
                   variant="ghost"
                   className="cover-processing-action"
-                  aria-label={state === "waiting" ? "需要先设置 AI" : "重试翻译"}
+                  aria-label={
+                    state === "waiting" ? "需要先设置 AI" : "重试翻译"
+                  }
                   disabled={state === "failed" && (retrying || unavailable)}
                   onClick={state === "waiting" ? onSettings : retry}
                 >

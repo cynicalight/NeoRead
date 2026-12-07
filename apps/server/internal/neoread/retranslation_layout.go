@@ -34,12 +34,12 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 	if err != nil || options == nil {
 		return err
 	}
-	if options.LayoutReady {
-		p.LayoutRevision = options.LayoutRun
-		return nil
-	}
-	// Restarts queued before this feature retain their original task options.
-	if options.LayoutRun == "" {
+	if options.LayoutReady || options.LayoutRun == "" {
+		// Ready, or a restart queued before layout runs existed.
+		p.Reparsing = false
+		if options.LayoutReady {
+			p.LayoutRevision = options.LayoutRun
+		}
 		return nil
 	}
 	if !validLayoutRun(options.LayoutRun) {
@@ -102,6 +102,7 @@ func (s *Server) refreshRetranslationLayout(ctx context.Context, p *Processing) 
 			work := filepath.Join(filepath.Dir(dir), "retranslation-layout-work")
 			defer os.RemoveAll(work)
 			p.Detail = "正在重新解析全文版面"
+			p.PagesDone = 0
 			if err = s.Store.saveProcessing(*p); err != nil {
 				return err
 			}
@@ -196,6 +197,7 @@ ON CONFLICT(document_id) DO UPDATE SET status='queued'`, p.DocumentID); err != n
 	}
 	prepared := *p
 	prepared.LayoutRevision = options.LayoutRun
+	prepared.Reparsing = false
 	if chapterOnly || manual {
 		prepared.Retranslating = false
 		prepared.CompletedAt = ""

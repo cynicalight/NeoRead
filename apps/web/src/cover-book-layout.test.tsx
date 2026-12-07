@@ -63,3 +63,32 @@ it("stays hidden for books parsed before the library opened", () => {
   render(book());
   expect(host.textContent).toBe("");
 });
+
+it("shows a re-recognition as parsing, not translating", () => {
+  const reparse: Processing = {
+    ...book(),
+    phase: "translating",
+    status: "running",
+    pagesDone: 4,
+    pagesTotal: 10,
+    retranslating: true,
+    reparsing: true,
+    translating: { status: "running", detail: "正在重新解析全文版面" },
+  };
+  const paper = (job: Processing) =>
+    act(() =>
+      root.render(
+        <CoverProcessing job={job} learningName="解析" onSettings={() => {}} />,
+      ),
+    );
+  paper(reparse);
+  expect(host.textContent).toContain("解析中");
+  expect(host.textContent).toContain("40%");
+  expect(host.textContent).not.toContain("翻译");
+  paper({
+    ...reparse,
+    status: "queued",
+    translating: { status: "queued", detail: "" },
+  });
+  expect(host.textContent).toContain("等待解析");
+});

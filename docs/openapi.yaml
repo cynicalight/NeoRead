@@ -7565,6 +7565,7 @@
                   "enabled": { "type": "boolean" },
                   "manualTranslation": { "type": "boolean", "readOnly": true },
                   "retranslating": { "type": "boolean", "readOnly": true },
+                  "reparsing": { "type": "boolean", "readOnly": true },
                   "translationScopeKind":
                     {
                       "type": "string",

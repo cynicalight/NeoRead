@@ -1451,8 +1451,12 @@ function PaperProcessing({ job }: { job?: Processing }) {
     job.status === "complete"
   )
     return null;
-  const parsing = job.phase === "learning";
-  const status = parsing ? job.status : (job.translating?.status ?? job.status);
+  const parsing = job.phase === "learning" || !!job.reparsing;
+  const status = job.reparsing
+    ? (job.translating?.status ?? job.status)
+    : parsing
+      ? job.status
+      : (job.translating?.status ?? job.status);
   const name = parsing ? "解析" : "翻译";
   const label =
     status === "queued"
