@@ -244,6 +244,22 @@ func TestLayoutNativeDiagnosticsAcrossWrites(t *testing.T) {
 	}
 }
 
+func TestLayoutStderrSkipsONNXTraceAfterSessionReady(t *testing.T) {
+	w := &layoutStderr{}
+	_, _ = w.Write([]byte("[I:onnxruntime:, inference_session.cc:3094 Initialize] Session successfully initialized\n"))
+	for range 1000 {
+		_, _ = w.Write([]byte("[I:onnxruntime:, webgpu_context.cc:512 Run] Starting program; WebGPU EP \n"))
+	}
+	_, _ = w.Write([]byte("[E:onnxruntime:, bfc_arena.cc:359 AllocateRawInternal] bad_alloc\n"))
+	codes, trace := w.nativeCodes(), w.nativeTrace()
+	if slices.Contains(codes, "ort_webgpu_provider") || slices.Contains(trace, "webgpu_context.cc:512") {
+		t.Fatalf("per-kernel trace classified after init: %v %v", codes, trace)
+	}
+	if !slices.Contains(codes, "native_bad_alloc") || trace[len(trace)-1] != "bfc_arena.cc:359" {
+		t.Fatalf("failure after init lost: %v %v", codes, trace)
+	}
+}
+
 func TestLayoutRuntimeFieldsRejectPrivateText(t *testing.T) {
 	e := layoutDiagnostic{Stage: "session_create", Status: "start", NodeVersion: "24.21.0", ElectronVersion: "44.5.1", OnnxVersion: "1.30.0", RSSBytes: 123}
 	if !e.valid() {

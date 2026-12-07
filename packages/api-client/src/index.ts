@@ -1,5 +1,9 @@
 import { consumeAnnotationStream } from "./annotation-stream";
-import { diagnosticFetch, reportDiagnostic } from "./diagnostics";
+import {
+  diagnosticFetch,
+  reportDiagnostic,
+  reportRequestFinish,
+} from "./diagnostics";
 import {
   uploadAttachment,
   type AttachmentUploadOptions,
@@ -91,25 +95,26 @@ export function blockImageURL(
   );
 }
 export const client = createClient<paths>();
+const requestStarted = new WeakMap<Request, number>();
 client.use({
   onRequest({ request }) {
     request.headers.set("Authorization", `Bearer ${sessionToken}`);
-    reportDiagnostic({
-      level: "info",
-      event: "api.start",
-      route: diagnosticRoute(new URL(request.url).pathname),
-      method: request.method,
-    });
+    requestStarted.set(request, performance.now());
     return request;
   },
   onResponse({ request, response }) {
-    reportDiagnostic({
+    const started = requestStarted.get(request);
+    reportRequestFinish({
       level: response.ok ? "info" : "error",
       event: "api.finish",
       route: diagnosticRoute(new URL(request.url).pathname),
       method: request.method,
       status: response.status,
       requestId: response.headers.get("X-NeoRead-Request-ID") || undefined,
+      durationMs:
+        started === undefined
+          ? undefined
+          : Math.round(performance.now() - started),
     });
     return response;
   },
