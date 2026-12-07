@@ -48,9 +48,11 @@ func validImportFolder(folder string) bool {
 	return true
 }
 
-// Resolve smart category rules on the server so imports use the saved tags.
-// The returned tags are inserted in the same transaction as a new document.
-func (s *Server) importCategoryTags(library, folder, smartID string) ([]string, error) {
+type categoryReader interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+func importCategoryTags(db categoryReader, library, folder, smartID string) ([]string, error) {
 	if smartID != "" && library != "papers" ||
 		folder != "" && (!validImportFolder(folder) || smartID != "") {
 		return nil, errors.New("目标分类无效")
@@ -59,7 +61,7 @@ func (s *Server) importCategoryTags(library, folder, smartID string) ([]string, 
 		return []string{}, nil
 	}
 	var raw string
-	if err := s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='preferences:library'").Scan(&raw); err != nil {
+	if err := db.QueryRow("SELECT value FROM settings WHERE key='preferences:library'").Scan(&raw); err != nil {
 		return nil, errors.New("无法读取智能标签分类，请重新选择")
 	}
 	var prefs struct {
