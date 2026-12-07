@@ -118,6 +118,9 @@ Socket.prototype.connect = denyNetwork;
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       encoding: "utf8",
       timeout: 60000,
+      // The worker logs ONNX verbosely for the server's startup diagnostics;
+      // WebGPU adds a line per kernel run, over 1 MB for this two-page sample.
+      maxBuffer: 64 * 1024 * 1024,
     },
   );
   if (result.error) throw result.error;
