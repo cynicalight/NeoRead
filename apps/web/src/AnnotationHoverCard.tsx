@@ -155,7 +155,8 @@ type Placement =
 const interactive = (target: EventTarget) =>
   target instanceof Element && !!target.closest("a, button, img");
 
-const MIN_BOX: CardBox = { w: 64, h: 16 };
+// Small enough for a one-character note, whose new card is about square.
+const MIN_BOX: CardBox = { w: 16, h: 16 };
 /** Card units between a card's bottom edge and the line it sits above. */
 const CARD_GAP = 5;
 // Edges and corners straddle the border so outer-edge presses stay inside the
