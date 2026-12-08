@@ -1279,6 +1279,7 @@ export function Workspace({
       ))}
     </div>
   );
+  const pageCount = doc.type === "pdf" ? (adapter?.getPageCount?.() ?? 0) : 0;
   const pageNavigation = (
     <div className="page-navigation">
       <IconButton
@@ -1291,6 +1292,7 @@ export function Workspace({
       </IconButton>
       {doc.type === "pdf" ? (
         <form
+          className="page-number"
           onSubmit={(e) => {
             e.preventDefault();
             const page = Number(pageInput);
@@ -1303,6 +1305,9 @@ export function Workspace({
             onChange={(e) => setPageInput(e.target.value)}
             className="h-7 w-14 text-center"
           />
+          {pageCount > 0 && (
+            <span className="page-total">/ {pageCount}</span>
+          )}
         </form>
       ) : null}
       <IconButton

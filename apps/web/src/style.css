@@ -2102,6 +2102,18 @@ kbd {
 .page-navigation input {
   font-size: 11px;
 }
+.page-number {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.page-total {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, currentColor 60%, transparent);
+  white-space: nowrap;
+  user-select: none;
+}
 @media (max-width: 1000px) {
   .library-content {
     padding: 35px 28px;
