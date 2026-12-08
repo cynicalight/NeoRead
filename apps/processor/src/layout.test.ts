@@ -26,7 +26,7 @@ describe("layout boundary", () => {
         10,
         0,
         22,
-        0.4,
+        0.35,
         0,
         0,
         50,
@@ -316,6 +316,31 @@ it("keeps a weak numbered caption with its legend lines and drops weak panel let
   expect(titles).toHaveLength(1);
   expect(titles[0]?.text).toBe(
     "Figure 1. Panels of a figure. (A) First panel. (B) Second panel. (C) Third panel.",
+  );
+});
+
+it("treats a footnote that starts with Figure N as a caption and keeps its weak legend lines", () => {
+  const r = decodeRegions(
+    [
+      // Caption and (A) as footnotes; weak (B)/(C) footnote; weak stray text.
+      14, 0.9, 10, 10, 90, 70, 0, 10, 0.7, 8, 79, 72, 80.5, 1, 10, 0.7, 8, 80.6,
+      89, 82.5, 2, 10, 0.48, 8, 83, 83, 85, 3, 22, 0.3, 8, 90, 50, 92, 4,
+    ],
+    100,
+    100,
+  );
+  const span = (text: string, y: number) => ({
+    text,
+    bounds: { x: 0.08, y, width: 0.6, height: 0.008 },
+  });
+  const { blocks } = readingRegions(r, [
+    span("Figure 2. Splicing patterns.", 0.792),
+    span("(A) Donor sites.", 0.812),
+    span("(B) Classes. (C) Motifs.", 0.832),
+  ]);
+  expect(blocks.map((b) => b.label)).toEqual(["image", "figure_title"]);
+  expect(blocks[1]?.text).toBe(
+    "Figure 2. Splicing patterns. (A) Donor sites. (B) Classes. (C) Motifs.",
   );
 });
 

@@ -59,13 +59,18 @@ export function intersection(a: Box, b: Box) {
     Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
   );
 }
-const minimumConfidence = 0.5;
-// Chart/image panels and figure titles have their own threshold (reading
+const minimumConfidence = 0.4;
+// Chart/image panels and figure captions have their own threshold (reading
 // settings, 0.2–0.5): dense plots, embeddings and structures often score
-// below 0.5, and so do long captions. readingRegions keeps a weak title only
-// as a numbered caption or a legend line under one.
+// low, and so do long captions and their legend lines. readingRegions keeps a
+// weak caption box only as a numbered caption or a legend line under one.
 export const defaultPanelConfidence = 0.2;
 const isPanel = (label: string) => label === "chart" || label === "image";
+const captionLabels: Record<string, true> = {
+  figure_title: true,
+  footnote: true,
+  vision_footnote: true,
+};
 // Match PaddleX postprocessing: confidence filtering and per-class/cross-class NMS.
 export function decodeRegions(
   data: ArrayLike<number>,
@@ -84,7 +89,7 @@ export function decodeRegions(
       ![cls, confidence, x1, y1, x2, y2, order].every(Number.isFinite) ||
       !label ||
       confidence <
-        (isPanel(label) || label === "figure_title"
+        (isPanel(label) || captionLabels[label]
           ? panelConfidence
           : minimumConfidence)
     )
@@ -778,13 +783,14 @@ export function readingRegions(
 ) {
   const kept = raw.filter((r) => r.label !== "inline_formula");
   const { texts } = assignText(kept, spans);
-  // A numbered caption absorbs the legend lines that start right below it
-  // ("(A) …"), whether the model calls them titles or figure labels.
+  // A numbered caption absorbs the legend lines right below it, whether the
+  // model calls them titles, footnotes or figure labels. Captions often come
+  // out as footnotes; they become figure titles here.
   const absorbed = new Set<Region>();
   const captionBoxes = new Map<Region, Box>();
   kept.forEach((caption, i) => {
     if (
-      caption.label !== "figure_title" ||
+      (caption.label !== "figure_title" && caption.label !== "footnote") ||
       !mainCaption.test(texts[i] ?? "")
     )
       return;
@@ -794,9 +800,12 @@ export function readingRegions(
       kept.forEach((r, j) => {
         const b = r.bounds;
         if (
+          r === caption ||
           absorbed.has(r) ||
-          (r.label !== "figure_title" && r.label !== "vision_footnote") ||
-          !legendLine.test(texts[j] ?? "") ||
+          !captionLabels[r.label] ||
+          mainCaption.test(texts[j] ?? "") ||
+          // Panel letters under a caption belong to the next figure.
+          (r.label !== "footnote" && !legendLine.test(texts[j] ?? "")) ||
           b.y < box.y ||
           b.y > box.y + box.height + 0.015 ||
           Math.min(b.x + b.width, box.x + box.width) - Math.max(b.x, box.x) <
@@ -814,9 +823,9 @@ export function readingRegions(
     kept.flatMap((r): Region[] => {
       if (absorbed.has(r)) return [];
       const box = captionBoxes.get(r);
-      if (box) return [{ ...r, bounds: box }];
-      // Weak titles without caption text are panel letters or noise.
-      return r.label === "figure_title" && r.confidence < minimumConfidence
+      if (box) return [{ ...r, label: "figure_title", bounds: box }];
+      // Weak caption boxes outside a numbered caption are panel letters or noise.
+      return captionLabels[r.label] && r.confidence < minimumConfidence
         ? []
         : [r];
     }),
