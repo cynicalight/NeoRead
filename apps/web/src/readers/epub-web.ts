@@ -89,6 +89,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private followOperation = 0;
   private restoring = false;
   private anchor?: { node: HTMLElement; top: number; range?: Range };
+  // A navigation target stays put while the chapters around it load and
+  // replace their estimated heights, until the reader moves on.
+  private pin?: HTMLElement;
   private unresolved = "";
   private disposed = false;
   private opening = true;
@@ -137,6 +140,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
           if (name === "pointerdown") this.selecting = true;
           if (name === "wheel") this.clearSelection();
           this.interacted = true;
+          this.pin = undefined;
           this.events.epubInteraction?.();
         },
         {
@@ -414,6 +418,14 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private rememberAnchor() {
     if (this.restoring || !this.container.clientHeight) return;
     const top = this.container.getBoundingClientRect().top;
+    if (this.pin?.isConnected) {
+      const rect = this.pin.getBoundingClientRect();
+      if (rect.bottom > top && rect.top < top + this.container.clientHeight) {
+        this.anchor = { node: this.pin, top: rect.top };
+        return;
+      }
+    }
+    this.pin = undefined;
     const nodes = Array.from(
       this.container.querySelectorAll<HTMLElement>("[data-epub-block]"),
     );
@@ -623,6 +635,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     const revision = ++this.navigation;
     this.clearSelection();
     this.restoring = true;
+    this.pin = undefined;
     try {
       await this.load(chapter);
       if (this.disposed || revision !== this.navigation) return;
@@ -720,6 +733,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       if (!slices.length && !target && progression)
         this.container.scrollTop +=
           chapter.node.getBoundingClientRect().height * progression;
+      else this.pin = element ?? target ?? chapter.node;
       const anchor =
         fragmentBlock ??
         slices[0]?.block ??
@@ -794,10 +808,12 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     return nodes.find((n) => n.getClientRects().length) ?? nodes[0];
   }
   async next() {
+    this.pin = undefined;
     this.container.scrollTop += this.container.clientHeight * 0.85;
     this.onScroll();
   }
   async previous() {
+    this.pin = undefined;
     this.container.scrollTop -= this.container.clientHeight * 0.85;
     this.onScroll();
   }
@@ -1198,6 +1214,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   }
   async followBlock(anchor: ReadingAnchor) {
     const operation = ++this.followOperation;
+    this.pin = undefined;
     this.blockOverlay.cancel();
     const block = this.blocks.find((b) => b.id === anchor.blockId);
     const chapter = block && this.chapter(block.location.href);
