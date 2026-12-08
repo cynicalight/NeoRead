@@ -30,9 +30,10 @@ import {
   selectedNotesMarkdown,
   exportMarkdownFile,
   exportOriginal,
+  exportPlan,
   type AnnotationExportKind,
+  type ExportChoice,
   type ExportTarget,
-  type OriginalFormat,
 } from "./document-export";
 import { pickedStyle } from "./picked";
 
@@ -50,7 +51,7 @@ const formatLabels = {
   epub: "EPUB",
   markdown: "Markdown",
   zip: "含图ZIP",
-} satisfies Record<OriginalFormat | "zip", string>;
+} satisfies Record<ExportChoice, string>;
 const pressedStyle = `flex-1 ${pickedStyle}`;
 type DialogFormat = keyof typeof formatLabels;
 const isSource = (target: ExportTarget): target is "original" | "translation" =>
@@ -96,11 +97,7 @@ export function ExportDocumentDialog({
   const [kinds, setKinds] = useState(savedKinds);
   const [targets, setTargets] = useState<ExportTarget[]>(["original"]);
   const [formats, setFormats] = useState<DialogFormat[]>(["markdown"]);
-  const usableFormats = formats.filter(
-    (format) =>
-      formatOptions.includes(format) &&
-      (format !== "epub" || targets.includes("original")),
-  );
+  const plan = exportPlan(documents, targets, formats);
   const [originalAnnotations, setOriginalAnnotations] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -245,7 +242,7 @@ export function ExportDocumentDialog({
   const save = async (action: "download" | "copy") => {
     if (
       (action === "download"
-        ? !usableFormats.length
+        ? !plan.length
         : batch || !noteTargets.length) ||
       !targets.length ||
       request.current ||
@@ -297,18 +294,10 @@ export function ExportDocumentDialog({
       for (const doc of documents) {
         const notesFor = notesLoader(doc, controller.signal);
         for (const selection of targets) {
-          for (const format of usableFormats) {
+          for (const { format } of plan.filter(
+            (step) => step.doc === doc && step.target === selection,
+          )) {
             if (controller.signal.aborted) return;
-            if (format === "zip" && selection !== targets[0]) continue;
-            // An original exports only as its own format; EPUB has no other use.
-            if (
-              format === "epub"
-                ? selection !== "original" || doc.type !== "epub"
-                : format === "pdf" &&
-                  selection === "original" &&
-                  doc.type !== "pdf"
-            )
-              continue;
             const requestId = crypto.randomUUID();
             const started = performance.now();
             const report = (stage: string) =>
@@ -597,7 +586,7 @@ export function ExportDocumentDialog({
           className="h-10 w-full gap-2 rounded-full"
           disabled={
             busy ||
-            !usableFormats.length ||
+            !plan.length ||
             !targets.length ||
             annotationsUnavailable ||
             chatUnavailable

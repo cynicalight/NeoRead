@@ -9,6 +9,7 @@ import {
   selectedNotesMarkdown,
   exportOriginal,
   exportMarkdownFile,
+  exportPlan,
   originalMarkdown,
 } from "./document-export";
 vi.mock("@neoread/api", () => ({
@@ -155,3 +156,65 @@ it("cancels annotation PDF rendering without downloading a late native result", 
   expect(cancel).toHaveBeenCalledOnce();
   expect(saveExportBlob).not.toHaveBeenCalled();
 });
+
+const subsets = <T>(items: readonly T[]): T[][] =>
+  items.reduce<T[][]>(
+    (all, item) => [...all, ...all.map((set) => [...set, item])],
+    [[]],
+  );
+const allTargets = [
+  "original",
+  "translation",
+  "annotations",
+  "paperNote",
+  "chat",
+] as const;
+const allFormats = ["pdf", "epub", "markdown", "zip"] as const;
+const mixes = {
+  pdf: [paper({ id: "a", type: "pdf" })],
+  epub: [paper({ id: "b", type: "epub" })],
+  mixed: [
+    paper({ id: "a", type: "pdf" }),
+    paper({ id: "b", type: "epub" }),
+    paper({ id: "c", type: "pdf" }),
+  ],
+};
+it.each(Object.entries(mixes))(
+  "plans the right files for every content and format choice (%s)",
+  (_, documents) => {
+    for (const targets of subsets(allTargets))
+      for (const formats of subsets(allFormats)) {
+        const plan = exportPlan(documents, targets, formats);
+        const key = (s: (typeof plan)[number]) =>
+          `${s.doc.id}/${s.format === "zip" ? "*" : s.target}/${s.format}`;
+        // No file is planned twice.
+        expect(new Set(plan.map(key)).size).toBe(plan.length);
+        for (const doc of documents) {
+          const steps = plan.filter((s) => s.doc === doc);
+          // A ZIP bundles the whole selection once per document.
+          expect(steps.filter((s) => s.format === "zip")).toHaveLength(
+            formats.includes("zip") && targets.length ? 1 : 0,
+          );
+          for (const target of targets)
+            for (const format of formats) {
+              if (format === "zip") continue;
+              const planned = steps.some(
+                (s) => s.target === target && s.format === format,
+              );
+              // Originals keep their format (or become Markdown); everything
+              // else is Markdown or PDF; EPUB is only ever an EPUB original.
+              const expected =
+                target === "original"
+                  ? format === "markdown" || format === doc.type
+                  : format !== "epub";
+              expect(planned, `${doc.type} ${target} ${format}`).toBe(expected);
+            }
+          // Nothing outside the selection.
+          for (const s of steps) {
+            expect(targets).toContain(s.target);
+            expect(formats).toContain(s.format);
+          }
+        }
+      }
+  },
+);

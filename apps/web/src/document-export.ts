@@ -24,6 +24,40 @@ export type ExportFormat = "markdown" | "pdf";
 export type OriginalFormat = ExportFormat | "epub";
 export type ExportTarget =
   "annotations" | "paperNote" | "chat" | "original" | "translation";
+/** A format the export dialog offers; ZIP bundles a document's selection. */
+export type ExportChoice = OriginalFormat | "zip";
+export interface ExportStep {
+  doc: Document;
+  target: ExportTarget;
+  format: ExportChoice;
+}
+
+/**
+ * The files one export produces, in order: each document's selected contents
+ * in each selected format. An original exports only as its own format or as
+ * Markdown, so EPUB applies to EPUB originals alone; a ZIP holds a document's
+ * whole selection once.
+ */
+export function exportPlan(
+  documents: Document[],
+  targets: ExportTarget[],
+  formats: ExportChoice[],
+): ExportStep[] {
+  const steps: ExportStep[] = [];
+  for (const doc of documents)
+    for (const target of targets)
+      for (const format of formats) {
+        if (format === "zip" && target !== targets[0]) continue;
+        if (
+          format === "epub"
+            ? target !== "original" || doc.type !== "epub"
+            : format === "pdf" && target === "original" && doc.type !== "pdf"
+        )
+          continue;
+        steps.push({ doc, target, format });
+      }
+  return steps;
+}
 
 export function selectedNotesMarkdown(
   doc: Document,
