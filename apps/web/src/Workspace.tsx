@@ -1293,6 +1293,11 @@ export function Workspace({
       {doc.type === "pdf" ? (
         <form
           className="page-number"
+          style={
+            {
+              "--page-digits": String(Math.max(pageCount, 1)).length,
+            } as CSSProperties
+          }
           onSubmit={(e) => {
             e.preventDefault();
             const page = Number(pageInput);
@@ -1303,7 +1308,7 @@ export function Workspace({
             aria-label="跳转 PDF 页码"
             value={pageInput}
             onChange={(e) => setPageInput(e.target.value)}
-            className="h-7 w-14 text-center"
+            className="text-center"
           />
           {pageCount > 0 && (
             <span className="page-total">/ {pageCount}</span>

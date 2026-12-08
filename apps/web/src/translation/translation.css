@@ -284,8 +284,10 @@
   height: 14px;
 }
 .pdf-page-navigation input {
-  width: 44px;
-  height: 24px;
+  width: calc(var(--page-digits, 2) * 1ch + 10px);
+  min-width: calc(2ch + 10px);
+  height: 20px;
+  padding: 0 4px;
   border-radius: 999px;
   background: transparent;
 }
