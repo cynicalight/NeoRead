@@ -214,11 +214,14 @@ func TestCiteTransactionRelaysOperationsInOrder(t *testing.T) {
 	if r.status != 200 || !strings.Contains(r.body, `"op":"Document.complete"`) || !strings.Contains(r.body, `"activate":true`) {
 		t.Fatalf("final reply %+v", r)
 	}
-	// The slot is free again.
+	// The slot is free again. WPS sends the document's full path, which may be a
+	// long non-ASCII Windows path.
+	longPath := `C:\Users\用户\AppData\Roaming\kingsoft\office6\` + strings.Repeat("研究论文", 40) + `.docx`
+	pathJSON, _ := json.Marshal(longPath)
 	second := h.async(func() (int, string) {
-		return h.client("/v1/cite/execCommand", `{"command":"refresh","documentId":"doc-1","client":"wps"}`, h.secret)
+		return h.client("/v1/cite/execCommand", `{"command":"refresh","documentId":`+string(pathJSON)+`,"client":"wps"}`, h.secret)
 	})
-	if event := next(t, events); event.Type != "command" || event.Command != "refresh" {
+	if event := next(t, events); event.Type != "command" || event.Command != "refresh" || event.DocumentID != longPath {
 		t.Fatalf("second event %+v", event)
 	}
 	h.server.cite.mu.Lock()
