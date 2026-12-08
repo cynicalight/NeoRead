@@ -269,17 +269,23 @@ func epubTOCFiles(read func(string) ([]byte, error)) (nav, ncx string, err error
 // epubBookmarkAnchors resolves bookmark blocks to element IDs in the original
 // chapters, adding an id attribute where the element has none. Entries are
 // returned with chapter#id hrefs; an unresolved block keeps its chapter href.
+// Hrefs stay in their manifest form throughout, as block IDs are derived from
+// it; they are decoded only to open a file.
 func (s *Server) epubBookmarkAnchors(id string, entries []epubExportEntry, read func(string) ([]byte, error), replaced map[string][]byte) ([]epubExportEntry, int, error) {
 	wanted := map[string][]string{}
 	for _, e := range flattenEPUBExport(entries) {
 		if e.BlockID != "" {
-			chapter, _ := safeResource(e.Href)
+			chapter, _, _ := strings.Cut(e.Href, "#")
 			wanted[chapter] = append(wanted[chapter], e.BlockID)
 		}
 	}
 	anchors := map[string]string{}
 	for chapter, blocks := range wanted {
-		cached, err := os.ReadFile(filepath.Join(s.Store.Root, "cache", id, filepath.FromSlash(chapter)))
+		name, err := safeResource(chapter)
+		if err != nil {
+			continue
+		}
+		cached, err := os.ReadFile(filepath.Join(s.Store.Root, "cache", id, filepath.FromSlash(name)))
 		if err != nil {
 			continue
 		}
@@ -297,7 +303,7 @@ func (s *Server) epubBookmarkAnchors(id string, entries []epubExportEntry, read 
 		if err != nil || len(paths) == 0 {
 			continue
 		}
-		original, err := read(chapter)
+		original, err := read(name)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -306,10 +312,10 @@ func (s *Server) epubBookmarkAnchors(id string, entries []epubExportEntry, read 
 			continue
 		}
 		if !bytes.Equal(patched, original) {
-			replaced[chapter] = patched
+			replaced[name] = patched
 		}
 		for block, elementID := range ids {
-			anchors[block] = elementID
+			anchors[block] = chapter + "#" + (&url.URL{Fragment: elementID}).EscapedFragment()
 		}
 	}
 	missing := 0
@@ -319,10 +325,10 @@ func (s *Server) epubBookmarkAnchors(id string, entries []epubExportEntry, read 
 		for i, e := range in {
 			e.Children = apply(e.Children)
 			if e.BlockID != "" {
-				chapter, _ := safeResource(e.Href)
-				if elementID, ok := anchors[e.BlockID]; ok {
-					e.Href = (&url.URL{Path: chapter, Fragment: elementID}).String()
+				if href, ok := anchors[e.BlockID]; ok {
+					e.Href = href
 				} else {
+					e.Href, _, _ = strings.Cut(e.Href, "#")
 					missing++
 				}
 				e.BlockID = ""
@@ -336,16 +342,18 @@ func (s *Server) epubBookmarkAnchors(id string, entries []epubExportEntry, read 
 
 // anchorEPUBElements finds elements by the CSS paths NeoRead derived from the
 // parsed chapter and returns each block's element ID. Elements without an id
-// get one; nothing else in the source changes. Paths through markup that the
-// HTML parser restructures (an implied tbody) are not found.
+// get one; nothing else in the source changes. The walk mirrors the HTML
+// parser's implied tbody around table rows; other markup the parser
+// restructures (invalid nesting) is not found and falls back to the chapter.
 func anchorEPUBElements(source []byte, paths map[string]string) ([]byte, map[string]string) {
 	byPath := map[string][]string{}
 	for block, p := range paths {
 		byPath[p] = append(byPath[p], block)
 	}
 	type frame struct {
-		path   string
-		counts map[string]int
+		tag, path string
+		counts    map[string]int
+		implied   bool
 	}
 	type insertion struct {
 		at int
@@ -367,14 +375,23 @@ func anchorEPUBElements(source []byte, paths map[string]string) ([]byte, map[str
 		case xml.StartElement:
 			end := int(decoder.InputOffset())
 			name := strings.ToLower(t.Name.Local)
-			parent := &stack[len(stack)-1]
-			parent.counts[name]++
-			current := name + ":nth-of-type(" + strconv.Itoa(parent.counts[name]) + ")"
-			if parent.path != "" {
-				current = parent.path + " > " + current
+			if top := stack[len(stack)-1]; top.implied && name != "tr" {
+				stack = stack[:len(stack)-1]
 			}
-			stack = append(stack, frame{path: current, counts: map[string]int{}})
-			blocks := byPath[current]
+			open := func(tag string, implied bool) string {
+				parent := &stack[len(stack)-1]
+				parent.counts[tag]++
+				current := tag + ":nth-of-type(" + strconv.Itoa(parent.counts[tag]) + ")"
+				if parent.path != "" {
+					current = parent.path + " > " + current
+				}
+				stack = append(stack, frame{tag: tag, path: current, counts: map[string]int{}, implied: implied})
+				return current
+			}
+			if name == "tr" && stack[len(stack)-1].tag == "table" {
+				open("tbody", true)
+			}
+			blocks := byPath[open(name, false)]
 			if len(blocks) == 0 {
 				continue
 			}
@@ -398,6 +415,9 @@ func anchorEPUBElements(source []byte, paths map[string]string) ([]byte, map[str
 				}
 			}
 		case xml.EndElement:
+			if top := stack[len(stack)-1]; top.implied {
+				stack = stack[:len(stack)-1]
+			}
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
 			}
@@ -418,28 +438,28 @@ func anchorEPUBElements(source []byte, paths map[string]string) ([]byte, map[str
 	return out.Bytes(), ids
 }
 
-// epubRelativeHref turns a publication path with an optional fragment into a
-// link relative to the directory of the document that holds it.
-func epubRelativeHref(from, href string) string {
-	u, err := url.Parse(href)
-	if err != nil {
-		return ""
-	}
-	target, err := safeResource(u.Path)
-	if err != nil {
-		return ""
-	}
+// epubRelativeHref turns a publication href in manifest form, with an
+// optional fragment, into a link relative to dir, the directory of the
+// document that holds it. The target keeps its original escaping.
+func epubRelativeHref(dir, href string) string {
+	target, fragment, hasFragment := strings.Cut(href, "#")
 	base := []string{}
-	if from != "." && from != "" {
-		base = strings.Split(from, "/")
+	if dir != "." && dir != "" {
+		base = strings.Split(dir, "/")
 	}
 	parts := strings.Split(target, "/")
 	common := 0
-	for common < len(base) && common < len(parts)-1 && base[common] == parts[common] {
+	for common < len(base) && common < len(parts)-1 {
+		if segment, err := url.PathUnescape(parts[common]); err != nil || segment != base[common] {
+			break
+		}
 		common++
 	}
 	rel := strings.Repeat("../", len(base)-common) + strings.Join(parts[common:], "/")
-	return (&url.URL{Path: rel, Fragment: u.Fragment}).String()
+	if hasFragment {
+		rel += "#" + fragment
+	}
+	return rel
 }
 
 func writeEPUBNavList(out *bytes.Buffer, entries []epubExportEntry, dir string) {
