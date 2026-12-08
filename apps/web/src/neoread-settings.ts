@@ -15,6 +15,9 @@ export function saveReaderSettings(theme: ReaderTheme) {
   return pending;
 }
 
+/** Resolves once every queued settings save has been written. */
+export const settingsSaved = () => pending.catch(() => {});
+
 export function useSaveReaderSettings(theme: ReaderTheme, ready: boolean) {
   useEffect(() => {
     if (!ready) return;
