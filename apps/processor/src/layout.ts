@@ -667,15 +667,137 @@ function clampToPage(blocks: ReadingRegion[]) {
   }
   return kept;
 }
-// Inline symbols remain in their paragraph. Group panels only when a nearby
-// numbered caption provides evidence that they belong to one figure; panels
-// stacked above the caption join through their adjacent grouped neighbours.
+// Panels smaller than this share of the page are icons or checkboxes.
+const minimumPanelArea = 0.005;
+// Prose, numbered captions and other content blocks separate figures; panel
+// letters (unnumbered figure_title), labels inside a figure (vision_footnote)
+// and page furniture do not.
+const figureSeparators: Record<string, true> = {
+  abstract: true,
+  algorithm: true,
+  content: true,
+  display_formula: true,
+  doc_title: true,
+  footnote: true,
+  paragraph_title: true,
+  reference: true,
+  reference_content: true,
+  table: true,
+  text: true,
+};
+/**
+ * Merges the panels of one figure. A figure boxed as a whole replaces the
+ * panels inside it; then panels in a row of similar height, and panels in a
+ * column of similar width, join until nothing more does. Two panels join only
+ * when no separator or other panel lies between them, and side-by-side
+ * figures each above their own numbered caption stay apart.
+ */
+function mergeFigurePanels(regions: Region[], captions: Box[]) {
+  const area = (b: Box) => b.width * b.height;
+  const panels = regions.filter(
+    (r) => isPanel(r.label) && area(r.bounds) >= minimumPanelArea,
+  );
+  let figures: (Region & { members: number[] })[] = panels
+    .filter(
+      (b) =>
+        !panels.some(
+          (a) =>
+            a !== b &&
+            area(a.bounds) > area(b.bounds) &&
+            intersection(a.bounds, b.bounds) > 0.8 * area(b.bounds),
+        ),
+    )
+    .map((r) => ({ ...r, members: [r.order] }));
+  const separators = regions.filter(
+    (r) =>
+      figureSeparators[r.label] ||
+      (r.label === "figure_title" && captions.includes(r.bounds)),
+  );
+  const captionBelow = (b: Box) =>
+    captions.find((c) => {
+      const gap = c.y - b.y - b.height;
+      const center = c.x + c.width / 2;
+      return (
+        gap >= -0.01 && gap <= 0.12 && center >= b.x && center <= b.x + b.width
+      );
+    });
+  const joins = (a: Box, b: Box, row: boolean) => {
+    if (row) {
+      const below = captionBelow(a);
+      if (below && captionBelow(b) && captionBelow(b) !== below) return false;
+    }
+    const [start, size, across, length] = row
+      ? (["y", "height", "x", "width"] as const)
+      : (["x", "width", "y", "height"] as const);
+    const overlap =
+      Math.min(a[start] + a[size], b[start] + b[size]) -
+      Math.max(a[start], b[start]);
+    if (
+      overlap < 0.8 * Math.min(a[size], b[size]) ||
+      Math.abs(a[size] - b[size]) > 0.15 * Math.max(a[size], b[size])
+    )
+      return false;
+    const [first, second] = a[across] <= b[across] ? [a, b] : [b, a];
+    const from = first[across] + first[length];
+    if (second[across] <= from) return true;
+    const gap = {
+      [across]: from,
+      [length]: second[across] - from,
+      [start]: Math.max(a[start], b[start]),
+      [size]: overlap,
+    } as Record<keyof Box, number>;
+    return ![...separators, ...figures].some(
+      (r) =>
+        r.bounds !== a && r.bounds !== b && intersection(r.bounds, gap) > 0,
+    );
+  };
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const row of [true, false]) {
+      for (let joined = true; joined; ) {
+        joined = false;
+        search: for (const a of figures)
+          for (const b of figures) {
+            if (a === b || !joins(a.bounds, b.bounds, row)) continue;
+            const first = a.order <= b.order ? a : b;
+            figures = [
+              ...figures.filter((r) => r !== a && r !== b),
+              {
+                ...first,
+                bounds: union([a.bounds, b.bounds]),
+                confidence: Math.min(a.confidence, b.confidence),
+                members: [...a.members, ...b.members].sort((x, y) => x - y),
+              },
+            ];
+            joined = changed = true;
+            break search;
+          }
+      }
+    }
+  }
+  return [
+    ...regions.filter((r) => !isPanel(r.label)),
+    ...figures.map(({ members, ...r }) =>
+      members.length > 1 ? { ...r, members } : r,
+    ),
+  ].sort((a, b) => a.order - b.order);
+}
+// Inline symbols remain in their paragraph. Panels of one figure merge by
+// adjacency; a nearby numbered caption then attaches its text to the figure.
 export function readingRegions(
   raw: Region[],
   spans: TextSpan[],
   ocr?: ReadonlySet<TextSpan>,
 ) {
-  const regions = raw.filter((r) => r.label !== "inline_formula");
+  const kept = raw.filter((r) => r.label !== "inline_formula");
+  const titles = kept.filter((r) => r.label === "figure_title");
+  const titleTexts = assignText(titles, spans).texts;
+  const regions: (Region & { members?: number[] })[] = mergeFigurePanels(
+    kept,
+    titles
+      .filter((_, i) => mainCaption.test(titleTexts[i] ?? ""))
+      .map((r) => r.bounds),
+  );
   const assigned = assignText(regions, spans);
   const entries: ReadingRegion[] = regions.map((r, i) => ({
     ...r,
@@ -783,19 +905,6 @@ export function readingRegions(
       changed = true;
     }
   }
-  // A figure boxed as a whole wins over the panels detected inside it.
-  const area = (r: ReadingRegion) => r.bounds.width * r.bounds.height;
-  const covered = new Set(
-    panels.filter((b) =>
-      panels.some(
-        (a) =>
-          a !== b &&
-          area(a) > area(b) &&
-          intersection(a.bounds, b.bounds) > 0.8 * area(b),
-      ),
-    ),
-  );
-  covered.forEach((r) => owner.delete(r));
   const groups = new Map<ReadingRegion, ReadingRegion[]>();
   for (const [asset, caption] of [...owner].sort(
     ([a], [b]) => a.order - b.order,
@@ -822,17 +931,13 @@ export function readingRegions(
       bounds,
       order: Math.min(...members.map((r) => r.order)),
       confidence: Math.min(...assets.map((r) => r.confidence)),
-      members: members.map((r) => r.order),
+      members: members.flatMap((r) => r.members ?? [r.order]),
     });
   }
   const composed = attachFormulaNumbers(
     orderPageBlocks(
       [
-        ...entries.filter(
-          (r) =>
-            !consumed.has(r) &&
-            !covered.has(r),
-        ),
+        ...entries.filter((r) => !consumed.has(r)),
         ...merged,
       ].sort((a, b) => a.order - b.order),
     ),

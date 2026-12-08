@@ -116,7 +116,7 @@ it("does not merge neighboring figures with different captions", () => {
   );
 });
 
-it("does not absorb an adjacent uncaptioned chart into a narrow caption", () => {
+it("merges an uncaptioned chart beside a captioned one into one figure", () => {
   const r = decodeRegions(
     [
       3, 0.9, 52, 10, 71, 20, 0, 3, 0.9, 72, 10, 91, 20, 1, 7, 0.9, 51, 22, 71,
@@ -131,8 +131,29 @@ it("does not absorb an adjacent uncaptioned chart into a narrow caption", () => 
       bounds: { x: 0.52, y: 0.23, width: 0.18, height: 0.01 },
     },
   ]);
-  expect(blocks).toHaveLength(3);
-  expect(blocks.find((b) => b.members)?.bounds.width).toBeLessThan(0.22);
+  expect(blocks).toHaveLength(2);
+  expect(blocks.find((b) => b.members)?.members).toEqual([0, 1]);
+});
+
+it("merges panels across a panel letter but not across a numbered caption", () => {
+  const r = decodeRegions(
+    [
+      14, 0.9, 10, 10, 40, 40, 0, 7, 0.9, 42, 10, 45, 13, 1, 14, 0.9, 46, 10,
+      76, 40, 2, 7, 0.9, 10, 42, 76, 46, 3, 14, 0.9, 10, 48, 76, 80, 4,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, [
+    { text: "B", bounds: { x: 0.42, y: 0.1, width: 0.03, height: 0.03 } },
+    {
+      text: "Figure 1. Panels",
+      bounds: { x: 0.1, y: 0.42, width: 0.66, height: 0.04 },
+    },
+  ]);
+  const figures = blocks.filter((b) => b.label === "image");
+  expect(figures).toHaveLength(2);
+  expect(figures[0]?.bounds.width).toBeCloseTo(0.66);
 });
 
 it("expands a grouped crop to include full subfigure captions", () => {
@@ -222,6 +243,36 @@ it("keeps a low-score figure without a caption and drops the panels inside it", 
   const { blocks } = readingRegions(r, []);
   expect(blocks).toHaveLength(1);
   expect(blocks[0]?.bounds.width).toBeCloseTo(1);
+});
+
+it("merges a grid of panels and a tall neighbour into one figure without a caption", () => {
+  const r = decodeRegions(
+    [
+      // 2×2 grid at the left, one tall panel spanning both rows on the right.
+      3, 0.9, 10, 10, 30, 30, 0, 3, 0.9, 32, 10, 52, 30, 1, 3, 0.9, 10, 32,
+      30, 52, 2, 3, 0.9, 32, 32, 52, 52, 3, 14, 0.9, 55, 10, 90, 52, 4,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, []);
+  expect(blocks).toHaveLength(1);
+  expect(blocks[0]?.members).toEqual([0, 1, 2, 3, 4]);
+  expect(blocks[0]?.bounds.width).toBeCloseTo(0.8);
+  expect(blocks[0]?.bounds.height).toBeCloseTo(0.42);
+});
+
+it("keeps panels apart when prose lies between them and drops icon-sized boxes", () => {
+  const r = decodeRegions(
+    [
+      14, 0.9, 10, 10, 90, 40, 0, 22, 0.9, 10, 42, 90, 50, 1, 14, 0.9, 10, 52,
+      90, 80, 2, 14, 0.9, 92, 2, 95, 5, 3,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, []);
+  expect(blocks.map((b) => b.label)).toEqual(["image", "text", "image"]);
 });
 
 it("keeps OCR geometry with final asset, caption, contents row and unmatched line assignment", () => {
