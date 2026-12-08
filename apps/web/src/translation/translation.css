@@ -17,6 +17,7 @@
   -webkit-app-region: no-drag;
   flex: none;
   overflow-x: auto;
+  overflow-y: hidden;
 }
 .translation-panes {
   display: flex;
