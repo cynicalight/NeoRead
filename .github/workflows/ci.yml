@@ -35,7 +35,9 @@ jobs:
       - name: Fetch the pinned PDFium library for the rendering tests
         run: node apps/processor/prepare-pdfium.mjs
       - name: Test shared and macOS code
-        run: pnpm exec vitest run --exclude "apps/desktop/main/windows-proxy*.test.ts"
+        run: pnpm exec vitest run --exclude "apps/desktop/main/windows-proxy*.test.ts" --exclude "apps/web/src/workbench/LiveWorkbench.test.tsx"
+      - name: Test Workbench interactions in isolation
+        run: pnpm exec vitest run apps/web/src/workbench/LiveWorkbench.test.tsx --maxWorkers=1 --testTimeout=45000
 
   windows-proxy:
     # Windows proxy conversion tests — pure logic, no real Clash dependency.
