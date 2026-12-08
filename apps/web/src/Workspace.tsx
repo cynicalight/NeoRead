@@ -1295,7 +1295,10 @@ export function Workspace({
           className="page-number"
           style={
             {
-              "--page-digits": String(Math.max(pageCount, 1)).length,
+              "--page-digits": Math.min(
+                Math.max(String(pageCount).length, pageInput.length),
+                6,
+              ),
             } as CSSProperties
           }
           onSubmit={(e) => {
