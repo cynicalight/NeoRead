@@ -60,8 +60,10 @@ export function intersection(a: Box, b: Box) {
   );
 }
 const minimumConfidence = 0.5;
-// Chart/image panels have their own threshold (reading settings, 0.2–0.5):
-// dense plots, embeddings and structures often score below 0.5.
+// Chart/image panels and figure titles have their own threshold (reading
+// settings, 0.2–0.5): dense plots, embeddings and structures often score
+// below 0.5, and so do long captions. readingRegions keeps a weak title only
+// as a numbered caption or a legend line under one.
 export const defaultPanelConfidence = 0.2;
 const isPanel = (label: string) => label === "chart" || label === "image";
 // Match PaddleX postprocessing: confidence filtering and per-class/cross-class NMS.
@@ -77,10 +79,14 @@ export function decodeRegions(
       { length: 7 },
       (_, n) => Number(data[i + n]),
     );
+    const label = cls === undefined ? undefined : labels[cls];
     if (
       ![cls, confidence, x1, y1, x2, y2, order].every(Number.isFinite) ||
-      !labels[cls] ||
-      confidence < (isPanel(labels[cls]) ? panelConfidence : minimumConfidence)
+      !label ||
+      confidence <
+        (isPanel(label) || label === "figure_title"
+          ? panelConfidence
+          : minimumConfidence)
     )
       continue;
     const x = Math.max(0, Math.min(1, x1 / width));
@@ -92,7 +98,7 @@ export function decodeRegions(
       height: Math.max(0, Math.min(1, y2 / height) - y),
     };
     if (bounds.width <= 0 || bounds.height <= 0) continue;
-    boxes.push({ label: labels[cls], confidence, order, bounds });
+    boxes.push({ label, confidence, order, bounds });
   }
   const kept: Region[] = [];
   for (const b of boxes.sort((a, b) => b.confidence - a.confidence)) {
@@ -466,6 +472,7 @@ function retainOcrLines(
   }
 }
 const mainCaption = /^(?:figure|fig\.?|table)\s*\d+[\s:.]/i;
+const legendLine = /^\([A-Za-z]\)/;
 function union(boxes: Box[]): Box {
   const x = Math.min(...boxes.map((b) => b.x)),
     y = Math.min(...boxes.map((b) => b.y));
@@ -770,13 +777,50 @@ export function readingRegions(
   ocr?: ReadonlySet<TextSpan>,
 ) {
   const kept = raw.filter((r) => r.label !== "inline_formula");
-  const titles = kept.filter((r) => r.label === "figure_title");
-  const titleTexts = assignText(titles, spans).texts;
+  const { texts } = assignText(kept, spans);
+  // A numbered caption absorbs the legend lines that start right below it
+  // ("(A) …"), whether the model calls them titles or figure labels.
+  const absorbed = new Set<Region>();
+  const captionBoxes = new Map<Region, Box>();
+  kept.forEach((caption, i) => {
+    if (
+      caption.label !== "figure_title" ||
+      !mainCaption.test(texts[i] ?? "")
+    )
+      return;
+    let box = caption.bounds;
+    for (let grown = true; grown; ) {
+      grown = false;
+      kept.forEach((r, j) => {
+        const b = r.bounds;
+        if (
+          absorbed.has(r) ||
+          (r.label !== "figure_title" && r.label !== "vision_footnote") ||
+          !legendLine.test(texts[j] ?? "") ||
+          b.y < box.y ||
+          b.y > box.y + box.height + 0.015 ||
+          Math.min(b.x + b.width, box.x + box.width) - Math.max(b.x, box.x) <
+            0.5 * b.width
+        )
+          return;
+        box = union([box, b]);
+        absorbed.add(r);
+        grown = true;
+      });
+    }
+    captionBoxes.set(caption, box);
+  });
   const regions: (Region & { members?: number[] })[] = mergeFigurePanels(
-    kept,
-    titles
-      .filter((_, i) => mainCaption.test(titleTexts[i] ?? ""))
-      .map((r) => r.bounds),
+    kept.flatMap((r): Region[] => {
+      if (absorbed.has(r)) return [];
+      const box = captionBoxes.get(r);
+      if (box) return [{ ...r, bounds: box }];
+      // Weak titles without caption text are panel letters or noise.
+      return r.label === "figure_title" && r.confidence < minimumConfidence
+        ? []
+        : [r];
+    }),
+    [...captionBoxes.values()],
   );
   const assigned = assignText(regions, spans);
   const entries: ReadingRegion[] = regions.map((r, i) => ({

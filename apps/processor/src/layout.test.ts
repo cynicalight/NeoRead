@@ -292,6 +292,33 @@ it("merges irregular figure and table blocks with no text between them", () => {
   expect(blocks[0]?.bounds.height).toBeCloseTo(0.5);
 });
 
+it("keeps a weak numbered caption with its legend lines and drops weak panel letters", () => {
+  const r = decodeRegions(
+    [
+      3, 0.9, 10, 10, 90, 85, 0, 7, 0.3, 50, 12, 52, 14, 1, 7, 0.32, 10, 88,
+      90, 89.5, 2, 7, 0.23, 10, 89.6, 90, 92, 3, 24, 0.79, 10, 92.2, 90, 93.5,
+      4,
+    ],
+    100,
+    100,
+  );
+  const span = (text: string, y: number) => ({
+    text,
+    bounds: { x: 0.1, y, width: 0.6, height: 0.01 },
+  });
+  const { blocks } = readingRegions(r, [
+    { text: "B", bounds: { x: 0.505, y: 0.125, width: 0.01, height: 0.01 } },
+    span("Figure 1. Panels of a figure.", 0.882),
+    span("(A) First panel. (B) Second panel.", 0.9),
+    span("(C) Third panel.", 0.925),
+  ]);
+  const titles = blocks.filter((b) => b.label === "figure_title");
+  expect(titles).toHaveLength(1);
+  expect(titles[0]?.text).toBe(
+    "Figure 1. Panels of a figure. (A) First panel. (B) Second panel. (C) Third panel.",
+  );
+});
+
 it("keeps two neighbouring tables apart", () => {
   const r = decodeRegions(
     [21, 0.9, 10, 10, 45, 40, 0, 21, 0.9, 55, 10, 90, 40, 1],
