@@ -1401,7 +1401,14 @@ export function PDFReadingView({
       }
     },
     pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => {
-      if (!event.buttons && !selecting.current) hover("translation", blockId);
+      if (
+        !event.buttons &&
+        !selecting.current &&
+        !paragraphHover.current?.aiming(blockId, event, () =>
+          hover("translation", blockId),
+        )
+      )
+        hover("translation", blockId);
     },
     leave: (event?: { relatedTarget: EventTarget | null }) => {
       if (event && movesOntoToolbar(event)) return;

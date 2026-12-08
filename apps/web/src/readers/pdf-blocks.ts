@@ -3,6 +3,7 @@ import { DeferredBlockFocus } from "./deferred-block-focus";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BlockActions, blockActionsHold } from "../BlockActions";
+import { ToolbarAim } from "../toolbar-aim";
 import {
   isPDFPageDecoration,
   type PDFBlock,
@@ -74,6 +75,7 @@ export class PDFBlockOverlay {
   private active?: PDFBlock;
   private hovered?: string;
   private leaving?: ReturnType<typeof setTimeout>;
+  private aim = new ToolbarAim();
   private linkedId: string | null = null;
   private focusId: string | null = null;
   private tourTarget = document.createElement("div");
@@ -190,6 +192,7 @@ export class PDFBlockOverlay {
   private cancelPending = () => this.pendingFocus.cancel();
   // Keep the toolbar clickable while the pointer crosses a gap to it.
   private leave = () => {
+    this.aim.reset();
     this.leaving ??= setTimeout(() => this.dismiss(false), blockActionsHold);
   };
   clear = () => {
@@ -200,6 +203,7 @@ export class PDFBlockOverlay {
     clearTimeout(this.leaving);
     this.leaving = undefined;
     this.pressed = undefined;
+    this.aim.reset();
     this.hide(this.overlay, immediate);
     if (this.hovered) {
       this.hovered = undefined;
@@ -272,6 +276,7 @@ export class PDFBlockOverlay {
     if ((event.target as Element | null)?.closest(blockActionTarget)) {
       clearTimeout(this.leaving);
       this.leaving = undefined;
+      this.aim.reset();
       return;
     }
     if (event.buttons || window.getSelection()?.toString().trim()) {
@@ -281,18 +286,28 @@ export class PDFBlockOverlay {
     const page = (event.target as Element | null)?.closest<HTMLElement>(
       ".page[data-page-number]",
     );
-    if (!page || !this.host.contains(page)) {
-      this.leave();
+    const rect = page?.getBoundingClientRect();
+    const block =
+      page && rect && this.host.contains(page)
+        ? hitBlock(
+            this.blocks,
+            Number(page.dataset.pageNumber),
+            (event.clientX - rect.left) / rect.width,
+            (event.clientY - rect.top) / rect.height,
+          )
+        : undefined;
+    const toolbar =
+      this.overlay.isConnected && !this.fades.has(this.overlay)
+        ? this.overlay.querySelector(".block-actions")
+        : null;
+    if (block && block.id === this.hovered) {
+      if (toolbar) this.aim.inside(event);
+    } else if (this.aim.heading(toolbar, event, () => this.move(event))) {
+      clearTimeout(this.leaving);
+      this.leaving = undefined;
       return;
     }
-    const rect = page.getBoundingClientRect();
-    const block = hitBlock(
-      this.blocks,
-      Number(page.dataset.pageNumber),
-      (event.clientX - rect.left) / rect.width,
-      (event.clientY - rect.top) / rect.height,
-    );
-    if (!block) {
+    if (!page || !block) {
       this.leave();
       return;
     }
