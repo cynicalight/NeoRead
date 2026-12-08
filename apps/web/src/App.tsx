@@ -15,8 +15,6 @@ import {
   Command,
   X,
   CirclePlus,
-  Info,
-  BookOpenText,
 } from "lucide-react";
 import { version } from "../../desktop/package.json";
 import { api, RequestError } from "@neoread/api";
@@ -57,6 +55,7 @@ import { TrashView } from "./TrashView";
 import { useCardZoom } from "./useCardZoom";
 import { PaperLibrary } from "./papers/PaperLibrary";
 import { LibrarySidebar } from "./LibrarySidebar";
+import { SidebarAppActions } from "./SidebarAppActions";
 import { LibrarySidebarResizer } from "./LibrarySidebarResizer";
 import { LibraryBatchButton } from "./LibraryBatchButton";
 import { useBookUI, usePaperUI } from "./papers/state";
@@ -80,6 +79,8 @@ import {
   type SettingsTarget,
 } from "./settings-destinations";
 import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
+import { WorkbenchLauncher } from "./workbench/WorkbenchLauncher";
+import { WorkbenchMascot } from "./workbench/WorkbenchMascot";
 import { flushProgress } from "./progress";
 import { useProcessing } from "./ProcessingStatus";
 import { observeReparsedLayouts } from "./reparse-document";
@@ -116,12 +117,15 @@ export function App() {
     active,
     tabIds,
     closedTabGroups,
+    workbench,
     theme,
     setTheme,
     open,
+    openWorkbench,
     libraryPreferences,
     trash,
   } = useReaderStore();
+  const libraryActive = !active && !workbench?.active;
   const mode = libraryMode(libraryPreferences);
   const papers = mode === "papers";
   const documents = allDocuments.filter((d) => d.library === mode);
@@ -165,7 +169,7 @@ export function App() {
   const bookScale = bookPrefs?.cardScale || 1;
   useCardZoom(
     bookPane,
-    !active && !papers && libraryView === "grid" && bookView !== "trash",
+    libraryActive && !papers && libraryView === "grid" && bookView !== "trash",
     bookScale,
     (cardScale) =>
       void updateLibraryPreferences({
@@ -195,8 +199,8 @@ export function App() {
   const [command, setCommand] = useState(false);
   const [importingPaper, setImportingPaper] = useState(false);
   const [nav, setNav] = useState(true);
-  useShortcut("libraryLeft", () => setNav((value) => !value), !active);
-  useShortcut("search", () => setCommand(true), !active);
+  useShortcut("libraryLeft", () => setNav((value) => !value), libraryActive);
+  useShortcut("search", () => setCommand(true), libraryActive);
   useShortcut("settings", () => setSettings(true), !settings);
   const fileRef = useRef<HTMLInputElement>(null);
   const fileFolderRef = useRef("");
@@ -495,7 +499,7 @@ export function App() {
       .then(refreshLibrary)
       .catch((e) => toast.error(e.message));
   };
-  const tabsShown = documentTabsShown({ tabIds, closedTabGroups });
+  const tabsShown = documentTabsShown({ tabIds, closedTabGroups, workbench });
   const openDocuments = (docs: Document[]) => {
     if (!docs.length) return;
     useReaderStore.getState().openMany(docs);
@@ -613,11 +617,17 @@ export function App() {
           jobs={jobs}
           onLibrary={showLibrary}
           onSettings={() => setSettings(true)}
+          onAbout={() => setAbout(true)}
         />
-        {/* The library stays mounted while a document is open, like a
-            background tab: returning to it re-renders nothing, and its
-            effects (shortcuts, paste import) pause while hidden. */}
-        <Activity mode={active ? "hidden" : "visible"}>
+        {!loading && (
+          <WorkbenchLauncher
+            onOpen={openWorkbench}
+            className={libraryActive ? "bottom-20" : "bottom-16"}
+          />
+        )}
+        {/* Keep the library mounted like a background tab, with its effects
+            paused while the reader or workbench is visible. */}
+        <Activity mode={libraryActive ? "visible" : "hidden"}>
           <div
             id="reader-library-panel"
             className="library-tab-panel"
@@ -657,6 +667,14 @@ export function App() {
               />
               <div className="sidebar-bottom">
                 <Button
+                  variant="ghost"
+                  className="nav-item mb-1"
+                  onClick={() => openWorkbench()}
+                >
+                  <WorkbenchMascot />
+                  工作台
+                </Button>
+                <Button
                   data-tour="import"
                   className="mb-2 h-10 w-full gap-2 rounded-full"
                   onClick={
@@ -673,37 +691,11 @@ export function App() {
                     {busy ? "导入中…" : papers ? "导入论文" : "导入文档"}
                   </span>
                 </Button>
-                <Button
-                  data-tour="open-settings"
-                  variant="ghost"
-                  className="nav-item"
-                  onClick={() => setSettings(true)}
-                >
-                  <Settings2 />
-                  设置
-                </Button>
-                <Button
-                  data-tour="guide"
-                  variant="ghost"
-                  className="nav-item"
-                  onClick={() => setGuide(true)}
-                >
-                  <BookOpenText className="size-4" />
-                  指南
-                </Button>
-                <Button
-                  variant="ghost"
-                  className="nav-item"
-                  onClick={() => setAbout(true)}
-                >
-                  <Info className="size-4" />
-                  <span>
-                    关于{" "}
-                    <span className="text-muted-foreground/70">
-                      ({version})
-                    </span>
-                  </span>
-                </Button>
+                <SidebarAppActions
+                  onSettings={() => setSettings(true)}
+                  onAbout={() => setAbout(true)}
+                  onGuide={() => setGuide(true)}
+                />
               </div>
             </aside>
             {nav && <LibrarySidebarResizer />}

@@ -52,6 +52,8 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		ReadingLocation json.RawMessage `json:"readingLocation"`
 		References      json.RawMessage `json:"references"`
 		Attachments     []string        `json:"attachments"`
+		Libraries       []string        `json:"libraries"`
+		DocumentIDs     []string        `json:"documentIds"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -73,6 +75,22 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "问题或上下文长度无效")
 		return
 	}
+	if r.PathValue("id") == "" {
+		if *req.Context != "" || len(req.Attachments) != 0 || !sameChatJSON(req.ReadingLocation, nil) || !sameChatJSON(req.References, nil) {
+			fail(w, 400, "工作台任务不接受阅读位置、摘录或阅读器附件")
+			return
+		}
+		s.startWorkbenchChat(w, r, req.Provider, req.Prompt, req.UserMessageID, req.Skill, req.WebSearch, req.Libraries, req.DocumentIDs)
+		return
+	}
+	if req.Libraries != nil || req.DocumentIDs != nil {
+		fail(w, 400, "书库范围仅用于工作台任务")
+		return
+	}
+	skill, ok := s.resolveRequestedSkill(w, r, req.Skill)
+	if !ok {
+		return
+	}
 	d, err := s.Store.Document(r.PathValue("id"))
 	if err != nil {
 		fail(w, 404, "文档不存在")
@@ -80,10 +98,6 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.ReadingLocation) > 0 && (len(req.ReadingLocation) > 16384 || !validLocation(req.ReadingLocation, d.Type)) {
 		fail(w, 400, "阅读位置无效")
-		return
-	}
-	skill, ok := s.resolveRequestedSkill(w, r, req.Skill)
-	if !ok {
 		return
 	}
 	ctx, finish, err := s.beginDocumentTask(r.Context(), d.ID)
@@ -100,9 +114,5 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			r.SetPathValue("legacy", "true")
 		}
 	}
-	var search []bool
-	if req.WebSearch != nil {
-		search = []bool{*req.WebSearch}
-	}
-	s.chatDocument(w, r, d, req.Provider, req.Prompt, *req.Context, req.References, req.Attachments, req.ReadingLocation, req.UserMessageID, skill, search...)
+	s.chatDocument(w, r, d, req.Provider, req.Prompt, *req.Context, req.References, req.Attachments, req.ReadingLocation, req.UserMessageID, skill, req.WebSearch)
 }

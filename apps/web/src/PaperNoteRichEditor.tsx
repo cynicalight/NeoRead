@@ -40,8 +40,8 @@ export function PaperNoteRichEditor({
   className = "",
   diagnosticScope = "paper_note",
 }: {
-  /** Pasted images are stored with this paper's attachments. */
-  documentId: string;
+  /** Pasted images are uploaded only when a paper attachment ID is supplied. */
+  documentId?: string;
   body: string;
   disabled: boolean;
   onChange: (body: string) => void;
@@ -64,7 +64,7 @@ export function PaperNoteRichEditor({
   placeholder?: string;
   autoFocus?: boolean;
   className?: string;
-  diagnosticScope?: "paper_note" | "annotation_note";
+  diagnosticScope?: "paper_note" | "annotation_note" | "workbench_report";
 }) {
   const [source, setSource] = useState(false);
   const [mathEdit, setMathEdit] = useState<
@@ -114,14 +114,12 @@ export function PaperNoteRichEditor({
     onChange,
     onUploadingChange,
     onOrphanedImage,
-    documentId,
   });
   latest.current = {
     body,
     onChange,
     onUploadingChange,
     onOrphanedImage,
-    documentId,
   };
   const alive = useRef(true);
   useEffect(() => {
@@ -154,9 +152,13 @@ export function PaperNoteRichEditor({
     latest.current.body = next;
     latest.current.onChange(next);
   };
-  const pasteImages = (files: File[], point: NoteInsertionPoint) => {
+  const pasteImages = (
+    attachmentId: string,
+    files: File[],
+    point: NoteInsertionPoint,
+  ) => {
     setUploads((count) => count + 1);
-    void uploadNoteImages(latest.current.documentId, files, new Date())
+    void uploadNoteImages(attachmentId, files, new Date())
       .then(
         (markdown) => {
           if (!alive.current) {
@@ -232,7 +234,9 @@ export function PaperNoteRichEditor({
                 onOpenImage: (request) => {
                   if (active) openNoteImagePreview(request);
                 },
-                onPasteImages: (files, point) => pasteRef.current(files, point),
+                onPasteImages: documentId
+                  ? (files, point) => pasteRef.current(documentId, files, point)
+                  : undefined,
               },
             )
           : undefined;
@@ -260,7 +264,7 @@ export function PaperNoteRichEditor({
       mount.remove();
       void destroy?.();
     };
-  }, [source, disabled, ariaLabel, autoFocus]);
+  }, [source, disabled, ariaLabel, autoFocus, documentId]);
   // The rich surface shows (and animates in) while its chunk loads; there is
   // no loading notice or source fallback for the short wait.
   const showSource = source || disabled || !!reason;
@@ -329,6 +333,7 @@ export function PaperNoteRichEditor({
             onChange(event.target.value);
           }}
           onPaste={(event) => {
+            if (!documentId) return;
             const files = pastedNoteImages(event.clipboardData);
             if (!files.length) return;
             event.preventDefault();
@@ -338,7 +343,7 @@ export function PaperNoteRichEditor({
             const point = { offset: start };
             textPoints.current.add(point);
             const selected = value.slice(start, end);
-            pasteImages(files, {
+            pasteImages(documentId, files, {
               insert(markdown) {
                 if (!textPoints.current.delete(point)) return false;
                 const current = tracked.current;

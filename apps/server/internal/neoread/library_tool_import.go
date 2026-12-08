@@ -32,6 +32,18 @@ type libraryImportResult struct {
 	Failed int                 `json:"failed"`
 }
 
+type libraryImportSelectionKey struct{}
+
+// The shared importer calls this before restoring or updating a duplicate.
+// The deduplicated document's library can differ from the requested destination.
+func authorizeScopedLibraryImport(ctx context.Context, existing Document) error {
+	libraries, _ := ctx.Value(libraryImportSelectionKey{}).([]string)
+	if !librarySelectionIncludes(libraries, existing.Library) {
+		return documentImportFailure{importError{status: http.StatusForbidden, message: "相同文件已存在，但不在本轮所选书库内。"}, "authorize", "import_duplicate_outside_scope"}
+	}
+	return nil
+}
+
 func (s *Server) importChatPaper(ctx context.Context, raw json.RawMessage, report *libraryToolReport) (any, error) {
 	var args struct {
 		Ref string `json:"ref"`
@@ -67,6 +79,13 @@ func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, repor
 	var in libraryImportRequest
 	if strictToolArguments(raw, &in) != nil || len(in.Paths) == 0 || (in.Library != "" && !validLibrary(in.Library)) {
 		return libraryImportResult{}, invalidLibraryArgs("invalid_import_arguments", "请提供要导入的文件路径和有效的目标书库。")
+	}
+	libraries, _ := ctx.Value(libraryImportSelectionKey{}).([]string)
+	if in.Library == "" && len(libraries) == 1 {
+		in.Library = libraries[0]
+	}
+	if in.Library != "" && !librarySelectionIncludes(libraries, in.Library) {
+		return libraryImportResult{}, libraryFailure("authorize", "library_outside_scope", "目标书库不在本轮选择的范围内。")
 	}
 	paths := make([]string, 0, len(in.Paths))
 	seen := make(map[string]bool, len(in.Paths))
