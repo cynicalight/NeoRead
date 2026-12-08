@@ -158,32 +158,48 @@ export function pdfBlockEmphasis(
     if (range) result[index] = [...(result[index] ?? []), range];
   };
 
-  for (const [index, anchor] of anchors.entries()) {
-    const starts = occurrences(words, anchor);
-    // A repeated opening heading still has a known location at the start.
-    if (starts.length !== 1 && !(index === 0 && starts[0] === 0)) continue;
+  const matched = new Set<number>();
+  const overlapsClaim = (start: number, end: number) =>
+    claimed.some((span) => span.start < end && start < span.end);
+  // The PDF may emit body text before a heading above it. Match longer anchors
+  // first so an entire body sentence can disambiguate a repeated short title.
+  const ordered = anchors
+    .map((anchor, index) => ({ anchor, index }))
+    .sort((a, b) => b.anchor.length - a.anchor.length);
+  for (const { index, anchor } of ordered) {
+    const starts = occurrences(words, anchor).filter(
+      (start) => !overlapsClaim(start, start + anchor.length),
+    );
+    if (starts.length !== 1) continue;
+    if (
+      anchors.some(
+        (other, i) =>
+          i !== index &&
+          other.length === anchor.length &&
+          other.every((w, k) => w === anchor[k]),
+      )
+    )
+      continue;
     const start = starts[0];
     const end = start + anchor.length;
-    if (claimed.some((span) => span.start < end && start < span.end)) continue;
+    matched.add(index);
     claimed.push({ start, end });
     for (const span of markedRuns(bold, start, end)) add(index, span);
   }
 
-  // Formula/operator extraction can prevent a whole anchor from matching.
-  // In that case only transfer a bold run if its occurrence is identifiable.
+  // A repaired formula can prevent a full anchor match. Only a single
+  // remaining occurrence on each side can be identified without stream order.
   for (const span of markedRuns(bold, 0, words.length)) {
-    if (
-      claimed.some((known) => known.start < span.end && span.start < known.end)
-    )
-      continue;
+    if (overlapsClaim(span.start, span.end)) continue;
     const phrase = words.slice(span.start, span.end);
-    const mentions = anchors.flatMap((anchor, index) =>
-      occurrences(anchor, phrase).map(() => index),
+    const pdfMentions = occurrences(words, phrase).filter(
+      (start) => !overlapsClaim(start, start + phrase.length),
     );
-    const pdfMentions = occurrences(words, phrase);
-    if (pdfMentions.length !== mentions.length) continue;
-    const index = mentions[pdfMentions.indexOf(span.start)];
-    if (index !== undefined) add(index, span);
+    if (pdfMentions.length !== 1) continue;
+    const mentions = anchors.flatMap((anchor, index) =>
+      matched.has(index) ? [] : occurrences(anchor, phrase).map(() => index),
+    );
+    if (mentions.length === 1) add(mentions[0], span);
   }
   return result.some(Boolean) ? result : undefined;
 }

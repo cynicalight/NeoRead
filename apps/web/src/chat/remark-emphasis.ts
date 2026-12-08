@@ -1,5 +1,6 @@
 import type { Nodes, Root, Strong, Text } from "mdast";
 import type { Plugin } from "unified";
+import { readingReferenceRanges } from "../reading-links";
 import { SKIP, visit } from "unist-util-visit";
 
 export interface TextRange {
@@ -47,6 +48,17 @@ export const remarkEmphasis: Plugin<[MarkdownEmphasis], Root> =
             end: range.end - from,
           }))
           .sort((a, b) => a.start - b.start || b.end - a.end);
+      }
+      if (emphasis !== "all" && spans.length) {
+        const references = readingReferenceRanges(node.value);
+        spans = spans.filter(
+          ({ start, end }) =>
+            !references.some(
+              (ref) =>
+                (ref.start < start && start < ref.end) ||
+                (ref.start < end && end < ref.end),
+            ),
+        );
       }
       if (!spans.length) return;
 

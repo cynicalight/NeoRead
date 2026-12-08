@@ -23,6 +23,15 @@ export function citationHref(blockId: string, label: string) {
 }
 
 const citationPattern = /\[(\d+(?:\s*[,，–-]\s*\d+)*)\]/g;
+/** Boundaries that must stay in one text node until reading links are parsed. */
+export function readingReferenceRanges(value: string) {
+  return [
+    ...figureReferences(value).map(({ index, text }) => ({ start: index, end: index + text.length })),
+    ...Array.from(value.matchAll(citationPattern), (match) => ({
+      start: match.index, end: match.index + match[0].length,
+    })),
+  ];
+}
 // Longer spans are more likely years or misreads than citation runs.
 const maxExpandedRange = 20;
 

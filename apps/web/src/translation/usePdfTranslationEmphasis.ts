@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { PDFBlock, ReaderAdapter, TranslationBlock } from "@neoread/core";
+import { reportDiagnostic } from "../diagnostics";
+import { diagnosticError } from "../../../../packages/neoread-core/src/diagnostics";
 import {
   PdfEmphasisCache,
   type BlockEmphasis,
@@ -41,6 +43,7 @@ export function usePdfTranslationEmphasis(
       .get(page)
       ?.some((block) => translations.get(block.id)?.status === "complete"),
   );
+  const reportedFailure = useRef<PdfEmphasisCache>(undefined);
   const [loaded, setLoaded] = useState<{
     cache: PdfEmphasisCache;
     pages: Map<number, LoadedPage>;
@@ -65,8 +68,15 @@ export function usePdfTranslationEmphasis(
                 : [];
             return { cache, pages: new Map([...retained, ...pages]) };
           });
-        } catch {
-          // Formatting is optional when font data for this page is unreadable.
+        } catch (error) {
+          if (!canceled && reportedFailure.current !== cache) {
+            reportedFailure.current = cache;
+            reportDiagnostic({
+              level: "warn",
+              event: "pdf.emphasis.font_read_failed",
+              detail: diagnosticError(error).detail,
+            });
+          }
         }
       }
     })();

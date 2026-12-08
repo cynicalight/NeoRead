@@ -205,3 +205,41 @@ describe("PDF emphasis page cache", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 });
+
+it("aligns an opening heading even when the content stream emits the body first", () => {
+  const entry = translated(
+    { source: "Depth map.", target: "深度图。" },
+    { source: "A depth map starts here.", target: "深度图从这里开始。" },
+  );
+  const runs = [
+    { text: "A depth map starts here.", x: 0.25, y: 0.38, bold: false },
+    { text: "Depth map.", x: 0.25, y: 0.23, bold: true },
+  ];
+  const result = pdfBlockEmphasis(
+    { ...block, text: "Depth map. A depth map starts here." },
+    entry,
+    runs,
+  );
+  expect(result?.[0]).toBe("all");
+  expect(result?.[1]).toBeUndefined();
+});
+
+it("leaves repeated runs plain when neither full sentence anchor can be located", () => {
+  const entry = translated(
+    {
+      source: "The first depth map is repaired.",
+      target: "第一个深度图已修正。",
+    },
+    {
+      source: "The second depth map is repaired.",
+      target: "第二个深度图已修正。",
+    },
+  );
+  expect(
+    pdfBlockEmphasis(
+      block,
+      entry,
+      textRuns(["depth map", true], ["x depth map y"]),
+    ),
+  ).toBeUndefined();
+});

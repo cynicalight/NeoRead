@@ -768,3 +768,42 @@ it("applies PDF emphasis without changing saved text, math, and citation anchors
   expect(await draw(false)).toEqual(before);
   expect(translation.sentences[0].target).toBe(target);
 });
+
+it.each(["Figure 3", "Figure [3]"])(
+  "preserves the %s link when its prefix is emphasized",
+  async (label) => {
+    const target = "See " + label + " and the depth map.";
+    const start = target.indexOf("depth map");
+    const translation: TranslationBlock = {
+      blockId: base.id,
+      sourceHash: "hash",
+      status: "complete",
+      sentences: [{ source: target, target }],
+    };
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={{ ...base, label: "text", image: undefined }}
+          translation={translation}
+          documentId="doc"
+          retry={() => {}}
+          onCitation={() => {}}
+          emphasis={[
+            [
+              { start: 4, end: 10 },
+              { start, end: start + 9 },
+            ],
+          ]}
+        />,
+      ),
+    );
+    const sentence = host.querySelector('[data-sentence="0"]')!;
+    const link = sentence.querySelector("a");
+    expect(link?.textContent).toBe(label);
+    expect(decodeURIComponent(link?.getAttribute("href") ?? "")).toContain(
+      "figure:3",
+    );
+    expect(sentence.querySelector("strong")?.textContent).toBe("depth map");
+    expect(sentence.textContent).toBe(target);
+  },
+);
