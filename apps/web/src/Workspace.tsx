@@ -18,6 +18,7 @@ import { AnnotationHoverCard } from "./AnnotationHoverCard";
 import {
   useCallback,
   useEffect,
+  startTransition,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -696,7 +697,9 @@ export function Workspace({
   const saveLocation = (next: DocumentLocation, percent: number) => {
     if (!active) return;
     setTranslationSelection(null);
-    setLocation(next);
+    // The outline, tabs and panels follow the reader; keep their re-render
+    // interruptible so it never delays the reader's own paint.
+    startTransition(() => setLocation(next));
     if (navigationRef.current?.settle()) setReturnLocation(undefined);
     if (next.type === "pdf") setPageInput(String(next.page));
     if (next.type === "pdf") pdfProgress.current = savePDFProgress(next);
