@@ -275,6 +275,33 @@ it("keeps panels apart when prose lies between them and drops icon-sized boxes",
   expect(blocks.map((b) => b.label)).toEqual(["image", "text", "image"]);
 });
 
+it("merges irregular figure and table blocks with no text between them", () => {
+  const r = decodeRegions(
+    [
+      // Short chart, tall image beside it, table under the chart, prose below.
+      3, 0.9, 10, 10, 30, 20, 0, 14, 0.9, 35, 10, 90, 45, 1, 21, 0.9, 10, 25,
+      30, 60, 2, 22, 0.9, 10, 65, 90, 75, 3,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, []);
+  expect(blocks.map((b) => b.label)).toEqual(["chart", "text"]);
+  expect(blocks[0]?.members).toEqual([0, 1, 2]);
+  expect(blocks[0]?.bounds.width).toBeCloseTo(0.8);
+  expect(blocks[0]?.bounds.height).toBeCloseTo(0.5);
+});
+
+it("keeps two neighbouring tables apart", () => {
+  const r = decodeRegions(
+    [21, 0.9, 10, 10, 45, 40, 0, 21, 0.9, 55, 10, 90, 40, 1],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, []);
+  expect(blocks.map((b) => b.label)).toEqual(["table", "table"]);
+});
+
 it("keeps OCR geometry with final asset, caption, contents row and unmatched line assignment", () => {
   const regions = decodeRegions(
     [
