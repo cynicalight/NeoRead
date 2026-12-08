@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
 import { Plus } from "lucide-react";
 import type { AIConfig, APIProfile } from "@neoread/core";
 import {
@@ -204,8 +204,6 @@ export function APIAgentForm({
   const [name, setName] = useState(profile.name);
   const [url, setURL] = useState(profile.url || DEFAULT_API_URL);
   const [protocol, setProtocol] = useState<Protocol>(savedProtocol(profile));
-  useEffect(() => setName(profile.name), [profile.name]);
-  useEffect(() => setProtocol(savedProtocol(profile)), [profile.protocol]);
   const [key, setKey] = useState("");
   const [saving, setSaving] = useState(false);
   // Busy fields stay read-only rather than disabled: disabled styling would
@@ -214,7 +212,6 @@ export function APIAgentForm({
   const id = useId();
   const sameAddress =
     url.trim().replace(/\/+$/, "") === profile.url.replace(/\/+$/, "");
-  useEffect(() => setURL(profile.url || DEFAULT_API_URL), [profile.url]);
   const changed =
     name.trim() !== profile.name ||
     url.trim() !== profile.url ||
