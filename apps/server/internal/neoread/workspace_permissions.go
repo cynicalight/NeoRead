@@ -142,7 +142,7 @@ func runScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name
 		return result, nil
 	case "workspace_write", "workspace_edit":
 		if permission != workWorkspaceWrite {
-			return nil, errors.New("当前 Work 权限仅可查看")
+			return nil, errors.New("当前权限仅可查看")
 		}
 		content := in.Content
 		if name == "workspace_edit" {

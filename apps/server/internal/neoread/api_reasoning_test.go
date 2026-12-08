@@ -27,7 +27,7 @@ func TestDeepSeekReasoningStreamsSeparatelyFromAnswer(t *testing.T) {
 	if !strings.Contains(raw, `"reasoning"`) || !strings.Contains(raw, "先核对原文") || strings.Contains(history[len(history)-1].Content, "先核对原文") {
 		t.Fatal("thinking not saved separately", raw)
 	}
-	if strings.Contains(jsonText(conversationHistory(history)), "先核对原文") {
+	if strings.Contains(jsonText(conversationHistory(history, nil)), "先核对原文") {
 		t.Fatal("displayed thinking duplicated into question history")
 	}
 }

@@ -154,6 +154,8 @@ func main() {
 	defer cancelRun()
 	context.AfterFunc(runContext, runtimeenv.Default.Stop)
 	server.StartPiWorker(runContext)
+	stopAutomations := server.StartWorkbenchAutomations(runContext)
+	defer stopAutomations()
 	stopProcessing := server.StartProcessingAsync(runContext)
 	defer func() { cancelRun(); runtimeenv.Default.Stop(); stopProcessing() }()
 	if !*connector {

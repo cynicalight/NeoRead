@@ -396,6 +396,9 @@ func (s *Server) importZoteroEntryTo(ctx context.Context, e *zoteroEntry, librar
 	}
 	success = true
 	s.sealOriginal(dest)
+	if fresh && d.Library == "papers" {
+		s.onWorkbenchPaperImported(d.ID)
+	}
 	return result, nil
 }
 

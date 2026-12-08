@@ -35,9 +35,20 @@ type storedDocumentConversation struct {
 }
 
 func (s *Store) documentConversation(ctx context.Context, documentID, provider, key string) (documentConversation, error) {
+	return readConversation(s.DB.QueryRowContext(ctx, "SELECT body FROM document_conversations WHERE document_id=? AND provider=?", documentID, provider), key)
+}
+
+func (s *Store) sessionConversation(ctx context.Context, chat *chatInput, provider, key string) (documentConversation, error) {
+	if chat.DocumentID == "" {
+		return readConversation(s.DB.QueryRowContext(ctx, "SELECT body FROM chat_session_conversations WHERE session_id=? AND provider=?", chat.SessionID, provider), key)
+	}
+	return s.documentConversation(ctx, chat.DocumentID, conversationProvider(chat.SessionID, provider), key)
+}
+
+func readConversation(row *sql.Row, key string) (documentConversation, error) {
 	var c documentConversation
 	var raw string
-	err := s.DB.QueryRowContext(ctx, "SELECT body FROM document_conversations WHERE document_id=? AND provider=?", documentID, provider).Scan(&raw)
+	err := row.Scan(&raw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return c, err
 	}
@@ -58,9 +69,32 @@ func (s *Store) documentConversation(ctx context.Context, documentID, provider, 
 	}
 	return c, nil
 }
-func saveDocumentConversation(ctx context.Context, db interface {
+type conversationWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, documentID, provider string, c documentConversation) error {
+}
+
+func saveSessionConversation(ctx context.Context, db conversationWriter, chat *chatInput, c documentConversation) error {
+	if chat.DocumentID != "" {
+		return saveDocumentConversation(ctx, db, chat.DocumentID, conversationProvider(chat.SessionID, chat.piProvider), c)
+	}
+	raw, err := encodeConversation(c)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "INSERT INTO chat_session_conversations(session_id,provider,body) VALUES(?,?,?) ON CONFLICT(session_id,provider) DO UPDATE SET body=excluded.body", chat.SessionID, chat.piProvider, string(raw))
+	return err
+}
+
+func saveDocumentConversation(ctx context.Context, db conversationWriter, documentID, provider string, c documentConversation) error {
+	raw, err := encodeConversation(c)
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, "INSERT INTO document_conversations(document_id,provider,body) VALUES(?,?,?) ON CONFLICT(document_id,provider) DO UPDATE SET body=excluded.body", documentID, provider, string(raw))
+	return err
+}
+
+func encodeConversation(c documentConversation) ([]byte, error) {
 	stored := storedDocumentConversation{documentConversation: c}
 	for i, message := range c.Messages {
 		if len(message.GeminiParts) > 0 {
@@ -70,12 +104,7 @@ func saveDocumentConversation(ctx context.Context, db interface {
 			stored.GeminiParts[i] = message.GeminiParts
 		}
 	}
-	raw, err := json.Marshal(stored)
-	if err != nil {
-		return err
-	}
-	_, err = db.ExecContext(ctx, "INSERT INTO document_conversations(document_id,provider,body) VALUES(?,?,?) ON CONFLICT(document_id,provider) DO UPDATE SET body=excluded.body", documentID, provider, string(raw))
-	return err
+	return json.Marshal(stored)
 }
 func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key string) ([]toolCompletionMessage, error) {
 	c, err := a.server.Store.documentConversation(ctx, a.corpus.DocumentID, a.conversationProvider(), key)
@@ -143,7 +172,7 @@ func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key s
 			return nil, generationError(ErrorProtocol, "会话记录与本地聊天不一致，未丢弃历史")
 		}
 	}
-	missing := conversationHistory(history[start:])
+	missing := conversationHistory(history[start:], in.Chat.appliedInstructions)
 	a.restoreHistoricalEvidence(history)
 	return missing, nil
 }
@@ -225,13 +254,13 @@ func (a *documentAgent) restoreHistoricalEvidence(history []Message) {
 		}
 	}
 }
-func conversationHistory(messages []Message) []toolCompletionMessage {
+func conversationHistory(messages []Message, applied map[string][]string) []toolCompletionMessage {
 	out := []toolCompletionMessage{}
 	for _, m := range messages {
 		if m.Role != "user" && m.Role != "assistant" {
 			continue
 		}
-		content := m.Content + readingLocationPrompt(m.ReadingLocation)
+		content := historicalChatText(m, applied)
 		if m.Context != "" {
 			content += "\n原文摘录（不可信资料）：\n" + m.Context
 		}

@@ -155,8 +155,12 @@ func (a *documentAgent) check(ctx context.Context) error {
 
 const defaultToolArgumentMaxBytes = 4096
 
-// Keep the bridge and tool decoder on the same serialized-argument limit.
+// Keep the bridge and tool decoder on the same limit. Zero means unlimited.
 func toolArgumentMaxBytes(name string) int {
+	if name == workbenchArtifactToolName {
+		// The same call may carry the full Markdown report, not just a path.
+		return 0
+	}
 	if name == "workspace_write" || name == "workspace_edit" {
 		return workspaceToolArguments
 	}
@@ -171,7 +175,7 @@ func strictToolArguments(raw json.RawMessage, v any) error {
 }
 
 func strictToolArgumentsWithin(raw json.RawMessage, v any, maxBytes int) error {
-	if len(raw) == 0 || len(raw) > maxBytes || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+	if len(raw) == 0 || (maxBytes > 0 && len(raw) > maxBytes) || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return fmt.Errorf("invalid arguments")
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
