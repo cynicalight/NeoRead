@@ -182,11 +182,13 @@ it("keeps a whole-figure box above a two-column caption and drops the panels ins
     },
   ]);
   const figures = blocks.filter((b) => ["chart", "image"].includes(b.label));
-  expect(figures).toHaveLength(1);
+  // The stray image scores above the panel threshold and stays on its own.
+  expect(figures).toHaveLength(2);
   const [figure] = figures;
   expect(figure?.members).toEqual([3]);
   expect(figure?.bounds.y).toBeCloseTo(0.06);
   expect(figure?.bounds.height).toBeCloseTo(0.76);
+  expect(figures[1]?.bounds.y).toBeCloseTo(0.9);
 });
 
 it("keeps a full-page figure", () => {
@@ -208,18 +210,18 @@ it("drops panels inside a confident figure box", () => {
   expect(blocks[0]?.bounds.width).toBeCloseTo(0.9);
 });
 
-it("keeps the panels when the box around them is weak and has no caption", () => {
+it("keeps a low-score figure without a caption and drops the panels inside it", () => {
   const r = decodeRegions(
     [
-      14, 0.4, 0, 0, 100, 98, 0, 3, 0.9, 10, 10, 50, 50, 1, 3, 0.9, 55, 10, 90,
+      14, 0.25, 0, 0, 100, 98, 0, 3, 0.9, 10, 10, 50, 50, 1, 3, 0.9, 55, 10, 90,
       50, 2,
     ],
     100,
     100,
-    0.35,
   );
   const { blocks } = readingRegions(r, []);
-  expect(blocks).toHaveLength(2);
+  expect(blocks).toHaveLength(1);
+  expect(blocks[0]?.bounds.width).toBeCloseTo(1);
 });
 
 it("keeps OCR geometry with final asset, caption, contents row and unmatched line assignment", () => {

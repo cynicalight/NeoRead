@@ -35,7 +35,7 @@ func (s *Server) runLayout(ctx context.Context, d Document, work string, from, t
 }
 
 // Layout keeps chart/image panels at or above this score; lower values find
-// more subfigures. Panels below 0.5 still need a numbered caption to survive.
+// more subfigures.
 const (
 	defaultLayoutPanelConfidence = 0.2
 	minLayoutPanelConfidence     = 0.2

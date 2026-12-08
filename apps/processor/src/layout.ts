@@ -60,9 +60,8 @@ export function intersection(a: Box, b: Box) {
   );
 }
 const minimumConfidence = 0.5;
-// Dense plots, embeddings and structures often score below the general
-// threshold. readingRegions keeps such panels only inside a captioned figure.
-// The reading settings adjust the panel threshold within 0.2–0.5.
+// Chart/image panels have their own threshold (reading settings, 0.2–0.5):
+// dense plots, embeddings and structures often score below 0.5.
 export const defaultPanelConfidence = 0.2;
 const isPanel = (label: string) => label === "chart" || label === "image";
 // Match PaddleX postprocessing: confidence filtering and per-class/cross-class NMS.
@@ -784,15 +783,13 @@ export function readingRegions(
       changed = true;
     }
   }
-  // A figure boxed as a whole wins over the panels detected inside it. Only a
-  // box that survives (confident or captioned) can replace its panels.
+  // A figure boxed as a whole wins over the panels detected inside it.
   const area = (r: ReadingRegion) => r.bounds.width * r.bounds.height;
   const covered = new Set(
     panels.filter((b) =>
       panels.some(
         (a) =>
           a !== b &&
-          (a.confidence >= minimumConfidence || owner.has(a)) &&
           area(a) > area(b) &&
           intersection(a.bounds, b.bounds) > 0.8 * area(b),
       ),
@@ -834,8 +831,7 @@ export function readingRegions(
         ...entries.filter(
           (r) =>
             !consumed.has(r) &&
-            !covered.has(r) &&
-            !(isPanel(r.label) && r.confidence < minimumConfidence),
+            !covered.has(r),
         ),
         ...merged,
       ].sort((a, b) => a.order - b.order),
