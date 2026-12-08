@@ -37,13 +37,11 @@ export function getChatSession(
     messages: (_id, signal) =>
       api.sessionMessages(documentId, sessionId, signal),
     latestRun,
-    replay: (active, signal, emit) =>
-      watchChatRun(documentId, sessionId, active.id, signal, emit),
     resume: async (active, signal, emit) => {
       run = active;
       await watch(active, signal, emit);
     },
-    continueRun: async (active, signal, emit, accepted) => {
+    continueRun: async (active, signal, emit) => {
       run = active;
       // Let the POST acceptance resolve before server cancellation, just like a new run.
       // Aborting the viewer stream must not hide a successfully accepted continuation.
@@ -68,13 +66,12 @@ export function getChatSession(
         });
       try {
         run = await starting;
-        accepted(run);
         await watch(run, signal, emit);
       } finally {
         starting = undefined;
       }
     },
-    stream: async (_id, input, signal, emit, accepted) => {
+    stream: async (_id, input, signal, emit) => {
       starting = api
         .startChatRun(documentId, sessionId, {
           ...input,
@@ -90,15 +87,12 @@ export function getChatSession(
         });
       try {
         run = await starting;
-        accepted(run);
         await watch(run, signal, emit);
       } finally {
         starting = undefined;
         if (!signal.aborted) void refreshAIConfig().catch(() => {});
       }
     },
-    steer: (active, instruction, signal) =>
-      api.steerChatRun(documentId, sessionId, active.id, instruction, signal),
     cancel: async () => {
       const active = starting
         ? await starting.catch(() => run ?? latestRun())

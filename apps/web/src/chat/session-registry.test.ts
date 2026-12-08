@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import type { ChatRun, ChatRunInstruction, Message } from "@neoread/core";
+import type { ChatRun, Message } from "@neoread/core";
 import { api, watchChatRun } from "@neoread/api";
 import { getChatSession } from "./session-registry";
 vi.mock("../store", () => ({
@@ -16,7 +16,6 @@ vi.mock("@neoread/api", async (importOriginal) => {
       chatSessions: vi.fn(),
       sessionMessages: vi.fn(),
       cancelChatRun: vi.fn(),
-      steerChatRun: vi.fn(),
     },
     watchChatRun: vi.fn(),
   };
@@ -136,140 +135,6 @@ it("reconnects one run automatically, then continues its checkpoint through the 
   expect(session.getSnapshot().pending?.content).toBe("continued");
   session.dispose();
 });
-
-it.each(["steer-document", ""])(
-  "keeps a supplement in the active turn with one run and stream (%j)",
-  async (documentId) => {
-    const sessionId = "steer-session";
-    const startedAt = "2026-12-07T15:29:58Z";
-    const finishedAt = "2026-12-07T15:37:57Z";
-    let run: ChatRun | undefined;
-    let history: Message[] = [];
-    // The first instruction flush publishes the buffered draft without a paint.
-    vi.stubGlobal("requestAnimationFrame", () => 1);
-    vi.stubGlobal("cancelAnimationFrame", () => {});
-    vi.mocked(api.sessionMessages).mockImplementation(async () => history);
-    vi.mocked(api.chatSessions).mockImplementation(async () => [{
-      id: sessionId,
-      documentId,
-      title: "",
-      provider: "api",
-      createdAt: startedAt,
-      updatedAt: startedAt,
-      latestRun: run,
-    }]);
-    vi.mocked(api.startChatRun).mockImplementation(async (_doc, _session, input) => {
-      run = {
-        id: "active-run",
-        documentId,
-        sessionId,
-        userMessageId: input.userMessageId!,
-        provider: "api",
-        status: "running",
-        startedAt,
-      };
-      history = [{
-        id: run.userMessageId,
-        documentId,
-        sessionId,
-        role: "user",
-        content: input.prompt,
-        createdAt: startedAt,
-      }];
-      return run;
-    });
-    let emit!: Parameters<typeof watchChatRun>[4];
-    let disconnect!: () => void;
-    const stream = new Promise<void>((resolve) => {
-      disconnect = resolve;
-    });
-    let attached!: () => void;
-    const watching = new Promise<void>((resolve) => {
-      attached = resolve;
-    });
-    vi.mocked(watchChatRun).mockImplementation(
-      async (_doc, _session, _run, _signal, receive) => {
-        emit = receive;
-        emit({ event: "draft", data: { text: "partial draft", reset: false } });
-        attached();
-        await stream;
-      },
-    );
-    let acknowledge!: () => void;
-    const post = new Promise<void>((resolve) => {
-      acknowledge = resolve;
-    });
-    let applied!: ChatRunInstruction;
-    vi.mocked(api.steerChatRun).mockImplementation(
-      async (_doc, _session, _run, instruction) => {
-        applied = { ...instruction, status: "applied" };
-        if (!documentId) {
-          emit({ event: "run_instruction", data: applied });
-          emit({ event: "run_instruction", data: applied });
-        }
-        await post;
-        return { ...instruction, status: "queued" };
-      },
-    );
-    const session = getChatSession(documentId, sessionId);
-    await session.load();
-    await expect(session.sendInstruction("too early")).rejects.toThrow();
-    const sending = session.send({
-      provider: "api",
-      prompt: "original",
-      context: "",
-      references: [],
-      attachments: [],
-    });
-    await watching;
-    const supplement = session.sendInstruction("  include citations  ");
-    expect(api.steerChatRun).toHaveBeenCalledWith(
-      documentId,
-      sessionId,
-      "active-run",
-      { id: expect.stringMatching(/^[0-9a-f]{32}$/), text: "include citations" },
-      expect.any(AbortSignal),
-    );
-    if (!documentId) {
-      expect(session.getSnapshot().pending).toMatchObject({
-        draft: "partial draft",
-        run: { instructions: [applied] },
-      });
-    }
-    acknowledge();
-    await supplement;
-    if (documentId) {
-      expect(session.getSnapshot().pending).toMatchObject({
-        draft: "partial draft",
-        run: { instructions: [{ ...applied, status: "queued" }] },
-      });
-      emit({ event: "run_instruction", data: applied });
-    }
-    expect(session.getSnapshot().pending?.run?.instructions).toEqual([applied]);
-
-    run = { ...run!, status: "completed", finishedAt, instructions: [applied] };
-    history.push({
-      id: "final-answer",
-      documentId,
-      sessionId,
-      role: "assistant",
-      content: "answer",
-      createdAt: finishedAt,
-    });
-    emit({ event: "done", data: { ok: true } });
-    disconnect();
-    await expect(session.sendInstruction("too late")).rejects.toThrow();
-    await sending;
-    expect(api.startChatRun).toHaveBeenCalledOnce();
-    expect(api.steerChatRun).toHaveBeenCalledOnce();
-    expect(watchChatRun).toHaveBeenCalledOnce();
-    expect(session.getSnapshot().messages).toMatchObject([
-      { content: "original", chatRun: { finishedAt, instructions: [applied] } },
-      { content: "answer", role: "assistant" },
-    ]);
-    session.dispose();
-  },
-);
 
 it("cancels a continuation accepted after the viewer was stopped", async () => {
   vi.stubGlobal("requestAnimationFrame", (callback: () => void) =>

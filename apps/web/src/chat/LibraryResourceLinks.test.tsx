@@ -7,7 +7,6 @@ import type { LibraryResourceRef, ToolActivity } from "@neoread/core";
 import { toast } from "sonner";
 import { openLinkTarget } from "../store";
 import {
-  GroupedLibraryResourceLinks,
   LibraryResourceScope,
   withEarlierResources,
 } from "./LibraryResourceLinks";
@@ -83,8 +82,8 @@ it("opens a verified passage from either the Work card or the model reply", asyn
         </>,
       ),
     );
-    const button = Array.from(host.querySelectorAll("button")).find(
-      (node) => node.textContent === "参考 EPUB · 第 3 章",
+    const button = Array.from(host.querySelectorAll("button")).find((node) =>
+      node.textContent?.includes("R1参考 EPUB"),
     );
     expect(button).toBeDefined();
     await act(async () => button!.click());
@@ -104,7 +103,7 @@ it("opens a verified passage from either the Work card or the model reply", asyn
     ).toBeNull();
     await act(async () =>
       Array.from(host.querySelectorAll("button"))
-        .find((node) => node.textContent === "参考 EPUB")!
+        .find((node) => node.textContent?.includes("R2参考 EPUB"))!
         .click(),
     );
     expect(openLinkTarget).toHaveBeenLastCalledWith({
@@ -131,7 +130,7 @@ it("opens the document without a stale position and explains the fallback", asyn
     await act(async () => root.render(<ToolActivities tools={[tool]} />));
     await act(async () =>
       Array.from(host.querySelectorAll("button"))
-        .find((node) => node.textContent === "参考 EPUB · 第 3 章")!
+        .find((node) => node.textContent?.includes("R1参考 EPUB"))!
         .click(),
     );
     expect(openLinkTarget).toHaveBeenCalledExactlyOnceWith({
@@ -186,63 +185,6 @@ it("lets a later answer open a resource returned in an earlier turn", async () =
         location: undefined,
       });
     }
-  } finally {
-    await act(async () => root.unmount());
-    host.remove();
-    vi.unstubAllGlobals();
-  }
-});
-
-it("groups cited locations by document and reveals overflow without changing their targets", async () => {
-  const fourthPassage = {
-    ...passage,
-    id: "R5",
-    label: "第 7 章",
-    href: "EPUB/chapter7.xhtml",
-  };
-  const resources: LibraryResourceRef[] = [
-    passage,
-    { id: "R3", kind: "document", documentId: "same-title", title: passage.title },
-    annotation,
-    { ...passage, id: "R4", label: "第 5 章" },
-    { id: "R6", kind: "document", documentId: "third", title: "第三份资料" },
-    fourthPassage,
-    { id: "R7", kind: "document", documentId: "fourth", title: "第四份资料" },
-  ];
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
-  const button = (name: string) =>
-    [...host.querySelectorAll("button")].find((node) => node.textContent === name);
-  const headings = () =>
-    [...host.querySelectorAll("h4")].map((node) => node.textContent);
-  try {
-    vi.mocked(api.resolveLibraryPassage).mockResolvedValue({
-      ...location,
-      href: fourthPassage.href,
-    });
-    await act(async () =>
-      root.render(<GroupedLibraryResourceLinks resources={resources} />),
-    );
-    expect(headings()).toEqual([passage.title, passage.title, "第三份资料"]);
-    const firstGroup = host.querySelector("h4")!.closest("li")!;
-    expect(firstGroup.textContent).toContain("第 3 章");
-    expect(firstGroup.textContent).toContain("打开批注");
-    expect(firstGroup.textContent).toContain("第 5 章");
-    expect(button("第 7 章")).toBeUndefined();
-    await act(async () => button("展开其余 1 条参考")!.click());
-    await act(async () => button("第 7 章")!.click());
-    expect(api.resolveLibraryPassage).toHaveBeenCalledExactlyOnceWith(fourthPassage);
-    expect(openLinkTarget).toHaveBeenCalledExactlyOnceWith({
-      id: passage.documentId,
-      annotation: undefined,
-      location: { ...location, href: fourthPassage.href },
-    });
-    await act(async () => button("收起其余参考")!.click());
-    expect(button("第 7 章")).toBeUndefined();
-    await act(async () => button("展开其余 1 份资料")!.click());
-    expect(headings()).toContain("第四份资料");
-    await act(async () => button("收起其余资料")!.click());
-    expect(headings()).not.toContain("第四份资料");
   } finally {
     await act(async () => root.unmount());
     host.remove();

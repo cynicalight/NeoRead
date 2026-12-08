@@ -3,7 +3,6 @@ package neoread
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -22,30 +21,8 @@ type chatWorkspace struct {
 	IsDefault bool   `json:"isDefault"`
 }
 
-const chatWorkspaceSelect = `SELECT r.id,r.directory,r.is_default,n.name
-	FROM chat_workspace_registry r LEFT JOIN chat_workspace_names n ON n.workspace_id=r.id`
-
-func (w *chatWorkspace) scan(row rowScanner) error {
-	var name sql.NullString
-	if err := row.Scan(&w.ID, &w.Directory, &w.IsDefault, &name); err != nil {
-		return err
-	}
-	if name.Valid {
-		w.Name = name.String
-		return nil
-	}
-	w.Name = filepath.Base(w.Directory)
-	if filepath.Dir(w.Directory) == w.Directory {
-		w.Name = w.Directory
-	}
-	if w.IsDefault {
-		w.Name = "默认工作区"
-	}
-	return nil
-}
-
 func (s *Server) listChatWorkspaces(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Store.DB.QueryContext(r.Context(), chatWorkspaceSelect+" ORDER BY r.is_default DESC,r.rowid")
+	rows, err := s.Store.DB.QueryContext(r.Context(), "SELECT id,directory,is_default FROM chat_workspace_registry ORDER BY is_default DESC,rowid")
 	if err != nil {
 		fail(w, 500, "无法读取工作区列表")
 		return
@@ -54,9 +31,16 @@ func (s *Server) listChatWorkspaces(w http.ResponseWriter, r *http.Request) {
 	workspaces := []chatWorkspace{}
 	for rows.Next() {
 		var workspace chatWorkspace
-		if err = workspace.scan(rows); err != nil {
+		if err = rows.Scan(&workspace.ID, &workspace.Directory, &workspace.IsDefault); err != nil {
 			fail(w, 500, "无法读取工作区列表")
 			return
+		}
+		workspace.Name = filepath.Base(workspace.Directory)
+		if filepath.Dir(workspace.Directory) == workspace.Directory {
+			workspace.Name = workspace.Directory
+		}
+		if workspace.IsDefault {
+			workspace.Name = "默认工作区"
 		}
 		workspaces = append(workspaces, workspace)
 	}
@@ -65,214 +49,6 @@ func (s *Server) listChatWorkspaces(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 200, workspaces)
-}
-
-func (s *Server) registerChatWorkspace(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Directory string `json:"directory"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	ctx := r.Context()
-	directory, status, err := s.selectChatWorkspace(ctx, nil, &req.Directory)
-	if err != nil {
-		fail(w, status, err.Error())
-		return
-	}
-	workspace, err := s.Store.registerChatWorkspace(ctx, directory)
-	if err != nil {
-		s.diagnosticEvent(slog.LevelError, "chat.workspace.register_failed", "requestId", requestID(ctx), "errorCode", "storage")
-		fail(w, 500, "无法保存工作区")
-		return
-	}
-	respond(w, 200, workspace)
-}
-
-func (s *Store) registerChatWorkspace(ctx context.Context, directory string) (chatWorkspace, error) {
-	var workspace chatWorkspace
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return workspace, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO chat_workspace_registry(id,directory) VALUES(?,?)
-		ON CONFLICT(directory) DO NOTHING`, id(), directory); err != nil {
-		return workspace, err
-	}
-	if err := workspace.scan(tx.QueryRowContext(ctx, chatWorkspaceSelect+" WHERE r.directory=?", directory)); err != nil {
-		return workspace, err
-	}
-	return workspace, tx.Commit()
-}
-
-func (s *Server) renameChatWorkspace(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name json.RawMessage `json:"name"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	name, err := metadataText(req.Name, 80, false)
-	if err != nil {
-		fail(w, 400, "请输入有效的工作区名称（最多 80 个字符）")
-		return
-	}
-	ctx := r.Context()
-	workspace, err := s.Store.renameChatWorkspace(ctx, r.PathValue("workspace"), name)
-	if errors.Is(err, sql.ErrNoRows) {
-		fail(w, 404, "工作区不存在")
-		return
-	}
-	if err != nil {
-		s.diagnosticEvent(slog.LevelError, "chat.workspace.rename_failed", "requestId", requestID(ctx), "errorCode", "storage")
-		fail(w, 500, "无法重命名工作区")
-		return
-	}
-	respond(w, 200, workspace)
-}
-
-func (s *Store) renameChatWorkspace(ctx context.Context, workspaceID, name string) (chatWorkspace, error) {
-	var workspace chatWorkspace
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return workspace, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO chat_workspace_names(workspace_id,name)
-		SELECT id,? FROM chat_workspace_registry WHERE id=?
-		ON CONFLICT(workspace_id) DO UPDATE SET name=excluded.name`, name, workspaceID); err != nil {
-		return workspace, err
-	}
-	if err := workspace.scan(tx.QueryRowContext(ctx, chatWorkspaceSelect+" WHERE r.id=?", workspaceID)); err != nil {
-		return workspace, err
-	}
-	return workspace, tx.Commit()
-}
-
-var (
-	errChatWorkspaceActiveSessions = errors.New("工作区中有会话正在运行，请等待运行结束后再归档")
-	errChatWorkspaceHasSessions    = errors.New("工作区仍有会话，请先将会话移到其他工作区（包括已归档会话和文档会话）")
-	errChatWorkspaceDefault        = errors.New("不能移除默认工作区")
-)
-
-func (s *Server) archiveChatWorkspaceSessions(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	n, err := s.archiveWorkspaceSessions(ctx, r.PathValue("workspace"))
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		fail(w, 404, "工作区不存在")
-	case errors.Is(err, errChatWorkspaceActiveSessions):
-		s.diagnosticEvent(slog.LevelWarn, "chat.workspace.archive_rejected", "requestId", requestID(ctx), "reasonCode", "active_sessions")
-		fail(w, 409, err.Error())
-	case err != nil:
-		s.diagnosticEvent(slog.LevelError, "chat.workspace.archive_failed", "requestId", requestID(ctx), "errorCode", "storage")
-		fail(w, 500, "无法归档工作区会话")
-	default:
-		respond(w, 200, map[string]int64{"archived": n})
-	}
-}
-
-const chatWorkspaceArchiveTargets = ` FROM chat_sessions c
-	LEFT JOIN chat_workspaces w ON w.session_id=c.id
-	LEFT JOIN chat_session_sidebar b ON b.session_id=c.id
-	WHERE c.document_id IS NULL AND COALESCE(b.archived,0)=0
-	AND (w.directory=? OR (? AND w.session_id IS NULL))`
-
-func (s *Server) archiveWorkspaceSessions(ctx context.Context, workspaceID string) (int64, error) {
-	// Keep workspace moves, sidebar changes and run admission outside the transaction.
-	s.chatMu.Lock()
-	defer s.chatMu.Unlock()
-	tx, err := s.Store.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer tx.Rollback()
-	var directory string
-	var isDefault bool
-	if err := tx.QueryRowContext(ctx, "SELECT directory,is_default FROM chat_workspace_registry WHERE id=?", workspaceID).Scan(&directory, &isDefault); err != nil {
-		return 0, err
-	}
-	if len(s.chatRuns) != 0 || len(s.chatReservations) != 0 {
-		if err := s.checkChatWorkspaceArchiveTargets(ctx, tx, directory, isDefault); err != nil {
-			return 0, err
-		}
-	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO chat_session_sidebar(session_id,archived)
-		SELECT c.id,1`+chatWorkspaceArchiveTargets+`
-		ON CONFLICT(session_id) DO UPDATE SET archived=excluded.archived`, directory, isDefault)
-	if err != nil {
-		return 0, err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	return n, tx.Commit()
-}
-
-func (s *Server) checkChatWorkspaceArchiveTargets(ctx context.Context, tx *sql.Tx, directory string, isDefault bool) error {
-	rows, err := tx.QueryContext(ctx, "SELECT c.id"+chatWorkspaceArchiveTargets, directory, isDefault)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var sessionID string
-		if err := rows.Scan(&sessionID); err != nil {
-			return err
-		}
-		if s.chatRuns[sessionID] != nil || s.chatReservations[sessionID] {
-			return errChatWorkspaceActiveSessions
-		}
-	}
-	return rows.Err()
-}
-
-func (s *Server) removeChatWorkspace(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	err := s.unregisterChatWorkspace(ctx, r.PathValue("workspace"))
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		fail(w, 404, "工作区不存在")
-	case errors.Is(err, errChatWorkspaceDefault):
-		s.diagnosticEvent(slog.LevelWarn, "chat.workspace.remove_rejected", "requestId", requestID(ctx), "reasonCode", "default_workspace")
-		fail(w, 409, err.Error())
-	case errors.Is(err, errChatWorkspaceHasSessions):
-		s.diagnosticEvent(slog.LevelWarn, "chat.workspace.remove_rejected", "requestId", requestID(ctx), "reasonCode", "bound_sessions")
-		fail(w, 409, err.Error())
-	case err != nil:
-		s.diagnosticEvent(slog.LevelError, "chat.workspace.remove_failed", "requestId", requestID(ctx), "errorCode", "storage")
-		fail(w, 500, "无法移除工作区")
-	default:
-		respond(w, 200, map[string]bool{"ok": true})
-	}
-}
-
-func (s *Server) unregisterChatWorkspace(ctx context.Context, workspaceID string) error {
-	// A session move resolves and saves its workspace under the same lock.
-	s.chatMu.Lock()
-	defer s.chatMu.Unlock()
-	tx, err := s.Store.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var isDefault, hasSessions bool
-	if err := tx.QueryRowContext(ctx, `SELECT r.is_default,EXISTS(SELECT 1 FROM chat_workspaces WHERE directory=r.directory)
-		FROM chat_workspace_registry r WHERE r.id=?`, workspaceID).Scan(&isDefault, &hasSessions); err != nil {
-		return err
-	}
-	if isDefault {
-		return errChatWorkspaceDefault
-	}
-	if hasSessions {
-		return errChatWorkspaceHasSessions
-	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM chat_workspace_registry WHERE id=?", workspaceID); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 
 func (s *Server) selectChatWorkspace(ctx context.Context, workspaceID, pickedDirectory *string) (string, int, error) {
@@ -284,7 +60,6 @@ func (s *Server) selectChatWorkspace(ctx context.Context, workspaceID, pickedDir
 			return "", 404, errors.New("工作区不存在")
 		}
 		if err != nil {
-			s.diagnosticEvent(slog.LevelError, "chat.workspace.lookup_failed", "requestId", requestID(ctx), "errorCode", "storage", "reasonCode", "selected_workspace")
 			return "", 500, errors.New("无法读取工作区")
 		}
 	case pickedDirectory != nil:
@@ -303,7 +78,6 @@ func (s *Server) selectChatWorkspace(ctx context.Context, workspaceID, pickedDir
 			return created, 200, nil
 		}
 		if err != nil {
-			s.diagnosticEvent(slog.LevelError, "chat.workspace.lookup_failed", "requestId", requestID(ctx), "errorCode", "storage", "reasonCode", "default_workspace")
 			return "", 500, errors.New("无法读取默认工作区")
 		}
 	}

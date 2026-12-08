@@ -34,28 +34,17 @@ type documentTask struct {
 // Register before reading/writing document files. Deletion cancels and joins all
 // registered work, and prevents a queued task from starting during cleanup.
 func (s *Server) beginDocumentTask(parent context.Context, id string) (context.Context, func(), error) {
-	return s.beginLibraryTask(parent, id, true)
-}
-
-func (s *Server) beginChatTask(parent context.Context, documentID string) (context.Context, func(), error) {
-	return s.beginLibraryTask(parent, documentID, documentID != "")
-}
-
-// Workbench runs are registered for shutdown under an empty document key.
-func (s *Server) beginLibraryTask(parent context.Context, id string, documentBound bool) (context.Context, func(), error) {
 	s.documentMu.Lock()
 	defer s.documentMu.Unlock()
 	if s.documentClosed || s.deletingDocuments[id] {
 		return nil, nil, errors.New("document is being deleted")
 	}
-	if documentBound {
-		d, err := s.Store.Document(id)
-		if err != nil {
-			return nil, nil, err
-		}
-		if d.DeletedAt != "" {
-			return nil, nil, errors.New("document is in the trash")
-		}
+	d, err := s.Store.Document(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	if d.DeletedAt != "" {
+		return nil, nil, errors.New("document is in the trash")
 	}
 	if s.documentTasks == nil {
 		s.documentTasks = make(map[string]map[*documentTask]struct{})

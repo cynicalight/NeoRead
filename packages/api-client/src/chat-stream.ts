@@ -1,8 +1,7 @@
-import type { ChatRunInstruction, ToolActivity, WorkTimelinePart } from "@neoread/core";
+import type { ToolActivity, WorkTimelinePart } from "@neoread/core";
 /** Decoded frozen wire contract. No provider-native events enter the renderer. */
 export type ChatStreamEvent =
   | { event: "tool"; data: ToolActivity }
-  | { event: "run_instruction"; data: ChatRunInstruction }
   | {
       event: "read_sources";
       data: { runId: string; attemptId: string; keys: string[] };
@@ -40,7 +39,6 @@ const known = new Set([
   "status",
   "activity",
   "tool",
-  "run_instruction",
   "read_sources",
   "delta",
   "reasoning",
@@ -69,18 +67,6 @@ export function decodeFrame(frame: string): ChatStreamEvent | undefined {
   }
   if (!parsed || typeof parsed !== "object")
     throw new ChatStreamError("AI 事件数据无效", "protocol");
-  if (event === "run_instruction") {
-    const { id, text, status, createdAt } = parsed;
-    if (
-      typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id) ||
-      typeof text !== "string" || !text ||
-      (status !== "queued" && status !== "applied" && status !== "not-applied") ||
-      (createdAt !== undefined &&
-        (typeof createdAt !== "string" || !Number.isFinite(Date.parse(createdAt))))
-    )
-      throw new ChatStreamError("补充指令事件字段无效", "protocol");
-    return { event, data: { id, text, status, ...(createdAt && { createdAt }) } };
-  }
   if (event === "read_sources") {
     const { runId, attemptId, keys } = parsed;
     if (

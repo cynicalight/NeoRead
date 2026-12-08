@@ -18,7 +18,6 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -299,7 +298,7 @@ func imageParagraphs(blocks []PDFBlock, id string) string {
 	return context.String()
 }
 
-func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document Document, provider, question, textContext string, references json.RawMessage, ids []string, readingLocation json.RawMessage, userMessageID string, skill *chatSkill, search *bool) {
+func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document Document, provider, question, textContext string, references json.RawMessage, ids []string, readingLocation json.RawMessage, userMessageID string, skill *chatSkill, search ...bool) {
 	documentID := document.ID
 	if len(ids) > 4 {
 		fail(w, 400, "每次最多附加 4 张图片")
@@ -351,8 +350,22 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 			fmt.Fprintf(&descriptions, "\n附件 %d · 书中插图\n%s\n", len(images), block.Text)
 		}
 	}
-	config, webSearch, ok := s.chatAdmission(w, r, provider, search, images)
-	if !ok {
+	config := s.aiConfig()
+	config.Primary = provider
+	webSearch := webSearchEnabled(config, provider)
+	if len(search) > 0 {
+		webSearch = search[0]
+	}
+	s.diagnosticEvent(slog.LevelInfo, "web.search.permissions", "requestId", requestID(r.Context()), "provider", provider, "requested", webSearch, "enabled", webSearch && webSearchEnabled(config, provider), "configured", webSearchEnabled(config, provider))
+	if webSearch {
+		if err := validateWebSearchConfig(config); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+	}
+	if err := s.generationService(config).ValidateInput(AIInput{Images: images}, true); err != nil {
+		s.diagnosticEvent(slog.LevelError, "chat.admission.rejected", "requestId", requestID(r.Context()), "provider", provider, "errorCode", errorKind(err), "vision", len(images) > 0, "textReady", capable(config, provider, false))
+		fail(w, 400, err.Error())
 		return
 	}
 	user := Message{WebSearch: webSearch, ID: userMessageID, DocumentID: documentID, Role: "user", Content: question, Context: textContext, References: references, Attachments: attachments, ReadingLocation: readingLocation}
@@ -423,7 +436,7 @@ func (s *Store) prepareChatQuestion(messages []Message, user Message) ([]Message
 }
 
 func sameChatQuestion(a, b Message) bool {
-	if a.WebSearch != b.WebSearch || a.Skill != b.Skill || !slices.Equal(a.Libraries, b.Libraries) || !slices.Equal(a.DocumentIDs, b.DocumentIDs) {
+	if a.WebSearch != b.WebSearch || a.Skill != b.Skill {
 		return false
 	}
 	if a.SessionID != b.SessionID || a.Content != b.Content || a.Context != b.Context || !sameChatJSON(a.References, b.References) || !sameChatJSON(a.ReadingLocation, b.ReadingLocation) || len(a.Attachments) != len(b.Attachments) {
