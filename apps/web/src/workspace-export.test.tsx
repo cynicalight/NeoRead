@@ -38,6 +38,9 @@ vi.mock("@neoread/api", () => ({
     blocks: vi.fn(async () => []),
     documentNote: vi.fn(async () => ({ body: "note", updatedAt: "" })),
     translations: vi.fn(async () => []),
+    chatSessions: vi.fn(async () => []),
+    skills: vi.fn(async () => []),
+    sessionMessages: vi.fn(async () => []),
   },
   setDiagnosticReporter: vi.fn(),
   reportDiagnostic: vi.fn(),
@@ -60,7 +63,9 @@ vi.mock("./translation/EPUBReadingView", () => ({
     return null;
   },
 }));
-vi.mock("./chat/AssistantPanel", () => ({ AssistantPanel: () => null }));
+vi.mock("./chat/MessageMarkdown", () => ({
+  MessageMarkdown: ({ content }: { content: string }) => <div>{content}</div>,
+}));
 vi.mock("./ModelSelector", () => ({ ModelSelector: () => null }));
 vi.mock("./DocumentOverview", () => ({ DocumentOverviewDialog: () => null }));
 vi.mock("./ProcessingUsage", () => ({ ProcessingUsageDialog: () => null }));
@@ -120,11 +125,21 @@ const button = (text: string) =>
   [...document.querySelectorAll("button")].find(
     (el) => el.textContent?.trim() === text,
   )!;
+const getAnimations = Element.prototype.getAnimations;
 beforeEach(() => {
+  Element.prototype.getAnimations = () => [];
   vi.clearAllMocks();
   useReaderStore.setState({ theme: defaultTheme });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("PointerEvent", MouseEvent);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
   host = document.createElement("div");
   document.body.append(host);
@@ -282,6 +297,7 @@ afterEach(async () => {
   host.remove();
   document.body.innerHTML = "";
   vi.unstubAllGlobals();
+  Element.prototype.getAnimations = getAnimations;
 });
 
 it.each(["Close"])(

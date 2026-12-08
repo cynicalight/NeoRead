@@ -1,12 +1,6 @@
 import { reducedMotion } from "./motion";
 import { useEffect, useRef, useState } from "react";
-import {
-  Plus,
-  RotateCcw,
-  X,
-  Check,
-  ChevronDown,
-} from "lucide-react";
+import { Plus, RotateCcw, X, Check, ChevronDown } from "lucide-react";
 import { documentTabCommand, type Document } from "@neoread/core";
 import type { Processing, ReaderTheme } from "@neoread/core";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
@@ -46,6 +40,9 @@ import { tabCloseWarning } from "./document-tab-guards";
 import { Workspace } from "./Workspace";
 import { useTabReorder } from "./useTabReorder";
 import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
+import { WorkbenchMascot } from "./workbench/WorkbenchMascot";
+import { LiveWorkbench } from "./workbench/LiveWorkbench";
+import { createWorkbenchComposerStore } from "./workbench/composer-store";
 import "./document-tabs.css";
 
 const closeDuration = 150;
@@ -64,6 +61,9 @@ export function DocumentTabs({
     documents,
     tabIds,
     active,
+    workbench,
+    openWorkbench,
+    closeWorkbench,
     closeTabs,
     moveTab,
     closedTabGroups,
@@ -71,6 +71,10 @@ export function DocumentTabs({
   } = useReaderStore();
   const mode = libraryMode(libraryPreferences);
   const library = libraryModes[mode];
+  const hasWorkbench = workbench !== null;
+  const workbenchActive = workbench?.active === true;
+  const activeReader = workbenchActive ? null : active;
+  const activeReaderId = activeReader?.id;
   const [confirming, setConfirming] = useState<string[] | null>(null);
   const [closing, setClosing] = useState(false);
   const [leaving, setLeaving] = useState<string[]>([]);
@@ -144,6 +148,10 @@ export function DocumentTabs({
     if (doc) onSelect(doc);
     else restoreFocus.current = false;
   };
+  const dismissWorkbench = () => {
+    restoreFocus.current = true;
+    closeWorkbench();
+  };
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (
@@ -163,19 +171,26 @@ export function DocumentTabs({
         }
         return;
       }
-      if (!tabs.length || (command.type === "close" && !active)) return;
-      event.preventDefault();
-      if (command.type === "close") {
-        requestClose([active!.id]);
+      if (workbenchActive && command.type === "close") {
+        event.preventDefault();
+        dismissWorkbench();
         return;
       }
+      if (!tabs.length) return;
+      if (command.type === "close") {
+        if (!activeReaderId) return;
+        event.preventDefault();
+        requestClose([activeReaderId]);
+        return;
+      }
+      event.preventDefault();
       const index =
         command.type === "select"
           ? command.index < 0
             ? tabs.length - 1
             : command.index
-          : active
-            ? (tabs.findIndex((doc) => doc.id === active.id) +
+          : activeReader
+            ? (tabs.findIndex((doc) => doc.id === activeReader.id) +
                 (command.type === "next" ? 1 : -1) +
                 tabs.length) %
               tabs.length
@@ -188,10 +203,12 @@ export function DocumentTabs({
     return () => window.removeEventListener("keydown", key);
   });
   useEffect(() => {
-    const selected = active
-      ? document.getElementById(`document-tab-${active.id}`)
-      : document.getElementById("reader-library-tab");
-    if (active)
+    const selected = workbenchActive
+      ? document.getElementById("reader-workbench-tab")
+      : activeReaderId
+        ? document.getElementById(`document-tab-${activeReaderId}`)
+        : document.getElementById("reader-library-tab");
+    if (workbenchActive || activeReaderId)
       selected?.scrollIntoView?.({
         block: "nearest",
         inline: "nearest",
@@ -205,17 +222,23 @@ export function DocumentTabs({
       });
     });
     return () => cancelAnimationFrame(frame);
-  }, [active?.id, tabOrder]);
+  }, [activeReaderId, tabOrder, hasWorkbench, workbenchActive]);
+  useEffect(() => {
+    if (workbenchActive)
+      document
+        .getElementById("reader-workbench-tab")
+        ?.focus({ preventScroll: true });
+  }, [workbenchActive]);
   useEffect(() => {
     void window.neoreadDesktop
-      ?.setDocumentTabActive?.(!!active)
+      ?.setDocumentTabActive?.(workbenchActive || !!activeReaderId)
       .catch((e: Error) => toast.error(e.message));
-  }, [active?.id]);
+  }, [activeReaderId, workbenchActive]);
   useEffect(() => {
     for (const id of tabIds) known.current!.add(id);
   });
   // Fade the strip's start edge only where tabs are scrolled out of view.
-  const hasTabs = documentTabsShown({ tabIds, closedTabGroups });
+  const hasTabs = documentTabsShown({ tabIds, closedTabGroups, workbench });
   useEffect(() => {
     const element = strip.current;
     if (!element) return;
@@ -233,7 +256,7 @@ export function DocumentTabs({
       element.removeEventListener("scroll", update);
       observer?.disconnect();
     };
-  }, [hasTabs, tabOrder]);
+  }, [hasTabs, tabOrder, hasWorkbench]);
   // Like Chrome, closing with the mouse keeps tab widths until the pointer
   // leaves the strip, so the next close button lands under the cursor.
   const freezeWidths = (tab: HTMLElement | null) => {
@@ -260,9 +283,10 @@ export function DocumentTabs({
     <>
       <Tabs
         className="document-tabbar"
-        value={active?.id ?? "library"}
+        value={workbenchActive ? "workbench" : (activeReader?.id ?? "library")}
         onValueChange={(value) => {
           if (value === "library") onLibrary();
+          else if (value === "workbench" && workbench) openWorkbench();
           else {
             const doc = tabs.find((item) => item.id === value);
             if (doc) onSelect(doc);
@@ -272,7 +296,7 @@ export function DocumentTabs({
         <TabsList
           variant="line"
           className="document-tabs-list"
-          aria-label="已打开的文档"
+          aria-label="标签页"
         >
           <TabsTrigger
             id="reader-library-tab"
@@ -302,7 +326,7 @@ export function DocumentTabs({
                     <div
                       className="document-tab"
                       data-tab-id={doc.id}
-                      data-active={active?.id === doc.id || undefined}
+                      data-active={activeReader?.id === doc.id || undefined}
                       data-new={!known.current!.has(doc.id) || undefined}
                       data-leaving={leaving.includes(doc.id) || undefined}
                       onPointerDown={reorder(doc.id)}
@@ -326,7 +350,7 @@ export function DocumentTabs({
                     <LibraryIcon library={doc.library} />
                     <span>{doc.title}</span>
                   </TabsTrigger>
-                  {active?.id === doc.id && (
+                  {activeReader?.id === doc.id && (
                     <span
                       id={`document-tab-tools-${doc.id}`}
                       className="document-tab-tools"
@@ -391,6 +415,33 @@ export function DocumentTabs({
                 </ContextMenuContent>
               </ContextMenu>
             ))}
+            {workbench && (
+              <div
+                className="document-tab"
+                data-active={workbenchActive || undefined}
+              >
+                <TabsTrigger
+                  value="workbench"
+                  id="reader-workbench-tab"
+                  aria-controls="reader-workbench-panel"
+                  aria-label="工作台"
+                  title="工作台"
+                  className="document-tab-trigger"
+                >
+                  <WorkbenchMascot size={16} />
+                  <span>工作台</span>
+                </TabsTrigger>
+                <Button
+                  className="document-tab-close"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="关闭工作台"
+                  onClick={dismissWorkbench}
+                >
+                  <X className="size-3" />
+                </Button>
+              </div>
+            )}
             <div className="document-tab-new">
               <Button
                 variant="ghost"
@@ -423,16 +474,30 @@ export function DocumentTabs({
                       key={doc.id}
                       onClick={() => onSelect(doc)}
                       title={doc.title}
-                      aria-current={active?.id === doc.id ? "page" : undefined}
+                      aria-current={
+                        activeReader?.id === doc.id ? "page" : undefined
+                      }
                     >
                       <LibraryIcon
                         library={doc.library}
                         className="size-3.5 text-muted-foreground"
                       />
                       <span className="min-w-0 flex-1 truncate">{doc.title}</span>
-                      {active?.id === doc.id && <Check className="size-3.5" />}
+                      {activeReader?.id === doc.id && (
+                        <Check className="size-3.5" />
+                      )}
                     </DropdownMenuItem>
                   ))}
+                  {workbench && (
+                    <DropdownMenuItem
+                      onClick={openWorkbench}
+                      aria-current={workbenchActive ? "page" : undefined}
+                    >
+                      <WorkbenchMascot size={16} />
+                      <span className="flex-1">工作台</span>
+                      {workbenchActive && <Check className="size-3.5" />}
+                    </DropdownMenuItem>
+                  )}
                   {!!tabs.length && <DropdownMenuSeparator />}
                   <DropdownMenuItem
                     disabled={closing || !closedTabGroups.length}
@@ -512,17 +577,23 @@ export function ReadingWorkspaces({
   jobs,
   onLibrary,
   onSettings,
+  onAbout,
 }: {
   theme: ReaderTheme;
   jobs: Processing[];
   onLibrary: () => void;
   onSettings: () => void;
+  onAbout: () => void;
 }) {
-  const { documents, tabIds, visitedTabs, active } = useReaderStore();
-  return tabIds.map((id) => {
+  const { documents, tabIds, visitedTabs, active, workbench } =
+    useReaderStore();
+  // Closing the workbench unmounts its panel, not its unsent drafts.
+  const [composerStore] = useState(createWorkbenchComposerStore);
+  const workbenchActive = workbench?.active === true;
+  const readers = tabIds.map((id) => {
     const doc = documents.find((item) => item.id === id);
     if (!doc) return null;
-    const selected = active?.id === id;
+    const selected = !workbenchActive && active?.id === id;
     return (
       <div
         key={id}
@@ -549,4 +620,25 @@ export function ReadingWorkspaces({
       </div>
     );
   });
+  return (
+    <>
+      {readers}
+      {workbench && (
+        <div
+          id="reader-workbench-panel"
+          className="library-tab-panel"
+          role="tabpanel"
+          aria-labelledby="reader-workbench-tab"
+          style={workbenchActive ? undefined : { display: "none" }}
+        >
+          <LiveWorkbench
+            composerStore={composerStore}
+            onSettings={onSettings}
+            onAbout={onAbout}
+            active={workbenchActive}
+          />
+        </div>
+      )}
+    </>
+  );
 }

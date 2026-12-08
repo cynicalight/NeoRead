@@ -131,17 +131,18 @@ export function WorkToolCard({
   title,
   icon,
   target,
-  elapsed,
 }: {
   tool: ToolActivity;
   work: WorkToolTrace;
   title: string;
   icon: ReactNode;
   target?: string;
-  elapsed?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const primary = requestedTarget(work) ?? target;
+  // Library scope and paging stay in the request details; the links show the result.
+  const primary =
+    requestedTarget(work) ??
+    (/(^|\/)library_/.test(tool.tool) ? undefined : target);
   const running = tool.status === "running";
   const failed = tool.status === "failed";
   const statusIcon = running ? (
@@ -176,13 +177,6 @@ export function WorkToolCard({
           .filter((line) => /^[+-](?![+-])/.test(line))
           .slice(0, 3)
       : [];
-  const ms = work.durationMs;
-  const time =
-    ms === undefined
-      ? elapsed
-      : ms < 1000
-        ? `${ms} ms`
-        : `${(ms / 1000).toFixed(1)} 秒`;
   return (
     <Collapsible
       open={open}
@@ -302,9 +296,7 @@ export function WorkToolCard({
       >
         <span aria-hidden="true">{statusIcon}</span>
         <span>{states[tool.status]}</span>
-        {time && <span>· {time}</span>}
         {work.exitCode !== undefined && <span>· 退出码 {work.exitCode}</span>}
-        {work.truncated && <span>· 预览已截短</span>}
       </div>
     </Collapsible>
   );

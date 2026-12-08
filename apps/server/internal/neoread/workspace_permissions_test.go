@@ -75,32 +75,32 @@ func TestWorkPermissionPersistsAndInvalidatesRun(t *testing.T) {
 	session := createSessionTest(t, s)
 	path := "/api/documents/doc/chat-sessions/" + session.ID
 	workspace := t.TempDir()
-	if out := request(t, s, "PATCH", path, strings.NewReader(jsonText(map[string]string{"mode": "work", "workDirectory": workspace}))); out.Code != http.StatusOK {
+	if out := request(t, s, "PATCH", path, strings.NewReader(jsonText(map[string]string{"workDirectory": workspace}))); out.Code != http.StatusOK {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	run := chatRunRecord{ChatRun: ChatRun{ID: "work-run", SessionID: session.ID, Status: "failed"}, Checkpoint: &piCheckpoint{CanContinue: true}}
 	if _, err := s.Store.DB.Exec("INSERT INTO chat_runs(id,session_id,body) VALUES(?,?,?)", run.ID, session.ID, jsonText(run)); err != nil {
 		t.Fatal(err)
 	}
-	if out := request(t, s, "PATCH", path, strings.NewReader(`{"workPermission":"read-only"}`)); out.Code != http.StatusOK {
+	if out := request(t, s, "PATCH", path, strings.NewReader(`{"workPermission":"full-access"}`)); out.Code != http.StatusOK {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	saved, err := s.Store.chatSession("doc", session.ID)
 	workspace, resolveErr := filepath.EvalSymlinks(workspace)
-	if err != nil || resolveErr != nil || saved.WorkDirectory != workspace || saved.WorkPermission != workReadOnly {
+	if err != nil || resolveErr != nil || saved.WorkDirectory != workspace || saved.WorkPermission != workFullAccess {
 		t.Fatal(saved, err, resolveErr)
 	}
 	latest, err := s.Store.latestChatRun(session.ID)
 	if err != nil || latest.Resumable {
 		t.Fatal(latest, err)
 	}
-	for _, body := range []string{`{"mode":"chat"}`, jsonText(map[string]string{"mode": "work", "workDirectory": workspace})} {
+	for _, body := range []string{jsonText(map[string]string{"workDirectory": workspace})} {
 		if out := request(t, s, "PATCH", path, strings.NewReader(body)); out.Code != http.StatusOK {
 			t.Fatal(out.Code, out.Body.String())
 		}
 	}
 	saved, err = s.Store.chatSession("doc", session.ID)
-	if err != nil || saved.WorkPermission != workReadOnly {
+	if err != nil || saved.WorkPermission != workFullAccess {
 		t.Fatal(saved, err)
 	}
 }
@@ -122,10 +122,10 @@ func TestReadOnlyWorkAdvertisesOnlyScopedFileTools(t *testing.T) {
 		for _, tool := range payload.Tools {
 			present[tool.Function.Name] = true
 		}
-		if !present["workspace_read"] || !present["library_read"] {
-			t.Error("read-only Work omitted reading tools")
+		if !present["workspace_read"] || !present["library_read"] || !present["library_import_paper"] {
+			t.Error("read-only Work omitted reading tools or online paper import")
 		}
-		for _, name := range []string{"workspace_write", "workspace_edit", "bash", "powershell", "codemode", "library_import", "library_import_paper"} {
+		for _, name := range []string{"workspace_write", "workspace_edit", "bash", "powershell", "codemode", "library_import"} {
 			if present[name] {
 				t.Errorf("read-only Work exposed %s", name)
 			}

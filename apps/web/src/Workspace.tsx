@@ -460,6 +460,11 @@ export function Workspace({
       localStorage.setItem(`neoread.chat-session.${doc.id}`, id);
     } catch {}
   };
+  const emptySession = useMemo(() => new ChatSession(doc.id), [doc.id]);
+  const session = currentSession
+    ? getChatSession(doc.id, currentSession.id)
+    : emptySession;
+  const chat = useSyncExternalStore(session.subscribe, session.getSnapshot);
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -477,8 +482,20 @@ export function Workspace({
       alive = false;
       clearTimeout(timer);
     };
-  }, [refreshSessions]);
-  const [prompt, setPrompt] = useState("");
+  }, [refreshSessions, chat.busy]);
+  const composerKey = `${doc.id}:${currentSession?.id ?? ""}`;
+  const [prompts, setPrompts] = useState<Record<string, string>>({});
+  const prompt = prompts[composerKey] ?? "";
+  const setPrompt = (value: string) =>
+    setPrompts((previous) => ({ ...previous, [composerKey]: value }));
+  const instructionRequests = useRef(new Set<string>());
+  const [pendingInstructions, setPendingInstructions] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
+  const instructionPending = pendingInstructions.has(composerKey);
+  const canSteer =
+    chat.pending?.phase === "generating" &&
+    chat.pending.run?.status === "running";
   const [skill, setSkill] = useState<string>();
   const [quotes, setQuotes] = useState<ReaderSelection[]>([]);
   const [images, setImages] = useState<ImageAttachment[]>([]);
@@ -495,19 +512,16 @@ export function Workspace({
     new Map<
       string,
       {
-        prompt: string;
         quotes: ReaderSelection[];
         images: ImageAttachment[];
         skill?: string;
       }
     >(),
   );
-  const composerValue = useRef({ prompt, quotes, images, skill });
-  composerValue.current = { prompt, quotes, images, skill };
-  const composerKey = `${doc.id}:${currentSession?.id ?? ""}`;
+  const composerValue = useRef({ quotes, images, skill });
+  composerValue.current = { quotes, images, skill };
   useEffect(() => {
     const saved = composerDrafts.current.get(composerKey);
-    setPrompt(saved?.prompt ?? "");
     setQuotes(saved?.quotes ?? []);
     setImages(saved?.images ?? []);
     setSkill(saved?.skill);
@@ -529,11 +543,6 @@ export function Workspace({
       alive = false;
     };
   }, [setAIConfig]);
-  const emptySession = useMemo(() => new ChatSession(doc.id), [doc.id]);
-  const session = currentSession
-    ? getChatSession(doc.id, currentSession.id)
-    : emptySession;
-  const chat = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const creatingSession = useRef(false);
   const newChatSession = async () => {
     if (creatingSession.current) return;
@@ -570,7 +579,7 @@ export function Workspace({
     session,
   ]);
   const sendSerial = useRef(0);
-  const [preparing, setSending] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const sending = preparing || chat.busy;
   const [pageInput, setPageInput] = useState("");
   useEffect(() => {
@@ -626,7 +635,7 @@ export function Workspace({
     session.activate();
     abort.current = null;
     if (currentSession) void session.load();
-    setSending(false);
+    setPreparing(false);
     return () => {
       sendSerial.current++;
       abort.current?.abort();
@@ -668,6 +677,7 @@ export function Workspace({
   useEffect(() => {
     // Follow a neoread:// link once the reader and annotations are ready.
     if (
+      !active ||
       linkTarget?.id !== doc.id ||
       !adapter ||
       (linkTarget.annotation && !annotationsLoaded)
@@ -692,7 +702,7 @@ export function Workspace({
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })
         .catch((e) => toast.error(e.message));
-  }, [linkTarget, adapter, annotationsLoaded, annotations, doc.id, doc.type]);
+  }, [active, linkTarget, adapter, annotationsLoaded, annotations, doc.id, doc.type]);
   const saveLocation = (next: DocumentLocation, percent: number) => {
     if (!active) return;
     setTranslationSelection(null);
@@ -984,7 +994,7 @@ export function Workspace({
       toast.error("对话还没加载好，请重试。");
       return;
     }
-    setSending(true);
+    setPreparing(true);
     setRight(true);
     setRightTab("ai");
     const controller = new AbortController();
@@ -1021,7 +1031,9 @@ export function Workspace({
           session.getSnapshot().pending?.phase || "",
         )
       ) {
-        setQuotes([]);
+        setQuotes((current) =>
+          current.filter((quote) => !selected.includes(quote)),
+        );
         setImages((current) =>
           current.filter(
             (image) => !attachments.some((sent) => sent.id === image.id),
@@ -1034,9 +1046,35 @@ export function Workspace({
         toast.error((e as Error).message);
     } finally {
       if (serial === sendSerial.current) {
-        setSending(false);
+        setPreparing(false);
         abort.current = null;
       }
+    }
+  };
+  const sendComposer = async () => {
+    const requests = instructionRequests.current;
+    if (requests.has(composerKey)) return;
+    if (chat.pending?.phase !== "generating") {
+      if (adapter && !sending) await send();
+      return;
+    }
+    if (chat.pending.run?.status !== "running") return;
+    const text = prompt.trim();
+    if (!text) return;
+    requests.add(composerKey);
+    setPendingInstructions(new Set(requests));
+    try {
+      await session.sendInstruction(text);
+      setPrompts((previous) =>
+        previous[composerKey] === prompt
+          ? { ...previous, [composerKey]: "" }
+          : previous,
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error));
+    } finally {
+      requests.delete(composerKey);
+      setPendingInstructions(new Set(requests));
     }
   };
   const regenerate = async () => {
@@ -1048,13 +1086,13 @@ export function Workspace({
       return;
     }
     const serial = ++sendSerial.current;
-    setSending(true);
+    setPreparing(true);
     try {
       await session.regenerate(provider);
     } catch (error) {
       if (serial === sendSerial.current) toast.error((error as Error).message);
     } finally {
-      if (serial === sendSerial.current) setSending(false);
+      if (serial === sendSerial.current) setPreparing(false);
     }
   };
   // Requests from the translation pane quote the translation after its source.
@@ -1211,7 +1249,7 @@ export function Workspace({
     }
     // The note editor's anchor is gone once the SVG has been converted.
     const anchor = action === "note" ? takeBlockActionAnchor() : undefined;
-    prepareEPUBImage(doc.id, block).then(
+    void prepareEPUBImage(doc.id, block).then(
       () => epubImageAction(block, action, anchor),
       () => toast.error("无法转换这张矢量图"),
     );
@@ -1442,6 +1480,257 @@ export function Workspace({
         <Settings2 />
       </IconButton>
     </div>
+  );
+  const assistantStyle = {
+    "--assistant-font-scale": assistantSize,
+    ...(assistantFamily !== "sans-serif" && {
+      "--assistant-font-family": translationFont(assistantFamily),
+    }),
+    ...(theme.assistantFontWeight === "bold" && {
+      "--assistant-font-weight": 600,
+    }),
+  } as CSSProperties;
+  const conversation = (
+    <>
+      <SessionPicker
+        documentId={doc.id}
+        sessions={sessions}
+        current={currentSession}
+        provider={provider}
+        running={sending}
+        workContext={workContext}
+        onChange={selectSession}
+        onRefresh={refreshSessions}
+      />
+      {sessionError && (
+        <div className="px-3 py-2 text-sm text-destructive" role="alert">
+          {sessionError}
+          <Button
+            variant="link"
+            size="sm"
+            onClick={() =>
+              void refreshSessions().catch((error) =>
+                toast.error(error.message),
+              )
+            }
+          >
+            重试
+          </Button>
+        </div>
+      )}
+      <AssistantPanel
+        key={currentSession?.id ?? doc.id}
+        session={session}
+        onRegenerate={() => void regenerate()}
+        regenerateDisabled={aiModelSaving || sending}
+        renderAnswer={(message, content) => (
+          <SourceReferences
+            key={message.id}
+            message={message}
+            toc={toc}
+            adapter={adapter}
+            onNavigate={visitReference}
+          >
+            {content}
+          </SourceReferences>
+        )}
+        renderPendingAnswer={(answer, content) => (
+          <LiveSourceReferences
+            documentId={doc.id}
+            sessionId={session.sessionId}
+            sources={answer.readSources}
+            adapter={adapter}
+            onNavigate={visitReference}
+          >
+            {content}
+          </LiveSourceReferences>
+        )}
+        empty={workMode ? (
+          <div className="chat-empty work-quick-actions">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={sending}
+              onClick={() => {
+                setPrompt(
+                  "看看工作区里有哪些文件和文件夹，简单介绍一下各自的用途。",
+                );
+                composeInput.current?.focus();
+              }}
+            >
+              <FolderOpen />
+              查看工作区文件
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!adapter || sending}
+              onClick={() => {
+                setPrompt(
+                  "读一下当前文档，把主要内容整理成 Markdown 笔记存到工作区。",
+                );
+                composeInput.current?.focus();
+              }}
+            >
+              <BookOpen />
+              整理文档笔记
+            </Button>
+          </div>
+        ) : (
+          <div className="chat-empty">
+            <Button
+              variant="outline"
+              className="suggestion"
+              disabled={!adapter}
+              onClick={() =>
+                void send(
+                  doc.type === "epub"
+                    ? "总结一下这一章讲了什么。"
+                    : "总结一下这一页讲了什么。",
+                  [],
+                  true,
+                )
+              }
+            >
+              <BookOpen />
+              总结当前{doc.type === "epub" ? "章节" : "页面"}
+              <ArrowLeft className="ml-auto rotate-180" />
+            </Button>
+            <Button
+              variant="outline"
+              className="suggestion"
+              disabled={!adapter}
+              onClick={() =>
+                void send(
+                  "这一段有哪些关键概念？帮我解释一下。",
+                  [],
+                  true,
+                )
+              }
+            >
+              <MessageSquare />
+              解释核心概念
+              <ArrowLeft className="ml-auto rotate-180" />
+            </Button>
+            <CustomPrompts
+              disabled={!adapter || sending || aiModelSaving}
+              onSend={(prompt) => void send(prompt, [], true)}
+            />
+          </div>
+        )}
+        extras={(message) => (
+          <>
+            {!!message.attachments?.length &&
+              imageAttachments(message.attachments)}
+          </>
+        )}
+        references={(message) => (
+          <>
+            {message.readingLocation && (
+              <span className="chat-reading-location" title="提问时的阅读位置">
+                <BookOpen size={12} aria-hidden="true" />
+                {referenceLabel(message.readingLocation, toc)}
+              </span>
+            )}
+            <SourceReferences
+              message={message}
+              toc={toc}
+              adapter={adapter}
+              onNavigate={visitReference}
+            />
+          </>
+        )}
+      />
+      <div className="chat-compose" data-tour="compose">
+        {quotes.length > 0 && (
+          <div className="quote-chips">
+            {quotes.map((q, i) => (
+              <div key={i}>
+                <Quote size={12} />
+                <span>{q.text}</span>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label="移除引用"
+                  onClick={() =>
+                    setQuotes((items) => items.filter((_, j) => j !== i))
+                  }
+                >
+                  <X />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+        {!!images.length && imageAttachments(images, true)}
+        <ChatCommandInput
+          key={composerKey}
+          documentId={doc.id}
+          sessionId={currentSession?.id}
+          inputRef={composeInput}
+          value={prompt}
+          work={workMode}
+          onChange={setPrompt}
+          skill={skill}
+          onSkillChange={setSkill}
+          onNew={() => void newChatSession()}
+          onExit={() => setRight(false)}
+          onSend={() => void sendComposer()}
+        />
+        <div className="compose-footer">
+          <ModelSelector
+            key={provider}
+            disabled={sending || !currentSession}
+            onSettings={onSettings}
+          />
+          {workMode && <div ref={setWorkContext} className="work-compose-context" />}
+          {sending ? (
+            <div className="compose-submit flex items-center gap-1">
+              {canSteer && (
+                <Button
+                  size="icon-sm"
+                  aria-label="发送补充指令"
+                  className="rounded-full"
+                  title="发送补充指令"
+                  disabled={instructionPending || !prompt.trim()}
+                  onClick={() => void sendComposer()}
+                >
+                  <Send className="size-3.5" />
+                </Button>
+              )}
+              <Button
+                size="icon-sm"
+                className="rounded-full"
+                variant="secondary"
+                aria-label="停止回答"
+                onClick={() => {
+                  abort.current?.abort();
+                  session.cancel();
+                }}
+              >
+                <Square className="size-3" />
+              </Button>
+            </div>
+          ) : (
+            <Button
+              size="icon-sm"
+              className="compose-submit"
+              aria-label={workMode ? "发送任务" : "发送问题"}
+              disabled={
+                !adapter ||
+                instructionPending ||
+                aiModelSaving ||
+                !provider ||
+                (!prompt.trim() && !images.length)
+              }
+              onClick={() => void sendComposer()}
+            >
+              <Send className="size-3.5" />
+            </Button>
+          )}
+        </div>
+      </div>
+    </>
   );
   return (
     <div className="workspace">
@@ -1845,264 +2134,9 @@ export function Workspace({
               <TabsContent
                 value="ai"
                 className="ai-panel"
-                style={
-                  {
-                    "--assistant-font-scale": assistantSize,
-                    // Unset variables leave the interface font and weight.
-                    ...(assistantFamily !== "sans-serif" && {
-                      "--assistant-font-family":
-                        translationFont(assistantFamily),
-                    }),
-                    ...(theme.assistantFontWeight === "bold" && {
-                      "--assistant-font-weight": 600,
-                    }),
-                  } as CSSProperties
-                }
+                style={assistantStyle}
               >
-                <SessionPicker
-                  documentId={doc.id}
-                  sessions={sessions}
-                  current={currentSession}
-                  provider={provider}
-                  running={sending}
-                  workContext={workContext}
-                  onChange={selectSession}
-                  onRefresh={refreshSessions}
-                />
-                {sessionError && (
-                  <div
-                    className="px-3 py-2 text-sm text-destructive"
-                    role="alert"
-                  >
-                    {sessionError}
-                    <Button
-                      variant="link"
-                      size="sm"
-                      onClick={() =>
-                        void refreshSessions().catch((error) =>
-                          toast.error(error.message),
-                        )
-                      }
-                    >
-                      重试
-                    </Button>
-                  </div>
-                )}
-                <AssistantPanel
-                  key={currentSession?.id ?? doc.id}
-                  session={session}
-                  onRegenerate={() => void regenerate()}
-                  regenerateDisabled={aiModelSaving || sending}
-                  renderAnswer={(message, content) => (
-                    <SourceReferences
-                      key={message.id}
-                      message={message}
-                      toc={toc}
-                      adapter={adapter}
-                      onNavigate={visitReference}
-                    >
-                      {content}
-                    </SourceReferences>
-                  )}
-                  renderPendingAnswer={(answer, content) => (
-                    <LiveSourceReferences
-                      documentId={doc.id}
-                      sessionId={session.sessionId}
-                      sources={answer.readSources}
-                      adapter={adapter}
-                      onNavigate={visitReference}
-                    >
-                      {content}
-                    </LiveSourceReferences>
-                  )}
-                  empty={
-                    workMode ? (
-                      <div className="chat-empty work-quick-actions">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={sending}
-                          onClick={() => {
-                            setPrompt(
-                              "看看工作区里有哪些文件和文件夹，简单介绍一下各自的用途。",
-                            );
-                            composeInput.current?.focus();
-                          }}
-                        >
-                          <FolderOpen />
-                          查看工作区文件
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          disabled={!adapter || sending}
-                          onClick={() => {
-                            setPrompt(
-                              "读一下当前文档，把主要内容整理成 Markdown 笔记存到工作区。",
-                            );
-                            composeInput.current?.focus();
-                          }}
-                        >
-                          <BookOpen />
-                          整理文档笔记
-                        </Button>
-                      </div>
-                    ) : (
-                      <div className="chat-empty">
-                        <Button
-                          variant="outline"
-                          className="suggestion"
-                          disabled={!adapter}
-                          onClick={() =>
-                            void send(
-                              doc.type === "epub"
-                                ? "总结一下这一章讲了什么。"
-                                : "总结一下这一页讲了什么。",
-                              [],
-                              true,
-                            )
-                          }
-                        >
-                          <BookOpen />
-                          总结当前{doc.type === "epub" ? "章节" : "页面"}
-                          <ArrowLeft className="ml-auto rotate-180" />
-                        </Button>
-                        <Button
-                          variant="outline"
-                          className="suggestion"
-                          disabled={!adapter}
-                          onClick={() =>
-                            void send(
-                              "这一段有哪些关键概念？帮我解释一下。",
-                              [],
-                              true,
-                            )
-                          }
-                        >
-                          <MessageSquare />
-                          解释核心概念
-                          <ArrowLeft className="ml-auto rotate-180" />
-                        </Button>
-                        <CustomPrompts
-                          disabled={!adapter || sending || aiModelSaving}
-                          onSend={(prompt) => void send(prompt, [], true)}
-                        />
-                      </div>
-                    )
-                  }
-                  extras={(message) => (
-                    <>
-                      {!!message.attachments?.length &&
-                        imageAttachments(message.attachments)}
-                    </>
-                  )}
-                  references={(message) => (
-                    <>
-                      {message.readingLocation && (
-                        <span
-                          className="chat-reading-location"
-                          title="提问时的阅读位置"
-                        >
-                          <BookOpen size={12} aria-hidden="true" />
-                          {referenceLabel(message.readingLocation, toc)}
-                        </span>
-                      )}
-                      <SourceReferences
-                        message={message}
-                        toc={toc}
-                        adapter={adapter}
-                        onNavigate={visitReference}
-                      />
-                    </>
-                  )}
-                />
-                <div
-                  className="chat-compose"
-                  data-tour="compose"
-                  data-mode={workMode ? "work" : undefined}
-                >
-                  {quotes.length > 0 && (
-                    <div className="quote-chips">
-                      {quotes.map((q, i) => (
-                        <div key={i}>
-                          <Quote size={12} />
-                          <span>{q.text}</span>
-                          <Button
-                            size="icon-xs"
-                            variant="ghost"
-                            aria-label="移除引用"
-                            onClick={() =>
-                              setQuotes((items) =>
-                                items.filter((_, j) => j !== i),
-                              )
-                            }
-                          >
-                            <X />
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  {!!images.length && imageAttachments(images, true)}
-                  <ChatCommandInput
-                    key={composerKey}
-                    documentId={doc.id}
-                    sessionId={currentSession?.id}
-                    inputRef={composeInput}
-                    value={prompt}
-                    work={workMode}
-                    onChange={setPrompt}
-                    skill={skill}
-                    onSkillChange={setSkill}
-                    onNew={() => void newChatSession()}
-                    onExit={() => setRight(false)}
-                    onSend={() => {
-                      if (adapter && !sending) void send();
-                    }}
-                  />
-                  <div className="compose-footer">
-                    {workMode && (
-                      <div
-                        ref={setWorkContext}
-                        className="work-compose-context"
-                      />
-                    )}
-                    <ModelSelector
-                      key={provider}
-                      disabled={sending || !currentSession}
-                      onSettings={onSettings}
-                    />
-                    {sending ? (
-                      <Button
-                        size="icon-sm"
-                        variant="secondary"
-                        className="compose-submit"
-                        aria-label="停止回答"
-                        onClick={() => {
-                          abort.current?.abort();
-                          session.cancel();
-                        }}
-                      >
-                        <Square className="size-3" />
-                      </Button>
-                    ) : (
-                      <Button
-                        size="icon-sm"
-                        className="compose-submit"
-                        aria-label={workMode ? "发送任务" : "发送问题"}
-                        disabled={
-                          !adapter ||
-                          aiModelSaving ||
-                          !provider ||
-                          (!prompt.trim() && !images.length)
-                        }
-                        onClick={() => void send()}
-                      >
-                        <Send className="size-3.5" />
-                      </Button>
-                    )}
-                  </div>
-                </div>
+                {conversation}
               </TabsContent>
               <TabsContent value="notes" className="notes-panel">
                 <NotesPanel
@@ -2139,7 +2173,7 @@ export function Workspace({
       </ResizablePanelGroup>
 
       <SelectionTranslation
-        key={doc.id}
+        key={`selection-${doc.id}`}
         selection={
           active && !sourceReflow && !nativeLanguage
             ? translationSelection
@@ -2192,7 +2226,7 @@ export function Workspace({
         }}
       />
       <LinkPreviewPanel
-        key={doc.id}
+        key={`link-preview-${doc.id}`}
         preview={active ? linkPreview : null}
         onDismiss={() => setLinkPreview(null)}
         onNavigate={(location) =>
@@ -2222,7 +2256,7 @@ export function Workspace({
         />
       )}
       <DocumentOverviewDialog
-        key={doc.id}
+        key={`overview-${doc.id}`}
         document={active && overviewOpen ? doc : null}
         onClose={() => setOverviewOpen(false)}
         onNavigate={async (location) => {
