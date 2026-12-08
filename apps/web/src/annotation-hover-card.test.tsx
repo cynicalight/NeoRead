@@ -869,3 +869,63 @@ it("resizes cards of any size continuously from any edge", async () => {
     }
   }
 });
+
+// A new card has no stored layout and sits above its line; the first drag
+// must move it with the pointer, not only from the second drag on.
+it("moves a new card with the pointer on its first drag", async () => {
+  pinAt("a", 1);
+  // jsdom's viewport is zero-sized, which would clamp any shift.
+  for (const [key, value] of [
+    ["clientWidth", 1200],
+    ["clientHeight", 900],
+  ] as const)
+    Object.defineProperty(document.documentElement, key, {
+      value,
+      configurable: true,
+    });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document.documentElement, "clientWidth");
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
+  });
+  await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  card.setPointerCapture = () => {};
+  // The positioner places the card with `translate(x, y)`.
+  const place = () => {
+    const [x = NaN, y = NaN] = (
+      card.parentElement!.style.transform.match(/-?[\d.]+/g) ?? []
+    ).map(Number);
+    return { x, y };
+  };
+  const start = place();
+  await act(async () =>
+    card.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        clientX: 10,
+        clientY: 10,
+      }),
+    ),
+  );
+  for (const [dx, dy] of [
+    [40, 20],
+    [-120, 60],
+    [300, -45],
+  ] as const) {
+    await act(async () =>
+      card.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: 10 + dx, clientY: 10 + dy }),
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    const { x, y } = place();
+    expect([x - start.x, y - start.y]).toEqual([dx, dy]);
+  }
+  await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
+  expect(move).toHaveBeenCalledOnce();
+});

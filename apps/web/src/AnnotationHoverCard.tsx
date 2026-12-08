@@ -310,9 +310,9 @@ function NoteCard({
         captured.releasePointerCapture?.(pointerId);
       if (!dragged.current) return;
       const rect = card.getBoundingClientRect();
-      // Pinned cards keep their delta until the stored layout moves the
-      // offsets; other cards re-anchor where they landed.
-      if (!element && !topRight) {
+      // Pinned and default cards keep their delta until the stored layout
+      // moves the offsets; other cards re-anchor where they landed.
+      if (!element && !above && !topRight) {
         setDropped({ left: rect.left, top: rect.top });
         setDelta({ x: 0, y: 0 });
       }
@@ -437,12 +437,24 @@ function NoteCard({
         // in reflowed text ends at its paragraph's right edge.
         side={element || dropped ? "right" : "top"}
         align={topRight ? "end" : "start"}
+        // A default card moves by its offsets while dragged, as a pinned one
+        // does: up is away from its line, along is sideways.
         sideOffset={
-          element ? element.x * scale + delta.x : dropped ? 0 : CARD_GAP * scale
-        }
-        alignOffset={element ? element.y * scale + delta.y : 0}
-        collisionAvoidance={
           element
+            ? element.x * scale + delta.x
+            : dropped
+              ? 0
+              : above
+                ? CARD_GAP * scale - delta.y
+                : CARD_GAP * scale
+        }
+        alignOffset={
+          element ? element.y * scale + delta.y : above ? delta.x : 0
+        }
+        collisionAvoidance={
+          // A shift keeps the card within its anchor's reach, so a dragged
+          // default card stays put like a pinned one, which it becomes.
+          element || (above && (delta.x || delta.y))
             ? atMarker
             : above || topRight
               ? // Default cards stay above their line and shift sideways, like
