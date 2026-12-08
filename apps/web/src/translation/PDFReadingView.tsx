@@ -65,6 +65,8 @@ import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
 import { blockImageCache } from "./block-images";
 import { useSentenceMarks } from "./useSentenceMarks";
+import { usePdfTranslationEmphasis } from "./usePdfTranslationEmphasis";
+import type { BlockEmphasis } from "./pdf-translation-emphasis";
 import { figureNotes } from "../readers/figure-notes";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import {
@@ -358,6 +360,17 @@ export function PDFReadingView({
   const byId = useMemo(
     () => new Map(translations.map((t) => [t.blockId, t])),
     [translations],
+  );
+  const emphasis = usePdfTranslationEmphasis(
+    doc.id,
+    engine,
+    active &&
+      !nativeLanguage &&
+      !sourceOnly &&
+      (paneMode !== "source" || !!popup),
+    paneMode === "source" && popup ? popup.block.page : chapterPage,
+    blocks,
+    byId,
   );
   const selecting = useRef(false),
     selection = useRef<ReaderSelection | null>(null),
@@ -1653,6 +1666,7 @@ export function PDFReadingView({
                   key={block.id}
                   block={block}
                   translation={byId.get(block.id)}
+                  emphasis={emphasis.get(block.id)}
                   reflow={reflow}
                   showTranslation={!sourceOnly && !nativeLanguage}
                   focused={focusedBlock === block.id}
@@ -1696,6 +1710,7 @@ export function PDFReadingView({
                 }
                 formulaNumber={equationNumbers.byFormula.get(popup.block.id)}
                 translation={activePopup}
+                emphasis={emphasis.get(popup.block.id)}
                 documentId={doc.id}
                 renderImage={blockImages?.url}
                 imageTheme={imageKey}
@@ -1744,6 +1759,7 @@ type PDFRowEvents = {
 const PDFTranslationRow = memo(function PDFTranslationRow({
   block,
   translation,
+  emphasis,
   reflow,
   showTranslation,
   focused,
@@ -1761,6 +1777,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
 }: {
   block: PDFBlock;
   translation?: TranslationBlock;
+  emphasis?: BlockEmphasis;
   reflow: boolean;
   showTranslation: boolean;
   focused: boolean;
@@ -1788,6 +1805,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       onCitation={events.citation}
       formulaNumber={formulaNumber}
       translation={translation}
+      emphasis={emphasis}
       documentId={documentId}
       renderImage={renderImage}
       imageTheme={imageTheme}
