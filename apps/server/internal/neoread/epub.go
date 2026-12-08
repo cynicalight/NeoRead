@@ -20,6 +20,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
 func safeResource(name string) (string, error) {
@@ -41,8 +42,17 @@ func prepareEPUB(ctx context.Context, filename, cache string) (map[string]any, m
 	defer z.Close()
 	var total uint64
 	for _, f := range z.File {
-		if _, err = safeResource(f.Name); err != nil {
-			return nil, nil, err
+		name, e := safeResource(f.Name)
+		// Readium panics on control characters, which a % escape in a file
+		// name can decode to; such books are rare and are refused outright.
+		if (e != nil || strings.ContainsFunc(name, unicode.IsControl)) && strings.Contains(f.Name, "%") {
+			return nil, nil, errors.New("文件名含非法字符 %")
+		}
+		if e == nil && strings.ContainsFunc(name, unicode.IsControl) {
+			return nil, nil, errors.New("文件名含非法字符")
+		}
+		if e != nil {
+			return nil, nil, e
 		}
 		total += f.UncompressedSize64
 		if f.UncompressedSize64 > 32<<20 || total > 512<<20 || len(z.File) > 10000 {

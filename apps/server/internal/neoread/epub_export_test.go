@@ -38,7 +38,7 @@ func (g *genEPUB) word() string { g.words++; return fmt.Sprintf("t%d", g.words) 
 func (g *genEPUB) pick(options ...string) string { return options[g.r.IntN(len(options))] }
 
 // segment returns a file-name segment that needs escaping in a URL. A literal
-// % is left out: importing such a book already fails in prepareEPUB.
+// % is left out: import refuses such names (epub_names_test.go).
 func (g *genEPUB) segment(base string) string {
 	return base + g.pick("", " ", "中文", "&", "(1)", " a b") + fmt.Sprint(g.r.IntN(100))
 }
