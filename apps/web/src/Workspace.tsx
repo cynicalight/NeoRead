@@ -1280,6 +1280,12 @@ export function Workspace({
     </div>
   );
   const pageCount = doc.type === "pdf" ? (adapter?.getPageCount?.() ?? 0) : 0;
+  const pageNumberStyle: CSSProperties & { "--page-digits": number } = {
+    "--page-digits": Math.min(
+      Math.max(String(pageCount).length, pageInput.length),
+      6,
+    ),
+  };
   const pageNavigation = (
     <div className="page-navigation">
       <IconButton
@@ -1293,14 +1299,7 @@ export function Workspace({
       {doc.type === "pdf" ? (
         <form
           className="page-number"
-          style={
-            {
-              "--page-digits": Math.min(
-                Math.max(String(pageCount).length, pageInput.length),
-                6,
-              ),
-            } as CSSProperties
-          }
+          style={pageNumberStyle}
           onSubmit={(e) => {
             e.preventDefault();
             const page = Number(pageInput);
