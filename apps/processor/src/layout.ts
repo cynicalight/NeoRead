@@ -63,7 +63,7 @@ const minimumConfidence = 0.5;
 // Dense plots, embeddings and structures often score below the general
 // threshold. readingRegions keeps such panels only inside a captioned figure.
 // The reading settings adjust the panel threshold within 0.2–0.5.
-export const defaultPanelConfidence = 0.25;
+export const defaultPanelConfidence = 0.2;
 const isPanel = (label: string) => label === "chart" || label === "image";
 // Match PaddleX postprocessing: confidence filtering and per-class/cross-class NMS.
 export function decodeRegions(

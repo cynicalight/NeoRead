@@ -183,9 +183,10 @@ it("keeps a whole-figure box above a two-column caption and drops the panels ins
   ]);
   const figures = blocks.filter((b) => ["chart", "image"].includes(b.label));
   expect(figures).toHaveLength(1);
-  expect(figures[0].members).toEqual([3]);
-  expect(figures[0].bounds.y).toBeCloseTo(0.06);
-  expect(figures[0].bounds.height).toBeCloseTo(0.76);
+  const [figure] = figures;
+  expect(figure?.members).toEqual([3]);
+  expect(figure?.bounds.y).toBeCloseTo(0.06);
+  expect(figure?.bounds.height).toBeCloseTo(0.76);
 });
 
 it("keeps a full-page figure", () => {
@@ -204,7 +205,7 @@ it("drops panels inside a confident figure box", () => {
   );
   const { blocks } = readingRegions(r, []);
   expect(blocks).toHaveLength(1);
-  expect(blocks[0].bounds.width).toBeCloseTo(0.9);
+  expect(blocks[0]?.bounds.width).toBeCloseTo(0.9);
 });
 
 it("keeps the panels when the box around them is weak and has no caption", () => {
