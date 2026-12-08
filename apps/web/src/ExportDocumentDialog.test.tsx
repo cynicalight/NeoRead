@@ -546,3 +546,66 @@ it("reports a failed notes-only archive without a download and permits retry", a
   expect(saveExportBlob).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
 });
+
+const book = paper({ id: "book", title: "图书", type: "epub" });
+const formatLabelsShown = () =>
+  [
+    ...activeDialog().querySelectorAll<HTMLButtonElement>(
+      '[aria-label="导出格式"] button',
+    ),
+  ].map((el) => el.textContent.trim());
+it.each([
+  ["PDF", [doc], ["PDF", "Markdown", archiveFormat]],
+  ["EPUB", [book], ["EPUB", "Markdown", archiveFormat]],
+  ["mixed", [doc, book], ["PDF", "EPUB", "Markdown", archiveFormat]],
+])("offers the source formats of a %s selection", async (_, documents, labels) => {
+  await act(async () =>
+    root.render(
+      <ExportDocumentDialog
+        documents={documents}
+        annotations={annotations}
+        onClose={close}
+      />,
+    ),
+  );
+  expect(formatLabelsShown()).toEqual(labels);
+});
+it("exports each original only as its own format in a mixed selection", async () => {
+  await act(async () =>
+    root.render(
+      <ExportDocumentDialog
+        documents={[doc, book]}
+        annotations={annotations}
+        onClose={close}
+      />,
+    ),
+  );
+  await act(async () => button("Markdown").click());
+  await act(async () => button("PDF").click());
+  await act(async () => button("EPUB").click());
+  await act(async () => button("导出").click());
+  expect(
+    vi.mocked(exportOriginal).mock.calls.map(([d, format]) => [d.id, format]),
+  ).toEqual([
+    ["doc", "pdf"],
+    ["book", "epub"],
+  ]);
+  expect(close).toHaveBeenCalledOnce();
+});
+it("disables EPUB unless the original is selected", async () => {
+  await act(async () =>
+    root.render(
+      <ExportDocumentDialog
+        documents={[book]}
+        annotations={annotations}
+        onClose={close}
+      />,
+    ),
+  );
+  await act(async () => button("Markdown").click());
+  await act(async () => button("EPUB").click());
+  expect(button("导出").disabled).toBe(false);
+  await selectTarget("笔记");
+  expect(button("EPUB").disabled).toBe(true);
+  expect(button("导出").disabled).toBe(true);
+});

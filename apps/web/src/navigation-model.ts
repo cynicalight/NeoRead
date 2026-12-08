@@ -2,6 +2,7 @@ import type {
   Annotation,
   DocumentLocation,
   DocumentNavigation,
+  EPUBChapterLink,
   NavigationEdit,
   PDFBlock,
   TOCItem,
@@ -23,6 +24,15 @@ export const emptyNavigation = (): DocumentNavigation => ({
 });
 export function flattenTOC<T extends TOCItem>(items: T[]): T[] {
   return items.flatMap((item) => [item, ...flattenTOC(item.children as T[])]);
+}
+/** The EPUB outline with the IDs navigation edits are keyed by. */
+export function epubTOC(links: EPUBChapterLink[], prefix = ""): TOCItem[] {
+  return links.map((link, i) => ({
+    id: `${prefix}${i}`,
+    label: link.title || `第 ${i + 1} 章`,
+    location: { type: "epub", href: link.href },
+    children: epubTOC(link.children ?? [], `${prefix}${i}-`),
+  }));
 }
 export function compareOrder(a: number[], b: number[]) {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {

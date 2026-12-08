@@ -215,7 +215,7 @@ export type ChapterTranslationStatus =
 export type OCRStatus = components["schemas"]["OCRStatus"];
 export type OCRAction = components["schemas"]["OCRAction"];
 
-async function fetchMarkdownExport(
+function fetchMarkdownExport(
   id: string,
   format: "markdown" | "zip",
   signal?: AbortSignal,
@@ -225,24 +225,36 @@ async function fetchMarkdownExport(
   },
   annotations = false,
 ): Promise<Blob> {
-  const response = await diagnosticFetch(
+  return fetchExport(
     `/api/documents/${encodeURIComponent(id)}/translations/export?format=${format}${annotations ? "&annotations=1" : ""}`,
-    {
-      method: selection ? "POST" : "GET",
-      headers: {
-        Authorization: `Bearer ${sessionToken}`,
-        ...(selection && { "Content-Type": "application/json" }),
-      },
-      body: selection && JSON.stringify(selection),
-      signal,
-    },
+    signal,
+    selection,
   );
+}
+
+/** Downloads an export; a body makes it a JSON POST. */
+async function fetchExport(
+  path: string,
+  signal?: AbortSignal,
+  body?: object,
+): Promise<Blob> {
+  const response = await diagnosticFetch(path, {
+    method: body ? "POST" : "GET",
+    headers: {
+      Authorization: `Bearer ${sessionToken}`,
+      ...(body && { "Content-Type": "application/json" }),
+    },
+    body: body && JSON.stringify(body),
+    signal,
+  });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new RequestError(data.error || `导出失败 (${response.status})`);
   }
   return response.blob();
 }
+
+export type EPUBExportEntry = components["schemas"]["EPUBExportEntry"];
 
 export function isNoteImagePath(path: string): boolean {
   return /^assets\/[0-9a-f]{64}\.(png|jpg|gif|webp)$/.test(path);
@@ -537,6 +549,19 @@ export const api = {
     notesMarkdown: string,
     signal?: AbortSignal,
   ) => fetchMarkdownExport(id, "zip", signal, { sources, notesMarkdown }),
+  /** The original EPUB; `navigation` (when set) replaces its table of contents. */
+  exportEPUB: (
+    id: string,
+    navigation: EPUBExportEntry[] | null,
+    signal?: AbortSignal,
+  ) =>
+    fetchExport(
+      `/api/documents/${encodeURIComponent(id)}/export/epub`,
+      signal,
+      {
+        navigation,
+      },
+    ),
   translate: (id: string, blockId = "", force = false) =>
     request<{ queued: boolean }>(`/api/documents/${id}/translations`, {
       method: "POST",

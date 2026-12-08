@@ -31,6 +31,7 @@ import type {
 import { toast } from "sonner";
 import { openExternalLink } from "../reading-links";
 import { sourceFont } from "../appearance";
+import { epubTOC } from "../navigation-model";
 import { defaultTheme } from "@neoread/core";
 import { isSelectionToolbar, selectionAnchor } from "./selection-anchor";
 import { sentenceBounds } from "./sentence-selection";
@@ -615,14 +616,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     );
   }
   async getTOC(): Promise<TOCItem[]> {
-    const map = (links: EPUBChapterLink[], prefix = ""): TOCItem[] =>
-      links.map((link, i) => ({
-        id: `${prefix}${i}`,
-        label: link.title || `第 ${i + 1} 章`,
-        location: { type: "epub", href: link.href },
-        children: map(link.children ?? [], `${prefix}${i}-`),
-      }));
-    return map(this.toc.length ? this.toc : this.chapters.map((c) => c.info));
+    return epubTOC(
+      this.toc.length ? this.toc : this.chapters.map((c) => c.info),
+    );
   }
   getLocation() {
     return this.location;
