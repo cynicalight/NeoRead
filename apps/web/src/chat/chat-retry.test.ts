@@ -73,7 +73,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it.each(["error", "eof"] as const)(
+it.each(["error", "cancel", "eof"] as const)(
   "offers regeneration after %s, while sync never resends",
   async (mode) => {
     const h = setup(mode);
@@ -90,7 +90,7 @@ it.each(["error", "eof"] as const)(
   },
 );
 
-it.each(["error", "eof"] as const)(
+it.each(["error", "cancel", "eof"] as const)(
   "keeps regeneration after %s when either history check fails, without replaying offline",
   async (mode) => {
     const h = setup(mode);
@@ -116,22 +116,6 @@ it.each(["error", "eof"] as const)(
   },
 );
 
-it("keeps a manual stop quiet when the saved-history check fails", async () => {
-  const h = setup("cancel");
-  await h.session.load();
-  h.messages.mockRejectedValueOnce(new Error("offline after stopping"));
-  await h.session.send(input);
-  expect(chatRetryAction(h.session.getSnapshot())).toBeUndefined();
-  expect(h.session.getSnapshot().pending).toMatchObject({
-    phase: "cancelled",
-    content: "partial",
-    notice: "",
-  });
-  await h.session.regenerate("api");
-  expect(h.stream).toHaveBeenCalledTimes(1);
-  h.session.dispose();
-});
-
 it.each(["cancel", "eof"] as const)(
   "reconciles a late successful save after %s instead of regenerating",
   async (mode) => {
@@ -139,8 +123,7 @@ it.each(["cancel", "eof"] as const)(
     await h.session.load();
     await h.session.send(input);
     h.save();
-    if (mode === "cancel") await h.session.retrySync();
-    else await h.session.regenerate("api");
+    await h.session.regenerate("api");
     expect(h.stream).toHaveBeenCalledTimes(1);
     expect(h.session.getSnapshot().pending).toMatchObject({
       phase: "saved",

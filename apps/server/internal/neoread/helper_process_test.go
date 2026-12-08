@@ -36,15 +36,5 @@ func TestMain(m *testing.M) {
 			return node, worker, err
 		}
 	}
-	// New sessions prepare the default workspace; keep it out of the user's Documents.
-	documents, err := os.MkdirTemp("", "neoread-documents-")
-	if err != nil {
-		panic(err)
-	}
-	if err := os.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", documents); err != nil {
-		panic(err)
-	}
-	code := m.Run()
-	os.RemoveAll(documents)
-	os.Exit(code)
+	os.Exit(m.Run())
 }

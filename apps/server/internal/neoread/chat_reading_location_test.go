@@ -101,7 +101,7 @@ func TestAPIReadingPositionPersistsAndKeepsToollessFallback(t *testing.T) {
 			if err != nil || len(history) != 2 || history[0].Context != "" || len(history[0].References) > 0 || !strings.Contains(string(history[0].ReadingLocation), "b.xhtml#end") {
 				t.Fatal("position was not stored independently", history, err)
 			}
-			mirror := conversationHistory(history, nil)
+			mirror := conversationHistory(history)
 			if !strings.Contains(jsonText(mirror), "b.xhtml#end") {
 				t.Fatal("provider handoff lost previous question's position")
 			}

@@ -7,7 +7,6 @@ import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import { paper } from "./papers/fixtures";
 import { useReaderStore } from "./store";
 import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
-import { WorkbenchLauncher } from "./workbench/WorkbenchLauncher";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { flushProgress } from "./progress";
 import { toast } from "sonner";
@@ -46,19 +45,6 @@ vi.mock("./Workspace", () => ({
     );
   },
 }));
-vi.mock("./workbench/LiveWorkbench", () => ({
-  LiveWorkbench: ({ active }: { active: boolean }) => {
-    const [draft, setDraft] = useState("");
-    return (
-      <input
-        aria-label="工作台草稿"
-        data-active={active}
-        value={draft}
-        onInput={(event) => setDraft(event.currentTarget.value)}
-      />
-    );
-  },
-}));
 let root: Root, host: HTMLDivElement;
 const docs = [
   paper({ id: "a", title: "Alpha" }),
@@ -79,9 +65,7 @@ function Harness() {
         jobs={[]}
         onLibrary={() => s.open(null)}
         onSettings={() => {}}
-        onAbout={() => {}}
       />
-      <WorkbenchLauncher onOpen={s.openWorkbench} />
     </TooltipProvider>
   );
 }
@@ -95,7 +79,6 @@ beforeEach(async () => {
     tabIds: [],
     visitedTabs: [],
     active: null,
-    workbench: null,
     closedTabGroups: [],
     sessionReady: true,
     theme: { ...defaultTheme, reducedMotion: true },
@@ -402,148 +385,4 @@ it("drags equal-width document tabs into both end slots without remounting reade
     "c",
   ]);
   expect(fixture.unmounts).toEqual([]);
-});
-
-it("restores the selected reader after closing the workbench", async () => {
-  await act(async () => useReaderStore.getState().closeTabs(["b", "c"]));
-  await act(async () => useReaderStore.getState().openWorkbench());
-  expect(
-    host.querySelector("#reader-workbench-tab")?.getAttribute("aria-selected"),
-  ).toBe("true");
-  expect(
-    host.querySelector<HTMLElement>("#document-panel-a")?.dataset.background,
-  ).toBe("");
-  await click("关闭工作台");
-  expect(host.querySelector("#reader-workbench-panel")).toBeNull();
-  expect(
-    host.querySelector("#document-tab-a")?.getAttribute("aria-selected"),
-  ).toBe("true");
-  expect(
-    host.querySelector<HTMLElement>("#document-panel-a")?.dataset.background,
-  ).toBeUndefined();
-  expect(fixture.unmounts).toEqual([]);
-});
-
-it("keeps the same global workbench when readers open, change or disappear", async () => {
-  const selected = () =>
-    host.querySelector("#reader-workbench-tab")?.getAttribute("aria-selected");
-  const draft = () =>
-    host.querySelector<HTMLInputElement>('[aria-label="工作台草稿"]')!;
-  await act(async () => useReaderStore.getState().openWorkbench());
-  const input = draft();
-  await act(async () => {
-    input.value = "待发送";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await click("Beta");
-  expect(selected()).toBe("false");
-  expect(draft().dataset.active).toBe("false");
-  await click("标签页列表");
-  await menuClick("工作台");
-  expect(selected()).toBe("true");
-  expect(useReaderStore.getState().active?.id).toBe("b");
-  await act(async () => useReaderStore.getState().setDocuments([]));
-  expect(selected()).toBe("true");
-  expect(useReaderStore.getState().active).toBeNull();
-  await click("返回文库");
-  expect(selected()).toBe("false");
-  await click("工作台");
-  expect(selected()).toBe("true");
-  expect(draft()).toBe(input);
-  expect(draft().value).toBe("待发送");
-});
-
-it("opens the global workbench from the floating launcher with no open documents", async () => {
-  await act(async () => {
-    useReaderStore.getState().open(null);
-    useReaderStore.getState().setDocuments([]);
-  });
-  expect(host.querySelector(".document-tabbar")).toBeNull();
-  const cloud = host.querySelector<HTMLButtonElement>(
-    '[aria-label="工作台快捷入口"]',
-  )!;
-  await act(async () =>
-    cloud.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })),
-  );
-  expect(host.querySelector("#reader-workbench-panel")).toBeNull();
-  await act(async () =>
-    cloud.dispatchEvent(
-      new MouseEvent("dblclick", { bubbles: true, detail: 2 }),
-    ),
-  );
-  const panel = host.querySelector<HTMLElement>("#reader-workbench-panel")!;
-  expect(panel.querySelector('[aria-label="工作台草稿"]')).not.toBeNull();
-  expect(useReaderStore.getState().active).toBeNull();
-  expect(useReaderStore.getState().tabIds).toEqual([]);
-  await click("关闭工作台");
-  expect(host.querySelector("#reader-workbench-panel")).toBeNull();
-});
-
-it("moves the floating workbench launcher without opening it and keeps it within the window", async () => {
-  vi.stubGlobal("innerWidth", 800);
-  vi.stubGlobal("innerHeight", 600);
-  const cloud = host.querySelector<HTMLButtonElement>(
-    '[aria-label="工作台快捷入口"]',
-  )!;
-  const launcher = cloud.parentElement!;
-  const rect = vi.spyOn(launcher, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(712, 512, 64, 64),
-  );
-  cloud.setPointerCapture = () => {};
-  const pointer = (type: string, x: number, y: number) => {
-    const event = new MouseEvent(type, {
-      bubbles: true,
-      button: 0,
-      clientX: x,
-      clientY: y,
-    });
-    Object.defineProperty(event, "pointerId", { value: 1 });
-    cloud.dispatchEvent(event);
-  };
-  const mouse = (type: string, detail: number) =>
-    cloud.dispatchEvent(new MouseEvent(type, { bubbles: true, detail }));
-  await act(async () => {
-    pointer("pointerdown", 744, 544);
-    pointer("pointermove", 742, 543);
-  });
-  expect(launcher.style.left).toBe("");
-  await act(async () => {
-    pointer("pointermove", 430, 210);
-    pointer("pointerup", 430, 210);
-    mouse("click", 1);
-    mouse("dblclick", 2);
-  });
-  expect(launcher.style.left).toBe("398px");
-  expect(launcher.style.top).toBe("178px");
-  expect(useReaderStore.getState().workbench).toBeNull();
-
-  await act(async () => {
-    vi.stubGlobal("innerWidth", 360);
-    vi.stubGlobal("innerHeight", 220);
-    window.dispatchEvent(new Event("resize"));
-  });
-  expect(launcher.style.left).toBe("288px");
-  expect(launcher.style.top).toBe("148px");
-
-  await act(async () => {
-    pointer("pointerdown", 320, 180);
-    mouse("click", 2);
-    mouse("dblclick", 2);
-  });
-  expect(useReaderStore.getState().workbench).toBeNull();
-  await act(async () => {
-    pointer("pointercancel", 320, 180);
-    pointer("pointerdown", 320, 180);
-    pointer("pointerup", 320, 180);
-    mouse("click", 1);
-    mouse("dblclick", 2);
-  });
-  expect(useReaderStore.getState().workbench?.active).toBe(true);
-  expect(launcher.style.left).toBe("288px");
-  rect.mockReturnValue(new DOMRect(288, 148, 64, 64));
-  await act(async () =>
-    cloud.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowLeft" })),
-  );
-  expect(launcher.style.left).toBe("272px");
-  expect(launcher.style.top).toBe("148px");
 });

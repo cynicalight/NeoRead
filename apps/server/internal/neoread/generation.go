@@ -231,15 +231,7 @@ func (g *GenerationService) generate(ctx context.Context, in AIInput, interactiv
 	if in.Chat != nil {
 		timeout = time.Hour
 	}
-	if in.Chat != nil && (in.Chat.globalLibraryTurn() || in.Chat.AutomationID != "") {
-		timeout = 0 // The interactive run or the automation scheduler owns its lifetime.
-	}
-	var cancel context.CancelFunc
-	if timeout == 0 {
-		ctx, cancel = context.WithCancel(ctx)
-	} else {
-		ctx, cancel = context.WithTimeout(ctx, timeout)
-	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if !validAgent(g.primary) {
 		return AIResult{}, generationError(ErrorConfiguration, "请在设置中指定主 Agent 并测试")
@@ -283,11 +275,7 @@ func (g *GenerationService) generate(ctx context.Context, in AIInput, interactiv
 		return AIResult{}, err
 	}
 	// Work tools can have side effects before the first visible answer.
-	if visible || in.Chat != nil && (in.Chat.AutomationID != "" || in.Chat.WebSearch || in.Chat.WorkDirectory != "" || in.Chat.globalLibraryTurn()) {
-		return AIResult{}, err
-	}
-	if steering, _ := ctx.Value(chatSteerKey{}).(*chatSteerBridge); steering != nil && steering.hasInstructions() {
-		// The user's supplement was submitted to the original run.
+	if visible || in.Chat != nil && (in.Chat.WebSearch || in.Chat.WorkDirectory != "") {
 		return AIResult{}, err
 	}
 	target := "text-api"

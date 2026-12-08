@@ -18,10 +18,6 @@ type ClosedTabGroup = {
   tabs: { id: string; index: number }[];
   activeId: string;
 };
-type WorkbenchTab = { active: boolean };
-
-const leaveWorkbench = (tab: WorkbenchTab | null) =>
-  tab?.active ? { active: false } : tab;
 
 function sessionPatch(
   theme: ReaderTheme,
@@ -45,19 +41,12 @@ function sessionPatch(
 export const documentTabsShown = (state: {
   tabIds: string[];
   closedTabGroups: ClosedTabGroup[];
-  workbench: WorkbenchTab | null;
-}) =>
-  !!state.workbench ||
-  state.tabIds.length > 0 ||
-  state.closedTabGroups.length > 0;
+}) => state.tabIds.length > 0 || state.closedTabGroups.length > 0;
 export const useReaderStore = create<{
   documents: Document[];
   active: Document | null;
   tabIds: string[];
   visitedTabs: string[];
-  workbench: WorkbenchTab | null;
-  openWorkbench: () => void;
-  closeWorkbench: () => void;
   sessionReady: boolean;
   restoreSession: () => void;
   openMany: (documents: Document[]) => void;
@@ -87,16 +76,6 @@ export const useReaderStore = create<{
   active: null,
   tabIds: [],
   visitedTabs: [],
-  workbench: null,
-  openWorkbench: () => {
-    if (get().workbench?.active) return;
-    ++openRevision;
-    set({ workbench: { active: true } });
-  },
-  closeWorkbench: () => {
-    ++openRevision;
-    set({ workbench: null });
-  },
   sessionReady: false,
   closedTabGroups: [],
   restoreSession: () =>
@@ -125,7 +104,6 @@ export const useReaderStore = create<{
           [...new Set([...state.tabIds, ...documents.map((d) => d.id)])],
           active,
         ),
-        workbench: leaveWorkbench(state.workbench),
         visitedTabs: [...new Set([...state.visitedTabs, active.id])],
         sessionReady: true,
       };
@@ -183,7 +161,6 @@ export const useReaderStore = create<{
       });
     // Closing every tab from the reader returns to the library.
     if (
-      !before.workbench?.active &&
       before.active &&
       requested.includes(before.active.id) &&
       before.tabIds.every((id) => requested.includes(id))
@@ -212,7 +189,6 @@ export const useReaderStore = create<{
         opened = state.documents.find((doc) => doc.id === selected)!;
         return {
           ...sessionPatch(state.theme, ids, opened),
-          workbench: leaveWorkbench(state.workbench),
           visitedTabs: [...new Set([...state.visitedTabs, selected])],
           closedTabGroups: groups,
         };
@@ -271,7 +247,6 @@ export const useReaderStore = create<{
         active ? [...new Set([...state.tabIds, active.id])] : state.tabIds,
         active,
       ),
-      workbench: leaveWorkbench(state.workbench),
       visitedTabs: active
         ? [...new Set([...state.visitedTabs, active.id])]
         : state.visitedTabs,

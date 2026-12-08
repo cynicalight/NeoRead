@@ -8,25 +8,18 @@ const messageTimeFormat = new Intl.DateTimeFormat("en", {
   minute: "2-digit",
   hour12: true,
 });
-const userTimeFormat = new Intl.DateTimeFormat("zh-CN", {
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
 export const COPIED_HOLD_MS = 3000;
 
-/** Copy, optional regenerate and time row. Only answers hide after the copy confirmation. */
+/** Copy, optional regenerate and time row under an answer. After a copy it stays up for 3s, then hides until the pointer leaves the answer. */
 export function AnswerActions({
   content,
   timestamp,
-  userMessage = false,
   onRegenerate,
   regenerateDisabled = false,
   status,
 }: {
   content: string;
   timestamp?: Date;
-  userMessage?: boolean;
   onRegenerate?: () => void;
   regenerateDisabled?: boolean;
   /** Failure or recovery text shown after the buttons; keeps the row visible. */
@@ -40,10 +33,10 @@ export function AnswerActions({
     if (!copied) return;
     const timer = setTimeout(() => {
       setCopied(0);
-      setDismissed(!userMessage);
+      setDismissed(true);
     }, COPIED_HOLD_MS);
     return () => clearTimeout(timer);
-  }, [copied, userMessage]);
+  }, [copied]);
   useEffect(() => {
     const message = dismissed && ref.current?.closest(".chat-message");
     if (!message) return;
@@ -51,12 +44,6 @@ export function AnswerActions({
     message.addEventListener("pointerleave", reset);
     return () => message.removeEventListener("pointerleave", reset);
   }, [dismissed]);
-  const copyLabel = copied ? "已复制" : userMessage ? "复制消息" : "复制回答";
-  const time = timestamp && !Number.isNaN(timestamp.getTime()) && (
-    <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>
-      {(userMessage ? userTimeFormat : messageTimeFormat).format(timestamp)}
-    </time>
-  );
   return (
     <div
       ref={ref}
@@ -65,14 +52,13 @@ export function AnswerActions({
       data-dismissed={dismissed ? "" : undefined}
       data-status={status ? "" : undefined}
     >
-      {userMessage && time}
       {content && (
         <Button
           size="icon-xs"
           variant="ghost"
           className="chat-copy-button"
-          aria-label={copyLabel}
-          title={copyLabel}
+          aria-label={copied ? "已复制" : "复制回答"}
+          title={copied ? "已复制" : "复制回答"}
           onClick={async () => {
             if (!(await copyText(content))) return;
             setDismissed(false);
@@ -107,7 +93,14 @@ export function AnswerActions({
           {status}
         </span>
       )}
-      {!userMessage && time}
+      {timestamp && !Number.isNaN(timestamp.getTime()) && (
+        <time
+          dateTime={timestamp.toISOString()}
+          title={timestamp.toLocaleString()}
+        >
+          {messageTimeFormat.format(timestamp)}
+        </time>
+      )}
     </div>
   );
 }

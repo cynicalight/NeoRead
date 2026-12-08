@@ -72,21 +72,6 @@ func awaitRunTest(t *testing.T, s *Server, run ChatRun) chatRunRecord {
 	t.Fatal("run did not settle")
 	return chatRunRecord{}
 }
-
-func assertAgentRunHasNoDeadline(t *testing.T, s *Server, sessionID, runID string) {
-	t.Helper()
-	s.chatMu.Lock()
-	run := s.chatRuns[sessionID]
-	s.chatMu.Unlock()
-	if run == nil || run.record.ID != runID {
-		t.Error("expected an active Agent run")
-		return
-	}
-	if deadline, ok := run.ctx.Deadline(); ok {
-		t.Errorf("Agent run imposed a deadline: %v", deadline)
-	}
-}
-
 func TestChatSessionMigrationPreservesEvidence(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	original := Message{ID: "old-user", DocumentID: "doc", Role: "user", Content: "history", ReadingLocation: json.RawMessage(`{"type":"pdf","page":2}`), References: json.RawMessage(`[{"sourceId":"S1","contentHash":"same"}]`)}

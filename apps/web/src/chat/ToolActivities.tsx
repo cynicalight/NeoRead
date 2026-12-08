@@ -154,6 +154,13 @@ function ToolIcon({ tool }: { tool: ToolActivity }) {
     <Wrench />
   );
 }
+function duration(tool: ToolActivity) {
+  if (!tool.finishedAt) return undefined;
+  const ms = Date.parse(tool.finishedAt) - Date.parse(tool.startedAt);
+  return Number.isFinite(ms) && ms >= 0
+    ? `${(ms / 1000).toFixed(1)} 秒`
+    : undefined;
+}
 
 export function ToolActivities({
   tools = [],
@@ -309,11 +316,13 @@ function ToolStep({ tool }: { tool: ToolActivity }) {
         title={action(tool)}
         target={displayTarget(tool)}
         icon={<ToolIcon tool={tool} />}
+        elapsed={duration(tool)}
       />
     );
   }
   const target = displayTarget(tool);
   const name = targetName(tool, target);
+  const elapsed = duration(tool);
   const detail =
     tool.detail &&
     tool.detail !== tool.target &&
@@ -332,6 +341,7 @@ function ToolStep({ tool }: { tool: ToolActivity }) {
       <TraceTitle title={toolLabel(tool, target)}>
         {toolLabel(tool, name)}
       </TraceTitle>
+      {elapsed && <TraceDescription>{elapsed}</TraceDescription>}
     </TraceLine>
   );
   const output = detail && (
