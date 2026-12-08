@@ -243,3 +243,19 @@ it("leaves repeated runs plain when neither full sentence anchor can be located"
     ),
   ).toBeUndefined();
 });
+
+it.each([
+  ["A depth map is compared with another", "depth map", "."],
+  ["A", "depth map", "is compared with another depth map."],
+])(
+  "requires unambiguous occurrences on the source side as well",
+  (before, term, after) => {
+    const entry = translated({
+      source: "A depth map is compared with another depth map.",
+      target: "将该图与另一张深度图作比较。",
+    });
+    expect(
+      pdfBlockEmphasis(block, entry, textRuns([before], [term, true], [after])),
+    ).toBeUndefined();
+  },
+);

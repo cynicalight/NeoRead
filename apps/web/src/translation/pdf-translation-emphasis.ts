@@ -149,11 +149,14 @@ export function pdfBlockEmphasis(
   const result: (MarkdownEmphasis | undefined)[] = [];
   const add = (index: number, span: TextRange) => {
     if (result[index] === "all") return;
-    const phrase = words.slice(span.start, span.end).join(" ");
+    const marked = words.slice(span.start, span.end);
+    const phrase = marked.join(" ");
     if (phrase === anchors[index].join(" ")) {
       result[index] = "all";
       return;
     }
+    // A single translation match cannot distinguish repeated source mentions.
+    if (occurrences(anchors[index], marked).length !== 1) return;
     const range = targetRange(translation.sentences[index].target, phrase);
     if (range) result[index] = [...(result[index] ?? []), range];
   };
