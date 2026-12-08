@@ -503,7 +503,12 @@ function NoteCard({
               </div>
             ))}
           </ContextMenuTrigger>
-          <ContextMenuContent data-annotation-preview="">
+          {/* The menu portals into the card layer, which passes pointers
+              through to the page; take them back like the card does. */}
+          <ContextMenuContent
+            data-annotation-preview=""
+            className="pointer-events-auto"
+          >
             <ContextMenuItem
               onClick={() =>
                 menuNote &&
