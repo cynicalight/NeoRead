@@ -53,10 +53,8 @@ import { SearchInput } from "./SearchInput";
 
 export { documentOrder };
 
-export type NotesFilter =
-  "all" | "highlight" | "note" | "question" | "bookmark";
+export type NotesFilter = "highlight" | "note" | "question" | "bookmark";
 const filterLabels: Record<NotesFilter, string> = {
-  all: "全部",
   highlight: "划线",
   note: "批注",
   question: "问题",
@@ -64,10 +62,9 @@ const filterLabels: Record<NotesFilter, string> = {
 };
 
 export const matchesFilter = (a: Annotation, filter: NotesFilter) =>
-  filter === "all" ||
-  (filter === "highlight"
+  filter === "highlight"
     ? a.kind === "highlight" || a.kind === "underline"
-    : a.kind === filter);
+    : a.kind === filter;
 
 /** Colors used by more than one kind of mark are worth filtering by. */
 export function annotationFacets(annotations: Annotation[]) {
@@ -351,7 +348,7 @@ export function NotesPanel({
   outline: TOCItem[];
 }) {
   const navigation = useDocumentNavigation(doc.id);
-  const [filter, setFilter] = useState<NotesFilter>("all");
+  const [filter, setFilter] = useState<NotesFilter>("highlight");
   const [openOnly, setOpenOnly] = useState(false);
   const [color, setColor] = useState("");
   const [search, setSearch] = useState("");
@@ -395,7 +392,7 @@ export function NotesPanel({
             {(Object.keys(filterLabels) as NotesFilter[]).map((key) => (
               <TabsTrigger key={key} value={key} className="px-2 text-xs">
                 {filterLabels[key]}
-                {key !== "all" && counts[key] > 0 && (
+                {counts[key] > 0 && (
                   <small className="text-muted-foreground">{counts[key]}</small>
                 )}
               </TabsTrigger>
