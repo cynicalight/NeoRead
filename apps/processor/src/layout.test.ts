@@ -411,6 +411,36 @@ describe("equation numbers", () => {
     expect(unmatched).toBe("");
   });
 
+  it("keeps a formula on the page when an invisible copy of its number runs past the edge", () => {
+    const { blocks } = readingRegions(
+      [
+        region("text", 0, 0.1, 0.2, 0.8, 0.04),
+        region("display_formula", 1, 0.47, 0.3, 0.43, 0.014),
+      ],
+      [
+        span(prose, 0.1, 0.2, 0.8),
+        span("(8)", 0.92, 0.301, 0.02),
+        span("(8", 0.991, 0.302, 0.013),
+      ],
+    );
+    expect(blocks.map((b) => b.label)).toEqual(["text", "display_formula"]);
+    const { x, width } = blocks[1]!.bounds;
+    expect(x + width).toBeCloseTo(0.94);
+  });
+
+  it("clips a split paragraph line that runs past the page edge", () => {
+    const { blocks } = readingRegions(
+      [region("content", 0, 0.1, 0.2, 0.85, 0.04)],
+      [
+        span("first line of the paragraph", 0.1, 0.2, 0.8),
+        span("second line that runs past the edge", 0.1, 0.22, 0.905),
+      ],
+    );
+    expect(blocks).toHaveLength(2);
+    const { x, width } = blocks[1]!.bounds;
+    expect(x + width).toBeCloseTo(1);
+  });
+
   it("extends a long formula down to its number wrapped onto the next line", () => {
     const { blocks } = readingRegions(
       [

@@ -538,8 +538,13 @@ function attachFormulaNumbers<T extends ReadingRegion>(
 ): T[] {
   const formulas = regions.filter((r) => r.label === "display_formula");
   if (!formulas.length) return regions;
+  // Text past the page edge is often an invisible copy of the page's text;
+  // it is no equation number and would stretch the crop off the page.
   const loose: NumberCandidate[] = readingLines(
-    partitionText(regions, spans).unmatched,
+    partitionText(regions, spans).unmatched.filter(
+      ({ bounds: b }) =>
+        b.x >= 0 && b.y >= 0 && b.x + b.width <= 1 && b.y + b.height <= 1,
+    ),
   ).map((line) => ({
     label: "text",
     bounds: union(line.map((s) => s.bounds)),
@@ -654,6 +659,29 @@ function attachFormulaNumbers<T extends ReadingRegion>(
       const boxes = grown.get(r);
       return boxes ? { ...r, bounds: union(boxes) } : r;
     });
+}
+// Block bounds stay on the page: span boxes may run past its edge. A block
+// wholly outside it shows nothing on the page and is not kept.
+function clampToPage(blocks: ReadingRegion[]) {
+  const kept: ReadingRegion[] = [];
+  for (const b of blocks) {
+    const { x, y, width, height } = b.bounds;
+    if (x >= 0 && y >= 0 && x + width <= 1 && y + height <= 1) {
+      kept.push(b);
+      continue;
+    }
+    const left = Math.max(0, x),
+      top = Math.max(0, y);
+    const clipped = {
+      x: left,
+      y: top,
+      width: Math.min(1, x + width) - left,
+      height: Math.min(1, y + height) - top,
+    };
+    if (clipped.width > 0 && clipped.height > 0)
+      kept.push({ ...b, bounds: clipped });
+  }
+  return kept;
 }
 // Inline symbols remain in their paragraph. Group panels only when a nearby
 // numbered caption provides evidence that they belong to one figure; panels
@@ -889,7 +917,10 @@ export function readingRegions(
   }
   const blocks = pieces.flat();
   if (!ocr || !final.unmatched.length)
-    return { blocks, unmatched: joinSpans(final.unmatched) };
+    return {
+      blocks: clampToPage(blocks),
+      unmatched: joinSpans(final.unmatched),
+    };
 
   // Give unassigned OCR lines real text blocks without renumbering composed
   // blocks or repeating the same text in the unmatched Markdown section.
@@ -910,5 +941,5 @@ export function readingRegions(
       ocrLines: [line],
     });
   }
-  return { blocks, unmatched: spanText(native) };
+  return { blocks: clampToPage(blocks), unmatched: spanText(native) };
 }
