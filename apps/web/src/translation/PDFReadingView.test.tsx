@@ -67,9 +67,11 @@ vi.mock("../chat/clipboard", () => ({
 vi.mock("../chat/MessageMarkdown", () => ({
   MessageMarkdown: ({
     content,
+    emphasis,
     citationBlockId,
   }: {
     content: string;
+    emphasis?: unknown;
     citationBlockId?: string;
   }) => {
     const navigate = useContext(ReadingLinkNavigation);
@@ -85,6 +87,8 @@ vi.mock("../chat/MessageMarkdown", () => ({
           >
             {content}
           </a>
+        ) : emphasis === "all" ? (
+          <strong>{content}</strong>
         ) : (
           content
         )}
@@ -93,6 +97,7 @@ vi.mock("../chat/MessageMarkdown", () => ({
   },
 }));
 const adapter = {
+  getPdfTextRuns: vi.fn(async () => []),
   open: vi.fn(async () => {}),
   getTOC: vi.fn(async () => []),
   getLocation: () => ({ type: "pdf", page: 1 }),
@@ -2669,4 +2674,71 @@ it("keeps only the original and reflow for a first-language document", async () 
   ).toEqual(["原文", "重排"]);
   expect(host.textContent).not.toContain("翻译");
   expect(host.textContent).not.toContain("对照");
+});
+
+it("keeps emphasis on the independently scrolled translation page", async () => {
+  vi.mocked(adapter.getPdfTextRuns!).mockResolvedValue([
+    { text: "First sentence.", x: 0.2, y: 0.23, bold: true },
+    { text: "Second sentence.", x: 0.2, y: 0.27, bold: false },
+  ]);
+  try {
+    await renderView(defaultTheme, [
+      {
+        id: "p10-b1",
+        page: 10,
+        label: "text",
+        text: "Later.",
+        bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.3 },
+      },
+    ]);
+    await click("对照");
+    const { pane } = translationGeometry();
+    await vi.waitFor(() =>
+      expect(pane.querySelector("strong")?.textContent).toBe("第一句。"),
+    );
+    await click("关闭同步滚动");
+    await act(async () => {
+      host
+        .querySelector(".translation-source")!
+        .dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 100 }));
+      fixture.events!.readingAnchor?.({ blockId: "p10-b1", fraction: 0.5 });
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    expect(pane.scrollTop).toBe(0);
+    expect(vi.mocked(adapter.getPdfTextRuns!)).not.toHaveBeenCalledWith(10);
+    expect(pane.querySelector("strong")?.textContent).toBe("第一句。");
+    await act(async () =>
+      fixture.push!({
+        event: "translation",
+        data: {
+          blockId: "p10-b1",
+          sourceHash: "later",
+          status: "complete",
+          sentences: [{ source: "Later.", target: "后文。" }],
+        },
+      }),
+    );
+    vi.mocked(adapter.getPdfTextRuns!).mockResolvedValue([
+      { text: "Later.", x: 0.2, y: 0.25, bold: true },
+    ]);
+    pane.querySelector<HTMLElement>(
+      '[data-translation-block="p10-b1"]',
+    )!.getBoundingClientRect = () =>
+      new DOMRect(40, 1100 - pane.scrollTop, 520, 400);
+    await act(async () => {
+      pane.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, deltaY: 1000 }),
+      );
+      pane.scrollTop = 1000;
+      pane.dispatchEvent(new Event("scroll", { bubbles: true }));
+    });
+    await vi.waitFor(() =>
+      expect(
+        pane.querySelector('[data-translation-block="p10-b1"] strong')
+          ?.textContent,
+      ).toBe("后文。"),
+    );
+  } finally {
+    vi.mocked(adapter.getPdfTextRuns!).mockResolvedValue([]);
+  }
 });

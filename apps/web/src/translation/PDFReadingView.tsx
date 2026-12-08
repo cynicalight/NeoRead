@@ -98,6 +98,24 @@ import type { ReadingMode } from "./reading-mode";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
 const noTranslations: TranslationBlock[] = [];
+/** Translation rows are vertically stacked, including in reflow mode. */
+function visibleTranslationPage(pane: HTMLElement) {
+  const rect = pane.getBoundingClientRect();
+  if (!rect.height) return;
+  const middle = rect.top + rect.height / 2;
+  const rows = pane.children;
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (rows[mid].getBoundingClientRect().bottom <= middle) low = mid + 1;
+    else high = mid;
+  }
+  const row = rows.item(Math.min(low, rows.length - 1));
+  const page = Number(row?.getAttribute("data-pdf-page"));
+  return page > 0 ? page : undefined;
+}
+
 export function PDFReadingView({
   document: doc,
   active = true,
@@ -222,6 +240,11 @@ export function PDFReadingView({
   const [chapterPage, setChapterPage] = useState(
     doc.progress?.type === "pdf" ? doc.progress.page : 1,
   );
+  const [translationPage, setTranslationPage] = useState(chapterPage);
+  const measureTranslationPage = (host: HTMLElement) => {
+    const page = visibleTranslationPage(host);
+    if (page !== undefined) setTranslationPage(page);
+  };
   const pinnedAt = useRef(0);
   const pageTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pinPage = (page: number) => {
@@ -295,6 +318,7 @@ export function PDFReadingView({
       host.style.setProperty("--translation-inset", `${height / 2}px`);
       if (initialized && node && before !== undefined)
         host.scrollTop += node.getBoundingClientRect().top - before;
+      measureTranslationPage(host);
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -368,7 +392,7 @@ export function PDFReadingView({
       !nativeLanguage &&
       !sourceOnly &&
       (paneMode !== "source" || !!popup),
-    paneMode === "source" && popup ? popup.block.page : chapterPage,
+    paneMode === "source" && popup ? popup.block.page : translationPage,
     blocks,
     byId,
   );
@@ -1578,7 +1602,8 @@ export function PDFReadingView({
               ref={pane}
               tabIndex={0}
               aria-label={sourceOnly ? "PDF 原文" : "论文译文"}
-              onScroll={() => {
+              onScroll={(event) => {
+                measureTranslationPage(event.currentTarget);
                 hover("translation");
                 translatedScroll();
               }}
@@ -1839,6 +1864,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
     return (
       <section
         data-reflow-block={block.id}
+        data-pdf-page={block.page}
         data-block-kind={block.image ? "image" : "text"}
         data-label={block.label}
         data-search-hit={searchHit || undefined}
@@ -1871,6 +1897,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   return (
     <section
       data-translation-block={block.id}
+      data-pdf-page={block.page}
       data-block-kind={block.image ? "image" : "text"}
       data-label={block.label}
       data-focused={focused || undefined}
