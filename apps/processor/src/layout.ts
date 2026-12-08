@@ -93,7 +93,6 @@ export function decodeRegions(
       height: Math.max(0, Math.min(1, y2 / height) - y),
     };
     if (bounds.width <= 0 || bounds.height <= 0) continue;
-    if (labels[cls] === "image" && bounds.width * bounds.height > 0.9) continue;
     boxes.push({ label: labels[cls], confidence, order, bounds });
   }
   const kept: Region[] = [];
@@ -111,21 +110,7 @@ export function decodeRegions(
       continue;
     kept.push(b);
   }
-  // A weak box spanning a whole figure duplicates the panels detected in it.
-  return kept
-    .filter(
-      (b) =>
-        b.confidence >= minimumConfidence ||
-        !isPanel(b.label) ||
-        !kept.some(
-          (a) =>
-            a !== b &&
-            isPanel(a.label) &&
-            intersection(a.bounds, b.bounds) >
-              0.8 * a.bounds.width * a.bounds.height,
-        ),
-    )
-    .sort((a, b) => a.order - b.order);
+  return kept.sort((a, b) => a.order - b.order);
 }
 /**
  * The model boxes a bibliography as a whole and each entry inside it. Maps
@@ -799,6 +784,21 @@ export function readingRegions(
       changed = true;
     }
   }
+  // A figure boxed as a whole wins over the panels detected inside it. Only a
+  // box that survives (confident or captioned) can replace its panels.
+  const area = (r: ReadingRegion) => r.bounds.width * r.bounds.height;
+  const covered = new Set(
+    panels.filter((b) =>
+      panels.some(
+        (a) =>
+          a !== b &&
+          (a.confidence >= minimumConfidence || owner.has(a)) &&
+          area(a) > area(b) &&
+          intersection(a.bounds, b.bounds) > 0.8 * area(b),
+      ),
+    ),
+  );
+  covered.forEach((r) => owner.delete(r));
   const groups = new Map<ReadingRegion, ReadingRegion[]>();
   for (const [asset, caption] of [...owner].sort(
     ([a], [b]) => a.order - b.order,
@@ -834,6 +834,7 @@ export function readingRegions(
         ...entries.filter(
           (r) =>
             !consumed.has(r) &&
+            !covered.has(r) &&
             !(isPanel(r.label) && r.confidence < minimumConfidence),
         ),
         ...merged,
