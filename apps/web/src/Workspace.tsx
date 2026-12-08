@@ -3,6 +3,8 @@ import { useAnnotationUpdates } from "./useAnnotationUpdates";
 import { prepareEPUBImage } from "./readers/epub-image-raster";
 import { webSearchEnabled } from "./chat/web-search";
 import { NavigationTree } from "./NavigationTree";
+import { isOutlineBookmark } from "./navigation-model";
+import { loadNavigation, useDocumentNavigation } from "./navigation-state";
 import { label, useBindings, useShortcut } from "./shortcuts/shortcuts";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { useDocumentTheme } from "./useDocumentTheme";
@@ -310,6 +312,13 @@ export function Workspace({
     useState<ReaderSelection | null>(null);
   const [selection, setSelection] = useState<ReaderSelection | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const navigation = useDocumentNavigation(doc.id);
+  useEffect(() => loadNavigation(doc.id), [doc.id]);
+  // A bookmark turned into an outline entry is listed in the outline only.
+  const listedAnnotations = useMemo(
+    () => annotations.filter((a) => !isOutlineBookmark(a, navigation.state)),
+    [annotations, navigation.state],
+  );
   const notedFigures = useMemo(
     () => figureImages(annotations, blocks),
     [annotations, blocks],
@@ -1838,7 +1847,7 @@ export function Workspace({
                 </TabsTrigger>
                 <TabsTrigger value="notes">
                   <StickyNote className="size-3.5" />
-                  批注<small>{annotations.length || ""}</small>
+                  批注<small>{listedAnnotations.length || ""}</small>
                 </TabsTrigger>
                 <TabsTrigger value="paper-note">
                   <BookOpen className="size-3.5" />
@@ -2110,7 +2119,7 @@ export function Workspace({
               <TabsContent value="notes" className="notes-panel">
                 <NotesPanel
                   document={doc}
-                  annotations={annotations}
+                  annotations={listedAnnotations}
                   messages={chat.messages}
                   deleting={deleting}
                   answering={answering}
@@ -2122,6 +2131,7 @@ export function Workspace({
                   onShowAnswer={showAnswer}
                   onExport={() => setExportingNotes(true)}
                   figures={notedFigures}
+                  outline={toc}
                 />
               </TabsContent>
               <TabsContent

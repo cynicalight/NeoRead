@@ -85,6 +85,7 @@ const handlers = {
   onShowAnswer: vi.fn(),
   onExport: vi.fn(),
   figures: new Map(),
+  outline: [],
 };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

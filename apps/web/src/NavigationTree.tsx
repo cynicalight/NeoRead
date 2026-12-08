@@ -16,7 +16,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api } from "@neoread/api";
 import type {
   Annotation,
   DocumentLocation,
@@ -43,7 +42,6 @@ import { toast } from "sonner";
 import {
   buildNavigation,
   editNavigation,
-  emptyNavigation,
   flattenTOC,
   moveNavigation,
   topmostNavigation,
@@ -51,6 +49,11 @@ import {
   compareOrder,
   type NavigationItem,
 } from "./navigation-model";
+import {
+  loadNavigation,
+  saveNavigation,
+  useDocumentNavigation,
+} from "./navigation-state";
 import { epubNavigationOrders } from "./epub-navigation-order";
 import { startNavigationStackDrag } from "./navigation-drag-image";
 
@@ -79,15 +82,13 @@ export function NavigationTree({
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const followRow = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<DocumentNavigation>(emptyNavigation);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState("");
+  const navigation = useDocumentNavigation(documentId);
+  const { state, loaded } = navigation;
+  const [orderError, setError] = useState("");
+  const error = orderError || navigation.error;
   const [retry, setRetry] = useState(0);
   const [allCollapsed, setAllCollapsed] = useState(false);
-  const revision = useRef(0);
-  const queued = useRef<DocumentNavigation | undefined>(undefined);
-  const saving = useRef<Promise<boolean> | undefined>(undefined);
-  const [savePending, setSavePending] = useState(false);
+  const savePending = navigation.saving;
   const alive = useRef(true);
   const [orders, setOrders] = useState<Record<string, number[]>>({});
   const [resolving, setResolving] = useState(false);
@@ -119,21 +120,10 @@ export function NavigationTree({
   }, []);
   const load = () => {
     setError("");
-    setLoaded(false);
-    void api.navigation(documentId).then(
-      (value) => {
-        if (alive.current) {
-          revision.current = value.revision;
-          setState(value);
-          setLoaded(true);
-        }
-      },
-      (e) => {
-        if (alive.current) setError(e.message);
-      },
-    );
+    loadNavigation(documentId, true);
   };
-  useEffect(load, [documentId]);
+  // Edits all go through the shared store, so a cached copy is current.
+  useEffect(() => loadNavigation(documentId), [documentId]);
   useEffect(() => {
     if (type !== "epub") return;
     const controller = new AbortController();
@@ -239,44 +229,8 @@ export function NavigationTree({
   async function change(id: string, patch: NavigationEdit) {
     return save(editNavigation(state, id, patch));
   }
-  /**
-   * Edits show at once; saves run one at a time with the latest revision, so
-   * a quick second click is neither dropped nor kept waiting on the first
-   * round trip.
-   */
   function save(next: DocumentNavigation) {
-    if (!loaded) return Promise.resolve(false);
-    setState(next);
-    queued.current = next;
-    setSavePending(true);
-    saving.current ??= flush().finally(() => {
-      saving.current = undefined;
-      if (alive.current) setSavePending(false);
-    });
-    return saving.current;
-  }
-  async function flush() {
-    try {
-      while (queued.current) {
-        const next = queued.current;
-        queued.current = undefined;
-        const saved = await api.saveNavigation(documentId, {
-          ...next,
-          revision: revision.current,
-        });
-        revision.current = saved.revision;
-        // Newer edits already show; adopt the server copy once settled.
-        if (!queued.current && alive.current) setState(saved);
-      }
-      return true;
-    } catch (e) {
-      queued.current = undefined;
-      if (alive.current) {
-        toast.error((e as Error).message);
-        load();
-      }
-      return false;
-    }
+    return saveNavigation(documentId, next);
   }
   const visible: NavigationItem[] = [];
   function collect(items: NavigationItem[]) {
@@ -784,16 +738,19 @@ const NavigationNode = memo(function NavigationNode(
           >
             恢复原名
           </ContextMenuItem>
-          <ContextMenuItem
-            disabled={readOnly}
-            onClick={() =>
-              void actions.current.change(item.id, {
-                kind: item.kind === "bookmark" ? "heading" : "bookmark",
-              })
-            }
-          >
-            {item.kind === "bookmark" ? "转为目录项" : "转为书签"}
-          </ContextMenuItem>
+          {/* Outline entries cannot become bookmarks; one made earlier can go back. */}
+          {(item.bookmarkId || item.kind === "bookmark") && (
+            <ContextMenuItem
+              disabled={readOnly}
+              onClick={() =>
+                void actions.current.change(item.id, {
+                  kind: item.kind === "bookmark" ? "heading" : "bookmark",
+                })
+              }
+            >
+              {item.kind === "bookmark" ? "转为目录项" : "转为书签"}
+            </ContextMenuItem>
+          )}
           <ContextMenuItem
             disabled={readOnly || !item.parentId}
             onClick={() =>

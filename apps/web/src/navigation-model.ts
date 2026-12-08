@@ -34,6 +34,32 @@ export function epubTOC(links: EPUBChapterLink[], prefix = ""): TOCItem[] {
     children: epubTOC(link.children ?? [], `${prefix}${i}-`),
   }));
 }
+/**
+ * Where a bookmark sits: the page of a PDF, or the title of its EPUB chapter
+ * as the outline shows it (edited names included).
+ */
+export function bookmarkPlace(
+  location: DocumentLocation,
+  outline: TOCItem[],
+  state: DocumentNavigation,
+): string {
+  if (location.type === "pdf") return `第 ${location.page} 页`;
+  const chapter = location.href.split("#")[0];
+  const entry = flattenTOC(outline).find(
+    (item) =>
+      item.location.type === "epub" &&
+      item.location.href.split("#")[0] === chapter,
+  );
+  if (entry) return state.entries[entry.id]?.label ?? entry.label;
+  return location.order ? `第 ${location.order.chapter + 1} 章` : "书签";
+}
+/** A bookmark the reader turned into an outline entry no longer lists as a bookmark. */
+export const isOutlineBookmark = (
+  annotation: Annotation,
+  state: DocumentNavigation,
+) =>
+  annotation.kind === "bookmark" &&
+  state.entries[`bookmark:${annotation.id}`]?.kind === "heading";
 export function compareOrder(a: number[], b: number[]) {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     const difference = (a[i] ?? 0) - (b[i] ?? 0);

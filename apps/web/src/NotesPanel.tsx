@@ -2,6 +2,7 @@ import { AnnotationQuote } from "./AnnotationQuote";
 import { useEffect, useRef, useState } from "react";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import {
+  Bookmark,
   Check,
   ChevronDown,
   CircleHelp,
@@ -18,7 +19,10 @@ import {
   type Document,
   type ImageAttachment,
   type Message,
+  type TOCItem,
 } from "@neoread/core";
+import { bookmarkPlace } from "./navigation-model";
+import { useDocumentNavigation } from "./navigation-state";
 import { blockImageURL } from "@neoread/api";
 import { imageLabel } from "./ImagePreview";
 import { Button } from "@neoread/ui/components/button";
@@ -92,6 +96,7 @@ function NoteCard({
   annotation: a,
   answer,
   figure,
+  place,
   deleting,
   answering,
   onGo,
@@ -103,6 +108,8 @@ function NoteCard({
 }: {
   annotation: Annotation;
   answer?: Message;
+  /** A bookmark's page or chapter. */
+  place?: string;
   /** The image block of a figure note in the current layout. */
   figure?: ImageAttachment;
   deleting: boolean;
@@ -158,7 +165,7 @@ function NoteCard({
         <CopyButton
           onCopy={() =>
             copyText(
-              [a.quote || locationLabel(a.location), a.note]
+              [a.quote || place || locationLabel(a.location), a.note]
                 .map((part) => part.trim())
                 .filter(Boolean)
                 .join("\n\n"),
@@ -201,10 +208,17 @@ function NoteCard({
           }
           onClick={onGo}
         >
-          <AnnotationQuote
-            quote={a.quote || locationLabel(a.location)}
-            location={a.location}
-          />
+          {a.kind === "bookmark" && place ? (
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Bookmark className="size-3.5 shrink-0" aria-label="书签" />
+              <span className="truncate">{place}</span>
+            </span>
+          ) : (
+            <AnnotationQuote
+              quote={a.quote || locationLabel(a.location)}
+              location={a.location}
+            />
+          )}
         </Button>
       )}
       {a.location.type === "epub" && a.location.unresolved && (
@@ -315,6 +329,7 @@ export function NotesPanel({
   onShowAnswer,
   onExport,
   figures,
+  outline,
 }: {
   document: Document;
   annotations: Annotation[];
@@ -333,7 +348,9 @@ export function NotesPanel({
   onExport: () => void;
   /** Images of figure notes by annotation ID. */
   figures: ReadonlyMap<string, ImageAttachment>;
+  outline: TOCItem[];
 }) {
+  const navigation = useDocumentNavigation(doc.id);
   const [filter, setFilter] = useState<NotesFilter>("all");
   const [openOnly, setOpenOnly] = useState(false);
   const [color, setColor] = useState("");
@@ -454,6 +471,11 @@ export function NotesPanel({
               annotation={a}
               answer={a.answerId ? byId.get(a.answerId) : undefined}
               figure={figures.get(a.id)}
+              place={
+                a.kind === "bookmark"
+                  ? bookmarkPlace(a.location, outline, navigation.state)
+                  : undefined
+              }
               deleting={deleting.has(a.id)}
               answering={answering.has(a.id)}
               onGo={() => onGo(a)}
