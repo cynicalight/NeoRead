@@ -31,11 +31,11 @@ it("keeps OCR prose even if a native token overlaps, and suppresses whole native
   };
   const headerLeft = {
     text: "Book",
-    bounds: { x: 0.2, y: 0.04, width: 0.1, height: 0.02 },
+    bounds: { x: 0.2, y: 0.6, width: 0.1, height: 0.02 },
   };
   const headerRight = {
     text: "Title",
-    bounds: { x: 0.33, y: 0.04, width: 0.1, height: 0.02 },
+    bounds: { x: 0.33, y: 0.6, width: 0.1, height: 0.02 },
   };
   const header = {
     text: "Book Title",

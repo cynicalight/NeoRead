@@ -344,6 +344,32 @@ it("treats a footnote that starts with Figure N as a caption and keeps its weak 
   );
 });
 
+it("treats a weak running head in the top margin as a header over a title box", () => {
+  const r = decodeRegions(
+    [
+      // "Article" logo: title 0.44 and header 0.24 on the same spot; prose.
+      17, 0.44, 73, 6, 91, 10, 0, 12, 0.24, 73, 6.1, 91, 10.2, 1, 22, 0.9, 10,
+      20, 90, 40, 2,
+    ],
+    100,
+    100,
+  );
+  expect(r.map((b) => b.label)).toEqual(["header", "text"]);
+});
+
+it("ignores unclaimed text beside a running head but keeps body lines below it", () => {
+  const r = decodeRegions(
+    [12, 0.9, 10, 2, 60, 5, 0, 22, 0.9, 10, 20, 90, 40, 1],
+    100,
+    100,
+  );
+  const { unmatched } = readingRegions(r, [
+    { text: "Article", bounds: { x: 0.73, y: 0.03, width: 0.1, height: 0.02 } },
+    { text: "Top line", bounds: { x: 0.1, y: 0.07, width: 0.3, height: 0.02 } },
+  ]);
+  expect(unmatched).toBe("Top line");
+});
+
 it("keeps two neighbouring tables apart", () => {
   const r = decodeRegions(
     [21, 0.9, 10, 10, 45, 40, 0, 21, 0.9, 55, 10, 90, 40, 1],
@@ -374,7 +400,7 @@ it("keeps OCR geometry with final asset, caption, contents row and unmatched lin
   const secondRow = span("System calls", 0.15, 0.5, 0.2);
   const upperUnassigned = span("Outside every region", 0.6, 0.1, 0.25);
   const lowerUnassigned = span("Still selectable", 0.15, 0.7, 0.25);
-  const nativeUnassigned = span("Native header", 0.16, 0.01, 0.23);
+  const nativeUnassigned = span("Native line", 0.16, 0.8, 0.23);
   const ocr = [
     lowerUnassigned,
     secondRow,

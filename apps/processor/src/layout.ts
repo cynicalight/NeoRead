@@ -71,6 +71,25 @@ const captionLabels: Record<string, true> = {
   footnote: true,
   vision_footnote: true,
 };
+// Journal logos and running heads in the page margins often score low or
+// come out as titles or images. In these bands, a weak header/footer box is
+// enough, wins over content boxes on the same spot, and text no box claims is
+// page decoration.
+const marginConfidence = 0.2;
+const decorationLabels: Record<string, true> = {
+  header: true,
+  header_image: true,
+  footer: true,
+  footer_image: true,
+  number: true,
+};
+function inPageMargin(b: Box) {
+  return b.y + b.height <= 0.11 || b.y >= 0.93;
+}
+function overlapRatio(a: Box, b: Box) {
+  const shared = intersection(a, b);
+  return shared / (a.width * a.height + b.width * b.height - shared);
+}
 // Match PaddleX postprocessing: confidence filtering and per-class/cross-class NMS.
 export function decodeRegions(
   data: ArrayLike<number>,
@@ -87,11 +106,7 @@ export function decodeRegions(
     const label = cls === undefined ? undefined : labels[cls];
     if (
       ![cls, confidence, x1, y1, x2, y2, order].every(Number.isFinite) ||
-      !label ||
-      confidence <
-        (isPanel(label) || captionLabels[label]
-          ? panelConfidence
-          : minimumConfidence)
+      !label
     )
       continue;
     const x = Math.max(0, Math.min(1, x1 / width));
@@ -103,19 +118,28 @@ export function decodeRegions(
       height: Math.max(0, Math.min(1, y2 / height) - y),
     };
     if (bounds.width <= 0 || bounds.height <= 0) continue;
+    const threshold =
+      isPanel(label) || captionLabels[label]
+        ? panelConfidence
+        : decorationLabels[label] && inPageMargin(bounds)
+          ? marginConfidence
+          : minimumConfidence;
+    if (confidence < threshold) continue;
     boxes.push({ label, confidence, order, bounds });
   }
+  const decorations = boxes.filter(
+    (b) => decorationLabels[b.label] && inPageMargin(b.bounds),
+  );
   const kept: Region[] = [];
   for (const b of boxes.sort((a, b) => b.confidence - a.confidence)) {
     if (
-      kept.some((a) => {
-        const shared = intersection(a.bounds, b.bounds);
-        const union =
-          a.bounds.width * a.bounds.height +
-          b.bounds.width * b.bounds.height -
-          shared;
-        return shared / union > (a.label === b.label ? 0.6 : 0.98);
-      })
+      (!decorationLabels[b.label] &&
+        inPageMargin(b.bounds) &&
+        decorations.some((d) => overlapRatio(d.bounds, b.bounds) > 0.8)) ||
+      kept.some(
+        (a) =>
+          overlapRatio(a.bounds, b.bounds) > (a.label === b.label ? 0.6 : 0.98),
+      )
     )
       continue;
     kept.push(b);
@@ -1051,16 +1075,35 @@ export function readingRegions(
     pieces[Math.min(...inner)] = entries;
   }
   const blocks = pieces.flat();
-  if (!ocr || !final.unmatched.length)
+  // Text no block claims beside the running heads or footers (a logo, a
+  // journal name) is page decoration. Body lines the model missed near the
+  // page edge lie beyond them and stay.
+  const marginRows = blocks.filter(
+    (r) => decorationLabels[r.label] && inPageMargin(r.bounds),
+  );
+  const headEnd = Math.max(
+    ...marginRows
+      .filter((r) => r.bounds.y < 0.5)
+      .map((r) => r.bounds.y + r.bounds.height),
+  );
+  const footStart = Math.min(
+    ...marginRows.filter((r) => r.bounds.y >= 0.5).map((r) => r.bounds.y),
+  );
+  const unclaimed = final.unmatched.filter(
+    (s) =>
+      s.bounds.y + s.bounds.height > headEnd + 0.005 &&
+      s.bounds.y < footStart - 0.005,
+  );
+  if (!ocr || !unclaimed.length)
     return {
       blocks: clampToPage(blocks),
-      unmatched: joinSpans(final.unmatched),
+      unmatched: joinSpans(unclaimed),
     };
 
   // Give unassigned OCR lines real text blocks without renumbering composed
   // blocks or repeating the same text in the unmatched Markdown section.
   const native: TextSpan[] = [];
-  for (const line of readingLines(final.unmatched).flat()) {
+  for (const line of readingLines(unclaimed).flat()) {
     if (!ocr.has(line)) {
       native.push(line);
       continue;
