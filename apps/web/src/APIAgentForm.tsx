@@ -74,7 +74,9 @@ export function APIProfilesForm({
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <Select
             value={active.id}
-            disabled={disabled || adding}
+            disabled={adding}
+            // Read-only keeps the trigger's look while a save or refresh runs.
+            readOnly={disabled}
             onValueChange={(id) => {
               if (id && id !== active.id)
                 void onSave(
@@ -206,6 +208,9 @@ export function APIAgentForm({
   useEffect(() => setProtocol(savedProtocol(profile)), [profile.protocol]);
   const [key, setKey] = useState("");
   const [saving, setSaving] = useState(false);
+  // Busy fields stay read-only rather than disabled: disabled styling would
+  // dim every field for the length of each save and refresh.
+  const busy = disabled || saving;
   const id = useId();
   const sameAddress =
     url.trim().replace(/\/+$/, "") === profile.url.replace(/\/+$/, "");
@@ -250,7 +255,7 @@ export function APIAgentForm({
         name="profileName"
         placeholder={defaultName}
         value={name}
-        disabled={disabled || saving}
+        readOnly={busy}
         onChange={(event) => setName(event.target.value)}
       />
       <label htmlFor={`${id}-url`} className="text-sm">
@@ -266,7 +271,7 @@ export function APIAgentForm({
         autoComplete="off"
         spellCheck={false}
         value={url}
-        disabled={disabled || saving}
+        readOnly={busy}
         onChange={(event) => setURL(event.target.value)}
       />
       <span id={`${id}-protocol`} className="text-sm">
@@ -275,7 +280,7 @@ export function APIAgentForm({
       <Tabs
         value={protocol}
         onValueChange={(value) => {
-          if (isProtocol(value)) setProtocol(value);
+          if (!busy && isProtocol(value)) setProtocol(value);
         }}
       >
         <TabsList aria-labelledby={`${id}-protocol`} className="w-full">
@@ -285,7 +290,6 @@ export function APIAgentForm({
               value={value}
               type="button"
               title={label}
-              disabled={disabled || saving}
             >
               {tabLabels[value as Protocol]}
             </TabsTrigger>
@@ -310,13 +314,13 @@ export function APIAgentForm({
               : "API Key"
           }
           value={key}
-          disabled={disabled || saving}
+          readOnly={busy}
           onChange={(event) => setKey(event.target.value)}
         />
         <Button
           type="submit"
           variant="outline"
-          disabled={disabled || saving || !changed}
+          disabled={busy || !changed}
         >
           保存
         </Button>
