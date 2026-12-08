@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { api } from "@neoread/api";
 import type { Document, Processing } from "@neoread/core";
 import { toast } from "sonner";
@@ -26,13 +27,18 @@ export function trackReparsePublication(doc: Document, job: Processing) {
 export async function reparseDocument(doc: Document) {
   if (submitting.has(doc.id)) return;
   submitting.add(doc.id);
-  const message = toast.loading(`正在提交《${doc.title}》的重新解析…`);
+  const message = toast.loading(
+    t("正在提交《{{title}}》的重新解析…", { title: doc.title }),
+  );
   try {
     const job = await api.reparseDocument(doc.id);
     trackReparsePublication(doc, job);
-    toast.success(`已开始重新解析《${doc.title}》，进度见处理状态。`, {
-      id: message,
-    });
+    toast.success(
+      t("已开始重新解析《{{title}}》，进度见处理状态。", { title: doc.title }),
+      {
+        id: message,
+      },
+    );
   } catch (error) {
     toast.error((error as Error).message, { id: message });
   } finally {
@@ -82,10 +88,20 @@ export function observeReparsedLayouts(jobs: Processing[]) {
       void publishCover(entry.doc);
     } else if (job.status === "failed") {
       accepted.delete(id);
-      toast.error(`《${entry.doc.title}》重新解析失败：${job.detail}`);
+      toast.error(
+        t("《{{title}}》重新解析失败：{{detail}}", {
+          title: entry.doc.title,
+          detail: job.detail,
+        }),
+      );
     } else if (job.status === "waiting" && !entry.waiting) {
       entry.waiting = true;
-      toast.warning(`《${entry.doc.title}》重新解析正在等待：${job.detail}`);
+      toast.warning(
+        t("《{{title}}》重新解析正在等待：{{detail}}", {
+          title: entry.doc.title,
+          detail: job.detail,
+        }),
+      );
     } else if (job.status !== "waiting") entry.waiting = false;
   }
 }
@@ -96,7 +112,10 @@ async function publishCover(doc: Document) {
     await refreshDocumentCover(doc);
   } catch (error) {
     toast.error(
-      `《${doc.title}》已重新解析，但封面刷新失败：${(error as Error).message}`,
+      t("《{{title}}》已重新解析，但封面刷新失败：{{message}}", {
+        title: doc.title,
+        message: (error as Error).message,
+      }),
     );
   }
 }

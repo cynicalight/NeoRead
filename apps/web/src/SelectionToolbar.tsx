@@ -6,6 +6,7 @@ import {
   type RefObject,
 } from "react";
 import type { SelectionAnchor } from "@neoread/core";
+import { t } from "./i18n";
 
 export function toolbarPosition(
   anchor: SelectionAnchor,
@@ -33,7 +34,7 @@ export function SelectionToolbar({
   anchor,
   pane,
   children,
-  label = "选中文字操作",
+  label = t("选中文字操作"),
 }: {
   anchor: SelectionAnchor;
   pane: RefObject<HTMLDivElement | null>;

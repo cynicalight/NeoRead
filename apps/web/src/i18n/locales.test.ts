@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
@@ -30,14 +31,14 @@ function sources(dir: string): string[] {
 function usedKeys() {
   const keys = new Map<string, string>();
   const literal =
-    /\bt\(\s*(?:"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\$]|\\.|\$(?!\{))*)`)/g;
+    /(?:\bt\(|\bi18nKey=)\s*(?:"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\$]|\\.|\$(?!\{))*)`)/g;
   for (const path of sources(root)) {
     const text = readFileSync(path, "utf8");
     for (const match of text.matchAll(literal)) {
       const key =
         match[1] !== undefined
           ? (JSON.parse(`"${match[1]}"`) as string)
-          : match[2];
+          : (match[2] ?? "");
       if (/\p{Script=Han}/u.test(key)) keys.set(key, path);
     }
   }

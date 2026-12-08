@@ -23,6 +23,7 @@ import {
 import { PaperTagCleanup } from "./PaperTagCleanup";
 import { usePaperUI } from "./state";
 import { pickedStyle } from "../picked";
+import { t } from "../i18n";
 
 interface Props {
   documents: Document[];
@@ -61,13 +62,17 @@ function PaperTagFilter({
     for (const tag of new Set(doc.tags.map((tag) => tagKey(tag))))
       counts.set(tag, (counts.get(tag) || 0) + 1);
   return (
-    <section className="paper-tag-filter" aria-label="标签筛选">
+    <section className="paper-tag-filter" aria-label={t("标签筛选")}>
       <div className="flex items-center justify-between gap-1">
-        <div className="paper-tag-match" role="group" aria-label="标签匹配方式">
+        <div
+          className="paper-tag-match"
+          role="group"
+          aria-label={t("标签匹配方式")}
+        >
           {(
             [
-              ["all", "全部 AND"],
-              ["any", "任一 OR"],
+              ["all", t("全部 AND")],
+              ["any", t("任一 OR")],
             ] as const
           ).map(([match, label]) => (
             <Button
@@ -85,10 +90,10 @@ function PaperTagFilter({
           size="xs"
           variant={allTags ? "secondary" : "ghost"}
           aria-pressed={allTags}
-          title="显示论文库的所有标签，包括回收站"
+          title={t("显示论文库的所有标签，包括回收站")}
           onClick={() => setAllTags(!allTags)}
         >
-          显示全部标签
+          {t("显示全部标签")}
         </Button>
       </div>
       <ToggleGroup
@@ -96,7 +101,7 @@ function PaperTagFilter({
         size="sm"
         variant="outline"
         className="paper-tag-options flex-wrap justify-start"
-        aria-label="可选标签"
+        aria-label={t("可选标签")}
         value={[...selected]}
         onValueChange={(value: string[]) =>
           setTagFilter({
@@ -116,7 +121,7 @@ function PaperTagFilter({
               <ToggleGroupItem
                 value={key}
                 className={`paper-tag-option max-w-full px-2 text-xs ${pickedStyle}`}
-                aria-label={`筛选标签 ${tag}`}
+                aria-label={t("筛选标签 {{tag}}", { tag })}
                 disabled={!active && !count}
                 title={tag}
               >
@@ -125,8 +130,8 @@ function PaperTagFilter({
                   className="tabular-nums text-muted-foreground"
                   title={
                     tagFilter.match === "all"
-                      ? "当前结果篇数"
-                      : "当前分类与搜索中的篇数"
+                      ? t("当前结果篇数")
+                      : t("当前分类与搜索中的篇数")
                   }
                 >
                   {count}
@@ -138,8 +143,8 @@ function PaperTagFilter({
                   size="icon-xs"
                   variant="ghost"
                   className="paper-tag-remove"
-                  aria-label={`从论文库移除标签 #${tag}`}
-                  title={`从论文库移除标签 #${tag}`}
+                  aria-label={t("从论文库移除标签 #{{tag}}", { tag })}
+                  title={t("从论文库移除标签 #{{tag}}", { tag })}
                   onClick={() => onRemove(tag)}
                 >
                   <X aria-hidden="true" className="relative size-2" />
@@ -151,7 +156,7 @@ function PaperTagFilter({
       </ToggleGroup>
       {!options.length && (
         <p className="px-1 py-2 text-xs text-muted-foreground">
-          当前范围暂无标签
+          {t("当前范围暂无标签")}
         </p>
       )}
     </section>
@@ -180,7 +185,7 @@ export function PaperTagFilterButton({
           render={
             trigger ? (
               cloneElement(trigger, {
-                "aria-label": "按标签筛选",
+                "aria-label": t("按标签筛选"),
                 variant: count ? "secondary" : "ghost",
               })
             ) : (
@@ -188,18 +193,22 @@ export function PaperTagFilterButton({
                 variant={count ? "secondary" : "ghost"}
                 size="xs"
                 className="max-w-full min-w-0 px-1.5"
-                aria-label="按标签筛选"
-                title={count ? `筛选标签 · 已选 ${count} 个` : "筛选标签"}
+                aria-label={t("按标签筛选")}
+                title={
+                  count
+                    ? t("筛选标签 · 已选 {{count}} 个", { count })
+                    : t("筛选标签")
+                }
               />
             )
           }
         >
-          <span className="truncate">标签</span>
+          <span className="truncate">{t("标签")}</span>
         </PopoverTrigger>
         <PopoverContent
           align="start"
           className="w-64"
-          aria-label="标签筛选条件"
+          aria-label={t("标签筛选条件")}
           finalFocus={removing ? false : undefined}
         >
           <PaperTagFilter

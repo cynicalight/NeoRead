@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { BookOpenText, Info, Settings2 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import { version } from "../../desktop/package.json";
@@ -20,7 +21,7 @@ export function SidebarAppActions({
         onClick={onSettings}
       >
         <Settings2 aria-hidden="true" />
-        设置
+        {t("设置")}
       </Button>
       {onGuide && (
         <Button
@@ -30,18 +31,19 @@ export function SidebarAppActions({
           onClick={onGuide}
         >
           <BookOpenText aria-hidden="true" className="size-4" />
-          指南
+          {t("指南")}
         </Button>
       )}
       <Button
         variant="ghost"
         className="nav-item"
-        aria-label="关于 NeoRead"
+        aria-label={t("关于 NeoRead")}
         onClick={onAbout}
       >
         <Info aria-hidden="true" className="size-4" />
         <span>
-          关于 <span className="text-muted-foreground/70">({version})</span>
+          {t("关于")}{" "}
+          <span className="text-muted-foreground/70">({version})</span>
         </span>
       </Button>
     </>

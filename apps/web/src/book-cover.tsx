@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useState } from "react";
 import { create } from "zustand";
 import type { Document } from "@neoread/core";
@@ -73,7 +74,7 @@ export async function renderPDFCover(
     }).promise;
     return await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob(
-        (blob) => (blob ? resolve(blob) : reject(new Error("封面渲染失败"))),
+        (blob) => (blob ? resolve(blob) : reject(new Error(t("封面渲染失败")))),
         "image/jpeg",
         0.85,
       ),

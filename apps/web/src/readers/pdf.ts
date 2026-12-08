@@ -45,6 +45,7 @@ import { resolvePDFCitation } from "./pdf-citations";
 import { pdfObjectColors } from "./pdf-dark-mode";
 import { defaultTheme, installPDFMathFontText } from "@neoread/core";
 import { pdfCanvasDocument } from "../pdf-canvas-options";
+import { t } from "../i18n";
 pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
 /** Milliseconds without zoom input before the pages take the previewed scale. */
 const zoomSettle = 200;
@@ -1030,7 +1031,8 @@ export class PDFReaderAdapter implements ReaderAdapter {
     theme: ReaderTheme = this.theme,
   ): Promise<Blob> {
     const block = this.blockData.find((item) => item.id === blockId);
-    if (!block || !this.pdf || this.disposed) throw new Error("图片位置不可用");
+    if (!block || !this.pdf || this.disposed)
+      throw new Error(t("图片位置不可用"));
     signal.throwIfAborted();
     const page = await this.pdf.getPage(block.page);
     signal.throwIfAborted();
@@ -1071,7 +1073,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
       return await new Promise<Blob>((resolve, reject) =>
         canvas.toBlob(
           (blob) =>
-            blob ? resolve(blob) : reject(new Error("无法生成原图预览")),
+            blob ? resolve(blob) : reject(new Error(t("无法生成原图预览"))),
           "image/png",
         ),
       );

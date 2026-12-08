@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
 import { forgetLibraryDocuments, refreshLibrary, refreshTrash } from "./store";
@@ -59,13 +60,20 @@ export async function restoreLibraryDocuments(ids: string[]) {
 export async function trashWithUndo(ids: string[]) {
   const result = await removeLibraryDocuments(ids);
   if (result.deleted.length)
-    toast.success(`已将 ${result.deleted.length} 份移到回收站`, {
-      action: {
-        label: "撤销",
-        onClick: () => void restoreLibraryDocuments(result.deleted),
+    toast.success(
+      t("已将 {{count}} 份移到回收站", { count: result.deleted.length }),
+      {
+        action: {
+          label: t("撤销"),
+          onClick: () => void restoreLibraryDocuments(result.deleted),
+        },
       },
-    });
+    );
   if (result.failed.length)
-    toast.error(`${result.failed.length} 份未能移到回收站，已保留，可重试`);
+    toast.error(
+      t("{{count}} 份未能移到回收站，已保留，可重试", {
+        count: result.failed.length,
+      }),
+    );
   return result;
 }

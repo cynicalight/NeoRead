@@ -3,6 +3,7 @@ import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics"
 import { reportDiagnostic } from "./diagnostics";
 import { DiagnosticExport } from "./DiagnosticExport";
 import { Button } from "@neoread/ui/components/button";
+import { t } from "./i18n";
 
 type Props = { fallback: ReactNode; resetKey?: unknown; children?: ReactNode };
 type State = { failed: boolean; resetKey: unknown };
@@ -42,14 +43,14 @@ export function AppCrash() {
       role="alert"
       className="flex h-screen flex-col items-center justify-center gap-3 text-sm [-webkit-app-region:drag]"
     >
-      <p>界面出现错误</p>
+      <p>{t("界面出现错误")}</p>
       <Button
         variant="outline"
         size="sm"
         className="[-webkit-app-region:no-drag]"
         onClick={() => location.reload()}
       >
-        重新加载
+        {t("重新加载")}
       </Button>
       <DiagnosticExport />
     </div>

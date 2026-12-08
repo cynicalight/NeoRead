@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { RadioGroup, RadioGroupItem } from "@neoread/ui/components/radio-group";
 
 export const primaryLanguageLabels = {
@@ -19,7 +20,7 @@ export function PrimaryLanguagePicker({
 }) {
   return (
     <RadioGroup
-      aria-label="首语言"
+      aria-label={t("首语言")}
       value={value}
       className="grid-cols-2"
       onValueChange={(next) => {

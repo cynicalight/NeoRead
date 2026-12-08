@@ -85,23 +85,50 @@ import { PaperAttachments } from "./PaperAttachments";
 import { PaperNotes } from "./PaperNotes";
 import { conferenceVenue } from "./conferences";
 import { ExpandToggle } from "../ExpandToggle";
+import { t } from "../i18n";
 
 const fieldLabels: Partial<Record<PaperMetadataField, string>> = {
-  date: "日期",
-  venue: "出处",
-  venueShort: "出处简称",
-  volume: "卷",
-  issue: "期",
-  pages: "页码",
-  publisher: "出版者",
+  get date() {
+    return t("日期");
+  },
+  get venue() {
+    return t("出处");
+  },
+  get venueShort() {
+    return t("出处简称");
+  },
+  get volume() {
+    return t("卷");
+  },
+  get issue() {
+    return t("期");
+  },
+  get pages() {
+    return t("页码");
+  },
+  get publisher() {
+    return t("出版者");
+  },
   doi: "DOI",
   arxiv: "arXiv",
-  url: "链接",
-  affiliation: "单位",
-  shortTitle: "短标题",
-  translatedTitle: "译名",
-  remark: "备注",
-  abstract: "摘要",
+  get url() {
+    return t("链接");
+  },
+  get affiliation() {
+    return t("单位");
+  },
+  get shortTitle() {
+    return t("短标题");
+  },
+  get translatedTitle() {
+    return t("译名");
+  },
+  get remark() {
+    return t("备注");
+  },
+  get abstract() {
+    return t("摘要");
+  },
 };
 const optionalFields: PaperMetadataField[] = [
   "volume",
@@ -113,12 +140,20 @@ const optionalFields: PaperMetadataField[] = [
 ];
 
 const placeholders: Partial<Record<PaperMetadataField, string>> = {
-  date: "2024 或 2024-05-17",
-  doi: "10.xxxx/… 或 doi.org 链接",
+  get date() {
+    return t("2024 或 2024-05-17");
+  },
+  get doi() {
+    return t("10.xxxx/… 或 doi.org 链接");
+  },
   arxiv: "2401.01234",
   url: "https://",
-  remark: "备注",
-  translatedTitle: "添加译名",
+  get remark() {
+    return t("备注");
+  },
+  get translatedTitle() {
+    return t("添加译名");
+  },
 };
 
 function saveField(doc: Document, key: PaperMetadataField, value: unknown) {
@@ -212,19 +247,19 @@ export function PaperDetail({
   const pinKey = `doc:${doc.id}`;
   const pinned = !!prefs.pinned?.includes(pinKey);
   const abstractLabel = editingAbstract
-    ? "完成"
+    ? t("完成")
     : m.abstract
-      ? "编辑摘要"
-      : "添加摘要";
+      ? t("编辑摘要")
+      : t("添加摘要");
   return (
-    <aside className="paper-detail" aria-label="论文详情">
+    <aside className="paper-detail" aria-label={t("论文详情")}>
       <Dialog open={snapshotOpen} onOpenChange={setSnapshotOpen}>
         <DialogContent className="max-w-5xl h-[85vh] flex flex-col">
           <DialogHeader>
-            <DialogTitle>来源网页快照</DialogTitle>
+            <DialogTitle>{t("来源网页快照")}</DialogTitle>
           </DialogHeader>
           <iframe
-            title="来源网页快照"
+            title={t("来源网页快照")}
             sandbox="allow-popups"
             className="min-h-0 flex-1 w-full rounded border"
             src={
@@ -240,7 +275,7 @@ export function PaperDetail({
         <Textarea
           key={`${doc.id}:${doc.title}`}
           rows={1}
-          aria-label="标题"
+          aria-label={t("标题")}
           className="paper-title-input"
           defaultValue={doc.title}
           onBlur={(e) => {
@@ -265,7 +300,9 @@ export function PaperDetail({
               variant="ghost"
               size="sm"
               className="paper-title-suggestion-apply"
-              aria-label={`应用 AI 建议标题：${m.suggestedTitle}`}
+              aria-label={t("应用 AI 建议标题：{{title}}", {
+                title: m.suggestedTitle,
+              })}
               title={m.suggestedTitle}
               disabled={lookingUp}
               onClick={() => {
@@ -280,13 +317,15 @@ export function PaperDetail({
                 })().finally(() => setLookingUp(false));
               }}
             >
-              <span>AI 建议：{m.suggestedTitle}</span>
+              <span>
+                {t("AI 建议：{{title}}", { title: m.suggestedTitle })}
+              </span>
             </Button>
             <Button
               variant="destructive-ghost"
               size="icon"
               className="paper-title-suggestion-dismiss"
-              aria-label="删除 AI 建议标题"
+              aria-label={t("删除 AI 建议标题")}
               onClick={() =>
                 void patchPapers([[doc, { metadata: { suggestedTitle: "" } }]])
               }
@@ -297,7 +336,9 @@ export function PaperDetail({
         )}
         <Button className="paper-detail-open" onClick={() => actions.open(doc)}>
           <BookOpen />
-          {percent > 1 ? `继续阅读 · ${percent}%` : "开始阅读"}
+          {percent > 1
+            ? t("继续阅读 · {{percent}}%", { percent })
+            : t("开始阅读")}
         </Button>
         <div className="paper-detail-actions">
           <DropdownMenu>
@@ -313,8 +354,8 @@ export function PaperDetail({
           <Button
             size="sm"
             variant="outline"
-            aria-label={doc.favorite ? "取消星标" : "加星标"}
-            title={doc.favorite ? "取消星标" : "加星标"}
+            aria-label={doc.favorite ? t("取消星标") : t("加星标")}
+            title={doc.favorite ? t("取消星标") : t("加星标")}
             aria-pressed={doc.favorite}
             onClick={() => void setStarred([doc], !doc.favorite)}
           >
@@ -325,8 +366,8 @@ export function PaperDetail({
           <Button
             size="sm"
             variant="outline"
-            aria-label={pinned ? "取消置顶" : "置顶到侧栏"}
-            title={pinned ? "取消置顶" : "置顶到侧栏"}
+            aria-label={pinned ? t("取消置顶") : t("置顶到侧栏")}
+            title={pinned ? t("取消置顶") : t("置顶到侧栏")}
             aria-pressed={pinned}
             onClick={() =>
               void savePaperPreferences((p) => togglePinned(p, pinKey))
@@ -337,7 +378,11 @@ export function PaperDetail({
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <Button size="sm" variant="outline" aria-label="更多操作" />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={t("更多操作")}
+                />
               }
             >
               <MoreHorizontal />
@@ -352,7 +397,7 @@ export function PaperDetail({
                   snapshotAvailable && (
                     <DropdownMenuItem onClick={() => setSnapshotOpen(true)}>
                       <Globe />
-                      查看网页快照
+                      {t("查看网页快照")}
                     </DropdownMenuItem>
                   )
                 }
@@ -361,11 +406,11 @@ export function PaperDetail({
           </DropdownMenu>
         </div>
         <dl className="paper-fields">
-          <dt>备注</dt>
+          <dt>{t("备注")}</dt>
           <dd>
             <Field doc={doc} name="remark" multiline />
           </dd>
-          <dt>分类</dt>
+          <dt>{t("分类")}</dt>
           <dd>
             <FolderChips
               doc={doc}
@@ -373,34 +418,36 @@ export function PaperDetail({
               onNew={() => actions.newCategory([doc])}
             />
           </dd>
-          <dt>标签</dt>
+          <dt>{t("标签")}</dt>
           <dd>
             <TagChips doc={doc} onAdd={() => actions.newTag([doc])} />
           </dd>
         </dl>
         <div className="paper-fields-heading">
-          <h3>论文信息</h3>
+          <h3>{t("论文信息")}</h3>
           {m.lookup === "pending" && (
-            <span className="text-xs text-muted-foreground">等待自动查找</span>
+            <span className="text-xs text-muted-foreground">
+              {t("等待自动查找")}
+            </span>
           )}
           <Button
             size="xs"
             variant="ghost"
             className="ml-auto"
             disabled={lookingUp}
-            title="按 DOI、arXiv 编号或标题查找"
+            title={t("按 DOI、arXiv 编号或标题查找")}
             onClick={() => {
               setLookingUp(true);
               void lookupPaper(doc).finally(() => setLookingUp(false));
             }}
           >
             {lookingUp ? <Loader2 className="animate-spin" /> : <RefreshCw />}
-            查找论文信息
+            {t("查找论文信息")}
           </Button>
         </div>
         <dl className="paper-fields">
           <FieldRow doc={doc} name="translatedTitle" />
-          <dt>类型</dt>
+          <dt>{t("类型")}</dt>
           <dd>
             <Select
               value={m.itemType || ""}
@@ -408,9 +455,13 @@ export function PaperDetail({
                 if (value) void saveField(doc, "itemType", value);
               }}
             >
-              <SelectTrigger size="sm" aria-label="论文类型" className="w-full">
+              <SelectTrigger
+                size="sm"
+                aria-label={t("论文类型")}
+                className="w-full"
+              >
                 <SelectValue>
-                  {m.itemType ? itemTypeLabels[m.itemType] : "未设置"}
+                  {m.itemType ? itemTypeLabels[m.itemType] : t("未设置")}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -422,7 +473,7 @@ export function PaperDetail({
               </SelectContent>
             </Select>
           </dd>
-          <dt>作者</dt>
+          <dt>{t("作者")}</dt>
           <dd>
             <AuthorChips doc={doc} />
           </dd>
@@ -431,14 +482,14 @@ export function PaperDetail({
           <FieldRow doc={doc} name="venueShort" />
           <FieldRow doc={doc} name="doi" />
           <FieldRow doc={doc} name="arxiv" />
-          <dt>链接</dt>
+          <dt>{t("链接")}</dt>
           <dd className="flex items-center gap-1">
             <Field doc={doc} name="url" />
             {link && (
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label="打开论文主页"
+                aria-label={t("打开论文主页")}
                 title={link}
                 onClick={() => openLink(link)}
               >
@@ -451,15 +502,16 @@ export function PaperDetail({
             .map((name) => (
               <FieldRow key={name} doc={doc} name={name} />
             ))}
-          <dt>添加于</dt>
+          <dt>{t("添加于")}</dt>
           <dd className="paper-field-static">
             {relativeTime(doc.createdAt)}
-            {wasOpened(doc) && ` · 上次打开 ${relativeTime(doc.lastOpenedAt)}`}
+            {wasOpened(doc) &&
+              ` · ${t("上次打开 {{time}}", { time: relativeTime(doc.lastOpenedAt) })}`}
           </dd>
         </dl>
         <section className="paper-abstract">
           <div className="flex items-center justify-between">
-            <h3>摘要</h3>
+            <h3>{t("摘要")}</h3>
             <Button
               size="icon-xs"
               variant="ghost"
@@ -520,8 +572,8 @@ function AuthorChips({ doc }: { doc: Document }) {
     <Input
       key={`edit-${index}`}
       autoFocus
-      aria-label={index < creators.length ? "编辑作者" : "添加作者"}
-      placeholder="姓, 名"
+      aria-label={index < creators.length ? t("编辑作者") : t("添加作者")}
+      placeholder={t("姓, 名")}
       defaultValue={value}
       className="paper-chip-input"
       onKeyDown={(e) => {
@@ -537,7 +589,7 @@ function AuthorChips({ doc }: { doc: Document }) {
     />
   );
   return (
-    <div className="paper-chips" aria-label="作者">
+    <div className="paper-chips" aria-label={t("作者")}>
       {creators.map((c, index) =>
         editing === index ? (
           input(index, formatCreators([c]))
@@ -545,9 +597,9 @@ function AuthorChips({ doc }: { doc: Document }) {
           <Chip
             key={index}
             label={creatorName(c)}
-            title="单击复制，双击编辑"
-            removeLabel={`删除作者 ${creatorName(c)}`}
-            onClick={() => void copyText(creatorName(c), "已复制作者")}
+            title={t("单击复制，双击编辑")}
+            removeLabel={t("删除作者 {{name}}", { name: creatorName(c) })}
+            onClick={() => void copyText(creatorName(c), t("已复制作者"))}
             onDoubleClick={() => setEditing(index)}
             onRemove={() => save(creators.filter((_, i) => i !== index))}
           />
@@ -560,7 +612,7 @@ function AuthorChips({ doc }: { doc: Document }) {
           size="icon-xs"
           variant="ghost"
           className="rounded-full"
-          aria-label="添加作者"
+          aria-label={t("添加作者")}
           onClick={() => setEditing(creators.length)}
         >
           <Plus />
@@ -623,13 +675,13 @@ function FolderChips({
   const inside = (name: string) =>
     doc.folders.some((f) => f.toLowerCase() === name.toLowerCase());
   return (
-    <div className="paper-chips paper-folder-chips" aria-label="分类">
+    <div className="paper-chips paper-folder-chips" aria-label={t("分类")}>
       {doc.folders.map((folder) => (
         <Chip
           key={folder}
           label={folder.replaceAll("/", " / ")}
-          title={`打开“${categoryLeaf(folder)}”`}
-          removeLabel={`移出分类 ${folder}`}
+          title={t("打开“{{name}}”", { name: categoryLeaf(folder) })}
+          removeLabel={t("移出分类 {{name}}", { name: folder })}
           onClick={() => setView(`folder:${folder}`)}
           onRemove={() => void removeFromCategory([doc], folder)}
         />
@@ -641,7 +693,7 @@ function FolderChips({
               size="icon-xs"
               variant="ghost"
               className="rounded-full"
-              aria-label="加入分类"
+              aria-label={t("加入分类")}
             />
           }
         >
@@ -668,7 +720,7 @@ function FolderChips({
           )}
           <DropdownMenuItem onClick={onNew}>
             <FolderPlus />
-            新建分类…
+            {t("新建分类…")}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -688,13 +740,17 @@ export function TagChips({
 }) {
   const setView = usePaperUI((s) => s.setView);
   return (
-    <div className="paper-chips paper-tag-chips" aria-label="标签">
+    <div className="paper-chips paper-tag-chips" aria-label={t("标签")}>
       {doc.tags.map((tag) => (
         <Chip
           key={tag}
           label={`#${tag}`}
-          title={`查看带 #${tag} 的${doc.library === "books" ? "图书" : "论文"}`}
-          removeLabel={`删除标签 ${tag}`}
+          title={
+            doc.library === "books"
+              ? t("查看带 #{{tag}} 的图书", { tag })
+              : t("查看带 #{{tag}} 的论文", { tag })
+          }
+          removeLabel={t("删除标签 {{tag}}", { tag })}
           onClick={() => (onSelect ? onSelect(tag) : setView(`tag:${tag}`))}
           onRemove={() => void removeTag([doc], tag)}
         />
@@ -703,7 +759,7 @@ export function TagChips({
         size="icon-xs"
         variant="ghost"
         className="rounded-full"
-        aria-label="添加标签"
+        aria-label={t("添加标签")}
         onClick={onAdd}
       >
         <Plus />

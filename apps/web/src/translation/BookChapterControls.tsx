@@ -14,6 +14,7 @@ import {
   AlertDialogDescription,
   AlertDialogFooter,
 } from "@neoread/ui/components/alert-dialog";
+import { t } from "../i18n";
 
 /**
  * Book translation controls bound to the reader's current chapter: translate,
@@ -84,8 +85,8 @@ export function BookChapterControls({
                 variant="ghost"
                 size="icon-sm"
                 disabled={busy || stale}
-                title="重新翻译本章"
-                aria-label="重新翻译本章"
+                title={t("重新翻译本章")}
+                aria-label={t("重新翻译本章")}
               />
             }
           >
@@ -93,9 +94,9 @@ export function BookChapterControls({
           </AlertDialogTrigger>
           <AlertDialogContent showCloseButton={!busy}>
             <AlertDialogHeader>
-              <AlertDialogTitle>重新翻译本章？</AlertDialogTitle>
+              <AlertDialogTitle>{t("重新翻译本章？")}</AlertDialogTitle>
               <AlertDialogDescription>
-                会用当前模型重新翻译本章，完成前旧译文照常显示。
+                {t("会用当前模型重新翻译本章，完成前旧译文照常显示。")}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter variant="action">
@@ -108,7 +109,7 @@ export function BookChapterControls({
                   })
                 }
               >
-                {busy ? "正在开始…" : "开始重新翻译"}
+                {busy ? t("正在开始…") : t("开始重新翻译")}
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -127,7 +128,7 @@ export function BookChapterControls({
         variant="ghost"
         size="sm"
         disabled={busy || stale || !phase}
-        title={working ? undefined : "翻译本章未译内容"}
+        title={working ? undefined : t("翻译本章未译内容")}
         onClick={() =>
           void act(
             working ? () => api.setAssistance(documentId, "pause") : onRequest,
@@ -135,7 +136,11 @@ export function BookChapterControls({
         }
       >
         {working ? <Pause /> : <Languages />}
-        {working ? "暂停翻译" : action === "paused" ? "继续翻译" : "翻译本章"}
+        {working
+          ? t("暂停翻译")
+          : action === "paused"
+            ? t("继续翻译")
+            : t("翻译本章")}
       </Button>
     </div>
   );

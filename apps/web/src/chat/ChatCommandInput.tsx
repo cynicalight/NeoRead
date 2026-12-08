@@ -9,20 +9,22 @@ import { toast } from "sonner";
 import { CreateSkillDialog } from "./CreateSkillDialog";
 import type { CustomPrompt } from "./custom-prompts";
 import { useCustomPrompts } from "./custom-prompts";
+import { t } from "../i18n";
 
-const commands = [
-  { name: "new", description: "新建会话" },
-  { name: "exit", description: "收起面板" },
-  { name: "prompt", description: "插入常用提示词" },
-  { name: "import", description: "导入本地 PDF 或 EPUB" },
-  { name: "create-skill", description: "创建技能" },
-] as const;
+const commands = () =>
+  [
+    { name: "new", description: t("新建会话") },
+    { name: "exit", description: t("收起面板") },
+    { name: "prompt", description: t("插入常用提示词") },
+    { name: "import", description: t("导入本地 PDF 或 EPUB") },
+    { name: "create-skill", description: t("创建技能") },
+  ] as const;
 const promptPrefix = "/prompt ";
 const slashQuery = /^\/[^\s/]*$/;
 const createSkillRequest = /^\/create-skill\s([\s\S]*)$/i;
 
 type CommandOption =
-  | { kind: "command"; command: (typeof commands)[number] }
+  | { kind: "command"; command: ReturnType<typeof commands>[number] }
   | { kind: "skill"; skill: SkillSummary }
   | { kind: "prompt"; prompt: CustomPrompt };
 
@@ -61,7 +63,8 @@ export function ChatCommandInput({
   const { prompts, loading, error } = useCustomPrompts();
   const createRequest = createSkillRequest.exec(value)?.[1];
   const commandMode =
-    mode === "commands" && (slashQuery.test(value) || createRequest !== undefined);
+    mode === "commands" &&
+    (slashQuery.test(value) || createRequest !== undefined);
   const promptMode = mode === "prompts" && value.startsWith(promptPrefix);
   useEffect(() => () => draftRequest.current?.abort(), []);
 
@@ -91,8 +94,9 @@ export function ChatCommandInput({
         options.push({ kind: "prompt", prompt });
     }
   } else if (commandMode) {
-    for (const command of commands) {
-      if (command.name.startsWith(query)) options.push({ kind: "command", command });
+    for (const command of commands()) {
+      if (command.name.startsWith(query))
+        options.push({ kind: "command", command });
     }
     if (createRequest === undefined) {
       for (const skill of skills) {
@@ -116,7 +120,7 @@ export function ChatCommandInput({
     const controller = new AbortController();
     draftRequest.current = controller;
     setDrafting(true);
-    const notification = toast.loading("正在起草技能…");
+    const notification = toast.loading(t("正在起草技能…"));
     try {
       const draft = await api.draftSkill(
         { documentId, sessionId, request },
@@ -128,7 +132,9 @@ export function ChatCommandInput({
       setSkillDraft(draft);
     } catch (error) {
       if (!controller.signal.aborted) {
-        toast.error(error instanceof Error ? error.message : "无法起草技能。");
+        toast.error(
+          error instanceof Error ? error.message : t("无法起草技能。"),
+        );
         if (inputRef.current?.value === value) setMode("commands");
       }
     } finally {
@@ -178,7 +184,7 @@ export function ChatCommandInput({
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={`移除技能 ${skill}`}
+              aria-label={t("移除技能 {{skill}}", { skill })}
               onClick={() => {
                 onSkillChange(undefined);
                 inputRef.current?.focus();
@@ -191,15 +197,17 @@ export function ChatCommandInput({
       )}
       <div
         role={mode ? "combobox" : undefined}
-        aria-label={mode ? "命令选择" : undefined}
+        aria-label={mode ? t("命令选择") : undefined}
         aria-expanded={mode ? open : undefined}
         aria-controls={open ? listId : undefined}
       >
         <Textarea
           ref={inputRef}
-          aria-label={work ? "向 Work Agent 发送任务" : "向 AI 提问"}
+          aria-label={work ? t("向 Work Agent 发送任务") : t("向 AI 提问")}
           placeholder={
-            work ? "描述要在工作区完成的任务…" : "问一个问题，或引用选中的文字…"
+            work
+              ? t("描述要在工作区完成的任务…")
+              : t("问一个问题，或引用选中的文字…")
           }
           aria-autocomplete={mode ? "list" : undefined}
           aria-haspopup={open ? "listbox" : undefined}
@@ -212,14 +220,22 @@ export function ChatCommandInput({
             const next = event.currentTarget.value;
             onChange(next);
             setActive(0);
-            if (promptMode && next.startsWith(promptPrefix) && !next.includes("\n"))
+            if (
+              promptMode &&
+              next.startsWith(promptPrefix) &&
+              !next.includes("\n")
+            )
               return;
-            const isCommand = slashQuery.test(next) || createSkillRequest.test(next);
+            const isCommand =
+              slashQuery.test(next) || createSkillRequest.test(next);
             setMode(isCommand ? "commands" : null);
           }}
           onKeyDown={(event) => {
             const { key, shiftKey, altKey } = event;
-            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+            if (
+              event.nativeEvent.isComposing ||
+              event.nativeEvent.keyCode === 229
+            ) {
               if (mode && key === "Escape") event.stopPropagation();
               return;
             }
@@ -266,7 +282,7 @@ export function ChatCommandInput({
         anchor={inputRef}
         side="top"
         align="start"
-        aria-label={promptMode ? "常用提示词" : "聊天命令"}
+        aria-label={promptMode ? t("常用提示词") : t("聊天命令")}
         onMouseDown={(event) => event.preventDefault()}
       >
         {options.map((option, index) => {
@@ -290,7 +306,10 @@ export function ChatCommandInput({
               onClick={() => choose(option)}
             >
               {name && (
-                <span className="max-w-1/2 truncate font-medium" title={`/${name}`}>
+                <span
+                  className="max-w-1/2 truncate font-medium"
+                  title={`/${name}`}
+                >
                   /{name}
                 </span>
               )}
@@ -304,9 +323,13 @@ export function ChatCommandInput({
               >
                 {item.description}
               </span>
-              {option.kind === "command" && option.command.name === "prompt" && (
-                <ChevronRight className="size-3 shrink-0" aria-hidden="true" />
-              )}
+              {option.kind === "command" &&
+                option.command.name === "prompt" && (
+                  <ChevronRight
+                    className="size-3 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
             </div>
           );
         })}
@@ -317,8 +340,9 @@ export function ChatCommandInput({
             className="px-2 py-1 text-xs text-muted-foreground"
           >
             {loading
-              ? "正在读取…"
-              : error || (query ? "没有匹配的提示词" : "还没有常用提示词")}
+              ? t("正在读取…")
+              : error ||
+                (query ? t("没有匹配的提示词") : t("还没有常用提示词"))}
           </div>
         )}
       </PopoverListbox>

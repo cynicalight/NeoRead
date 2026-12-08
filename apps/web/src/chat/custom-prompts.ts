@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api, type CustomPrompt } from "@neoread/api";
 import { reportDiagnostic } from "../diagnostics";
+import { t } from "../i18n";
 export type { CustomPrompt } from "@neoread/api";
 export const maxPromptBytes = 16000;
 export const promptBytes = (prompt: string) =>
@@ -78,7 +79,7 @@ export function loadPrompts(): Promise<void> {
       preferences = await api.customPromptPreferences();
     } catch {
       diagnostic("chat.prompts.load_failed", "server_read_failed");
-      publish({ error: "常用提示词读取失败，请重试。" });
+      publish({ error: t("常用提示词读取失败，请重试。") });
       return;
     }
     if (
@@ -89,7 +90,7 @@ export function loadPrompts(): Promise<void> {
       ("prompts" in preferences && !isPrompts(preferences.prompts))
     ) {
       diagnostic("chat.prompts.load_failed", "server_data_invalid");
-      publish({ error: "常用提示词读取失败，原数据已保留。" });
+      publish({ error: t("常用提示词读取失败，原数据已保留。") });
       return;
     }
     if (preferences.prompts !== undefined) {
@@ -100,13 +101,13 @@ export function loadPrompts(): Promise<void> {
     try {
       legacy = readLegacy();
     } catch {
-      publish({ error: "常用提示词读取失败，原数据已保留。" });
+      publish({ error: t("常用提示词读取失败，原数据已保留。") });
       return;
     }
     publish({ prompts: legacy ?? [], loaded: true });
     if (legacy !== undefined && !(await savePrompts(legacy))) {
       publish({
-        error: "常用提示词同步未完成，原数据已保留，请重试或编辑后保存。",
+        error: t("常用提示词同步未完成，原数据已保留，请重试或编辑后保存。"),
       });
     }
   })().finally(() => {

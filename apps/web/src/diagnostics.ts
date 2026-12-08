@@ -5,6 +5,7 @@ import {
   type DiagnosticEvent,
 } from "../../../packages/neoread-core/src/diagnostics";
 import { version } from "../../desktop/package.json";
+import { t } from "./i18n";
 
 let pending = Promise.resolve();
 let token = "";
@@ -68,7 +69,8 @@ export async function exportDiagnostics(): Promise<boolean> {
   const response = await fetch("/api/diagnostics/export", {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!response.ok) throw new Error("无法导出日志，请确认本地服务仍在运行。");
+  if (!response.ok)
+    throw new Error(t("无法导出日志，请确认本地服务仍在运行。"));
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement("a");
   link.href = url;

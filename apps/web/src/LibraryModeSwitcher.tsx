@@ -6,6 +6,7 @@ import {
   type LucideProps,
 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
+import { t } from "./i18n";
 
 /**
  * lucide's `square-text`, which the pinned lucide-react predates. Keep the
@@ -28,15 +29,27 @@ export const libraryModes: Record<
   }
 > = {
   papers: {
-    label: "论文库",
-    description: "论文、论文信息与引用",
-    short: "文库",
+    get label() {
+      return t("论文库");
+    },
+    get description() {
+      return t("论文、论文信息与引用");
+    },
+    get short() {
+      return t("文库");
+    },
     icon: SquareText,
   },
   books: {
-    label: "图书库",
-    description: "EPUB 与 PDF 书籍、文章",
-    short: "书库",
+    get label() {
+      return t("图书库");
+    },
+    get description() {
+      return t("EPUB 与 PDF 书籍、文章");
+    },
+    get short() {
+      return t("书库");
+    },
     icon: Book,
   },
 };
@@ -54,7 +67,10 @@ export function LibraryModeSwitcher({
     <Button
       variant="ghost"
       className="library-mode-trigger"
-      aria-label={`切换到${libraryModes[next].short}，当前为${libraryModes[mode].short}`}
+      aria-label={t("切换到{{next}}，当前为{{current}}", {
+        next: libraryModes[next].short,
+        current: libraryModes[mode].short,
+      })}
       onClick={() => onChange(next)}
     >
       {/* Remounts on each switch so the new name plays the scale-in. */}

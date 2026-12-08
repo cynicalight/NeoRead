@@ -36,7 +36,9 @@ function Toaster({ style, toastOptions, ...props }: ToasterProps) {
       }}
       toastOptions={{
         unstyled: true,
-        closeButtonAriaLabel: "关闭",
+        closeButtonAriaLabel: document.documentElement.lang.startsWith("en")
+          ? "Close"
+          : "关闭",
         ...toastOptions,
         classNames: {
           // DOM order is close, icon, content(title, description), buttons;

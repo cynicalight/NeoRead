@@ -1,3 +1,4 @@
+import { locale, t } from "./i18n";
 import { useEffect, useState } from "react";
 import type {
   Document,
@@ -15,32 +16,35 @@ import {
   DialogDescription,
 } from "@neoread/ui/components/dialog";
 
-export const usageStageLabels: Record<string, string> = {
-  chat: "聊天",
-  overview: "概要生成",
-  settling: "图片识别",
-  translating: "正文翻译",
-};
-const providers: Record<string, string> = {
+export const usageStageLabels = (): Record<string, string> => ({
+  chat: t("聊天"),
+  overview: t("概要生成"),
+  settling: t("图片识别"),
+  translating: t("正文翻译"),
+});
+const providers = (): Record<string, string> => ({
   codex: "Codex",
   claude: "Claude Code",
   kimi: "Kimi Code",
   api: "API",
-  "text-api": "文字 API",
-  "image-api": "图片 API",
-};
-const count = (value: number) => value.toLocaleString("zh-CN");
+  "text-api": t("文字 API"),
+  "image-api": t("图片 API"),
+});
+const count = (value: number) => value.toLocaleString(locale());
 export function usageDuration(ms: number) {
   const seconds = Math.floor(ms / 1000);
   return seconds < 60
-    ? `${seconds} 秒`
-    : `${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`;
+    ? t("{{seconds}} 秒", { seconds })
+    : t("{{minutes}} 分 {{seconds}} 秒", {
+        minutes: Math.floor(seconds / 60),
+        seconds: seconds % 60,
+      });
 }
 function sumOptional(a: number | null, b: number | null) {
   return a === null && b === null ? null : (a ?? 0) + (b ?? 0);
 }
 function detail(value: number | null) {
-  return value === null ? "未返回" : count(value);
+  return value === null ? t("未返回") : count(value);
 }
 function add(a: TokenCounts, b: TokenCounts): TokenCounts {
   return {
@@ -92,53 +96,61 @@ export function UsageDetails({ report }: { report: ProcessingUsage }) {
     <div className="processing-usage">
       <dl className="usage-totals">
         <div>
-          <dt>已记录总量</dt>
+          <dt>{t("已记录总量")}</dt>
           <dd>
             {known
               ? `${count(report.total.totalTokens)} tokens`
               : report.calls.length
-                ? "用量未知"
-                : "暂无记录"}
+                ? t("用量未知")
+                : t("暂无记录")}
           </dd>
         </div>
         <div>
-          <dt>输入</dt>
+          <dt>{t("输入")}</dt>
           <dd>{known ? count(report.total.inputTokens) : "—"}</dd>
         </div>
         <div>
-          <dt>输出</dt>
+          <dt>{t("输出")}</dt>
           <dd>{known ? count(report.total.outputTokens) : "—"}</dd>
         </div>
         <div>
-          <dt>累计耗时</dt>
+          <dt>{t("累计耗时")}</dt>
           <dd>
-            {report.elapsedMs ? usageDuration(report.elapsedMs) : "未记录"}
+            {report.elapsedMs ? usageDuration(report.elapsedMs) : t("未记录")}
           </dd>
         </div>
       </dl>
       {!report.historyComplete && (
-        <p className="usage-note">仅统计近期开启记录后的用量。</p>
+        <p className="usage-note">{t("仅统计近期开启记录后的用量。")}</p>
       )}
       {!!report.unknownCalls && (
         <p className="usage-note">
-          {report.unknownCalls} 次调用未返回用量，总量可能不完整。
+          {t("{{count}} 次调用未返回用量，总量可能不完整。", {
+            count: report.unknownCalls,
+          })}
         </p>
       )}
       {!!report.partialCalls && (
         <p className="usage-note">
-          {report.partialCalls}{" "}
-          次未完成调用返回了部分用量，已计入；实际消耗可能更高。
+          {t(
+            "{{count}} 次未完成调用返回了部分用量，已计入；实际消耗可能更高。",
+            {
+              count: report.partialCalls,
+            },
+          )}
         </p>
       )}
       <div className="usage-table-scroll">
         <table className="usage-table">
-          <caption className="sr-only">各阶段与模型的 token 用量</caption>
+          <caption className="sr-only">
+            {t("各阶段与模型的 token 用量")}
+          </caption>
           <thead>
             <tr>
-              <th>阶段</th>
-              <th>输入</th>
-              <th>输出</th>
-              <th>总量</th>
+              <th>{t("阶段")}</th>
+              <th>{t("输入")}</th>
+              <th>{t("输出")}</th>
+              <th>{t("总量")}</th>
             </tr>
           </thead>
           <tbody>
@@ -181,11 +193,13 @@ export function UsageDetails({ report }: { report: ProcessingUsage }) {
         </table>
       </div>
       <p className="usage-note">
-        共请求 {report.calls.length} 次（失败 {report.failedCalls}{" "}
-        次），含重试。
+        {t("共请求 {{calls}} 次（失败 {{failed}} 次），含重试。", {
+          calls: report.calls.length,
+          failed: report.failedCalls,
+        })}
       </p>
       <p className="usage-note">
-        缓存与思考部分已包含在总量内，不重复计算。
+        {t("缓存与思考部分已包含在总量内，不重复计算。")}
       </p>
     </div>
   );
@@ -210,14 +224,20 @@ function StageRows({
       <tr className="usage-stage">
         <td colSpan={4}>
           <details className="usage-models">
-            <summary aria-label={`${usageStageLabels[stage]}模型调用详情`}>
+            <summary
+              aria-label={t("{{stage}}模型调用详情", {
+                stage: usageStageLabels()[stage],
+              })}
+            >
               <span className="usage-stage-name">
-                {usageStageLabels[stage]}
+                {usageStageLabels()[stage]}
                 <small>
                   {usageDuration(duration)} ·{" "}
                   {stage === "chat" &&
-                    `${new Set(calls.map((call) => call.target)).size} 次提问 · `}
-                  {calls.length} 次调用
+                    `${t("{{count}} 次提问", {
+                      count: new Set(calls.map((call) => call.target)).size,
+                    })} · `}
+                  {t("{{count}} 次调用", { count: calls.length })}
                 </small>
               </span>
               <span>{known ? count(tokens.inputTokens) : "—"}</span>
@@ -226,12 +246,12 @@ function StageRows({
                 {known
                   ? count(tokens.totalTokens)
                   : calls.length
-                    ? "未知"
-                    : "未记录"}
+                    ? t("未知")
+                    : t("未记录")}
               </span>
             </summary>
             {groups.length === 0 ? (
-              <p className="usage-note">暂无模型调用记录。</p>
+              <p className="usage-note">{t("暂无模型调用记录。")}</p>
             ) : (
               groups.map((group) => {
                 const linked = calls.filter(
@@ -270,79 +290,93 @@ function StageRows({
                   <section
                     className="usage-model"
                     key={`${group.provider}:${group.model}`}
-                    aria-label={`${group.model || "未知模型"} 调用统计`}
+                    aria-label={t("{{model}} 调用统计", {
+                      model: group.model || t("未知模型"),
+                    })}
                   >
                     <div className="usage-model-heading">
-                      <strong>{group.model || "未知模型"}</strong>
-                      <span>{providers[group.provider] || group.provider}</span>
+                      <strong>{group.model || t("未知模型")}</strong>
+                      <span>
+                        {providers()[group.provider] || group.provider}
+                      </span>
                     </div>
                     <dl className="usage-model-metrics">
                       <div>
-                        <dt>调用次数</dt>
+                        <dt>{t("调用次数")}</dt>
                         <dd>{group.calls}</dd>
                       </div>
                       <div>
-                        <dt>成功</dt>
+                        <dt>{t("成功")}</dt>
                         <dd>{complete}</dd>
                       </div>
                       <div>
-                        <dt>未成功</dt>
+                        <dt>{t("未成功")}</dt>
                         <dd>{failed}</dd>
                       </div>
                       <div>
-                        <dt>进行中</dt>
+                        <dt>{t("进行中")}</dt>
                         <dd>{running}</dd>
                       </div>
                       <div>
-                        <dt>输入 token</dt>
+                        <dt>{t("输入 token")}</dt>
                         <dd>
-                          {known ? count(group.tokens.inputTokens) : "未知"}
+                          {known ? count(group.tokens.inputTokens) : t("未知")}
                         </dd>
                       </div>
                       <div>
-                        <dt>输出 token</dt>
+                        <dt>{t("输出 token")}</dt>
                         <dd>
-                          {known ? count(group.tokens.outputTokens) : "未知"}
+                          {known ? count(group.tokens.outputTokens) : t("未知")}
                         </dd>
                       </div>
                       <div>
-                        <dt>总 token</dt>
+                        <dt>{t("总 token")}</dt>
                         <dd>
-                          {known ? count(group.tokens.totalTokens) : "未知"}
+                          {known ? count(group.tokens.totalTokens) : t("未知")}
                         </dd>
                       </div>
                       <div>
-                        <dt>关联调用累计耗时</dt>
+                        <dt>{t("关联调用累计耗时")}</dt>
                         <dd>
-                          {finished.length ? usageDuration(duration) : "未记录"}
+                          {finished.length
+                            ? usageDuration(duration)
+                            : t("未记录")}
                         </dd>
                       </div>
                       <div>
-                        <dt>缓存读取 token</dt>
+                        <dt>{t("缓存读取 token")}</dt>
                         <dd>{detail(group.tokens.cachedInputTokens)}</dd>
                       </div>
                       <div>
-                        <dt>缓存写入 token</dt>
+                        <dt>{t("缓存写入 token")}</dt>
                         <dd>{detail(group.tokens.cacheWriteInputTokens)}</dd>
                       </div>
                       <div>
-                        <dt>推理 token</dt>
+                        <dt>{t("推理 token")}</dt>
                         <dd>{detail(group.tokens.reasoningOutputTokens)}</dd>
                       </div>
                       <div>
-                        <dt>用量未知</dt>
-                        <dd>{group.unknownCalls} 次</dd>
+                        <dt>{t("用量未知")}</dt>
+                        <dd>
+                          {t("{{count}} 次", { count: group.unknownCalls })}
+                        </dd>
                       </div>
                     </dl>
                     {!!partial && (
                       <p className="usage-note">
-                        {partial} 次调用的用量可能不完整。
+                        {t("{{count}} 次调用的用量可能不完整。", {
+                          count: partial,
+                        })}
                       </p>
                     )}
                     {finished.length < linked.length && (
                       <p className="usage-note">
-                        {linked.length - finished.length}{" "}
-                        次调用未记录结束时间，累计耗时可能不完整。
+                        {t(
+                          "{{count}} 次调用未记录结束时间，累计耗时可能不完整。",
+                          {
+                            count: linked.length - finished.length,
+                          },
+                        )}
                       </p>
                     )}
                   </section>
@@ -407,7 +441,7 @@ export function ProcessingUsageDialog({
     >
       <DialogContent className="usage-dialog">
         <DialogHeader>
-          <DialogTitle>用量统计</DialogTitle>
+          <DialogTitle>{t("用量统计")}</DialogTitle>
           <DialogDescription>{document?.title}</DialogDescription>
         </DialogHeader>
         {error && (
@@ -418,14 +452,14 @@ export function ProcessingUsageDialog({
               size="sm"
               onClick={() => setRetry((value) => value + 1)}
             >
-              重新加载
+              {t("重新加载")}
             </Button>
           </div>
         )}
         {report ? (
           <UsageDetails report={report} />
         ) : (
-          !error && <p role="status">正在读取统计…</p>
+          !error && <p role="status">{t("正在读取统计…")}</p>
         )}
       </DialogContent>
     </Dialog>

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { DocumentLocation } from "@neoread/core";
 
 /** Keep only a legacy mark's positioned side when its excerpts match uniquely. */
@@ -99,11 +100,11 @@ export function AnnotationQuote({
   return (
     <span className="annotation-quote-pair">
       <span>
-        <span className="annotation-quote-label">原文</span>
+        <span className="annotation-quote-label">{t("原文")}</span>
         <span>{reflowPDFQuote(source)}</span>
       </span>
       <span>
-        <span className="annotation-quote-label">译文</span>
+        <span className="annotation-quote-label">{t("译文")}</span>
         <span>{target}</span>
       </span>
     </span>

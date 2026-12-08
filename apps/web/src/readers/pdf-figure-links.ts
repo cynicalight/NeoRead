@@ -1,5 +1,6 @@
 import type { PDFBlock } from "@neoread/core";
 import { figureReferences, figureTarget } from "./figure-references";
+import { t } from "../i18n";
 
 /** Keep PDF.js spans and their transforms intact; only wrap text inside them. */
 export class PDFFigureLinks {
@@ -99,7 +100,10 @@ export class PDFFigureLinks {
           const link = document.createElement("a");
           link.href = `#neoread-figure-${reference.label}`;
           link.dataset.figureReference = reference.label;
-          link.setAttribute("aria-label", `跳转到 ${reference.text}`);
+          link.setAttribute(
+            "aria-label",
+            t("跳转到 {{text}}", { text: reference.text }),
+          );
           // The canvas supplies visible glyphs. Preserve the invisible text
           // layer, but retain the browser's keyboard focus outline.
           link.style.color = "inherit";

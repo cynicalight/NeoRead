@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 /** Stable diagnostic categories. Never derive log values from exception text. */
 const reasons = {
   snapshot: "load",
@@ -15,7 +16,7 @@ export class PDFExportError extends Error {
     cause?: unknown,
   ) {
     super(
-      cause instanceof Error ? cause.message : "译文 PDF 导出失败，请重试",
+      cause instanceof Error ? cause.message : t("译文 PDF 导出失败，请重试"),
       { cause },
     );
     this.name = "PDFExportError";

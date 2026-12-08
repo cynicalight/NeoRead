@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo } from "react";
 import type { Link, PhrasingContent, Root, Text } from "mdast";
 import { SKIP, visit } from "unist-util-visit";
+import { t } from "../i18n";
 
 // Navigation keys are saved citation keys (server-issued S labels, or the raw
 // blockId of a search_document passage cited directly), or, before an answer
@@ -138,13 +139,13 @@ export function remarkChatCitations({
             ? (raw.slice(1, -1).match(sourceKeys) ?? [])
             : markerParts.slice(1);
         if (!complete) {
-          parts.push(text(generating ? "" : "[引用未完成]"));
+          parts.push(text(generating ? "" : t("[引用未完成]")));
         } else if (
           (!native && kind !== "cite" && kind !== "filecite") ||
           !ids.length ||
           !ids.every((id) => sourceKeyOnly.test(id))
         ) {
-          parts.push(text("[引用不可用]"));
+          parts.push(text(t("[引用不可用]")));
         } else if (
           native &&
           !ids.some((id) => known.has(id)) &&

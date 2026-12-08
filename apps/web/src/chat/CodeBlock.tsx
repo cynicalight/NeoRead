@@ -2,6 +2,7 @@ import { memo, useEffect, useState } from "react";
 import { CopyButton } from "../CopyButton";
 import { copyText } from "./clipboard";
 import type { ThemedToken } from "shiki";
+import { t } from "../i18n";
 // Fine-grained bundle: only these grammars/themes and the engine ship offline.
 
 export default memo(function CodeBlock({
@@ -47,7 +48,7 @@ export default memo(function CodeBlock({
       <div className="code-toolbar">
         <span>{language}</span>
         <CopyButton
-          label="复制代码"
+          label={t("复制代码")}
           onCopy={() => copyText(content.replace(/\n$/, ""))}
         />
       </div>

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import type {
   ProxySettings as Configuration,
@@ -9,7 +10,11 @@ import { Button } from "@neoread/ui/components/button";
 import { Input } from "@neoread/ui/components/input";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 
-const labels = { system: "跟随系统", manual: "手动 HTTP 代理", direct: "直连" };
+const labels = () => ({
+  system: t("跟随系统"),
+  manual: t("手动 HTTP 代理"),
+  direct: t("直连"),
+});
 
 export function ProxySettings({ open }: { open: boolean }) {
   const desktop = window.neoreadDesktop;
@@ -77,7 +82,7 @@ export function ProxySettings({ open }: { open: boolean }) {
     setError("");
     try {
       if (mode === "manual" && !/^\d+$/.test(port.trim()))
-        throw new Error("代理端口应为 1–65535 的整数。");
+        throw new Error(t("代理端口应为 1–65535 的整数。"));
       if (action === "save") {
         const next = await desktop.saveProxySettings!(draft);
         if (current === revision.current) {
@@ -101,7 +106,7 @@ export function ProxySettings({ open }: { open: boolean }) {
       <section>
         <div className="flex items-center gap-3">
           <h3 id="proxy-mode-label" className="shrink-0 text-sm font-medium">
-            代理
+            {t("代理")}
           </h3>
           <Tabs
             className="min-w-0 flex-1"
@@ -118,7 +123,7 @@ export function ProxySettings({ open }: { open: boolean }) {
             }}
           >
             <TabsList aria-labelledby="proxy-mode-label" className="w-full">
-              {Object.entries(labels).map(([value, label]) => (
+              {Object.entries(labels()).map(([value, label]) => (
                 <TabsTrigger
                   key={value}
                   value={value}
@@ -136,15 +141,15 @@ export function ProxySettings({ open }: { open: boolean }) {
             onClick={() => void perform("save")}
           >
             {operation === "save" && <LoaderCircle className="animate-spin" />}
-            保存
+            {t("保存")}
           </Button>
         </div>
         {mode === "manual" && (
           <div className="mt-3 flex gap-3">
             <label className="min-w-0 flex-1 text-xs text-muted-foreground">
-              地址
+              {t("地址")}
               <Input
-                aria-label="代理地址"
+                aria-label={t("代理地址")}
                 className="mt-1"
                 value={host}
                 placeholder="127.0.0.1"
@@ -158,9 +163,9 @@ export function ProxySettings({ open }: { open: boolean }) {
               />
             </label>
             <label className="w-28 shrink-0 text-xs text-muted-foreground">
-              端口
+              {t("端口")}
               <Input
-                aria-label="代理端口"
+                aria-label={t("代理端口")}
                 className="mt-1"
                 value={port}
                 placeholder="7890"
@@ -177,19 +182,19 @@ export function ProxySettings({ open }: { open: boolean }) {
         )}
         {mode === "manual" && (
           <p className="mt-2 text-xs text-muted-foreground">
-            填写代理软件的本地 HTTP 端口（如 7890）。
+            {t("填写代理软件的本地 HTTP 端口（如 7890）。")}
           </p>
         )}
 
         <p className="mt-2 text-xs text-muted-foreground">
           {state?.restartRequired ? (
-            "代理配置已变化，重启 NeoRead 后生效。"
+            t("代理配置已变化，重启 NeoRead 后生效。")
           ) : mode === "system" ? (
             <strong className="font-semibold">
-              切换系统代理后，请重启 NeoRead 再检测。
+              {t("切换系统代理后，请重启 NeoRead 再检测。")}
             </strong>
           ) : (
-            "修改后需保存并重启 NeoRead。"
+            t("修改后需保存并重启 NeoRead。")
           )}
         </p>
         {state?.warning && (
@@ -199,7 +204,7 @@ export function ProxySettings({ open }: { open: boolean }) {
       <section>
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
-            <h3 className="text-sm font-medium">连接检测</h3>
+            <h3 className="text-sm font-medium">{t("连接检测")}</h3>
             <span className="text-xs text-muted-foreground">
               chatgpt.com/robots.txt
             </span>
@@ -212,7 +217,7 @@ export function ProxySettings({ open }: { open: boolean }) {
             onClick={() => void perform("check")}
           >
             {operation === "check" && <LoaderCircle className="animate-spin" />}
-            检测
+            {t("检测")}
           </Button>
         </div>
         {!(
@@ -221,7 +226,7 @@ export function ProxySettings({ open }: { open: boolean }) {
           !state.restartRequired
         ) && (
           <p className="mt-2 text-xs text-muted-foreground">
-            检测上方配置；修改后保存并重启生效。
+            {t("检测上方配置；修改后保存并重启生效。")}
           </p>
         )}
         {result && (
@@ -239,14 +244,18 @@ export function ProxySettings({ open }: { open: boolean }) {
               <p>
                 {result.connected
                   ? result.status && result.status < 400
-                    ? "连接正常"
-                    : `已连通（状态码 ${result.status}）`
-                  : result.message || "连接失败。"}
-                {` · ${result.elapsedMs} ms · ${{ proxy: "经代理", direct: "直连", unknown: "方式未知" }[result.route]}`}
+                    ? t("连接正常")
+                    : t("已连通（状态码 {{status}}）", {
+                        status: result.status,
+                      })
+                  : result.message || t("连接失败。")}
+                {` · ${result.elapsedMs} ms · ${{ proxy: t("经代理"), direct: t("直连"), unknown: t("方式未知") }[result.route]}`}
               </p>
               {result.connected && result.status && result.status >= 400 && (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  代理已连通，但目标网站拒绝了请求，部分服务可能仍无法使用。
+                  {t(
+                    "代理已连通，但目标网站拒绝了请求，部分服务可能仍无法使用。",
+                  )}
                 </p>
               )}
               {result.warning && (

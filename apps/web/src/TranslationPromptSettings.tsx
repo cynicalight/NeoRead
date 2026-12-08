@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useId, useState } from "react";
 import { Button } from "@neoread/ui/components/button";
 import { Textarea } from "@neoread/ui/components/textarea";
@@ -18,7 +19,7 @@ export function TranslationPromptSettings({
     <section>
       <div className="mb-3 flex items-center justify-between gap-3">
         <h3 id={`${id}-title`} className="min-w-0 text-sm font-medium">
-          翻译提示词
+          {t("翻译提示词")}
         </h3>
         <div className="flex shrink-0 gap-2">
           <Button
@@ -29,7 +30,7 @@ export function TranslationPromptSettings({
               if (await onSave("")) setDraft("");
             }}
           >
-            恢复默认
+            {t("恢复默认")}
           </Button>
           <Button
             variant="outline"
@@ -37,7 +38,7 @@ export function TranslationPromptSettings({
             disabled={disabled || draft.trim() === value}
             onClick={() => void onSave(draft.trim())}
           >
-            保存提示词
+            {t("保存提示词")}
           </Button>
         </div>
       </div>
@@ -48,7 +49,7 @@ export function TranslationPromptSettings({
         disabled={disabled}
         maxLength={6000}
         rows={4}
-        placeholder="例如：用自然流畅的中文翻译，保留关键英文术语。"
+        placeholder={t("例如：用自然流畅的中文翻译，保留关键英文术语。")}
       />
     </section>
   );

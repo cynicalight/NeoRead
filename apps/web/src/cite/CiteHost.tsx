@@ -18,6 +18,7 @@ import { librarySource } from "./items";
 import type { CiteCommand, DocumentPort } from "./protocol";
 import type { CiteUI } from "./session";
 import { encodeForVBA } from "./vba";
+import { t } from "../i18n";
 
 type Request =
   | {
@@ -177,7 +178,7 @@ export function CiteHost({ standalone = false }: { standalone?: boolean }) {
       };
       const port: DocumentPort = {
         call: async (operation) => {
-          if (cancelled) throw new Error("文字处理软件已断开");
+          if (cancelled) throw new Error(t("文字处理软件已断开"));
           const word = event.client.startsWith("word-");
           return (await api.citeCall(
             transaction,
@@ -188,7 +189,7 @@ export function CiteHost({ standalone = false }: { standalone?: boolean }) {
       let error = "";
       try {
         if (!commands.includes(event.command as CiteCommand))
-          throw new Error("NeoRead 版本过旧，不支持这个命令");
+          throw new Error(t("NeoRead 版本过旧，不支持这个命令"));
         if (standalone)
           useReaderStore.getState().setDocuments(await api.documents());
         // citeproc loads with the first command, not with the app.
@@ -200,7 +201,7 @@ export function CiteHost({ standalone = false }: { standalone?: boolean }) {
         ).run(event.command as CiteCommand);
       } catch (e) {
         error = (e as Error).message;
-        if (!cancelled) toast.error(`引用操作失败：${error}`);
+        if (!cancelled) toast.error(t("引用操作失败：{{error}}", { error }));
       } finally {
         active.current = null;
         setRequest(null);
@@ -222,7 +223,7 @@ export function CiteHost({ standalone = false }: { standalone?: boolean }) {
       } else if (event.type === "aborted") {
         if (active.current?.transaction === event.transaction) {
           active.current.cancel();
-          toast.info("文字处理软件已断开，本次操作已取消");
+          toast.info(t("文字处理软件已断开，本次操作已取消"));
         }
       } else void run(event);
     };
@@ -281,7 +282,9 @@ export function CiteHost({ standalone = false }: { standalone?: boolean }) {
     >
       <AlertDialogContent showCloseButton>
         <AlertDialogHeader>
-          <AlertDialogTitle>{confirm ? "请确认" : "提示"}</AlertDialogTitle>
+          <AlertDialogTitle>
+            {confirm ? t("请确认") : t("提示")}
+          </AlertDialogTitle>
           <AlertDialogDescription>{request.message}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter variant="action">
@@ -291,7 +294,7 @@ export function CiteHost({ standalone = false }: { standalone?: boolean }) {
             </AlertDialogAction>
           ) : (
             <AlertDialogAction onClick={() => request.resolve()}>
-              好
+              {t("好")}
             </AlertDialogAction>
           )}
         </AlertDialogFooter>

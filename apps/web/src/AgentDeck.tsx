@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { reducedMotion } from "./motion";
 import {
   useEffect,
@@ -174,7 +175,7 @@ function DeckDetail({
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label="返回卡片"
+          aria-label={t("返回卡片")}
           onClick={onBack}
         >
           <ChevronLeft />
@@ -186,18 +187,18 @@ function DeckDetail({
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         <h3 className="px-2 pt-1 pb-2 text-xs text-muted-foreground">
-          最近调用
+          {t("最近调用")}
         </h3>
         {state.error ? (
           <p className="px-2 pb-3 text-sm text-destructive">{state.error}</p>
         ) : !state.calls ? (
           <p className="flex items-center gap-2 px-2 pb-3 text-sm text-muted-foreground">
             <LoaderCircle className="size-4 animate-spin" />
-            正在读取
+            {t("正在读取")}
           </p>
         ) : !state.calls.length ? (
           <p className="px-2 pb-3 text-sm text-muted-foreground">
-            暂无调用记录
+            {t("暂无调用记录")}
           </p>
         ) : (
           <ul>
@@ -210,7 +211,9 @@ function DeckDetail({
                   <span className="flex items-center gap-2">
                     {call.label}
                     {call.failed && (
-                      <span className="text-xs text-destructive">失败</span>
+                      <span className="text-xs text-destructive">
+                        {t("失败")}
+                      </span>
                     )}
                   </span>
                   <span className="block truncate text-xs text-muted-foreground">
@@ -333,7 +336,11 @@ export function AgentDeck({
       const item = items[center];
       if (latest.current.usable(item.id)) selectCentered();
       else {
-        toast.warning(`${item.title} 当前不可用，已回退到上一个 Agent`);
+        toast.warning(
+          t("{{title}} 当前不可用，已回退到上一个 Agent", {
+            title: item.title,
+          }),
+        );
         onFallback(items[anchor.current].id);
       }
       onOpenChange(false);
@@ -534,7 +541,7 @@ export function AgentDeck({
         <Button
           variant="ghost"
           className="absolute inset-0 z-20 h-auto rounded-2xl p-0 hover:bg-transparent dark:hover:bg-transparent"
-          aria-label="展开 Agent 卡片"
+          aria-label={t("展开 Agent 卡片")}
           disabled={disabled}
           data-tour="agent-stack"
           onClick={() => {
@@ -604,7 +611,7 @@ export function AgentDeck({
           data-slot="agent-deck"
           className="fixed inset-0 top-0 left-0 block h-full w-full max-w-none translate-x-0 translate-y-0 gap-0 rounded-none bg-transparent p-0 ring-0 data-open:animate-none data-closed:animate-none [-webkit-app-region:no-drag] sm:max-w-none"
         >
-          <DialogTitle className="sr-only">Agent 卡片</DialogTitle>
+          <DialogTitle className="sr-only">{t("Agent 卡片")}</DialogTitle>
           <div
             className="absolute inset-0 bg-black/10 backdrop-blur-md transition-opacity duration-[420ms] motion-reduce:transition-none dark:bg-black/30"
             style={{ opacity: spread ? 1 : 0 }}
@@ -624,8 +631,8 @@ export function AgentDeck({
             <Button
               variant="secondary"
               size="icon-sm"
-              aria-label="刷新全部状态"
-              title="刷新全部状态"
+              aria-label={t("刷新全部状态")}
+              title={t("刷新全部状态")}
               disabled={refreshing}
               onClick={onRefresh}
             >
@@ -634,7 +641,7 @@ export function AgentDeck({
             <Button
               variant="secondary"
               size="icon-sm"
-              aria-label="收起"
+              aria-label={t("收起")}
               data-tour="agent-deck-close"
               onClick={close}
             >
@@ -726,7 +733,7 @@ export function AgentDeck({
                       role="radio"
                       aria-checked={!!item.selected}
                       aria-disabled={item.status === "pending"}
-                      aria-label={`使用 ${item.title}`}
+                      aria-label={t("使用 {{title}}", { title: item.title })}
                       tabIndex={d === 0 ? 0 : -1}
                       className="absolute inset-0 h-auto rounded-2xl p-0 hover:bg-transparent dark:hover:bg-transparent"
                       onFocus={() => {
@@ -750,7 +757,9 @@ export function AgentDeck({
                             variant="ghost"
                             size="icon-sm"
                             className="pointer-events-auto -mr-1 -mb-1"
-                            aria-label={`${item.title} 详情`}
+                            aria-label={t("{{title}} 详情", {
+                              title: item.title,
+                            })}
                             onClick={() => {
                               if (onDetail(item.id)) setDetail(item.id);
                             }}

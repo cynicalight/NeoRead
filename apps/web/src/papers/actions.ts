@@ -8,6 +8,7 @@ import type {
   ReadingStatus,
 } from "@neoread/core";
 import { toast } from "sonner";
+import { t } from "../i18n";
 import { sameTag } from "../library";
 import {
   refreshLibrary,
@@ -89,7 +90,10 @@ export async function patchPapers(changes: [Document, Patch][]) {
     }
   }
   await refreshLibrary().catch(() => {});
-  if (failed) toast.error(`${failed} 篇未能保存：${message}`);
+  if (failed)
+    toast.error(
+      t("{{count}} 篇未能保存：{{message}}", { count: failed, message }),
+    );
   return changes.length - failed;
 }
 
@@ -109,7 +113,9 @@ export function removeFromCategory(docs: Document[], name: string) {
       .filter((doc) => inFolder(doc, name))
       .map((doc) => [
         doc,
-        { folders: doc.folders.filter((folder) => !sameCategory(folder, name)) },
+        {
+          folders: doc.folders.filter((folder) => !sameCategory(folder, name)),
+        },
       ]),
   );
 }
@@ -190,7 +196,7 @@ export function removeLibraryTag(name: string, expectedDocumentIds: string[]) {
         refreshTrash(),
       ]);
       if (refreshed.some((result) => result.status === "rejected"))
-        toast.error("无法刷新论文库");
+        toast.error(t("无法刷新论文库"));
     }
   });
 }
@@ -216,7 +222,7 @@ export const setStarred = (docs: Document[], favorite: boolean) =>
       .map((doc) => [doc, { favorite }]),
   );
 
-const invalidName = "分类名（含上级分类）须为 1–40 个字符";
+const invalidName = () => t("分类名（含上级分类）须为 1–40 个字符");
 
 /** Create a category, optionally placing documents in it. Returns false on bad names. */
 export async function createCategory(
@@ -227,7 +233,7 @@ export async function createCategory(
 ) {
   name = cleanCategory(parent ? `${parent}/${name}` : name);
   if (!validCategory(name)) {
-    toast.error(invalidName);
+    toast.error(invalidName());
     return false;
   }
   const existing = paperCategories(
@@ -265,7 +271,7 @@ export async function renameCategory(
   to = cleanCategory(to);
   if (to === from) return true;
   if (!validCategory(to)) {
-    toast.error(invalidName);
+    toast.error(invalidName());
     return false;
   }
   const prefs = sectionPrefs(library);
@@ -275,7 +281,7 @@ export async function renameCategory(
       (item) => item !== from && item.toLowerCase() === to.toLowerCase(),
     )
   ) {
-    toast.error(`已有名为“${to}”的分类`);
+    toast.error(t("已有名为“{{name}}”的分类", { name: to }));
     return false;
   }
   // Same queued, atomic path as dragging: a rename may follow a pending move.
@@ -354,7 +360,7 @@ export function openLink(url: string) {
 export function revealFile(doc: Document, open = false) {
   const desktop = window.neoreadDesktop;
   if (!desktop?.showDocumentFile) {
-    toast.info("请在桌面版中打开文件");
+    toast.info(t("请在桌面版中打开文件"));
     return;
   }
   void (open ? desktop.openDocumentFile : desktop.showDocumentFile)(
@@ -391,7 +397,7 @@ export async function importReference(ref: string, target = "") {
     if (!(error instanceof RequestError) || error.code !== "large-paper")
       throw error;
     const library = await confirmLargePaper();
-    if (!library) throw new Error("已取消导入");
+    if (!library) throw new Error(t("已取消导入"));
     doc = await api.resolveDocument(ref.trim(), {
       library,
       allowLarge: true,

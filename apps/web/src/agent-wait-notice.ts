@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import type { Processing } from "@neoread/core";
 import { providerLabel } from "./ProviderIdentity";
 import { useReaderStore } from "./store";
+import { t } from "./i18n";
 
 const toastId = "agent-waiting";
 /** A retry briefly leaves waiting before the provider rejects it again. */
@@ -17,28 +18,39 @@ export function agentWaitNotice(
 ): Notice {
   const subject =
     titles.length === 1
-      ? `《${titles[0]}》`
-      : `《${titles[0]}》等 ${titles.length} 份文档`;
-  const paused = `${subject}的翻译已暂停`;
+      ? t("《{{title}}》", { title: titles[0] })
+      : t("《{{title}}》等 {{count}} 份文档", {
+          title: titles[0],
+          count: titles.length,
+        });
   const name = providerLabel(provider);
   if (reason === "billing")
     return {
-      title: `${name} 额度不足`,
-      description: `${paused}，充值后在设置中重新测试即可继续`,
+      title: t("{{name}} 额度不足", { name }),
+      description: t(
+        "{{subject}}的翻译已暂停，充值后在设置中重新测试即可继续",
+        { subject },
+      ),
     };
   if (reason === "authentication")
     return {
-      title: `${name} 登录已失效`,
-      description: `${paused}，重新登录后自动继续`,
+      title: t("{{name}} 登录已失效", { name }),
+      description: t("{{subject}}的翻译已暂停，重新登录后自动继续", {
+        subject,
+      }),
     };
   if (reason === "permission")
     return {
-      title: `${name} 无权使用当前模型`,
-      description: `${paused}，更换模型后自动继续`,
+      title: t("{{name}} 无权使用当前模型", { name }),
+      description: t("{{subject}}的翻译已暂停，更换模型后自动继续", {
+        subject,
+      }),
     };
   return {
-    title: "主 Agent 不可用",
-    description: `${paused}，选择并测试主 Agent 后自动继续`,
+    title: t("主 Agent 不可用"),
+    description: t("{{subject}}的翻译已暂停，选择并测试主 Agent 后自动继续", {
+      subject,
+    }),
   };
 }
 
@@ -73,7 +85,7 @@ export function useAgentWaitNotice(
     if (fresh.length || (ids.length && shown.current)) {
       fresh.forEach((id) => announced.current.add(id));
       const titles = ids.map(
-        (id) => documents.find((d) => d.id === id)?.title || "未命名文档",
+        (id) => documents.find((d) => d.id === id)?.title || t("未命名文档"),
       );
       const notice = agentWaitNotice(titles, primary, reason);
       shown.current = true;
@@ -83,7 +95,7 @@ export function useAgentWaitNotice(
         duration: Infinity,
         closeButton: true,
         action: {
-          label: "去设置",
+          label: t("去设置"),
           onClick: () => {
             shown.current = false;
             open.current();

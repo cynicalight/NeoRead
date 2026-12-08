@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useRef, type ComponentProps, type Ref } from "react";
 import { Search, X } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
@@ -70,7 +71,7 @@ export function SearchInput({
           type="button"
           size="icon-xs"
           variant="ghost"
-          aria-label="清空搜索"
+          aria-label={t("清空搜索")}
           className="absolute top-1/2 right-1 -translate-y-1/2 text-muted-foreground"
           // Keep focus in the field instead of moving it to the button.
           onMouseDown={(event) => event.preventDefault()}

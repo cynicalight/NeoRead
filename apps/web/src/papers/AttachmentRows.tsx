@@ -23,6 +23,7 @@ import { PaperAttachments, AttachmentUploads } from "./PaperAttachments";
 import { toast } from "sonner";
 import { useAttachmentDrop } from "./attachment-drop";
 import { useClickIntent } from "../DetailSheet";
+import { locale, t } from "../i18n";
 
 export function AttachmentRows({
   doc,
@@ -47,7 +48,7 @@ export function AttachmentRows({
     useAttachments.setState({ selected: item });
   };
   const row = (item: PaperAttachment | null) => {
-    const title = item?.title || "正文";
+    const title = item?.title || t("正文", { context: "attachment" });
     const content = (
       <>
         <span className="paper-child-icon">
@@ -64,7 +65,7 @@ export function AttachmentRows({
           {item?.kind === "file"
             ? attachmentSize(item.size)
             : item
-              ? "链接"
+              ? t("链接")
               : "PDF"}
         </span>
       </>
@@ -91,7 +92,10 @@ export function AttachmentRows({
             undefined
           }
           tabIndex={0}
-          aria-label={`${title}，${doc.title}的附件`}
+          aria-label={t("{{title}}，{{paper}}的附件", {
+            title,
+            paper: doc.title,
+          })}
           onClick={(event) => {
             // The second click of a double click opens instead, and an open
             // sheet switches at once; otherwise wait out the double click.
@@ -132,7 +136,7 @@ export function AttachmentRows({
         </ContextMenuTrigger>
         <ContextMenuContent>
           <ContextMenuItem onClick={open}>
-            {item?.kind === "link" ? "打开链接" : "打开"}
+            {item?.kind === "link" ? t("打开链接") : t("打开")}
           </ContextMenuItem>
           {item?.kind === "file" && (
             <ContextMenuItem
@@ -142,11 +146,11 @@ export function AttachmentRows({
                 )
               }
             >
-              下载文件
+              {t("下载文件")}
             </ContextMenuItem>
           )}
           <ContextMenuItem onClick={() => select(item)}>
-            查看详情
+            {t("查看详情")}
           </ContextMenuItem>
           {item && (
             <>
@@ -158,7 +162,7 @@ export function AttachmentRows({
                   });
                 }}
               >
-                重命名
+                {t("重命名")}
               </ContextMenuItem>
               <ContextMenuItem
                 variant="destructive"
@@ -169,7 +173,7 @@ export function AttachmentRows({
                   });
                 }}
               >
-                移除附件…
+                {t("移除附件…")}
               </ContextMenuItem>
             </>
           )}
@@ -191,11 +195,11 @@ export function AttachmentRows({
             variant="ghost"
             onClick={() => void loadAttachments(doc.id)}
           >
-            重试
+            {t("重试")}
           </Button>
         </>
       ) : !items ? (
-        <span role="status">正在读取附件…</span>
+        <span role="status">{t("正在读取附件…")}</span>
       ) : null}
       <AttachmentUploads doc={doc} />
     </div>
@@ -224,7 +228,7 @@ export function AttachmentDetail({
   item: PaperAttachment;
 }) {
   return (
-    <aside className="paper-detail" aria-label="附件详情">
+    <aside className="paper-detail" aria-label={t("附件详情")}>
       <div className="paper-detail-body">
         <Button
           size="sm"
@@ -233,30 +237,30 @@ export function AttachmentDetail({
           onClick={() => useAttachments.setState({ selected: null })}
         >
           <ArrowLeft />
-          返回论文详情
+          {t("返回论文详情")}
         </Button>
         <h2 className="break-words text-base font-medium">{item.title}</h2>
         <p className="truncate text-xs text-muted-foreground" title={doc.title}>
           {doc.title}
         </p>
         <dl className="paper-fields">
-          <dt>类型</dt>
+          <dt>{t("类型")}</dt>
           <dd className="paper-field-static">
-            {item.kind === "link" ? "网页链接" : item.mediaType || "文件"}
+            {item.kind === "link" ? t("网页链接") : item.mediaType || t("文件")}
           </dd>
           {item.kind === "file" && (
             <>
-              <dt>文件名</dt>
+              <dt>{t("文件名")}</dt>
               <dd className="paper-field-static break-all">{item.filename}</dd>
-              <dt>大小</dt>
+              <dt>{t("大小")}</dt>
               <dd className="paper-field-static">
                 {attachmentSize(item.size)}
               </dd>
             </>
           )}
-          <dt>添加时间</dt>
+          <dt>{t("添加时间")}</dt>
           <dd className="paper-field-static">
-            {new Date(item.createdAt).toLocaleString("zh-CN")}
+            {new Date(item.createdAt).toLocaleString(locale())}
           </dd>
         </dl>
         <PaperAttachments key={item.id} doc={doc} only={item} />

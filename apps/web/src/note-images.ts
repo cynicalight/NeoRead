@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { api, isNoteImagePath } from "@neoread/api";
 
 /** A place in a note that still accepts content after an async upload. */
@@ -50,7 +51,8 @@ export async function uploadNoteImages(
   const paths = await Promise.all(
     files.map(async (file) => {
       const { path } = await api.uploadNoteImage(documentId, file);
-      if (!isNoteImagePath(path)) throw new Error("服务返回了无效的图片路径");
+      if (!isNoteImagePath(path))
+        throw new Error(t("服务返回了无效的图片路径"));
       return path;
     }),
   );
@@ -97,7 +99,7 @@ const RELEASE_DELAY = 10_000;
 
 /** Authenticated object URL for a managed `assets/…` image, shared by refcount. */
 export function acquireNoteImage(path: string) {
-  if (!isNoteImagePath(path)) throw new Error("不是书库图片");
+  if (!isNoteImagePath(path)) throw new Error(t("不是书库图片"));
   let entry = images.get(path);
   if (!entry) {
     const controller = new AbortController();

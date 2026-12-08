@@ -15,6 +15,7 @@ import { toast } from "sonner";
 import { refreshLibrary, refreshTrash } from "../store";
 import { paperByline } from "./format";
 import { usePaperUI } from "./state";
+import { locale, t } from "../i18n";
 
 const filled = (doc: Document) =>
   Object.entries(doc.metadata).filter(
@@ -54,7 +55,7 @@ export function MergeDialog({
     try {
       const others = group.filter((d) => d.id !== master).map((d) => d.id);
       await mergePaperNotes(master, others);
-      toast.success(`已合并 ${group.length} 个版本`);
+      toast.success(t("已合并 {{count}} 个版本", { count: group.length }));
       usePaperUI.getState().select(master);
       onClose();
     } catch (e) {
@@ -71,15 +72,19 @@ export function MergeDialog({
         showCloseButton={!saving}
       >
         <DialogHeader>
-          <DialogTitle>合并 {group.length} 个版本</DialogTitle>
+          <DialogTitle>
+            {t("合并 {{count}} 个版本", { count: group.length })}
+          </DialogTitle>
           <DialogDescription>
-            保留所选版本的文件和标题。其余版本的分类、星标和附件并入，缺少的论文信息补上，论文笔记保留正文最长的一份，等长时保留所选版本；之后它们移到回收站，批注和对话仍在原文件上，可随时恢复。
+            {t(
+              "保留所选版本的文件和标题。其余版本的分类、星标和附件并入，缺少的论文信息补上，论文笔记保留正文最长的一份，等长时保留所选版本；之后它们移到回收站，批注和对话仍在原文件上，可随时恢复。",
+            )}
           </DialogDescription>
         </DialogHeader>
         <RadioGroup
           value={master}
           onValueChange={(value) => setMaster(value as string)}
-          aria-label="保留的版本"
+          aria-label={t("保留的版本")}
           className="min-w-0 grid-cols-[minmax(0,1fr)] gap-1"
         >
           {group.map((doc) => (
@@ -93,14 +98,20 @@ export function MergeDialog({
                   {doc.title}
                 </span>
                 <span className="block truncate text-xs text-muted-foreground">
-                  {paperByline(doc) || "无论文信息"}
+                  {paperByline(doc) || t("无论文信息")}
                 </span>
                 <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
                   {[
                     sizeLabel(doc.size),
-                    `添加于 ${new Date(doc.createdAt).toLocaleDateString("zh-CN")}`,
-                    doc.noteCount && `${doc.noteCount} 条批注`,
-                    doc.highlightCount && `${doc.highlightCount} 处划线`,
+                    t("添加于 {{date}}", {
+                      date: new Date(doc.createdAt).toLocaleDateString(
+                        locale(),
+                      ),
+                    }),
+                    doc.noteCount &&
+                      t("{{count}} 条批注", { count: doc.noteCount }),
+                    doc.highlightCount &&
+                      t("{{count}} 处划线", { count: doc.highlightCount }),
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -111,7 +122,7 @@ export function MergeDialog({
         </RadioGroup>
         <DialogFooter variant="action">
           <Button disabled={saving} onClick={() => void merge()}>
-            合并
+            {t("合并")}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -25,6 +25,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@neoread/ui/components/trace";
+import { locale, t } from "../i18n";
 import { openExternalLink } from "../reading-links";
 import { Thinking } from "./Thinking";
 import { WorkToolCard } from "./WorkToolCard";
@@ -35,7 +36,8 @@ const TimelineMarkdown = lazy(() =>
   })),
 );
 
-const states: Record<ToolActivity["status"], string | undefined> = {
+/** The Chinese status text the server also uses as a tool's detail. */
+const stateSource: Record<ToolActivity["status"], string | undefined> = {
   running: "执行中",
   completed: undefined,
   failed: "失败",
@@ -43,6 +45,22 @@ const states: Record<ToolActivity["status"], string | undefined> = {
   unavailable: "此网址无法读取",
   deferred: "暂未取得结果",
 };
+function stateLabel(status: ToolActivity["status"]) {
+  switch (status) {
+    case "running":
+      return t("执行中");
+    case "failed":
+      return t("失败");
+    case "cancelled":
+      return t("已取消");
+    case "unavailable":
+      return t("此网址无法读取");
+    case "deferred":
+      return t("暂未取得结果");
+    default:
+      return undefined;
+  }
+}
 const documentTools = new Set([
   "get_outline",
   "search_document",
@@ -75,26 +93,27 @@ function displayTarget(tool: ToolActivity) {
   return tool.target
     .split(" · ")[0]
     .replace(/第\s*(\d+)\s*[-–—]\s*(\d+)\s*页/g, (match, first, last) =>
-      first === last ? `第 ${first} 页` : match,
+      first === last ? t("第 {{page}} 页", { page: first }) : match,
     );
 }
-const workToolLabels = new Map([
-  ["bash", "运行命令"],
-  ["powershell", "运行 PowerShell"],
-  ["read", "读取文件"],
-  ["write", "写入文件"],
-  ["edit", "编辑文件"],
-  ["find", "查找文件"],
-  ["grep", "搜索文件内容"],
-  ["ls", "列出目录"],
-  ["tool_search", "查找工具"],
-  ["codemode", "调用组合工具"],
-  ["workspace_list", "列出目录"],
-  ["workspace_find", "查找文件"],
-  ["workspace_read", "读取文件"],
-  ["workspace_write", "写入文件"],
-  ["workspace_edit", "编辑文件"],
-]);
+const workToolLabels = () =>
+  new Map([
+    ["bash", t("运行命令")],
+    ["powershell", t("运行 PowerShell")],
+    ["read", t("读取文件")],
+    ["write", t("写入文件")],
+    ["edit", t("编辑文件")],
+    ["find", t("查找文件")],
+    ["grep", t("搜索文件内容")],
+    ["ls", t("列出目录")],
+    ["tool_search", t("查找工具")],
+    ["codemode", t("调用组合工具")],
+    ["workspace_list", t("列出目录")],
+    ["workspace_find", t("查找文件")],
+    ["workspace_read", t("读取文件")],
+    ["workspace_write", t("写入文件")],
+    ["workspace_edit", t("编辑文件")],
+  ]);
 const fileTools: Record<string, true> = {
   read: true,
   write: true,
@@ -107,16 +126,18 @@ const fileTools: Record<string, true> = {
 function workspaceToolTitle(tool: ToolActivity) {
   if (tool.kind !== "tool" || tool.title !== tool.tool) return undefined;
   if (tool.tool.startsWith("mcp__")) {
-    return `调用 MCP · ${tool.tool.split("__").at(-1)}`;
+    return t("调用 MCP · {{name}}", { name: tool.tool.split("__").at(-1) });
   }
-  return workToolLabels.get(tool.tool);
+  return workToolLabels().get(tool.tool);
 }
 
 const action = (tool: ToolActivity) =>
-  isDocumentTool(tool) ? "读取文档" : (workspaceToolTitle(tool) ?? tool.title);
+  isDocumentTool(tool)
+    ? t("读取文档")
+    : (workspaceToolTitle(tool) ?? tool.title);
 
 function toolLabel(tool: ToolActivity, target: string | undefined) {
-  return [states[tool.status], action(tool), target]
+  return [stateLabel(tool.status), action(tool), target]
     .filter(Boolean)
     .join(" · ");
 }
@@ -234,20 +255,26 @@ export function ToolActivities({
   const unavailable = finished.get("unavailable") ?? 0;
   const deferred = finished.get("deferred") ?? 0;
   const stats = [
-    failed && `${failed} 项失败`,
-    cancelled && `${cancelled} 项已取消`,
-    unavailable && `${unavailable} 项无法读取`,
-    deferred && `${deferred} 项待重试`,
-    ...Array.from(counts, ([label, count]) => `${label} ${count} 次`),
-    sources.length && `${sources.length} 个网页来源`,
+    failed && t("{{count}} 项失败", { count: failed }),
+    cancelled && t("{{count}} 项已取消", { count: cancelled }),
+    unavailable && t("{{count}} 项无法读取", { count: unavailable }),
+    deferred && t("{{count}} 项待重试", { count: deferred }),
+    ...Array.from(counts, ([label, count]) =>
+      t("{{label}} {{count}} 次", { label, count }),
+    ),
+    sources.length && t("{{count}} 个网页来源", { count: sources.length }),
   ].filter(Boolean);
   const summary = current
-    ? [`正在${action(current)}`, targetName(current, displayTarget(current))]
+    ? [
+        t("正在{{action}}", { action: action(current) }),
+        targetName(current, displayTarget(current)),
+      ]
         .filter(Boolean)
         .join(" · ")
     : active
-      ? "正在思考…"
-      : stats.join(" · ") || (thinking?.incomplete ? "思考未完成" : "思考过程");
+      ? t("正在思考…")
+      : stats.join(" · ") ||
+        (thinking?.incomplete ? t("思考未完成") : t("思考过程"));
   return (
     <Trace className="mb-2">
       <TraceCollapsible open={open ?? active} onOpenChange={setOpen}>
@@ -258,10 +285,14 @@ export function ToolActivities({
             </TraceIcon>
             <TraceTitle>{summary}</TraceTitle>
             {running > 1 && (
-              <TraceDescription>{running} 项进行中</TraceDescription>
+              <TraceDescription>
+                {t("{{count}} 项进行中", { count: running })}
+              </TraceDescription>
             )}
             {active && failed > 0 && (
-              <TraceDescription>{failed} 项失败</TraceDescription>
+              <TraceDescription>
+                {t("{{count}} 项失败", { count: failed })}
+              </TraceDescription>
             )}
           </TraceLine>
         </TraceCollapsibleTrigger>
@@ -280,11 +311,11 @@ export function ToolActivities({
                 <p className="mt-1 text-xs text-muted-foreground">
                   {source.kind === "page"
                     ? source.text
-                      ? "网页正文"
-                      : "网页读取记录"
-                    : "搜索摘要"}{" "}
-                  · {new Date(source.retrievedAt).toLocaleString()}
-                  {source.truncated ? " · 已截短" : ""}
+                      ? t("网页正文")
+                      : t("网页读取记录")
+                    : t("搜索摘要")}{" "}
+                  · {new Date(source.retrievedAt).toLocaleString(locale())}
+                  {source.truncated ? ` · ${t("已截短")}` : ""}
                 </p>
                 {source.text && (
                   <p className="mt-1 max-h-32 overflow-y-auto text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">
@@ -317,7 +348,8 @@ function ToolStep({ tool }: { tool: ToolActivity }) {
   const detail =
     tool.detail &&
     tool.detail !== tool.target &&
-    tool.detail !== states[tool.status]
+    tool.detail !== stateSource[tool.status] &&
+    tool.detail !== stateLabel(tool.status)
       ? tool.detail
       : undefined;
   const url =
@@ -364,7 +396,7 @@ function ToolStep({ tool }: { tool: ToolActivity }) {
           }}
         >
           {line}
-          <span className="sr-only">（在浏览器中打开）</span>
+          <span className="sr-only">{t("（在浏览器中打开）")}</span>
         </a>
       ) : (
         line
@@ -373,7 +405,7 @@ function ToolStep({ tool }: { tool: ToolActivity }) {
         (collapsible ? (
           <TraceCollapsible className="mt-1 ml-6">
             <TraceCollapsibleTrigger className="text-xs">
-              查看详情
+              {t("查看详情")}
             </TraceCollapsibleTrigger>
             <TraceCollapsibleContent className="text-xs">
               {output}
@@ -406,7 +438,7 @@ function WebLink({ url, title }: { url: string; title: string }) {
         </TraceIcon>
         <TraceTitle>
           {title}
-          <span className="sr-only">（在浏览器中打开）</span>
+          <span className="sr-only">{t("（在浏览器中打开）")}</span>
         </TraceTitle>
         <TraceIcon>
           <ArrowUpRight />

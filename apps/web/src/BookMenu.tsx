@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import {
   ArrowRightLeft,
   BookOpen,
@@ -56,29 +57,29 @@ export function BookMenuItems({
       <K.Separator />
       <K.Item onClick={() => actions.overview(doc)}>
         <BookOpen />
-        文档概要
+        {t("文档概要")}
       </K.Item>
       {kind === "context" && (
         <K.Item onClick={() => actions.usage(doc)}>
           <ChartColumn />
-          用量统计
+          {t("用量统计")}
         </K.Item>
       )}
       <K.Item onClick={() => void reparseDocument(doc)}>
         <RefreshCw />
-        重新识别
+        {t("重新识别")}
       </K.Item>
       {window.neoreadDesktop?.showDocumentFile && (
         <K.Item onClick={() => revealFile(doc)}>
           <FolderOpen />
           {window.neoreadDesktop.platform === "darwin"
-            ? "在 Finder 中显示"
-            : "在文件夹中显示"}
+            ? t("在 Finder 中显示")
+            : t("在文件夹中显示")}
         </K.Item>
       )}
       <K.Item onClick={() => actions.export(doc)}>
         <FileDown />
-        导出…
+        {t("导出…")}
       </K.Item>
       {actions.move && (doc.type === "pdf" || doc.library === "papers") && (
         <K.Item
@@ -87,13 +88,13 @@ export function BookMenuItems({
           }
         >
           <ArrowRightLeft />
-          {doc.library === "papers" ? "移到图书库" : "移到论文库"}
+          {doc.library === "papers" ? t("移到图书库") : t("移到论文库")}
         </K.Item>
       )}
       <K.Separator />
       <K.Item variant="destructive" onClick={() => actions.trash(doc)}>
         <Trash2 />
-        移到回收站
+        {t("移到回收站")}
       </K.Item>
     </>
   );

@@ -10,6 +10,7 @@ import {
   validHighlightColor,
 } from "./annotations";
 import { useReaderStore } from "./store";
+import { t } from "./i18n";
 
 /** Add, rename, recolor, drag to reorder and remove highlight colors. */
 export function HighlightColorsEditor() {
@@ -87,15 +88,19 @@ export function HighlightColorsEditor() {
   return (
     <>
       <div className="mb-3 flex items-center justify-between">
-        <h3 className="text-sm font-medium">高亮颜色</h3>
+        <h3 className="text-sm font-medium">{t("高亮颜色")}</h3>
         <Button
           size="icon-sm"
           variant="ghost"
-          aria-label="添加颜色"
-          title={full ? `最多 ${MAX_HIGHLIGHT_COLORS} 种` : "添加颜色"}
+          aria-label={t("添加颜色")}
+          title={
+            full
+              ? t("最多 {{count}} 种", { count: MAX_HIGHLIGHT_COLORS })
+              : t("添加颜色")
+          }
           disabled={full}
           onClick={() =>
-            save([...palette, { value: unused(), label: "新颜色" }])
+            save([...palette, { value: unused(), label: t("新颜色") }])
           }
         >
           <Plus />
@@ -116,9 +121,9 @@ export function HighlightColorsEditor() {
               size="icon-sm"
               variant="ghost"
               className="highlight-color-handle"
-              aria-label={`拖动排序${color.label}`}
+              aria-label={t("拖动排序{{name}}", { name: color.label })}
               aria-keyshortcuts="ArrowUp ArrowDown"
-              title="拖动排序"
+              title={t("拖动排序")}
               disabled={palette.length < 2}
               onPointerDown={(event) => beginDrag(index, event)}
               onPointerMove={dragTo}
@@ -135,13 +140,13 @@ export function HighlightColorsEditor() {
             </Button>
             <Input
               type="color"
-              aria-label={`${color.label}的颜色`}
+              aria-label={t("{{name}}的颜色", { name: color.label })}
               value={color.value}
               className="highlight-color-picker"
               onChange={(e) => change(index, { value: e.target.value })}
             />
             <Input
-              aria-label={`颜色 ${index + 1} 的名称`}
+              aria-label={t("颜色 {{index}} 的名称", { index: index + 1 })}
               maxLength={8}
               defaultValue={color.label}
               key={`${index}:${color.label}`}
@@ -153,7 +158,7 @@ export function HighlightColorsEditor() {
               }}
             />
             <Input
-              aria-label={`颜色 ${index + 1} 的色值`}
+              aria-label={t("颜色 {{index}} 的色值", { index: index + 1 })}
               value={drafts[index] ?? color.value}
               className="h-8 w-24 font-mono text-xs"
               onChange={(e) => {
@@ -167,7 +172,7 @@ export function HighlightColorsEditor() {
               size="icon-sm"
               variant="destructive-ghost"
               className="ml-auto"
-              aria-label={`删除${color.label}`}
+              aria-label={t("删除{{name}}", { name: color.label })}
               disabled={palette.length <= 1}
               onClick={() => save(palette.filter((_, i) => i !== index))}
             >
@@ -178,7 +183,9 @@ export function HighlightColorsEditor() {
       </div>
       <div className="mt-2 flex items-center justify-between gap-2">
         <p className="text-xs leading-5 text-muted-foreground">
-          最多 {MAX_HIGHLIGHT_COLORS} 种，删除颜色不会改变已有的高亮。
+          {t("最多 {{count}} 种，删除颜色不会改变已有的高亮。", {
+            count: MAX_HIGHLIGHT_COLORS,
+          })}
         </p>
         <Button
           size="sm"
@@ -188,7 +195,7 @@ export function HighlightColorsEditor() {
           onClick={() => save([...highlightColors])}
         >
           <RotateCcw />
-          恢复默认
+          {t("恢复默认")}
         </Button>
       </div>
     </>

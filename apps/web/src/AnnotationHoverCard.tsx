@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import {
   useEffect,
   useLayoutEffect,
@@ -371,8 +372,7 @@ function NoteCard({
           x: before.x + left + w * scale - start.right,
           y: before.y + top + h * scale - start.bottom,
         });
-      else if (element)
-        setDelta({ x: left - start.left, y: top - start.top });
+      else if (element) setDelta({ x: left - start.left, y: top - start.top });
       else setDropped({ left, top });
     };
     window.addEventListener("pointermove", move, { capture: true, signal });
@@ -479,7 +479,7 @@ function NoteCard({
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
       >
-        <PopoverTitle className="sr-only">批注</PopoverTitle>
+        <PopoverTitle className="sr-only">{t("批注")}</PopoverTitle>
         <ContextMenu
           onOpenChange={(open) => {
             if (open) onHold?.();
@@ -529,7 +529,7 @@ function NoteCard({
               }
             >
               <Pencil />
-              编辑
+              {t("编辑")}
             </ContextMenuItem>
             {onDelete && (
               <ContextMenuItem
@@ -537,7 +537,7 @@ function NoteCard({
                 onClick={() => menuNote && onDelete(menuNote)}
               >
                 <Trash2 />
-                删除
+                {t("删除")}
               </ContextMenuItem>
             )}
           </ContextMenuContent>
@@ -774,7 +774,7 @@ export function AnnotationHoverCard({
   };
   const grip = (
     <CardButton
-      label="拖动"
+      label={t("拖动")}
       onPointerDown={drag}
       className="cursor-grab touch-none active:cursor-grabbing"
     >
@@ -794,12 +794,12 @@ export function AnnotationHoverCard({
   const title = editor
     ? editor.kind === "question"
       ? editor.editing
-        ? "编辑问题"
-        : "提问"
+        ? t("编辑问题")
+        : t("提问")
       : editor.initial.trim()
-        ? "编辑批注"
-        : "添加批注"
-    : "批注";
+        ? t("编辑批注")
+        : t("添加批注")
+    : t("批注");
 
   return (
     <>
@@ -920,7 +920,9 @@ export function AnnotationHoverCard({
                 disabled={editor.saving}
                 ariaLabel={title}
                 placeholder={
-                  editor.kind === "question" ? "想弄清楚什么？" : "批注内容…"
+                  editor.kind === "question"
+                    ? t("想弄清楚什么？")
+                    : t("批注内容…")
                 }
                 autoFocus
                 className="annotation-markdown-editor"
@@ -933,7 +935,7 @@ export function AnnotationHoverCard({
                   <>
                     {editor.kind === "question" && !editor.editing && (
                       <CardButton
-                        label="保存并让 AI 回答"
+                        label={t("保存并让 AI 回答")}
                         disabled={!canSave || !editor.canAnswer}
                         onClick={editor.onSaveAndAnswer}
                       >
@@ -941,7 +943,7 @@ export function AnnotationHoverCard({
                       </CardButton>
                     )}
                     <CardButton
-                      label="保存"
+                      label={t("保存")}
                       variant="default"
                       className="rounded-full"
                       disabled={!canSave}

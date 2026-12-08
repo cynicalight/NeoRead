@@ -14,6 +14,7 @@ import { paperYear, shortTitle } from "./format";
 import { searchText } from "./model";
 import { usePaperUI } from "./state";
 import { SearchInput } from "../SearchInput";
+import { t } from "../i18n";
 
 /** Papers matching every search term, excluding `doc` and its links. */
 export function relatedCandidates(
@@ -59,7 +60,7 @@ export function RelatedPapers({ doc }: { doc: Document }) {
   return (
     <section className="paper-related">
       <div className="flex items-center justify-between">
-        <h3>相关论文</h3>
+        <h3>{t("相关论文")}</h3>
         <Popover
           open={open}
           onOpenChange={(next) => {
@@ -72,8 +73,8 @@ export function RelatedPapers({ doc }: { doc: Document }) {
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label="关联论文"
-                title="关联论文"
+                aria-label={t("关联论文")}
+                title={t("关联论文")}
               />
             }
           >
@@ -82,8 +83,8 @@ export function RelatedPapers({ doc }: { doc: Document }) {
           <PopoverContent align="end" className="w-72 gap-1 p-2">
             <SearchInput
               autoFocus
-              aria-label="搜索要关联的论文"
-              placeholder="标题、作者、DOI…"
+              aria-label={t("搜索要关联的论文")}
+              placeholder={t("标题、作者、DOI…")}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onClear={() => setQuery("")}
@@ -105,7 +106,7 @@ export function RelatedPapers({ doc }: { doc: Document }) {
             ))}
             {query.trim() && !candidates.length && (
               <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                没有可关联的论文
+                {t("没有可关联的论文")}
               </p>
             )}
           </PopoverContent>
@@ -121,7 +122,7 @@ export function RelatedPapers({ doc }: { doc: Document }) {
             onClick={() =>
               d.library === "papers"
                 ? select(d.id)
-                : toast.info("这篇文档在图书库中")
+                : toast.info(t("这篇文档在图书库中"))
             }
           >
             <FileText />
@@ -135,7 +136,7 @@ export function RelatedPapers({ doc }: { doc: Document }) {
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={`取消关联 ${d.title}`}
+            aria-label={t("取消关联 {{title}}", { title: d.title })}
             onClick={() => void change(api.unrelateDocuments(doc.id, d.id))}
           >
             <X />

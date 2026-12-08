@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { LoaderCircle } from "lucide-react";
+import { t } from "./i18n";
 
 export function LegacyAnnotationMigration() {
   const lock = useRef(false);
@@ -11,9 +12,9 @@ export function LegacyAnnotationMigration() {
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-2">
-          <h3 className="text-sm font-medium">旧版批注迁移</h3>
+          <h3 className="text-sm font-medium">{t("旧版批注迁移")}</h3>
           <p className="text-xs leading-5 text-muted-foreground">
-            迁移旧版批注，并修复旧 EPUB 批注的显示顺序。
+            {t("迁移旧版批注，并修复旧 EPUB 批注的显示顺序。")}
           </p>
         </div>
         <Button
@@ -28,10 +29,19 @@ export function LegacyAnnotationMigration() {
             try {
               const result = await api.migrateLegacyAnnotations();
               setNotice(
-                `已迁移 ${result.migrated} 条旧版批注${result.skipped ? `，${result.skipped} 项暂未迁移` : ""}${result.failed ? `，${result.failed} 个文档迁移失败，请查看诊断日志后重试` : ""}。`,
+                t("已迁移 {{count}} 条旧版批注", { count: result.migrated }) +
+                  (result.skipped
+                    ? t("，{{count}} 项暂未迁移", { count: result.skipped })
+                    : "") +
+                  (result.failed
+                    ? t("，{{count}} 个文档迁移失败，请查看诊断日志后重试", {
+                        count: result.failed,
+                      })
+                    : "") +
+                  t("。"),
               );
             } catch {
-              setNotice("旧版批注迁移未完成，请重试。已保存的批注会保留。");
+              setNotice(t("旧版批注迁移未完成，请重试。已保存的批注会保留。"));
             } finally {
               lock.current = false;
               setBusy(false);
@@ -41,7 +51,7 @@ export function LegacyAnnotationMigration() {
           {busy && (
             <LoaderCircle className="animate-spin motion-reduce:animate-none" />
           )}
-          {busy ? "迁移中…" : "开始"}
+          {busy ? t("迁移中…") : t("开始")}
         </Button>
       </div>
 

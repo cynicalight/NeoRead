@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { lazy, Suspense, useRef, useState } from "react";
 import { Button } from "@neoread/ui/components/button";
 import { Textarea } from "@neoread/ui/components/textarea";
@@ -57,22 +58,22 @@ export function PaperNoteMathEditor({
           }
         }}
       >
-        <PopoverTitle>编辑公式</PopoverTitle>
+        <PopoverTitle>{t("编辑公式")}</PopoverTitle>
         <Textarea
           ref={input}
-          aria-label="LaTeX 公式"
+          aria-label={t("LaTeX 公式")}
           value={value}
           onChange={(event) => {
             const next = event.target.value;
             setValue(next);
             if (!request.update(next))
-              setError("公式已发生变化，请重新打开编辑。");
+              setError(t("公式已发生变化，请重新打开编辑。"));
           }}
           className="max-h-48 min-h-20 resize-none font-mono text-sm"
         />
         <div
           className="max-h-48 overflow-auto"
-          aria-label="公式预览"
+          aria-label={t("公式预览")}
           role="img"
         >
           <Suspense fallback={null}>
@@ -85,7 +86,7 @@ export function PaperNoteMathEditor({
           </p>
         )}
         <Button size="xs" className="self-end" onClick={close}>
-          完成
+          {t("完成")}
         </Button>
       </PopoverContent>
     </Popover>

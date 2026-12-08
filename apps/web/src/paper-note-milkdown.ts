@@ -34,6 +34,7 @@ import {
   type NoteInsertionPoint,
 } from "./note-images";
 import type { Root, RootContent } from "mdast";
+import { t } from "./i18n";
 
 const isLineBreak = (value: string) => /^<br\s*\/?\s*>$/i.test(value.trim());
 // Keep the original HTML spelling in Markdown, but show a real inline break.
@@ -86,7 +87,7 @@ const inertImage = imageSchema.extendSchema((previous) => (ctx) => ({
       title: node.attrs.title,
       class: "text-muted-foreground",
     },
-    `[图片：${node.attrs.alt || "未加载"}]`,
+    t("[图片：{{alt}}]", { alt: node.attrs.alt || t("未加载") }),
   ],
 }));
 // Only library-managed images load, through the authenticated cache. The
@@ -105,7 +106,7 @@ const noteImageView = (onOpen?: (request: NoteImageRequest) => void) =>
       dom.dataset.alt = alt;
       if (title) dom.title = title;
       else dom.removeAttribute("title");
-      dom.textContent = `[图片：${alt || "未加载"}]`;
+      dom.textContent = t("[图片：{{alt}}]", { alt: alt || t("未加载") });
       if (!isNoteImagePath(src)) return;
       const image = acquireNoteImage(src);
       const current = image.release;
@@ -117,12 +118,14 @@ const noteImageView = (onOpen?: (request: NoteImageRequest) => void) =>
           img.src = url;
           img.alt = alt;
           img.draggable = false;
-          if (!title && onOpen) dom.title = "双击查看大图";
+          if (!title && onOpen) dom.title = t("双击查看大图");
           dom.replaceChildren(img);
         },
         () => {
           if (release === current)
-            dom.textContent = `[图片加载失败：${alt || "未加载"}]`;
+            dom.textContent = t("[图片加载失败：{{alt}}]", {
+              alt: alt || t("未加载"),
+            });
         },
       );
     };
@@ -171,7 +174,7 @@ const taskCheckbox = extendListItemSchemaForTask.extendSchema(
             type: "checkbox",
             checked: node.attrs.checked ? "" : undefined,
             contenteditable: "false",
-            "aria-label": "完成任务",
+            "aria-label": t("完成任务"),
             "data-note-task": "",
           },
         ],
@@ -209,7 +212,7 @@ function assertSupported(tree: Root | RootContent) {
   // Allow these before its HTML transformer, without admitting arbitrary HTML.
   if (tree.type === "html" && isLineBreak(tree.value)) return;
   if (!supported.has(tree.type) || ("meta" in tree && tree.meta))
-    throw new Error("笔记包含暂不支持的格式，已保留在源码中编辑");
+    throw new Error(t("笔记包含暂不支持的格式，已保留在源码中编辑"));
   if ("children" in tree) tree.children.forEach(assertSupported);
 }
 
@@ -219,7 +222,7 @@ export async function createPaperNoteEditor(
   markdown: string | (() => string),
   onChange: (markdown: string) => void,
   {
-    ariaLabel = "编辑论文笔记",
+    ariaLabel = t("编辑论文笔记"),
     onEditMath,
     onOpenImage,
     onPasteImages,

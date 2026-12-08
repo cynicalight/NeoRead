@@ -32,7 +32,7 @@ export function GuideHost({
 }) {
   const [onboarding, setOnboarding] = useState(false);
   const [release, setRelease] = useState<ReleaseItem[] | null>(null);
-  const [topic, setTopic] = useState(guideTopics[0].id);
+  const [topic, setTopic] = useState(() => guideTopics()[0].id);
   const preferences = useRef<GuidePreferences>({});
   const launched = useRef(false);
   const save = (patch: GuidePreferences) => {

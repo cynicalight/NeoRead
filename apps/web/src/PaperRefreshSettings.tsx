@@ -3,6 +3,7 @@ import { api, type PaperRefreshProgress } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { LoaderCircle } from "lucide-react";
 import { refreshLibrary } from "./store";
+import { t } from "./i18n";
 
 export function PaperRefreshSettings({ open }: { open: boolean }) {
   const [progress, setProgress] = useState<PaperRefreshProgress | null>(null);
@@ -29,7 +30,7 @@ export function PaperRefreshSettings({ open }: { open: boolean }) {
         setError("");
       } catch {
         if (active && current === revision.current)
-          setError("无法读取任务状态，请稍后重试。");
+          setError(t("无法读取任务状态，请稍后重试。"));
       } finally {
         polling = false;
       }
@@ -55,7 +56,8 @@ export function PaperRefreshSettings({ open }: { open: boolean }) {
       running.current = next.status === "running";
       setProgress(next);
     } catch {
-      if (current === revision.current) setError("无法启动任务，请稍后重试。");
+      if (current === revision.current)
+        setError(t("无法启动任务，请稍后重试。"));
     } finally {
       startPending.current = false;
       setStarting(false);
@@ -66,11 +68,11 @@ export function PaperRefreshSettings({ open }: { open: boolean }) {
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-2">
-          <h3 className="text-sm font-medium">
-            刷新论文信息
-          </h3>
+          <h3 className="text-sm font-medium">{t("刷新论文信息")}</h3>
           <p className="text-xs leading-5 text-muted-foreground">
-            重新查询库中所有论文的标题、作者等信息。注意：查到的内容会覆盖你手动改过的信息，未查到的保留。
+            {t(
+              "重新查询库中所有论文的标题、作者等信息。注意：查到的内容会覆盖你手动改过的信息，未查到的保留。",
+            )}
           </p>
         </div>
         <Button
@@ -82,20 +84,26 @@ export function PaperRefreshSettings({ open }: { open: boolean }) {
           {busy && (
             <LoaderCircle className="animate-spin motion-reduce:animate-none" />
           )}
-          {busy ? "进行中…" : "开始"}
+          {busy ? t("进行中…") : t("开始")}
         </Button>
       </div>
 
       {progress && progress.status !== "idle" && (
         <p role="status" className="text-xs text-muted-foreground">
           {progress.status === "running"
-            ? "正在处理"
+            ? t("正在处理")
             : progress.status === "interrupted"
-              ? "任务已中断"
-              : "处理完成"}
-          ：{progress.processed}/{progress.total} 篇
-          {progress.failed > 0 && `，${progress.failed} 篇未完成`}
-          {progress.skipped > 0 && `，${progress.skipped} 篇跳过`}
+              ? t("任务已中断")
+              : t("处理完成")}
+          {t("：{{processed}}/{{total}} 篇", {
+            processed: progress.processed,
+            total: progress.total,
+            count: progress.total,
+          })}
+          {progress.failed > 0 &&
+            t("，{{count}} 篇未完成", { count: progress.failed })}
+          {progress.skipped > 0 &&
+            t("，{{count}} 篇跳过", { count: progress.skipped })}
         </p>
       )}
       {error && (

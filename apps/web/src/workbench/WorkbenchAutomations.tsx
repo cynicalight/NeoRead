@@ -53,6 +53,7 @@ import { libraryModes } from "../LibraryModeSwitcher";
 import { providerLabel } from "../ProviderIdentity";
 import { SearchInput } from "../SearchInput";
 import { ArtifactLink, DeliveryError } from "./WorkbenchArtifacts";
+import { t, locale } from "../i18n";
 import { WorkbenchAutomationEditor } from "./WorkbenchAutomationEditor";
 import {
   ruleKinds,
@@ -63,36 +64,56 @@ import {
   automationRunStatus,
   automationRunTrigger,
   deliveryTime,
+  joinList,
   useWorkbenchFeed,
   type WorkbenchThreadTarget,
 } from "./workbench-delivery";
 
-const automationStatus = {
-  enabled: "已启用",
-  paused: "已暂停",
-  ended: "已结束",
-  deleted: "已移除",
-} satisfies Record<WorkbenchAutomation["status"], string>;
-const filters = [
-  ["enabled", "已启用"],
-  ["paused", "已暂停"],
-  ["history", "历史任务"],
-  ["all", "全部任务"],
-] as const;
+const automationStatus = () =>
+  ({
+    enabled: t("已启用"),
+    paused: t("已暂停"),
+    ended: t("已结束"),
+    deleted: t("已移除"),
+  }) satisfies Record<WorkbenchAutomation["status"], string>;
+const filters = () =>
+  [
+    ["enabled", t("已启用")],
+    ["paused", t("已暂停")],
+    ["history", t("历史任务")],
+    ["all", t("全部任务")],
+  ] as const;
 const loadAutomationRuns = (id: string, signal: AbortSignal) =>
   api.workbenchAutomationRuns(id, signal);
 
 function ruleSummary({ rule }: WorkbenchAutomation) {
-  const kind = ruleKinds[rule.kind];
+  const kind = ruleKinds()[rule.kind];
+  const { timeZone, time } = rule;
   switch (rule.kind) {
     case "once":
-      return `${kind} ${rule.at?.replace("T", " ")}（${rule.timeZone}）`;
+      return t("{{kind}} {{at}}（{{timeZone}}）", {
+        kind,
+        at: rule.at?.replace("T", " "),
+        timeZone,
+      });
     case "daily":
-      return `${kind} ${rule.time}（${rule.timeZone}）`;
+      return t("{{kind}} {{time}}（{{timeZone}}）", { kind, time, timeZone });
     case "weekly":
-      return `${kind} ${rule.weekdays?.map((day) => weekdays[day - 1]).join("、")} ${rule.time}（${rule.timeZone}）`;
+      return t("{{kind}} {{days}} {{time}}（{{timeZone}}）", {
+        kind,
+        days: joinList(
+          rule.weekdays?.map((day) => weekdays()[day - 1] ?? "") ?? [],
+        ),
+        time,
+        timeZone,
+      });
     case "monthly":
-      return `${kind} ${rule.dayOfMonth} 日 ${rule.time}（${rule.timeZone}）`;
+      return t("{{kind}} {{day}} 日 {{time}}（{{timeZone}}）", {
+        kind,
+        day: rule.dayOfMonth,
+        time,
+        timeZone,
+      });
     case "paper-import":
       return kind;
   }
@@ -101,8 +122,8 @@ function ruleSummary({ rule }: WorkbenchAutomation) {
 function nextRunSummary(item: WorkbenchAutomation) {
   if (item.nextAt) return deliveryTime(item.nextAt);
   return item.status === "enabled" && item.rule.kind === "paper-import"
-    ? "等待导入论文"
-    : "未安排";
+    ? t("等待导入论文")
+    : t("未安排");
 }
 
 export function WorkbenchAutomations({
@@ -138,9 +159,9 @@ export function WorkbenchAutomations({
   onOpenThread: (target: WorkbenchThreadTarget) => void;
   onOpenArtifact: (id: string) => void;
 }) {
-  const [filter, setFilter] = useState<(typeof filters)[number][0]>(() =>
-    selectedId ? "all" : "enabled",
-  );
+  const [filter, setFilter] = useState<
+    "enabled" | "paused" | "history" | "all"
+  >(() => (selectedId ? "all" : "enabled"));
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const selectedRow = useRef<HTMLButtonElement>(null);
@@ -165,23 +186,23 @@ export function WorkbenchAutomations({
   return (
     <section
       className="workbench-island workbench-catalog-layout"
-      aria-label="自动化任务管理"
+      aria-label={t("自动化任务管理")}
     >
       <div className="workbench-catalog-list">
         <div className="workbench-catalog-content">
           <header className="workbench-catalog-heading">
-            <h1>自动化任务</h1>
+            <h1>{t("自动化任务")}</h1>
             <Button size="sm" onClick={onCreate}>
               <Plus />
-              新建任务
+              {t("新建任务")}
             </Button>
           </header>
           <div
             className="workbench-catalog-filters"
             role="group"
-            aria-label="筛选自动化任务"
+            aria-label={t("筛选自动化任务")}
           >
-            {filters.map(([id, label]) => (
+            {filters().map(([id, label]) => (
               <Button
                 key={id}
                 size="sm"
@@ -196,18 +217,18 @@ export function WorkbenchAutomations({
           </div>
           <SearchInput
             ref={searchInput}
-            aria-label="搜索任务"
-            placeholder="搜索任务"
+            aria-label={t("搜索任务")}
+            placeholder={t("搜索任务")}
             icon
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             onClear={() => setSearch("")}
           />
           {error && <DeliveryError error={error} retry={refresh} />}
-          {!items && !error && <p role="status">正在加载自动化任务…</p>}
+          {!items && !error && <p role="status">{t("正在加载自动化任务…")}</p>}
           {items && !selected && selectedId && !createPanel && (
             <p role="status" className="text-muted-foreground">
-              未找到此任务
+              {t("未找到此任务")}
             </p>
           )}
           {visible?.length === 0 && (
@@ -215,20 +236,20 @@ export function WorkbenchAutomations({
               <CalendarClock aria-hidden="true" />
               <p role="status">
                 {!items?.length
-                  ? "暂无自动化任务"
+                  ? t("暂无自动化任务")
                   : query
-                    ? "没有找到匹配的任务"
-                    : "没有符合筛选条件的任务"}
+                    ? t("没有找到匹配的任务")
+                    : t("没有符合筛选条件的任务")}
               </p>
               {!items?.length && (
                 <Button size="sm" variant="outline" onClick={onCreate}>
                   <Plus />
-                  创建第一个任务
+                  {t("创建第一个任务")}
                 </Button>
               )}
             </div>
           )}
-          <ul className="workbench-catalog-rows" aria-label="任务列表">
+          <ul className="workbench-catalog-rows" aria-label={t("任务列表")}>
             {visible?.map((item) => {
               const active = !createPanel && selected?.id === item.id;
               const summaryId = `${catalogId}-${item.id}`;
@@ -256,11 +277,15 @@ export function WorkbenchAutomations({
                         id={summaryId}
                       >
                         {item.status !== "enabled" && (
-                          <span>{automationStatus[item.status]}</span>
+                          <span>{automationStatus()[item.status]}</span>
                         )}
                         <span>{ruleSummary(item)}</span>
                         {item.status === "enabled" && (
-                          <span>下次运行：{nextRunSummary(item)}</span>
+                          <span>
+                            {t("下次运行：{{time}}", {
+                              time: nextRunSummary(item),
+                            })}
+                          </span>
                         )}
                       </span>
                     </span>
@@ -351,9 +376,9 @@ function AutomationDetail({
     boundSessionId &&
     sessions &&
     (boundSession?.archived
-      ? "专用会话已归档，请先取消归档。"
+      ? t("专用会话已归档，请先取消归档。")
       : !boundSession
-        ? "专用会话已不存在，任务不会改用其他会话。"
+        ? t("专用会话已不存在，任务不会改用其他会话。")
         : undefined);
   const activeRun = last?.status === "queued" || last?.status === "running";
   const runArtifacts = useMemo(() => {
@@ -394,7 +419,9 @@ function AutomationDetail({
       onChange();
       runs.refresh();
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "无法完成任务操作。");
+      setActionError(
+        error instanceof Error ? error.message : t("无法完成任务操作。"),
+      );
     } finally {
       setPending(undefined);
     }
@@ -402,7 +429,7 @@ function AutomationDetail({
   return (
     <article
       className="workbench-catalog-detail"
-      aria-label="自动化任务详情"
+      aria-label={t("自动化任务详情")}
     >
       {edit ? (
         <WorkbenchAutomationEditor
@@ -426,7 +453,7 @@ function AutomationDetail({
                 {item.name}
               </h2>
               <p className="text-xs text-muted-foreground">
-                {automationStatus[item.status]}
+                {automationStatus()[item.status]}
               </p>
             </div>
             <div className="workbench-catalog-detail-actions">
@@ -436,8 +463,10 @@ function AutomationDetail({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={item.status === "enabled" ? "暂停" : "恢复"}
-                      title={item.status === "enabled" ? "暂停" : "恢复"}
+                      aria-label={
+                        item.status === "enabled" ? t("暂停") : t("恢复")
+                      }
+                      title={item.status === "enabled" ? t("暂停") : t("恢复")}
                       disabled={
                         !!pending ||
                         (item.status === "paused" &&
@@ -450,8 +479,8 @@ function AutomationDetail({
                   )}
                   <DropdownMenu>
                     <DropdownMenuTrigger
-                      aria-label="更多任务操作"
-                      title="更多任务操作"
+                      aria-label={t("更多任务操作")}
+                      title={t("更多任务操作")}
                       render={<Button variant="ghost" size="icon-sm" />}
                     >
                       <Ellipsis />
@@ -467,7 +496,7 @@ function AutomationDetail({
                         onClick={() => void operate("run")}
                       >
                         <Play />
-                        立即运行
+                        {t("立即运行")}
                       </DropdownMenuItem>
                       <DropdownMenuItem
                         variant="destructive"
@@ -478,7 +507,7 @@ function AutomationDetail({
                         }}
                       >
                         <Trash2 />
-                        删除任务
+                        {t("删除任务")}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -487,8 +516,8 @@ function AutomationDetail({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="关闭任务详情"
-                title="关闭任务详情"
+                aria-label={t("关闭任务详情")}
+                title={t("关闭任务详情")}
                 onClick={onClose}
               >
                 <X />
@@ -501,14 +530,14 @@ function AutomationDetail({
             onValueChange={setTab}
           >
             <TabsList variant="line" className="mx-4 shrink-0">
-              <TabsTrigger value="rule">规则</TabsTrigger>
-              <TabsTrigger value="history">运行记录</TabsTrigger>
+              <TabsTrigger value="rule">{t("规则")}</TabsTrigger>
+              <TabsTrigger value="history">{t("运行记录")}</TabsTrigger>
             </TabsList>
             <div className="workbench-catalog-detail-scroll">
               {actionError && !remove && <DeliveryError error={actionError} />}
               {!workspaceAvailable && (
                 <p role="status" className="text-muted-foreground">
-                  原工作区已不可用；任务不会转到其他工作区运行。
+                  {t("原工作区已不可用；任务不会转到其他工作区运行。")}
                 </p>
               )}
               {sessionUnavailable && (
@@ -518,13 +547,13 @@ function AutomationDetail({
               )}
               {item.status === "deleted" && (
                 <p className="text-muted-foreground">
-                  任务已移除，以下规则、运行记录和产出仍可查看。
+                  {t("任务已移除，以下规则、运行记录和产出仍可查看。")}
                 </p>
               )}
               <TabsContent value="rule">
                 <section
                   className="workbench-automation-rule"
-                  aria-label="规则"
+                  aria-label={t("规则")}
                 >
                   {item.status !== "deleted" && (
                     <Button
@@ -535,70 +564,72 @@ function AutomationDetail({
                       onClick={() => setEdit(true)}
                     >
                       <Edit />
-                      编辑规则
+                      {t("编辑规则")}
                     </Button>
                   )}
                   <p className="workbench-automation-prompt">{item.prompt}</p>
                   <dl className="workbench-automation-facts">
-                    <dt>触发</dt>
+                    <dt>{t("触发")}</dt>
                     <dd>{ruleSummary(item)}</dd>
-                    <dt>工作区</dt>
+                    <dt>{t("工作区")}</dt>
                     <dd>
                       {workspace?.name ??
-                        (workspaceAvailable ? "不访问工作区" : "不可用")}
+                        (workspaceAvailable ? t("不访问工作区") : t("不可用"))}
                     </dd>
-                    <dt>提供方与模型</dt>
+                    <dt>{t("提供方与模型")}</dt>
                     <dd>
                       {providerLabel(item.provider)} ·{" "}
-                      {item.model || "默认模型"}
+                      {item.model || t("默认模型")}
                     </dd>
-                    <dt>资料库范围</dt>
+                    <dt>{t("资料库范围")}</dt>
                     <dd>
-                      {item.libraries
-                        .map((library) => libraryModes[library].short)
-                        .join("、")}
+                      {joinList(
+                        item.libraries.map(
+                          (library) => libraryModes[library].short,
+                        ),
+                      )}
                     </dd>
-                    <dt>文档范围</dt>
+                    <dt>{t("文档范围")}</dt>
                     <dd>
                       {item.documentIds?.length
-                        ? item.documentIds
-                            .map(
+                        ? joinList(
+                            item.documentIds.map(
                               (id) =>
                                 documents.find(
                                   (doc) => doc.id === id && !doc.deletedAt,
-                                )?.title ?? "已移除文档",
-                            )
-                            .join("、")
-                        : "所选资料库中的全部文档"}
+                                )?.title ?? t("已移除文档"),
+                            ),
+                          )
+                        : t("所选资料库中的全部文档")}
                     </dd>
-                    <dt>对话</dt>
+                    <dt>{t("对话")}</dt>
                     <dd>
                       {item.target === "reuse"
-                        ? "复用任务专用会话"
-                        : "每次新建会话"}{" "}
-                      · 只读
+                        ? t("复用任务专用会话")
+                        : t("每次新建会话")}{" "}
+                      · {t("只读")}
                     </dd>
-                    <dt>上次运行</dt>
+                    <dt>{t("上次运行")}</dt>
                     <dd>
                       {last
-                        ? `${deliveryTime(last.startedAt ?? last.scheduledAt)} · ${automationRunStatus[last.status]}`
-                        : "暂无"}
+                        ? `${deliveryTime(last.startedAt ?? last.scheduledAt)} · ${automationRunStatus()[last.status]}`
+                        : t("暂无")}
                     </dd>
-                    <dt>下次运行</dt>
+                    <dt>{t("下次运行")}</dt>
                     <dd>{nextRunSummary(item)}</dd>
                   </dl>
                 </section>
               </TabsContent>
               <TabsContent value="history">
-                <section className="grid" aria-label="运行记录">
+                <section className="grid" aria-label={t("运行记录")}>
                   {runs.error && (
                     <DeliveryError error={runs.error} retry={runs.refresh} />
                   )}
                   {!history && !runs.error && (
-                    <p role="status">正在加载运行记录…</p>
+                    <p role="status">{t("正在加载运行记录…")}</p>
                   )}
                   {history?.length === 0 && (
-                    <p className="text-muted-foreground">暂无运行记录</p>
+                    <p className="text-muted-foreground">{t("暂无运行记录")}</p>
                   )}
                   {history?.map((run) => {
                     const { sessionId } = run;
@@ -612,10 +643,10 @@ function AutomationDetail({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span>
                             {deliveryTime(run.startedAt ?? run.scheduledAt)} ·{" "}
-                            {automationRunTrigger[run.trigger]}
+                            {automationRunTrigger()[run.trigger]}
                           </span>
                           <span className="text-xs text-muted-foreground">
-                            {automationRunStatus[run.status]}
+                            {automationRunStatus()[run.status]}
                           </span>
                         </div>
                         {run.error && (
@@ -637,7 +668,7 @@ function AutomationDetail({
                             }
                           >
                             <ArrowUpRight />
-                            查看本次对话
+                            {t("查看本次对话")}
                           </Button>
                         )}
                         {runArtifacts.get(run.id)?.map((artifact) => (
@@ -667,15 +698,19 @@ function AutomationDetail({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>删除自动化任务？</AlertDialogTitle>
+            <AlertDialogTitle>{t("删除自动化任务？")}</AlertDialogTitle>
             <AlertDialogDescription>
-              删除「{item.name}
-              」后将不再触发。过去的对话、运行记录和产出会保留。
+              {t(
+                "删除「{{name}}」后将不再触发。过去的对话、运行记录和产出会保留。",
+                { name: item.name },
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {actionError && remove && <DeliveryError error={actionError} />}
           <AlertDialogFooter variant="action">
-            <AlertDialogCancel disabled={!!pending}>取消</AlertDialogCancel>
+            <AlertDialogCancel disabled={!!pending}>
+              {t("取消")}
+            </AlertDialogCancel>
             <AlertDialogAction
               disabled={!!pending}
               onClick={(event) => {
@@ -683,7 +718,7 @@ function AutomationDetail({
                 void operate("delete");
               }}
             >
-              删除任务
+              {t("删除任务")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

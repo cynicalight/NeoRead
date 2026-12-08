@@ -1,4 +1,5 @@
 import type { Creator, Document } from "@neoread/core";
+import { t } from "../i18n";
 import { creatorName, paperCreators, paperLink, paperYear } from "./format";
 
 /**
@@ -28,9 +29,15 @@ export const citationStyles: Record<
   },
 };
 export const citationOrders: Record<CitationOrder, string> = {
-  author: "按作者",
-  year: "按年份",
-  custom: "自定义顺序",
+  get author() {
+    return t("按作者");
+  },
+  get year() {
+    return t("按年份");
+  },
+  get custom() {
+    return t("自定义顺序");
+  },
 };
 
 const han = /\p{Script=Han}/u;
@@ -331,15 +338,15 @@ export async function formatCitations(docs: Document[], style: CitationStyle) {
 /** Fields a style needs that this paper lacks. */
 export function missingFields(doc: Document, style: CitationStyle) {
   const missing: string[] = [];
-  if (!paperCreators(doc).length) missing.push("作者");
-  if (!paperYear(doc.metadata)) missing.push("年份");
+  if (!paperCreators(doc).length) missing.push(t("作者"));
+  if (!paperYear(doc.metadata)) missing.push(t("年份"));
   if (
     (style === "gb7714" || style === "apa") &&
     !doc.metadata.venue &&
     !doc.metadata.arxiv &&
     !doc.metadata.publisher
   )
-    missing.push("出处");
+    missing.push(t("出处"));
   return missing;
 }
 

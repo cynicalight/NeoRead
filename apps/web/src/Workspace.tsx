@@ -57,7 +57,6 @@ import {
 } from "lucide-react";
 import { api, blockImageURL } from "@neoread/api";
 import {
-  locationLabel,
   type DocumentChatSession,
   type Annotation,
   type Document as ReaderDocument,
@@ -77,6 +76,7 @@ import {
   type LinkPreview,
   neoreadLink,
 } from "@neoread/core";
+import { locationText } from "./location-label";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
 import { Input } from "@neoread/ui/components/input";
@@ -151,6 +151,7 @@ import { ReadingTextControls } from "./ReadingTextControls";
 import { translationFont } from "./appearance";
 import { AppearancePicker } from "./AppearancePicker";
 import { SearchInput } from "./SearchInput";
+import { t } from "./i18n";
 function IconButton({
   label,
   children,
@@ -700,19 +701,27 @@ export function Workspace({
         focusAnnotation(target);
         setRight(true);
         setRightTab("notes");
-      } else toast.info("这条批注已不存在，已打开文档");
+      } else toast.info(t("这条批注已不存在，已打开文档"));
     } else if (linkTarget.location?.type === doc.type) {
       const position = linkTarget.location;
       void (
         adapter.focusLocation
           ? adapter.focusLocation(position)
           : adapter.goTo(position)
-      ).catch(() => toast.info("已打开文档，但没找到对应的原文位置"));
+      ).catch(() => toast.info(t("已打开文档，但没找到对应的原文位置")));
     } else if (linkTarget.page && doc.type === "pdf")
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })
         .catch((e) => toast.error(e.message));
-  }, [active, linkTarget, adapter, annotationsLoaded, annotations, doc.id, doc.type]);
+  }, [
+    active,
+    linkTarget,
+    adapter,
+    annotationsLoaded,
+    annotations,
+    doc.id,
+    doc.type,
+  ]);
   const saveLocation = (next: DocumentLocation, percent: number) => {
     if (!active) return;
     setTranslationSelection(null);
@@ -786,7 +795,7 @@ export function Workspace({
         setAnnotations((items) => applySavedAnnotation(items, a));
       adapter?.clearSelection();
       if (kind === "bookmark")
-        toast.success("已添加书签", { id: "neoread-annotation-save" });
+        toast.success(t("已添加书签"), { id: "neoread-annotation-save" });
       setNoteAnchor(null);
       setNoteSelection(null);
       setEditingAnnotation(null);
@@ -795,7 +804,9 @@ export function Workspace({
     } catch (e) {
       toast.error(
         savedCount
-          ? `部分高亮已保存，其余保存失败：${(e as Error).message}`
+          ? t("部分高亮已保存，其余保存失败：{{message}}", {
+              message: (e as Error).message,
+            })
           : (e as Error).message,
       );
     } finally {
@@ -995,7 +1006,7 @@ export function Workspace({
   ) => {
     if (abort.current || session.getSnapshot().busy || aiModelSaving) return;
     if (!provider) {
-      toast.info("请先在设置中配置 AI");
+      toast.info(t("请先在设置中配置 AI"));
       onSettings();
       return;
     }
@@ -1003,7 +1014,7 @@ export function Workspace({
       question = "解释一下这张图或公式。";
     if (!question.trim()) return;
     if (!session.getSnapshot().loaded) {
-      toast.error("对话还没加载好，请重试。");
+      toast.error(t("对话还没加载好，请重试。"));
       return;
     }
     setPreparing(true);
@@ -1108,7 +1119,10 @@ export function Workspace({
     }
   };
   // Requests from the translation pane quote the translation after its source.
-  const explainBlock = (source: ReaderSelection, translation?: ReaderSelection) =>
+  const explainBlock = (
+    source: ReaderSelection,
+    translation?: ReaderSelection,
+  ) =>
     void send(
       "解释一下这段内容。",
       translation ? [source, translation] : [source],
@@ -1200,7 +1214,7 @@ export function Workspace({
       return;
     }
     if (sending) {
-      toast.info("请等待当前回答完成");
+      toast.info(t("请等待当前回答完成"));
       return;
     }
     setRight(true);
@@ -1220,7 +1234,7 @@ export function Workspace({
       return;
     }
     if (images.length >= 4) {
-      toast.info("每次最多附加 4 张图片");
+      toast.info(t("每次最多附加 4 张图片"));
       return;
     }
     setImages((current) => [...current, image]);
@@ -1263,7 +1277,7 @@ export function Workspace({
     const anchor = action === "note" ? takeBlockActionAnchor() : undefined;
     void prepareEPUBImage(doc.id, block).then(
       () => epubImageAction(block, action, anchor),
-      () => toast.error("无法转换这张矢量图"),
+      () => toast.error(t("无法转换这张矢量图")),
     );
   };
   const epubImageAction = (
@@ -1287,7 +1301,7 @@ export function Workspace({
     }
     if (action !== "explain") return;
     if (sending) {
-      toast.info("请等待当前回答完成");
+      toast.info(t("请等待当前回答完成"));
       return;
     }
     setRight(true);
@@ -1301,7 +1315,7 @@ export function Workspace({
           <Button
             className="attachment-preview"
             variant="ghost"
-            aria-label={`查看附件：${imageLabel(image)}`}
+            aria-label={t("查看附件：{{name}}", { name: imageLabel(image) })}
             onClick={() => setPreviewImage(image)}
           >
             <img
@@ -1315,7 +1329,7 @@ export function Workspace({
               className="attachment-remove"
               variant="ghost"
               size="icon-xs"
-              aria-label={`移除附件：${imageLabel(image)}`}
+              aria-label={t("移除附件：{{name}}", { name: imageLabel(image) })}
               onClick={() =>
                 setImages((current) =>
                   current.filter((item) => item.id !== image.id),
@@ -1339,7 +1353,7 @@ export function Workspace({
   const pageNavigation = (
     <div className="page-navigation">
       <IconButton
-        label="上一页"
+        label={t("上一页")}
         onClick={() =>
           void adapter?.previous().catch((e) => toast.error(e.message))
         }
@@ -1357,18 +1371,16 @@ export function Workspace({
           }}
         >
           <Input
-            aria-label="跳转 PDF 页码"
+            aria-label={t("跳转 PDF 页码")}
             value={pageInput}
             onChange={(e) => setPageInput(e.target.value)}
             className="text-center"
           />
-          {pageCount > 0 && (
-            <span className="page-total">/ {pageCount}</span>
-          )}
+          {pageCount > 0 && <span className="page-total">/ {pageCount}</span>}
         </form>
       ) : null}
       <IconButton
-        label="下一页"
+        label={t("下一页")}
         onClick={() =>
           void adapter?.next().catch((e) => toast.error(e.message))
         }
@@ -1393,12 +1405,13 @@ export function Workspace({
         if (closeState.current.saving)
           return {
             blocked: true,
-            message: "批注正在保存，请保存完成后再关闭。",
+            message: t("批注正在保存，请保存完成后再关闭。"),
           };
         if (closeState.current.busy || closeState.current.draft)
           return {
-            message:
+            message: t(
               "关闭会丢弃未发送的内容和未保存的批注，已保存的记录不会受影响。",
+            ),
           };
         return null;
       }),
@@ -1436,7 +1449,7 @@ export function Workspace({
       .then(onBack)
       .catch((e) => toast.error(e.message));
   };
-  const overviewLabel = "文档概要";
+  const overviewLabel = t("文档概要");
   const actions = (
     <div className="toolbar-actions">
       {returnLocation && (
@@ -1444,28 +1457,33 @@ export function Workspace({
           variant="outline"
           size="sm"
           disabled={referenceBusy}
-          title={`返回阅读位置（${label(bindings.returnLocation)}）`}
+          title={t("返回阅读位置（{{shortcut}}）", {
+            shortcut: label(bindings.returnLocation),
+          })}
           onClick={() => void returnFromReference()}
         >
           <ArrowLeft className="size-3" />
-          返回阅读位置
+          {t("返回阅读位置")}
         </Button>
       )}
       <div ref={setReadingToolbar} data-tour="reading-modes" />
-      <IconButton label="添加书签" onClick={() => void annotate("bookmark")}>
+      <IconButton
+        label={t("添加书签")}
+        onClick={() => void annotate("bookmark")}
+      >
         <BookmarkPlus />
       </IconButton>
       <Popover>
         <PopoverTrigger
           render={
-            <Button size="icon-sm" variant="ghost" aria-label="阅读外观" />
+            <Button size="icon-sm" variant="ghost" aria-label={t("阅读外观")} />
           }
         >
           <Type />
         </PopoverTrigger>
         <PopoverContent className="w-80">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-medium">阅读外观</h3>
+            <h3 className="text-sm font-medium">{t("阅读外观")}</h3>
             <div ref={setSourceAutoCenterToolbar} />
           </div>
           <div className="space-y-4">
@@ -1481,14 +1499,14 @@ export function Workspace({
       </Popover>
       <span className="toolbar-divider" />
       <IconButton
-        label="Agent 与批注"
+        label={t("Agent 与批注")}
         active={right}
         expanded={right}
         onClick={() => setRight(!right)}
       >
         <Sparkles />
       </IconButton>
-      <IconButton label="设置" onClick={onSettings}>
+      <IconButton label={t("设置")} onClick={onSettings}>
         <Settings2 />
       </IconButton>
     </div>
@@ -1526,7 +1544,7 @@ export function Workspace({
               )
             }
           >
-            重试
+            {t("重试")}
           </Button>
         </div>
       )}
@@ -1557,79 +1575,77 @@ export function Workspace({
             {content}
           </LiveSourceReferences>
         )}
-        empty={workMode ? (
-          <div className="chat-empty work-quick-actions">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={sending}
-              onClick={() => {
-                setPrompt(
-                  "看看工作区里有哪些文件和文件夹，简单介绍一下各自的用途。",
-                );
-                composeInput.current?.focus();
-              }}
-            >
-              <FolderOpen />
-              查看工作区文件
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!adapter || sending}
-              onClick={() => {
-                setPrompt(
-                  "读一下当前文档，把主要内容整理成 Markdown 笔记存到工作区。",
-                );
-                composeInput.current?.focus();
-              }}
-            >
-              <BookOpen />
-              整理文档笔记
-            </Button>
-          </div>
-        ) : (
-          <div className="chat-empty">
-            <Button
-              variant="outline"
-              className="suggestion"
-              disabled={!adapter}
-              onClick={() =>
-                void send(
-                  doc.type === "epub"
-                    ? "总结一下这一章讲了什么。"
-                    : "总结一下这一页讲了什么。",
-                  [],
-                  true,
-                )
-              }
-            >
-              <BookOpen />
-              总结当前{doc.type === "epub" ? "章节" : "页面"}
-              <ArrowLeft className="ml-auto rotate-180" />
-            </Button>
-            <Button
-              variant="outline"
-              className="suggestion"
-              disabled={!adapter}
-              onClick={() =>
-                void send(
-                  "这一段有哪些关键概念？帮我解释一下。",
-                  [],
-                  true,
-                )
-              }
-            >
-              <MessageSquare />
-              解释核心概念
-              <ArrowLeft className="ml-auto rotate-180" />
-            </Button>
-            <CustomPrompts
-              disabled={!adapter || sending || aiModelSaving}
-              onSend={(prompt) => void send(prompt, [], true)}
-            />
-          </div>
-        )}
+        empty={
+          workMode ? (
+            <div className="chat-empty work-quick-actions">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={sending}
+                onClick={() => {
+                  setPrompt(
+                    "看看工作区里有哪些文件和文件夹，简单介绍一下各自的用途。",
+                  );
+                  composeInput.current?.focus();
+                }}
+              >
+                <FolderOpen />
+                {t("查看工作区文件")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!adapter || sending}
+                onClick={() => {
+                  setPrompt(
+                    "读一下当前文档，把主要内容整理成 Markdown 笔记存到工作区。",
+                  );
+                  composeInput.current?.focus();
+                }}
+              >
+                <BookOpen />
+                {t("整理文档笔记")}
+              </Button>
+            </div>
+          ) : (
+            <div className="chat-empty">
+              <Button
+                variant="outline"
+                className="suggestion"
+                disabled={!adapter}
+                onClick={() =>
+                  void send(
+                    doc.type === "epub"
+                      ? "总结一下这一章讲了什么。"
+                      : "总结一下这一页讲了什么。",
+                    [],
+                    true,
+                  )
+                }
+              >
+                <BookOpen />
+                {doc.type === "epub" ? t("总结当前章节") : t("总结当前页面")}
+                <ArrowLeft className="ml-auto rotate-180" />
+              </Button>
+              <Button
+                variant="outline"
+                className="suggestion"
+                disabled={!adapter}
+                onClick={() =>
+                  void send("这一段有哪些关键概念？帮我解释一下。", [], true)
+                }
+              >
+                <MessageSquare />
+                {t("解释核心概念")}
+                <ArrowLeft className="ml-auto rotate-180" />
+              </Button>
+              <CustomPrompts
+                disabled={!adapter || sending || aiModelSaving}
+                onSend={(prompt) => void send(prompt, [], true)}
+              />
+            </div>
+          )
+        }
         extras={(message) => (
           <>
             {!!message.attachments?.length &&
@@ -1639,7 +1655,10 @@ export function Workspace({
         references={(message) => (
           <>
             {message.readingLocation && (
-              <span className="chat-reading-location" title="提问时的阅读位置">
+              <span
+                className="chat-reading-location"
+                title={t("提问时的阅读位置")}
+              >
                 <BookOpen size={12} aria-hidden="true" />
                 {referenceLabel(message.readingLocation, toc)}
               </span>
@@ -1663,7 +1682,7 @@ export function Workspace({
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label="移除引用"
+                  aria-label={t("移除引用")}
                   onClick={() =>
                     setQuotes((items) => items.filter((_, j) => j !== i))
                   }
@@ -1695,15 +1714,17 @@ export function Workspace({
             disabled={sending || !currentSession}
             onSettings={onSettings}
           />
-          {workMode && <div ref={setWorkContext} className="work-compose-context" />}
+          {workMode && (
+            <div ref={setWorkContext} className="work-compose-context" />
+          )}
           {sending ? (
             <div className="compose-submit flex items-center gap-1">
               {canSteer && (
                 <Button
                   size="icon-sm"
-                  aria-label="发送补充指令"
+                  aria-label={t("发送补充指令")}
                   className="rounded-full"
-                  title="发送补充指令"
+                  title={t("发送补充指令")}
                   disabled={instructionPending || !prompt.trim()}
                   onClick={() => void sendComposer()}
                 >
@@ -1714,7 +1735,7 @@ export function Workspace({
                 size="icon-sm"
                 className="rounded-full"
                 variant="secondary"
-                aria-label="停止回答"
+                aria-label={t("停止回答")}
                 onClick={() => {
                   abort.current?.abort();
                   session.cancel();
@@ -1727,7 +1748,7 @@ export function Workspace({
             <Button
               size="icon-sm"
               className="compose-submit"
-              aria-label={workMode ? "发送任务" : "发送问题"}
+              aria-label={workMode ? t("发送任务") : t("发送问题")}
               disabled={
                 !adapter ||
                 instructionPending ||
@@ -1772,7 +1793,7 @@ export function Workspace({
           {tabHosts &&
             createPortal(
               <IconButton
-                label="目录与搜索"
+                label={t("目录与搜索")}
                 active={left}
                 expanded={left}
                 onClick={() => setLeft(!left)}
@@ -1785,11 +1806,11 @@ export function Workspace({
       ) : (
         <header className="neoread-toolbar">
           <div className="neoread-title-group">
-            <IconButton label="返回书库" onClick={back}>
+            <IconButton label={t("返回书库")} onClick={back}>
               <ArrowLeft />
             </IconButton>
             <IconButton
-              label="目录与搜索"
+              label={t("目录与搜索")}
               active={left}
               expanded={left}
               onClick={() => setLeft(!left)}
@@ -1860,11 +1881,11 @@ export function Workspace({
               <TabsList className="panel-tabs">
                 <TabsTrigger value="toc">
                   <ListTree className="size-3.5" />
-                  目录
+                  {t("目录")}
                 </TabsTrigger>
                 <TabsTrigger value="search">
                   <Search className="size-3.5" />
-                  搜索
+                  {t("搜索")}
                 </TabsTrigger>
               </TabsList>
               <TabsContent value="toc" className="min-h-0 flex-1">
@@ -1895,9 +1916,9 @@ export function Workspace({
                 >
                   <SearchInput
                     icon
-                    aria-label="搜索文档"
+                    aria-label={t("搜索文档")}
                     ref={searchInput}
-                    placeholder="搜索文档内容"
+                    placeholder={t("搜索文档内容")}
                     value={query}
                     onChange={(e) => updateSearchQuery(e.target.value)}
                     onClear={() => updateSearchQuery("")}
@@ -1913,11 +1934,11 @@ export function Workspace({
                         onClick={() => openSearchResult(result)}
                       >
                         <small>
-                          {locationLabel(result.location)}
+                          {locationText(result.location)}
                           {result.side === "translation"
-                            ? " · 译文"
+                            ? ` · ${t("译文")}`
                             : result.side === "source"
-                              ? " · 原文"
+                              ? ` · ${t("原文")}`
                               : ""}
                         </small>
                         <span>
@@ -1934,7 +1955,9 @@ export function Workspace({
                   role="status"
                   className="pointer-events-none absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border border-border bg-popover px-3 py-1 text-xs whitespace-nowrap text-muted-foreground shadow-sm"
                 >
-                  {searching ? "正在搜索…" : `${results.length} 个结果`}
+                  {searching
+                    ? t("正在搜索…")
+                    : t("{{count}} 个结果", { count: results.length })}
                 </p>
               </TabsContent>
             </Tabs>
@@ -2036,20 +2059,20 @@ export function Workspace({
             {toolbarAnchor && selection && (
               <SelectionToolbar anchor={toolbarAnchor} pane={readingPane}>
                 <ColorSwatches
-                  action="高亮"
+                  action={t("高亮")}
                   onPick={(color) => {
                     chooseColor(color);
                     void annotate("highlight", "", color);
                   }}
                 />
                 <IconButton
-                  label="下划线"
+                  label={t("下划线")}
                   onClick={() => void annotate("underline")}
                 >
                   <Underline />
                 </IconButton>
                 <IconButton
-                  label="添加批注"
+                  label={t("添加批注")}
                   onClick={() => {
                     setNoteKind("note");
                     setEditingAnnotation(null);
@@ -2062,7 +2085,7 @@ export function Workspace({
                   <StickyNote />
                 </IconButton>
                 <IconButton
-                  label="提问"
+                  label={t("提问")}
                   onClick={() => {
                     setNoteKind("question");
                     setEditingAnnotation(null);
@@ -2075,22 +2098,17 @@ export function Workspace({
                   <CircleHelp />
                 </IconButton>
                 <IconButton
-                  label="问 AI"
-                  onClick={() =>
-                    void send(
-                      "解释一下这段内容。",
-                      [selection],
-                    )
-                  }
+                  label={t("问 AI")}
+                  onClick={() => void send("解释一下这段内容。", [selection])}
                 >
                   <Sparkles />
                 </IconButton>
-                <IconButton label="加入对话" onClick={addQuote}>
+                <IconButton label={t("加入对话")} onClick={addQuote}>
                   <Quote />
                 </IconButton>
                 {!sourceReflow && !nativeLanguage && (
                   <IconButton
-                    label="划词翻译"
+                    label={t("划词翻译")}
                     onClick={() => {
                       setTranslationSelection(selection);
                       setSelection(null);
@@ -2136,11 +2154,12 @@ export function Workspace({
                 </TabsTrigger>
                 <TabsTrigger value="notes">
                   <StickyNote className="size-3.5" />
-                  批注<small>{listedAnnotations.length || ""}</small>
+                  {t("批注")}
+                  <small>{listedAnnotations.length || ""}</small>
                 </TabsTrigger>
                 <TabsTrigger value="paper-note">
                   <BookOpen className="size-3.5" />
-                  笔记
+                  {t("笔记")}
                 </TabsTrigger>
               </TabsList>
               <TabsContent
