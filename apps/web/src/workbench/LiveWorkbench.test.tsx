@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { api, watchChatRun } from "@neoread/api";
 import { defaultTheme } from "@neoread/core";
 import { toast } from "sonner";
@@ -71,7 +71,10 @@ vi.mock("../chat/MessageMarkdown", () => ({
   MessageMarkdown: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 
-it("registers a workspace independently and sends a global task in its group", async () => {
+function workbenchScenario(scenario: "create" | "report" | "sidebar") {
+  vi.clearAllMocks();
+  const previousReader = useReaderStore.getState();
+  const sessionId = `global-ui-${scenario}`;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
     "ResizeObserver",
@@ -112,7 +115,7 @@ it("registers a workspace independently and sends a global task in its group", a
   vi.mocked(api.createChatSession).mockImplementation(
     async (_id, _provider, _title, workspaceId) => {
       const item: DocumentChatSession = {
-        id: "global-ui",
+        id: sessionId,
         documentId: "",
         title: "新会话",
         provider: "api",
@@ -146,6 +149,23 @@ it("registers a workspace independently and sends a global task in its group", a
       isDefault: false,
     },
   ];
+  if (scenario !== "create") {
+    workspaceCatalog.push(research);
+    const userMessageId = `question-${sessionId}`;
+    const latestRun: ChatRun = {
+      id: `completed-${sessionId}`, sessionId, documentId: "", userMessageId,
+      provider: "api", status: "completed", startedAt: "",
+    };
+    catalog.push({
+      id: sessionId, documentId: "", provider: "api", title: "查看工作区",
+      createdAt: "", updatedAt: "", workDirectory: research.directory,
+      workPermission: "read-only", latestRun,
+    });
+    transcript.push(
+      { id: userMessageId, documentId: "", sessionId, role: "user", content: "查看工作区", createdAt: "" },
+      { id: "global-answer", documentId: "", sessionId, role: "assistant", content: "读取了工作区文件", createdAt: "" },
+    );
+  }
   vi.mocked(api.chatWorkspaces).mockImplementation(async () => workspaceCatalog);
   vi.mocked(api.chooseChatWorkDirectory).mockResolvedValue({
     directory: "/tmp/research",
@@ -184,17 +204,17 @@ it("registers a workspace independently and sends a global task in its group", a
     source: "manual",
     kind: "markdown",
     createdAt: "2026-12-07T00:00:00Z",
-    sessionId: "global-ui",
-    messageId: "revised-report",
+    sessionId: sessionId,
+    messageId: scenario === "sidebar" ? "global-answer" : "revised-report",
     workspaceId: "research",
     workspaceName: "research",
     content: revisedDraft.content,
     available: true,
   };
-  vi.mocked(api.workbenchArtifacts).mockResolvedValue([]);
+  vi.mocked(api.workbenchArtifacts).mockResolvedValue(scenario === "sidebar" ? [report] : []);
   let finishSave!: () => void;
   const savingReport = new Promise<void>((resolve) => { finishSave = resolve; });
-  vi.mocked(api.saveWorkbenchArtifact)
+  vi.mocked(api.saveWorkbenchArtifact).mockReset()
     .mockRejectedValueOnce(new Error("暂时无法保存报告"))
     .mockImplementation(async () => {
       await savingReport;
@@ -215,7 +235,7 @@ it("registers a workspace independently and sends a global task in its group", a
   // This test target uses ES2022, before Promise.withResolvers.
   let confirmInstruction!: () => void;
   const instructionAccepted = new Promise<void>((resolve) => { confirmInstruction = resolve; });
-  vi.mocked(api.steerChatRun)
+  vi.mocked(api.steerChatRun).mockReset()
     .mockRejectedValueOnce(new Error("无法发送补充指令"))
     .mockImplementationOnce(async (_document, _session, _run, input) => {
       await instructionAccepted;
@@ -347,7 +367,19 @@ it("registers a workspace independently and sends a global task in its group", a
     );
   const openSettings = vi.fn();
   const openAbout = vi.fn();
-  try {
+  onTestFinished(async () => {
+    await act(async () => {
+      finishRevision();
+      confirmInstruction();
+      finishSave();
+      root.unmount();
+    });
+    host.remove();
+    Element.prototype.getAnimations = getAnimations;
+    useReaderStore.setState(previousReader);
+    vi.unstubAllGlobals();
+  });
+  const mount = async () => {
     await act(async () =>
       root.render(
         <TooltipProvider>
@@ -360,275 +392,281 @@ it("registers a workspace independently and sends a global task in its group", a
         </TooltipProvider>,
       ),
     );
-    expect(host.textContent).toContain("要做什么？");
-    const workspaceHeading = host.querySelector("aside h2")!;
-    for (const name of ["自动化任务", "产出"]) {
-      expect(button(name)?.compareDocumentPosition(workspaceHeading)).toBe(
-        Node.DOCUMENT_POSITION_FOLLOWING,
-      );
-    }
-    const footer = host.querySelector("aside footer");
-    expect(footer?.contains(button("设置")!)).toBe(true);
-    expect(footer?.contains(button("关于 NeoRead")!)).toBe(true);
-    await click("设置");
-    await click("关于 NeoRead");
-    expect(openSettings).toHaveBeenCalledTimes(1);
-    expect(openAbout).toHaveBeenCalledTimes(1);
-    await click("工作区操作：empty");
-    await clickMenuItem("移除工作区");
-    await click("移除工作区");
-    expect(api.removeChatWorkspace).toHaveBeenCalledExactlyOnceWith("empty");
-    expect(button("empty")).toBeUndefined();
-    await click("自动化任务");
-    expect(host.textContent).toContain("暂无自动化任务");
-    await click("产出");
-    expect(host.textContent).toContain("暂无产出");
-    await click("默认工作区");
-    expect(button("默认工作区")?.getAttribute("aria-expanded")).toBe("false");
-    expect(host.textContent).toContain("暂无产出");
-    await click("在默认工作区新建会话");
-    expect(button("默认工作区")?.getAttribute("aria-expanded")).toBe("true");
-    expect(activeDraftRow()).toBeDefined();
-    await click("添加工作区");
-    expect(api.registerChatWorkspace).toHaveBeenCalledExactlyOnceWith(
-      "/tmp/research",
-    );
-    expect(api.createChatSession).not.toHaveBeenCalled();
-    expect(button("research")?.getAttribute("aria-current")).toBe("location");
-    expect(activeDraftRow()).toBeDefined();
-    await send("查看工作区");
-    expect(api.createChatSession).toHaveBeenCalledExactlyOnceWith(
-      "",
-      "api",
-      undefined,
-      "research",
-    );
-    expect(api.startChatRun).toHaveBeenCalledWith(
-      "",
-      "global-ui",
-      expect.objectContaining({
-        prompt: "查看工作区",
-        libraries: ["books", "papers"],
-        documentIds: undefined,
-      }),
-    );
-    await vi.waitFor(
-      () => expect(button("查看工作区")?.getAttribute("aria-current")).toBe("page"),
-      { timeout: 4500 },
-    );
-    expect(host.querySelector('[data-message-id="global-answer"]')?.textContent).toContain("读取了工作区文件");
-    expect(button("保存为产出")).toBeUndefined();
-    expect(button("确认保存")).toBeUndefined();
+  };
+  return { host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
+}
 
-    await send("起草检查报告");
-    expect(review("initial-report").textContent).toContain(initialDraft.title);
-    expect(review("initial-report").textContent).toContain(initialDraft.content);
-    expect(approval("initial-report")?.disabled).toBe(false);
-    await click("产出");
-    expect(host.textContent).toContain("暂无产出");
-    expect(api.saveWorkbenchArtifact).not.toHaveBeenCalled();
-    await click("查看工作区");
-    expect(button("继续修改")).toBeUndefined();
-
-    await click("论文库");
-    await send("补充检查结果");
-    expect(approval("initial-report")?.disabled).toBe(true);
-    expect(api.startChatRun).toHaveBeenLastCalledWith(
-      "",
-      "global-ui",
-      expect.objectContaining({ prompt: "补充检查结果", libraries: ["books"] }),
+it("registers a workspace independently and sends a global task in its group", async () => {
+  const { host, button, click, clickMenuItem, activeDraftRow, send, openSettings, openAbout, sessionId, mount } = workbenchScenario("create");
+  await mount();
+  expect(host.textContent).toContain("要做什么？");
+  const workspaceHeading = host.querySelector("aside h2")!;
+  for (const name of ["自动化任务", "产出"]) {
+    expect(button(name)?.compareDocumentPosition(workspaceHeading)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
     );
-    expect(button("停止生成")).toBeDefined();
-    expect(button("发送")).toBeUndefined();
-    await click("论文库");
-    expect(button("论文库")?.getAttribute("aria-pressed")).toBe("false");
-    const watches = vi.mocked(watchChatRun).mock.calls.length;
-    await typeMessage("  请核对第二项  ");
-    await enter({ isComposing: true });
-    await enter({ shiftKey: true });
-    expect(api.steerChatRun).not.toHaveBeenCalled();
-    await enter();
-    expect(toast.error).toHaveBeenCalledWith("无法发送补充指令");
-    expect(composerInput().value).toBe("  请核对第二项  ");
-    await enter();
-    await enter();
-    expect(api.steerChatRun).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(api.steerChatRun).mock.calls[1]?.slice(0, 4)).toEqual([
-      "",
-      "global-ui",
-      catalog[0]?.latestRun?.id,
-      { id: expect.any(String), text: "请核对第二项" },
-    ]);
-    await typeMessage("再检查第三项");
-    await act(async () => confirmInstruction());
-    expect(composerInput().value).toBe("再检查第三项");
-    await enter();
-    expect(composerInput().value).toBe("");
-    expect(button("停止生成")).toBeDefined();
-    expect(button("论文库")?.getAttribute("aria-pressed")).toBe("false");
-    expect(api.startChatRun).toHaveBeenCalledTimes(3);
-    expect(watchChatRun).toHaveBeenCalledTimes(watches);
-    await act(async () => finishRevision());
-    expect(review("initial-report").textContent).toContain(initialDraft.content);
-    expect(approval("initial-report")).toBeUndefined();
-    expect(review("revised-report").textContent).toContain(revisedDraft.content);
-    await click("确认保存");
-    expect(review("revised-report").querySelector('[role="alert"]')?.textContent).toContain("暂时无法保存报告");
-    const approve = approval("revised-report")!;
-    await act(async () => {
-      approve.click();
-      approve.click();
-    });
-    expect(button("正在保存…")?.disabled).toBe(true);
-    expect(api.saveWorkbenchArtifact).toHaveBeenCalledTimes(2);
-    expect(api.saveWorkbenchArtifact).toHaveBeenLastCalledWith("global-ui", "revised-report");
-    await act(async () => finishSave());
-    expect(review("revised-report").textContent).toContain("已保存报告");
-    expect(button("确认保存")).toBeUndefined();
-    await click("产出");
-    expect(host.querySelector('[aria-label="产出预览"]')).toBeNull();
-    expect(button("工作区检查报告")?.textContent).not.toContain("保存");
-    await click("工作区检查报告");
-    await act(async () => {
-      await vi.dynamicImportSettled();
-    });
-    expect(host.querySelector('[aria-label="产出预览"]')?.textContent).toContain(revisedDraft.content);
-    expect(host.querySelector('[aria-label="产出预览"]')?.textContent).not.toContain("保存");
-    await click("查看工作区");
-    expect(button("查看工作区")?.getAttribute("aria-current")).toBe("page");
-    expect(activeDraftRow()).toBeUndefined();
-    expect(api.createChatSession).toHaveBeenCalledTimes(1);
-    await click("research");
-    expect(button("research")?.getAttribute("aria-expanded")).toBe("false");
-    expect(button("查看工作区")).toBeUndefined();
-    expect(
-      host.querySelector('[data-message-id="global-answer"]'),
-    ).not.toBeNull();
-    await click("搜索会话");
-    await searchFor("查看工作区");
-    expect(button("查看工作区")).toBeDefined();
-    await click("搜索会话");
-    expect(button("research")?.getAttribute("aria-expanded")).toBe("false");
-    expect(button("查看工作区")).toBeUndefined();
-    await click("research");
-    expect(button("查看工作区")?.getAttribute("aria-current")).toBe("page");
-    const openTooltip = () =>
-      document.querySelector('[role="tooltip"][data-open]');
-    const hoverEvents = ["pointerover", "mouseover", "mouseenter", "mousemove"];
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      for (const [name, label] of [
-        ["在research新建会话", "新建会话"],
-        ["归档：查看工作区", "归档"],
-        ["置顶：查看工作区", "置顶"],
-        ["会话操作：查看工作区", "更多操作"],
-      ] as const) {
-        const trigger = button(name)!;
-        await act(async () => {
-          for (const type of hoverEvents) {
-            trigger.dispatchEvent(new MouseEvent(type, { bubbles: true }));
-          }
-          await vi.advanceTimersByTimeAsync(499);
-        });
-        expect(openTooltip()).toBeNull();
-        await act(async () => vi.advanceTimersByTimeAsync(1));
-        expect(openTooltip()?.textContent.trim()).toBe(label);
-        await act(async () => {
-          trigger.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true }));
-          await vi.advanceTimersByTimeAsync(0);
-        });
-        expect(openTooltip()).toBeNull();
-      }
-    } finally {
-      vi.useRealTimers();
-    }
-    await click("会话操作：查看工作区");
-    const actionMenu = document.querySelector('[role="menu"]')!;
-    expect(actionMenu.textContent).toContain("重命名");
-    await act(async () => {
-      actionMenu.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-      );
-    });
-    await click("置顶：查看工作区");
-    expect(api.updateChatSession).toHaveBeenCalledWith("", "global-ui", {
-      pinned: true,
-    });
-    expect(button("取消置顶：查看工作区")).toBeDefined();
-    await click("归档：查看工作区");
-    expect(api.updateChatSession).toHaveBeenCalledWith("", "global-ui", {
-      archived: true,
-    });
-    expect(button("查看工作区")).toBeUndefined();
-    expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
-    expect(activeDraftRow()).toBeUndefined();
-    await selectArchiveFilter("全部对话（显示已归档）");
-    expect(button("查看工作区")?.getAttribute("aria-description")).toContain(
-      "已归档",
-    );
-    expect(button("取消置顶：查看工作区")).toBeUndefined();
-    await click("查看工作区");
-    expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
-    await click("产出");
-    await click("工作区检查报告");
-    await click("来源对话");
-    expect(host.querySelector('[aria-label="产出预览"]')).not.toBeNull();
-    expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
-    await selectArchiveFilter("仅显示已归档");
-    expect(button("查看工作区")).toBeDefined();
-    await click("搜索会话");
-    await searchFor("没有这个标题");
-    expect(button("查看工作区")).toBeUndefined();
-    await click("搜索会话");
-    await click("取消归档：查看工作区");
-    expect(api.updateChatSession).toHaveBeenCalledWith("", "global-ui", {
-      archived: false,
-    });
-    expect(button("查看工作区")).toBeUndefined();
-    await click("返回未归档会话");
-    expect(button("取消置顶：查看工作区")).toBeDefined();
-    await click("查看工作区");
-    await click("工作区操作：research");
-    await clickMenuItem("重命名工作区");
-    await typeInput(
-      document.querySelector<HTMLInputElement>('input[aria-label="工作区名称"]')!,
-      "研究资料",
-    );
-    await click("保存");
-    expect(api.renameChatWorkspace).toHaveBeenCalledExactlyOnceWith(
-      "research",
-      "研究资料",
-    );
-    expect(button("研究资料")).toBeDefined();
-    await click("工作区操作：研究资料");
-    await clickMenuItem("归档所有会话");
-    await click("归档所有会话");
-    expect(api.archiveChatWorkspaceSessions).toHaveBeenCalledExactlyOnceWith(
-      "research",
-    );
-    expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
-    await selectArchiveFilter("仅显示已归档");
-    await click("会话操作：查看工作区");
-    await clickMenuItem("取消归档");
-    await click("返回未归档会话");
-    await click("查看工作区");
-    expect(
-      host.querySelector('[data-message-id="global-answer"]')?.textContent,
-    ).toContain("读取了工作区文件");
-    expect(
-      host.querySelector('aside[aria-label="任务上下文"]')?.textContent,
-    ).toContain("参考资料");
-  } finally {
-    await act(async () => {
-      finishRevision();
-      confirmInstruction();
-      finishSave();
-      root.unmount();
-    });
-    host.remove();
-    Element.prototype.getAnimations = getAnimations;
-    vi.unstubAllGlobals();
   }
+  const footer = host.querySelector("aside footer");
+  expect(footer?.contains(button("设置")!)).toBe(true);
+  expect(footer?.contains(button("关于 NeoRead")!)).toBe(true);
+  await click("设置");
+  await click("关于 NeoRead");
+  expect(openSettings).toHaveBeenCalledTimes(1);
+  expect(openAbout).toHaveBeenCalledTimes(1);
+  await click("工作区操作：empty");
+  await clickMenuItem("移除工作区");
+  await click("移除工作区");
+  expect(api.removeChatWorkspace).toHaveBeenCalledExactlyOnceWith("empty");
+  expect(button("empty")).toBeUndefined();
+  await click("自动化任务");
+  expect(host.textContent).toContain("暂无自动化任务");
+  await click("产出");
+  expect(host.textContent).toContain("暂无产出");
+  await click("默认工作区");
+  expect(button("默认工作区")?.getAttribute("aria-expanded")).toBe("false");
+  expect(host.textContent).toContain("暂无产出");
+  await click("在默认工作区新建会话");
+  expect(button("默认工作区")?.getAttribute("aria-expanded")).toBe("true");
+  expect(activeDraftRow()).toBeDefined();
+  await click("添加工作区");
+  expect(api.registerChatWorkspace).toHaveBeenCalledExactlyOnceWith(
+    "/tmp/research",
+  );
+  expect(api.createChatSession).not.toHaveBeenCalled();
+  expect(button("research")?.getAttribute("aria-current")).toBe("location");
+  expect(activeDraftRow()).toBeDefined();
+  await send("查看工作区");
+  expect(api.createChatSession).toHaveBeenCalledExactlyOnceWith(
+    "",
+    "api",
+    undefined,
+    "research",
+  );
+  expect(api.startChatRun).toHaveBeenCalledWith(
+    "",
+    sessionId,
+    expect.objectContaining({
+      prompt: "查看工作区",
+      libraries: ["books", "papers"],
+      documentIds: undefined,
+    }),
+  );
+  await vi.waitFor(
+    () => expect(button("查看工作区")?.getAttribute("aria-current")).toBe("page"),
+    { timeout: 4500 },
+  );
+  expect(host.querySelector('[data-message-id="global-answer"]')?.textContent).toContain("读取了工作区文件");
+  expect(button("保存为产出")).toBeUndefined();
+  expect(button("确认保存")).toBeUndefined();
+});
+
+it("steers an active report revision and only saves the latest approved draft", async () => {
+  const { host, button, click, typeMessage, composerInput, enter, send, review, approval, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount } = workbenchScenario("report");
+  await mount();
+  await click("查看工作区");
+  await send("起草检查报告");
+  expect(review("initial-report").textContent).toContain(initialDraft.title);
+  expect(review("initial-report").textContent).toContain(initialDraft.content);
+  expect(approval("initial-report")?.disabled).toBe(false);
+  await click("产出");
+  expect(host.textContent).toContain("暂无产出");
+  expect(api.saveWorkbenchArtifact).not.toHaveBeenCalled();
+  await click("查看工作区");
+  expect(button("继续修改")).toBeUndefined();
+
+  await click("论文库");
+  await send("补充检查结果");
+  expect(approval("initial-report")?.disabled).toBe(true);
+  expect(api.startChatRun).toHaveBeenLastCalledWith(
+    "",
+    sessionId,
+    expect.objectContaining({ prompt: "补充检查结果", libraries: ["books"] }),
+  );
+  expect(button("停止生成")).toBeDefined();
+  expect(button("发送")).toBeUndefined();
+  await click("论文库");
+  expect(button("论文库")?.getAttribute("aria-pressed")).toBe("false");
+  const watches = vi.mocked(watchChatRun).mock.calls.length;
+  await typeMessage("  请核对第二项  ");
+  await enter({ isComposing: true });
+  await enter({ shiftKey: true });
+  expect(api.steerChatRun).not.toHaveBeenCalled();
+  await enter();
+  expect(toast.error).toHaveBeenCalledWith("无法发送补充指令");
+  expect(composerInput().value).toBe("  请核对第二项  ");
+  await enter();
+  await enter();
+  expect(api.steerChatRun).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(api.steerChatRun).mock.calls[1]?.slice(0, 4)).toEqual([
+    "",
+    sessionId,
+    catalog[0]?.latestRun?.id,
+    { id: expect.any(String), text: "请核对第二项" },
+  ]);
+  await typeMessage("再检查第三项");
+  await act(async () => confirmInstruction());
+  expect(composerInput().value).toBe("再检查第三项");
+  await enter();
+  expect(composerInput().value).toBe("");
+  expect(button("停止生成")).toBeDefined();
+  expect(button("论文库")?.getAttribute("aria-pressed")).toBe("false");
+  expect(api.startChatRun).toHaveBeenCalledTimes(2);
+  expect(watchChatRun).toHaveBeenCalledTimes(watches);
+  await act(async () => finishRevision());
+  expect(review("initial-report").textContent).toContain(initialDraft.content);
+  expect(approval("initial-report")).toBeUndefined();
+  expect(review("revised-report").textContent).toContain(revisedDraft.content);
+  await click("确认保存");
+  expect(review("revised-report").querySelector('[role="alert"]')?.textContent).toContain("暂时无法保存报告");
+  const approve = approval("revised-report")!;
+  await act(async () => {
+    approve.click();
+    approve.click();
+  });
+  expect(button("正在保存…")?.disabled).toBe(true);
+  expect(api.saveWorkbenchArtifact).toHaveBeenCalledTimes(2);
+  expect(api.saveWorkbenchArtifact).toHaveBeenLastCalledWith(sessionId, "revised-report");
+  await act(async () => finishSave());
+  expect(review("revised-report").textContent).toContain("已保存报告");
+  expect(button("确认保存")).toBeUndefined();
+  await click("产出");
+  expect(host.querySelector('[aria-label="产出预览"]')).toBeNull();
+  expect(button("工作区检查报告")?.textContent).not.toContain("保存");
+  await click("工作区检查报告");
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  expect(host.querySelector('[aria-label="产出预览"]')?.textContent).toContain(revisedDraft.content);
+  expect(host.querySelector('[aria-label="产出预览"]')?.textContent).not.toContain("保存");
+});
+
+it("preserves workspace navigation and report provenance through archive and restore", async () => {
+  const { host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, sessionId, mount } = workbenchScenario("sidebar");
+  await mount();
+  await click("查看工作区");
+  expect(button("查看工作区")?.getAttribute("aria-current")).toBe("page");
+  expect(activeDraftRow()).toBeUndefined();
+  expect(api.createChatSession).not.toHaveBeenCalled();
+  await click("research");
+  expect(button("research")?.getAttribute("aria-expanded")).toBe("false");
+  expect(button("查看工作区")).toBeUndefined();
+  expect(
+    host.querySelector('[data-message-id="global-answer"]'),
+  ).not.toBeNull();
+  await click("搜索会话");
+  await searchFor("查看工作区");
+  expect(button("查看工作区")).toBeDefined();
+  await click("搜索会话");
+  expect(button("research")?.getAttribute("aria-expanded")).toBe("false");
+  expect(button("查看工作区")).toBeUndefined();
+  await click("research");
+  expect(button("查看工作区")?.getAttribute("aria-current")).toBe("page");
+  const openTooltip = () =>
+    document.querySelector('[role="tooltip"][data-open]');
+  const hoverEvents = ["pointerover", "mouseover", "mouseenter", "mousemove"];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    for (const [name, label] of [
+      ["在research新建会话", "新建会话"],
+      ["归档：查看工作区", "归档"],
+      ["置顶：查看工作区", "置顶"],
+      ["会话操作：查看工作区", "更多操作"],
+    ] as const) {
+      const trigger = button(name)!;
+      await act(async () => {
+        for (const type of hoverEvents) {
+          trigger.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+        }
+        await vi.advanceTimersByTimeAsync(499);
+      });
+      expect(openTooltip()).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(openTooltip()?.textContent.trim()).toBe(label);
+      await act(async () => {
+        trigger.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(openTooltip()).toBeNull();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+  await click("会话操作：查看工作区");
+  const actionMenu = document.querySelector('[role="menu"]')!;
+  expect(actionMenu.textContent).toContain("重命名");
+  await act(async () => {
+    actionMenu.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+  });
+  await click("置顶：查看工作区");
+  expect(api.updateChatSession).toHaveBeenCalledWith("", sessionId, {
+    pinned: true,
+  });
+  expect(button("取消置顶：查看工作区")).toBeDefined();
+  await click("归档：查看工作区");
+  expect(api.updateChatSession).toHaveBeenCalledWith("", sessionId, {
+    archived: true,
+  });
+  expect(button("查看工作区")).toBeUndefined();
+  expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
+  expect(activeDraftRow()).toBeUndefined();
+  await selectArchiveFilter("全部对话（显示已归档）");
+  expect(button("查看工作区")?.getAttribute("aria-description")).toContain(
+    "已归档",
+  );
+  expect(button("取消置顶：查看工作区")).toBeUndefined();
+  await click("查看工作区");
+  expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
+  await click("产出");
+  await click("工作区检查报告");
+  await click("来源对话");
+  expect(host.querySelector('[aria-label="产出预览"]')).not.toBeNull();
+  expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
+  await selectArchiveFilter("仅显示已归档");
+  expect(button("查看工作区")).toBeDefined();
+  await click("搜索会话");
+  await searchFor("没有这个标题");
+  expect(button("查看工作区")).toBeUndefined();
+  await click("搜索会话");
+  await click("取消归档：查看工作区");
+  expect(api.updateChatSession).toHaveBeenCalledWith("", sessionId, {
+    archived: false,
+  });
+  expect(button("查看工作区")).toBeUndefined();
+  await click("返回未归档会话");
+  expect(button("取消置顶：查看工作区")).toBeDefined();
+  await click("查看工作区");
+  await click("工作区操作：research");
+  await clickMenuItem("重命名工作区");
+  await typeInput(
+    document.querySelector<HTMLInputElement>('input[aria-label="工作区名称"]')!,
+    "研究资料",
+  );
+  await click("保存");
+  expect(api.renameChatWorkspace).toHaveBeenCalledExactlyOnceWith(
+    "research",
+    "研究资料",
+  );
+  expect(button("研究资料")).toBeDefined();
+  await click("工作区操作：研究资料");
+  await clickMenuItem("归档所有会话");
+  await click("归档所有会话");
+  expect(api.archiveChatWorkspaceSessions).toHaveBeenCalledExactlyOnceWith(
+    "research",
+  );
+  expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
+  await selectArchiveFilter("仅显示已归档");
+  await click("会话操作：查看工作区");
+  await clickMenuItem("取消归档");
+  await click("返回未归档会话");
+  await click("查看工作区");
+  expect(
+    host.querySelector('[data-message-id="global-answer"]')?.textContent,
+  ).toContain("读取了工作区文件");
+  expect(
+    host.querySelector('aside[aria-label="任务上下文"]')?.textContent,
+  ).toContain("参考资料");
 });
 
 it("copies and forks an archived session, and offers archive instead of deletion", async () => {
@@ -714,7 +752,12 @@ it("copies and forks an archived session, and offers archive instead of deletion
       await act(async () => menu().dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       ));
-    await act(async () => button(original.title)!.dispatchEvent(new MouseEvent("contextmenu", {
+    const archivedButton = await vi.waitFor(() => {
+      const item = button(original.title);
+      expect(item).toBeDefined();
+      return item!;
+    }, { timeout: 4500 });
+    await act(async () => archivedButton.dispatchEvent(new MouseEvent("contextmenu", {
       bubbles: true,
       cancelable: true,
       button: 2,
