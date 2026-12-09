@@ -50,7 +50,7 @@ it("retains the upstream status and full response body on a failed login", async
     { type: "progress", phase: "exchanging" },
     {
       type: "error",
-      error: "授权服务拒绝了请求",
+      error: "授权服务拒绝了你的 IP 位置，请检查代理后重试",
       upstreamStatus: 403,
       upstreamErrorBody: body,
     },
@@ -59,7 +59,7 @@ it("retains the upstream status and full response body on a failed login", async
     .connectPiProvider("codex", new AbortController().signal, vi.fn())
     .catch((error) => error);
   expect(error).toBeInstanceOf(Error);
-  expect(error.message).toBe("授权服务拒绝了请求");
+  expect(error.message).toBe("授权服务拒绝了你的 IP 位置，请检查代理后重试");
   expect(error.upstreamStatus).toBe(403);
   expect(error.upstreamErrorBody === body).toBe(true);
 });

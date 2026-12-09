@@ -36,6 +36,14 @@ lines.once("line", (line) => {
         "kimi-coding": "https://auth.kimi.com/device"
       })[input.connection.provider]});
     send({type: "progress", phase: "exchanging"});
+    const forbidden = "login-forbidden:";
+    if (process.env.NEOREAD_PI_FIXTURE.startsWith(forbidden)) {
+      send({type: "diagnostic", diagnostic: {kind: "request", stage: "error_body", operation: "token_exchange", upstreamStatus: 403, upstreamErrorBody: process.env.NEOREAD_PI_FIXTURE.slice(forbidden.length)}});
+      send({type: "error", errorCode: "permission", upstreamStatus: 403});
+      lines.close();
+      process.stdin.destroy();
+      return;
+    }
     if (["login-failure", "login-network-after-upstream"].includes(process.env.NEOREAD_PI_FIXTURE)) {
       send({type: "diagnostic", diagnostic: {kind: "callback", stage: "listen_failed", reasonCode: "address_in_use", systemCode: "EADDRINUSE", errorType: "Error", callbackPort: 1455, addressFamily: "ipv4"}});
       send({type: "diagnostic", diagnostic: {kind: "request", stage: "response", operation: "token_exchange", upstreamStatus: 400, upstreamErrorBody: '  {"error":{"message":"Denied: https://auth.example/?state=raw-body-state","code":"invalid_grant"},"access_token":"raw-body-token"}\n'}});
@@ -317,6 +325,32 @@ func TestPiLoginFailureReturnsFullUpstreamBody(t *testing.T) {
 	}
 	if strings.Contains(response.Body.String(), "fixture-private-code-and-token") {
 		t.Fatal("worker exception text was forwarded")
+	}
+}
+
+func TestPiLoginForbiddenMessageUsesUpstreamErrorCode(t *testing.T) {
+	for _, tt := range []struct {
+		name, body, message string
+	}{
+		{"unsupported region", `{"error":{"code":"unsupported_country_region_territory","message":"Country, region, or territory not supported","param":null,"type":"request_forbidden"}}`, "授权服务拒绝了你的 IP 位置，请检查代理后重试"},
+		{"other code", `{"error":{"code":"access_denied","message":"unsupported_country_region_territory"}}`, "授权服务拒绝了请求，请检查账号权限后重试"},
+		{"non-JSON body", `upstream rejected unsupported_country_region_territory`, "授权服务拒绝了请求，请检查账号权限后重试"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := testServer(t)
+			fakePiConnection(t, s, "", "login-forbidden:"+tt.body)
+			response := request(t, s, "POST", "/api/ai/auth/codex", strings.NewReader("{}"))
+			var terminal map[string]any
+			for _, line := range strings.Split(response.Body.String(), "\n") {
+				var event map[string]any
+				if json.Unmarshal([]byte(line), &event) == nil && event["type"] == "error" {
+					terminal = event
+				}
+			}
+			if terminal["error"] != tt.message || terminal["upstreamStatus"] != float64(403) || terminal["upstreamErrorBody"] != tt.body {
+				t.Fatalf("unexpected terminal login error: %v", terminal)
+			}
+		})
 	}
 }
 
