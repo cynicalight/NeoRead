@@ -90,9 +90,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private followOperation = 0;
   private restoring = false;
   private anchor?: { node: HTMLElement; top: number; range?: Range };
-  // A navigation target stays put while the chapters around it load and
-  // replace their estimated heights, until the reader moves on.
-  private pin?: HTMLElement;
+  // A navigation target stays where the jump placed it while the chapters and
+  // images around it load and change height, until something else scrolls.
+  private pin?: { node: HTMLElement; top: number; scroll: number };
   private unresolved = "";
   private disposed = false;
   private opening = true;
@@ -419,12 +419,19 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private rememberAnchor() {
     if (this.restoring || !this.container.clientHeight) return;
     const top = this.container.getBoundingClientRect().top;
-    if (this.pin?.isConnected) {
-      const rect = this.pin.getBoundingClientRect();
-      if (rect.bottom > top && rect.top < top + this.container.clientHeight) {
-        this.anchor = { node: this.pin, top: rect.top };
-        return;
-      }
+    // Layout can shift in the same frame as the scroll event, before the
+    // resize observer runs. Restore the pin to its place instead of measuring
+    // the shifted one; only a scroll from elsewhere releases it.
+    const pin = this.pin;
+    if (
+      pin?.node.isConnected &&
+      Math.abs(this.container.scrollTop - pin.scroll) <= 1
+    ) {
+      const delta = pin.node.getBoundingClientRect().top - pin.top;
+      if (Math.abs(delta) > 0.5) this.container.scrollTop += delta;
+      pin.scroll = this.container.scrollTop;
+      this.anchor = { node: pin.node, top: pin.top };
+      return;
     }
     this.pin = undefined;
     const nodes = Array.from(
@@ -469,6 +476,8 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       (this.anchor.range?.getClientRects()[0]?.top ??
         this.anchor.node.getBoundingClientRect().top) - this.anchor.top;
     if (Math.abs(delta) > 0.5) this.container.scrollTop += delta;
+    if (this.pin?.node === this.anchor.node)
+      this.pin.scroll = this.container.scrollTop;
   }
   private onScroll = () => {
     cancelAnimationFrame(this.frame);
@@ -729,7 +738,14 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       if (!slices.length && !target && progression)
         this.container.scrollTop +=
           chapter.node.getBoundingClientRect().height * progression;
-      else this.pin = element ?? target ?? chapter.node;
+      else {
+        const node = element ?? target ?? chapter.node;
+        this.pin = {
+          node,
+          top: node.getBoundingClientRect().top,
+          scroll: this.container.scrollTop,
+        };
+      }
       const anchor =
         fragmentBlock ??
         slices[0]?.block ??
