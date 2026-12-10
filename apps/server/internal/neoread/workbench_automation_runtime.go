@@ -223,18 +223,36 @@ func (job *automationChatStart) session(s *Store) (ChatSession, bool, error) {
 }
 
 func (s *Server) dispatchWorkbenchAutomations(ctx context.Context) {
-	s.chatMu.Lock()
-	available := maxConcurrentChats - len(s.chatRuns)
-	s.chatMu.Unlock()
-	if available <= 0 || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return
 	}
-	// Only the oldest waiting occurrence of each idle task is eligible. A busy
-	// task doesn't occupy a slot that another task can use.
-	runs, err := queryWorkbenchAutomationRuns(ctx, s.Store.DB, `WHERE r.status='queued'
+	s.chatMu.Lock()
+	available := maxConcurrentChats - len(s.chatRuns)
+	if available <= 0 {
+		s.chatMu.Unlock()
+		return
+	}
+	busySessions := make([]string, 0, len(s.chatRuns)+len(s.chatReservations))
+	for sessionID, run := range s.chatRuns {
+		if run != nil {
+			busySessions = append(busySessions, sessionID)
+		}
+	}
+	for sessionID, reserved := range s.chatReservations {
+		if reserved {
+			busySessions = append(busySessions, sessionID)
+		}
+	}
+	s.chatMu.Unlock()
+
+	// Select only the oldest occurrence of each idle task, skipping occupied
+	// reuse targets before applying the slot limit. Admission rechecks live state.
+	runs, err := queryWorkbenchAutomationRuns(ctx, s.Store.DB, `JOIN workbench_automations a ON a.id=r.automation_id
+		WHERE r.status='queued'
+		AND NOT (a.session_id IN (SELECT value FROM json_each(?)) AND json_extract(a.body,'$.target') IS 'reuse')
 		AND NOT EXISTS (SELECT 1 FROM workbench_automation_runs active WHERE active.automation_id=r.automation_id
 		AND (active.status='running' OR (active.status='queued' AND active.rowid<r.rowid)))
-		ORDER BY r.rowid LIMIT ?`, available)
+		ORDER BY r.rowid LIMIT ?`, jsonText(busySessions), available)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.diagnosticEvent(slog.LevelError, "automation.scheduler.queue_failed", "errorCode", "storage")
@@ -243,6 +261,12 @@ func (s *Server) dispatchWorkbenchAutomations(ctx context.Context) {
 	}
 	for _, run := range runs {
 		if ctx.Err() != nil {
+			return
+		}
+		s.chatMu.Lock()
+		full := len(s.chatRuns) >= maxConcurrentChats
+		s.chatMu.Unlock()
+		if full {
 			return
 		}
 		s.dispatchWorkbenchAutomation(ctx, run)

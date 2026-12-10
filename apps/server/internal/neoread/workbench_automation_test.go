@@ -197,6 +197,148 @@ func TestWorkbenchAutomationSearchSettingsDoNotRebindModel(t *testing.T) {
 	}
 }
 
+func TestWorkbenchAutomationDispatchSkipsBusyReuseSession(t *testing.T) {
+	piTestRuntime(t)
+	s, _ := originalDocumentFixture(t)
+	const tasks = "/api/workbench/automations"
+	const sessions = "/api/chat-sessions"
+	calls := make(chan chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			respond(w, 200, map[string]any{"data": []any{map[string]string{"id": "test"}}})
+			return
+		}
+		release := make(chan struct{})
+		select {
+		case calls <- release:
+		case <-r.Context().Done():
+			return
+		}
+		select {
+		case <-release:
+			writeAPIReply(w, "模型已完成回答")
+		case <-r.Context().Done():
+		}
+	}))
+	defer upstream.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer func() {
+		cancel()
+		s.workbenchAutomation.active.Wait()
+	}()
+	configureDocumentAPI(t, s, upstream.URL)
+
+	awaitCall := func() chan struct{} {
+		t.Helper()
+		select {
+		case release := <-calls:
+			return release
+		case <-time.After(5 * time.Second):
+			t.Fatal("chat did not reach its provider")
+			return nil
+		}
+	}
+	create := func(path, body string) []byte {
+		t.Helper()
+		out := request(t, s, http.MethodPost, path, strings.NewReader(body))
+		if out.Code != 201 {
+			t.Fatalf("creating %s: got %d: %s", path, out.Code, out.Body)
+		}
+		return out.Body.Bytes()
+	}
+	createTask := func(name string) workbenchAutomation {
+		t.Helper()
+		return decodeBody[workbenchAutomation](t, create(tasks, jsonText(workbenchAutomationInput{
+			Name: name, Prompt: "总结资料", Provider: "api", Model: "test", Libraries: []string{"papers"}, Target: "reuse",
+			Rule: workbenchAutomationRule{Kind: "once", TimeZone: "UTC", At: "2099-01-01T12:00"},
+		})))
+	}
+	scheduled := automationTestTime(t, "2099-01-01T12:00:00Z")
+	enqueue := func(task workbenchAutomation) string {
+		t.Helper()
+		run := newWorkbenchAutomationRun(task.ID, "schedule", scheduled)
+		scheduled = scheduled.Add(time.Minute)
+		tx, err := s.Store.DB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if queued, err := enqueueWorkbenchAutomation(ctx, tx, run, run.ScheduledAt); !queued || err != nil {
+			t.Fatalf("queueing %s: queued=%v, err=%v", task.Name, queued, err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return run.ID
+	}
+	expect := func(runID, status string) workbenchAutomationRun {
+		t.Helper()
+		runs, err := queryWorkbenchAutomationRuns(ctx, s.Store.DB, "WHERE r.id=?", runID)
+		if err != nil || len(runs) != 1 || runs[0].Status != status {
+			t.Fatalf("run %s: want %s, got %+v (%v)", runID, status, runs, err)
+		}
+		return runs[0]
+	}
+	finish := func(sessionID, runID string, release chan struct{}) {
+		t.Helper()
+		close(release)
+		if run := awaitRunTest(t, s, ChatRun{ID: runID, SessionID: sessionID}); run.Status != "completed" {
+			t.Fatalf("chat did not complete: %+v", run.ChatRun)
+		}
+		waitFor(t, func() bool {
+			s.chatMu.Lock()
+			defer s.chatMu.Unlock()
+			return s.chatRuns[sessionID] == nil
+		})
+	}
+	startManual := func(sessionID string) ChatRun {
+		t.Helper()
+		user := Message{Role: "user", Content: "手动聊天", Libraries: []string{"papers"}}
+		run, status, err := s.startManagedSessionChat(ctx, ctx, sessionID, Document{}, s.aiConfig(), user, nil, "", nil, nil)
+		if err != nil || status != 202 {
+			t.Fatalf("starting manual chat: got %d: %v", status, err)
+		}
+		return run
+	}
+
+	oldestTask := createTask("复用已有会话")
+	warmup := enqueue(oldestTask)
+	s.dispatchWorkbenchAutomations(ctx)
+	dedicated := expect(warmup, "running")
+	finish(dedicated.SessionID, dedicated.ChatRunID, awaitCall())
+
+	manual := startManual(dedicated.SessionID)
+	releaseManual := awaitCall()
+	for range maxConcurrentChats - 2 {
+		session := decodeBody[ChatSession](t, create(sessions, `{"provider":"api"}`))
+		startManual(session.ID)
+		defer close(awaitCall())
+	}
+
+	oldest := enqueue(oldestTask)
+	nextOccurrence := enqueue(oldestTask)
+	second := enqueue(createTask("可立即运行"))
+	third := enqueue(createTask("等待空闲名额"))
+	s.dispatchWorkbenchAutomations(ctx)
+	active := expect(second, "running")
+	releaseSecond := awaitCall()
+	expect(oldest, "queued")
+	expect(nextOccurrence, "queued")
+	s.dispatchWorkbenchAutomations(ctx)
+	expect(third, "queued")
+
+	finish(manual.SessionID, manual.ID, releaseManual)
+	s.dispatchWorkbenchAutomations(ctx)
+	resumed := expect(oldest, "running")
+	if resumed.SessionID != manual.SessionID {
+		t.Fatalf("oldest occurrence ran in %q instead of its dedicated session %q", resumed.SessionID, manual.SessionID)
+	}
+	expect(nextOccurrence, "queued")
+	expect(third, "queued")
+	finish(resumed.SessionID, resumed.ChatRunID, awaitCall())
+	finish(active.SessionID, active.ChatRunID, releaseSecond)
+}
+
 func TestWorkbenchAutomationManagedTerminal(t *testing.T) {
 	piTestRuntime(t)
 	s, _ := originalDocumentFixture(t)
