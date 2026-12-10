@@ -33,11 +33,12 @@ export const efforts: ReasoningEffort[] = ["low", "medium", "high", "max"];
 // the controlled value is a one-element array. Keyboard input can emit an array.
 const effortFromSlider = (value: number | readonly number[]) =>
   efforts[typeof value === "number" ? value : value[0]!]!;
+// Effort levels stay in English in every language, as the model vendors name them.
 const effortLabels = (): Record<ReasoningEffort, string> => ({
-  low: t("低"),
-  medium: t("中"),
-  high: t("高"),
-  max: t("最高"),
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  max: "Max",
 });
 export const effortLabel = (value: ReasoningEffort) => effortLabels()[value];
 // Use the same GPT label before and after the SDK catalog arrives.
@@ -292,7 +293,7 @@ export function ModelSelector({
             size="icon"
             className="effort-reset"
             aria-label={t("恢复默认思考强度")}
-            title={t("恢复默认思考强度（中）")}
+            title={t("恢复默认思考强度（Medium）")}
             disabled={
               disabled ||
               fixedEffort ||
