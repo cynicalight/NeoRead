@@ -80,6 +80,7 @@ import { PaperMenuItems, type PaperMenuActions } from "./PaperMenu";
 import { CitationMenuItems } from "./CitationMenu";
 import { RelatedPapers } from "./RelatedPapers";
 import { PaperAttachments } from "./PaperAttachments";
+import { PaperNotes } from "./PaperNotes";
 import { conferenceVenue } from "./conferences";
 
 const fieldLabels: Partial<Record<PaperMetadataField, string>> = {
@@ -452,19 +453,6 @@ export function PaperDetail({
             {wasOpened(doc) && ` · 上次打开 ${relativeTime(doc.lastOpenedAt)}`}
           </dd>
         </dl>
-        {(doc.noteCount > 0 ||
-          doc.highlightCount > 0 ||
-          doc.openQuestionCount > 0) && (
-          <p className="paper-annotation-counts">
-            {[
-              doc.noteCount && `${doc.noteCount} 条批注`,
-              doc.highlightCount && `${doc.highlightCount} 处划线`,
-              doc.openQuestionCount && `${doc.openQuestionCount} 个问题待回答`,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
-        )}
         <section className="paper-abstract">
           <div className="flex items-center justify-between">
             <h3>摘要</h3>
@@ -496,6 +484,7 @@ export function PaperDetail({
         </section>
         <PaperAttachments key={doc.id} doc={doc} />
         <RelatedPapers doc={doc} />
+        <PaperNotes key={`notes:${doc.id}`} doc={doc} />
       </div>
     </aside>
   );
