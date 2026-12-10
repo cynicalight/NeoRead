@@ -305,6 +305,9 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 				return piEvent{}, err
 			}
 			settled = resident
+			if failure.ReasonCode == string(ErrorContent) || e.ErrorCode == ErrorContent {
+				return piEvent{}, generationError(ErrorContent, "由于安全问题模型拒绝回答")
+			}
 			switch e.ErrorCode {
 			case ErrorAuthentication, ErrorPermission:
 				return piEvent{}, generationError(e.ErrorCode, "模型授权失效，请检查连接后重试")
