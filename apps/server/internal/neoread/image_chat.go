@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -298,14 +299,15 @@ func imageParagraphs(blocks []PDFBlock, id string) string {
 	return context.String()
 }
 
-func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document Document, provider, question, textContext string, references json.RawMessage, ids []string, readingLocation json.RawMessage, userMessageID string, skill *chatSkill, search ...bool) {
+func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document Document, req ChatRequest, skill *chatSkill) {
 	documentID := document.ID
-	if len(ids) > 4 {
+	textContext := *req.Context
+	if len(req.Attachments) > 4 {
 		fail(w, 400, "每次最多附加 4 张图片")
 		return
 	}
 	var blocks []PDFBlock
-	if document.Type == "pdf" && len(ids) > 0 {
+	if document.Type == "pdf" && len(req.Attachments) > 0 {
 		layout, err := s.readLayout(documentID)
 		if err != nil {
 			fail(w, 400, "图片索引不可用")
@@ -318,7 +320,7 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 	seen := map[string]bool{}
 	size := 0
 	var descriptions strings.Builder
-	for _, id := range ids {
+	for _, id := range req.Attachments {
 		if seen[id] {
 			continue
 		}
@@ -351,12 +353,12 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 		}
 	}
 	config := s.aiConfig()
-	config.Primary = provider
-	webSearch := webSearchEnabled(config, provider)
-	if len(search) > 0 {
-		webSearch = search[0]
+	config.Primary = req.Provider
+	webSearch := webSearchEnabled(config, req.Provider)
+	if req.WebSearch != nil {
+		webSearch = *req.WebSearch
 	}
-	s.diagnosticEvent(slog.LevelInfo, "web.search.permissions", "requestId", requestID(r.Context()), "provider", provider, "requested", webSearch, "enabled", webSearch && webSearchEnabled(config, provider), "configured", webSearchEnabled(config, provider))
+	s.diagnosticEvent(slog.LevelInfo, "web.search.permissions", "requestId", requestID(r.Context()), "provider", req.Provider, "requested", webSearch, "enabled", webSearch && webSearchEnabled(config, req.Provider), "configured", webSearchEnabled(config, req.Provider))
 	if webSearch {
 		if err := validateWebSearchConfig(config); err != nil {
 			fail(w, 400, err.Error())
@@ -364,11 +366,11 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 		}
 	}
 	if err := s.generationService(config).ValidateInput(AIInput{Images: images}, true); err != nil {
-		s.diagnosticEvent(slog.LevelError, "chat.admission.rejected", "requestId", requestID(r.Context()), "provider", provider, "errorCode", errorKind(err), "vision", len(images) > 0, "textReady", capable(config, provider, false))
+		s.diagnosticEvent(slog.LevelError, "chat.admission.rejected", "requestId", requestID(r.Context()), "provider", req.Provider, "errorCode", errorKind(err), "vision", len(images) > 0, "textReady", capable(config, req.Provider, false))
 		fail(w, 400, err.Error())
 		return
 	}
-	user := Message{WebSearch: webSearch, ID: userMessageID, DocumentID: documentID, Role: "user", Content: question, Context: textContext, References: references, Attachments: attachments, ReadingLocation: readingLocation}
+	user := Message{Mentions: req.Mentions, WebSearch: webSearch, ID: req.UserMessageID, DocumentID: documentID, Role: "user", Content: req.Prompt, Context: textContext, References: req.References, Attachments: attachments, ReadingLocation: req.ReadingLocation}
 	if skill != nil {
 		user.Skill = skill.name
 	}
@@ -400,8 +402,8 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 		return
 	}
 	s.logSkillAttachment(ctx, skill)
-	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: webSearch, server: s, DocumentID: documentID, Title: document.Title, Summary: document.Metadata.Abstract, Question: question, CurrentText: textContext + descriptions.String(), History: history, ReadingLocation: readingLocation, Skill: skill}
-	s.streamChat(ctx, cancel, w, documentID, config, AIInput{Prompt: question, Images: images, Chat: chat})
+	chat := &chatInput{Mentions: user.Mentions, WebAPI: searchAPIConnection(config), WebSearch: webSearch, server: s, DocumentID: documentID, Title: document.Title, Summary: document.Metadata.Abstract, Question: req.Prompt, CurrentText: textContext + descriptions.String(), History: history, ReadingLocation: req.ReadingLocation, Skill: skill}
+	s.streamChat(ctx, cancel, w, documentID, config, AIInput{Prompt: req.Prompt, Images: images, Chat: chat})
 }
 
 // Called under aiMu: only the unanswered tail may be reused. Never delete a
@@ -436,7 +438,7 @@ func (s *Store) prepareChatQuestion(messages []Message, user Message) ([]Message
 }
 
 func sameChatQuestion(a, b Message) bool {
-	if a.WebSearch != b.WebSearch || a.Skill != b.Skill {
+	if a.WebSearch != b.WebSearch || a.Skill != b.Skill || !slices.Equal(a.Mentions, b.Mentions) {
 		return false
 	}
 	if a.SessionID != b.SessionID || a.Content != b.Content || a.Context != b.Context || !sameChatJSON(a.References, b.References) || !sameChatJSON(a.ReadingLocation, b.ReadingLocation) || len(a.Attachments) != len(b.Attachments) {

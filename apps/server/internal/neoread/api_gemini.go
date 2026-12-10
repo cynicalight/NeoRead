@@ -596,7 +596,7 @@ func readGeminiToolStream(ctx context.Context, r io.Reader, c APIConnection, cal
 				invalidArgs := false
 				if len(part.FunctionCall.Args) > 0 && string(part.FunctionCall.Args) != "null" {
 					rawArgs := strings.TrimSpace(string(part.FunctionCall.Args))
-					if len(rawArgs) > 4096 || !strings.HasPrefix(rawArgs, "{") || !json.Valid([]byte(rawArgs)) {
+					if len(rawArgs) > toolArgumentMaxBytes(part.FunctionCall.Name) || !strings.HasPrefix(rawArgs, "{") || !json.Valid([]byte(rawArgs)) {
 						invalidArgs = true
 					} else {
 						args = rawArgs

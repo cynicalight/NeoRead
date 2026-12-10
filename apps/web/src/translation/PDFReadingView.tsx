@@ -59,7 +59,7 @@ import {
 } from "./TranslationText";
 import { reflowBlockText, restoredSource } from "./reflow";
 import { reflowSourceSelection } from "./reflow-selection";
-import { flashReflowReference } from "./reflow-reference";
+import { flashParagraphReference } from "./reflow-reference";
 import { copyText } from "../chat/clipboard";
 import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
@@ -671,11 +671,11 @@ export function PDFReadingView({
   // Keep the public adapter usable by TOC, notes and page navigation in all modes.
   const facade = useRef<ReaderAdapter | undefined>(undefined);
   const outline = useRef<TOCItem[]>([]);
-  // The PDF engine is hidden while reflowed; mark the visible source text.
+  // Reflow and translation-only modes hide the PDF canvas.
   const flash = (location: DocumentLocation, text: string) => {
     const block = location.type === "pdf" && locationBlock(location);
     if (block && pane.current)
-      flashReflowReference(pane.current, block.id, location.quote || text);
+      flashParagraphReference(pane.current, block.id, location.quote || text);
   };
   const actions = useRef({ go, focus, flash, startJump });
   actions.current = { go, focus, flash, startJump };
@@ -795,7 +795,10 @@ export function PDFReadingView({
           };
         if (key === "goTo")
           return (l: DocumentLocation) => actions.current.go(l);
-        if (key === "flashReference" && state.current.reflow)
+        if (
+          key === "flashReference" &&
+          (state.current.reflow || state.current.mode === "translation")
+        )
           return (l: DocumentLocation, text: string) =>
             actions.current.flash(l, text);
         if (key === "search")

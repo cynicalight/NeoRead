@@ -275,7 +275,7 @@ func (g *GenerationService) generate(ctx context.Context, in AIInput, interactiv
 		return AIResult{}, err
 	}
 	// Work tools can have side effects before the first visible answer.
-	if visible || in.Chat != nil && (in.Chat.WebSearch || in.Chat.WorkDirectory != "") {
+	if visible || in.Chat != nil && (in.Chat.WebSearch || in.Chat.WorkDirectory != "" || len(in.Chat.proposalSnapshot()) > 0) {
 		return AIResult{}, err
 	}
 	target := "text-api"

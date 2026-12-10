@@ -22,6 +22,7 @@ vi.mock("@neoread/api", () => ({
     exportTranslation: vi.fn(),
     exportMarkdownArchive: vi.fn(),
     annotations: vi.fn(),
+    annotationAnswer: vi.fn(),
     chatSessions: vi.fn(),
     sessionMessages: vi.fn(),
   },
@@ -234,6 +235,19 @@ it("resolves a question's answer from a non-default session", async () => {
     "**AI 答：**\n\n另一场对话中的回答",
   );
 });
+it("exports the bound library answer for a paper question", async () => {
+  const answer = chatMessage("library-session", "书库对话中的回答");
+  const marks = annotations.map((mark) =>
+    mark.kind === "question" ? { ...mark, answerId: answer.id } : mark,
+  );
+  vi.mocked(api.annotations).mockResolvedValue(marks);
+  vi.mocked(api.annotationAnswer).mockResolvedValue(answer);
+  await mount(true);
+  await exportTarget("批注");
+  expect(api.annotationAnswer).toHaveBeenCalledExactlyOnceWith(doc.id, marks.find((mark) => mark.answerId)!.id, expect.any(AbortSignal));
+  expect(vi.mocked(exportMarkdownFile).mock.calls[0][0]).toContain("**AI 答：**\n\n书库对话中的回答");
+});
+
 it("disables annotation formats when no kinds are selected", async () => {
   await mount();
   await selectTarget("批注");

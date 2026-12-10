@@ -2,7 +2,12 @@
 import { act, type ReactNode, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { defaultTheme, type Processing } from "@neoread/core";
+import {
+  defaultTheme,
+  type DocumentLocation,
+  type ReaderAdapter,
+  type Processing,
+} from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import { api } from "@neoread/api";
 import { Workspace } from "./Workspace";
@@ -130,6 +135,43 @@ beforeEach(() => {
   document.body.append(host);
   root = createRoot(host);
 });
+
+it.each<DocumentLocation>([
+  { type: "pdf", page: 4, x: 0.2, y: 0.6 },
+  { type: "epub", href: "chapter.xhtml", blockId: "p2", start: 3, end: 9 },
+])(
+  "consumes a library citation and flashes the native $type location after the reader moves",
+  async (location) => {
+    const document = { ...doc, type: location.type };
+    const text = "source";
+    let finish!: () => void;
+    const adapter = {
+      goTo: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      ),
+      flashReference: vi.fn(),
+      getPageCount: () => 8,
+    };
+    useReaderStore
+      .getState()
+      .setLinkTarget({ id: doc.id, reference: { location, text } });
+    await act(async () => render(0, defaultTheme, document));
+    await act(async () =>
+      panels.reader!.onReady(adapter as unknown as ReaderAdapter, []),
+    );
+    expect(adapter.goTo).toHaveBeenCalledExactlyOnceWith(location);
+    expect(adapter.flashReference).not.toHaveBeenCalled();
+    await act(async () => finish());
+    expect(adapter.flashReference).toHaveBeenCalledExactlyOnceWith(
+      location,
+      text,
+    );
+    expect(useReaderStore.getState().linkTarget).toBeNull();
+  },
+);
 
 it.each([
   ["pdf", "parallel"],

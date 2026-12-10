@@ -10,6 +10,7 @@ import { tabCloseWarning } from "./document-tab-guards";
 vi.mock("@neoread/api", () => ({
   api: {
     epubBlocks: vi.fn(),
+    annotationAnswer: vi.fn(),
     documentNote: vi.fn(async () => ({ body: "" })),
     saveDocumentNote: vi.fn(async (_id: string, body: string) => ({ body })),
   },
@@ -128,6 +129,31 @@ const type = (el: HTMLTextAreaElement, value: string) => {
   )!.set!.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 };
+
+it("opens an attached library answer while preserving jumps to the current chat", async () => {
+  await tab("问题");
+  await act(async () => button("p is the probability").click());
+  expect(handlers.onShowAnswer).toHaveBeenCalledWith("m1");
+  expect(api.annotationAnswer).not.toHaveBeenCalled();
+
+  vi.mocked(api.annotationAnswer).mockResolvedValue({ ...messages[0], content: "A bound **library answer**" });
+  await act(async () =>
+    root.render(
+      <NotesPanel
+        document={paper({ id: "p" })}
+        annotations={annotations}
+        messages={[]}
+        deleting={new Set()}
+        answering={new Set()}
+        {...handlers}
+      />,
+    ),
+  );
+  await act(async () => button("查看回答").click());
+  expect(api.annotationAnswer).toHaveBeenCalledExactlyOnceWith("p", "q-done", expect.any(AbortSignal));
+  expect(document.querySelector('[role="dialog"] strong')?.textContent).toBe("library answer");
+  expect(handlers.onShowAnswer).toHaveBeenCalledTimes(1);
+});
 
 it("lists each kind of record in reading order, highlights first", async () => {
   expect(cards()).toEqual(["page two"]);

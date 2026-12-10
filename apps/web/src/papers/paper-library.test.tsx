@@ -10,7 +10,7 @@ import { PaperLibrary } from "./PaperLibrary";
 import { addTags, deleteCategory, renameCategory } from "./actions";
 import { doubleClickWindow } from "../DetailSheet";
 import { LibrarySidebar } from "../LibrarySidebar";
-import { usePaperUI } from "./state";
+import { useLibraryComposers, usePaperUI } from "./state";
 import { savePaperPreferences } from "./actions";
 import { showColumn } from "./columns";
 import { useAttachments } from "./attachments";
@@ -21,6 +21,10 @@ vi.mock("@neoread/api", () => ({
   api: {
     annotations: vi.fn(async () => []),
     chatSessions: vi.fn(async () => []),
+    aiConfig: vi.fn(async () => ({ primary: "", models: {} })),
+    customPromptPreferences: vi.fn(async () => ({ prompts: [] })),
+    libraryChatSessions: vi.fn(async () => []),
+    createLibraryChatSession: vi.fn(),
     paperAttachments: vi.fn(async () => []),
     removePaperAttachment: vi.fn(async () => {}),
     snapshotStatus: vi.fn(async () => ({ available: false })),
@@ -50,6 +54,7 @@ vi.mock("@neoread/api", () => ({
   coverURL: (id: string) => `/covers/${id}`,
   publicationURL: (id: string, path: string) => `/publications/${id}/${path}`,
 }));
+vi.mock("../ProviderIdentity", () => ({ ProviderGlyph: () => null, ProviderIcon: () => null }));
 vi.mock("./AttachmentPreview", () => ({
   default: () => <div role="dialog">Attachment preview</div>,
 }));
@@ -71,6 +76,7 @@ const docs: Document[] = [
   paper({ id: "b", title: "Graph Attention Networks", readingStatus: "done" }),
 ];
 let root: Root, host: HTMLDivElement;
+const originalGetAnimations = Object.getOwnPropertyDescriptor(Element.prototype, "getAnimations");
 const open = vi.fn();
 let jobs = new Map<string, Processing>();
 const openMany = vi.fn();
@@ -134,7 +140,9 @@ beforeEach(async () => {
     trash: [],
     libraryPreferences: { mode: "papers", papers: { sort: "title" } },
   });
+  useLibraryComposers.setState({ composers: {} });
   usePaperUI.setState({
+    agentOpen: false,
     view: "all",
     query: "",
     tagFilter: { tags: [], match: "all" },
@@ -200,6 +208,8 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   document.body.innerHTML = "";
+  if (originalGetAnimations) Object.defineProperty(Element.prototype, "getAnimations", originalGetAnimations);
+  else Reflect.deleteProperty(Element.prototype, "getAnimations");
   vi.unstubAllGlobals();
 });
 const row = (title: string) =>
@@ -1200,6 +1210,93 @@ it("drags the detail panel edge and saves the width once released", async () => 
   );
   expect(prefs().detailWidth).toBe(344);
   rects.mockRestore();
+});
+
+const openAssistant = async () => {
+  Element.prototype.getAnimations = () => [];
+  await act(async () => {
+    button("AI 助手").click();
+    await import("./LibraryAgentPanel");
+  });
+};
+
+it("toggles the assistant and persists its width independently of the open paper detail", async () => {
+  await act(async () =>
+    useReaderStore.setState({
+      libraryPreferences: {
+        mode: "papers",
+        papers: { ...prefs(), detailWidth: 344 },
+      },
+    }),
+  );
+  await act(async () => row(docs[0].title).click());
+  const toggle = button("AI 助手");
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  await openAssistant();
+  const panel = host.querySelector<HTMLElement>("#library-agent-panel")!;
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  expect(panel).not.toBeNull();
+  expect(host.querySelector(".paper-detail")).not.toBeNull();
+  await press(panel, "pointerdown");
+  expect(usePaperUI.getState().selectedId).toBe("a");
+  panel.getBoundingClientRect = () => new DOMRect(0, 0, 400, 600);
+  const handle = panel.querySelector('[role="separator"]')!;
+  await press(handle, "pointerdown", 600);
+  await press(handle, "pointermove", 520);
+  expect(panel.style.width).toBe("480px");
+  await press(handle, "pointerup", 520);
+  expect(prefs()).toMatchObject({ detailWidth: 344, agentWidth: 480 });
+  expect(api.saveLibraryPreferences).toHaveBeenCalledWith(
+    expect.objectContaining({
+      papers: expect.objectContaining({ detailWidth: 344, agentWidth: 480 }),
+    }),
+  );
+  await act(async () => toggle.click());
+  expect(host.querySelector("#library-agent-panel")).toBeNull();
+  expect(
+    host.querySelector<HTMLInputElement>('.paper-detail [aria-label="出处"]')
+      ?.value,
+  ).toBe("NeurIPS");
+  await act(async () => toggle.click());
+  expect(
+    host.querySelector<HTMLElement>("#library-agent-panel")?.style.width,
+  ).toBe("480px");
+});
+
+it("refreshes an unsent assistant scope across a sidebar category and search without clearing the question", async () => {
+  await openAssistant();
+  const prompt = () =>
+    host.querySelector<HTMLTextAreaElement>(
+      '#library-agent-panel textarea[aria-label="向 AI 提问"]',
+    )!;
+  const scope = () =>
+    host.querySelector('#library-agent-panel [aria-label="对话范围"]')
+      ?.textContent;
+  const question = "请比较这些论文的研究方法";
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(prompt(), question);
+    prompt().dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(scope()).toContain("全部论文");
+  await act(async () => navButton("ML").click());
+  expect(scope()).toContain("ML");
+  expect(prompt().value).toBe(question);
+  const search = host.querySelector<HTMLInputElement>(
+    '[aria-label="搜索论文"]',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(search, "Attention");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(scope()).toContain("1 篇论文");
+  expect(prompt().value).toBe(question);
+  expect(api.createLibraryChatSession).not.toHaveBeenCalled();
 });
 
 it("resizes table columns at their shared boundary", async () => {

@@ -170,6 +170,24 @@ func TestGeminiStreamErrorsAndTermination(t *testing.T) {
 	}
 }
 
+func TestGeminiToolArgumentsUsePerToolLimit(t *testing.T) {
+	body := strings.Repeat("a", defaultToolArgumentMaxBytes+1)
+	for _, tc := range []struct {
+		name    string
+		key     string
+		invalid bool
+	}{
+		{"propose_note_update", "body", false},
+		{"search_document", "query", true},
+	} {
+		wire := geminiFunctionCallWire("one", tc.name, map[string]string{tc.key: body}, "")
+		result, err := readGeminiToolStream(t.Context(), strings.NewReader(wire), APIConnection{})
+		if err != nil || len(result.Calls) != 1 || result.Calls[0].InvalidArguments != tc.invalid {
+			t.Fatalf("%s: calls=%d err=%v, want invalid=%t", tc.name, len(result.Calls), err, tc.invalid)
+		}
+	}
+}
+
 func TestGeminiDocumentToolRoundsAndThoughtSignatureReplay(t *testing.T) {
 	var bodies []map[string]any
 	const signature = "c2lnbmF0dXJlLXRlc3Q="

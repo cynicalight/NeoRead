@@ -676,15 +676,23 @@ export function Workspace({
     void go?.catch((e) => toast.error(e.message));
   };
   useEffect(() => {
-    // Follow a neoread:// link once the reader and annotations are ready.
-    if (
-      linkTarget?.id !== doc.id ||
-      !adapter ||
-      (linkTarget.annotation && !annotationsLoaded)
-    )
-      return;
+    // The active reader consumes its deep link or citation once it is ready.
+    if (!active || linkTarget?.id !== doc.id || !adapter) return;
+    if (linkTarget.annotation && !annotationsLoaded) return;
+    if (useReaderStore.getState().linkTarget !== linkTarget) return;
     useReaderStore.getState().setLinkTarget(null);
-    if (linkTarget.annotation) {
+    if (linkTarget.reference) {
+      const { location, text, pageImage } = linkTarget.reference;
+      // Image evidence covers the entire PDF page.
+      const highlight =
+        pageImage && location.type === "pdf"
+          ? { ...location, rects: [{ x: 0, y: 0, width: 1, height: 1 }] }
+          : location;
+      void adapter
+        .goTo(location)
+        .then(() => adapter.flashReference?.(highlight, text))
+        .catch((e) => toast.error(e.message));
+    } else if (linkTarget.annotation) {
       const target = annotations.find((a) => a.id === linkTarget.annotation);
       if (target) {
         focusAnnotation(target);
@@ -702,7 +710,15 @@ export function Workspace({
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })
         .catch((e) => toast.error(e.message));
-  }, [linkTarget, adapter, annotationsLoaded, annotations, doc.id, doc.type]);
+  }, [
+    active,
+    linkTarget,
+    adapter,
+    annotationsLoaded,
+    annotations,
+    doc.id,
+    doc.type,
+  ]);
   const saveLocation = (next: DocumentLocation, percent: number) => {
     if (!active) return;
     setTranslationSelection(null);
@@ -1904,6 +1920,13 @@ export function Workspace({
                   key={currentSession?.id ?? doc.id}
                   session={session}
                   onRegenerate={() => void regenerate()}
+                  onAnnotationsUpdated={(annotations) => {
+                    const saved = annotations.filter(
+                      (item) => item.documentId === currentDocument.current,
+                    );
+                    if (saved.length)
+                      setAnnotations((items) => saved.reduce(applySavedAnnotation, items));
+                  }}
                   regenerateDisabled={aiModelSaving || sending}
                   renderAnswer={(message, content) => (
                     <SourceReferences
