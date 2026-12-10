@@ -7,12 +7,19 @@ import {
   type LibraryMode,
   type LibraryPreferences,
   type NeoReadLinkTarget,
+  type SourceReference,
   type DocumentLocation,
 } from "@neoread/core";
 import { api } from "@neoread/api";
 import { readingSession } from "./reading-session";
 import { forgetProgress } from "./progress";
 import { trayTransition } from "./tray-transition";
+
+type ReaderLinkTarget = NeoReadLinkTarget & {
+  chatSessionId?: string;
+  location?: DocumentLocation;
+  reference?: Pick<SourceReference, "location" | "text" | "pageImage">;
+};
 let openRevision = 0;
 type ClosedTabGroup = {
   tabs: { id: string; index: number }[];
@@ -62,7 +69,7 @@ export const useReaderStore = create<{
   libraryPreferences: LibraryPreferences;
   trash: Document[];
   setTrash: (trash: Document[]) => void;
-  /** A neoread:// target waiting for its document to open. */
+  /** A deep link or verified chat citation waiting for its reader. */
   linkTarget: ReaderLinkTarget | null;
   setLinkTarget: (target: ReaderLinkTarget | null) => void;
   setLibraryPreferences: (preferences: LibraryPreferences) => void;
@@ -257,17 +264,30 @@ export const useReaderStore = create<{
     set((state) => ({ theme: { ...state.theme, ...patch } })),
 }));
 let libraryRevision = 0;
+let documentUpdateRevision = 0;
+/** A proposal returns just the affected documents, including both sides of a relation. */
+export function syncUpdatedDocuments(updated: Document[]) {
+  if (!updated.length) return;
+  ++documentUpdateRevision;
+  const byId = new Map(updated.map((doc) => [doc.id, doc]));
+  useReaderStore.setState((state) => ({
+    documents: state.documents.map((doc) => byId.get(doc.id) ?? doc),
+    active: state.active ? byId.get(state.active.id) ?? state.active : null,
+  }));
+}
 export function forgetLibraryDocuments(ids: string[]) {
   ++libraryRevision;
   forgetProgress(ids);
   const state = useReaderStore.getState();
   state.setDocuments(state.documents.filter((d) => !ids.includes(d.id)));
 }
-export async function refreshLibrary() {
+export async function refreshLibrary(): Promise<void> {
   const revision = ++libraryRevision;
+  const updates = documentUpdateRevision;
   const documents = await api.documents();
-  if (revision === libraryRevision)
-    useReaderStore.getState().setDocuments(documents);
+  if (revision !== libraryRevision) return;
+  if (updates !== documentUpdateRevision) return refreshLibrary();
+  useReaderStore.getState().setDocuments(documents);
 }
 export async function refreshAIConfig() {
   const before = useReaderStore.getState().aiConfig;
@@ -341,27 +361,53 @@ export async function refreshTrash() {
   const trash = await api.trash(libraryMode(state.libraryPreferences));
   if (revision === trashRevision) useReaderStore.getState().setTrash(trash);
 }
-type ReaderLinkTarget = NeoReadLinkTarget & { location?: DocumentLocation };
-
 /** Check the persisted parsing stage before entering a paper reader. */
 export async function openLibraryDocument(
   doc: Document,
   target?: ReaderLinkTarget,
+  signal?: AbortSignal,
 ) {
   const revision = ++openRevision;
   if (doc.library === "papers") {
-    const jobs = await api.processing();
-    if (revision !== openRevision) return false;
+    const jobs = await api.processing(signal);
+    if (revision !== openRevision || signal?.aborted) return false;
     const job = jobs.find((job) => job.documentId === doc.id);
     if (!job || job.phase === "learning" || job.incomplete)
       throw new Error("论文飞速解析中，请稍等");
   }
   const state = useReaderStore.getState();
+  if (target?.reference) {
+    const current = state.documents.find(
+      (item) => item.id === doc.id && !item.deletedAt,
+    );
+    if (!current) throw new Error("引用的论文已不可用");
+    doc = current;
+  }
   if (target && libraryMode(state.libraryPreferences) !== doc.library)
     void updateLibraryPreferences({ mode: doc.library }).catch(() => {});
   state.setLinkTarget(target ?? null);
   state.open(doc);
   return true;
+}
+
+/** Verify against the owning paper before opening. A newer click or leaving
+ * the answer supersedes both verification and the subsequent parsing check. */
+export async function openLibraryReference(
+  doc: Document,
+  resolve: () => Promise<SourceReference>,
+  signal: AbortSignal,
+) {
+  const revision = ++openRevision;
+  const reference = await resolve();
+  if (revision !== openRevision || signal.aborted) return false;
+  if (reference.documentId !== doc.id || reference.location?.type !== doc.type)
+    throw new Error("原文引用位置已失效");
+  const { location, text, pageImage } = reference;
+  return openLibraryDocument(
+    doc,
+    { id: doc.id, reference: { location, text, ...(pageImage && { pageImage }) } },
+    signal,
+  );
 }
 
 /** Open the document a neoread:// link points to, in its own library. */

@@ -59,6 +59,7 @@ import { api, blockImageURL } from "@neoread/api";
 import {
   locationLabel,
   type DocumentChatSession,
+  type Message,
   type Annotation,
   type Document as ReaderDocument,
   type DocumentLocation,
@@ -111,6 +112,17 @@ import { ChatSession } from "./chat/chat-session";
 import { getChatSession } from "./chat/session-registry";
 import { SessionPicker } from "./chat/SessionPicker";
 import { ChatCommandInput } from "./chat/ChatCommandInput";
+import { useMentionPicker } from "./chat/MentionPicker";
+import { launchLibraryAgent } from "./chat/useLibraryChat";
+import {
+  appendAnswerToPaperNote,
+  downloadAnswerMarkdown,
+  formatAnswerWithNeoReadLinks,
+} from "./chat/answer-export";
+import {
+  contextWindowSummary,
+  formatCompactTokens,
+} from "./chat/context-meter";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
 import { ImagePreview, imageLabel } from "./ImagePreview";
@@ -144,7 +156,11 @@ import { EPUBReadingView } from "./translation/EPUBReadingView";
 import { PDFReadingView } from "./translation/PDFReadingView";
 import { clampReadingMode, type ReadingMode } from "./translation/reading-mode";
 import { useDocumentLanguage } from "./translation/useDocumentLanguage";
-import { documentTabsShown, useReaderStore } from "./store";
+import {
+  documentTabsShown,
+  useReaderStore,
+  updateLibraryPreferences,
+} from "./store";
 import { scheduleProgress, flushProgress } from "./progress";
 import { pdfModeLocation, savePDFProgress } from "./pdf-progress";
 import { ReadingTextControls } from "./ReadingTextControls";
@@ -198,7 +214,13 @@ export function Workspace({
   onBack: () => void;
   onSettings: () => void;
 }) {
-  const { aiConfig, setAIConfig, aiModelSaving } = useReaderStore();
+  const {
+    aiConfig,
+    setAIConfig,
+    aiModelSaving,
+    documents: libraryDocuments,
+    libraryPreferences,
+  } = useReaderStore();
   const storedReadingMode = useReaderStore(
     (state) => state.theme.documentReadingModes?.[doc.id] ?? "source",
   );
@@ -464,12 +486,15 @@ export function Workspace({
       setSessionError("");
     }
   }, [doc.id]);
-  const selectSession = (id: string) => {
-    setSelectedSession({ documentId: doc.id, id });
-    try {
-      localStorage.setItem(`neoread.chat-session.${doc.id}`, id);
-    } catch {}
-  };
+  const selectSession = useCallback(
+    (id: string) => {
+      setSelectedSession({ documentId: doc.id, id });
+      try {
+        localStorage.setItem(`neoread.chat-session.${doc.id}`, id);
+      } catch {}
+    },
+    [doc.id],
+  );
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -490,6 +515,9 @@ export function Workspace({
   }, [refreshSessions]);
   const [prompt, setPrompt] = useState("");
   const [skill, setSkill] = useState<string>();
+  const [mentions, setMentions] = useState<
+    import("@neoread/core").ChatMention[]
+  >([]);
   const [quotes, setQuotes] = useState<ReaderSelection[]>([]);
   const [images, setImages] = useState<ImageAttachment[]>([]);
   const [previewImage, setPreviewImage] = useState<ImageAttachment>();
@@ -501,6 +529,18 @@ export function Workspace({
     [previewImage, renderBlockImage],
   );
   const composeInput = useRef<HTMLTextAreaElement>(null);
+  const mentionProps = useMentionPicker({
+    inputRef: composeInput,
+    value: prompt,
+    onChange: setPrompt,
+    mentions,
+    onMentionsChange: setMentions,
+    documents: libraryDocuments,
+    preferences: libraryPreferences.papers,
+  });
+  const hasCrossPaperMention = mentions.some(
+    (item) => item.kind !== "document" || item.id !== doc.id,
+  );
   const composerDrafts = useRef(
     new Map<
       string,
@@ -509,11 +549,12 @@ export function Workspace({
         quotes: ReaderSelection[];
         images: ImageAttachment[];
         skill?: string;
+        mentions: import("@neoread/core").ChatMention[];
       }
     >(),
   );
-  const composerValue = useRef({ prompt, quotes, images, skill });
-  composerValue.current = { prompt, quotes, images, skill };
+  const composerValue = useRef({ prompt, quotes, images, skill, mentions });
+  composerValue.current = { prompt, quotes, images, skill, mentions };
   const composerKey = `${doc.id}:${currentSession?.id ?? ""}`;
   useEffect(() => {
     const saved = composerDrafts.current.get(composerKey);
@@ -521,6 +562,7 @@ export function Workspace({
     setQuotes(saved?.quotes ?? []);
     setImages(saved?.images ?? []);
     setSkill(saved?.skill);
+    setMentions(saved?.mentions ?? []);
     return () => {
       composerDrafts.current.set(composerKey, composerValue.current);
     };
@@ -544,6 +586,31 @@ export function Workspace({
     ? getChatSession(doc.id, currentSession.id)
     : emptySession;
   const chat = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const contextMeter = useMemo(
+    () => contextWindowSummary(chat.messages),
+    [chat.messages],
+  );
+  const compactCurrentSession = async () => {
+    if (!currentSession || sending || chat.busy) return;
+    try {
+      const res = await api.compactChatSession(doc.id, currentSession.id);
+      toast.success(
+        `已压缩上下文：${formatCompactTokens(res.beforeTokens)} → ${formatCompactTokens(res.afterTokens)} tokens`,
+      );
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  };
+  const forkFromMessage = async (message: Message, excludeMessage = false) => {
+    if (!currentSession || sending || chat.busy) return undefined;
+    const forked = await api.forkChatSession(doc.id, currentSession.id, {
+      upToMessageId: message.id,
+      excludeMessage,
+    });
+    await refreshSessions();
+    if (currentDocument.current === doc.id) selectSession(forked.id);
+    return forked;
+  };
   const creatingSession = useRef(false);
   const newChatSession = async () => {
     if (creatingSession.current) return;
@@ -582,6 +649,23 @@ export function Workspace({
   const sendSerial = useRef(0);
   const [preparing, setSending] = useState(false);
   const sending = preparing || chat.busy;
+  const [steering, setSteering] = useState(false);
+  const activeComposer = useRef(composerKey);
+  activeComposer.current = composerKey;
+  const steer = async () => {
+    if (steering || !chat.busy || !session.canSteer || !prompt.trim()) return;
+    setSteering(true);
+    try {
+      await session.steer(prompt.trim());
+      if (activeComposer.current === composerKey)
+        setPrompt((value) => (value === prompt ? "" : value));
+      toast.success("纠偏指令已接收");
+    } catch (error) {
+      toast.error((error as Error).message);
+    } finally {
+      setSteering(false);
+    }
+  };
   const [pageInput, setPageInput] = useState("");
   useEffect(() => {
     if (doc.type !== "pdf") return;
@@ -676,15 +760,32 @@ export function Workspace({
     void go?.catch((e) => toast.error(e.message));
   };
   useEffect(() => {
-    // Follow a neoread:// link once the reader and annotations are ready.
-    if (
-      linkTarget?.id !== doc.id ||
-      !adapter ||
-      (linkTarget.annotation && !annotationsLoaded)
-    )
+    // The active reader consumes its deep link or citation once it is ready.
+    if (!active || linkTarget?.id !== doc.id) return;
+    if (linkTarget.chatSessionId) {
+      if (useReaderStore.getState().linkTarget !== linkTarget) return;
+      useReaderStore.getState().setLinkTarget(null);
+      selectSession(linkTarget.chatSessionId);
+      setRight(true);
+      setRightTab("ai");
       return;
+    }
+    if (!adapter) return;
+    if (linkTarget.annotation && !annotationsLoaded) return;
+    if (useReaderStore.getState().linkTarget !== linkTarget) return;
     useReaderStore.getState().setLinkTarget(null);
-    if (linkTarget.annotation) {
+    if (linkTarget.reference) {
+      const { location, text, pageImage } = linkTarget.reference;
+      // Image evidence covers the entire PDF page.
+      const highlight =
+        pageImage && location.type === "pdf"
+          ? { ...location, rects: [{ x: 0, y: 0, width: 1, height: 1 }] }
+          : location;
+      void adapter
+        .goTo(location)
+        .then(() => adapter.flashReference?.(highlight, text))
+        .catch((e) => toast.error(e.message));
+    } else if (linkTarget.annotation) {
       const target = annotations.find((a) => a.id === linkTarget.annotation);
       if (target) {
         focusAnnotation(target);
@@ -702,7 +803,16 @@ export function Workspace({
       void adapter
         .goTo({ type: "pdf", page: linkTarget.page })
         .catch((e) => toast.error(e.message));
-  }, [linkTarget, adapter, annotationsLoaded, annotations, doc.id, doc.type]);
+  }, [
+    active,
+    linkTarget,
+    selectSession,
+    adapter,
+    annotationsLoaded,
+    annotations,
+    doc.id,
+    doc.type,
+  ]);
   const saveLocation = (next: DocumentLocation, percent: number) => {
     if (!active) return;
     setTranslationSelection(null);
@@ -976,6 +1086,35 @@ export function Workspace({
       setSelection(null);
     }
   };
+  const escalateToLibrary = (autoSend: boolean, rawQuestion = prompt) => {
+    const quotePrefix = quotes.length
+      ? quotes.map((q) => `> ${q.text.trim()}`).join("\n\n") + "\n\n"
+      : "";
+    const combinedPrompt = `${quotePrefix}${rawQuestion.trim()}`.trim();
+    const effort =
+      aiConfig?.efforts?.[provider]?.[aiConfig.models[provider] ?? ""];
+    setPrompt("");
+    setMentions([]);
+    setQuotes([]);
+    setSkill(undefined);
+    if (libraryPreferences.mode !== "papers") {
+      void updateLibraryPreferences({ mode: "papers" }).catch(() => {});
+    }
+    void launchLibraryAgent({
+      scope: {
+        mode: "custom",
+        documentIds: [doc.id],
+        label: `来自《${doc.title}》的跨论文问答`,
+      },
+      prompt: combinedPrompt,
+      mentions,
+      skill,
+      ...(autoSend && combinedPrompt && provider
+        ? { autoSend: { provider, webSearch, effort } }
+        : {}),
+    }).catch((error) => toast.error((error as Error).message));
+    onBack();
+  };
   const send = async (
     question = prompt,
     selected = quotes,
@@ -984,6 +1123,16 @@ export function Workspace({
     directImage = false,
   ) => {
     if (abort.current || session.getSnapshot().busy || aiModelSaving) return;
+    if (!directImage && hasCrossPaperMention) {
+      if (!provider) {
+        toast.info("请先在设置中选择 Agent SDK");
+        onSettings();
+        return;
+      }
+      if (!question.trim()) return;
+      escalateToLibrary(true, question);
+      return;
+    }
     if (!provider) {
       toast.info("请先在设置中配置 AI");
       onSettings();
@@ -1070,7 +1219,10 @@ export function Workspace({
     }
   };
   // Requests from the translation pane quote the translation after its source.
-  const explainBlock = (source: ReaderSelection, translation?: ReaderSelection) =>
+  const explainBlock = (
+    source: ReaderSelection,
+    translation?: ReaderSelection,
+  ) =>
     void send(
       "解释一下这段内容。",
       translation ? [source, translation] : [source],
@@ -1904,6 +2056,85 @@ export function Workspace({
                   key={currentSession?.id ?? doc.id}
                   session={session}
                   onRegenerate={() => void regenerate()}
+                  onSaveToNote={async (message) => {
+                    try {
+                      const markdown = formatAnswerWithNeoReadLinks(
+                        message.content,
+                        {
+                          references: message.references,
+                          webSources: message.webSources,
+                          documents: libraryDocuments,
+                          fallbackDocumentId: doc.id,
+                        },
+                      );
+                      await appendAnswerToPaperNote(doc.id, markdown);
+                      toast.success("已追加到论文笔记");
+                    } catch (error) {
+                      toast.error((error as Error).message);
+                    }
+                  }}
+                  onExportMarkdown={async (message) => {
+                    try {
+                      const markdown = formatAnswerWithNeoReadLinks(
+                        message.content,
+                        {
+                          references: message.references,
+                          webSources: message.webSources,
+                          documents: libraryDocuments,
+                          fallbackDocumentId: doc.id,
+                        },
+                      );
+                      await downloadAnswerMarkdown(
+                        markdown,
+                        `${doc.title || "论文"}-AI回答`,
+                      );
+                    } catch (error) {
+                      toast.error((error as Error).message);
+                    }
+                  }}
+                  onForkMessage={async (message) => {
+                    try {
+                      const forked = await forkFromMessage(message, false);
+                      if (forked)
+                        toast.success(`已创建分支会话：${forked.title}`);
+                    } catch (error) {
+                      toast.error((error as Error).message);
+                    }
+                  }}
+                  onEditAndRerun={async (message, nextContent) => {
+                    if (!provider) {
+                      toast.info("请先在设置中选择 Agent SDK");
+                      onSettings();
+                      return;
+                    }
+                    try {
+                      const forked = await forkFromMessage(message, true);
+                      if (!forked) return;
+                      const targetSession = getChatSession(doc.id, forked.id);
+                      await targetSession.load();
+                      await targetSession.send({
+                        provider,
+                        webSearch,
+                        prompt: nextContent,
+                        skill: message.skill,
+                        context: message.context ?? "",
+                        references: message.references ?? [],
+                        readingLocation: message.readingLocation,
+                        attachments: message.attachments ?? [],
+                      });
+                    } catch (error) {
+                      toast.error((error as Error).message);
+                    }
+                  }}
+                  onAnnotationsUpdated={(annotations) => {
+                    const saved = annotations.filter(
+                      (item) => item.documentId === currentDocument.current,
+                    );
+                    if (saved.length)
+                      setAnnotations((items) =>
+                        saved.reduce(applySavedAnnotation, items),
+                      );
+                  }}
                   regenerateDisabled={aiModelSaving || sending}
                   renderAnswer={(message, content) => (
                     <SourceReferences
@@ -2067,11 +2298,33 @@ export function Workspace({
                     skill={skill}
                     onSkillChange={setSkill}
                     onNew={() => void newChatSession()}
+                    onCompact={
+                      currentSession && !sending && !chat.busy
+                        ? () => void compactCurrentSession()
+                        : undefined
+                    }
                     onExit={() => setRight(false)}
                     onSend={() => {
-                      if (adapter && !sending) void send();
+                      if (sending) {
+                        void steer();
+                        return;
+                      }
+                      if (adapter) void send();
                     }}
+                    {...mentionProps}
                   />
+                  {hasCrossPaperMention && (
+                    <div className="flex items-center justify-between gap-2 px-1 pt-1 text-xs text-muted-foreground">
+                      <span>已提及跨论文对象，发送将转至书库 AI 会话</span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => escalateToLibrary(false)}
+                      >
+                        转书库 AI
+                      </Button>
+                    </div>
+                  )}
                   <div className="compose-footer">
                     {workMode && (
                       <div
@@ -2079,24 +2332,51 @@ export function Workspace({
                         className="work-compose-context"
                       />
                     )}
-                    <ModelSelector
-                      key={provider}
-                      disabled={sending || !currentSession}
-                      onSettings={onSettings}
-                    />
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <ModelSelector
+                        key={provider}
+                        disabled={sending || !currentSession}
+                        onSettings={onSettings}
+                      />
+                      {contextMeter && (
+                        <span
+                          className={`shrink-0 text-[11px] ${
+                            contextMeter.high
+                              ? "text-amber-600 dark:text-amber-400"
+                              : "text-muted-foreground"
+                          }`}
+                          title={`上次模型调用的输入 ${formatCompactTokens(contextMeter.usedTokens)} / ${formatCompactTokens(contextMeter.limitTokens)} tokens（可用 /compact 压缩）`}
+                        >
+                          上下文 {contextMeter.percent}%
+                        </span>
+                      )}
+                    </div>
                     {sending ? (
-                      <Button
-                        size="icon-sm"
-                        variant="secondary"
-                        className="compose-submit"
-                        aria-label="停止回答"
-                        onClick={() => {
-                          abort.current?.abort();
-                          session.cancel();
-                        }}
-                      >
-                        <Square className="size-3" />
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        {session.canSteer && prompt.trim() && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            aria-label="中途纠偏"
+                            title="向当前运行注入纠偏指令"
+                            disabled={steering || !chat.busy}
+                            onClick={() => void steer()}
+                          >
+                            纠偏
+                          </Button>
+                        )}
+                        <Button
+                          size="icon-sm"
+                          variant="secondary"
+                          aria-label="停止回答"
+                          onClick={() => {
+                            abort.current?.abort();
+                            session.cancel();
+                          }}
+                        >
+                          <Square className="size-3" />
+                        </Button>
+                      </div>
                     ) : (
                       <Button
                         size="icon-sm"

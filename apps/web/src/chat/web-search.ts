@@ -1,6 +1,6 @@
 import type { WebSearchConfig } from "@neoread/core";
 
-/** A request captures the saved permission; there is no per-composer toggle. */
+/** Whether the configured search connection can be used for a chat turn. */
 export function webSearchEnabled(provider: string, config?: WebSearchConfig) {
   if (!config) return false;
   if (!provider || !config.url) return false;

@@ -182,6 +182,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/documents/{id}/attachments/{attachment}", s.deletePaperAttachment)
 	mux.HandleFunc("GET /api/documents/{id}/attachments/{attachment}/file", s.downloadPaperAttachment)
 	mux.HandleFunc("PUT /api/documents/{id}/note", s.saveDocumentNote)
+	mux.HandleFunc("POST /api/chat/proposals/{proposalId}/apply", s.applyChatProposal)
+	mux.HandleFunc("POST /api/chat/proposals/{proposalId}/dismiss", s.dismissChatProposal)
 	mux.HandleFunc("POST /api/documents/{id}/note-images", s.uploadNoteImage)
 	mux.HandleFunc("PUT /api/documents/{id}/blocks/{block}/image", s.saveEPUBBlockRaster)
 	mux.HandleFunc("GET /api/note-images/{name}", s.downloadNoteImage)
@@ -224,6 +226,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/classification", s.retryClassification)
 	mux.HandleFunc("POST /api/documents/{id}/annotations/undo", s.undoAnnotation)
 	mux.HandleFunc("GET /api/documents/{id}/annotations", s.annotations)
+	mux.HandleFunc("GET /api/documents/{id}/annotations/{annotation}/answer", s.annotationAnswer)
 	mux.HandleFunc("GET /api/documents/{id}/annotations/stream", s.streamAnnotationChanges)
 	mux.HandleFunc("POST /api/documents/{id}/annotations/recover", s.recoverAnnotations)
 	mux.HandleFunc("POST /api/annotations/migrate-legacy", s.migrateLegacyAnnotations)
@@ -247,12 +250,27 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/messages", s.messages)
 	mux.HandleFunc("GET /api/documents/{id}/messages/{message}/sources/{source}", s.validateChatEvidence)
 	mux.HandleFunc("POST /api/documents/{id}/chat", s.chat)
+	mux.HandleFunc("GET /api/chat-runs/active", s.activeChatRuns)
+	mux.HandleFunc("POST /api/chat-runs/{run}/stop", s.stopActiveChatRun)
+	mux.HandleFunc("POST /api/chat-runs/{run}/steer", s.steerActiveChatRun)
+	mux.HandleFunc("GET /api/library/chat-sessions", s.listLibraryChats)
+	mux.HandleFunc("POST /api/library/chat-sessions", s.createLibraryChat)
+	mux.HandleFunc("PATCH /api/library/chat-sessions/{session}", s.updateLibraryChat)
+	mux.HandleFunc("DELETE /api/library/chat-sessions/{session}", s.deleteLibraryChat)
+	mux.HandleFunc("GET /api/library/chat-sessions/{session}/messages", s.libraryChatMessages)
+	mux.HandleFunc("POST /api/library/chat-sessions/{session}/chat", s.startLibraryChat)
+	mux.HandleFunc("POST /api/library/chat-sessions/{session}/chat/stop", s.stopLibraryChat)
+	mux.HandleFunc("POST /api/library/chat-sessions/{session}/fork", s.forkLibraryChatSession)
+	mux.HandleFunc("POST /api/library/chat-sessions/{session}/compact", s.compactLibraryChatSession)
+	mux.HandleFunc("GET /api/library/chat-runs/{run}/stream", s.libraryRunStream)
 	mux.HandleFunc("GET /api/chat-workspaces", s.listChatWorkspaces)
 	mux.HandleFunc("POST /api/chat-workspaces/choose-directory", s.chooseChatWorkspaceDirectory)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions", s.listChatSessions)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions", s.createChatSession)
 	mux.HandleFunc("PATCH /api/documents/{id}/chat-sessions/{session}", s.updateChatSession)
 	mux.HandleFunc("DELETE /api/documents/{id}/chat-sessions/{session}", s.deleteChatSession)
+	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/fork", s.forkChatSession)
+	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/compact", s.compactChatSession)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions/{session}/messages", s.sessionMessages)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/chat", s.chat)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions/{session}/runs/{run}/events", s.sessionRunEvents)
@@ -1169,6 +1187,18 @@ func (s *Server) Close() {
 	s.workWorkers.close()
 	for _, task := range tasks {
 		<-task.done
+	}
+	s.chatMu.Lock()
+	var libraries []*chatRun
+	for _, run := range s.chatRuns {
+		if run.library {
+			run.cancel()
+			libraries = append(libraries, run)
+		}
+	}
+	s.chatMu.Unlock()
+	for _, run := range libraries {
+		<-run.done
 	}
 	s.ocrDownload.close()
 }

@@ -189,7 +189,7 @@ func readResponsesToolStream(ctx context.Context, r io.Reader, c APIConnection, 
 			seen[v.Item.CallID] = true
 			call := completionToolCall{ID: v.Item.CallID, Type: "function"}
 			call.Function.Name, call.Function.Arguments = v.Item.Name, v.Item.Arguments
-			if len(call.Function.Arguments) > 4096 || !json.Valid([]byte(call.Function.Arguments)) {
+			if len(call.Function.Arguments) > toolArgumentMaxBytes(call.Function.Name) || !json.Valid([]byte(call.Function.Arguments)) {
 				call.InvalidArguments, call.Function.Arguments = true, "{}"
 			}
 			result.Calls = append(result.Calls, call)

@@ -1,9 +1,43 @@
 import { create } from "zustand";
-import type { LibraryMode, SmartCategory, TagBoard } from "@neoread/core";
+import type { ChatMention, LibraryMode, SmartCategory, TagBoard } from "@neoread/core";
 import type { BookView, PaperView } from "./model";
+
+type LibraryComposer = {
+  prompt: string;
+  mentions: ChatMention[];
+  skill?: string;
+};
+
+export const emptyLibraryComposer: LibraryComposer = {
+  prompt: "",
+  mentions: [],
+};
+
+export const useLibraryComposers = create<{
+  composers: Record<string, LibraryComposer>;
+  editComposer: (key: string, patch: Partial<LibraryComposer>) => void;
+  clearComposer: (key: string) => void;
+}>((set) => ({
+  composers: {},
+  editComposer: (key, patch) =>
+    set(({ composers }) => ({
+      composers: {
+        ...composers,
+        [key]: { ...(composers[key] ?? emptyLibraryComposer), ...patch },
+      },
+    })),
+  clearComposer: (key) =>
+    set(({ composers }) => {
+      const next = { ...composers };
+      delete next[key];
+      return { composers: next };
+    }),
+}));
 
 /** Session state shared by the paper sidebar, list and detail panel. */
 export const usePaperUI = create<{
+  agentOpen: boolean;
+  setAgentOpen: (open: boolean) => void;
   view: PaperView;
   query: string;
   tagFilter: Pick<TagBoard, "tags" | "match">;
@@ -32,6 +66,8 @@ export const usePaperUI = create<{
   togglePick: (id: string, range: boolean, visible: string[]) => void;
   setPicked: (ids: Iterable<string>) => void;
 }>((set) => ({
+  agentOpen: false,
+  setAgentOpen: (agentOpen) => set({ agentOpen }),
   view: "all",
   query: "",
   tagFilter: { tags: [], match: "all" },

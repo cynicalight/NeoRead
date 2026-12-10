@@ -77,6 +77,7 @@ type completionUsage struct {
 	Total        *int64 `json:"total_tokens"`
 	InputDetails struct {
 		Cached *int64 `json:"cached_tokens"`
+		Write  *int64 `json:"cache_write_tokens"`
 	} `json:"prompt_tokens_details"`
 	OutputDetails struct {
 		Reasoning *int64 `json:"reasoning_tokens"`
@@ -87,7 +88,7 @@ func completionTokens(u *completionUsage) *TokenCounts {
 	if u == nil || u.Input == nil || u.Output == nil || u.Total == nil {
 		return nil
 	}
-	t := &TokenCounts{InputTokens: *u.Input, OutputTokens: *u.Output, TotalTokens: *u.Total, CachedInputTokens: u.InputDetails.Cached, ReasoningOutputTokens: u.OutputDetails.Reasoning}
+	t := &TokenCounts{InputTokens: *u.Input, OutputTokens: *u.Output, TotalTokens: *u.Total, CachedInputTokens: u.InputDetails.Cached, CacheWriteInputTokens: u.InputDetails.Write, ReasoningOutputTokens: u.OutputDetails.Reasoning}
 	if !validTokens(t) {
 		return nil
 	}

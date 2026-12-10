@@ -46,6 +46,7 @@ export interface AgentRequest {
   workspace?: { directory: string; agentDir: string };
   workTrace?: boolean;
   disableRetry?: boolean;
+  cacheRetention?: "none" | "short" | "long";
   system: string;
   model: Model<Api>;
   key: string;
@@ -194,6 +195,7 @@ export async function runAgent(
   diagnostics = new RunDiagnostics(),
   workDir = process.cwd(),
   keep = false,
+  registerSteer?: (handler: ((text: string) => boolean) | undefined) => void,
 ) {
   if (
     input.version !== 1 ||
@@ -443,11 +445,24 @@ export async function runAgent(
             input.workTrace && m.stopReason === "toolUse" ? true : undefined,
         });
     }
-    if (event.type === "compaction_end" && event.result?.usage) {
-      emit({ type: "usage", model: model.id, usage: event.result.usage });
+    if (event.type === "compaction_end" && event.result) {
+      emit({ type: "compacted" });
+      if (event.result.usage)
+        emit({ type: "usage", model: model.id, usage: event.result.usage });
     }
     if (event.type === "compaction_start")
       emit({ type: "activity", message: "正在整理对话上下文" });
+  });
+  registerSteer?.((text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed || signal.aborted || !session.isStreaming) return false;
+    session.agent.steer({
+      role: "user",
+      content: [{ type: "text", text: trimmed }],
+      timestamp: Date.now(),
+    });
+    emit({ type: "activity", message: "已注入纠偏指令，正在调整回答方向" });
+    return true;
   });
   try {
     signal.throwIfAborted();
@@ -482,7 +497,9 @@ export async function runAgent(
       await session.sendCustomMessage(
         {
           customType: "neoread_resume",
-          content: "继续完成上一条尚未完成的请求，沿用已有工具结果。",
+          content:
+            input.prompt?.trim() ||
+            "继续完成上一条尚未完成的请求，沿用已有工具结果。",
           display: false,
         },
         { triggerTurn: true },
@@ -563,6 +580,7 @@ export async function runAgent(
       canContinue && !run.checkpointFailure && !signal.aborted,
     );
   } finally {
+    registerSteer?.(undefined);
     signal.removeEventListener("abort", stop);
     unsubscribe();
     state.binding.run = undefined;
@@ -611,6 +629,7 @@ async function createState(
     options?: T,
   ) => ({
     ...options,
+    cacheRetention: current.input.cacheRetention ?? options?.cacheRetention ?? "short",
     ...(model.api === "openai-responses" && { maxRetries: 0 }),
     onProviderStreamEvent: async (event: unknown, currentModel: Model<Api>) => {
       current.diagnostics.provider(event);

@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatRun, Message } from "@neoread/core";
+import type { ActionProposal, ChatRun, Message } from "@neoread/core";
 import type { ChatStreamEvent } from "@neoread/api";
 import {
   ChatSession,
@@ -74,6 +74,7 @@ describe("chat request lifecycle", () => {
           {
             ...message(request.userMessageId!, "user", request.prompt),
             skill: request.skill,
+            mentions: request.mentions,
           },
         ];
         if (requests.length === 1) {
@@ -102,6 +103,7 @@ describe("chat request lifecycle", () => {
       ...input,
       context: "original selection",
       skill: "review",
+      mentions: [{ kind: "document", id: "doc", label: "Paper" }],
       readingLocation: { type: "pdf", page: 4 },
       attachments: [
         { id: "p4-b1", page: 4, label: "Figure", caption: "original" },
@@ -157,6 +159,114 @@ describe("chat request lifecycle", () => {
       phase: "saved",
     });
     expect(h.session.getSnapshot().messages[1].reasoning).toBe(saved.reasoning);
+  });
+  it("upserts proposal snapshots in order and reconciles with the saved assistant turn", async () => {
+    const h = setup();
+    await h.session.load();
+    const send = h.session.send(input);
+    const first: ActionProposal = {
+      id: "p1",
+      kind: "note_update",
+      status: "pending",
+      createdAt: "now",
+      items: [
+        {
+          id: "i1",
+          kind: "note_update",
+          documentId: "doc",
+          summary: "Note",
+          payload: { text: "x" },
+        },
+      ],
+    };
+    const second = { ...first, id: "p2" };
+    const updated = { ...first, title: "Revised" };
+    for (const data of [first, second, first, updated])
+      h.emit({ event: "proposal", data });
+    expect(h.session.getSnapshot().pending).toMatchObject({
+      phase: "generating",
+      content: "",
+      proposals: [updated, second],
+    });
+    const saved = [updated, { ...second, id: "only-in-history" }];
+    h.messages.mockResolvedValue([
+      message(
+        h.session.getSnapshot().pending!.input.userMessageId!,
+        "user",
+        input.prompt,
+      ),
+      { ...message("answer", "assistant", "Answer"), proposals: saved },
+    ]);
+    h.emit({ event: "done", data: { ok: true } });
+    h.emit({ event: "proposal", data: { ...first, id: "late" } });
+    expect(h.session.getSnapshot().pending?.proposals).toEqual([
+      updated,
+      second,
+    ]);
+    h.wait.resolve();
+    await send;
+    expect(h.session.getSnapshot().pending).toMatchObject({
+      phase: "saved",
+      proposals: saved,
+    });
+    expect(h.session.getSnapshot().messages[1].proposals).toEqual(saved);
+    const before = h.session.getSnapshot();
+    const changed = { ...updated, status: "dismissed" as const };
+    h.session.updateProposal("answer", changed);
+    const after = h.session.getSnapshot();
+    expect(after.messages[1].proposals).toEqual([changed, saved[1]]);
+    expect(after.pending?.proposals).toBe(after.messages[1].proposals);
+    expect(after.messages[0]).toBe(before.messages[0]);
+    expect(after.messageKeys).toBe(before.messageKeys);
+    expect(before.messages[1].proposals).toEqual(saved);
+  });
+  it("keeps a confirmed proposal when a history read started before confirmation", async () => {
+    const pending: ActionProposal = {
+      id: "p", kind: "paper_edits", status: "pending", items: [], createdAt: "",
+    };
+    const applied: ActionProposal = { ...pending, status: "applied" };
+    const owner = { ...message("a", "assistant", ""), proposals: [pending] };
+    const stale = deferred<Message[]>();
+    const h = setup(vi.fn<ChatTransport["messages"]>()
+      .mockResolvedValueOnce([owner])
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValue([{ ...owner, proposals: [applied] }]));
+    await h.session.load();
+    const reload = h.session.load();
+    h.session.updateProposal(owner.id, applied);
+    stale.resolve([owner]);
+    await reload;
+    expect(h.session.getSnapshot().messages[0].proposals).toEqual([applied]);
+  });
+  it("reconciles live usage with the associated saved answer", async () => {
+    const h = setup();
+    await h.session.load();
+    const send = h.session.send(input);
+    const usage = {
+      inputTokens: 400,
+      cachedInputTokens: 300,
+      outputTokens: 30,
+      totalTokens: 430,
+    };
+    h.emit({ event: "usage", data: usage });
+    expect(h.session.getSnapshot().pending?.usage).toEqual(usage);
+    const saved = { ...usage, elapsedMs: 1000 };
+    h.messages.mockResolvedValue([
+      message(
+        h.session.getSnapshot().pending!.input.userMessageId!,
+        "user",
+        input.prompt,
+      ),
+      { ...message("answer", "assistant", "答案"), usage: saved },
+    ]);
+    h.emit({ event: "done", data: { ok: true } });
+    h.wait.resolve();
+    await send;
+    expect(h.session.getSnapshot().pending).toMatchObject({
+      phase: "saved",
+      usage: saved,
+    });
+    expect(h.session.getSnapshot().messages[1].usage).toEqual(saved);
   });
   it("retains partial thinking after cancellation and ignores late fragments", async () => {
     const h = setup();
@@ -454,15 +564,14 @@ describe("independent session lifecycle", () => {
         emit({ event: "done", data: { ok: true } });
       });
     const io: ChatTransport = {
-      messages: vi
-        .fn()
-        .mockResolvedValue([
-          {
-            ...message("q", "user", "old question"),
-            sessionId: "a",
-            skill: "review",
-          },
-        ]),
+      messages: vi.fn().mockResolvedValue([
+        {
+          ...message("q", "user", "old question"),
+          sessionId: "a",
+          skill: "review",
+          mentions: [{ kind: "tag", value: "math", label: "Math" }],
+        },
+      ]),
       latestRun: vi.fn().mockResolvedValue(run),
       stream,
       resume,
@@ -473,6 +582,9 @@ describe("independent session lifecycle", () => {
     expect(stream).not.toHaveBeenCalled();
     expect(resume).toHaveBeenCalledOnce();
     expect(session.getSnapshot().pending?.input.skill).toBe("review");
+    expect(session.getSnapshot().pending?.input.mentions).toEqual([
+      { kind: "tag", value: "math", label: "Math" },
+    ]);
     expect(session.getSnapshot().busy).toBe(true);
     await vi.waitFor(() =>
       expect(session.getSnapshot().pending?.draft).toBe("restored"),
@@ -772,4 +884,35 @@ it("keeps continuation available after an ambiguous network failure", async () =
   await session.continueRun();
   expect(chatRetryAction(session.getSnapshot())).toBe("continue");
   session.dispose();
+});
+
+it("reports when a steering instruction cannot reach the run", async () => {
+  const done = deferred<void>();
+  const steer = vi.fn(async (_text: string) => {});
+  const transport: ChatTransport = {
+    messages: async () => [],
+    stream: () => done.promise,
+  };
+  const supported = new ChatSession(
+    "doc",
+    { ...transport, steer },
+    undefined,
+    true,
+  );
+  const unsupported = new ChatSession("doc", transport, undefined, true);
+  const first = supported.send(input);
+  const second = unsupported.send(input);
+  try {
+    await expect(supported.steer(" ")).rejects.toThrow("不能为空");
+    await supported.steer("  调整阅读方向  ");
+    expect(steer).toHaveBeenCalledWith("调整阅读方向");
+    await expect(unsupported.steer("调整阅读方向")).rejects.toThrow("不支持");
+  } finally {
+    done.resolve();
+    await Promise.all([first, second]);
+  }
+  await expect(supported.steer("追加说明")).rejects.toThrow(
+    "当前没有运行中的回答",
+  );
+  expect(steer).toHaveBeenCalledOnce();
 });

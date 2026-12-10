@@ -3,12 +3,14 @@ import {
   withEarlierResources,
 } from "./LibraryResourceLinks";
 import { ToolActivities } from "./ToolActivities";
-import { lazy, Suspense, useSyncExternalStore, type ReactNode } from "react";
-import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
+import { lazy, Suspense, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ArrowDown, BookOpen, GitFork, LoaderCircle, Pencil } from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
-import type { Message, ToolActivity } from "@neoread/core";
+import type { ActionProposal, Annotation, Message, ToolActivity } from "@neoread/core";
+import { api, RequestError } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
+import { Input } from "@neoread/ui/components/input";
 import { ScrollArea } from "@neoread/ui/components/scroll-area";
 import {
   Trace,
@@ -23,6 +25,9 @@ import {
   type PendingAnswer,
 } from "./chat-session";
 import { AnswerActions } from "./AnswerActions";
+import { MentionChips } from "./MentionChips";
+import { ProposalCard } from "./ProposalCard";
+import { applyProposal } from "./proposal-actions";
 const MessageMarkdown = lazy(() =>
   import("./MessageMarkdown").then((module) => ({
     default: module.MessageMarkdown,
@@ -58,6 +63,7 @@ export function chatRows(state: ChatSnapshot): ChatRow[] {
           role: "user",
           content: pending.input.prompt,
           skill: pending.input.skill,
+          mentions: pending.input.mentions,
           context: pending.input.context,
           readingLocation: pending.input.readingLocation,
           references: pending.input.references,
@@ -75,6 +81,12 @@ export function AssistantPanel({
   extras,
   references,
   onRegenerate,
+  onAnnotationsUpdated,
+  onSaveToNote,
+  noteTargetsForMessage,
+  onExportMarkdown,
+  onForkMessage,
+  onEditAndRerun,
   regenerateDisabled = false,
   renderAnswer = (_message, content) => content,
   renderPendingAnswer = (_answer, content) => content,
@@ -84,6 +96,12 @@ export function AssistantPanel({
   extras: (message: Message) => ReactNode;
   references: (message: Message) => ReactNode;
   onRegenerate: () => void;
+  onAnnotationsUpdated?: (annotations: Annotation[]) => void;
+  onSaveToNote?: (message: Message, documentId?: string) => Promise<void> | void;
+  noteTargetsForMessage?: (message: Message) => { id: string; title: string }[];
+  onExportMarkdown?: (message: Message) => Promise<void> | void;
+  onForkMessage?: (message: Message) => Promise<void> | void;
+  onEditAndRerun?: (message: Message, nextContent: string) => Promise<void> | void;
   regenerateDisabled?: boolean;
   renderAnswer?: (message: Message, content: ReactNode) => ReactNode;
   /**
@@ -100,6 +118,30 @@ export function AssistantPanel({
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
   const regenerable = retryAction === "regenerate";
+  const [rephrasing, setRephrasing] = useState(false);
+  const [resumeText, setResumeText] = useState("");
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
+  async function confirm(
+    message: Message | undefined,
+    save: () => Promise<{
+      proposal: ActionProposal;
+      updatedAnnotations?: Annotation[];
+    }>,
+  ) {
+    if (!message) return;
+    try {
+      const result = await save();
+      session.updateProposal(message.id, result.proposal);
+      if (result.updatedAnnotations?.length)
+        onAnnotationsUpdated?.(result.updatedAnnotations);
+    } catch (error) {
+      // Another view (or a previous request with a lost response) may have confirmed first.
+      if (error instanceof RequestError && error.status === 409)
+        await session.load();
+      throw error;
+    }
+  }
   // Rows render in order, so each answer also sees earlier turns' resources.
   let resourceTools: ToolActivity[] = [];
   return (
@@ -135,6 +177,7 @@ export function AssistantPanel({
                 (part) => part.kind === "reasoning" && !!part.text.trim(),
               ) &&
               !tools?.some((tool) => tool.status === "running");
+            const proposals = message ? message.proposals : answer?.proposals;
             const timestamp = message?.createdAt
               ? new Date(message.createdAt)
               : undefined;
@@ -211,6 +254,7 @@ export function AssistantPanel({
                 ) : (
                   <>
                     {message && references(message)}
+                    <MentionChips mentions={message?.mentions} />
                     {message?.skill && (
                       <Badge
                         variant="secondary"
@@ -219,9 +263,97 @@ export function AssistantPanel({
                         <span className="truncate">/{message.skill}</span>
                       </Badge>
                     )}
-                    <div className="chat-question">{content}</div>
+                    {editingMessageId && editingMessageId === message?.id ? (
+                      <form
+                        className="mt-1 space-y-1.5"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const trimmed = editingText.trim();
+                          if (!trimmed || !message || !onEditAndRerun) return;
+                          setEditingMessageId(null);
+                          setEditingText("");
+                          void onEditAndRerun(message, trimmed);
+                        }}
+                      >
+                        <Input
+                          aria-label="编辑历史提问"
+                          value={editingText}
+                          onChange={(e) => setEditingText(e.target.value)}
+                          className="h-8 bg-background text-sm"
+                        />
+                        <div className="flex items-center gap-1">
+                          <Button
+                            type="submit"
+                            size="xs"
+                            disabled={state.busy || !editingText.trim()}
+                          >
+                            分支重发
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="ghost"
+                            onClick={() => {
+                              setEditingMessageId(null);
+                              setEditingText("");
+                            }}
+                          >
+                            取消
+                          </Button>
+                        </div>
+                      </form>
+                    ) : (
+                      <>
+                        <div className="chat-question">{content}</div>
+                        {message &&
+                          !state.busy &&
+                          message.createdAt &&
+                          (onEditAndRerun || onForkMessage) && (
+                            <div className="mt-1 flex items-center gap-0.5 text-muted-foreground">
+                              {onEditAndRerun && (
+                                <Button
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  aria-label="编辑并分支重发"
+                                  title="编辑并分支重发"
+                                  onClick={() => {
+                                    setEditingMessageId(message.id);
+                                    setEditingText(message.content);
+                                  }}
+                                >
+                                  <Pencil className="size-3" aria-hidden="true" />
+                                </Button>
+                              )}
+                              {onForkMessage && (
+                                <Button
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  aria-label="从此分支新会话"
+                                  title="从此分支新会话"
+                                  onClick={() => void onForkMessage(message)}
+                                >
+                                  <GitFork className="size-3" aria-hidden="true" />
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                      </>
+                    )}
                   </>
                 )}
+                {assistant && proposals?.map((proposal) => (
+                  <ProposalCard
+                    key={proposal.id}
+                    proposal={proposal}
+                    streaming={!message}
+                    onApply={(request) =>
+                      confirm(message, () => applyProposal(proposal, request))
+                    }
+                    onDismiss={() =>
+                      confirm(message, () => api.dismissChatProposal(proposal.id))
+                    }
+                  />
+                ))}
                 {answer?.fallback && (
                   <p className="chat-status">{answer.fallback}</p>
                 )}
@@ -234,8 +366,29 @@ export function AssistantPanel({
                   <AnswerActions
                     content={content}
                     timestamp={timestamp}
+                    usage={message?.usage ?? answer?.usage}
                     onRegenerate={answer && regenerable ? onRegenerate : undefined}
                     regenerateDisabled={state.busy || regenerateDisabled}
+                    onSaveToNote={
+                      message && onSaveToNote
+                        ? (documentId) => onSaveToNote(message, documentId)
+                        : undefined
+                    }
+                    noteTargets={
+                      message && noteTargetsForMessage
+                        ? noteTargetsForMessage(message)
+                        : undefined
+                    }
+                    onExportMarkdown={
+                      message && onExportMarkdown
+                        ? () => onExportMarkdown(message)
+                        : undefined
+                    }
+                    onFork={
+                      message && onForkMessage && !state.busy
+                        ? () => void onForkMessage(message)
+                        : undefined
+                    }
                     status={answer && regenerable ? answer.notice : undefined}
                   />
                 )}
@@ -244,25 +397,90 @@ export function AssistantPanel({
             );
           })}
           {retryAction && retryAction !== "regenerate" && (
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={state.busy}
-              onClick={() => {
-                if (retryAction === "continue") void session.continueRun();
-                else if (retryAction === "reconnect") void session.reconnect();
-                else void session.retrySync();
-              }}
-            >
-              {
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={state.busy}
+                onClick={() => {
+                  if (retryAction === "continue") void session.continueRun();
+                  else if (retryAction === "reconnect")
+                    void session.reconnect();
+                  else void session.retrySync();
+                }}
+              >
                 {
-                  reload: "重新加载",
-                  sync: "恢复回答",
-                  continue: "继续",
-                  reconnect: "重新连接",
-                }[retryAction]
-              }
-            </Button>
+                  {
+                    reload: "重新加载",
+                    sync: "恢复回答",
+                    continue: "继续",
+                    reconnect: "重新连接",
+                  }[retryAction]
+                }
+              </Button>
+              {retryAction === "continue" && !rephrasing && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={state.busy}
+                  onClick={() => setRephrasing(true)}
+                >
+                  基于已读换个问法继续
+                </Button>
+              )}
+              {retryAction === "continue" && rephrasing && (
+                <form
+                  className="flex w-full items-center gap-1.5 pt-1"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = resumeText.trim();
+                    if (!trimmed || state.busy) return;
+                    setRephrasing(false);
+                    setResumeText("");
+                    void session.continueRun({ prompt: trimmed });
+                  }}
+                >
+                  <Input
+                    aria-label="补充或调整问题"
+                    placeholder="基于已读资料，输入新的追问或方向…"
+                    value={resumeText}
+                    onChange={(e) => setResumeText(e.target.value)}
+                    className="h-8 text-xs"
+                  />
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={state.busy || !resumeText.trim()}
+                  >
+                    继续
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setRephrasing(false);
+                      setResumeText("");
+                    }}
+                  >
+                    取消
+                  </Button>
+                </form>
+              )}
+            </div>
+          )}
+          {pending?.configSwitchAvailable && !state.busy && (
+            <div className="flex items-center gap-1.5 pt-1">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void session.continueRun({ allowProviderSwitch: true })
+                }
+              >
+                用当前模型继续
+              </Button>
+            </div>
           )}
         </div>
       </ScrollArea>

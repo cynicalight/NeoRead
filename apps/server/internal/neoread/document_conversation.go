@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
 // One logical conversation per document and provider. Pi entries hold the continuation.
 // The UI transcript and per-turn protocol events remain in messages/agent_runs.
 type documentConversation struct {
+	LibraryScopeKey string                  `json:"libraryScopeKey,omitempty"`
 	PiEntries       json.RawMessage         `json:"piEntries,omitempty"`
 	SeenSources     map[string]bool         `json:"seenSources,omitempty"`
 	ID              string                  `json:"id"`
@@ -24,8 +26,9 @@ type documentConversation struct {
 	SearchedBlocks  []string                `json:"searchedBlocks,omitempty"`
 	ReadPages       []documentPageImage     `json:"readPages,omitempty"`
 	OverviewVersion string                  `json:"overviewVersion,omitempty"`
-	Messages        []toolCompletionMessage `json:"messages,omitempty"`
-	Compactions     int                     `json:"compactions"`
+	Messages         []toolCompletionMessage `json:"messages,omitempty"`
+	CompactedSummary string                  `json:"compactedSummary,omitempty"`
+	Compactions      int                     `json:"compactions"`
 }
 
 // Only the database representation includes Gemini's opaque continuation parts.
@@ -34,7 +37,17 @@ type storedDocumentConversation struct {
 	GeminiParts map[int][]json.RawMessage `json:"geminiParts,omitempty"`
 }
 
-func (s *Store) documentConversation(ctx context.Context, documentID, provider, key string) (documentConversation, error) {
+// Recognize pre-upgrade keys only for this same connection, model and tool mode.
+// The canonical key is written with the next successfully saved answer.
+func documentConversationKeys(base, suffix string) (string, []string) {
+	var legacy []string
+	for _, effort := range []string{"", "none", "minimal", "low", "medium", "high", "xhigh", "max"} {
+		legacy = append(legacy, sourceKey(base+"\n"+effort+suffix))
+	}
+	return sourceKey(base + suffix), legacy
+}
+
+func (s *Store) documentConversation(ctx context.Context, documentID, provider, key string, legacyKeys ...string) (documentConversation, error) {
 	var c documentConversation
 	var raw string
 	err := s.DB.QueryRowContext(ctx, "SELECT body FROM document_conversations WHERE document_id=? AND provider=?", documentID, provider).Scan(&raw)
@@ -52,6 +65,9 @@ func (s *Store) documentConversation(ctx context.Context, documentID, provider, 
 				c.Messages[i].GeminiParts = stored.GeminiParts[i]
 			}
 		}
+	}
+	if slices.Contains(legacyKeys, c.ConnectionKey) {
+		c.ConnectionKey = key
 	}
 	if c.ID == "" || c.ConnectionKey != key {
 		c = documentConversation{ID: id(), ConnectionKey: key}
@@ -77,8 +93,8 @@ func saveDocumentConversation(ctx context.Context, db interface {
 	_, err = db.ExecContext(ctx, "INSERT INTO document_conversations(document_id,provider,body) VALUES(?,?,?) ON CONFLICT(document_id,provider) DO UPDATE SET body=excluded.body", documentID, provider, string(raw))
 	return err
 }
-func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key string) ([]toolCompletionMessage, error) {
-	c, err := a.server.Store.documentConversation(ctx, a.corpus.DocumentID, a.conversationProvider(), key)
+func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key string, legacyKeys ...string) ([]toolCompletionMessage, error) {
+	c, err := a.server.Store.documentConversation(ctx, a.corpus.DocumentID, a.conversationProvider(), key, legacyKeys...)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +140,7 @@ func (a *documentAgent) beginConversation(ctx context.Context, in AIInput, key s
 	}
 	a.turnRead = map[string]bool{}
 	a.continuous = true
-	a.reservedTokens = estimateDocumentTokens(in.Chat.Question+in.Chat.CurrentText) + estimateDocumentTokens(jsonText(a.overviewContext())) + 2048
+	a.reservedTokens = estimateDocumentTokens(in.Chat.Question+in.Chat.CurrentText+in.Chat.mentionPrompt()) + estimateDocumentTokens(jsonText(a.overviewContext())) + 2048
 	a.sourceTokens = max(0, documentSourceBudget(a.contextTokens)-a.reservedTokens)
 	// Reconcile mirror messages not yet present in this provider's conversation,
 	// including intervening exchanges with another provider. No fixed tail cut.
@@ -285,6 +301,7 @@ func (a *documentAgent) conversationInput(in AIInput, initial bool) string {
 	if question == "" {
 		question = in.Prompt
 	}
+	b.WriteString(in.Chat.mentionPrompt())
 	in.Chat.Skill.writePrompt(&b)
 	b.WriteString("用户问题：" + question)
 	return b.String()
