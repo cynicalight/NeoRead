@@ -4,6 +4,10 @@ import { confirmReaderMigration } from "./migration-confirmation";
 import { startupAppearanceArgument } from "../startup-appearance";
 import { saveStartupAppearance } from "./startup-appearance-cache";
 import {
+  lastImportDirectory,
+  rememberImportDirectory,
+} from "./import-directory";
+import {
   app,
   autoUpdater,
   BrowserWindow,
@@ -1536,17 +1540,26 @@ app
           throw new Error("Invalid library");
         if (typeof folder !== "string" || (library !== "papers" && folder))
           throw new Error("Invalid folder");
+        const userData = app.getPath("userData");
         const selected = await dialog.showOpenDialog(window, {
+          defaultPath: await lastImportDirectory(userData, library),
           properties: ["openFile", "multiSelections"],
           filters:
             library === "papers"
               ? [{ name: "PDF", extensions: ["pdf"] }]
               : [{ name: "EPUB / PDF", extensions: ["epub", "pdf"] }],
         });
-        return selected.canceled
-          ? []
-          : (await importPaths(selected.filePaths, library, false, folder))
-              .large;
+        if (selected.canceled) return [];
+        if (selected.filePaths[0])
+          void rememberImportDirectory(
+            userData,
+            library,
+            selected.filePaths[0],
+          ).catch((error) =>
+            diagnostics?.record("import.directory_save_failed", error),
+          );
+        return (await importPaths(selected.filePaths, library, false, folder))
+          .large;
       },
     );
     ipcMain.handle(
