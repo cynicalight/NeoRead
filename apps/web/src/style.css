@@ -4282,9 +4282,6 @@ textarea.paper-title-input {
 .paper-abstract p[data-open="true"] {
   display: block;
 }
-.paper-related {
-  margin-top: 16px;
-}
 .paper-related h3,
 .paper-attachments h3 {
   font-size: 12px;
@@ -4303,7 +4300,6 @@ textarea.paper-title-input {
   font-weight: 400;
 }
 .paper-attachments {
-  margin-top: 16px;
   min-width: 0;
   border-radius: 6px;
 }
@@ -4313,13 +4309,11 @@ textarea.paper-title-input {
   outline-offset: 4px;
 }
 .paper-attachments-empty {
-  margin: 4px 0;
-  padding: 8px 0;
+  margin: 2px 0 0;
   color: var(--muted-foreground);
   font-size: 12px;
 }
 .paper-notes {
-  margin-top: 16px;
   min-width: 0;
 }
 .paper-notes-trigger.paper-notes-trigger {
