@@ -209,6 +209,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/translations", s.documentTranslations)
 	mux.HandleFunc("GET /api/documents/{id}/translations/export", s.exportTranslation)
 	mux.HandleFunc("POST /api/documents/{id}/translations/export", s.exportTranslation)
+	mux.HandleFunc("POST /api/documents/{id}/export/epub", s.exportEPUB)
 	mux.HandleFunc("GET /api/documents/{id}/translations/stream", s.streamTranslations)
 	mux.HandleFunc("POST /api/documents/{id}/translations", s.requestTranslation)
 	mux.HandleFunc("POST /api/documents/{id}/conversions", s.requestConversions)

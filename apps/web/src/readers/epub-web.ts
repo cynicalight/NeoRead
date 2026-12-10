@@ -31,6 +31,7 @@ import type {
 import { toast } from "sonner";
 import { openExternalLink } from "../reading-links";
 import { sourceFont } from "../appearance";
+import { epubTOC } from "../navigation-model";
 import { defaultTheme } from "@neoread/core";
 import { isSelectionToolbar, selectionAnchor } from "./selection-anchor";
 import { sentenceBounds } from "./sentence-selection";
@@ -93,6 +94,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private followOperation = 0;
   private restoring = false;
   private anchor?: { node: HTMLElement; top: number; range?: Range };
+  // A navigation target stays where the jump placed it while the chapters and
+  // images around it load and change height, until something else scrolls.
+  private pin?: { node: HTMLElement; top: number; scroll: number };
   private unresolved = "";
   private disposed = false;
   private opening = true;
@@ -141,6 +145,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
           if (name === "pointerdown") this.selecting = true;
           if (name === "wheel") this.clearSelection();
           this.interacted = true;
+          this.pin = undefined;
           this.events.epubInteraction?.();
         },
         {
@@ -418,6 +423,21 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private rememberAnchor() {
     if (this.restoring || !this.container.clientHeight) return;
     const top = this.container.getBoundingClientRect().top;
+    // Layout can shift in the same frame as the scroll event, before the
+    // resize observer runs. Restore the pin to its place instead of measuring
+    // the shifted one; only a scroll from elsewhere releases it.
+    const pin = this.pin;
+    if (
+      pin?.node.isConnected &&
+      Math.abs(this.container.scrollTop - pin.scroll) <= 1
+    ) {
+      const delta = pin.node.getBoundingClientRect().top - pin.top;
+      if (Math.abs(delta) > 0.5) this.container.scrollTop += delta;
+      pin.scroll = this.container.scrollTop;
+      this.anchor = { node: pin.node, top: pin.top };
+      return;
+    }
+    this.pin = undefined;
     const nodes = Array.from(
       this.container.querySelectorAll<HTMLElement>("[data-epub-block]"),
     );
@@ -460,6 +480,8 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       (this.anchor.range?.getClientRects()[0]?.top ??
         this.anchor.node.getBoundingClientRect().top) - this.anchor.top;
     if (Math.abs(delta) > 0.5) this.container.scrollTop += delta;
+    if (this.pin?.node === this.anchor.node)
+      this.pin.scroll = this.container.scrollTop;
   }
   private onScroll = () => {
     cancelAnimationFrame(this.frame);
@@ -607,14 +629,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     );
   }
   async getTOC(): Promise<TOCItem[]> {
-    const map = (links: EPUBChapterLink[], prefix = ""): TOCItem[] =>
-      links.map((link, i) => ({
-        id: `${prefix}${i}`,
-        label: link.title || `第 ${i + 1} 章`,
-        location: { type: "epub", href: link.href },
-        children: map(link.children ?? [], `${prefix}${i}-`),
-      }));
-    return map(this.toc.length ? this.toc : this.chapters.map((c) => c.info));
+    return epubTOC(
+      this.toc.length ? this.toc : this.chapters.map((c) => c.info),
+    );
   }
   getLocation() {
     return this.location;
@@ -627,6 +644,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     const revision = ++this.navigation;
     this.clearSelection();
     this.restoring = true;
+    this.pin = undefined;
     try {
       await this.load(chapter);
       if (this.disposed || revision !== this.navigation) return;
@@ -724,6 +742,14 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       if (!slices.length && !target && progression)
         this.container.scrollTop +=
           chapter.node.getBoundingClientRect().height * progression;
+      else {
+        const node = element ?? target ?? chapter.node;
+        this.pin = {
+          node,
+          top: node.getBoundingClientRect().top,
+          scroll: this.container.scrollTop,
+        };
+      }
       const anchor =
         fragmentBlock ??
         slices[0]?.block ??
@@ -798,10 +824,12 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     return nodes.find((n) => n.getClientRects().length) ?? nodes[0];
   }
   async next() {
+    this.pin = undefined;
     this.container.scrollTop += this.container.clientHeight * 0.85;
     this.onScroll();
   }
   async previous() {
+    this.pin = undefined;
     this.container.scrollTop -= this.container.clientHeight * 0.85;
     this.onScroll();
   }
@@ -1215,6 +1243,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   }
   async followBlock(anchor: ReadingAnchor) {
     const operation = ++this.followOperation;
+    this.pin = undefined;
     this.blockOverlay.cancel();
     const block = this.blocks.find((b) => b.id === anchor.blockId);
     const chapter = block && this.chapter(block.location.href);

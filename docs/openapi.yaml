@@ -3925,6 +3925,76 @@
                 },
             },
         },
+      "/api/documents/{id}/export/epub":
+        {
+          "post":
+            {
+              "summary": "Download the original EPUB with the edited table of contents",
+              "description": "Without navigation the original entries are copied unchanged. With navigation the nav document and NCX are rewritten from it, and bookmark blocks get an id anchor in their chapter (an existing element id is reused). The stored original is never modified.",
+              "parameters":
+                [
+                  {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": { "type": "string" },
+                  },
+                ],
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties":
+                                {
+                                  "navigation":
+                                    {
+                                      "type": ["array", "null"],
+                                      "items":
+                                        {
+                                          "$ref": "#/components/schemas/EPUBExportEntry",
+                                        },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "EPUB download",
+                      "content":
+                        {
+                          "application/epub+zip":
+                            {
+                              "schema":
+                                { "type": "string", "format": "binary" },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
       "/api/documents/{id}/conversions":
     {
       "post":
@@ -8009,6 +8079,26 @@
               "type": "object",
               "properties": { "error": { "type": "string" } },
               "required": ["error"],
+            },
+          "EPUBExportEntry":
+            {
+              "type": "object",
+              "required": ["label", "href"],
+              "properties":
+                {
+                  "label": { "type": "string" },
+                  "href":
+                    {
+                      "type": "string",
+                      "description": "Publication path with an optional fragment; empty for a heading without a link",
+                    },
+                  "blockId": { "type": "string" },
+                  "children":
+                    {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/EPUBExportEntry" },
+                    },
+                },
             },
           "ProcessingStage":
             {

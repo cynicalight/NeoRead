@@ -307,13 +307,22 @@ func (s *Server) loginPiProvider(w http.ResponseWriter, r *http.Request) {
 			case ErrorSave:
 				message = "授权凭据无法保存，请检查本地书库权限后重试"
 			}
-			event := map[string]any{"type": "error", "error": message}
+			event := map[string]any{"type": "error"}
 			if upstreamStatus >= 400 && upstreamStatus <= 599 {
 				event["upstreamStatus"] = upstreamStatus
 				if upstreamErrorBody != nil {
+					var body struct {
+						Error struct {
+							Code string `json:"code"`
+						} `json:"error"`
+					}
+					if json.Unmarshal([]byte(*upstreamErrorBody), &body) == nil && body.Error.Code == "unsupported_country_region_territory" {
+						message = "授权服务拒绝了你的 IP 位置，请检查代理后重试"
+					}
 					event["upstreamErrorBody"] = *upstreamErrorBody
 				}
 			}
+			event["error"] = message
 			_ = send(event)
 		}
 	}

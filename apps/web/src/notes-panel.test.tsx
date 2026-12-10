@@ -86,6 +86,7 @@ const handlers = {
   onShowAnswer: vi.fn(),
   onExport: vi.fn(),
   figures: new Map(),
+  outline: [],
 };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -120,6 +121,7 @@ const button = (label: string) =>
   [...host.querySelectorAll<HTMLButtonElement>("button")].find(
     (b) => b.textContent?.trim().startsWith(label) || b.ariaLabel === label,
   )!;
+const tab = (label: string) => act(async () => button(label).click());
 const type = (el: HTMLTextAreaElement, value: string) => {
   Object.getOwnPropertyDescriptor(
     HTMLTextAreaElement.prototype,
@@ -129,6 +131,7 @@ const type = (el: HTMLTextAreaElement, value: string) => {
 };
 
 it("opens an attached library answer while preserving jumps to the current chat", async () => {
+  await tab("问题");
   await act(async () => button("p is the probability").click());
   expect(handlers.onShowAnswer).toHaveBeenCalledWith("m1");
   expect(api.annotationAnswer).not.toHaveBeenCalled();
@@ -152,8 +155,13 @@ it("opens an attached library answer while preserving jumps to the current chat"
   expect(handlers.onShowAnswer).toHaveBeenCalledTimes(1);
 });
 
-it("lists records in reading order", () => {
-  expect(cards()).toEqual(["a claim", "第 1 页", "Why?", "page two"]);
+it("lists each kind of record in reading order, highlights first", async () => {
+  expect(cards()).toEqual(["page two"]);
+  await tab("问题");
+  expect(cards()).toEqual(["第 1 页", "Why?"]);
+  await tab("批注");
+  expect(cards()).toEqual(["a claim"]);
+  expect(button("全部")).toBeUndefined();
   expect([...annotations].sort(documentOrder).map((a) => a.id)).toEqual([
     "note",
     "q-done",
@@ -209,8 +217,8 @@ it.each([
       "暂无待回答的问题",
     );
 
-    await act(async () => button("全部").click());
-    expect(cards()).toHaveLength(next.length);
+    await tab("批注");
+    expect(cards()).toEqual(["a claim"]);
     await act(async () => button("问题").click());
     await act(async () => button("只看待回答（0）").click());
     expect(cards()).toEqual(expected);
@@ -272,8 +280,10 @@ it("searches quoted text and note content within the active filter", async () =>
     });
   };
 
+  await tab("批注");
   await enter("  CLAIM  ");
   expect(cards()).toEqual(["a claim"]);
+  await tab("问题");
   await enter("converge");
   expect(cards()).toEqual(["Why?"]);
   await act(async () => button("划线").click());
@@ -289,6 +299,7 @@ it("searches quoted text and note content within the active filter", async () =>
 });
 
 it("edits a note in place", async () => {
+  await tab("批注");
   await act(async () => button("编辑批注").click());
   await act(async () => button("源码").click());
   const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -393,12 +404,14 @@ it("renders Markdown in saved sidebar annotations", async () => {
       />,
     ),
   );
+  await tab("批注");
   expect(host.querySelector(".note-card h2")?.textContent).toBe("要点");
   expect(host.querySelector(".note-card strong")?.textContent).toBe("重点");
 });
 
 it("retains the Markdown draft and close warning when saving fails", async () => {
   handlers.onSave.mockResolvedValueOnce(false);
+  await tab("批注");
   await act(async () => button("编辑批注").click());
   await act(async () => button("源码").click());
   const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
@@ -426,6 +439,7 @@ it("keeps unsupported HTML visible as inert text in saved sidebar annotations", 
       />,
     ),
   );
+  await tab("批注");
   const preview = host.querySelector(".note-card .message-markdown")!;
   expect(preview.textContent).toBe(note);
   expect(preview.querySelector("section")).toBeNull();
@@ -456,6 +470,7 @@ it("shows a figure note as its image and note, without the caption quote", async
       />,
     ),
   );
+  await tab("批注");
   const card = host.querySelector(".note-card")!;
   expect(card.querySelector(".note-quote")).toBeNull();
   expect(card.querySelector("img")!.getAttribute("src")).toBe(

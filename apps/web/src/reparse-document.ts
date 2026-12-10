@@ -40,6 +40,38 @@ export async function reparseDocument(doc: Document) {
   }
 }
 
+/** Submits every document, reporting one summary instead of a toast each. */
+export async function reparseDocuments(docs: Document[]) {
+  const [only] = docs;
+  if (only && docs.length === 1) return reparseDocument(only);
+  const todo = docs.filter((doc) => !submitting.has(doc.id));
+  todo.forEach((doc) => submitting.add(doc.id));
+  const message = toast.loading(`正在提交 ${todo.length} 份文档的重新解析…`);
+  let failed = "";
+  let failures = 0;
+  await Promise.all(
+    todo.map(async (doc) => {
+      try {
+        trackReparsePublication(doc, await api.reparseDocument(doc.id));
+      } catch (error) {
+        failures++;
+        failed ||= error instanceof Error ? error.message : String(error);
+      } finally {
+        submitting.delete(doc.id);
+      }
+    }),
+  );
+  if (failures) {
+    toast.error(`${failures} 份文档提交重新解析失败：${failed}`, {
+      id: message,
+    });
+  } else {
+    toast.success(`已开始重新解析 ${todo.length} 份文档，进度见处理状态。`, {
+      id: message,
+    });
+  }
+}
+
 /** Fed each processing poll; refreshes the cover after the new source is published. */
 export function observeReparsedLayouts(jobs: Processing[]) {
   for (const [id, entry] of accepted) {

@@ -133,6 +133,30 @@ func TestLayoutRejectsEscapingAssetPath(t *testing.T) {
 		t.Fatal("escaping path accepted")
 	}
 }
+func TestLayoutClipsBlocksPastThePageEdge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "manifest.json")
+	if err := os.WriteFile(path, []byte(`{"pages":1,"blocks":[
+		{"id":"p1-b1","page":1,"bounds":{"x":0.47,"y":0.11,"width":0.5337,"height":0.06}},
+		{"id":"p1-b2","page":1,"bounds":{"x":1.02,"y":0.5,"width":0.1,"height":0.01}},
+		{"id":"p1-b3","page":2,"bounds":{"x":0.1,"y":0.1,"width":0.1,"height":0.1}},
+		{"id":"p1-b4","page":1,"bounds":{"x":-0.01,"y":0.2,"width":0.5,"height":0.1}}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := readValidatedLayout(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Blocks) != 2 || m.Blocks[0].ID != "p1-b1" || m.Blocks[1].ID != "p1-b4" {
+		t.Fatalf("kept %+v", m.Blocks)
+	}
+	near := func(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
+	if r := m.Blocks[0].Bounds; r.X != 0.47 || !near(r.X+r.Width, 1) {
+		t.Fatalf("right edge not clipped: %+v", r)
+	}
+	if r := m.Blocks[1].Bounds; r.X != 0 || !near(r.Width, 0.49) {
+		t.Fatalf("left edge not clipped: %+v", r)
+	}
+}
 func TestProcessingInterruptedStateIsQueuedOnRestart(t *testing.T) {
 	s, p := processingFixture(t)
 	p.Status = "running"

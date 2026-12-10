@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type RefObject,
+} from "react";
 import {
   Bookmark,
   ChevronRight,
@@ -8,7 +16,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { api } from "@neoread/api";
 import type {
   Annotation,
   DocumentLocation,
@@ -35,7 +42,6 @@ import { toast } from "sonner";
 import {
   buildNavigation,
   editNavigation,
-  emptyNavigation,
   flattenTOC,
   moveNavigation,
   topmostNavigation,
@@ -43,6 +49,11 @@ import {
   compareOrder,
   type NavigationItem,
 } from "./navigation-model";
+import {
+  loadNavigation,
+  saveNavigation,
+  useDocumentNavigation,
+} from "./navigation-state";
 import { epubNavigationOrders } from "./epub-navigation-order";
 import { startNavigationStackDrag } from "./navigation-drag-image";
 
@@ -71,15 +82,13 @@ export function NavigationTree({
 }) {
   const viewport = useRef<HTMLDivElement>(null);
   const followRow = useRef<HTMLDivElement>(null);
-  const [state, setState] = useState<DocumentNavigation>(emptyNavigation);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState("");
+  const navigation = useDocumentNavigation(documentId);
+  const { state, loaded } = navigation;
+  const [orderError, setError] = useState("");
+  const error = orderError || navigation.error;
   const [retry, setRetry] = useState(0);
   const [allCollapsed, setAllCollapsed] = useState(false);
-  const revision = useRef(0);
-  const queued = useRef<DocumentNavigation | undefined>(undefined);
-  const saving = useRef<Promise<boolean> | undefined>(undefined);
-  const [savePending, setSavePending] = useState(false);
+  const savePending = navigation.saving;
   const alive = useRef(true);
   const [orders, setOrders] = useState<Record<string, number[]>>({});
   const [resolving, setResolving] = useState(false);
@@ -111,21 +120,10 @@ export function NavigationTree({
   }, []);
   const load = () => {
     setError("");
-    setLoaded(false);
-    void api.navigation(documentId).then(
-      (value) => {
-        if (alive.current) {
-          revision.current = value.revision;
-          setState(value);
-          setLoaded(true);
-        }
-      },
-      (e) => {
-        if (alive.current) setError(e.message);
-      },
-    );
+    loadNavigation(documentId, true);
   };
-  useEffect(load, [documentId]);
+  // Edits all go through the shared store, so a cached copy is current.
+  useEffect(() => loadNavigation(documentId), [documentId]);
   useEffect(() => {
     if (type !== "epub") return;
     const controller = new AbortController();
@@ -156,8 +154,11 @@ export function NavigationTree({
     () => buildNavigation(outline, blocks, annotations, state, orders),
     [outline, blocks, annotations, state, orders],
   );
-  const flat = flattenTOC(tree);
-  const byId = new Map(flat.map((item) => [item.id, item]));
+  const flat = useMemo(() => flattenTOC(tree), [tree]);
+  const byId = useMemo(
+    () => new Map(flat.map((item) => [item.id, item])),
+    [flat],
+  );
   const sameSection = (item: NavigationItem) =>
     location?.type === "pdf" && item.location.type === "pdf"
       ? item.location.page === location.page
@@ -228,44 +229,8 @@ export function NavigationTree({
   async function change(id: string, patch: NavigationEdit) {
     return save(editNavigation(state, id, patch));
   }
-  /**
-   * Edits show at once; saves run one at a time with the latest revision, so
-   * a quick second click is neither dropped nor kept waiting on the first
-   * round trip.
-   */
   function save(next: DocumentNavigation) {
-    if (!loaded) return Promise.resolve(false);
-    setState(next);
-    queued.current = next;
-    setSavePending(true);
-    saving.current ??= flush().finally(() => {
-      saving.current = undefined;
-      if (alive.current) setSavePending(false);
-    });
-    return saving.current;
-  }
-  async function flush() {
-    try {
-      while (queued.current) {
-        const next = queued.current;
-        queued.current = undefined;
-        const saved = await api.saveNavigation(documentId, {
-          ...next,
-          revision: revision.current,
-        });
-        revision.current = saved.revision;
-        // Newer edits already show; adopt the server copy once settled.
-        if (!queued.current && alive.current) setState(saved);
-      }
-      return true;
-    } catch (e) {
-      queued.current = undefined;
-      if (alive.current) {
-        toast.error((e as Error).message);
-        load();
-      }
-      return false;
-    }
+    return saveNavigation(documentId, next);
   }
   const visible: NavigationItem[] = [];
   function collect(items: NavigationItem[]) {
@@ -359,233 +324,68 @@ export function NavigationTree({
       if (alive.current) setResolving(false);
     }
   }
-  function rows(items: NavigationItem[], depth = 0): React.ReactNode {
-    return items.map((item) => {
-      const { bookmarkId } = item;
-      const hasChildren = !!item.children.length;
-      const readOnly = disabled || item.id.startsWith("page-");
-      const parent = item.parentId ? byId.get(item.parentId) : undefined;
-      const promoteTo = parent?.parentId ?? null;
-      const moveError =
-        dragging && dropTarget === item.id
-          ? moveNavigation(tree, dragging, item.id)
-          : null;
-      return (
-        <Collapsible
-          key={item.id}
-          open={!item.collapsed}
-          onOpenChange={(open) => void change(item.id, { collapsed: !open })}
-        >
-          <ContextMenu>
-            <ContextMenuTrigger
-              render={<div />}
-              ref={item.id === followTarget ? followRow : undefined}
-              data-navigation-id={item.id}
-              className={`navigation-row ${selecting ? (checked.has(item.id) ? "multi-selected" : "") : active === item.id ? "selected" : ""} ${dropTarget === item.id ? (moveError ? "drop-invalid" : "drop-valid") : ""} ${lifted && dragging?.includes(item.id) ? "drag-source" : ""}`}
-              style={{ paddingLeft: 8 + Math.min(depth, 12) * 14 }}
-              tabIndex={0}
-              aria-label={`${item.kind === "bookmark" ? "书签" : "目录"}：${item.label}`}
-              onKeyDown={(event) => {
-                if (event.key === "F2" && !readOnly) {
-                  event.preventDefault();
-                  setLabel(item.label);
-                  setRenaming(item.id);
-                }
-              }}
-              draggable={!readOnly && renaming !== item.id}
-              onDragStart={(event) => {
-                const ids =
-                  selecting && checked.has(item.id)
-                    ? topmostNavigation(tree, checked)
-                    : [item.id];
-                setDragging(ids);
-                event.dataTransfer.effectAllowed = "move";
-                event.dataTransfer.setData(
-                  "application/x-reader-navigation",
-                  ids.join("\n"),
-                );
-                if (ids.length > 1 && viewport.current) {
-                  const moving = new Set(ids);
-                  const grabbed = event.currentTarget;
-                  const others = [
-                    ...viewport.current.querySelectorAll<HTMLElement>(
-                      "[data-navigation-id]",
-                    ),
-                  ].filter(
-                    (row) =>
-                      row !== grabbed &&
-                      moving.has(row.dataset.navigationId!),
-                  );
-                  dragCleanup.current = startNavigationStackDrag(
-                    event.dataTransfer,
-                    { x: event.clientX, y: event.clientY },
-                    item.label,
-                    ids.length,
-                    [grabbed, ...others],
-                    viewport.current,
-                  );
-                }
-                liftFrame.current = requestAnimationFrame(() =>
-                  setLifted(true),
-                );
-              }}
-              onDragEnd={endDrag}
-              onDragOver={(event) => {
-                if (!dragging || disabled) return;
-                event.preventDefault();
-                event.dataTransfer.dropEffect = moveNavigation(
-                  tree,
-                  dragging,
-                  item.id,
-                )
-                  ? "none"
-                  : "move";
-                setDropTarget(item.id);
-              }}
-              onDragLeave={() => setDropTarget(undefined)}
-              onDrop={(event) => {
-                event.preventDefault();
-                event.stopPropagation();
-                if (dragging && !disabled) void move(dragging, item.id);
-                endDrag();
-              }}
-            >
-              {renaming === item.id ? (
-                <Input
-                  ref={renameInput}
-                  className="navigation-rename"
-                  aria-label="目录名称"
-                  autoFocus
-                  value={label}
-                  maxLength={500}
-                  onChange={(e) => setLabel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      setRenaming(undefined);
-                    }
-                    if (e.key === "Enter" && label.trim()) {
-                      e.preventDefault();
-                      void change(item.id, { label: label.trim() });
-                      setRenaming(undefined);
-                    }
-                  }}
-                />
-              ) : (
-                <Button
-                  variant="ghost"
-                  className="navigation-link"
-                  title={item.label}
-                  aria-pressed={selecting ? checked.has(item.id) : undefined}
-                  onClick={(event) => {
-                    if (
-                      selecting ||
-                      event.shiftKey ||
-                      event.metaKey ||
-                      event.ctrlKey
-                    ) {
-                      selectItem(item.id, event);
-                      return;
-                    }
-                    anchor.current = item.id;
-                    setSelected(item.id);
-                    go(item.location);
-                  }}
-                >
-                  {item.kind === "bookmark" && (
-                    <Bookmark className="size-3 shrink-0" aria-label="书签" />
-                  )}
-                  <span className="navigation-label">{item.label}</span>
-                  {item.location.type === "pdf" && (
-                    <small className="navigation-page">
-                      {item.location.page}
-                    </small>
-                  )}
-                </Button>
-              )}
-              {hasChildren && renaming !== item.id && (
-                // Takes the page number's place on hover or keyboard focus.
-                <CollapsibleTrigger
-                  disabled={disabled}
-                  render={<Button variant="ghost" size="icon-xs" />}
-                  className="navigation-toggle"
-                  aria-label={`${item.collapsed ? "展开" : "折叠"} ${item.label}`}
-                >
-                  <ChevronRight className="navigation-chevron" />
-                </CollapsibleTrigger>
-              )}
-            </ContextMenuTrigger>
-            <ContextMenuContent finalFocus={() => renameInput.current ?? true}>
-              <ContextMenuItem
-                disabled={readOnly}
-                onClick={() => {
-                  setLabel(item.label);
-                  setRenaming(item.id);
-                }}
-              >
-                重命名
-              </ContextMenuItem>
-              <ContextMenuItem
-                disabled={readOnly || item.label === item.originalLabel}
-                onClick={() =>
-                  void change(item.id, { label: item.originalLabel })
-                }
-              >
-                恢复原名
-              </ContextMenuItem>
-              <ContextMenuItem
-                disabled={readOnly}
-                onClick={() =>
-                  void change(item.id, {
-                    kind: item.kind === "bookmark" ? "heading" : "bookmark",
-                  })
-                }
-              >
-                {item.kind === "bookmark" ? "转为目录项" : "转为书签"}
-              </ContextMenuItem>
-              <ContextMenuItem
-                disabled={readOnly || !item.parentId}
-                onClick={() => void move([item.id], promoteTo)}
-              >
-                提升一级
-              </ContextMenuItem>
-              <ContextMenuItem
-                disabled={readOnly || flat[0]?.id === item.id}
-                onClick={() => {
-                  const previous = flat
-                    .slice(0, flat.indexOf(item))
-                    .reverse()
-                    .find(
-                      (n) =>
-                        n.id !== item.parentId &&
-                        !moveNavigation(tree, [item.id], n.id),
-                    );
-                  if (previous) void move([item.id], previous.id);
-                  else toast.info("没有符合原文顺序的上级目录");
-                }}
-              >
-                移入前一个可用目录
-              </ContextMenuItem>
-              {bookmarkId && (
-                <ContextMenuItem
-                  variant="destructive"
-                  disabled={readOnly || deleting.has(bookmarkId)}
-                  onClick={() => onDeleteBookmark(bookmarkId)}
-                >
-                  删除书签
-                </ContextMenuItem>
-              )}
-            </ContextMenuContent>
-          </ContextMenu>
-          {hasChildren && (
-            <CollapsibleContent className="navigation-children">
-              {rows(item.children, depth + 1)}
-            </CollapsibleContent>
-          )}
-        </Collapsible>
+  // Rows are memoized and call back through this ref, so a moved reading
+  // position re-renders only the rows on the old and new active paths.
+  const latest: NavigationActions = {
+    change,
+    move,
+    selectItem,
+    setLabel,
+    setRenaming,
+    setDropTarget,
+    endDrag,
+    onDeleteBookmark,
+    open(item) {
+      anchor.current = item.id;
+      setSelected(item.id);
+      go(item.location);
+    },
+    dragStart(event, item) {
+      const ids =
+        selecting && checked.has(item.id)
+          ? topmostNavigation(tree, checked)
+          : [item.id];
+      setDragging(ids);
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData(
+        "application/x-reader-navigation",
+        ids.join("\n"),
       );
-    });
-  }
+      if (ids.length > 1 && viewport.current) {
+        const moving = new Set(ids);
+        const grabbed = event.currentTarget;
+        const others = [
+          ...viewport.current.querySelectorAll<HTMLElement>(
+            "[data-navigation-id]",
+          ),
+        ].filter(
+          (row) => row !== grabbed && moving.has(row.dataset.navigationId!),
+        );
+        dragCleanup.current = startNavigationStackDrag(
+          event.dataTransfer,
+          { x: event.clientX, y: event.clientY },
+          item.label,
+          ids.length,
+          [grabbed, ...others],
+          viewport.current,
+        );
+      }
+      liftFrame.current = requestAnimationFrame(() => setLifted(true));
+    },
+    moveIntoPrevious(item) {
+      const previous = flat
+        .slice(0, flat.indexOf(item))
+        .reverse()
+        .find(
+          (n) =>
+            n.id !== item.parentId && !moveNavigation(tree, [item.id], n.id),
+        );
+      if (previous) void move([item.id], previous.id);
+      else toast.info("没有符合原文顺序的上级目录");
+    },
+  };
+  const actions = useRef(latest);
+  actions.current = latest;
   return (
     <nav
       className="navigation-tree"
@@ -615,7 +415,29 @@ export function NavigationTree({
               </Button>
             </div>
           )}
-          {rows(tree)}
+          {tree.map((item) => (
+            <NavigationNode
+              key={item.id}
+              item={item}
+              depth={0}
+              tree={tree}
+              byId={byId}
+              active={onPath(byId, item.id, active)}
+              follow={onPath(byId, item.id, followTarget)}
+              dropTarget={onPath(byId, item.id, dropTarget)}
+              renaming={onPath(byId, item.id, renaming)}
+              label={onPath(byId, item.id, renaming) ? label : ""}
+              selecting={selecting}
+              checked={checked}
+              dragging={dragging}
+              lifted={lifted}
+              disabled={disabled}
+              deleting={deleting}
+              followRow={followRow}
+              renameInput={renameInput}
+              actions={actions}
+            />
+          ))}
           {!tree.length && (
             <p className="p-3 text-xs text-muted-foreground">
               {loaded ? "暂无目录" : "正在读取目录…"}
@@ -707,3 +529,273 @@ export function NavigationTree({
     </nav>
   );
 }
+
+type NavigationActions = {
+  change: (id: string, patch: NavigationEdit) => Promise<boolean>;
+  move: (ids: readonly string[], parentId: string | null) => Promise<void>;
+  selectItem: (
+    id: string,
+    event: { shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean },
+  ) => void;
+  setLabel: (label: string) => void;
+  setRenaming: (id: string | undefined) => void;
+  setDropTarget: (id: string | undefined) => void;
+  endDrag: () => void;
+  onDeleteBookmark: (id: string) => void;
+  open: (item: NavigationItem) => void;
+  dragStart: (event: DragEvent<HTMLDivElement>, item: NavigationItem) => void;
+  moveIntoPrevious: (item: NavigationItem) => void;
+};
+
+/** `target` when it is `id` or lies below it; otherwise undefined. */
+function onPath(
+  byId: ReadonlyMap<string, NavigationItem>,
+  id: string,
+  target: string | undefined,
+) {
+  for (let at = target; at; at = byId.get(at)?.parentId ?? undefined)
+    if (at === id) return target;
+  return undefined;
+}
+
+type NavigationNodeProps = {
+  item: NavigationItem;
+  depth: number;
+  tree: NavigationItem[];
+  byId: ReadonlyMap<string, NavigationItem>;
+  // Each ID reaches only the rows on its path (see onPath).
+  active?: string;
+  follow?: string;
+  dropTarget?: string;
+  renaming?: string;
+  label: string;
+  selecting: boolean;
+  checked: ReadonlySet<string>;
+  dragging?: string[];
+  lifted: boolean;
+  disabled: boolean;
+  deleting: ReadonlySet<string>;
+  followRow: RefObject<HTMLDivElement | null>;
+  renameInput: RefObject<HTMLInputElement | null>;
+  actions: RefObject<NavigationActions>;
+};
+
+const NavigationNode = memo(function NavigationNode(
+  props: NavigationNodeProps,
+) {
+  const {
+    item,
+    depth,
+    tree,
+    byId,
+    active,
+    follow,
+    dropTarget,
+    renaming,
+    label,
+    selecting,
+    checked,
+    dragging,
+    lifted,
+    disabled,
+    deleting,
+    followRow,
+    renameInput,
+    actions,
+  } = props;
+  const { bookmarkId } = item;
+  const hasChildren = !!item.children.length;
+  const readOnly = disabled || item.id.startsWith("page-");
+  const moveError =
+    dragging && dropTarget === item.id
+      ? moveNavigation(tree, dragging, item.id)
+      : null;
+  return (
+    <Collapsible
+      open={!item.collapsed}
+      onOpenChange={(open) =>
+        void actions.current.change(item.id, { collapsed: !open })
+      }
+    >
+      <ContextMenu>
+        <ContextMenuTrigger
+          render={<div />}
+          ref={item.id === follow ? followRow : undefined}
+          data-navigation-id={item.id}
+          className={`navigation-row ${selecting ? (checked.has(item.id) ? "multi-selected" : "") : active === item.id ? "selected" : ""} ${dropTarget === item.id ? (moveError ? "drop-invalid" : "drop-valid") : ""} ${lifted && dragging?.includes(item.id) ? "drag-source" : ""}`}
+          style={{ paddingLeft: 8 + Math.min(depth, 12) * 14 }}
+          tabIndex={0}
+          aria-label={`${item.kind === "bookmark" ? "书签" : "目录"}：${item.label}`}
+          onKeyDown={(event) => {
+            if (event.key === "F2" && !readOnly) {
+              event.preventDefault();
+              actions.current.setLabel(item.label);
+              actions.current.setRenaming(item.id);
+            }
+          }}
+          draggable={!readOnly && renaming !== item.id}
+          onDragStart={(event) => actions.current.dragStart(event, item)}
+          onDragEnd={() => actions.current.endDrag()}
+          onDragOver={(event) => {
+            if (!dragging || disabled) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = moveNavigation(
+              tree,
+              dragging,
+              item.id,
+            )
+              ? "none"
+              : "move";
+            actions.current.setDropTarget(item.id);
+          }}
+          onDragLeave={() => actions.current.setDropTarget(undefined)}
+          onDrop={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (dragging && !disabled)
+              void actions.current.move(dragging, item.id);
+            actions.current.endDrag();
+          }}
+        >
+          {renaming === item.id ? (
+            <Input
+              ref={renameInput}
+              className="navigation-rename"
+              aria-label="目录名称"
+              autoFocus
+              value={label}
+              maxLength={500}
+              onChange={(e) => actions.current.setLabel(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  actions.current.setRenaming(undefined);
+                }
+                if (e.key === "Enter" && label.trim()) {
+                  e.preventDefault();
+                  void actions.current.change(item.id, { label: label.trim() });
+                  actions.current.setRenaming(undefined);
+                }
+              }}
+            />
+          ) : (
+            <Button
+              variant="ghost"
+              className="navigation-link"
+              title={item.label}
+              aria-pressed={selecting ? checked.has(item.id) : undefined}
+              onClick={(event) => {
+                if (
+                  selecting ||
+                  event.shiftKey ||
+                  event.metaKey ||
+                  event.ctrlKey
+                ) {
+                  actions.current.selectItem(item.id, event);
+                  return;
+                }
+                actions.current.open(item);
+              }}
+            >
+              {item.kind === "bookmark" && (
+                <Bookmark className="size-3 shrink-0" aria-label="书签" />
+              )}
+              <span className="navigation-label">{item.label}</span>
+              {item.location.type === "pdf" && (
+                <small className="navigation-page">{item.location.page}</small>
+              )}
+            </Button>
+          )}
+          {hasChildren && renaming !== item.id && (
+            // Takes the page number's place on hover or keyboard focus.
+            <CollapsibleTrigger
+              disabled={disabled}
+              render={<Button variant="ghost" size="icon-xs" />}
+              className="navigation-toggle"
+              aria-label={`${item.collapsed ? "展开" : "折叠"} ${item.label}`}
+            >
+              <ChevronRight className="navigation-chevron" />
+            </CollapsibleTrigger>
+          )}
+        </ContextMenuTrigger>
+        <ContextMenuContent finalFocus={() => renameInput.current ?? true}>
+          <ContextMenuItem
+            disabled={readOnly}
+            onClick={() => {
+              actions.current.setLabel(item.label);
+              actions.current.setRenaming(item.id);
+            }}
+          >
+            重命名
+          </ContextMenuItem>
+          <ContextMenuItem
+            disabled={readOnly || item.label === item.originalLabel}
+            onClick={() =>
+              void actions.current.change(item.id, {
+                label: item.originalLabel,
+              })
+            }
+          >
+            恢复原名
+          </ContextMenuItem>
+          {/* Outline entries cannot become bookmarks; one made earlier can go back. */}
+          {(item.bookmarkId || item.kind === "bookmark") && (
+            <ContextMenuItem
+              disabled={readOnly}
+              onClick={() =>
+                void actions.current.change(item.id, {
+                  kind: item.kind === "bookmark" ? "heading" : "bookmark",
+                })
+              }
+            >
+              {item.kind === "bookmark" ? "转为目录项" : "转为书签"}
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem
+            disabled={readOnly || !item.parentId}
+            onClick={() =>
+              void actions.current.move(
+                [item.id],
+                (item.parentId && byId.get(item.parentId)?.parentId) ?? null,
+              )
+            }
+          >
+            提升一级
+          </ContextMenuItem>
+          <ContextMenuItem
+            disabled={readOnly || tree[0]?.id === item.id}
+            onClick={() => actions.current.moveIntoPrevious(item)}
+          >
+            移入前一个可用目录
+          </ContextMenuItem>
+          {bookmarkId && (
+            <ContextMenuItem
+              variant="destructive"
+              disabled={readOnly || deleting.has(bookmarkId)}
+              onClick={() => actions.current.onDeleteBookmark(bookmarkId)}
+            >
+              删除书签
+            </ContextMenuItem>
+          )}
+        </ContextMenuContent>
+      </ContextMenu>
+      {hasChildren && (
+        <CollapsibleContent className="navigation-children">
+          {item.children.map((child) => (
+            <NavigationNode
+              key={child.id}
+              {...props}
+              item={child}
+              depth={depth + 1}
+              active={onPath(byId, child.id, active)}
+              follow={onPath(byId, child.id, follow)}
+              dropTarget={onPath(byId, child.id, dropTarget)}
+              renaming={onPath(byId, child.id, renaming)}
+              label={onPath(byId, child.id, renaming) ? label : ""}
+            />
+          ))}
+        </CollapsibleContent>
+      )}
+    </Collapsible>
+  );
+});

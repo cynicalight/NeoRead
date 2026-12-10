@@ -222,7 +222,9 @@ func (s *Server) citeExecCommand(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &v) {
 		return
 	}
-	if !citeCommands[v.Command] || !citeClients[v.Client] || v.DocumentID == "" || len(v.DocumentID) > 200 {
+	// documentId is the editor's document path (FullName); Windows paths may be
+	// long and non-ASCII, so only the request body limit bounds it.
+	if !citeCommands[v.Command] || !citeClients[v.Client] || v.DocumentID == "" {
 		fail(w, 400, "无效的引用命令")
 		return
 	}

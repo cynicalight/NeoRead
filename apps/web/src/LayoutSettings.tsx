@@ -9,7 +9,7 @@ export function LayoutSettings({
   theme: ReaderTheme;
   setTheme: (patch: Partial<ReaderTheme>) => void;
 }) {
-  const confidence = theme.figurePanelConfidence ?? 0.25;
+  const confidence = theme.figurePanelConfidence ?? 0.2;
   return (
     <section className="space-y-3">
       <div>

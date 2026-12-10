@@ -80,3 +80,40 @@ it("does not return a copy finished after cancellation", async () => {
     name: "AbortError",
   });
 });
+
+it("returns the original bytes when neither marks nor navigation changed", async () => {
+  mocks.annotations.mockResolvedValue([mark("h", {})]);
+  const original = new Blob(["original"]);
+  const fetch = vi
+    .fn()
+    .mockResolvedValue({ ok: true, blob: async () => original });
+  vi.stubGlobal("fetch", fetch);
+  try {
+    expect(
+      await annotatedPDFBlob(doc, new AbortController().signal, false),
+    ).toBe(original);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(fetch).toHaveBeenCalledWith(
+    "/pub/x/d1/original.pdf",
+    expect.anything(),
+  );
+  expect(mocks.annotatedPDF).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["an edited outline", [], { "0": { label: "Renamed" } }],
+  ["a bookmark", [mark("b", { kind: "bookmark" })], {}],
+])(
+  "writes navigation without marks when annotations are excluded but %s exists",
+  async (_, annotations, entries) => {
+    mocks.annotations.mockResolvedValue([mark("h", {}), ...annotations]);
+    mocks.navigation.mockResolvedValue({ revision: 1, entries });
+    await annotatedPDFBlob(doc, new AbortController().signal, false);
+    const [, , marks, context] = mocks.annotatedPDF.mock.calls[0];
+    expect(marks).toEqual([]);
+    expect(context.navigation).toEqual(expect.any(Function));
+    expect(mocks.messages).not.toHaveBeenCalled();
+  },
+);

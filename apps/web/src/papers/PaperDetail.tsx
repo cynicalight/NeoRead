@@ -45,6 +45,7 @@ import {
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
 import { useReaderStore } from "../store";
+import { BookCoverImage } from "../book-cover";
 import { displayTitleTranslation } from "../library";
 import {
   lookupPaper,
@@ -228,6 +229,9 @@ export function PaperDetail({
         </DialogContent>
       </Dialog>
       <div className="paper-detail-body">
+        <div className="book-detail-cover">
+          <BookCoverImage doc={doc} />
+        </div>
         <Textarea
           key={`${doc.id}:${doc.title}`}
           rows={1}

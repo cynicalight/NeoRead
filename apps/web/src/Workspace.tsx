@@ -3,6 +3,8 @@ import { useAnnotationUpdates } from "./useAnnotationUpdates";
 import { prepareEPUBImage } from "./readers/epub-image-raster";
 import { webSearchEnabled } from "./chat/web-search";
 import { NavigationTree } from "./NavigationTree";
+import { isOutlineBookmark } from "./navigation-model";
+import { loadNavigation, useDocumentNavigation } from "./navigation-state";
 import { label, useBindings, useShortcut } from "./shortcuts/shortcuts";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { useDocumentTheme } from "./useDocumentTheme";
@@ -18,6 +20,7 @@ import { AnnotationHoverCard } from "./AnnotationHoverCard";
 import {
   useCallback,
   useEffect,
+  startTransition,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -309,6 +312,13 @@ export function Workspace({
     useState<ReaderSelection | null>(null);
   const [selection, setSelection] = useState<ReaderSelection | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const navigation = useDocumentNavigation(doc.id);
+  useEffect(() => loadNavigation(doc.id), [doc.id]);
+  // A bookmark turned into an outline entry is listed in the outline only.
+  const listedAnnotations = useMemo(
+    () => annotations.filter((a) => !isOutlineBookmark(a, navigation.state)),
+    [annotations, navigation.state],
+  );
   const notedFigures = useMemo(
     () => figureImages(annotations, blocks),
     [annotations, blocks],
@@ -712,7 +722,9 @@ export function Workspace({
   const saveLocation = (next: DocumentLocation, percent: number) => {
     if (!active) return;
     setTranslationSelection(null);
-    setLocation(next);
+    // The outline, tabs and panels follow the reader; keep their re-render
+    // interruptible so it never delays the reader's own paint.
+    startTransition(() => setLocation(next));
     if (navigationRef.current?.settle()) setReturnLocation(undefined);
     if (next.type === "pdf") setPageInput(String(next.page));
     if (next.type === "pdf") pdfProgress.current = savePDFProgress(next);
@@ -1295,6 +1307,13 @@ export function Workspace({
       ))}
     </div>
   );
+  const pageCount = doc.type === "pdf" ? (adapter?.getPageCount?.() ?? 0) : 0;
+  const pageNumberStyle: CSSProperties & { "--page-digits": number } = {
+    "--page-digits": Math.min(
+      Math.max(String(pageCount).length, pageInput.length),
+      6,
+    ),
+  };
   const pageNavigation = (
     <div className="page-navigation">
       <IconButton
@@ -1307,6 +1326,8 @@ export function Workspace({
       </IconButton>
       {doc.type === "pdf" ? (
         <form
+          className="page-number"
+          style={pageNumberStyle}
           onSubmit={(e) => {
             e.preventDefault();
             const page = Number(pageInput);
@@ -1317,8 +1338,11 @@ export function Workspace({
             aria-label="跳转 PDF 页码"
             value={pageInput}
             onChange={(e) => setPageInput(e.target.value)}
-            className="h-7 w-14 text-center"
+            className="text-center"
           />
+          {pageCount > 0 && (
+            <span className="page-total">/ {pageCount}</span>
+          )}
         </form>
       ) : null}
       <IconButton
@@ -1839,7 +1863,7 @@ export function Workspace({
                 </TabsTrigger>
                 <TabsTrigger value="notes">
                   <StickyNote className="size-3.5" />
-                  批注<small>{annotations.length || ""}</small>
+                  批注<small>{listedAnnotations.length || ""}</small>
                 </TabsTrigger>
                 <TabsTrigger value="paper-note">
                   <BookOpen className="size-3.5" />
@@ -2118,7 +2142,7 @@ export function Workspace({
               <TabsContent value="notes" className="notes-panel">
                 <NotesPanel
                   document={doc}
-                  annotations={annotations}
+                  annotations={listedAnnotations}
                   messages={chat.messages}
                   deleting={deleting}
                   answering={answering}
@@ -2130,6 +2154,7 @@ export function Workspace({
                   onShowAnswer={showAnswer}
                   onExport={() => setExportingNotes(true)}
                   figures={notedFigures}
+                  outline={toc}
                 />
               </TabsContent>
               <TabsContent

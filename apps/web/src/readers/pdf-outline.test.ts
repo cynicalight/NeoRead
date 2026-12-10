@@ -151,3 +151,67 @@ it("preserves rotated/cropped page coordinates through export", async () => {
     await reopened.destroy();
   }
 });
+
+// Without annotations the export still carries the edited outline: random
+// trees round-trip through the real sample PDF with their labels, kinds,
+// nesting and positions, and the page content is untouched.
+it("writes random edited outlines into a PDF exported without marks", async () => {
+  const original = new Uint8Array(await fixture());
+  const probe = getDocument({ data: original.slice() });
+  const pages = (await probe.promise).numPages;
+  await probe.destroy();
+  let seed = 3;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const labels = ["改名", "A < B & \"C\"", "Chapter", "第 2 章 · 书签", "it's"];
+  let next = 0;
+  const tree = (depth: number): TOCItem[] =>
+    Array.from({ length: Math.floor(random() * (depth ? 3 : 4)) + 1 }, () => {
+      const id = `n${next++}`;
+      return {
+        id,
+        label: `${labels[Math.floor(random() * labels.length)]} ${id}`,
+        kind: random() < 0.3 ? "bookmark" : "heading",
+        location: {
+          type: "pdf",
+          page: 1 + Math.floor(random() * pages),
+          x: Math.round(random() * 100) / 100,
+          y: Math.round(random() * 100) / 100,
+        },
+        children: depth < 2 && random() < 0.5 ? tree(depth + 1) : [],
+      } satisfies TOCItem;
+    });
+  const shape = (items: TOCItem[]): unknown[] =>
+    items.map((i) => {
+      if (i.location.type !== "pdf") throw Error();
+      return [
+        i.label,
+        i.kind,
+        i.location.page,
+        Math.round(i.location.y! * 100),
+        shape(i.children),
+      ];
+    });
+  for (let run = 0; run < 15; run++) {
+    const items = tree(0);
+    const saved = await annotatedPDF(
+      getDocument,
+      { data: original.slice() },
+      [],
+      { navigation: async () => items },
+    );
+    expect(saved.exported).toBe(0);
+    const task = getDocument({ data: saved.bytes });
+    try {
+      const pdf = await task.promise;
+      expect(shape(await readPDFOutline(pdf))).toEqual(shape(items));
+      for (let page = 1; page <= pages; page++)
+        expect(
+          (await (await pdf.getPage(page)).getAnnotations()).filter(
+            (a) => a.subtype !== "Link",
+          ),
+        ).toEqual([]);
+    } finally {
+      await task.destroy();
+    }
+  }
+});

@@ -46,6 +46,8 @@ import { tabCloseWarning } from "./document-tab-guards";
 import { Workspace } from "./Workspace";
 import { useTabReorder } from "./useTabReorder";
 import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
+import { revealFile } from "./papers/actions";
+import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import "./document-tabs.css";
 
 const closeDuration = 150;
@@ -74,6 +76,7 @@ export function DocumentTabs({
   const [confirming, setConfirming] = useState<string[] | null>(null);
   const [closing, setClosing] = useState(false);
   const [leaving, setLeaving] = useState<string[]>([]);
+  const [exporting, setExporting] = useState<Document | null>(null);
   // Tabs present at mount are restored, not opened, so only later ones animate in.
   const known = useRef<Set<string> | null>(null);
   known.current ??= new Set(tabIds);
@@ -369,17 +372,15 @@ export function DocumentTabs({
                     关闭右侧标签页
                   </ContextMenuItem>
                   <ContextMenuSeparator />
-                  <ContextMenuItem
-                    disabled={!index}
-                    onClick={() => moveTab(doc.id, index - 1)}
-                  >
-                    向左移动
-                  </ContextMenuItem>
-                  <ContextMenuItem
-                    disabled={index === tabs.length - 1}
-                    onClick={() => moveTab(doc.id, index + 1)}
-                  >
-                    向右移动
+                  {window.neoreadDesktop?.showDocumentFile && (
+                    <ContextMenuItem onClick={() => revealFile(doc)}>
+                      {window.neoreadDesktop.platform === "darwin"
+                        ? "在 Finder 中显示"
+                        : "在文件夹中显示"}
+                    </ContextMenuItem>
+                  )}
+                  <ContextMenuItem onClick={() => setExporting(doc)}>
+                    导出…
                   </ContextMenuItem>
                   <ContextMenuSeparator />
                   <ContextMenuItem
@@ -502,6 +503,13 @@ export function DocumentTabs({
           )}
         </AlertDialogContent>
       </AlertDialog>
+      {exporting && (
+        <ExportDocumentDialog
+          key={exporting.id}
+          documents={[exporting]}
+          onClose={() => setExporting(null)}
+        />
+      )}
     </>
   );
 }

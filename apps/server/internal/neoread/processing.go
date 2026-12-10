@@ -361,12 +361,29 @@ func readValidatedLayout(path string) (layoutManifest, error) {
 	if e != nil || m.Pages < 1 {
 		return m, errors.New("版面索引无效")
 	}
+	// Identifiers name image files and must be exact. Bounds only place
+	// highlights and crops: text past the page edge is clipped to the page,
+	// and a block with no area on a page of the document is left out.
+	blocks := m.Blocks[:0]
 	for _, b := range m.Blocks {
-		r := b.Bounds
-		if !blockIDPattern.MatchString(b.ID) || b.Page < 1 || b.Page > m.Pages || r.X < 0 || r.Y < 0 || r.Width <= 0 || r.Height <= 0 || r.X+r.Width > 1.001 || r.Y+r.Height > 1.001 || (b.Image != "" && !validBlockImage(b)) {
-			return m, errors.New("版面位置无效")
+		if !blockIDPattern.MatchString(b.ID) || (b.Image != "" && !validBlockImage(b)) {
+			return m, errors.New("版面块标识无效")
 		}
+		r := b.Bounds
+		if b.Page < 1 || b.Page > m.Pages {
+			continue
+		}
+		if r.X < 0 || r.Y < 0 || r.X+r.Width > 1 || r.Y+r.Height > 1 {
+			x, y := max(r.X, 0), max(r.Y, 0)
+			r = pdfPageBounds{X: x, Y: y, Width: min(r.X+r.Width, 1) - x, Height: min(r.Y+r.Height, 1) - y}
+		}
+		if !(r.Width > 0) || !(r.Height > 0) {
+			continue
+		}
+		b.Bounds = r
+		blocks = append(blocks, b)
 	}
+	m.Blocks = blocks
 	m.IncompletePages = nil
 	warnings := []string{}
 	for _, warning := range m.Warnings {

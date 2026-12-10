@@ -164,14 +164,16 @@ it("shows the full upstream failure below the login message as text and clears i
     "x".repeat(10_000);
   await act(async () =>
     logins[0].fail(
-      Object.assign(new Error("授权服务拒绝了请求"), {
+      Object.assign(new Error("授权服务拒绝了你的 IP 位置，请检查代理后重试"), {
         upstreamStatus: 403,
         upstreamErrorBody: body,
       }),
     ),
   );
   const alert = host.querySelector('[role="alert"]')!;
-  expect(alert.textContent).toContain("授权服务拒绝了请求");
+  expect(alert.textContent).toContain(
+    "授权服务拒绝了你的 IP 位置，请检查代理后重试",
+  );
   expect(alert.textContent).toContain("HTTP 403");
   expect(alert.querySelector("pre")?.textContent === body).toBe(true);
   expect(alert.querySelector("script, img")).toBeNull();

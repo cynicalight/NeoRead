@@ -225,6 +225,48 @@ it("keeps the toolbar reachable across the box margin above the block", () => {
   expect(onHover).toHaveBeenLastCalledWith(null);
 });
 
+// The capsule overlaps the block above; a pointer heading for it crosses that
+// block, which must not take the hover (and the capsule) away.
+it("keeps the hover while the pointer crosses another block to the toolbar", () => {
+  const at = (target: Element, clientX: number, clientY: number) => {
+    act(() => {
+      target.dispatchEvent(
+        new MouseEvent("pointermove", { bubbles: true, clientX, clientY }),
+      );
+    });
+  };
+  const box = () =>
+    container.querySelector<HTMLElement>(".neoread-block-hover");
+  const above = container.querySelector('[data-epub-run="m"] + br + span')!;
+  const hoverP = () => {
+    const p = container.querySelector('[data-epub-block="p"]')!;
+    at(p, 100, 600);
+    rect(container.querySelector(".block-actions")!, 100, 220, 24);
+    // The toolbar renders with the hover; the next move aims from here.
+    at(p, 100, 600);
+  };
+  vi.useFakeTimers();
+  hoverP();
+  // On the way from (100, 600) to the capsule at (220–420, 100–124).
+  at(above, 160, 356);
+  expect(box()?.dataset.blockId).toBe("p");
+  at(container.querySelector('[data-block-action="copy"]')!, 230, 110);
+  expect(box()?.dataset.blockId).toBe("p");
+  expect(onHover).toHaveBeenLastCalledWith("p");
+  // Resting on the crossed block hands the hover over after the hold.
+  hoverP();
+  at(above, 160, 356);
+  act(() => {
+    vi.advanceTimersByTime(blockActionsHold);
+  });
+  expect(box()?.dataset.blockId).toBe("m");
+  // Away from the capsule, the other block takes over at once.
+  hoverP();
+  at(above, 60, 130);
+  expect(box()?.dataset.blockId).toBe("m");
+  vi.useRealTimers();
+});
+
 it("covers a reflowed translation placed after a mixed block's runs", () => {
   const runs = container.querySelectorAll('[data-epub-run="m"]');
   const translation = document.createElement("div");
