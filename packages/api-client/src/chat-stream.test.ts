@@ -69,6 +69,38 @@ describe("frozen SSE consumption", () => {
     );
     expect(events).toEqual([{ event: "done", data: { ok: true } }]);
   });
+  it("accepts a refusal classification and rejects a non-string classification", () => {
+    expect(
+      decodeFrame('event: error\ndata: {"error":"拒绝回答","kind":"content_policy"}'),
+    ).toEqual({
+      event: "error",
+      data: { error: "拒绝回答", kind: "content_policy" },
+    });
+    expect(() =>
+      decodeFrame('event: error\ndata: {"error":"失败","kind":42}'),
+    ).toThrow(expect.objectContaining({ kind: "protocol" }));
+  });
+  it("keeps steering acknowledgements separate from streamed answer text", async () => {
+    const instruction = { id: "a".repeat(32), text: "比较实验数据", createdAt: "2026-12-07T07:30:04Z" };
+    const frames = [
+      ["delta", { text: "初步结果" }],
+      ["run_instruction", { ...instruction, status: "applied" }],
+      ["delta", { text: "；补充对比" }],
+      ["done", { ok: true }],
+    ] satisfies [string, unknown][];
+    const events: ChatStreamEvent[] = [];
+    await consumeChatStream(
+      stream(frames.map(([event, data]) => encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`))),
+      new AbortController().signal,
+      (event) => events.push(event),
+    );
+    expect(events).toEqual([
+      { event: "delta", data: { text: "初步结果" } },
+      { event: "run_instruction", data: { ...instruction, status: "applied" } },
+      { event: "delta", data: { text: "；补充对比" } },
+      { event: "done", data: { ok: true } },
+    ]);
+  });
   it("rejects a read-source grant without its attempt identity, even before a valid done", async () => {
     const wire =
       'event: read_sources\ndata: {"runId":"a","keys":["S1"]}\n\nevent: done\ndata: {"ok":true}\n\n';

@@ -821,12 +821,35 @@ export type WorkTimelinePart =
   | { kind: "reasoning" | "commentary"; text: string }
   | { kind: "tool"; toolId: string };
 
+export interface WorkbenchFolderPlan {
+  library: LibraryMode;
+  create: string[];
+  assignments: {
+    documentId: string;
+    title: string;
+    to: string;
+    from?: string;
+    before: string[];
+  }[];
+  appliedAt?: string;
+}
+
 export interface Message {
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
   webSearch?: boolean;
   tools?: ToolActivity[];
   workTimeline?: WorkTimelinePart[];
+  workbenchReportDraft?: {
+    title: string;
+    content: string;
+    published?: boolean;
+    resources?: LibraryResourceRef[];
+  };
+  workbenchFolderPlan?: WorkbenchFolderPlan;
+  chatRun?: ChatRun;
+  /** History-only applied instructions inherited by a fork, not a managed run. */
+  appliedInstructions?: ChatRunInstruction[];
   webSources?: WebSource[];
   sessionId?: string;
   /** Provider-returned thinking, displayed separately and never added to answer context. */
@@ -835,6 +858,8 @@ export interface Message {
   readingLocation?: DocumentLocation;
   attachments?: ImageAttachment[];
   context?: string;
+  libraries?: LibraryMode[];
+  documentIds?: string[];
   references?: SourceReference[];
   id: string;
   documentId: string;
@@ -1145,6 +1170,13 @@ export type {
 export type { UpdateProgress } from "./update-progress";
 export type { CommandLineStatus } from "./command-line";
 
+export interface ChatRunInstruction {
+  id: string;
+  text: string;
+  status: "queued" | "applied" | "not-applied";
+  createdAt?: string;
+}
+
 export interface ChatRun {
   id: string;
   sessionId: string;
@@ -1156,6 +1188,13 @@ export interface ChatRun {
   resumable?: boolean;
   startedAt: string;
   finishedAt?: string;
+  instructions?: ChatRunInstruction[];
+  stoppedOutput?: {
+    content?: string;
+    reasoning?: string;
+    tools?: ToolActivity[];
+    workTimeline?: WorkTimelinePart[];
+  };
 }
 export type ChatSessionMode = "chat" | "work";
 export type WorkPermission = "read-only" | "workspace-write" | "full-access";
@@ -1169,5 +1208,80 @@ export interface DocumentChatSession {
   provider: string;
   createdAt: string;
   updatedAt: string;
+  pinned?: boolean;
+  archived?: boolean;
+  automation?: boolean;
   latestRun?: ChatRun;
+}
+
+export interface WorkbenchArtifact {
+  id: string;
+  title: string;
+  kind: "markdown" | "file";
+  source: "manual" | "agent" | "automation";
+  createdAt: string;
+  sessionId: string;
+  messageId?: string;
+  chatRunId?: string;
+  automationId?: string;
+  automationRunId?: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  filename?: string;
+  mediaType?: string;
+  size?: number;
+}
+
+export interface WorkbenchArtifactDetail extends WorkbenchArtifact {
+  content?: string;
+  revision?: string;
+  resources?: LibraryResourceRef[];
+  available: boolean;
+  changed?: boolean;
+  savedCopy?: boolean;
+}
+
+export interface WorkbenchAutomationRule {
+  kind: "once" | "daily" | "weekly" | "monthly" | "paper-import";
+  timeZone: string;
+  at?: string;
+  time?: string;
+  weekdays?: number[];
+  dayOfMonth?: number;
+}
+
+export interface WorkbenchAutomationInput {
+  name: string;
+  prompt: string;
+  workspaceId?: string;
+  provider: string;
+  model?: string;
+  libraries: LibraryMode[];
+  documentIds?: string[];
+  target: "reuse" | "new";
+  rule: WorkbenchAutomationRule;
+}
+
+export interface WorkbenchAutomationRun {
+  id: string;
+  automationId: string;
+  sessionId?: string;
+  chatRunId?: string;
+  userMessageId?: string;
+  status: "queued" | "running" | "completed" | "failed" | "interrupted";
+  trigger: "schedule" | "manual" | "paper-import";
+  scheduledAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  error?: string;
+}
+
+export interface WorkbenchAutomation extends WorkbenchAutomationInput {
+  id: string;
+  status: "enabled" | "paused" | "ended" | "deleted";
+  createdAt: string;
+  updatedAt: string;
+  nextAt?: string;
+  sessionId?: string;
+  lastRun?: WorkbenchAutomationRun;
 }

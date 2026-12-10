@@ -3,7 +3,9 @@ package neoread
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -11,17 +13,24 @@ import (
 
 const maxConcurrentChats = 4
 
+var (
+	errManagedChatBusy     = errors.New("当前会话正在运行")
+	errManagedChatCapacity = fmt.Errorf("最多同时运行 %d 个会话，请等待一个会话结束", maxConcurrentChats)
+)
+
 type ChatRun struct {
-	Resumable     bool   `json:"resumable,omitempty"`
-	ID            string `json:"id"`
-	SessionID     string `json:"sessionId"`
-	DocumentID    string `json:"documentId"`
-	UserMessageID string `json:"userMessageId"`
-	Provider      string `json:"provider"`
-	Status        string `json:"status"`
-	Error         string `json:"error,omitempty"`
-	StartedAt     string `json:"startedAt"`
-	FinishedAt    string `json:"finishedAt,omitempty"`
+	Resumable     bool                 `json:"resumable,omitempty"`
+	ID            string               `json:"id"`
+	SessionID     string               `json:"sessionId"`
+	DocumentID    string               `json:"documentId"`
+	UserMessageID string               `json:"userMessageId"`
+	Provider      string               `json:"provider"`
+	Status        string               `json:"status"`
+	Error         string               `json:"error,omitempty"`
+	StartedAt     string               `json:"startedAt"`
+	FinishedAt    string               `json:"finishedAt,omitempty"`
+	Instructions  []chatRunInstruction `json:"instructions,omitempty"`
+	StoppedOutput *chatStoppedOutput   `json:"stoppedOutput,omitempty"`
 }
 type chatRunEvent struct {
 	Event string          `json:"event"`
@@ -29,23 +38,27 @@ type chatRunEvent struct {
 }
 type chatRunRecord struct {
 	ChatRun
-	Events          []chatRunEvent       `json:"events"`
-	Checkpoint      *piCheckpoint        `json:"piCheckpoint,omitempty"`
-	Input           *chatRunInput        `json:"input,omitempty"`
-	ReadSourceScope *chatReadSourceScope `json:"readSourceScope,omitempty"`
+	Events           []chatRunEvent       `json:"events"`
+	Checkpoint       *piCheckpoint        `json:"piCheckpoint,omitempty"`
+	Input            *chatRunInput        `json:"input,omitempty"`
+	ReadSourceScope  *chatReadSourceScope `json:"readSourceScope,omitempty"`
+	AutomationRunID string               `json:"automationRunId,omitempty"`
 }
 type chatRun struct {
-	ctx         context.Context
-	mu          sync.Mutex
-	record      chatRunRecord
-	events      []chatRunEvent
-	changed     chan struct{}
-	done        chan struct{}
-	settled     bool
-	terminal    *chatRunEvent
-	cancel      context.CancelFunc
-	header      http.Header
-	readSources *chatReadSources
+	ctx           context.Context
+	mu            sync.Mutex
+	record        chatRunRecord
+	events        []chatRunEvent
+	changed       chan struct{}
+	done          chan struct{}
+	settled       bool
+	terminal      *chatRunEvent
+	cancel        context.CancelFunc
+	header        http.Header
+	readSources   *chatReadSources
+	automationID  string
+	stoppedByUser bool
+	steerQueue    chan chatRunInstruction
 }
 
 func (r *chatRun) Header() http.Header { return r.header }
@@ -85,7 +98,8 @@ func (s *Store) latestChatRun(sessionID string) (ChatRun, error) {
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &run)
 	}
-	run.Resumable = run.Status != "completed" && run.Status != "running" && run.Checkpoint != nil && run.Checkpoint.CanContinue
+	run.settleInterruptedInstructions()
+	run.Resumable = run.AutomationRunID == "" && run.Status != "completed" && run.Status != "running" && run.Checkpoint != nil && run.Checkpoint.CanContinue
 	return run.ChatRun, err
 }
 func (s *Store) readChatRun(sessionID, runID string) (chatRunRecord, error) {
@@ -94,116 +108,194 @@ func (s *Store) readChatRun(sessionID, runID string) (chatRunRecord, error) {
 	var run chatRunRecord
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &run)
+		run.settleInterruptedInstructions()
 	}
 	return run, err
 }
+
+func chatRunContext(parent context.Context, documentID string) (context.Context, context.CancelFunc) {
+	if documentID != "" {
+		return context.WithTimeout(parent, time.Hour)
+	}
+	return context.WithCancel(parent)
+}
+
 func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, document Document, config AIConfig, user Message, images [][]byte, text string, skill *chatSkill) {
-	s.chatMu.Lock()
-	sessionID := r.PathValue("session")
-	session, err := s.Store.chatSession(document.ID, sessionID)
+	parent := context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context()))
+	record, status, err := s.startManagedSessionChat(r.Context(), parent, r.PathValue("session"), document, config, user, images, text, skill, nil)
 	if err != nil {
-		s.chatMu.Unlock()
-		fail(w, 404, "会话不存在")
+		fail(w, status, err.Error())
 		return
 	}
+	if r.PathValue("legacy") == "true" {
+		r.SetPathValue("run", record.ID)
+		s.sessionRunEvents(w, r)
+	} else {
+		respond(w, http.StatusAccepted, record)
+	}
+}
+
+func (s *Server) startManagedSessionChat(admission, parent context.Context, sessionID string, document Document, config AIConfig, user Message, images [][]byte, text string, skill *chatSkill, automation *automationChatStart) (ChatRun, int, error) {
+	s.chatMu.Lock()
+	defer s.chatMu.Unlock()
+	var session ChatSession
+	var createSession bool
+	var err error
+	if automation != nil {
+		session, createSession, err = automation.session(s.Store)
+		if err != nil {
+			return ChatRun{}, 409, err
+		}
+		sessionID = session.ID
+	} else {
+		session, err = s.Store.chatSession(document.ID, sessionID)
+		if err != nil {
+			return ChatRun{}, 404, errors.New("会话不存在")
+		}
+	}
 	if s.chatRuns[sessionID] != nil || s.chatReservations[sessionID] {
-		s.chatMu.Unlock()
-		fail(w, 409, "当前会话正在运行")
-		return
+		return ChatRun{}, 409, errManagedChatBusy
 	}
 	if session.WorkDirectory != "" {
 		if directory, err := resolveChatWorkDirectory(session.WorkDirectory); err != nil || directory != session.WorkDirectory {
-			s.chatMu.Unlock()
-			fail(w, 409, "工作区目录已变化或不可用，请重新选择")
-			return
+			return ChatRun{}, 409, errors.New("工作区目录已变化或不可用，请重新选择")
+		}
+	} else if document.ID == "" && automation == nil && !session.Automation {
+		if status, err := s.ensureSessionWorkspace(admission, &session); err != nil {
+			return ChatRun{}, status, err
 		}
 	}
 	if len(s.chatRuns) >= maxConcurrentChats {
-		s.chatMu.Unlock()
-		fail(w, 429, "最多同时运行 4 个会话，请等待一个会话结束")
-		return
+		return ChatRun{}, 429, errManagedChatCapacity
 	}
-	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context())), time.Hour)
-	ctx, finish, err := s.beginDocumentTask(ctx, document.ID)
+	ctx, cancel := chatRunContext(parent, document.ID)
+	ctx, finish, err := s.beginChatTask(ctx, document.ID)
 	if err != nil {
 		cancel()
-		s.chatMu.Unlock()
-		fail(w, 409, "文档不可用")
-		return
+		if document.ID == "" {
+			return ChatRun{}, 409, errors.New("会话暂不可用")
+		}
+		return ChatRun{}, 409, errors.New("文档不可用")
 	}
-	abandon := func() { cancel(); finish(); s.chatMu.Unlock() }
-	messages, err := s.Store.chatHistory(document.ID, sessionID)
-	if err != nil {
-		abandon()
-		fail(w, 500, "无法读取会话历史")
-		return
+	launched := false
+	defer func() {
+		if !launched {
+			cancel()
+			finish()
+		}
+	}()
+	var history []Message
+	var libraryIDs libraryResourceIDs
+	switch {
+	case automation == nil:
+		history, err = s.Store.chatHistory(document.ID, sessionID)
+		if err != nil {
+			return ChatRun{}, 500, errors.New("无法读取会话历史")
+		}
+	case !createSession:
+		// Reused automation sessions inherit citation IDs, not model context.
+		libraryIDs, err = s.Store.workbenchLibraryResourceIDs(ctx, sessionID)
+		if err != nil {
+			return ChatRun{}, 500, errors.New("无法读取会话引用")
+		}
 	}
 	user.SessionID = sessionID
 	if user.ID == "" {
 		user.ID = id()
 	}
-	history, status, err := s.Store.prepareChatQuestion(messages, user)
-	if err != nil {
-		abandon()
-		fail(w, status, err.Error())
-		return
+	var appliedInstructions map[string][]string
+	if automation == nil {
+		var status int
+		history, status, err = s.Store.prepareChatQuestion(history, user)
+		if err != nil {
+			return ChatRun{}, status, err
+		}
+		appliedInstructions, err = s.Store.appliedChatInstructions(ctx, document.ID, sessionID, history)
+		if err != nil {
+			return ChatRun{}, 500, errors.New("无法读取会话历史")
+		}
 	}
 	stamp := now()
-	record := chatRunRecord{ChatRun: ChatRun{ID: id(), SessionID: sessionID, DocumentID: document.ID, UserMessageID: user.ID, Provider: config.Primary, Status: "running", StartedAt: stamp}, Events: []chatRunEvent{}, Input: &chatRunInput{QuestionKey: chatRunQuestionKey(user), Text: text, Images: images, Skill: user.Skill, ConfigKey: chatRunConfigKey(config)}}
+	record := chatRunRecord{ChatRun: ChatRun{ID: id(), SessionID: sessionID, DocumentID: document.ID, UserMessageID: user.ID, Provider: config.Primary, Status: "running", StartedAt: stamp}, Events: []chatRunEvent{}}
+	if automation != nil {
+		record.AutomationRunID = automation.run.ID
+	} else {
+		record.Input = &chatRunInput{QuestionKey: chatRunQuestionKey(user), Text: text, Images: images, Skill: user.Skill, ConfigKey: chatRunConfigKey(config)}
+	}
 	tx, err := s.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
-		abandon()
-		fail(w, 500, "无法记录运行状态")
-		return
+		return ChatRun{}, 500, errors.New("无法记录运行状态")
 	}
-	if session.Title == "新会话" {
-		session.Title = sessionTitle(user.Content)
+	defer tx.Rollback()
+	if automation != nil {
+		err = linkWorkbenchAutomationChat(ctx, tx, *automation, record.ChatRun, user, session, createSession)
+		if errors.Is(err, errWorkbenchAutomationInactive) {
+			return ChatRun{}, 409, err
+		}
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE chat_sessions SET title=?,provider=?,updated_at=? WHERE id=?", session.Title, config.Primary, stamp, sessionID)
+	if err == nil {
+		if session.Title == "新会话" {
+			session.Title = sessionTitle(user.Content)
+		}
+		_, err = tx.ExecContext(ctx, "UPDATE chat_sessions SET title=?,provider=?,updated_at=? WHERE id=?", session.Title, config.Primary, stamp, sessionID)
+	}
 	if err == nil {
 		_, err = tx.ExecContext(ctx, "INSERT INTO chat_runs(id,session_id,body) VALUES(?,?,?)", record.ID, sessionID, jsonText(record))
 	}
 	if err == nil {
 		err = tx.Commit()
-	} else {
-		_ = tx.Rollback()
 	}
 	if err != nil {
-		abandon()
-		fail(w, 500, "无法记录运行状态")
-		return
+		return ChatRun{}, 500, errors.New("无法记录运行状态")
 	}
 	run := &chatRun{ctx: ctx, record: record, changed: make(chan struct{}), done: make(chan struct{}), cancel: cancel, header: http.Header{}}
 	if s.chatRuns == nil {
 		s.chatRuns = map[string]*chatRun{}
 	}
 	s.chatRuns[sessionID] = run
-	s.chatMu.Unlock()
 	s.logSkillAttachment(ctx, skill)
 	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
+	chat.appliedInstructions = appliedInstructions
+	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs
+	chat.libraryResourceIDs = libraryIDs
 	chat.piRunID = record.ID
-	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
-	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }
+	if automation != nil {
+		run.automationID = automation.task.ID
+		chat.AutomationID, chat.AutomationRunID = run.automationID, record.AutomationRunID
+		s.workbenchAutomation.active.Add(1)
+		s.diagnosticEvent(slog.LevelInfo, "automation.run.started", "requestId", requestID(ctx), "taskId", run.automationID, "runId", record.AutomationRunID, "chatRunId", record.ID, "sessionId", sessionID, "trigger", automation.run.Trigger)
+	} else {
+		chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
+		chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }
+	}
+	launched = true
 	go func() {
+		if automation != nil {
+			defer s.workbenchAutomation.active.Done()
+		}
 		defer finish()
 		defer cancel()
 		s.streamChat(ctx, cancel, run, document.ID, config, AIInput{Prompt: user.Content, Images: images, Chat: chat})
 		s.finishChatRun(ctx, run)
 	}()
-	if r.PathValue("legacy") == "true" {
-		r.SetPathValue("run", record.ID)
-		s.sessionRunEvents(w, r)
-	} else {
-		respond(w, http.StatusAccepted, record.ChatRun)
-	}
+	return record.ChatRun, http.StatusAccepted, nil
 }
 func (s *Server) finishChatRun(ctx context.Context, run *chatRun) {
 	run.mu.Lock()
 	terminal := run.terminal
+	documentCancelled := run.record.DocumentID != "" && ctx.Err() == context.Canceled
 	if terminal == nil {
 		message := "运行中断，回答未保存"
-		if ctx.Err() == context.Canceled {
+		if run.record.AutomationRunID != "" {
+			if ctx.Err() == context.Canceled {
+				message = "自动化运行已停止"
+			} else if ctx.Err() == context.DeadlineExceeded {
+				message = "自动化运行超时，未保存回答"
+			}
+		} else if documentCancelled {
 			message = "已停止，可重新生成"
+		} else if run.stoppedByUser {
+			message = "已停止"
 		} else if ctx.Err() == context.DeadlineExceeded {
 			message = "运行超时，可重新生成"
 		}
@@ -218,11 +310,13 @@ func (s *Server) finishChatRun(ctx context.Context, run *chatRun) {
 		}
 		_ = json.Unmarshal(terminal.Data, &e)
 		run.record.Error = e.Error
-		if ctx.Err() == context.Canceled {
+		if run.stoppedByUser || documentCancelled {
 			run.record.Status = "cancelled"
+		} else if ctx.Err() == context.Canceled {
+			run.record.Status = "interrupted"
 		}
 	}
-	run.record.Resumable = run.record.Status != "completed" && run.record.Checkpoint != nil && run.record.Checkpoint.CanContinue
+	run.record.Resumable = run.record.AutomationRunID == "" && run.record.Status != "completed" && run.record.Checkpoint != nil && run.record.Checkpoint.CanContinue
 	if run.record.Status == "completed" {
 		run.record.Checkpoint = nil
 		run.record.Input = nil
@@ -232,10 +326,16 @@ func (s *Server) finishChatRun(ctx context.Context, run *chatRun) {
 		}
 	}
 	run.record.FinishedAt = now()
+	run.finishInstructions()
 	run.record.Events = append(append([]chatRunEvent{}, run.events...), *terminal)
 	// Publish the terminal frame after the transcript save and worker cleanup.
-	_, err := s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=?", jsonText(run.record), run.record.ID)
-	if err != nil && terminal.Event != "done" {
+	var err error
+	if run.record.AutomationRunID != "" {
+		err = s.finishWorkbenchAutomationRun(ctx, run, terminal)
+	} else {
+		_, err = s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=?", jsonText(run.record), run.record.ID)
+	}
+	if err != nil && (terminal.Event != "done" || run.record.AutomationRunID != "") {
 		terminal = &chatRunEvent{"error", json.RawMessage(`{"error":"运行已结束，但无法保存运行状态；请同步会话历史"}`)}
 	}
 	run.events = append(run.events, *terminal)
@@ -248,6 +348,7 @@ func (s *Server) finishChatRun(ctx context.Context, run *chatRun) {
 		delete(s.chatRuns, run.record.SessionID)
 	}
 	s.chatMu.Unlock()
+	s.wakeWorkbenchAutomations()
 }
 func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 	session, err := s.Store.chatSession(r.PathValue("id"), r.PathValue("session"))
@@ -272,7 +373,9 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 		if len(events) == 0 || (events[len(events)-1].Event != "done" && events[len(events)-1].Event != "error") {
 			event := "error"
 			message := "运行已中断，可重新生成"
-			if record.Checkpoint != nil && record.Checkpoint.CanContinue {
+			if record.AutomationRunID != "" {
+				message = "自动化运行已中断，请在任务中运行"
+			} else if record.Checkpoint != nil && record.Checkpoint.CanContinue {
 				message = "运行已中断，可从已保存的位置继续"
 			}
 			data := map[string]any{"error": message}
@@ -353,7 +456,10 @@ func (s *Server) cancelSessionRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
+		run.mu.Lock()
+		run.stoppedByUser = true
 		run.cancel()
+		run.mu.Unlock()
 		select {
 		case <-run.done:
 		case <-r.Context().Done():

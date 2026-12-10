@@ -5390,7 +5390,52 @@ export interface paths {
             };
         };
         put?: never;
-        post?: never;
+        /** Register an existing local directory without creating a session; return its existing registration if already registered */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description An existing absolute directory selected by a native picker. */
+                        directory: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Registered canonical directory */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatWorkspace"];
+                    };
+                };
+                /** @description Missing, relative, or inaccessible directory */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -5957,10 +6002,1423 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List local output metadata without loading payloads */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Outputs, newest first */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchArtifact"][];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        put?: never;
+        /** Confirm a Workbench report draft and publish it as a Markdown output */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        sessionId: string;
+                        messageId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Published report, or the existing output for the same message */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchArtifactDetail"];
+                    };
+                };
+                /** @description No completed report draft for this Workbench session and message */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description A newer report draft in this conversation supersedes this unconfirmed draft */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/artifacts/{artifact}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact: string;
+            };
+            cookie?: never;
+        };
+        /** Read one output and the availability of its original file */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    artifact: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Output details and references */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchArtifactDetail"];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit the body of a saved Markdown report without changing its origin */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    artifact: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description Nonblank Markdown body. */
+                        content: string;
+                        /** @description Content revision from the detail being edited. */
+                        revision: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Updated report with its current content revision */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchArtifactDetail"];
+                    };
+                };
+                400: components["responses"]["WorkbenchError"];
+                404: components["responses"]["WorkbenchError"];
+                /** @description Stale revision or not a Markdown report */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        trace?: never;
+    };
+    "/api/workbench/artifacts/{artifact}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact: string;
+            };
+            cookie?: never;
+        };
+        /** Download a validated output attachment; refuse missing or changed source files */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    artifact: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Attachment with a validated Content-Type */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/octet-stream": string;
+                    };
+                };
+                404: components["responses"]["WorkbenchError"];
+                409: components["responses"]["WorkbenchError"];
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/artifacts/{artifact}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                artifact: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Keep an immutable local copy of a validated file output */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    artifact: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Output with a stored copy */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchArtifactDetail"];
+                    };
+                };
+                409: components["responses"]["WorkbenchError"];
+                413: components["responses"]["WorkbenchError"];
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/automations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List automation rules and historical entries without opening their conversations */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Rules and status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchAutomation"][];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        put?: never;
+        /** Save an automation rule without running it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WorkbenchAutomationInput"];
+                };
+            };
+            responses: {
+                /** @description Saved rule */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchAutomation"];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/automations/{automation}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automation: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove the schedule, retaining prior executions, conversations and outputs */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    automation: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Removed rule; no response body */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Edit a rule, or pause or resume its future occurrences */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    automation: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["WorkbenchAutomationPatch"];
+                };
+            };
+            responses: {
+                /** @description Updated rule */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchAutomation"];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        trace?: never;
+    };
+    "/api/workbench/automations/{automation}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automation: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue a manual execution without changing the next scheduled time */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    automation: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Execution accepted, not yet complete */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchAutomationRun"];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/automations/{automation}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                automation: string;
+            };
+            cookie?: never;
+        };
+        /** List saved execution history, including for removed rules */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    automation: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: components["responses"]["WorkbenchAutomationRuns"];
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/automations/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List automation executions for one workbench conversation */
+        get: {
+            parameters: {
+                query: {
+                    sessionId: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: components["responses"]["WorkbenchAutomationRuns"];
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-workspaces/{workspace}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Unregister a non-default workspace without deleting files or history */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    workspace: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Workspace unregistered */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                        };
+                    };
+                };
+                /** @description Workspace not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Workspace is the default or still has a session bound to it, including archived and document sessions */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Rename a registered workspace without changing its directory */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    workspace: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description A nonempty display label of at most 80 characters after trimming. */
+                        name: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Renamed workspace */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatWorkspace"];
+                    };
+                };
+                /** @description Invalid display label */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Workspace not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/chat-workspaces/{workspace}/archive-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive all unarchived document-free sessions in a workspace, including sessions without a directory for the default workspace */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    workspace: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Number of sessions newly archived */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            archived: number;
+                        };
+                    };
+                };
+                /** @description Workspace not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description An unarchived session is running or reserved; no sessions archived */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List document-free sessions and their latest runs */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocumentChatSession"][];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Create a document-free session */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["CreateDocumentChatSession"];
+                };
+            };
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocumentChatSession"];
+                    };
+                };
+                /** @description Explicit workspace is not registered */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Explicit workspace directory changed or is unavailable, or the session cannot be created now */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-sessions/{session}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename or organize a document-free session, or change its backend, workspace or permission while idle */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["UpdateGlobalChatSession"];
+                };
+            };
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocumentChatSession"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
+    "/api/chat-sessions/{session}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fork a workbench session at its latest completed answer
+         * @description Create an independent session in the same workspace with a copy of the completed history. Running turns, checkpoints, automation bindings and published outputs are not copied.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Created */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["DocumentChatSession"];
+                    };
+                };
+                /** @description Workbench session is missing */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Session has no completed answer */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-sessions/{session}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a document-free session transcript */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Message"][];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-sessions/{session}/messages/{message}/folder-plan/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm and apply the exact library folder plan saved on a Workbench assistant message */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                    message: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Applied plan, also returned on repeat confirmation */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchFolderPlan"];
+                    };
+                };
+                /** @description The library no longer matches the reviewed plan; no changes were applied */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-sessions/{session}/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a document-free run; one active run per session, at most four globally */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {unknown} */
+                        provider: "codex" | "claude" | "kimi" | "api";
+                        prompt: string;
+                        /**
+                         * @description Document-free runs require empty reader context.
+                         * @constant
+                         */
+                        context: "";
+                        references?: unknown[];
+                        attachments?: unknown[];
+                        /** @description Stable client-generated user message ID. Reuse only to regenerate the same unanswered last question with unchanged prompt, skill and library scope. */
+                        userMessageId?: string;
+                        /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
+                        skill?: string;
+                        /** @description Omission uses saved search settings. Explicit true requires those settings to permit search; false opts out. Saved questions retain their permission on regeneration. */
+                        webSearch?: boolean;
+                        libraries?: components["schemas"]["ChatLibraries"];
+                        documentIds?: components["schemas"]["ChatDocumentIds"];
+                    };
+                };
+            };
+            responses: {
+                /** @description Accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatRun"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-sessions/{session}/runs/{run}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Replay and subscribe to a document-free run; disconnecting never cancels it */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                    run: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Incremental ChatStream SSE; done follows successful persistence */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/event-stream": string;
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-sessions/{session}/runs/{run}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a document-free run and wait for it to settle */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                    run: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Success */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                        };
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-sessions/{session}/runs/{run}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Continue a document-free run from its persisted Pi checkpoint without repeating the user message */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                    run: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Continuation accepted; same logical run identity */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ChatRun"];
+                    };
+                };
+                /** @description No checkpoint, identity changed, active run, or other error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat-sessions/{session}/runs/{run}/steer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue text for the existing interactive Workbench run */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                    run: string;
+                };
+                cookie?: never;
+            };
+            requestBody: components["requestBodies"]["ChatRunInstruction"];
+            responses: {
+                202: components["responses"]["ChatRunInstruction"];
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documents/{id}/chat-sessions/{session}/runs/{run}/steer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Queue text for the existing interactive reader run */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    session: string;
+                    run: string;
+                };
+                cookie?: never;
+            };
+            requestBody: components["requestBodies"]["ChatRunInstruction"];
+            responses: {
+                202: components["responses"]["ChatRunInstruction"];
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Libraries selected for a document-free question, persisted in canonical order. */
+        ChatLibraries: ("books" | "papers")[];
+        /** @description Documents selected for a document-free question, persisted in canonical order. */
+        ChatDocumentIds: string[];
+        /** @description Canonical, user-reviewable folder changes from one completed Workbench turn. */
+        WorkbenchFolderPlan: {
+            /** @enum {string} */
+            library: "books" | "papers";
+            create: string[];
+            assignments: {
+                documentId: string;
+                title: string;
+                to: string;
+                /** @description Only this membership is replaced. Omission adds the destination without removing any membership. */
+                from?: string;
+                /** @description Folder memberships verified at staging time. */
+                before: string[];
+            }[];
+            /** Format: date-time */
+            appliedAt?: string;
+        };
+        ChatRunInstruction: {
+            id: string;
+            text: string;
+            /** @enum {unknown} */
+            status: "queued" | "applied" | "not-applied";
+            /** Format: date-time */
+            createdAt?: string;
+        };
+        WorkbenchArtifact: {
+            id: string;
+            title: string;
+            /** @enum {unknown} */
+            kind: "markdown" | "file";
+            /** @enum {unknown} */
+            source: "manual" | "agent" | "automation";
+            createdAt: string;
+            sessionId: string;
+            messageId?: string;
+            chatRunId?: string;
+            automationId?: string;
+            automationRunId?: string;
+            workspaceId?: string;
+            workspaceName?: string;
+            filename?: string;
+            mediaType?: string;
+            size?: number;
+        };
+        WorkbenchArtifactDetail: {
+            content?: string;
+            resources?: components["schemas"]["LibraryResourceRef"][];
+            /** @description Current content revision for an editable Markdown report. */
+            revision?: string;
+            available: boolean;
+            changed?: boolean;
+            savedCopy?: boolean;
+        } & components["schemas"]["WorkbenchArtifact"];
+        /** @description A local schedule. After restart, missed occurrences are skipped, never replayed. */
+        WorkbenchAutomationRule: {
+            /** @enum {unknown} */
+            kind: "once" | "daily" | "weekly" | "monthly" | "paper-import";
+            /** @description IANA time zone used for local clock times. */
+            timeZone: string;
+            /** @description Local date and time, YYYY-MM-DDTHH:mm, for a one-time occurrence. */
+            at?: string;
+            /** @description Local HH:mm for a repeating calendar occurrence. */
+            time?: string;
+            weekdays?: number[];
+            dayOfMonth?: number;
+        };
+        WorkbenchAutomationFields: {
+            name?: string;
+            prompt?: string;
+            workspaceId?: string;
+            provider?: string;
+            model?: string;
+            libraries?: ("books" | "papers")[];
+            documentIds?: string[];
+            /** @enum {unknown} */
+            target?: "reuse" | "new";
+            rule?: components["schemas"]["WorkbenchAutomationRule"];
+        };
+        WorkbenchAutomationInput: WithRequired<components["schemas"]["WorkbenchAutomationFields"], "name" | "prompt" | "provider" | "libraries" | "target" | "rule">;
+        WorkbenchAutomationPatch: {
+            enabled?: boolean;
+        } & components["schemas"]["WorkbenchAutomationFields"];
+        WorkbenchAutomationRun: {
+            id: string;
+            automationId: string;
+            sessionId?: string;
+            chatRunId?: string;
+            userMessageId?: string;
+            /** @enum {unknown} */
+            status: "queued" | "running" | "completed" | "failed" | "interrupted";
+            /** @enum {unknown} */
+            trigger: "schedule" | "manual" | "paper-import";
+            scheduledAt: string;
+            startedAt?: string;
+            finishedAt?: string;
+            error?: string;
+        };
+        WorkbenchAutomation: {
+            id: string;
+            /** @enum {unknown} */
+            status: "enabled" | "paused" | "ended" | "deleted";
+            createdAt: string;
+            updatedAt: string;
+            nextAt?: string;
+            sessionId?: string;
+            lastRun?: components["schemas"]["WorkbenchAutomationRun"];
+        } & WithRequired<components["schemas"]["WorkbenchAutomationFields"], "name" | "prompt" | "provider" | "libraries" | "target" | "rule">;
+        /** @description Changing only sidebar flags leaves the session's updatedAt and active runs unchanged. */
+        UpdateGlobalChatSession: {
+            /** @description Set or clear the sidebar pin independently of archive state. */
+            pinned?: boolean;
+            /** @description Archive or restore the session without deleting its transcript or changing its pin. */
+            archived?: boolean;
+        } & components["schemas"]["ChatSessionChanges"];
+        CreateDocumentChatSession: {
+            title?: string;
+            /** @enum {unknown} */
+            provider: "api" | "codex" | "claude" | "kimi";
+            /** @description Create the session in this registered workspace. If omitted, use the default workspace when available. */
+            workspaceId?: string;
+        };
+        ChatSessionChanges: {
+            title?: string;
+            /** @enum {unknown} */
+            provider?: "api" | "codex" | "claude" | "kimi";
+            workPermission?: components["schemas"]["WorkPermission"];
+            /** @description Select a registered workspace. */
+            workspaceId?: string;
+            /** @description An existing absolute directory selected by a native picker. Registers and selects it. */
+            workDirectory?: string;
+        };
         PaperRefreshProgress: {
             /** @enum {string} */
             status: "idle" | "running" | "done" | "interrupted";
@@ -6253,6 +7711,21 @@ export interface components {
             overwrite: boolean;
         };
         Message: {
+            /** @description Standalone report submitted by a completed Workbench turn, separate from the chat reply. */
+            workbenchReportDraft?: {
+                title: string;
+                /** @description Report Markdown. */
+                content: string;
+                /** @description The Agent published this report when the turn completed. */
+                published?: boolean;
+                resources?: components["schemas"]["LibraryResourceRef"][];
+            };
+            workbenchFolderPlan?: components["schemas"]["WorkbenchFolderPlan"];
+            libraries?: components["schemas"]["ChatLibraries"];
+            documentIds?: components["schemas"]["ChatDocumentIds"];
+            chatRun?: components["schemas"]["ChatRun"];
+            /** @description Applied instructions inherited by this forked user message. Does not identify a runnable attempt. */
+            appliedInstructions?: components["schemas"]["ChatRunInstruction"][];
             id: string;
             documentId: string;
             /** @enum {unknown} */
@@ -6820,6 +8293,14 @@ export interface components {
             image?: string;
         };
         ChatRun: {
+            instructions?: components["schemas"]["ChatRunInstruction"][];
+            /** @description Display-only transcript recovered for a manually stopped run. Not a saved assistant answer. */
+            stoppedOutput?: {
+                content?: string;
+                reasoning?: string;
+                tools?: components["schemas"]["ToolActivity"][];
+                workTimeline?: components["schemas"]["WorkTimelinePart"][];
+            };
             id: string;
             sessionId: string;
             documentId: string;
@@ -6854,6 +8335,12 @@ export interface components {
             workDirectory?: string;
         };
         DocumentChatSession: {
+            /** @description Document-free sessions only; false when omitted. */
+            pinned?: boolean;
+            /** @description Document-free sessions only; false when omitted. */
+            archived?: boolean;
+            /** @description This conversation contains automation runs, even after deletion of its task. */
+            automation?: boolean;
             id: string;
             documentId: string;
             title: string;
@@ -6929,11 +8416,52 @@ export interface components {
             truncated?: boolean;
         };
     };
-    responses: never;
+    responses: {
+        /** @description The operation could not be completed */
+        WorkbenchError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Saved executions, newest first; queued is not completed */
+        WorkbenchAutomationRuns: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["WorkbenchAutomationRun"][];
+            };
+        };
+        /** @description Instruction accepted into this run; delivery is reported on the existing event stream. */
+        ChatRunInstruction: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ChatRunInstruction"];
+            };
+        };
+    };
     parameters: never;
-    requestBodies: never;
+    requestBodies: {
+        ChatRunInstruction: {
+            content: {
+                "application/json": {
+                    id: string;
+                    /** @description Nonempty text, at most 16000 UTF-8 bytes. */
+                    text: string;
+                };
+            };
+        };
+    };
     headers: never;
     pathItems: never;
 }
 export type $defs = Record<string, never>;
+type WithRequired<T, K extends keyof T> = T & {
+    [P in K]-?: T[P];
+};
 export type operations = Record<string, never>;
