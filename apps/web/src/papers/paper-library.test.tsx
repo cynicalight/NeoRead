@@ -10,6 +10,7 @@ import { PaperLibrary } from "./PaperLibrary";
 import { addTags, deleteCategory, renameCategory } from "./actions";
 import { doubleClickWindow } from "../DetailSheet";
 import { LibrarySidebar } from "../LibrarySidebar";
+import { getLibraryChats } from "../chat/useLibraryChat";
 import { useLibraryComposers, usePaperUI } from "./state";
 import { savePaperPreferences } from "./actions";
 import { showColumn } from "./columns";
@@ -3314,4 +3315,21 @@ it("deletes a category and its tree in one folder request", async () => {
     expect.objectContaining({ categories: ["AI"] }),
   );
   expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
+});
+
+it("opens an AI draft for the batch selection in pick order", async () => {
+  Element.prototype.getAnimations = () => [];
+  await act(async () => button("批量").click());
+  expect(button("向 AI 提问").disabled).toBe(true);
+  await act(async () => usePaperUI.getState().setPicked(["b", "a"]));
+  await act(async () => {
+    button("向 AI 提问").click();
+    await import("./LibraryAgentPanel");
+  });
+  expect(host.querySelector("#library-agent-panel")).not.toBeNull();
+  expect(getLibraryChats().store.getState().current.scope).toMatchObject({
+    mode: "custom",
+    documentIds: ["b", "a"],
+  });
+  expect(usePaperUI.getState().picking).toBe(false);
 });
