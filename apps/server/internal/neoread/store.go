@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	_ "modernc.org/sqlite"
@@ -55,6 +56,9 @@ type Annotation struct {
 	Tags []string `json:"tags,omitempty"`
 }
 type Message struct {
+	Mentions        []ChatMention      `json:"mentions,omitempty"`
+	Proposals       []ActionProposal   `json:"proposals,omitempty"`
+	Usage           *ChatTurnUsage     `json:"usage,omitempty"`
 	WebSearch       bool               `json:"webSearch,omitempty"`
 	Skill           string             `json:"skill,omitempty"`
 	Tools           []ToolActivity     `json:"tools,omitempty"`
@@ -152,6 +156,10 @@ func OpenStore(root string) (*Store, error) {
 		return nil, err
 	}
 	store := &Store{DB: db, Root: root}
+	if err = store.installChatProposalIndex(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = store.installNoteImageSchema(); err != nil {
 		db.Close()
 		return nil, err
@@ -221,7 +229,10 @@ func (s *Store) Documents() ([]Document, error) {
 	return docs, rows.Err()
 }
 func (s *Store) Document(id string) (Document, error) {
-	return scanDocument(s.DB.QueryRow(`SELECT `+documentColumns+` FROM documents WHERE id=?`, id))
+	return s.documentContext(context.Background(), id)
+}
+func (s *Store) documentContext(ctx context.Context, id string) (Document, error) {
+	return scanDocument(s.DB.QueryRowContext(ctx, `SELECT `+documentColumns+` FROM documents WHERE id=?`, id))
 }
 func (s *Store) File(d Document) string {
 	dir := "books"

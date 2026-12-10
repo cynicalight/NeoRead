@@ -1,6 +1,9 @@
 import { api, chat, RequestError, type ChatStreamEvent } from "@neoread/api";
 import type {
+  ActionProposal,
+  ChatMention,
   ChatRun,
+  ChatTurnUsage,
   ToolActivity,
   DocumentLocation,
   ImageAttachment,
@@ -10,6 +13,7 @@ import type {
 } from "@neoread/core";
 import { refreshAIConfig } from "../store";
 export type ChatInput = {
+  mentions?: ChatMention[];
   webSearch?: boolean;
   skill?: string;
   /** Stable identity of the question across explicit regeneration attempts. */
@@ -33,6 +37,8 @@ export type LiveReadSources = {
 type LiveWorkPart = WorkTimelinePart | { kind: "draft"; text: string };
 
 export type PendingAnswer = {
+  proposals?: ActionProposal[];
+  usage?: ChatTurnUsage;
   tools?: ToolActivity[];
   workTimeline?: LiveWorkPart[];
   reasoning?: string;
@@ -125,6 +131,7 @@ const transport: ChatTransport = {
         input.userMessageId,
         input.webSearch,
         input.skill,
+        input.mentions,
       );
     } finally {
       // The server records failed primary attempts even when a fallback succeeds.
@@ -132,6 +139,21 @@ const transport: ChatTransport = {
     }
   },
 };
+function sameMentions(left: ChatMention[] = [], right: ChatMention[] = []) {
+  return (
+    left.length === right.length &&
+    left.every((mention, i) => {
+      const other = right[i];
+      return (
+        mention.kind === other.kind &&
+        mention.label === other.label &&
+        (mention.id ?? "") === (other.id ?? "") &&
+        (mention.value ?? "") === (other.value ?? "")
+      );
+    })
+  );
+}
+
 /** A per-document store keeps delta renders inside AssistantPanel, outside Workspace. */
 export class ChatSession {
   private state: ChatSnapshot = {
@@ -149,12 +171,27 @@ export class ChatSession {
   private continuing?: number;
   private alive = true;
   private frame = 0;
+  private proposalRevision = 0;
   constructor(
     readonly documentId: string,
     private io = transport,
     readonly sessionId?: string,
   ) {}
   getSnapshot = () => this.state;
+  updateProposal(messageId: string, proposal: ActionProposal) {
+    const owner = this.state.messages.find((message) => message.id === messageId);
+    if (!owner?.proposals?.some((item) => item.id === proposal.id)) return;
+    const proposals = owner.proposals.map((item) =>
+      item.id === proposal.id ? proposal : item,
+    );
+    if (this.active?.savedId === messageId) this.active.proposals = proposals;
+    this.proposalRevision++;
+    this.publish({
+      messages: this.state.messages.map((message) =>
+        message === owner ? { ...message, proposals } : message,
+      ),
+    });
+  }
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -184,15 +221,17 @@ export class ChatSession {
     this.query = new AbortController();
     return AbortSignal.any([this.query.signal, AbortSignal.timeout(15_000)]);
   }
-  async load() {
+  async load(): Promise<void> {
     if (this.state.busy) return;
     const serial = ++this.serial;
+    const proposalRevision = this.proposalRevision;
     try {
       const [messages, run] = await Promise.all([
         this.io.messages(this.documentId, this.querySignal()),
         this.io.latestRun?.(),
       ]);
       if (this.alive && serial === this.serial) {
+        if (proposalRevision !== this.proposalRevision) return this.load();
         const last = messages.at(-1);
         const messageKeys = { ...this.state.messageKeys };
         if (!this.active && last?.role === "user") {
@@ -212,6 +251,7 @@ export class ChatSession {
               readingLocation: last.readingLocation,
               webSearch: last.webSearch,
               skill: last.skill,
+              mentions: last.mentions,
             },
             controller: new AbortController(),
           };
@@ -242,6 +282,7 @@ export class ChatSession {
                 readingLocation: question.readingLocation,
                 webSearch: question.webSearch,
                 skill: question.skill,
+                mentions: question.mentions,
               },
               this.active,
               run,
@@ -329,6 +370,20 @@ export class ChatSession {
           pending.readSources = { runId, attemptId, keys: [...merged] };
         } else
           pending.readSources = { runId, attemptId, keys: [...new Set(keys)] };
+        this.flush();
+        return;
+      }
+      if (event.event === "proposal") {
+        const proposals = [...(pending.proposals ?? [])];
+        const index = proposals.findIndex((p) => p.id === event.data.id);
+        if (index < 0) proposals.push(event.data);
+        else proposals[index] = event.data;
+        pending.proposals = proposals;
+        this.flush();
+        return;
+      }
+      if (event.event === "usage") {
+        pending.usage = event.data;
         this.flush();
         return;
       }
@@ -493,6 +548,7 @@ export class ChatSession {
           pending.reasoning = replacing.reasoning;
           pending.workTimeline = replacing.workTimeline;
           pending.readSources = replacing.readSources;
+          pending.proposals = replacing.proposals;
         }
         this.flush();
         // Refresh checkpoint availability only after this attempt has ended.
@@ -709,13 +765,19 @@ export class ChatSession {
       if (this.current(serial)) this.publish({ busy: false });
     }
   }
-  private async reconcile(serial: number, pending: PendingAnswer) {
+  private async reconcile(
+    serial: number,
+    pending: PendingAnswer,
+  ): Promise<boolean> {
+    const proposalRevision = this.proposalRevision;
     try {
       const messages = await this.io.messages(
         this.documentId,
         this.querySignal(),
       );
       if (!this.current(serial) || this.active !== pending) return false;
+      if (proposalRevision !== this.proposalRevision)
+        return this.reconcile(serial, pending);
       const userIndex = messages.findIndex(
         (message) =>
           message.id === pending.input.userMessageId && message.role === "user",
@@ -730,7 +792,8 @@ export class ChatSession {
       const sameUser =
         !!user &&
         user.content === pending.input.prompt &&
-        user.skill === pending.input.skill;
+        user.skill === pending.input.skill &&
+        sameMentions(user.mentions, pending.input.mentions);
       const associated =
         sameUser &&
         assistants.length === 1 &&
@@ -751,6 +814,8 @@ export class ChatSession {
         pending.content = assistant.content;
         pending.reasoning = assistant.reasoning;
         pending.tools = assistant.tools;
+        pending.usage = assistant.usage;
+        pending.proposals = assistant.proposals;
         pending.workTimeline = assistant.workTimeline;
         pending.draft = "";
         pending.phase = "saved";

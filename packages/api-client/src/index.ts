@@ -28,6 +28,12 @@ export type { CiteEvent } from "./cite-events";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
 import type {
+  ChatRequest,
+  ApplyChatProposalRequest,
+  ApplyChatProposalResult,
+  DismissChatProposalResult,
+  PaperNote,
+  ChatMention,
   ChatRun,
   DocumentChatSession,
   Document,
@@ -135,6 +141,7 @@ export class RequestError extends Error {
     readonly code?: string,
     readonly pages?: number,
     readonly status?: number,
+    readonly note?: Required<PaperNote>,
   ) {
     super(message);
   }
@@ -167,6 +174,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       data.code,
       data.pages,
       response.status,
+      data.code === "note_conflict" ? data.note : undefined,
     );
   }
   return response.status === 204 ? (undefined as T) : response.json();
@@ -174,13 +182,17 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 // Fetch keepalive has a shared 64 KiB in-flight body budget. Leave headroom,
 // and retain ordinary saving for large notes / concurrent requests.
 let noteKeepaliveBytes = 0;
-async function saveDocumentNote(id: string, body: string) {
-  const payload = JSON.stringify({ body });
+async function saveDocumentNote(
+  id: string,
+  body: string,
+  expectedUpdatedAt?: string,
+) {
+  const payload = JSON.stringify({ body, expectedUpdatedAt });
   const bytes = new TextEncoder().encode(payload).byteLength;
   const keepalive = noteKeepaliveBytes + bytes <= 60 * 1024;
   if (keepalive) noteKeepaliveBytes += bytes;
   try {
-    return await request<{ body: string; updatedAt?: string }>(
+    return await request<PaperNote>(
       `/api/documents/${encodeURIComponent(id)}/note`,
       { method: "PUT", body: payload, keepalive },
     );
@@ -878,9 +890,7 @@ export const api = {
       },
     ),
   documentNote: (id: string) =>
-    request<{ body: string; updatedAt?: string }>(
-      `/api/documents/${encodeURIComponent(id)}/note`,
-    ),
+    request<PaperNote>(`/api/documents/${encodeURIComponent(id)}/note`),
   saveDocumentNote,
   undoAnnotation: (id: string) =>
     annotationRequest<{ undone: boolean; annotations: Annotation[] }>(
@@ -917,6 +927,16 @@ export const api = {
     }),
   messages: (id: string, signal?: AbortSignal) =>
     request<Message[]>(`/api/documents/${id}/messages`, { signal }),
+  applyChatProposal: (id: string, selection: ApplyChatProposalRequest = {}) =>
+    request<ApplyChatProposalResult>(
+      `/api/chat/proposals/${encodeURIComponent(id)}/apply`,
+      { method: "POST", body: JSON.stringify(selection) },
+    ),
+  dismissChatProposal: (id: string) =>
+    request<DismissChatProposalResult>(
+      `/api/chat/proposals/${encodeURIComponent(id)}/dismiss`,
+      { method: "POST" },
+    ),
   chooseChatWorkDirectory: (signal?: AbortSignal) =>
     request<{ directory: string }>("/api/chat-workspaces/choose-directory", {
       method: "POST",
@@ -957,17 +977,7 @@ export const api = {
   startChatRun: (
     id: string,
     sessionId: string,
-    input: {
-      provider: string;
-      prompt: string;
-      skill?: string;
-      context: string;
-      userMessageId?: string;
-      webSearch?: boolean;
-      references: SourceReference[];
-      attachments: string[];
-      readingLocation?: DocumentLocation;
-    },
+    input: ChatRequest,
   ) =>
     request<ChatRun>(`/api/documents/${id}/chat-sessions/${sessionId}/chat`, {
       method: "POST",
@@ -1226,6 +1236,7 @@ export async function chat(
   userMessageId?: string,
   webSearch?: boolean,
   skill?: string,
+  mentions?: ChatMention[],
 ) {
   const response = await diagnosticFetch(`/api/documents/${id}/chat`, {
     method: "POST",
@@ -1241,6 +1252,7 @@ export async function chat(
       readingLocation,
       attachments,
       userMessageId,
+      mentions,
       webSearch,
       skill,
     }),

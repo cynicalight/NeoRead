@@ -817,11 +817,84 @@ export interface WebSource {
   publishedAt?: string;
   truncated?: boolean;
 }
+export interface ChatTurnUsage {
+  model?: string;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  cachedInputTokens?: number;
+  cacheWriteInputTokens?: number;
+  calls?: number;
+  elapsedMs?: number;
+}
+export interface ChatMention {
+  kind: "document" | "folder" | "tag" | "smart_category";
+  id?: string;
+  value?: string;
+  label: string;
+}
+export type ActionProposalKind = "paper_edits" | "note_update" | "annotation";
+export type ActionProposalStatus = "pending" | "applied" | "partial" | "dismissed";
+export interface ActionProposalItem {
+  id: string;
+  documentId: string;
+  kind: ActionProposalKind;
+  status?: "pending" | "applied" | "skipped" | "failed";
+  summary: string;
+  reason?: string;
+  payload: Record<string, unknown>;
+  before?: Record<string, unknown>;
+  after?: Record<string, unknown>;
+  current?: Record<string, unknown>;
+  error?: string;
+}
+export interface ActionProposal {
+  id: string;
+  kind: ActionProposalKind;
+  status: ActionProposalStatus;
+  title?: string;
+  items: ActionProposalItem[];
+  createdAt: string;
+  appliedAt?: string;
+  error?: string;
+}
+export interface PaperNote {
+  body: string;
+  updatedAt?: string;
+}
+export interface ApplyChatProposalRequest {
+  selectedItemIds?: string[];
+  forceNoteOverwrite?: boolean;
+}
+export interface ApplyChatProposalResult {
+  proposal: ActionProposal;
+  updatedDocuments: Document[];
+  updatedNotes: { documentId: string; body: string; updatedAt: string }[];
+  updatedAnnotations: Annotation[];
+}
+export interface DismissChatProposalResult {
+  proposal: ActionProposal;
+}
+export interface ChatRequest {
+  provider: string;
+  prompt: string;
+  context: string;
+  mentions?: ChatMention[];
+  userMessageId?: string;
+  skill?: string;
+  webSearch?: boolean;
+  references?: SourceReference[];
+  attachments?: string[];
+  readingLocation?: DocumentLocation;
+}
 export type WorkTimelinePart =
   | { kind: "reasoning" | "commentary"; text: string }
   | { kind: "tool"; toolId: string };
 
 export interface Message {
+  mentions?: ChatMention[];
+  proposals?: ActionProposal[];
+  usage?: ChatTurnUsage;
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
   webSearch?: boolean;
