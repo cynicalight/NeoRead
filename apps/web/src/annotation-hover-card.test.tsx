@@ -806,3 +806,126 @@ it("edits or deletes the right-clicked note from the card's menu", async () => {
   await act(async () => item("编辑").click());
   expect(edit).toHaveBeenCalledWith(annotations[1], expect.anything());
 });
+
+// Whatever the card's size (a one-character note opens about square) and
+// wherever an edge is dragged, the box follows the pointer: it never jumps on
+// the first move, and it shrinks down to 16 × 16 card units.
+it("resizes cards of any size continuously from any edge", async () => {
+  let seed = 11;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const edges = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+  for (let run = 0; run < 60; run++) {
+    const id = `r${run}`;
+    const scale = [1, 1.5, 2][run % 3] ?? 1;
+    pinAt(id, scale);
+    await render(null, [{ id, note: "1" } as Annotation], null, {
+      alwaysShow: true,
+      layouts: { [id]: { x: 10, y: 10 } },
+    });
+    const card = document.querySelector<HTMLElement>(
+      "[data-annotation-preview]",
+    )!;
+    // Size in card units, from a one-character note's square up to wide cards.
+    const from = { w: 18 + random() * 150, h: 18 + random() * 60 };
+    card.getBoundingClientRect = () =>
+      new DOMRect(300, 300, from.w * scale, from.h * scale);
+    card.setPointerCapture = () => {};
+    const edge = edges[Math.floor(random() * edges.length)] ?? "e";
+    const dx = Math.round((random() - 0.5) * 80),
+      dy = Math.round((random() - 0.5) * 80);
+    move.mockClear();
+    await act(async () =>
+      card.querySelector(`[data-resize="${edge}"]`)!.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          clientX: 0,
+          clientY: 0,
+        }),
+      ),
+    );
+    await act(async () =>
+      card.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: dx, clientY: dy }),
+      ),
+    );
+    await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
+    if (!dx && !dy) continue;
+    const [[, layout]] = move.mock.calls as [
+      [string, { w: number; h: number }],
+    ];
+    // The pointer's pull on each axis: outward grows, inward shrinks.
+    const pull = {
+      w: edge.includes("e") ? dx / scale : edge.includes("w") ? -dx / scale : 0,
+      h: edge.includes("s") ? dy / scale : edge.includes("n") ? -dy / scale : 0,
+    };
+    for (const axis of ["w", "h"] as const) {
+      const want = Math.max(16, from[axis] + pull[axis]);
+      expect(layout[axis], `${run} ${edge} ${axis}`).toBeCloseTo(want, -0.5);
+      // Never larger than the pointer pulled it: no jump.
+      expect(layout[axis]).toBeLessThanOrEqual(
+        Math.round(from[axis] + Math.max(0, pull[axis])) + 1,
+      );
+    }
+  }
+});
+
+// A new card has no stored layout and sits above its line; the first drag
+// must move it with the pointer, not only from the second drag on.
+it("moves a new card with the pointer on its first drag", async () => {
+  pinAt("a", 1);
+  // jsdom's viewport is zero-sized, which would clamp any shift.
+  for (const [key, value] of [
+    ["clientWidth", 1200],
+    ["clientHeight", 900],
+  ] as const)
+    Object.defineProperty(document.documentElement, key, {
+      value,
+      configurable: true,
+    });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document.documentElement, "clientWidth");
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
+  });
+  await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  card.setPointerCapture = () => {};
+  // The positioner places the card with `translate(x, y)`.
+  const place = () => {
+    const [x = NaN, y = NaN] = (
+      card.parentElement!.style.transform.match(/-?[\d.]+/g) ?? []
+    ).map(Number);
+    return { x, y };
+  };
+  const start = place();
+  await act(async () =>
+    card.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        clientX: 10,
+        clientY: 10,
+      }),
+    ),
+  );
+  for (const [dx, dy] of [
+    [40, 20],
+    [-120, 60],
+    [300, -45],
+  ] as const) {
+    await act(async () =>
+      card.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: 10 + dx, clientY: 10 + dy }),
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    const { x, y } = place();
+    expect([x - start.x, y - start.y]).toEqual([dx, dy]);
+  }
+  await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
+  expect(move).toHaveBeenCalledOnce();
+});

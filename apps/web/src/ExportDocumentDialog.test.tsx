@@ -8,7 +8,13 @@ import { copyText } from "./chat/clipboard";
 import { readPaperNote } from "./paper-note-state";
 import { saveExportBlob } from "./download";
 import { exportTranslatedPDF } from "./translated-pdf-export";
-import { exportMarkdownFile, exportOriginal } from "./document-export";
+import {
+  exportMarkdownFile,
+  exportOriginal,
+  exportPlan,
+  type ExportChoice,
+  type ExportTarget,
+} from "./document-export";
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { paper } from "./papers/fixtures";
 vi.mock("@neoread/api", () => ({
@@ -559,4 +565,155 @@ it("reports a failed notes-only archive without a download and permits retry", a
   );
   expect(saveExportBlob).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledOnce();
+});
+
+const book = paper({ id: "book", title: "图书", type: "epub" });
+const formatLabelsShown = () =>
+  [
+    ...activeDialog().querySelectorAll<HTMLButtonElement>(
+      '[aria-label="导出格式"] button',
+    ),
+  ].map((el) => el.textContent.trim());
+it.each([
+  ["PDF", [doc], ["PDF", "Markdown", archiveFormat]],
+  ["EPUB", [book], ["EPUB", "Markdown", archiveFormat]],
+  ["mixed", [doc, book], ["PDF", "EPUB", "Markdown", archiveFormat]],
+])("offers the source formats of a %s selection", async (_, documents, labels) => {
+  await act(async () =>
+    root.render(
+      <ExportDocumentDialog
+        documents={documents}
+        annotations={annotations}
+        onClose={close}
+      />,
+    ),
+  );
+  expect(formatLabelsShown()).toEqual(labels);
+});
+it("exports each original only as its own format in a mixed selection", async () => {
+  await act(async () =>
+    root.render(
+      <ExportDocumentDialog
+        documents={[doc, book]}
+        annotations={annotations}
+        onClose={close}
+      />,
+    ),
+  );
+  await act(async () => button("Markdown").click());
+  await act(async () => button("PDF").click());
+  await act(async () => button("EPUB").click());
+  await act(async () => button("导出").click());
+  expect(
+    vi.mocked(exportOriginal).mock.calls.map(([d, format]) => [d.id, format]),
+  ).toEqual([
+    ["doc", "pdf"],
+    ["book", "epub"],
+  ]);
+  expect(close).toHaveBeenCalledOnce();
+});
+it("disables EPUB unless the original is selected", async () => {
+  await act(async () =>
+    root.render(
+      <ExportDocumentDialog
+        documents={[book]}
+        annotations={annotations}
+        onClose={close}
+      />,
+    ),
+  );
+  await act(async () => button("Markdown").click());
+  await act(async () => button("EPUB").click());
+  expect(button("导出").disabled).toBe(false);
+  await selectTarget("笔记");
+  expect(button("EPUB").disabled).toBe(true);
+  expect(button("导出").disabled).toBe(true);
+});
+
+// Whatever the user picks, each planned file reaches the exporter for its
+// content and format, once, and nothing else is exported.
+it("exports exactly the planned files for random selections", async () => {
+  const contents = ["原文", "译文", "批注", "笔记", "Agent 对话"];
+  const targetOf: Record<string, ExportTarget> = {
+    原文: "original",
+    译文: "translation",
+    批注: "annotations",
+    笔记: "paperNote",
+    "Agent 对话": "chat",
+  };
+  const fromFile: Record<string, ExportTarget> = {
+    论文笔记: "paperNote",
+    批注: "annotations",
+    "Agent 对话": "chat",
+  };
+  const formatOf: Record<string, ExportChoice> = {
+    PDF: "pdf",
+    EPUB: "epub",
+    Markdown: "markdown",
+    [archiveFormat]: "zip",
+  };
+  const mixes = [
+    [doc],
+    [book],
+    [doc, book, paper({ id: "doc2", title: "论文二" })],
+  ];
+  vi.mocked(api.sessionMessages).mockImplementation(async (_, id) => [
+    chatMessage(id, "回答"),
+  ]);
+  let seed = 7;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  for (let run = 0; run < 45; run++) {
+    const documents = mixes[run % mixes.length] ?? [doc];
+    const byTitle = new Map(documents.map((d) => [d.title, d]));
+    vi.clearAllMocks();
+    await act(async () =>
+      root.render(
+        <ExportDocumentDialog
+          key={run}
+          documents={documents}
+          annotations={documents.length > 1 ? undefined : annotations}
+          onClose={close}
+        />,
+      ),
+    );
+    for (const label of [...contents, ...formatLabelsShown()])
+      if (random() < 0.5) await act(async () => button(label).click());
+    const pressed = (labels: string[]) =>
+      labels.filter((l) => button(l).getAttribute("aria-pressed") === "true");
+    const targets = pressed(contents).flatMap((l) => targetOf[l] ?? []);
+    const formats = pressed(formatLabelsShown()).flatMap(
+      (l) => formatOf[l] ?? [],
+    );
+    const plan = exportPlan(documents, targets, formats);
+    const want = plan
+      .map(
+        (s) => `${s.doc.id}/${s.format === "zip" ? "*" : s.target}/${s.format}`,
+      )
+      .sort();
+    expect(button("导出").disabled).toBe(!plan.length);
+    if (!plan.length) continue;
+    await act(async () => button("导出").click());
+    const got = [
+      ...vi
+        .mocked(exportOriginal)
+        .mock.calls.map(([d, f]) => `${d.id}/original/${f}`),
+      ...vi
+        .mocked(exportTranslatedPDF)
+        .mock.calls.map(([d]) => `${d.id}/translation/pdf`),
+      ...vi
+        .mocked(api.exportTranslation)
+        .mock.calls.map(([id, f]) => `${id}/translation/${f}`),
+      ...vi.mocked(exportMarkdownFile).mock.calls.map(([, name, f]) => {
+        const title = [...byTitle.keys()].find((t) =>
+          name.startsWith(`${t}-`),
+        )!;
+        return `${byTitle.get(title)!.id}/${fromFile[name.slice(title.length + 1)]}/${f}`;
+      }),
+      ...vi
+        .mocked(api.exportMarkdownArchive)
+        .mock.calls.map(([id]) => `${id}/*/zip`),
+    ].sort();
+    expect(got, `${targets.join()} × ${formats.join()}`).toEqual(want);
+    expect(activeDialog().querySelector('[role="alert"]')).toBeNull();
+  }
 });

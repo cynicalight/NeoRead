@@ -1109,7 +1109,14 @@ export function EPUBReadingView({
       }
     },
     pointer: (event: ReactPointerEvent<HTMLElement>, blockId: string) => {
-      if (!event.buttons && !dragging.current) hover("translation", blockId);
+      if (
+        !event.buttons &&
+        !dragging.current &&
+        !paragraphHover.current?.aiming(blockId, event, () =>
+          hover("translation", blockId),
+        )
+      )
+        hover("translation", blockId);
     },
     leave: (event?: { relatedTarget: EventTarget | null }) => {
       if (event && movesOntoToolbar(event)) return;

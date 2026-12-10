@@ -26,7 +26,7 @@ describe("layout boundary", () => {
         10,
         0,
         22,
-        0.4,
+        0.35,
         0,
         0,
         50,
@@ -116,7 +116,7 @@ it("does not merge neighboring figures with different captions", () => {
   );
 });
 
-it("does not absorb an adjacent uncaptioned chart into a narrow caption", () => {
+it("merges an uncaptioned chart beside a captioned one into one figure", () => {
   const r = decodeRegions(
     [
       3, 0.9, 52, 10, 71, 20, 0, 3, 0.9, 72, 10, 91, 20, 1, 7, 0.9, 51, 22, 71,
@@ -131,8 +131,29 @@ it("does not absorb an adjacent uncaptioned chart into a narrow caption", () => 
       bounds: { x: 0.52, y: 0.23, width: 0.18, height: 0.01 },
     },
   ]);
-  expect(blocks).toHaveLength(3);
-  expect(blocks.find((b) => b.members)?.bounds.width).toBeLessThan(0.22);
+  expect(blocks).toHaveLength(2);
+  expect(blocks.find((b) => b.members)?.members).toEqual([0, 1]);
+});
+
+it("merges panels across a panel letter but not across a numbered caption", () => {
+  const r = decodeRegions(
+    [
+      14, 0.9, 10, 10, 40, 40, 0, 7, 0.9, 42, 10, 45, 13, 1, 14, 0.9, 46, 10,
+      76, 40, 2, 7, 0.9, 10, 42, 76, 46, 3, 14, 0.9, 10, 48, 76, 80, 4,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, [
+    { text: "B", bounds: { x: 0.42, y: 0.1, width: 0.03, height: 0.03 } },
+    {
+      text: "Figure 1. Panels",
+      bounds: { x: 0.1, y: 0.42, width: 0.66, height: 0.04 },
+    },
+  ]);
+  const figures = blocks.filter((b) => b.label === "image");
+  expect(figures).toHaveLength(2);
+  expect(figures[0]?.bounds.width).toBeCloseTo(0.66);
 });
 
 it("expands a grouped crop to include full subfigure captions", () => {
@@ -159,7 +180,7 @@ it("expands a grouped crop to include full subfigure captions", () => {
   expect(blocks[0].bounds.width).toBeCloseTo(0.31);
 });
 
-it("chains weak stacked panels above a two-column caption into one figure", () => {
+it("keeps a whole-figure box above a two-column caption and drops the panels inside it", () => {
   const r = decodeRegions(
     [
       // A, B (weak), C stacked; a weak whole-figure box; a stray weak image.
@@ -170,7 +191,7 @@ it("chains weak stacked panels above a two-column caption into one figure", () =
     100,
     100,
   );
-  expect(r).toHaveLength(6);
+  expect(r).toHaveLength(7);
   const { blocks } = readingRegions(r, [
     {
       text: "Fig. 2 | Variation in Spike. A Entropy.",
@@ -182,10 +203,181 @@ it("chains weak stacked panels above a two-column caption into one figure", () =
     },
   ]);
   const figures = blocks.filter((b) => ["chart", "image"].includes(b.label));
-  expect(figures).toHaveLength(1);
-  expect(figures[0].members).toEqual([0, 1, 2]);
-  expect(figures[0].bounds.y).toBeCloseTo(0.06);
-  expect(figures[0].bounds.height).toBeCloseTo(0.75);
+  // The stray image scores above the panel threshold and stays on its own.
+  expect(figures).toHaveLength(2);
+  const [figure] = figures;
+  expect(figure?.members).toEqual([3]);
+  expect(figure?.bounds.y).toBeCloseTo(0.06);
+  expect(figure?.bounds.height).toBeCloseTo(0.76);
+  expect(figures[1]?.bounds.y).toBeCloseTo(0.9);
+});
+
+it("keeps a full-page figure", () => {
+  const r = decodeRegions([14, 0.9, 0, 0, 100, 98, 0], 100, 100);
+  expect(r).toHaveLength(1);
+});
+
+it("drops panels inside a confident figure box", () => {
+  const r = decodeRegions(
+    [
+      14, 0.6, 5, 5, 95, 60, 0, 3, 0.9, 10, 10, 50, 50, 1, 3, 0.9, 55, 10, 90,
+      50, 2,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, []);
+  expect(blocks).toHaveLength(1);
+  expect(blocks[0]?.bounds.width).toBeCloseTo(0.9);
+});
+
+it("keeps a low-score figure without a caption and drops the panels inside it", () => {
+  const r = decodeRegions(
+    [
+      14, 0.25, 0, 0, 100, 98, 0, 3, 0.9, 10, 10, 50, 50, 1, 3, 0.9, 55, 10, 90,
+      50, 2,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, []);
+  expect(blocks).toHaveLength(1);
+  expect(blocks[0]?.bounds.width).toBeCloseTo(1);
+});
+
+it("merges a grid of panels and a tall neighbour into one figure without a caption", () => {
+  const r = decodeRegions(
+    [
+      // 2×2 grid at the left, one tall panel spanning both rows on the right.
+      3, 0.9, 10, 10, 30, 30, 0, 3, 0.9, 32, 10, 52, 30, 1, 3, 0.9, 10, 32,
+      30, 52, 2, 3, 0.9, 32, 32, 52, 52, 3, 14, 0.9, 55, 10, 90, 52, 4,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, []);
+  expect(blocks).toHaveLength(1);
+  expect(blocks[0]?.members).toEqual([0, 1, 2, 3, 4]);
+  expect(blocks[0]?.bounds.width).toBeCloseTo(0.8);
+  expect(blocks[0]?.bounds.height).toBeCloseTo(0.42);
+});
+
+it("keeps panels apart when prose lies between them and drops icon-sized boxes", () => {
+  const r = decodeRegions(
+    [
+      14, 0.9, 10, 10, 90, 40, 0, 22, 0.9, 10, 42, 90, 50, 1, 14, 0.9, 10, 52,
+      90, 80, 2, 14, 0.9, 92, 2, 95, 5, 3,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, []);
+  expect(blocks.map((b) => b.label)).toEqual(["image", "text", "image"]);
+});
+
+it("merges irregular figure and table blocks with no text between them", () => {
+  const r = decodeRegions(
+    [
+      // Short chart, tall image beside it, table under the chart, prose below.
+      3, 0.9, 10, 10, 30, 20, 0, 14, 0.9, 35, 10, 90, 45, 1, 21, 0.9, 10, 25,
+      30, 60, 2, 22, 0.9, 10, 65, 90, 75, 3,
+    ],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, []);
+  expect(blocks.map((b) => b.label)).toEqual(["chart", "text"]);
+  expect(blocks[0]?.members).toEqual([0, 1, 2]);
+  expect(blocks[0]?.bounds.width).toBeCloseTo(0.8);
+  expect(blocks[0]?.bounds.height).toBeCloseTo(0.5);
+});
+
+it("keeps a weak numbered caption with its legend lines and drops weak panel letters", () => {
+  const r = decodeRegions(
+    [
+      3, 0.9, 10, 10, 90, 85, 0, 7, 0.3, 50, 12, 52, 14, 1, 7, 0.32, 10, 88,
+      90, 89.5, 2, 7, 0.23, 10, 89.6, 90, 92, 3, 24, 0.79, 10, 92.2, 90, 93.5,
+      4,
+    ],
+    100,
+    100,
+  );
+  const span = (text: string, y: number) => ({
+    text,
+    bounds: { x: 0.1, y, width: 0.6, height: 0.01 },
+  });
+  const { blocks } = readingRegions(r, [
+    { text: "B", bounds: { x: 0.505, y: 0.125, width: 0.01, height: 0.01 } },
+    span("Figure 1. Panels of a figure.", 0.882),
+    span("(A) First panel. (B) Second panel.", 0.9),
+    span("(C) Third panel.", 0.925),
+  ]);
+  const titles = blocks.filter((b) => b.label === "figure_title");
+  expect(titles).toHaveLength(1);
+  expect(titles[0]?.text).toBe(
+    "Figure 1. Panels of a figure. (A) First panel. (B) Second panel. (C) Third panel.",
+  );
+});
+
+it("treats a footnote that starts with Figure N as a caption and keeps its weak legend lines", () => {
+  const r = decodeRegions(
+    [
+      // Caption and (A) as footnotes; weak (B)/(C) footnote; weak stray text.
+      14, 0.9, 10, 10, 90, 70, 0, 10, 0.7, 8, 79, 72, 80.5, 1, 10, 0.7, 8, 80.6,
+      89, 82.5, 2, 10, 0.48, 8, 83, 83, 85, 3, 22, 0.3, 8, 90, 50, 92, 4,
+    ],
+    100,
+    100,
+  );
+  const span = (text: string, y: number) => ({
+    text,
+    bounds: { x: 0.08, y, width: 0.6, height: 0.008 },
+  });
+  const { blocks } = readingRegions(r, [
+    span("Figure 2. Splicing patterns.", 0.792),
+    span("(A) Donor sites.", 0.812),
+    span("(B) Classes. (C) Motifs.", 0.832),
+  ]);
+  expect(blocks.map((b) => b.label)).toEqual(["image", "figure_title"]);
+  expect(blocks[1]?.text).toBe(
+    "Figure 2. Splicing patterns. (A) Donor sites. (B) Classes. (C) Motifs.",
+  );
+});
+
+it("treats a weak running head in the top margin as a header over a title box", () => {
+  const r = decodeRegions(
+    [
+      // "Article" logo: title 0.44 and header 0.24 on the same spot; prose.
+      17, 0.44, 73, 6, 91, 10, 0, 12, 0.24, 73, 6.1, 91, 10.2, 1, 22, 0.9, 10,
+      20, 90, 40, 2,
+    ],
+    100,
+    100,
+  );
+  expect(r.map((b) => b.label)).toEqual(["header", "text"]);
+});
+
+it("ignores unclaimed text beside a running head but keeps body lines below it", () => {
+  const r = decodeRegions(
+    [12, 0.9, 10, 2, 60, 5, 0, 22, 0.9, 10, 20, 90, 40, 1],
+    100,
+    100,
+  );
+  const { unmatched } = readingRegions(r, [
+    { text: "Article", bounds: { x: 0.73, y: 0.03, width: 0.1, height: 0.02 } },
+    { text: "Top line", bounds: { x: 0.1, y: 0.07, width: 0.3, height: 0.02 } },
+  ]);
+  expect(unmatched).toBe("Top line");
+});
+
+it("keeps two neighbouring tables apart", () => {
+  const r = decodeRegions(
+    [21, 0.9, 10, 10, 45, 40, 0, 21, 0.9, 55, 10, 90, 40, 1],
+    100,
+    100,
+  );
+  const { blocks } = readingRegions(r, []);
+  expect(blocks.map((b) => b.label)).toEqual(["table", "table"]);
 });
 
 it("keeps OCR geometry with final asset, caption, contents row and unmatched line assignment", () => {
@@ -208,7 +400,7 @@ it("keeps OCR geometry with final asset, caption, contents row and unmatched lin
   const secondRow = span("System calls", 0.15, 0.5, 0.2);
   const upperUnassigned = span("Outside every region", 0.6, 0.1, 0.25);
   const lowerUnassigned = span("Still selectable", 0.15, 0.7, 0.25);
-  const nativeUnassigned = span("Native header", 0.16, 0.01, 0.23);
+  const nativeUnassigned = span("Native line", 0.16, 0.8, 0.23);
   const ocr = [
     lowerUnassigned,
     secondRow,
@@ -409,6 +601,36 @@ describe("equation numbers", () => {
     expect(blocks[1].bounds.height).toBeCloseTo(0.014);
     expect(blocks[2].bounds.x + blocks[2].bounds.width).toBeCloseTo(0.88);
     expect(unmatched).toBe("");
+  });
+
+  it("keeps a formula on the page when an invisible copy of its number runs past the edge", () => {
+    const { blocks } = readingRegions(
+      [
+        region("text", 0, 0.1, 0.2, 0.8, 0.04),
+        region("display_formula", 1, 0.47, 0.3, 0.43, 0.014),
+      ],
+      [
+        span(prose, 0.1, 0.2, 0.8),
+        span("(8)", 0.92, 0.301, 0.02),
+        span("(8", 0.991, 0.302, 0.013),
+      ],
+    );
+    expect(blocks.map((b) => b.label)).toEqual(["text", "display_formula"]);
+    const { x, width } = blocks[1]!.bounds;
+    expect(x + width).toBeCloseTo(0.94);
+  });
+
+  it("clips a split paragraph line that runs past the page edge", () => {
+    const { blocks } = readingRegions(
+      [region("content", 0, 0.1, 0.2, 0.85, 0.04)],
+      [
+        span("first line of the paragraph", 0.1, 0.2, 0.8),
+        span("second line that runs past the edge", 0.1, 0.22, 0.905),
+      ],
+    );
+    expect(blocks).toHaveLength(2);
+    const { x, width } = blocks[1]!.bounds;
+    expect(x + width).toBeCloseTo(1);
   });
 
   it("extends a long formula down to its number wrapped onto the next line", () => {

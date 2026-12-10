@@ -59,12 +59,37 @@ export function intersection(a: Box, b: Box) {
     Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
   );
 }
-const minimumConfidence = 0.5;
-// Dense plots, embeddings and structures often score below the general
-// threshold. readingRegions keeps such panels only inside a captioned figure.
-// The reading settings adjust the panel threshold within 0.2–0.5.
-export const defaultPanelConfidence = 0.25;
+const minimumConfidence = 0.4;
+// Chart/image panels and figure captions have their own threshold (reading
+// settings, 0.2–0.5): dense plots, embeddings and structures often score
+// low, and so do long captions and their legend lines. readingRegions keeps a
+// weak caption box only as a numbered caption or a legend line under one.
+export const defaultPanelConfidence = 0.2;
 const isPanel = (label: string) => label === "chart" || label === "image";
+const captionLabels: Record<string, true> = {
+  figure_title: true,
+  footnote: true,
+  vision_footnote: true,
+};
+// Journal logos and running heads in the page margins often score low or
+// come out as titles or images. In these bands, a weak header/footer box is
+// enough, wins over content boxes on the same spot, and text no box claims is
+// page decoration.
+const marginConfidence = 0.2;
+const decorationLabels: Record<string, true> = {
+  header: true,
+  header_image: true,
+  footer: true,
+  footer_image: true,
+  number: true,
+};
+function inPageMargin(b: Box) {
+  return b.y + b.height <= 0.11 || b.y >= 0.93;
+}
+function overlapRatio(a: Box, b: Box) {
+  const shared = intersection(a, b);
+  return shared / (a.width * a.height + b.width * b.height - shared);
+}
 // Match PaddleX postprocessing: confidence filtering and per-class/cross-class NMS.
 export function decodeRegions(
   data: ArrayLike<number>,
@@ -78,10 +103,10 @@ export function decodeRegions(
       { length: 7 },
       (_, n) => Number(data[i + n]),
     );
+    const label = cls === undefined ? undefined : labels[cls];
     if (
       ![cls, confidence, x1, y1, x2, y2, order].every(Number.isFinite) ||
-      !labels[cls] ||
-      confidence < (isPanel(labels[cls]) ? panelConfidence : minimumConfidence)
+      !label
     )
       continue;
     const x = Math.max(0, Math.min(1, x1 / width));
@@ -93,39 +118,33 @@ export function decodeRegions(
       height: Math.max(0, Math.min(1, y2 / height) - y),
     };
     if (bounds.width <= 0 || bounds.height <= 0) continue;
-    if (labels[cls] === "image" && bounds.width * bounds.height > 0.9) continue;
-    boxes.push({ label: labels[cls], confidence, order, bounds });
+    const threshold =
+      isPanel(label) || captionLabels[label]
+        ? panelConfidence
+        : decorationLabels[label] && inPageMargin(bounds)
+          ? marginConfidence
+          : minimumConfidence;
+    if (confidence < threshold) continue;
+    boxes.push({ label, confidence, order, bounds });
   }
+  const decorations = boxes.filter(
+    (b) => decorationLabels[b.label] && inPageMargin(b.bounds),
+  );
   const kept: Region[] = [];
   for (const b of boxes.sort((a, b) => b.confidence - a.confidence)) {
     if (
-      kept.some((a) => {
-        const shared = intersection(a.bounds, b.bounds);
-        const union =
-          a.bounds.width * a.bounds.height +
-          b.bounds.width * b.bounds.height -
-          shared;
-        return shared / union > (a.label === b.label ? 0.6 : 0.98);
-      })
+      (!decorationLabels[b.label] &&
+        inPageMargin(b.bounds) &&
+        decorations.some((d) => overlapRatio(d.bounds, b.bounds) > 0.8)) ||
+      kept.some(
+        (a) =>
+          overlapRatio(a.bounds, b.bounds) > (a.label === b.label ? 0.6 : 0.98),
+      )
     )
       continue;
     kept.push(b);
   }
-  // A weak box spanning a whole figure duplicates the panels detected in it.
-  return kept
-    .filter(
-      (b) =>
-        b.confidence >= minimumConfidence ||
-        !isPanel(b.label) ||
-        !kept.some(
-          (a) =>
-            a !== b &&
-            isPanel(a.label) &&
-            intersection(a.bounds, b.bounds) >
-              0.8 * a.bounds.width * a.bounds.height,
-        ),
-    )
-    .sort((a, b) => a.order - b.order);
+  return kept.sort((a, b) => a.order - b.order);
 }
 /**
  * The model boxes a bibliography as a whole and each entry inside it. Maps
@@ -482,6 +501,7 @@ function retainOcrLines(
   }
 }
 const mainCaption = /^(?:figure|fig\.?|table)\s*\d+[\s:.]/i;
+const legendLine = /^\([A-Za-z]\)/;
 function union(boxes: Box[]): Box {
   const x = Math.min(...boxes.map((b) => b.x)),
     y = Math.min(...boxes.map((b) => b.y));
@@ -538,8 +558,13 @@ function attachFormulaNumbers<T extends ReadingRegion>(
 ): T[] {
   const formulas = regions.filter((r) => r.label === "display_formula");
   if (!formulas.length) return regions;
+  // Text past the page edge is often an invisible copy of the page's text;
+  // it is no equation number and would stretch the crop off the page.
   const loose: NumberCandidate[] = readingLines(
-    partitionText(regions, spans).unmatched,
+    partitionText(regions, spans).unmatched.filter(
+      ({ bounds: b }) =>
+        b.x >= 0 && b.y >= 0 && b.x + b.width <= 1 && b.y + b.height <= 1,
+    ),
   ).map((line) => ({
     label: "text",
     bounds: union(line.map((s) => s.bounds)),
@@ -655,15 +680,181 @@ function attachFormulaNumbers<T extends ReadingRegion>(
       return boxes ? { ...r, bounds: union(boxes) } : r;
     });
 }
-// Inline symbols remain in their paragraph. Group panels only when a nearby
-// numbered caption provides evidence that they belong to one figure; panels
-// stacked above the caption join through their adjacent grouped neighbours.
+// Block bounds stay on the page: span boxes may run past its edge. A block
+// wholly outside it shows nothing on the page and is not kept.
+function clampToPage(blocks: ReadingRegion[]) {
+  const kept: ReadingRegion[] = [];
+  for (const b of blocks) {
+    const { x, y, width, height } = b.bounds;
+    if (x >= 0 && y >= 0 && x + width <= 1 && y + height <= 1) {
+      kept.push(b);
+      continue;
+    }
+    const left = Math.max(0, x),
+      top = Math.max(0, y);
+    const clipped = {
+      x: left,
+      y: top,
+      width: Math.min(1, x + width) - left,
+      height: Math.min(1, y + height) - top,
+    };
+    if (clipped.width > 0 && clipped.height > 0)
+      kept.push({ ...b, bounds: clipped });
+  }
+  return kept;
+}
+// Panels smaller than this share of the page are icons or checkboxes.
+const minimumPanelArea = 0.005;
+// Prose, numbered captions and other content blocks separate figures; panel
+// letters (unnumbered figure_title), labels inside a figure (vision_footnote)
+// and page furniture do not.
+const figureSeparators: Record<string, true> = {
+  abstract: true,
+  algorithm: true,
+  content: true,
+  display_formula: true,
+  doc_title: true,
+  footnote: true,
+  paragraph_title: true,
+  reference: true,
+  reference_content: true,
+  text: true,
+};
+/**
+ * Merges the blocks of one figure. A figure boxed as a whole replaces the
+ * blocks inside it; then any two chart/image/table blocks on the page join
+ * when the box around both holds no separator, repeating until nothing more
+ * does. Tables join only a group that holds a chart or image, so two tables
+ * stay apart, and side-by-side figures above their own numbered captions
+ * stay apart.
+ */
+function mergeFigurePanels(regions: Region[], captions: Box[]) {
+  const area = (b: Box) => b.width * b.height;
+  const joinable = regions.filter(
+    (r) =>
+      (isPanel(r.label) || r.label === "table") &&
+      area(r.bounds) >= minimumPanelArea,
+  );
+  let figures: (Region & { members: number[] })[] = joinable
+    .filter(
+      (b) =>
+        !joinable.some(
+          (a) =>
+            a !== b &&
+            area(a.bounds) > area(b.bounds) &&
+            intersection(a.bounds, b.bounds) > 0.8 * area(b.bounds),
+        ),
+    )
+    .map((r) => ({ ...r, members: [r.order] }));
+  const separators = regions.filter(
+    (r) =>
+      figureSeparators[r.label] ||
+      (r.label === "figure_title" && captions.includes(r.bounds)),
+  );
+  const captionBelow = (b: Box) =>
+    captions.find((c) => {
+      const gap = c.y - b.y - b.height;
+      const center = c.x + c.width / 2;
+      return (
+        gap >= -0.01 && gap <= 0.12 && center >= b.x && center <= b.x + b.width
+      );
+    });
+  const joins = (a: Region, b: Region) => {
+    if (a.label === "table" && b.label === "table") return false;
+    const below = captionBelow(a.bounds);
+    if (below && captionBelow(b.bounds) && captionBelow(b.bounds) !== below)
+      return false;
+    const box = union([a.bounds, b.bounds]);
+    // Edges of neighbouring text boxes may touch the figure's box.
+    return !separators.some(
+      (r) => intersection(r.bounds, box) > 0.1 * area(r.bounds),
+    );
+  };
+  for (let joined = true; joined; ) {
+    joined = false;
+    search: for (const a of figures)
+      for (const b of figures) {
+        if (a === b || !joins(a, b)) continue;
+        const first = a.order <= b.order ? a : b;
+        figures = [
+          ...figures.filter((r) => r !== a && r !== b),
+          {
+            ...first,
+            // A group with a chart or image is a figure, not a table.
+            label: a.label === "table" ? b.label : a.label,
+            bounds: union([a.bounds, b.bounds]),
+            confidence: Math.min(a.confidence, b.confidence),
+            members: [...a.members, ...b.members].sort((x, y) => x - y),
+          },
+        ];
+        joined = true;
+        break search;
+      }
+  }
+  return [
+    ...regions.filter((r) => !isPanel(r.label) && !joinable.includes(r)),
+    ...figures.map(({ members, ...r }) =>
+      members.length > 1 ? { ...r, members } : r,
+    ),
+  ].sort((a, b) => a.order - b.order);
+}
+// Inline symbols remain in their paragraph. Blocks of one figure merge when
+// no text lies between them; a nearby numbered caption then attaches its text.
 export function readingRegions(
   raw: Region[],
   spans: TextSpan[],
   ocr?: ReadonlySet<TextSpan>,
 ) {
-  const regions = raw.filter((r) => r.label !== "inline_formula");
+  const kept = raw.filter((r) => r.label !== "inline_formula");
+  const { texts } = assignText(kept, spans);
+  // A numbered caption absorbs the legend lines right below it, whether the
+  // model calls them titles, footnotes or figure labels. Captions often come
+  // out as footnotes; they become figure titles here.
+  const absorbed = new Set<Region>();
+  const captionBoxes = new Map<Region, Box>();
+  kept.forEach((caption, i) => {
+    if (
+      (caption.label !== "figure_title" && caption.label !== "footnote") ||
+      !mainCaption.test(texts[i] ?? "")
+    )
+      return;
+    let box = caption.bounds;
+    for (let grown = true; grown; ) {
+      grown = false;
+      kept.forEach((r, j) => {
+        const b = r.bounds;
+        if (
+          r === caption ||
+          absorbed.has(r) ||
+          !captionLabels[r.label] ||
+          mainCaption.test(texts[j] ?? "") ||
+          // Panel letters under a caption belong to the next figure.
+          (r.label !== "footnote" && !legendLine.test(texts[j] ?? "")) ||
+          b.y < box.y ||
+          b.y > box.y + box.height + 0.015 ||
+          Math.min(b.x + b.width, box.x + box.width) - Math.max(b.x, box.x) <
+            0.5 * b.width
+        )
+          return;
+        box = union([box, b]);
+        absorbed.add(r);
+        grown = true;
+      });
+    }
+    captionBoxes.set(caption, box);
+  });
+  const regions: (Region & { members?: number[] })[] = mergeFigurePanels(
+    kept.flatMap((r): Region[] => {
+      if (absorbed.has(r)) return [];
+      const box = captionBoxes.get(r);
+      if (box) return [{ ...r, label: "figure_title", bounds: box }];
+      // Weak caption boxes outside a numbered caption are panel letters or noise.
+      return captionLabels[r.label] && r.confidence < minimumConfidence
+        ? []
+        : [r];
+    }),
+    [...captionBoxes.values()],
+  );
   const assigned = assignText(regions, spans);
   const entries: ReadingRegion[] = regions.map((r, i) => ({
     ...r,
@@ -797,17 +988,13 @@ export function readingRegions(
       bounds,
       order: Math.min(...members.map((r) => r.order)),
       confidence: Math.min(...assets.map((r) => r.confidence)),
-      members: members.map((r) => r.order),
+      members: members.flatMap((r) => r.members ?? [r.order]),
     });
   }
   const composed = attachFormulaNumbers(
     orderPageBlocks(
       [
-        ...entries.filter(
-          (r) =>
-            !consumed.has(r) &&
-            !(isPanel(r.label) && r.confidence < minimumConfidence),
-        ),
+        ...entries.filter((r) => !consumed.has(r)),
         ...merged,
       ].sort((a, b) => a.order - b.order),
     ),
@@ -888,13 +1075,35 @@ export function readingRegions(
     pieces[Math.min(...inner)] = entries;
   }
   const blocks = pieces.flat();
-  if (!ocr || !final.unmatched.length)
-    return { blocks, unmatched: joinSpans(final.unmatched) };
+  // Text no block claims beside the running heads or footers (a logo, a
+  // journal name) is page decoration. Body lines the model missed near the
+  // page edge lie beyond them and stay.
+  const marginRows = blocks.filter(
+    (r) => decorationLabels[r.label] && inPageMargin(r.bounds),
+  );
+  const headEnd = Math.max(
+    ...marginRows
+      .filter((r) => r.bounds.y < 0.5)
+      .map((r) => r.bounds.y + r.bounds.height),
+  );
+  const footStart = Math.min(
+    ...marginRows.filter((r) => r.bounds.y >= 0.5).map((r) => r.bounds.y),
+  );
+  const unclaimed = final.unmatched.filter(
+    (s) =>
+      s.bounds.y + s.bounds.height > headEnd + 0.005 &&
+      s.bounds.y < footStart - 0.005,
+  );
+  if (!ocr || !unclaimed.length)
+    return {
+      blocks: clampToPage(blocks),
+      unmatched: joinSpans(unclaimed),
+    };
 
   // Give unassigned OCR lines real text blocks without renumbering composed
   // blocks or repeating the same text in the unmatched Markdown section.
   const native: TextSpan[] = [];
-  for (const line of readingLines(final.unmatched).flat()) {
+  for (const line of readingLines(unclaimed).flat()) {
     if (!ocr.has(line)) {
       native.push(line);
       continue;
@@ -910,5 +1119,5 @@ export function readingRegions(
       ocrLines: [line],
     });
   }
-  return { blocks, unmatched: spanText(native) };
+  return { blocks: clampToPage(blocks), unmatched: spanText(native) };
 }

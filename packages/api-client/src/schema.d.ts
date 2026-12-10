@@ -3811,6 +3811,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/export/epub": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download the original EPUB with the edited table of contents
+         * @description Without navigation the original entries are copied unchanged. With navigation the nav document and NCX are rewritten from it, and bookmark blocks get an id anchor in their chapter (an existing element id is reused). The stored original is never modified.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        navigation?: components["schemas"]["EPUBExportEntry"][] | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description EPUB download */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/epub+zip": string;
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/conversions": {
         parameters: {
             query?: never;
@@ -6806,6 +6862,13 @@ export interface components {
         };
         Error: {
             error: string;
+        };
+        EPUBExportEntry: {
+            label: string;
+            /** @description Publication path with an optional fragment; empty for a heading without a link */
+            href: string;
+            blockId?: string;
+            children?: components["schemas"]["EPUBExportEntry"][];
         };
         ProcessingStage: {
             /** @enum {unknown} */

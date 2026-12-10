@@ -3,11 +3,13 @@ import type { Annotation, PDFBlock } from "@neoread/core";
 import { api } from "@neoread/api";
 import { saveExportBlob } from "./download";
 import { annotatedPDFBlob } from "./annotated-pdf-export";
+import { originalEPUBBlob } from "./original-epub-export";
 import { paper } from "./papers/fixtures";
 import {
   selectedNotesMarkdown,
   exportOriginal,
   exportMarkdownFile,
+  exportPlan,
   originalMarkdown,
 } from "./document-export";
 vi.mock("@neoread/api", () => ({
@@ -20,6 +22,7 @@ vi.mock("./download", async (original) => ({
   fileTitle: (s: string) => s,
 }));
 vi.mock("./annotated-pdf-export", () => ({ annotatedPDFBlob: vi.fn() }));
+vi.mock("./original-epub-export", () => ({ originalEPUBBlob: vi.fn() }));
 afterEach(() => {
   vi.clearAllMocks();
   vi.unstubAllGlobals();
@@ -52,37 +55,44 @@ it("downloads the original PDF with its annotations written in", async () => {
   vi.mocked(annotatedPDFBlob).mockResolvedValue(blob);
   const signal = new AbortController().signal;
   await exportOriginal(doc, "pdf", signal, true);
-  expect(annotatedPDFBlob).toHaveBeenCalledWith(doc, signal);
+  expect(annotatedPDFBlob).toHaveBeenCalledWith(doc, signal, true);
   expect(saveExportBlob).toHaveBeenCalledWith(blob, "Title-原文.pdf", signal);
   expect(api.blocks).not.toHaveBeenCalled();
 });
-it("downloads the untouched original PDF when annotations are excluded", async () => {
+it("passes excluded annotations on to the PDF copy", async () => {
   const blob = new Blob(["original bytes"], { type: "application/pdf" });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue({ ok: true, blob: async () => blob }),
-  );
+  vi.mocked(annotatedPDFBlob).mockResolvedValue(blob);
   const signal = new AbortController().signal;
   await exportOriginal(doc, "pdf", signal, false);
+  expect(annotatedPDFBlob).toHaveBeenCalledWith(doc, signal, false);
   expect(saveExportBlob).toHaveBeenCalledWith(blob, "Title-原文.pdf", signal);
-  expect(annotatedPDFBlob).not.toHaveBeenCalled();
 });
 it("does not save an original PDF returned after cancellation", async () => {
   const controller = new AbortController();
-  vi.stubGlobal(
-    "fetch",
-    vi.fn().mockResolvedValue({
-      ok: true,
-      blob: async () => {
-        controller.abort();
-        return new Blob(["late"]);
-      },
-    }),
-  );
+  vi.mocked(annotatedPDFBlob).mockImplementation(async () => {
+    controller.abort();
+    return new Blob(["late"]);
+  });
   await expect(
     exportOriginal(doc, "pdf", controller.signal, false),
   ).rejects.toMatchObject({ name: "AbortError" });
   expect(saveExportBlob).not.toHaveBeenCalled();
+});
+it("exports an original only as its own format", async () => {
+  const epub = { ...doc, type: "epub" as const };
+  const blob = new Blob(["epub"], { type: "application/epub+zip" });
+  vi.mocked(originalEPUBBlob).mockResolvedValue(blob);
+  const signal = new AbortController().signal;
+  await exportOriginal(epub, "epub", signal, true);
+  expect(originalEPUBBlob).toHaveBeenCalledWith(epub, signal);
+  expect(saveExportBlob).toHaveBeenCalledWith(blob, "Title-原文.epub", signal);
+  await expect(exportOriginal(epub, "pdf", signal, true)).rejects.toThrow(
+    "原件不是 PDF",
+  );
+  await expect(exportOriginal(doc, "epub", signal, true)).rejects.toThrow(
+    "原件不是 EPUB",
+  );
+  expect(annotatedPDFBlob).not.toHaveBeenCalled();
 });
 it("exports EPUB source Markdown using the same cancellation signal", async () => {
   vi.mocked(api.epubBlocks).mockResolvedValue([
@@ -146,3 +156,65 @@ it("cancels annotation PDF rendering without downloading a late native result", 
   expect(cancel).toHaveBeenCalledOnce();
   expect(saveExportBlob).not.toHaveBeenCalled();
 });
+
+const subsets = <T>(items: readonly T[]): T[][] =>
+  items.reduce<T[][]>(
+    (all, item) => [...all, ...all.map((set) => [...set, item])],
+    [[]],
+  );
+const allTargets = [
+  "original",
+  "translation",
+  "annotations",
+  "paperNote",
+  "chat",
+] as const;
+const allFormats = ["pdf", "epub", "markdown", "zip"] as const;
+const mixes = {
+  pdf: [paper({ id: "a", type: "pdf" })],
+  epub: [paper({ id: "b", type: "epub" })],
+  mixed: [
+    paper({ id: "a", type: "pdf" }),
+    paper({ id: "b", type: "epub" }),
+    paper({ id: "c", type: "pdf" }),
+  ],
+};
+it.each(Object.entries(mixes))(
+  "plans the right files for every content and format choice (%s)",
+  (_, documents) => {
+    for (const targets of subsets(allTargets))
+      for (const formats of subsets(allFormats)) {
+        const plan = exportPlan(documents, targets, formats);
+        const key = (s: (typeof plan)[number]) =>
+          `${s.doc.id}/${s.format === "zip" ? "*" : s.target}/${s.format}`;
+        // No file is planned twice.
+        expect(new Set(plan.map(key)).size).toBe(plan.length);
+        for (const doc of documents) {
+          const steps = plan.filter((s) => s.doc === doc);
+          // A ZIP bundles the whole selection once per document.
+          expect(steps.filter((s) => s.format === "zip")).toHaveLength(
+            formats.includes("zip") && targets.length ? 1 : 0,
+          );
+          for (const target of targets)
+            for (const format of formats) {
+              if (format === "zip") continue;
+              const planned = steps.some(
+                (s) => s.target === target && s.format === format,
+              );
+              // Originals keep their format (or become Markdown); everything
+              // else is Markdown or PDF; EPUB is only ever an EPUB original.
+              const expected =
+                target === "original"
+                  ? format === "markdown" || format === doc.type
+                  : format !== "epub";
+              expect(planned, `${doc.type} ${target} ${format}`).toBe(expected);
+            }
+          // Nothing outside the selection.
+          for (const s of steps) {
+            expect(targets).toContain(s.target);
+            expect(formats).toContain(s.format);
+          }
+        }
+      }
+  },
+);

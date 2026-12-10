@@ -30,8 +30,9 @@ import {
   selectedNotesMarkdown,
   exportMarkdownFile,
   exportOriginal,
+  exportPlan,
   type AnnotationExportKind,
-  type ExportFormat,
+  type ExportChoice,
   type ExportTarget,
 } from "./document-export";
 import { pickedStyle } from "./picked";
@@ -47,9 +48,10 @@ const sourceRow: ExportTarget[] = ["original", "translation"];
 const noteRow: ExportTarget[] = ["annotations", "paperNote", "chat"];
 const formatLabels = {
   pdf: "PDF",
+  epub: "EPUB",
   markdown: "Markdown",
   zip: "含图ZIP",
-} satisfies Record<ExportFormat | "zip", string>;
+} satisfies Record<ExportChoice, string>;
 const pressedStyle = `flex-1 ${pickedStyle}`;
 type DialogFormat = keyof typeof formatLabels;
 const isSource = (target: ExportTarget): target is "original" | "translation" =>
@@ -86,9 +88,16 @@ export function ExportDocumentDialog({
 }) {
   const [doc] = documents;
   const batch = documents.length > 1;
+  const formatOptions: DialogFormat[] = [
+    ...(documents.some((d) => d.type === "pdf") ? (["pdf"] as const) : []),
+    ...(documents.some((d) => d.type === "epub") ? (["epub"] as const) : []),
+    "markdown",
+    "zip",
+  ];
   const [kinds, setKinds] = useState(savedKinds);
   const [targets, setTargets] = useState<ExportTarget[]>(["original"]);
   const [formats, setFormats] = useState<DialogFormat[]>(["markdown"]);
+  const plan = exportPlan(documents, targets, formats);
   const [originalAnnotations, setOriginalAnnotations] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -241,7 +250,7 @@ export function ExportDocumentDialog({
   const save = async (action: "download" | "copy") => {
     if (
       (action === "download"
-        ? !formats.length
+        ? !plan.length
         : batch || !noteTargets.length) ||
       !targets.length ||
       request.current ||
@@ -293,9 +302,10 @@ export function ExportDocumentDialog({
       for (const doc of documents) {
         const notesFor = notesLoader(doc, controller.signal);
         for (const selection of targets) {
-          for (const format of formats) {
+          for (const { format } of plan.filter(
+            (step) => step.doc === doc && step.target === selection,
+          )) {
             if (controller.signal.aborted) return;
-            if (format === "zip" && selection !== targets[0]) continue;
             const requestId = crypto.randomUUID();
             const started = performance.now();
             const report = (stage: string) =>
@@ -355,7 +365,7 @@ export function ExportDocumentDialog({
                 delivery = await exportMarkdownFile(
                   markdown,
                   `${fileTitle(doc.title)}-${selection === "paperNote" ? "论文笔记" : targetLabels[selection]}`,
-                  format,
+                  format === "pdf" ? "pdf" : "markdown",
                   controller.signal,
                 );
               }
@@ -529,16 +539,16 @@ export function ExportDocumentDialog({
         )}
         <Separator />
         <div
-          className="grid grid-cols-3 gap-2"
+          className={`grid gap-2 ${formatOptions.length > 3 ? "grid-cols-2" : "grid-cols-3"}`}
           role="group"
           aria-label="导出格式"
         >
-          {(Object.keys(formatLabels) as DialogFormat[]).map((format) => (
+          {formatOptions.map((format) => (
             <Toggle
               key={format}
               variant="outline"
               pressed={formats.includes(format)}
-              disabled={!!busy}
+              disabled={!!busy || (format === "epub" && !targets.includes("original"))}
               onPressedChange={(pressed) =>
                 setFormats((current) =>
                   pressed
@@ -584,7 +594,7 @@ export function ExportDocumentDialog({
           className="h-10 w-full gap-2 rounded-full"
           disabled={
             busy ||
-            !formats.length ||
+            !plan.length ||
             !targets.length ||
             annotationsUnavailable ||
             chatUnavailable

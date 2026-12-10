@@ -6,18 +6,41 @@ import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { annotatedPDF } from "./readers/pdf-export";
 import { figureNotes } from "./readers/figure-notes";
 
-/** A copy of the PDF with NeoRead's annotations and navigation written into it. */
-export async function annotatedPDFBlob(doc: Document, signal: AbortSignal) {
-  const [annotations, messages, navigation, blocks] = await Promise.all([
+/**
+ * A copy of the PDF with NeoRead's navigation (edited outline and bookmarks)
+ * written into it, plus its annotations when `marks` is set. Without either,
+ * the original bytes are returned unchanged.
+ */
+export async function annotatedPDFBlob(
+  doc: Document,
+  signal: AbortSignal,
+  includeMarks = true,
+) {
+  const [annotations, navigation] = await Promise.all([
     api.annotations(doc.id, signal),
-    api.messages(doc.id, signal),
     api.navigation(doc.id),
+  ]);
+  signal.throwIfAborted();
+  const marks = includeMarks
+    ? annotations.filter(
+        (a) => a.kind !== "bookmark" && a.location.type === "pdf",
+      )
+    : [];
+  const edited =
+    Object.keys(navigation.entries).length > 0 ||
+    annotations.some((a) => a.kind === "bookmark");
+  if (!marks.length && !edited) {
+    const response = await fetch(publicationURL(doc.id, "original.pdf"), {
+      signal,
+    });
+    if (!response.ok) throw new Error("原文读取失败，请重试");
+    return response.blob();
+  }
+  const [messages, blocks] = await Promise.all([
+    marks.length ? api.messages(doc.id, signal) : [],
     api.blocks(doc.id, signal),
   ]);
   signal.throwIfAborted();
-  const marks = annotations.filter(
-    (a) => a.kind !== "bookmark" && a.location.type === "pdf",
-  );
 
   // Loaded on demand so the library does not carry the PDF engine.
   const pdfjs = await import("pdfjs-dist");

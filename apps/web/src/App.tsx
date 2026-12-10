@@ -864,6 +864,7 @@ export function App() {
                           onUsage={setUsageDocument}
                           activeId={detail?.id}
                           onActivate={setDetailId}
+                          batchContainer={libraryBody}
                         />
                       ) : (
                         <div className="empty-state">

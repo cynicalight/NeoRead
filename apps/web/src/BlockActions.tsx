@@ -6,7 +6,8 @@ import { CopyButton } from "./CopyButton";
 /**
  * After the pointer leaves a block, its toolbar stays clickable this long, so
  * the pointer can cross a gap to reach it. Reaching the toolbar or the block
- * again keeps it; another block takes over at once.
+ * again keeps it; another block takes over at once, unless the pointer is
+ * still heading for the toolbar (`ToolbarAim`).
  */
 export const blockActionsHold = 320;
 let actionAnchor: SelectionAnchor | undefined;

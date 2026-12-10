@@ -2858,7 +2858,7 @@ it("opens picked papers together in document tabs and exits batch mode", async (
   await act(async () =>
     usePaperUI.getState().startPicking(docs.slice(0, 2).map((doc) => doc.id)),
   );
-  await act(async () => button("在标签页中打开").click());
+  await act(async () => button("打开").click());
   expect(openMany).toHaveBeenCalledOnce();
   expect(
     openMany.mock.calls[0][0].map((doc: Document) => doc.id).sort(),
