@@ -355,89 +355,82 @@ export function PaperAttachments({
           </Button>
         </div>
       ) : (
-        <>
-          {!items.length && (
-            <p className="paper-attachments-empty">
-              添加文件或链接，也可将文件拖到这里
-            </p>
-          )}
-          <ul className="m-0 list-none p-0">
-            {items.map((item) => (
-              <li key={item.id} className="paper-related-row">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="paper-related-item paper-attachment-item"
-                  disabled={busy}
-                  title={
-                    item.kind === "link"
+        <ul className="m-0 list-none p-0">
+          {items.map((item) => (
+            <li key={item.id} className="paper-related-row">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="paper-related-item paper-attachment-item"
+                disabled={busy}
+                title={
+                  item.kind === "link"
+                    ? item.url
+                    : `${item.filename} · ${attachmentSize(item.size)}`
+                }
+                aria-label={`${item.kind === "link" ? "打开链接" : attachmentPreviewKind(item) ? "预览附件" : "下载附件"} ${item.title}`}
+                onClick={() => openAttachment(doc, item)}
+              >
+                {item.kind === "link" ? <Link /> : <File />}
+                <span className="min-w-0 flex-1 text-left">
+                  <span className="block truncate">{item.title}</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">
+                    {item.kind === "link"
                       ? item.url
-                      : `${item.filename} · ${attachmentSize(item.size)}`
-                  }
-                  aria-label={`${item.kind === "link" ? "打开链接" : attachmentPreviewKind(item) ? "预览附件" : "下载附件"} ${item.title}`}
-                  onClick={() => openAttachment(doc, item)}
-                >
-                  {item.kind === "link" ? <Link /> : <File />}
-                  <span className="min-w-0 flex-1 text-left">
-                    <span className="block truncate">{item.title}</span>
-                    <span className="block truncate text-[11px] text-muted-foreground">
-                      {item.kind === "link"
-                        ? item.url
-                        : `${item.filename} · ${attachmentSize(item.size)}`}
-                    </span>
+                      : `${item.filename} · ${attachmentSize(item.size)}`}
                   </span>
-                  {item.kind === "link" ? (
-                    <ExternalLink className="text-muted-foreground" />
-                  ) : (
-                    <Paperclip className="text-muted-foreground" />
+                </span>
+                {item.kind === "link" ? (
+                  <ExternalLink className="text-muted-foreground" />
+                ) : (
+                  <Paperclip className="text-muted-foreground" />
+                )}
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  disabled={busy}
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={`附件菜单 ${item.title}`}
+                    />
+                  }
+                >
+                  <MoreHorizontal />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => openAttachment(doc, item)}>
+                    {item.kind === "link" ? <ExternalLink /> : <File />}
+                    {item.kind === "link"
+                      ? "打开链接"
+                      : attachmentPreviewKind(item)
+                        ? "预览"
+                        : "下载文件"}
+                  </DropdownMenuItem>
+                  {item.kind === "file" && attachmentPreviewKind(item) && (
+                    <DropdownMenuItem onClick={() => void download(item)}>
+                      <Download />
+                      下载文件
+                    </DropdownMenuItem>
                   )}
-                </Button>
-                <DropdownMenu>
-                  <DropdownMenuTrigger
-                    disabled={busy}
-                    render={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label={`附件菜单 ${item.title}`}
-                      />
-                    }
+                  <DropdownMenuItem onClick={() => edit(item)}>
+                    <Pencil />
+                    重命名
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => setRemoving(item)}
                   >
-                    <MoreHorizontal />
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => openAttachment(doc, item)}>
-                      {item.kind === "link" ? <ExternalLink /> : <File />}
-                      {item.kind === "link"
-                        ? "打开链接"
-                        : attachmentPreviewKind(item)
-                          ? "预览"
-                          : "下载文件"}
-                    </DropdownMenuItem>
-                    {item.kind === "file" && attachmentPreviewKind(item) && (
-                      <DropdownMenuItem onClick={() => void download(item)}>
-                        <Download />
-                        下载文件
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem onClick={() => edit(item)}>
-                      <Pencil />
-                      重命名
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      onClick={() => setRemoving(item)}
-                    >
-                      <Trash2 />
-                      移除附件…
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              </li>
-            ))}
-          </ul>
-        </>
+                    <Trash2 />
+                    移除附件…
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </li>
+          ))}
+        </ul>
       )}
       {!only && <AttachmentUploads doc={doc} />}
       <Dialog

@@ -4308,11 +4308,6 @@ textarea.paper-title-input {
   outline: 1px dashed var(--ring);
   outline-offset: 4px;
 }
-.paper-attachments-empty {
-  margin: 2px 0 0;
-  color: var(--muted-foreground);
-  font-size: 12px;
-}
 .paper-notes {
   min-width: 0;
 }
