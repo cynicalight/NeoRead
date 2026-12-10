@@ -61,7 +61,7 @@ func (s *Store) forkChatSession(ctx context.Context, sourceID string) (ChatSessi
 
 	// Only saved assistant messages mark completed turns. A newer live run or
 	// an unanswered user message does not move the fork boundary.
-	const transcript = `document_id IS NULL AND json_extract(body,'$.sessionId')=?`
+	const transcript = `document_id IS NULL AND json_extract(body,'$.sessionId')=?1`
 	var lastAnswer int64
 	err = tx.QueryRowContext(ctx, `SELECT rowid FROM messages WHERE `+transcript+`
 		AND json_extract(body,'$.role')='assistant' ORDER BY rowid DESC LIMIT 1`, sourceID).Scan(&lastAnswer)
@@ -91,17 +91,31 @@ func (s *Store) forkChatSession(ctx context.Context, sourceID string) (ChatSessi
 		}
 	}
 
-	// Materialize the generated IDs so each column ID and its JSON ID agree.
-	// Copy message payloads verbatim apart from identity and run provenance;
-	// Report drafts remain history, but folder approval and published artifacts stay with the source.
+	// Materialize IDs once so the column ID and JSON ID agree. Store applied
+	// steering as user-message history, preferring an existing history snapshot
+	// over the latest attempt. Execution state and approvals stay with the source.
 	if _, err = tx.ExecContext(ctx, `WITH ids AS MATERIALIZED (
 			SELECT rowid AS source_row, lower(hex(randomblob(16))) AS new_id
-			FROM messages WHERE `+transcript+` AND rowid<=?
+			FROM messages WHERE `+transcript+` AND rowid<=?2
+		), latest_runs AS (
+			SELECT json_extract(body,'$.userMessageId') AS user_id, max(rowid) AS run_row
+			FROM chat_runs WHERE session_id=?1 GROUP BY user_id
 		)
 		INSERT INTO messages(id,document_id,body,created_at)
 		SELECT ids.new_id,NULL,
-			json_set(json_remove(m.body,'$.artifactOrigin','$.chatRun','$.workbenchReportDraft.published','$.workbenchFolderPlan'),'$.id',ids.new_id,'$.sessionId',?),m.created_at
-		FROM ids JOIN messages m ON m.rowid=ids.source_row ORDER BY ids.source_row`, sourceID, lastAnswer, v.ID); err != nil {
+			json_patch(json_remove(m.body,'$.artifactOrigin','$.chatRun','$.workbenchReportDraft.published','$.workbenchFolderPlan'),
+				json_object('id',ids.new_id,'sessionId',?3,'appliedInstructions',json(NULLIF(
+					CASE WHEN json_extract(m.body,'$.role')='user' THEN (
+						SELECT json_group_array(json_patch(
+							json_object('id',json_extract(i.value,'$.id'),'text',json_extract(i.value,'$.text'),'status',?4),
+							json_object('createdAt',NULLIF(json_extract(i.value,'$.createdAt'),''))) ORDER BY i.key)
+						FROM json_each(COALESCE(NULLIF(json_extract(m.body,'$.appliedInstructions'),'[]'),json_extract(r.body,'$.instructions'))) AS i
+						WHERE json_extract(i.value,'$.status')=?4
+					) END,'[]')))), m.created_at
+		FROM ids JOIN messages AS m ON m.rowid=ids.source_row
+		LEFT JOIN latest_runs AS latest ON latest.user_id=m.id
+		LEFT JOIN chat_runs AS r ON r.rowid=latest.run_row AND json_extract(r.body,'$.documentId')=''
+		ORDER BY ids.source_row`, sourceID, lastAnswer, v.ID, instructionApplied); err != nil {
 		return ChatSession{}, err
 	}
 	if err = tx.Commit(); err != nil {

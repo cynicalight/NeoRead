@@ -9087,6 +9087,11 @@
                   "chatRun": {
                     "$ref": "#/components/schemas/ChatRun"
                   },
+                  "appliedInstructions": {
+                    "type": "array",
+                    "description": "Applied instructions inherited by this forked user message. Does not identify a runnable attempt.",
+                    "items": { "$ref": "#/components/schemas/ChatRunInstruction" }
+                  },
                   "id": { "type": "string" },
                   "documentId": { "type": "string" },
                   "role": { "enum": ["user", "assistant"] },

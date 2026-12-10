@@ -122,6 +122,107 @@ func TestForkWorkbenchChatSessionCopiesCompletedPrefix(t *testing.T) {
 	}
 }
 
+func TestForkWorkbenchChatSessionReplaysAppliedSteering(t *testing.T) {
+	s, _ := prepareConversationFixture(t)
+	workspace := registerWorkspaceTest(t, s, t.TempDir())
+	source := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, workspace.ID)
+	saveMessage := func(role, content string) string {
+		t.Helper()
+		m := Message{ID: id(), SessionID: source.ID, Role: role, Content: content}
+		if err := s.Store.saveMessage(m); err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	saveRun := func(userID, status string, instructions ...chatRunInstruction) {
+		t.Helper()
+		run := chatRunRecord{ChatRun: ChatRun{ID: id(), SessionID: source.ID, UserMessageID: userID, Provider: "api", Status: status, Instructions: instructions},
+			Checkpoint: &piCheckpoint{CanContinue: true}}
+		if _, err := s.Store.DB.Exec(`INSERT INTO chat_runs VALUES(?,?,?)`, run.ID, source.ID, jsonText(run)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	instruction := func(text, status string) chatRunInstruction {
+		return chatRunInstruction{ID: id(), Text: text, Status: status}
+	}
+	first := saveMessage("user", "EARLIER QUESTION")
+	saveRun(first, "cancelled", instruction("SUPERSEDED WITH NO APPLIED REPLACEMENT", instructionApplied))
+	saveRun(first, "completed")
+	saveMessage("assistant", "EARLIER ANSWER")
+	question := saveMessage("user", "STEERED QUESTION")
+	saveRun(question, "cancelled", instruction("SUPERSEDED WITH APPLIED REPLACEMENT", instructionApplied))
+	applied := []chatRunInstruction{
+		{ID: strings.Repeat("b", 32), Text: "FIRST APPLIED STEERING", Status: instructionApplied, CreatedAt: "2026-01-01T00:00:00Z"},
+		{ID: strings.Repeat("a", 32), Text: "SECOND APPLIED STEERING", Status: instructionApplied},
+	}
+	saveRun(question, "completed", applied[0], instruction("QUEUED STEERING", instructionQueued),
+		applied[1], instruction("REJECTED STEERING", instructionNotApplied))
+	saveMessage("assistant", "STEERED ANSWER")
+	pending := saveMessage("user", "PENDING QUESTION")
+	saveRun(pending, "running", instruction("APPLIED AFTER THE FORK BOUNDARY", instructionApplied))
+
+	forkFrom := func(sessionID string) string {
+		t.Helper()
+		fork := decodeBody[ChatSession](t, workspaceRequest(t, s, "POST", workspaceGlobalChatsPath+"/"+sessionID+"/fork", "", 201))
+		path := workspaceGlobalChatsPath + "/" + fork.ID
+		history := decodeBody[[]Message](t, workspaceRequest(t, s, "GET", path+"/messages", "", 200))
+		if len(history) != 4 {
+			t.Fatalf("unexpected fork history: %+v", history)
+		}
+		for i, m := range history {
+			var want []chatRunInstruction
+			if i == 2 {
+				want = applied
+			}
+			if m.ChatRun != nil || !reflect.DeepEqual(m.AppliedInstructions, want) {
+				t.Fatalf("message %d: run=%+v, instructions=%+v, want %+v", i, m.ChatRun, m.AppliedInstructions, want)
+			}
+		}
+		var runs int
+		if err := s.Store.DB.QueryRow(`SELECT count(*) FROM chat_runs WHERE session_id=?`, fork.ID).Scan(&runs); err != nil || runs != 0 {
+			t.Fatalf("fork contains run records: count=%d, err=%v", runs, err)
+		}
+		return fork.ID
+	}
+	repeated := forkFrom(forkFrom(source.ID))
+
+	upstream, calls := fakeAPI(t, func(int, apiCall) string { return "FOLLOW-UP ANSWER" })
+	const model = "plain"
+	config := AIConfig{Primary: "api", API: APIConnection{URL: upstream.URL + "/v1", Key: "sk-test"},
+		Models: map[string]string{"api": model}, APIModels: []string{model}}
+	passModels(&config, map[string]bool{model: false})
+	key := apiCapabilityKey(model)
+	capability := config.Capabilities[key]
+	capability.Tools, capability.ToolSchemaVersion = "passed", documentToolSchemaVersion
+	config.Capabilities[key] = capability
+	if err := s.writeAIConfig(config); err != nil {
+		t.Fatal(err)
+	}
+	run := decodeBody[ChatRun](t, workspaceRequest(t, s, "POST", workspaceGlobalChatsPath+"/"+repeated+"/chat",
+		`{"provider":"api","prompt":"FOLLOW-UP QUESTION","context":""}`, 202))
+	if finished := awaitRunTest(t, s, run); finished.Status != "completed" {
+		t.Fatalf("follow-up failed: %+v", finished.ChatRun)
+	}
+	requests := calls()
+	if len(requests) != 1 {
+		t.Fatalf("expected one model request, got %d", len(requests))
+	}
+	transcript := jsonText(requests[0].Messages)
+	previous := -1
+	for _, marker := range []string{"EARLIER QUESTION", "EARLIER ANSWER", "STEERED QUESTION", applied[0].Text, applied[1].Text, "STEERED ANSWER", "FOLLOW-UP QUESTION"} {
+		at := strings.Index(transcript, marker)
+		if at <= previous || strings.Count(transcript, marker) != 1 {
+			t.Fatalf("model input lost, repeated or reordered %q: %s", marker, transcript)
+		}
+		previous = at
+	}
+	for _, marker := range []string{"SUPERSEDED", "QUEUED STEERING", "REJECTED STEERING", "PENDING QUESTION", "APPLIED AFTER THE FORK BOUNDARY"} {
+		if strings.Contains(transcript, marker) {
+			t.Errorf("model input inherited %q", marker)
+		}
+	}
+}
+
 func TestForkWorkbenchChatSessionRejectsMissingCompletedAnswerAndDocumentScope(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	t.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", t.TempDir())

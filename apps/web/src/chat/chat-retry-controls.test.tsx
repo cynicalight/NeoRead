@@ -845,6 +845,59 @@ it("replays old Workbench output around multiple plain user supplements", async 
     .not.toContain("Δ");
 });
 
+it("shows inherited instructions before the saved fork answer without resuming the source run", async () => {
+  const createdAt = "2026-12-07T15:29:58.000Z";
+  const sessionId = "fork";
+  session = new ChatSession("", {
+    messages: async () => [
+      {
+        id: "copied-question",
+        sessionId,
+        documentId: "",
+        role: "user",
+        content: "原始问题",
+        createdAt,
+        appliedInstructions: [
+          { id: "first", text: "加入引用", status: "applied", createdAt },
+          { id: "second", text: "按主题分组", status: "applied" },
+        ],
+      },
+      {
+        id: "copied-answer",
+        sessionId,
+        documentId: "",
+        role: "assistant",
+        content: "保存的完整回答",
+        createdAt,
+        workTimeline: [{ kind: "reasoning", text: "已核对原文" }],
+      },
+    ],
+    stream: vi.fn(),
+  }, sessionId);
+  await act(async () => {
+    await session.load();
+    root.render(
+      <AssistantPanel
+        session={session}
+        empty={null}
+        extras={() => null}
+        references={() => null}
+        onRegenerate={() => {}}
+      />,
+    );
+  });
+
+  const rows = Array.from(host.querySelectorAll(".chat-message"));
+  expect(
+    rows.map((row) => row.querySelector(".chat-question")?.textContent),
+  ).toEqual(["原始问题", "加入引用", "按主题分组", undefined]);
+  expect(rows[1]?.querySelector("time")?.dateTime).toBe(createdAt);
+  expect(rows[3]?.getAttribute("data-message-id")).toBe("copied-answer");
+  expect(rows[3]?.textContent).toContain("保存的完整回答");
+  for (const label of ["继续", "重新生成", "恢复回答", "重新连接"])
+    expect(button(label)).toBeUndefined();
+});
+
 it("shows each older stopped turn's output without overriding a saved answer", async () => {
   const startedAt = "2026-12-07T15:29:58Z";
   const finishedAt = "2026-12-07T15:37:57Z";

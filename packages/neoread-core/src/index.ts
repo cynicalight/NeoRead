@@ -848,6 +848,8 @@ export interface Message {
   };
   workbenchFolderPlan?: WorkbenchFolderPlan;
   chatRun?: ChatRun;
+  /** History-only applied instructions inherited by a fork, not a managed run. */
+  appliedInstructions?: ChatRunInstruction[];
   webSources?: WebSource[];
   sessionId?: string;
   /** Provider-returned thinking, displayed separately and never added to answer context. */

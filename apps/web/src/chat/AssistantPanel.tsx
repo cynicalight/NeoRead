@@ -14,6 +14,7 @@ import { ArrowDown, BookOpen, CircleAlert, LoaderCircle } from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
 import type {
   ChatRun,
+  ChatRunInstruction,
   Message,
   ToolActivity,
 } from "@neoread/core";
@@ -112,6 +113,17 @@ function UserMessageBubble({
         timestamp={createdAt ? new Date(createdAt) : undefined}
       />
     </>
+  );
+}
+
+function InstructionBubble({ instruction }: { instruction: ChatRunInstruction }) {
+  return (
+    <div className="chat-message user">
+      <UserMessageBubble
+        content={instruction.text}
+        createdAt={instruction.createdAt}
+      />
+    </div>
   );
 }
 
@@ -450,16 +462,15 @@ export function AssistantPanel({
                                 : markdown(text))}
                         </div>
                       ) : null}
-                      <div className="chat-message user">
-                        <UserMessageBubble
-                          content={instruction.text}
-                          createdAt={instruction.createdAt}
-                        />
-                      </div>
+                      <InstructionBubble instruction={instruction} />
                     </Fragment>
                   );
                 })}
                 {messageRow}
+                {message?.role === "user" &&
+                  message.appliedInstructions?.map((instruction) => (
+                    <InstructionBubble key={instruction.id} instruction={instruction} />
+                  ))}
               </Fragment>
             );
           })}

@@ -241,13 +241,29 @@ func (r *ChatRun) settleInterruptedInstructions() {
 // run before filtering instructions, even when it has no applied instructions.
 func (s *Store) appliedChatInstructions(ctx context.Context, documentID, sessionID string, history []Message) (map[string][]string, error) {
 	var users []string
+	var applied map[string][]string
 	for _, m := range history {
-		if m.Role == "user" {
+		if m.Role != "user" {
+			continue
+		}
+		// Forked turns carry their applied instructions as history, not as
+		// new attempts. Don't look up the same instructions in run records.
+		if len(m.AppliedInstructions) == 0 {
 			users = append(users, m.ID)
+			continue
+		}
+		for _, instruction := range m.AppliedInstructions {
+			if instruction.Status != instructionApplied {
+				continue
+			}
+			if applied == nil {
+				applied = make(map[string][]string)
+			}
+			applied[m.ID] = append(applied[m.ID], instruction.Text)
 		}
 	}
 	if len(users) == 0 {
-		return nil, nil
+		return applied, nil
 	}
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT json_extract(r.body,'$.userMessageId'), json_extract(i.value,'$.text')
@@ -264,7 +280,6 @@ func (s *Store) appliedChatInstructions(ctx context.Context, documentID, session
 		return nil, err
 	}
 	defer rows.Close()
-	var applied map[string][]string
 	for rows.Next() {
 		var userID, text string
 		if err := rows.Scan(&userID, &text); err != nil {

@@ -7668,6 +7668,8 @@ export interface components {
             libraries?: components["schemas"]["ChatLibraries"];
             documentIds?: components["schemas"]["ChatDocumentIds"];
             chatRun?: components["schemas"]["ChatRun"];
+            /** @description Applied instructions inherited by this forked user message. Does not identify a runnable attempt. */
+            appliedInstructions?: components["schemas"]["ChatRunInstruction"][];
             id: string;
             documentId: string;
             /** @enum {unknown} */

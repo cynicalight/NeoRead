@@ -77,6 +77,7 @@ type Message struct {
 	WorkbenchReportDraft *workbenchReportDraft `json:"workbenchReportDraft,omitempty"`
 	WorkbenchFolderPlan  *libraryFolderPlan    `json:"workbenchFolderPlan,omitempty"`
 	ChatRun              *ChatRun              `json:"chatRun,omitempty"`
+	AppliedInstructions  []chatRunInstruction  `json:"appliedInstructions,omitempty"`
 }
 type Store struct {
 	processingWriteMu sync.Mutex
