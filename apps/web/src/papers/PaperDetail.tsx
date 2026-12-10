@@ -82,6 +82,7 @@ import { RelatedPapers } from "./RelatedPapers";
 import { PaperAttachments } from "./PaperAttachments";
 import { PaperNotes } from "./PaperNotes";
 import { conferenceVenue } from "./conferences";
+import { ExpandToggle } from "../ExpandToggle";
 
 const fieldLabels: Partial<Record<PaperMetadataField, string>> = {
   date: "日期",
@@ -138,11 +139,7 @@ export function Field({
 }) {
   const storedValue = String(doc.metadata[name] ?? "");
   const venue = name === "venueShort" ? conferenceVenue(doc.metadata) : null;
-  const value = venue
-    ? venue.fullName
-      ? venue.label
-      : ""
-    : storedValue;
+  const value = venue ? (venue.fullName ? venue.label : "") : storedValue;
   const commit = (next: string) => {
     if (next.trim() !== value) void saveField(doc, name, next.trim());
   };
@@ -459,7 +456,9 @@ export function PaperDetail({
             <Button
               size={!editingAbstract && !m.abstract ? "icon-xs" : "xs"}
               variant="ghost"
-              aria-label={!editingAbstract && !m.abstract ? "添加摘要" : undefined}
+              aria-label={
+                !editingAbstract && !m.abstract ? "添加摘要" : undefined
+              }
               title={!editingAbstract && !m.abstract ? "添加摘要" : undefined}
               onClick={() => setEditingAbstract(!editingAbstract)}
             >
@@ -471,14 +470,10 @@ export function PaperDetail({
           ) : m.abstract ? (
             <>
               <p data-open={abstractOpen}>{m.abstract}</p>
-              <Button
-                size="xs"
-                variant="link"
-                className="px-0"
-                onClick={() => setAbstractOpen(!abstractOpen)}
-              >
-                {abstractOpen ? "收起" : "展开全文"}
-              </Button>
+              <ExpandToggle
+                open={abstractOpen}
+                onOpenChange={setAbstractOpen}
+              />
             </>
           ) : null}
         </section>

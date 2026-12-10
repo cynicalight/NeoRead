@@ -10,6 +10,7 @@ import {
 import { documentOrder, validHighlightColor } from "../annotations";
 import { useAnnotationUpdates } from "../useAnnotationUpdates";
 import { readPaperNote } from "../paper-note-state";
+import { ExpandToggle } from "../ExpandToggle";
 
 const PAGE = 20;
 /** The kinds counted by `noteCount` and `highlightCount`. */
@@ -73,14 +74,7 @@ function PaperNotesList({ doc }: { doc: Document }) {
         <div className="paper-notes-document">
           <p data-open={noteOpen}>{note}</p>
           {longNote && (
-            <Button
-              size="xs"
-              variant="link"
-              className="px-0"
-              onClick={() => setNoteOpen(!noteOpen)}
-            >
-              {noteOpen ? "收起" : "展开全文"}
-            </Button>
+            <ExpandToggle open={noteOpen} onOpenChange={setNoteOpen} />
           )}
         </div>
       )}

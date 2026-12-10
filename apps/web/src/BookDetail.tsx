@@ -16,6 +16,7 @@ import { relativeTime, wasOpened } from "./papers/format";
 import { CategoryDialog } from "./papers/CategoryDialog";
 import { displayTitleTranslation, libraryTags } from "./library";
 import { BookCoverImage } from "./book-cover";
+import { ExpandToggle } from "./ExpandToggle";
 import { BookMenuItems, type BookMenuActions } from "./BookMenu";
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { updateLibraryPreferences, useReaderStore } from "./store";
@@ -83,7 +84,9 @@ export function BookDetail({
           kind="tag"
           itemLabel="本图书"
           count={1}
-          suggestions={libraryTags(documents).filter((tag) => !hasTag(doc, tag))}
+          suggestions={libraryTags(documents).filter(
+            (tag) => !hasTag(doc, tag),
+          )}
           onClose={() => setTagging(false)}
           onSave={async (names) => {
             await addTags([doc], names);
@@ -263,7 +266,9 @@ export function BookDetail({
               aria-label={
                 !editingDescription && !m.abstract ? "添加简介" : undefined
               }
-              title={!editingDescription && !m.abstract ? "添加简介" : undefined}
+              title={
+                !editingDescription && !m.abstract ? "添加简介" : undefined
+              }
               onClick={() => setEditingDescription(!editingDescription)}
             >
               {editingDescription ? "完成" : m.abstract ? "编辑" : <Plus />}
@@ -274,14 +279,10 @@ export function BookDetail({
           ) : m.abstract ? (
             <>
               <p data-open={descriptionOpen}>{m.abstract}</p>
-              <Button
-                size="xs"
-                variant="link"
-                className="px-0"
-                onClick={() => setDescriptionOpen(!descriptionOpen)}
-              >
-                {descriptionOpen ? "收起" : "展开全文"}
-              </Button>
+              <ExpandToggle
+                open={descriptionOpen}
+                onOpenChange={setDescriptionOpen}
+              />
             </>
           ) : null}
         </section>
