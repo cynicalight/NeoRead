@@ -185,10 +185,18 @@ func (s *Server) startManagedSessionChat(admission, parent context.Context, sess
 		}
 	}()
 	var history []Message
-	if automation == nil {
+	var libraryIDs libraryResourceIDs
+	switch {
+	case automation == nil:
 		history, err = s.Store.chatHistory(document.ID, sessionID)
 		if err != nil {
 			return ChatRun{}, 500, errors.New("无法读取会话历史")
+		}
+	case !createSession:
+		// Reused automation sessions inherit citation IDs, not model context.
+		libraryIDs, err = s.Store.workbenchLibraryResourceIDs(ctx, sessionID)
+		if err != nil {
+			return ChatRun{}, 500, errors.New("无法读取会话引用")
 		}
 	}
 	user.SessionID = sessionID
@@ -249,6 +257,7 @@ func (s *Server) startManagedSessionChat(admission, parent context.Context, sess
 	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
 	chat.appliedInstructions = appliedInstructions
 	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs
+	chat.libraryResourceIDs = libraryIDs
 	chat.piRunID = record.ID
 	if automation != nil {
 		run.automationID = automation.task.ID

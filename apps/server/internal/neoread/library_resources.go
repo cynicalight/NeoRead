@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,9 +11,8 @@ import (
 )
 
 // LibraryResource is issued by a successful library tool, not parsed from model prose.
-// IDs are unique within a chat session: Pi keeps earlier tool results in the
-// model context, so a later turn continues the numbering and reuses an ID for
-// the same resource instead of restarting at R1.
+// IDs are unique within a chat session and follow the resource across turns,
+// even when the model starts without prior conversation context.
 type LibraryResource struct {
 	ID           string `json:"id"`
 	Kind         string `json:"kind"`
@@ -48,23 +48,83 @@ func libraryContentHash(text string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+type libraryResourceIDs struct {
+	byKey map[libraryResourceKey]string
+	max   int
+}
+
+func (ids *libraryResourceIDs) remember(resource LibraryResource, owners map[int]libraryResourceKey) {
+	number, ok := strings.CutPrefix(resource.ID, "R")
+	n, err := strconv.Atoi(number)
+	if !ok || err != nil || n <= 0 {
+		return
+	}
+	ids.max = max(ids.max, n)
+	key := resource.key()
+	// Older automation runs could issue the same ID for different resources.
+	// Only its first owner may reuse it; other resources need an unclaimed ID.
+	if owner, exists := owners[n]; exists && owner != key {
+		return
+	}
+	owners[n] = key
+	if ids.byKey == nil {
+		ids.byKey = make(map[libraryResourceKey]string)
+	}
+	if _, exists := ids.byKey[key]; !exists {
+		ids.byKey[key] = resource.ID
+	}
+}
+
+func (ids *libraryResourceIDs) rememberTools(tools []ToolActivity, owners map[int]libraryResourceKey) {
+	for _, tool := range tools {
+		for _, resource := range tool.Resources {
+			ids.remember(resource, owners)
+		}
+	}
+}
+
+func (s *Store) workbenchLibraryResourceIDs(ctx context.Context, sessionID string) (libraryResourceIDs, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT resource.value FROM messages AS m, json_each(m.body, '$.tools') AS tool,
+			json_each(tool.value, '$.resources') AS resource
+		WHERE m.document_id IS NULL AND json_extract(m.body, '$.sessionId')=?
+		ORDER BY m.rowid, tool.key, resource.key`, sessionID)
+	if err != nil {
+		return libraryResourceIDs{}, err
+	}
+	defer rows.Close()
+	var ids libraryResourceIDs
+	owners := make(map[int]libraryResourceKey)
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return libraryResourceIDs{}, err
+		}
+		var resource LibraryResource
+		if err := json.Unmarshal([]byte(raw), &resource); err != nil {
+			return libraryResourceIDs{}, err
+		}
+		ids.remember(resource, owners)
+	}
+	return ids, rows.Err()
+}
+
 func (c *chatInput) registerLibraryResources(items []LibraryResource) []LibraryResource {
 	if len(items) == 0 {
 		return nil
 	}
 	c.toolMu.Lock()
 	defer c.toolMu.Unlock()
-	if c.libraryResources == nil {
-		c.libraryResources = make(map[libraryResourceKey]LibraryResource)
+	ids := &c.libraryResourceIDs
+	if ids.byKey == nil {
+		owners := make(map[int]libraryResourceKey)
 		// Saved answers first, then the tools of a resumed run.
-		for _, tools := range append(sessionToolLists(c.History), c.Tools) {
-			for _, tool := range tools {
-				for _, resource := range tool.Resources {
-					c.libraryResources[resource.key()] = resource
-					n, _ := strconv.Atoi(strings.TrimPrefix(resource.ID, "R"))
-					c.libraryResourceSeq = max(c.libraryResourceSeq, n)
-				}
-			}
+		for _, message := range c.History {
+			ids.rememberTools(message.Tools, owners)
+		}
+		ids.rememberTools(c.Tools, owners)
+		if ids.byKey == nil {
+			ids.byKey = make(map[libraryResourceKey]string, len(items))
 		}
 	}
 	resources := make([]LibraryResource, 0, len(items))
@@ -78,26 +138,16 @@ func (c *chatInput) registerLibraryResources(items []LibraryResource) []LibraryR
 			continue
 		}
 		seen[key] = struct{}{}
-		if existing, ok := c.libraryResources[key]; ok {
-			resources = append(resources, existing)
-			continue
+		if existing, ok := ids.byKey[key]; ok {
+			resource.ID = existing
+		} else {
+			ids.max++
+			resource.ID = "R" + strconv.Itoa(ids.max)
+			ids.byKey[key] = resource.ID
 		}
-		c.libraryResourceSeq++
-		resource.ID = "R" + strconv.Itoa(c.libraryResourceSeq)
-		c.libraryResources[key] = resource
 		resources = append(resources, resource)
 	}
 	return resources
-}
-
-func sessionToolLists(history []Message) [][]ToolActivity {
-	lists := make([][]ToolActivity, 0, len(history)+1)
-	for _, message := range history {
-		if len(message.Tools) > 0 {
-			lists = append(lists, message.Tools)
-		}
-	}
-	return lists
 }
 
 func (s *Server) resolveLibraryPassage(w http.ResponseWriter, r *http.Request) {
