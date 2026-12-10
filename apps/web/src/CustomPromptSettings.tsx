@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { Pencil, Trash2 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import { Input } from "@neoread/ui/components/input";
 import { Textarea } from "@neoread/ui/components/textarea";
@@ -74,8 +75,9 @@ export function CustomPromptSettings() {
             </span>
             <Button
               variant="ghost"
-              size="sm"
+              size="icon-sm"
               aria-label={`编辑 ${p.description}`}
+              title="编辑"
               disabled={busy}
               onClick={() => {
                 setEditing(p.id);
@@ -84,12 +86,13 @@ export function CustomPromptSettings() {
                 setOpen(true);
               }}
             >
-              编辑
+              <Pencil />
             </Button>
             <Button
-              variant="ghost"
-              size="sm"
+              variant="destructive-ghost"
+              size="icon-sm"
               aria-label={`删除 ${p.description}`}
+              title="删除"
               disabled={busy}
               onClick={async () => {
                 if (await savePrompts(prompts.filter((x) => x.id !== p.id))) {
@@ -97,7 +100,7 @@ export function CustomPromptSettings() {
                 } else failed();
               }}
             >
-              删除
+              <Trash2 />
             </Button>
           </div>
         ))}

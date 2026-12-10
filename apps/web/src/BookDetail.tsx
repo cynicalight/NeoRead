@@ -1,5 +1,13 @@
 import { useState } from "react";
-import { BookOpen, MoreHorizontal, Pin, Plus, Star } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  Plus,
+  Star,
+} from "lucide-react";
 import type { Document, PaperMetadataField } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Input } from "@neoread/ui/components/input";
@@ -69,6 +77,11 @@ export function BookDetail({
     ? displayTitleTranslation(doc)
     : undefined;
   const m = doc.metadata;
+  const descriptionLabel = editingDescription
+    ? "完成"
+    : m.abstract
+      ? "编辑简介"
+      : "添加简介";
   const percent = Math.round(doc.percentage * 100);
   return (
     <aside className="paper-detail book-detail" aria-label="图书详情">
@@ -261,17 +274,19 @@ export function BookDetail({
           <div className="flex items-center justify-between">
             <h3>简介</h3>
             <Button
-              size={!editingDescription && !m.abstract ? "icon-xs" : "xs"}
+              size="icon-xs"
               variant="ghost"
-              aria-label={
-                !editingDescription && !m.abstract ? "添加简介" : undefined
-              }
-              title={
-                !editingDescription && !m.abstract ? "添加简介" : undefined
-              }
+              aria-label={descriptionLabel}
+              title={descriptionLabel}
               onClick={() => setEditingDescription(!editingDescription)}
             >
-              {editingDescription ? "完成" : m.abstract ? "编辑" : <Plus />}
+              {editingDescription ? (
+                <Check />
+              ) : m.abstract ? (
+                <Pencil />
+              ) : (
+                <Plus />
+              )}
             </Button>
           </div>
           {editingDescription ? (

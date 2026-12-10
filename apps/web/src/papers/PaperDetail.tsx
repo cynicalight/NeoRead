@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import {
   BookOpen,
+  Check,
   ExternalLink,
   FolderPlus,
   Globe,
   Loader2,
   MoreHorizontal,
+  Pencil,
   Pin,
   Plus,
   Quote,
@@ -209,6 +211,11 @@ export function PaperDetail({
   const percent = Math.round(doc.percentage * 100);
   const pinKey = `doc:${doc.id}`;
   const pinned = !!prefs.pinned?.includes(pinKey);
+  const abstractLabel = editingAbstract
+    ? "完成"
+    : m.abstract
+      ? "编辑摘要"
+      : "添加摘要";
   return (
     <aside className="paper-detail" aria-label="论文详情">
       <Dialog open={snapshotOpen} onOpenChange={setSnapshotOpen}>
@@ -454,15 +461,13 @@ export function PaperDetail({
           <div className="flex items-center justify-between">
             <h3>摘要</h3>
             <Button
-              size={!editingAbstract && !m.abstract ? "icon-xs" : "xs"}
+              size="icon-xs"
               variant="ghost"
-              aria-label={
-                !editingAbstract && !m.abstract ? "添加摘要" : undefined
-              }
-              title={!editingAbstract && !m.abstract ? "添加摘要" : undefined}
+              aria-label={abstractLabel}
+              title={abstractLabel}
               onClick={() => setEditingAbstract(!editingAbstract)}
             >
-              {editingAbstract ? "完成" : m.abstract ? "编辑" : <Plus />}
+              {editingAbstract ? <Check /> : m.abstract ? <Pencil /> : <Plus />}
             </Button>
           </div>
           {editingAbstract ? (
