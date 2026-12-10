@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, RotateCcw } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import { copyText } from "./clipboard";
@@ -30,7 +30,7 @@ export function AnswerActions({
   onRegenerate?: () => void;
   regenerateDisabled?: boolean;
   /** Failure or recovery text shown after the buttons; keeps the row visible. */
-  status?: string;
+  status?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // Counts copies so a repeated click restarts the hold and replays the check animation.

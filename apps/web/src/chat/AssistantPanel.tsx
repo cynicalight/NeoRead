@@ -10,7 +10,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ArrowDown, BookOpen, LoaderCircle } from "lucide-react";
+import { ArrowDown, BookOpen, CircleAlert, LoaderCircle } from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
 import type {
   ChatRun,
@@ -229,6 +229,21 @@ export function AssistantPanel({
             const saved = message?.content ?? stoppedOutput?.content ?? "";
             const fullContent = answer ? answer.content + (answer.draft ?? "") : saved;
             const canRegenerate = answer === pending && regenerable;
+            const notice = answer?.notice;
+            const status =
+              answer?.errorKind === "content_policy" &&
+              answer.error &&
+              notice?.includes(answer.error) ? (
+                <span className="inline-flex items-start gap-1.5 font-medium text-destructive">
+                  <CircleAlert
+                    className="size-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{notice}</span>
+                </span>
+              ) : (
+                notice
+              );
             const showAnswerActions =
               assistant &&
               !stoppedOutput &&
@@ -389,7 +404,7 @@ export function AssistantPanel({
                   !answer.activity &&
                   !canRegenerate && (
                     <p role="status" className="chat-status">
-                      {answer.notice}
+                      {status}
                     </p>
                   )}
                 {showAnswerActions && (
@@ -398,7 +413,7 @@ export function AssistantPanel({
                     timestamp={timestamp}
                     onRegenerate={answer && canRegenerate ? onRegenerate : undefined}
                     regenerateDisabled={state.busy || regenerateDisabled}
-                    status={answer && canRegenerate ? answer.notice : undefined}
+                    status={canRegenerate ? status : undefined}
                   />
                 )}
                 {message && extras(message)}

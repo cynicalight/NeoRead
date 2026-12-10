@@ -165,7 +165,7 @@ type ChatStreamEvent =
     }
   | { event: "delta"; data: { text: string } }
   | { event: "fallback"; data: { message: string } }
-  | { event: "error"; data: { error: string } }
+  | { event: "error"; data: { error: string; kind?: string } }
   | { event: "done"; data: { ok: true } };
 ```
 
@@ -177,6 +177,8 @@ type ChatStreamEvent =
 | `fallback` | 主 Agent 未输出文字便失败，已切换到通过能力测试的备用 API。 | 可以显示提示；不要将提示写入回答正文。                 |
 | `error`    | 本次请求失败。流建立后 HTTP 仍然为 200。                    | 结束生成状态，显示错误；不要继续等待 `done`。          |
 | `done`     | 完整回答已经成功保存到后端数据库。                          | 将本次请求标记完成，读取消息列表与已保存记录对齐。     |
+
+`error.kind` 是可选的错误分类。例如 `content_policy` 表示模型明确因安全策略拒答；前端仍使用 `error.error` 显示说明。
 
 `delta.text` 是原始回答文本，可能包含 Markdown。它不是累计全文，不保证是一个 token、一个字、一句话或完整的 Markdown 节点。后台不会把推理内容、工具输出、CLI 日志或重复的最终全文放入 `delta`。目前没有 message ID、序号、usage、心跳或断点续传事件。
 

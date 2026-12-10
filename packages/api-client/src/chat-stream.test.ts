@@ -69,6 +69,17 @@ describe("frozen SSE consumption", () => {
     );
     expect(events).toEqual([{ event: "done", data: { ok: true } }]);
   });
+  it("accepts a refusal classification and rejects a non-string classification", () => {
+    expect(
+      decodeFrame('event: error\ndata: {"error":"拒绝回答","kind":"content_policy"}'),
+    ).toEqual({
+      event: "error",
+      data: { error: "拒绝回答", kind: "content_policy" },
+    });
+    expect(() =>
+      decodeFrame('event: error\ndata: {"error":"失败","kind":42}'),
+    ).toThrow(expect.objectContaining({ kind: "protocol" }));
+  });
   it("keeps steering acknowledgements separate from streamed answer text", async () => {
     const instruction = { id: "a".repeat(32), text: "比较实验数据", createdAt: "2026-12-07T07:30:04Z" };
     const frames = [

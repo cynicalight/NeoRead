@@ -61,6 +61,7 @@ export type PendingAnswer = {
   sentAt?: string;
   savedId?: string;
   error?: string;
+  errorKind?: string;
   regenerationBlocked?: boolean;
   run?: ChatRun;
   resumable?: boolean;
@@ -635,6 +636,7 @@ export class ChatSession {
           t.status === "running" ? { ...t, status: "failed" } : t,
         );
         pending.error = event.data.error;
+        pending.errorKind = event.data.kind;
         pending.activity = undefined;
         streamState.terminal = true;
         pending.phase = "incomplete";

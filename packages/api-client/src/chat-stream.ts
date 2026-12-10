@@ -26,7 +26,7 @@ export type ChatStreamEvent =
   | { event: "reasoning"; data: { text: string } }
   | { event: "draft"; data: { text: string; reset: boolean; keep?: boolean } }
   | { event: "fallback"; data: { message: string } }
-  | { event: "error"; data: { error: string } }
+  | { event: "error"; data: { error: string; kind?: string } }
   | { event: "done"; data: { ok: true } };
 export class ChatStreamError extends Error {
   constructor(
@@ -148,7 +148,8 @@ export function decodeFrame(frame: string): ChatStreamEvent | undefined {
             : event === "fallback"
               ? typeof parsed.message === "string"
               : event === "error"
-                ? typeof parsed.error === "string"
+                ? typeof parsed.error === "string" &&
+                  (parsed.kind === undefined || typeof parsed.kind === "string")
                 : event === "done"
                   ? parsed.ok === true
                   : (parsed.status === "reading" ||

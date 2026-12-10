@@ -108,6 +108,38 @@ it("renders PDF activity as a running trace without duplicating it beside partia
   expect(host.textContent).toContain("读取失败");
 });
 
+it.each([
+  ["content_policy", true],
+  ["upstream", false],
+] as const)("emphasizes only a content-policy refusal (%s)", async (kind, emphasized) => {
+  const error = "由于安全问题模型拒绝回答";
+  session = new ChatSession("doc", {
+    messages: async () => [],
+    stream: async (_id, _input, _signal, emit) => {
+      emit({ event: "error", data: { error, kind } });
+    },
+  });
+  await session.load();
+  await session.send(question);
+  await act(async () =>
+    root.render(
+      <AssistantPanel
+        session={session}
+        empty={null}
+        extras={() => null}
+        references={() => null}
+        onRegenerate={() => {}}
+      />,
+    ),
+  );
+  const status = host.querySelector(".chat-action-status");
+  expect(status?.textContent).toContain(error);
+  const warning = status?.querySelector(".text-destructive");
+  expect(!!warning).toBe(emphasized);
+  expect(!!warning?.querySelector('svg[aria-hidden="true"]')).toBe(emphasized);
+  expect(button("重新生成")).toBeDefined();
+});
+
 it("shows regeneration for failures, disables it during model saving, and replaces the old row", async () => {
   let history: Message[] = [];
   const providers: string[] = [];
