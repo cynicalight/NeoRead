@@ -280,6 +280,13 @@ func mergeReflowTextMark(a, b Annotation) (Annotation, bool) {
 		}
 		location["quote"], _ = json.Marshal(strings.Join(values, " "))
 	}
+	var leftPDF, rightPDF annotationPDFLocation
+	if json.Unmarshal(a.Location, &leftPDF) == nil && json.Unmarshal(b.Location, &rightPDF) == nil &&
+		leftPDF.Type == "pdf" && rightPDF.Type == "pdf" && leftPDF.Page == rightPDF.Page &&
+		len(leftPDF.Rects)+len(rightPDF.Rects) > 0 {
+		rects := unionAnnotationRects(append(leftPDF.Rects, rightPDF.Rects...))
+		location["rects"], _ = json.Marshal(rects)
+	}
 	a.Location, _ = json.Marshal(location)
 	a.Quote = quote
 	if b.Note != "" && b.Note != a.Note {

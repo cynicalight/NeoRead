@@ -50,16 +50,7 @@ func (s *Server) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Update only the given fields in one statement. Concurrent underline merges
-	// cannot be overwritten by a stale copy of the original location or quote.
-	var body string
-	err := s.Store.DB.QueryRow(`UPDATE annotations SET body=json_set(body,
-  '$.note',COALESCE(?,json_extract(body,'$.note')),
-  '$.color',COALESCE(?,json_extract(body,'$.color')),
-  '$.answerId',COALESCE(?,json_extract(body,'$.answerId'),''),
-  '$.resolved',json(CASE WHEN ? IS NULL THEN (CASE WHEN json_extract(body,'$.resolved') THEN 'true' ELSE 'false' END) WHEN ? THEN 'true' ELSE 'false' END),
-  '$.tags',json(COALESCE(?,json_extract(body,'$.tags'),'[]')))
-  WHERE id=? AND document_id=? RETURNING body`, patch.Note, patch.Color, patch.AnswerID, patch.Resolved, patch.Resolved, tags, r.PathValue("annotation"), documentID).Scan(&body)
+	body, err := s.Store.patchAnnotation(r.Context(), documentID, r.PathValue("annotation"), patch.Note, patch.Color, patch.AnswerID, patch.Resolved, tags)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "标注不存在，请重新选择原文")
 		return
@@ -69,6 +60,29 @@ func (s *Server) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 200, json.RawMessage(body))
+}
+
+func (s *Store) patchAnnotation(ctx context.Context, documentID, annotationID string, note, color, answerID *string, resolved *bool, tags *string) (string, error) {
+	// Update only the given fields in one statement. Concurrent underline merges
+	// cannot be overwritten by a stale copy of the original location or quote.
+	var body string
+	err := s.DB.QueryRowContext(ctx, `UPDATE annotations SET body=json_set(body,
+  '$.note',COALESCE(?,json_extract(body,'$.note')),
+  '$.color',COALESCE(?,json_extract(body,'$.color')),
+  '$.answerId',COALESCE(?,json_extract(body,'$.answerId'),''),
+  '$.resolved',json(CASE WHEN ? IS NULL THEN (CASE WHEN json_extract(body,'$.resolved') THEN 'true' ELSE 'false' END) WHEN ? THEN 'true' ELSE 'false' END),
+  '$.tags',json(COALESCE(?,json_extract(body,'$.tags'),'[]')))
+  WHERE id=? AND document_id=? RETURNING body`, note, color, answerID, resolved, resolved, tags, annotationID, documentID).Scan(&body)
+	return body, err
+}
+
+func (s *Store) deleteAnnotation(ctx context.Context, documentID, annotationID string) (bool, error) {
+	result, err := s.DB.ExecContext(ctx, "DELETE FROM annotations WHERE id=? AND document_id=?", annotationID, documentID)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected > 0, err
 }
 
 type documentNote struct {

@@ -198,6 +198,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 		config.Models[record.Provider] = record.Checkpoint.Model
 	}
 	parent := context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context()))
+	parent = annotationUndoContext(parent, r)
 	ctx, cancel := chatRunContext(parent, documentID)
 	ctx, finish, err := s.beginChatTask(ctx, documentID)
 	if err != nil {

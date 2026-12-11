@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"log"
@@ -11,6 +12,15 @@ import (
 const annotationUndoHeader = "X-NeoRead-Undo-Session"
 const annotationUndoLimit = 100
 const annotationUndoBytes = 16 << 20
+
+type annotationUndoSessionKey struct{}
+
+func annotationUndoContext(ctx context.Context, r *http.Request) context.Context {
+	if session := r.Header.Get(annotationUndoHeader); session != "" && len(session) <= 128 {
+		return context.WithValue(ctx, annotationUndoSessionKey{}, session)
+	}
+	return ctx
+}
 
 type annotationChange struct {
 	session, document string
@@ -108,21 +118,32 @@ func (s *Server) recordAnnotation(next http.HandlerFunc) http.HandlerFunc {
 			log.Printf("cannot record annotation undo: %v", err)
 			return
 		}
-		change := annotationDiff(before, after)
-		if len(change.before) == 0 {
-			return
-		}
-		change.session, change.document = session, document
-		s.annotationHistory = append(s.annotationHistory, change)
-		size := 0
-		for _, entry := range s.annotationHistory {
-			size += entry.size
-		}
-		for len(s.annotationHistory) > annotationUndoLimit || size > annotationUndoBytes {
-			size -= s.annotationHistory[0].size
-			s.annotationHistory[0] = annotationChange{}
-			s.annotationHistory = s.annotationHistory[1:]
-		}
+		s.recordAnnotationChangeLocked(session, document, before, after)
+	}
+}
+
+// recordAnnotationChangeLocked records an annotation diff while annotationMu is held.
+func (s *Server) recordAnnotationChangeLocked(session, document string, before, after map[string]string) {
+	if session == "" {
+		return
+	}
+	if len(session) > 128 {
+		session = session[:128]
+	}
+	change := annotationDiff(before, after)
+	if len(change.before) == 0 {
+		return
+	}
+	change.session, change.document = session, document
+	s.annotationHistory = append(s.annotationHistory, change)
+	size := 0
+	for _, entry := range s.annotationHistory {
+		size += entry.size
+	}
+	for len(s.annotationHistory) > annotationUndoLimit || size > annotationUndoBytes {
+		size -= s.annotationHistory[0].size
+		s.annotationHistory[0] = annotationChange{}
+		s.annotationHistory = s.annotationHistory[1:]
 	}
 }
 

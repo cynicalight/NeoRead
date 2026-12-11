@@ -28,10 +28,11 @@ type documentConversation struct {
 	Compactions     int                     `json:"compactions"`
 }
 
-// Only the database representation includes Gemini's opaque continuation parts.
+// Only the database representation includes opaque provider continuation parts.
 type storedDocumentConversation struct {
 	documentConversation
-	GeminiParts map[int][]json.RawMessage `json:"geminiParts,omitempty"`
+	GeminiParts     map[int][]json.RawMessage `json:"geminiParts,omitempty"`
+	AnthropicBlocks map[int][]json.RawMessage `json:"anthropicBlocks,omitempty"`
 }
 
 func (s *Store) documentConversation(ctx context.Context, documentID, provider, key string) (documentConversation, error) {
@@ -58,10 +59,9 @@ func readConversation(row *sql.Row, key string) (documentConversation, error) {
 			return c, err
 		}
 		c = stored.documentConversation
-		if len(stored.GeminiParts) > 0 {
-			for i := range c.Messages {
-				c.Messages[i].GeminiParts = stored.GeminiParts[i]
-			}
+		for i := range c.Messages {
+			c.Messages[i].GeminiParts = stored.GeminiParts[i]
+			c.Messages[i].AnthropicBlocks = stored.AnthropicBlocks[i]
 		}
 	}
 	if c.ID == "" || c.ConnectionKey != key {
@@ -69,6 +69,7 @@ func readConversation(row *sql.Row, key string) (documentConversation, error) {
 	}
 	return c, nil
 }
+
 type conversationWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
@@ -102,6 +103,12 @@ func encodeConversation(c documentConversation) ([]byte, error) {
 				stored.GeminiParts = make(map[int][]json.RawMessage)
 			}
 			stored.GeminiParts[i] = message.GeminiParts
+		}
+		if len(message.AnthropicBlocks) > 0 {
+			if stored.AnthropicBlocks == nil {
+				stored.AnthropicBlocks = make(map[int][]json.RawMessage)
+			}
+			stored.AnthropicBlocks[i] = message.AnthropicBlocks
 		}
 	}
 	return json.Marshal(stored)
