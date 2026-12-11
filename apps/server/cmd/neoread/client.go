@@ -155,6 +155,19 @@ func (c *client) get(path string, query url.Values, out any) error {
 	return err
 }
 
+func (c *client) sendJSON(method, path string, payload any, out any) (int, error) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return 0, err
+	}
+	return c.do(method, path, bytes.NewReader(data), "application/json", out)
+}
+
+func (c *client) patch(path string, payload any, out any) error {
+	_, err := c.sendJSON("PATCH", path, payload, out)
+	return err
+}
+
 // upload sends one file the way the desktop import does.
 func (c *client) upload(path, library string, allowLarge bool, out any) (int, error) {
 	file, err := os.Open(path)

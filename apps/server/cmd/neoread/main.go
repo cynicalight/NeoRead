@@ -15,7 +15,7 @@ import (
 
 var neoreadVersion = "dev"
 
-const usage = `neoread：在终端里读取和导入 NeoRead 书库中的文档（需要 NeoRead 正在运行）。
+const usage = `neoread：在终端里读取、整理和导入 NeoRead 书库中的文档（需要 NeoRead 正在运行）。
 
 用法：
   neoread <命令> [参数] [选项]
@@ -28,6 +28,8 @@ const usage = `neoread：在终端里读取和导入 NeoRead 书库中的文档�
   read <文档>                    按页（PDF）或章节（EPUB）读取正文
   annotations <文档>             列出高亮、笔记和问题
   note <文档>                    读取论文笔记
+  tag <文档>                     查看或更新文档标签
+  folder <文档>                  查看或更新文档分类
   import <文件…>                 导入 PDF 或 EPUB
 
 <文档> 可以是 ID、ID 前缀（如 list 显示的 8 位），或标题中的一段文字。
@@ -54,12 +56,22 @@ type command struct {
 	flags   func(fs *flag.FlagSet, f *options)
 }
 
+// stringSlice collects repeatable string flags.
+type stringSlice []string
+
+func (s *stringSlice) String() string { return strings.Join(*s, ",") }
+func (s *stringSlice) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
 // options holds every command's flags; each command registers the ones it uses.
 type options struct {
 	json, allowLarge                          bool
 	data, library, tag, folder, status, query string
 	docType, kind, pages, chapters, side, doc string
 	limit                                     int
+	add, remove, tags, folders                stringSlice
 }
 
 var commands = map[string]command{
@@ -70,7 +82,9 @@ var commands = map[string]command{
 	"read":        {summary: "read <文档> [--pages 3-5] [--chapters 2] [--side source|translation|both]", run: runRead, flags: readFlags},
 	"annotations": {summary: "annotations <文档> [--kind highlight|underline|note|question|bookmark]", run: runAnnotations, flags: annotationFlags},
 	"note":        {summary: "note <文档>", run: runNote},
-	"import":      {summary: "import <文件…> [--library papers|books] [--allow-large]", run: runImport, flags: importFlags},
+	"tag":         {summary: "tag <文档> [--add 标签] [--remove 标签]", run: runTag, flags: tagFlags},
+	"folder":      {summary: "folder <文档> [--add 分类] [--remove 分类]", run: runFolder, flags: folderFlags},
+	"import":      {summary: "import <文件…> [--library papers|books] [--allow-large] [--tag 标签] [--folder 分类]", run: runImport, flags: importFlags},
 }
 
 func run(args []string, out io.Writer) error {

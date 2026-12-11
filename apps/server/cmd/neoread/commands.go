@@ -574,16 +574,210 @@ func runNote(c *client, f *options, args []string, out io.Writer) error {
 	return nil
 }
 
+func nonNilStrings(values []string) []string {
+	if values == nil {
+		return []string{}
+	}
+	return values
+}
+
+func validateLabels(values []string, label string) error {
+	for _, v := range values {
+		if strings.TrimSpace(v) == "" {
+			return usageError("%s不能为空", label)
+		}
+	}
+	return nil
+}
+
+// mergeLabels applies case-insensitive removals and idempotent additions while
+// preserving all unrelated items and existing casing.
+func mergeLabels(current, add, remove []string, label string) ([]string, error) {
+	if err := validateLabels(add, label); err != nil {
+		return nil, err
+	}
+	if err := validateLabels(remove, label); err != nil {
+		return nil, err
+	}
+	removed := map[string]bool{}
+	for _, r := range remove {
+		removed[strings.ToLower(strings.TrimSpace(r))] = true
+	}
+	result := []string{}
+	seen := map[string]bool{}
+	for _, item := range current {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		key := strings.ToLower(item)
+		if removed[key] || seen[key] {
+			continue
+		}
+		seen[key] = true
+		result = append(result, item)
+	}
+	for _, item := range add {
+		item = strings.TrimSpace(item)
+		key := strings.ToLower(item)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		result = append(result, item)
+	}
+	return result, nil
+}
+
+type tagResult struct {
+	DocumentID string   `json:"documentId"`
+	Title      string   `json:"title"`
+	Tags       []string `json:"tags"`
+}
+
+func tagFlags(fs *flag.FlagSet, f *options) {
+	fs.Var(&f.add, "add", "添加标签（可重复指定）")
+	fs.Var(&f.remove, "remove", "移除标签（可重复指定）")
+}
+
+func runTag(c *client, f *options, args []string, out io.Writer) error {
+	ref, err := oneDocument(args, "tag")
+	if err != nil {
+		return err
+	}
+	if err := validateLabels(f.add, "标签"); err != nil {
+		return err
+	}
+	if err := validateLabels(f.remove, "标签"); err != nil {
+		return err
+	}
+	d, err := c.resolve(ref)
+	if err != nil {
+		return err
+	}
+	if len(f.add) == 0 && len(f.remove) == 0 {
+		tags := nonNilStrings(d.Tags)
+		if f.json {
+			return writeJSON(out, tagResult{DocumentID: d.ID, Title: d.Title, Tags: tags})
+		}
+		if len(tags) == 0 {
+			fmt.Fprintf(out, "%s  %s\n（这份文档还没有标签）\n", d.short(), d.Title)
+			return nil
+		}
+		fmt.Fprintf(out, "%s  %s\n标签：%s\n", d.short(), d.Title, strings.Join(tags, "，"))
+		return nil
+	}
+	next, err := mergeLabels(d.Tags, f.add, f.remove, "标签")
+	if err != nil {
+		return err
+	}
+	var updated document
+	if err = c.patch("/api/documents/"+url.PathEscape(d.ID), map[string]any{"tags": next}, &updated); err != nil {
+		return err
+	}
+	tags := nonNilStrings(updated.Tags)
+	if f.json {
+		return writeJSON(out, tagResult{DocumentID: updated.ID, Title: updated.Title, Tags: tags})
+	}
+	if len(tags) == 0 {
+		fmt.Fprintf(out, "已更新  %s  %s\n标签：（无）\n", updated.short(), updated.Title)
+		return nil
+	}
+	fmt.Fprintf(out, "已更新  %s  %s\n标签：%s\n", updated.short(), updated.Title, strings.Join(tags, "，"))
+	return nil
+}
+
+type folderResult struct {
+	DocumentID string   `json:"documentId"`
+	Title      string   `json:"title"`
+	Folders    []string `json:"folders"`
+}
+
+func folderFlags(fs *flag.FlagSet, f *options) {
+	fs.Var(&f.add, "add", "添加分类（可重复指定，子分类用 / 分隔）")
+	fs.Var(&f.remove, "remove", "移除分类（可重复指定）")
+}
+
+func runFolder(c *client, f *options, args []string, out io.Writer) error {
+	ref, err := oneDocument(args, "folder")
+	if err != nil {
+		return err
+	}
+	if err := validateLabels(f.add, "分类"); err != nil {
+		return err
+	}
+	if err := validateLabels(f.remove, "分类"); err != nil {
+		return err
+	}
+	d, err := c.resolve(ref)
+	if err != nil {
+		return err
+	}
+	if len(f.add) == 0 && len(f.remove) == 0 {
+		folders := nonNilStrings(d.Folders)
+		if f.json {
+			return writeJSON(out, folderResult{DocumentID: d.ID, Title: d.Title, Folders: folders})
+		}
+		if len(folders) == 0 {
+			fmt.Fprintf(out, "%s  %s\n（这份文档还没有分类）\n", d.short(), d.Title)
+			return nil
+		}
+		fmt.Fprintf(out, "%s  %s\n分类：%s\n", d.short(), d.Title, strings.Join(folders, "，"))
+		return nil
+	}
+	next, err := mergeLabels(d.Folders, f.add, f.remove, "分类")
+	if err != nil {
+		return err
+	}
+	var updated document
+	if err = c.patch("/api/documents/"+url.PathEscape(d.ID), map[string]any{"folders": next}, &updated); err != nil {
+		return err
+	}
+	folders := nonNilStrings(updated.Folders)
+	if f.json {
+		return writeJSON(out, folderResult{DocumentID: updated.ID, Title: updated.Title, Folders: folders})
+	}
+	if len(folders) == 0 {
+		fmt.Fprintf(out, "已更新  %s  %s\n分类：（无）\n", updated.short(), updated.Title)
+		return nil
+	}
+	fmt.Fprintf(out, "已更新  %s  %s\n分类：%s\n", updated.short(), updated.Title, strings.Join(folders, "，"))
+	return nil
+}
+
 func importFlags(fs *flag.FlagSet, f *options) {
 	fs.StringVar(&f.library, "library", "papers", "导入论文库（papers）或图书库（books）")
 	fs.BoolVar(&f.allowLarge, "allow-large", false, "超过 100 页且大于 100 MB 的 PDF 仍导入论文库")
+	fs.Var(&f.tags, "tag", "导入后添加标签（可重复指定）")
+	fs.Var(&f.folders, "folder", "导入后添加分类（可重复指定）")
 }
 
 type importResult struct {
-	File     string    `json:"file"`
-	Status   string    `json:"status"`
-	Document *document `json:"document,omitempty"`
-	Error    string    `json:"error,omitempty"`
+	File            string    `json:"file"`
+	Status          string    `json:"status"`
+	Document        *document `json:"document,omitempty"`
+	MetadataApplied *bool     `json:"metadataApplied,omitempty"`
+	Error           string    `json:"error,omitempty"`
+}
+
+func formatImportMetadataSuffix(result importResult, hasTags, hasFolders bool) string {
+	if !hasTags && !hasFolders {
+		return ""
+	}
+	if result.MetadataApplied != nil && !*result.MetadataApplied {
+		return fmt.Sprintf("（%s）", result.Error)
+	}
+	if result.Document == nil {
+		return ""
+	}
+	parts := []string{}
+	if hasTags {
+		parts = append(parts, "标签："+strings.Join(nonNilStrings(result.Document.Tags), "，"))
+	}
+	if hasFolders {
+		parts = append(parts, "分类："+strings.Join(nonNilStrings(result.Document.Folders), "，"))
+	}
+	return "  [" + strings.Join(parts, "；") + "]"
 }
 
 func runImport(c *client, f *options, args []string, out io.Writer) error {
@@ -592,6 +786,12 @@ func runImport(c *client, f *options, args []string, out io.Writer) error {
 	}
 	if f.library != "papers" && f.library != "books" {
 		return usageError("--library 只能是 papers 或 books")
+	}
+	if err := validateLabels(f.tags, "标签"); err != nil {
+		return err
+	}
+	if err := validateLabels(f.folders, "分类"); err != nil {
+		return err
 	}
 	results := []importResult{}
 	failed := 0
@@ -627,14 +827,46 @@ func runImport(c *client, f *options, args []string, out io.Writer) error {
 		}
 		if result.Status == "failed" {
 			failed++
+		} else if len(f.tags) > 0 || len(f.folders) > 0 {
+			patch := map[string]any{}
+			if len(f.tags) > 0 {
+				merged, err := mergeLabels(result.Document.Tags, f.tags, nil, "标签")
+				if err != nil {
+					return err
+				}
+				patch["tags"] = merged
+			}
+			if len(f.folders) > 0 {
+				merged, err := mergeLabels(result.Document.Folders, f.folders, nil, "分类")
+				if err != nil {
+					return err
+				}
+				patch["folders"] = merged
+			}
+			var updated document
+			if err := c.patch("/api/documents/"+url.PathEscape(result.Document.ID), patch, &updated); err != nil {
+				var exit exitError
+				if errors.As(err, &exit) {
+					return err
+				}
+				applied := false
+				result.MetadataApplied = &applied
+				result.Error = fmt.Sprintf("已入库，但更新标签/分类失败：%v", err)
+				failed++
+			} else {
+				result.Document = &updated
+				applied := true
+				result.MetadataApplied = &applied
+			}
 		}
 		results = append(results, result)
 		if !f.json {
+			suffix := formatImportMetadataSuffix(result, len(f.tags) > 0, len(f.folders) > 0)
 			switch result.Status {
 			case "imported":
-				fmt.Fprintf(out, "已导入  %s  %s\n", result.Document.short(), result.Document.Title)
+				fmt.Fprintf(out, "已导入  %s  %s%s\n", result.Document.short(), result.Document.Title, suffix)
 			case "existing":
-				fmt.Fprintf(out, "已存在  %s  %s（%s）\n", result.Document.short(), result.Document.Title, map[string]string{"papers": "论文库", "books": "图书库"}[result.Document.Library])
+				fmt.Fprintf(out, "已存在  %s  %s（%s）%s\n", result.Document.short(), result.Document.Title, map[string]string{"papers": "论文库", "books": "图书库"}[result.Document.Library], suffix)
 			default:
 				fmt.Fprintf(out, "失败    %s：%s\n", path, result.Error)
 			}

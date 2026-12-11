@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 var testDocuments = []document{
@@ -23,6 +25,12 @@ var testDocuments = []document{
 func fakeReader(t *testing.T) (dir string, requests *[]*http.Request) {
 	t.Helper()
 	seen := []*http.Request{}
+	docs := make([]document, len(testDocuments))
+	for i, d := range testDocuments {
+		d.Tags = slices.Clone(d.Tags)
+		d.Folders = slices.Clone(d.Folders)
+		docs[i] = d
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer secret" {
 			w.WriteHeader(401)
@@ -32,7 +40,7 @@ func fakeReader(t *testing.T) (dir string, requests *[]*http.Request) {
 		reply := func(v any) { _ = json.NewEncoder(w).Encode(v) }
 		switch {
 		case r.URL.Path == "/api/documents" && r.Method == "GET":
-			reply(testDocuments)
+			reply(docs)
 		case r.URL.Path == "/api/documents" && r.Method == "POST":
 			file, header, _ := r.FormFile("file")
 			data := make([]byte, 16)
@@ -42,20 +50,90 @@ func fakeReader(t *testing.T) (dir string, requests *[]*http.Request) {
 				w.WriteHeader(409)
 				reply(map[string]any{"error": "这份 PDF 有 80 页，篇幅较大", "code": "large-paper", "pages": 80})
 			case header.Filename == "known.pdf":
-				reply(testDocuments[1])
+				reply(docs[1])
+			case header.Filename == "known-tagged.pdf":
+				reply(docs[0])
 			default:
+				created := document{
+					ID:      "cccc4444000000000000000000000004",
+					Type:    "pdf",
+					Title:   r.FormValue("library") + ":" + header.Filename,
+					Library: r.FormValue("library"),
+					Tags:    []string{},
+					Folders: []string{},
+				}
+				replaced := false
+				for i := range docs {
+					if docs[i].ID == created.ID {
+						docs[i] = created
+						replaced = true
+						break
+					}
+				}
+				if !replaced {
+					docs = append(docs, created)
+				}
 				w.WriteHeader(201)
-				reply(document{ID: "cccc4444000000000000000000000004", Type: "pdf", Title: r.FormValue("library") + ":" + header.Filename, Library: r.FormValue("library")})
+				reply(created)
 			}
+		case strings.HasPrefix(r.URL.Path, "/api/documents/") && !strings.Contains(strings.TrimPrefix(r.URL.Path, "/api/documents/"), "/") && r.Method == "PATCH":
+			id := strings.TrimPrefix(r.URL.Path, "/api/documents/")
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			var patch struct {
+				Tags    *[]string `json:"tags"`
+				Folders *[]string `json:"folders"`
+			}
+			if err := dec.Decode(&patch); err != nil {
+				w.WriteHeader(400)
+				reply(map[string]string{"error": "无效的请求内容"})
+				return
+			}
+			validate := func(items []string, msg string) bool {
+				if items == nil || len(items) > 30 {
+					w.WriteHeader(400)
+					reply(map[string]string{"error": msg})
+					return false
+				}
+				for _, item := range items {
+					trimmed := strings.TrimSpace(item)
+					if trimmed == "" || utf8.RuneCountInString(trimmed) > 40 {
+						w.WriteHeader(400)
+						reply(map[string]string{"error": msg})
+						return false
+					}
+				}
+				return true
+			}
+			if patch.Tags != nil && !validate(*patch.Tags, "每个标签须为 1–40 个字符，不能包含控制字符") {
+				return
+			}
+			if patch.Folders != nil && !validate(*patch.Folders, "分类必须为数组，最多 30 个，每个 1–40 个字符") {
+				return
+			}
+			for i := range docs {
+				if docs[i].ID == id {
+					if patch.Tags != nil {
+						docs[i].Tags = slices.Clone(*patch.Tags)
+					}
+					if patch.Folders != nil {
+						docs[i].Folders = slices.Clone(*patch.Folders)
+					}
+					reply(docs[i])
+					return
+				}
+			}
+			w.WriteHeader(404)
+			reply(map[string]string{"error": "文档不存在"})
 		case strings.HasSuffix(r.URL.Path, "/text"):
-			reply(documentText{DocumentID: testDocuments[0].ID, Type: "pdf", Units: 3, Parsed: true, Blocks: []textBlock{
+			reply(documentText{DocumentID: docs[0].ID, Type: "pdf", Units: 3, Parsed: true, Blocks: []textBlock{
 				{ID: "p2-b1", Unit: 2, Label: "paragraph_title", Text: "Evaluation", Translation: "评估"},
 				{ID: "p2-b2", Unit: 2, Label: "text", Text: "Oze wins.", Translation: ""},
 				{ID: "p2-b3", Unit: 2, Label: "text", Text: "ada@example.com", Translation: "ada@example.com"},
 				{ID: "p3-b1", Unit: 3, Label: "table", Text: "Table 1: Results.", Translation: "表 1：结果。"},
 			}})
 		case r.URL.Path == "/api/search":
-			reply([]searchHit{{DocumentID: testDocuments[0].ID, Title: "Oze", Type: "pdf", Unit: 2, BlockID: "p2-b2", Side: "translation", Excerpt: "…胜出…"}})
+			reply([]searchHit{{DocumentID: docs[0].ID, Title: "Oze", Type: "pdf", Unit: 2, BlockID: "p2-b2", Side: "translation", Excerpt: "…胜出…"}})
 		case strings.HasSuffix(r.URL.Path, "/annotations"):
 			reply([]annotation{
 				{ID: "1", Kind: "highlight", Location: json.RawMessage(`{"type":"pdf","page":4}`), Quote: "important\nline"},
@@ -307,5 +385,163 @@ func TestConnectionFailures(t *testing.T) {
 	}
 	if _, err := runCLI(t, "launch"); exitCode(err) != 2 {
 		t.Fatal("unknown command accepted")
+	}
+}
+
+func TestTagCommand(t *testing.T) {
+	_, requests := fakeReader(t)
+
+	// Read-only listing sends no PATCH.
+	out, err := runCLI(t, "tag", "oze")
+	if err != nil || !strings.Contains(out, "aaaa1111  Oze: Concurrency Control") || !strings.Contains(out, "标签：db") {
+		t.Fatalf("read-only tag: %v\n%s", err, out)
+	}
+	for _, r := range *requests {
+		if r.Method == "PATCH" {
+			t.Fatal("read-only tag unexpectedly sent PATCH")
+		}
+	}
+
+	// Read-only JSON on empty tags returns [].
+	out, err = runCLI(t, "tag", "aaaa2222", "--json")
+	var res tagResult
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil || res.DocumentID != testDocuments[1].ID || res.Tags == nil || len(res.Tags) != 0 {
+		t.Fatalf("read-only empty tag json: %v\n%s", err, out)
+	}
+
+	// Idempotent add with duplicates (case-insensitive) preserves unrelated tags.
+	out, err = runCLI(t, "tag", "oze", "--add", "systems", "--add", "DB", "--add", "vldb")
+	if err != nil || !strings.Contains(out, "已更新  aaaa1111") || !strings.Contains(out, "标签：db，systems，vldb") {
+		t.Fatalf("add tags: %v\n%s", err, out)
+	}
+
+	// Remove (case-insensitive) + missing tag is idempotent and keeps unrelated tags.
+	out, err = runCLI(t, "tag", "oze", "--remove", "SYSTEMS", "--remove", "nonexistent", "--json")
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil || !slices.Equal(res.Tags, []string{"db", "vldb"}) {
+		t.Fatalf("remove tags: %v\n%s", err, out)
+	}
+
+	// Combined remove and add can re-case or swap tags in one call.
+	out, err = runCLI(t, "tag", "oze", "--remove", "db", "--add", "Database", "--json")
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil || !slices.Equal(res.Tags, []string{"vldb", "Database"}) {
+		t.Fatalf("swap tags: %v\n%s", err, out)
+	}
+
+	// Clearing all tags sends empty array [] and prints （无）.
+	out, err = runCLI(t, "tag", "oze", "--remove", "vldb", "--remove", "database")
+	if err != nil || !strings.Contains(out, "标签：（无）") {
+		t.Fatalf("clear tags: %v\n%s", err, out)
+	}
+
+	// Validation & error paths.
+	if _, err = runCLI(t, "tag"); exitCode(err) != 2 {
+		t.Fatalf("missing doc arg: %v", err)
+	}
+	if _, err = runCLI(t, "tag", "oze", "--add", "   "); exitCode(err) != 2 {
+		t.Fatalf("blank tag accepted: %v", err)
+	}
+	if _, err = runCLI(t, "tag", "oze", "--add", strings.Repeat("x", 41)); exitCode(err) != 1 || !strings.Contains(err.Error(), "40") {
+		t.Fatalf("server validation error not surfaced: %v", err)
+	}
+}
+
+func TestFolderCommand(t *testing.T) {
+	_, requests := fakeReader(t)
+
+	// Read-only listing sends no PATCH.
+	out, err := runCLI(t, "folder", "oze")
+	if err != nil || !strings.Contains(out, "分类：systems/storage") {
+		t.Fatalf("read-only folder: %v\n%s", err, out)
+	}
+	for _, r := range *requests {
+		if r.Method == "PATCH" {
+			t.Fatal("read-only folder unexpectedly sent PATCH")
+		}
+	}
+
+	// Empty folder text output.
+	out, err = runCLI(t, "folder", "aaaa2222")
+	if err != nil || !strings.Contains(out, "还没有分类") {
+		t.Fatalf("empty folder text: %v\n%s", err, out)
+	}
+
+	// Idempotent add preserves existing nested folder.
+	out, err = runCLI(t, "folder", "oze", "--add", "ml/vla", "--add", "Systems/Storage", "--json")
+	var res folderResult
+	if err != nil || json.Unmarshal([]byte(out), &res) != nil || !slices.Equal(res.Folders, []string{"systems/storage", "ml/vla"}) {
+		t.Fatalf("add folders: %v\n%s", err, out)
+	}
+
+	// Remove one folder preserves the other.
+	out, err = runCLI(t, "folder", "oze", "--remove", "systems/storage")
+	if err != nil || !strings.Contains(out, "已更新  aaaa1111") || !strings.Contains(out, "分类：ml/vla") {
+		t.Fatalf("remove folder: %v\n%s", err, out)
+	}
+
+	// Blank folder fails with exit code 2.
+	if _, err = runCLI(t, "folder", "oze", "--remove", ""); exitCode(err) != 2 {
+		t.Fatalf("blank folder accepted: %v", err)
+	}
+}
+
+func TestImportWithTagsAndFolders(t *testing.T) {
+	_, requests := fakeReader(t)
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		_ = os.WriteFile(path, []byte(content), 0600)
+		return path
+	}
+	fresh := write("fresh.pdf", "%PDF")
+	knownTagged := write("known-tagged.pdf", "%PDF")
+
+	// Pre-flight validation rejects blank tag before any HTTP request.
+	if _, err := runCLI(t, "import", fresh, "--tag", " "); exitCode(err) != 2 {
+		t.Fatalf("blank import tag accepted: %v", err)
+	}
+	if len(*requests) != 0 {
+		t.Fatalf("expected 0 requests on invalid tag, got %d", len(*requests))
+	}
+
+	// Import both a fresh file and an existing tagged/foldered document.
+	out, err := runCLI(t, "import", fresh, knownTagged, "--tag", "ml", "--tag", "DB", "--folder", "ai/agents", "--folder", "systems/storage", "--json")
+	if err != nil {
+		t.Fatalf("import with metadata: %v\n%s", err, out)
+	}
+	var results []importResult
+	if err := json.Unmarshal([]byte(out), &results); err != nil || len(results) != 2 {
+		t.Fatalf("decode import json: %v\n%s", err, out)
+	}
+	if results[0].Status != "imported" || results[0].MetadataApplied == nil || !*results[0].MetadataApplied {
+		t.Fatalf("fresh result: %+v", results[0])
+	}
+	if !slices.Equal(results[0].Document.Tags, []string{"ml", "DB"}) || !slices.Equal(results[0].Document.Folders, []string{"ai/agents", "systems/storage"}) {
+		t.Fatalf("fresh metadata: tags=%v folders=%v", results[0].Document.Tags, results[0].Document.Folders)
+	}
+	// Duplicate import merges idempotently without losing existing tags/folders or casing.
+	if results[1].Status != "existing" || results[1].MetadataApplied == nil || !*results[1].MetadataApplied {
+		t.Fatalf("existing result: %+v", results[1])
+	}
+	if !slices.Equal(results[1].Document.Tags, []string{"db", "ml"}) || !slices.Equal(results[1].Document.Folders, []string{"systems/storage", "ai/agents"}) {
+		t.Fatalf("existing merged metadata: tags=%v folders=%v", results[1].Document.Tags, results[1].Document.Folders)
+	}
+
+	// Text output includes updated tags/folders summary.
+	out, err = runCLI(t, "import", knownTagged, "--tag", "survey", "--folder", "reading-list")
+	if err != nil {
+		t.Fatalf("text import with metadata: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "已存在  aaaa1111") || !strings.Contains(out, "标签：db，ml，survey") || !strings.Contains(out, "分类：systems/storage，ai/agents，reading-list") {
+		t.Fatalf("unexpected text output:\n%s", out)
+	}
+
+	// Server PATCH failure after successful upload reports metadataApplied=false and exit code 1.
+	out, err = runCLI(t, "import", fresh, "--tag", strings.Repeat("a", 41), "--json")
+	if exitCode(err) != 1 {
+		t.Fatalf("expected exit code 1 on patch failure, got %v", err)
+	}
+	results = nil
+	if json.Unmarshal([]byte(out), &results) != nil || len(results) != 1 || results[0].Status != "imported" || results[0].MetadataApplied == nil || *results[0].MetadataApplied || results[0].Error == "" {
+		t.Fatalf("unexpected patch failure json:\n%s", out)
 	}
 }
