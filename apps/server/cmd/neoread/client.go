@@ -168,6 +168,106 @@ func (c *client) patch(path string, payload any, out any) error {
 	return err
 }
 
+func (c *client) put(path string, payload any, out any) error {
+	_, err := c.sendJSON("PUT", path, payload, out)
+	return err
+}
+
+func (c *client) delete(path string) error {
+	_, err := c.do("DELETE", path, nil, "", nil)
+	return err
+}
+
+// uploadAttachment streams a single local file under the "file" multipart field
+// required by addPaperAttachment.
+func (c *client) uploadAttachment(documentID, path string, out any) (int, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer file.Close()
+
+	pr, pw := io.Pipe()
+	form := multipart.NewWriter(pw)
+	contentType := form.FormDataContentType()
+	writeErr := make(chan error, 1)
+	go func() {
+		var err error
+		defer func() {
+			_ = pw.CloseWithError(err)
+			writeErr <- err
+		}()
+		var part io.Writer
+		part, err = form.CreateFormFile("file", filepath.Base(path))
+		if err != nil {
+			return
+		}
+		if _, err = io.Copy(part, file); err != nil {
+			return
+		}
+		err = form.Close()
+	}()
+
+	status, err := c.do("POST", "/api/documents/"+url.PathEscape(documentID)+"/attachments", pr, contentType, out)
+	_ = pr.Close()
+	wErr := <-writeErr
+	if err != nil {
+		return status, err
+	}
+	if wErr != nil {
+		return status, wErr
+	}
+	return status, nil
+}
+
+// downloadFile streams an authenticated binary response into destPath atomically.
+func (c *client) downloadFile(path, destPath string) (int64, error) {
+	req, err := http.NewRequest("GET", c.base+path, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	res, err := c.http.Do(req)
+	if err != nil {
+		return 0, errNotRunning
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 400 {
+		data, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+		e := apiError{Status: res.StatusCode, Body: map[string]any{}}
+		_ = json.Unmarshal(data, &e.Body)
+		if res.StatusCode == 401 {
+			return 0, exitError{3, "NeoRead 的连接信息已过期，请重新启动 NeoRead"}
+		}
+		return 0, e
+	}
+	dir := filepath.Dir(destPath)
+	tmp, err := os.CreateTemp(dir, ".neoread-download-*")
+	if err != nil {
+		return 0, err
+	}
+	tmpName := tmp.Name()
+	success := false
+	defer func() {
+		if !success {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	written, err := io.Copy(tmp, res.Body)
+	if err != nil {
+		return 0, err
+	}
+	if err = tmp.Close(); err != nil {
+		return 0, err
+	}
+	if err = os.Rename(tmpName, destPath); err != nil {
+		return 0, err
+	}
+	success = true
+	return written, nil
+}
+
 // upload sends one file the way the desktop import does.
 func (c *client) upload(path, library string, allowLarge bool, out any) (int, error) {
 	file, err := os.Open(path)

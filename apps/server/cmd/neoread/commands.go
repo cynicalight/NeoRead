@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 type creator struct {
@@ -547,30 +548,408 @@ func locationName(raw json.RawMessage) string {
 	return l.Href
 }
 
+type documentNote struct {
+	Body      string `json:"body"`
+	UpdatedAt string `json:"updatedAt,omitempty"`
+}
+
+func noteFlags(fs *flag.FlagSet, f *options) {
+	fs.Var(&f.noteSet, "set", "直接写入笔记内容")
+	fs.StringVar(&f.noteFile, "file", "", "从文件读取笔记内容，传入 - 从标准输入读取")
+	fs.BoolVar(&f.append, "append", false, "追加到已有笔记末尾（默认覆盖）")
+}
+
+func readNoteContent(f *options) (string, error) {
+	if f.noteSet.set {
+		return f.noteSet.value, nil
+	}
+	if f.noteFile == "-" {
+		in := f.stdin
+		if in == nil {
+			in = os.Stdin
+		}
+		data, err := io.ReadAll(io.LimitReader(in, 4<<20))
+		if err != nil {
+			return "", fmt.Errorf("无法读取标准输入：%w", err)
+		}
+		return string(data), nil
+	}
+	info, err := os.Stat(f.noteFile)
+	if err != nil {
+		return "", fmt.Errorf("无法读取文件 %s：%w", f.noteFile, err)
+	}
+	if info.IsDir() {
+		return "", fmt.Errorf("%s 是一个目录", f.noteFile)
+	}
+	data, err := os.ReadFile(f.noteFile)
+	if err != nil {
+		return "", fmt.Errorf("无法读取文件 %s：%w", f.noteFile, err)
+	}
+	return string(data), nil
+}
+
 func runNote(c *client, f *options, args []string, out io.Writer) error {
 	ref, err := oneDocument(args, "note")
 	if err != nil {
 		return err
 	}
+	if f.noteSet.set && f.noteFile != "" {
+		return usageError("--set 和 --file 不能同时使用")
+	}
+	writing := f.noteSet.set || f.noteFile != ""
+	if f.append && !writing {
+		return usageError("--append 必须与 --set 或 --file 一起使用")
+	}
 	d, err := c.resolve(ref)
 	if err != nil {
 		return err
 	}
-	var note struct {
-		Body      string `json:"body"`
-		UpdatedAt string `json:"updatedAt,omitempty"`
+	notePath := "/api/documents/" + url.PathEscape(d.ID) + "/note"
+	if !writing {
+		var note documentNote
+		if err = c.get(notePath, nil, &note); err != nil {
+			return err
+		}
+		if f.json {
+			return writeJSON(out, note)
+		}
+		if strings.TrimSpace(note.Body) == "" {
+			fmt.Fprintln(out, "（这份文档还没有笔记）")
+			return nil
+		}
+		fmt.Fprintln(out, trimLines(note.Body))
+		return nil
 	}
-	if err = c.get("/api/documents/"+url.PathEscape(d.ID)+"/note", nil, &note); err != nil {
+	content, err := readNoteContent(f)
+	if err != nil {
+		return err
+	}
+	body := content
+	if f.append {
+		var current documentNote
+		if err = c.get(notePath, nil, &current); err != nil {
+			return err
+		}
+		existing := strings.TrimRight(current.Body, "\r\n")
+		switch {
+		case existing == "":
+			body = content
+		case content == "":
+			body = current.Body
+		default:
+			body = existing + "\n" + content
+		}
+	}
+	var saved documentNote
+	if err = c.put(notePath, map[string]string{"body": body}, &saved); err != nil {
 		return err
 	}
 	if f.json {
-		return writeJSON(out, note)
+		return writeJSON(out, saved)
 	}
-	if strings.TrimSpace(note.Body) == "" {
-		fmt.Fprintln(out, "（这份文档还没有笔记）")
+	if f.append {
+		fmt.Fprintf(out, "已追加笔记  %s  %s（共 %d 字）\n", d.short(), d.Title, utf8.RuneCountInString(saved.Body))
 		return nil
 	}
-	fmt.Fprintln(out, trimLines(note.Body))
+	fmt.Fprintf(out, "已更新笔记  %s  %s（%d 字）\n", d.short(), d.Title, utf8.RuneCountInString(saved.Body))
+	return nil
+}
+
+type paperAttachment struct {
+	ID         string `json:"id"`
+	DocumentID string `json:"documentId"`
+	Kind       string `json:"kind"`
+	Title      string `json:"title"`
+	Filename   string `json:"filename"`
+	MediaType  string `json:"mediaType"`
+	Size       int64  `json:"size"`
+	URL        string `json:"url"`
+	CreatedAt  string `json:"createdAt"`
+}
+
+func (a paperAttachment) short() string { return a.ID[:min(8, len(a.ID))] }
+
+func attachmentLabel(a paperAttachment) string {
+	if a.Kind == "file" && a.Filename != "" {
+		if a.Title != "" && a.Title != a.Filename {
+			return fmt.Sprintf("%s（%s）", a.Title, a.Filename)
+		}
+		return a.Filename
+	}
+	if a.Title != "" {
+		return a.Title
+	}
+	return a.ID
+}
+
+func safeAttachmentFilename(a paperAttachment) string {
+	name := strings.TrimSpace(filepath.Base(strings.ReplaceAll(a.Filename, "\\", "/")))
+	if name == "" || name == "." || name == ".." {
+		return a.ID
+	}
+	return name
+}
+
+func formatSize(n int64) string {
+	switch {
+	case n < 1024:
+		return fmt.Sprintf("%d B", n)
+	case n < 1024*1024:
+		return fmt.Sprintf("%.1f KB", float64(n)/1024)
+	case n < 1024*1024*1024:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
+	default:
+		return fmt.Sprintf("%.1f GB", float64(n)/(1024*1024*1024))
+	}
+}
+
+func resolveAttachment(items []paperAttachment, ref string) (paperAttachment, error) {
+	ref = strings.TrimSpace(ref)
+	lower := strings.ToLower(ref)
+	var byID, byExact, byPartial []paperAttachment
+	for _, a := range items {
+		if a.ID == ref {
+			return a, nil
+		}
+		if len(ref) >= 4 && strings.HasPrefix(strings.ToLower(a.ID), lower) {
+			byID = append(byID, a)
+		}
+		if (a.Filename != "" && strings.EqualFold(a.Filename, ref)) || (a.Title != "" && strings.EqualFold(a.Title, ref)) {
+			byExact = append(byExact, a)
+		} else if (a.Filename != "" && strings.Contains(strings.ToLower(a.Filename), lower)) || (a.Title != "" && strings.Contains(strings.ToLower(a.Title), lower)) {
+			byPartial = append(byPartial, a)
+		}
+	}
+	for _, matches := range [][]paperAttachment{byID, byExact, byPartial} {
+		if len(matches) == 1 {
+			return matches[0], nil
+		}
+		if len(matches) > 1 {
+			lines := []string{fmt.Sprintf("%q 对应 %d 个附件，请改用 ID：", ref, len(matches))}
+			for i, a := range matches {
+				if i == 10 {
+					lines = append(lines, "  …")
+					break
+				}
+				lines = append(lines, "  "+a.short()+"  "+attachmentLabel(a))
+			}
+			return paperAttachment{}, exitError{1, strings.Join(lines, "\n")}
+		}
+	}
+	return paperAttachment{}, exitError{1, fmt.Sprintf("没有找到附件 %q，运行 neoread attachments <文档> 查看全部附件", ref)}
+}
+
+func attachmentFlags(fs *flag.FlagSet, f *options) {
+	fs.StringVar(&f.out, "out", "", "下载保存路径（仅用于 get）")
+}
+
+func runAttachments(c *client, f *options, args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return usageError("用法：neoread %s", attachmentsSummary)
+	}
+	switch args[0] {
+	case "list":
+		if f.out != "" {
+			return usageError("--out 只能用于 attachments get")
+		}
+		if len(args) != 2 {
+			return usageError("用法：neoread attachments list <文档>")
+		}
+		return runAttachmentsList(c, f, args[1], out)
+	case "add":
+		if f.out != "" {
+			return usageError("--out 只能用于 attachments get")
+		}
+		if len(args) < 3 {
+			return usageError("用法：neoread attachments add <文档> <文件…>")
+		}
+		return runAttachmentsAdd(c, f, args[1], args[2:], out)
+	case "get":
+		if len(args) != 3 {
+			return usageError("用法：neoread attachments get <文档> <附件ID或文件名> [--out 路径]")
+		}
+		return runAttachmentsGet(c, f, args[1], args[2], out)
+	case "remove":
+		if f.out != "" {
+			return usageError("--out 只能用于 attachments get")
+		}
+		if len(args) != 3 {
+			return usageError("用法：neoread attachments remove <文档> <附件ID或文件名>")
+		}
+		return runAttachmentsRemove(c, f, args[1], args[2], out)
+	default:
+		if len(args) == 1 {
+			if f.out != "" {
+				return usageError("--out 只能用于 attachments get")
+			}
+			return runAttachmentsList(c, f, args[0], out)
+		}
+		return usageError("未知子命令 %q，用法：neoread %s", args[0], attachmentsSummary)
+	}
+}
+
+func (c *client) listAttachments(documentID string) ([]paperAttachment, error) {
+	items := []paperAttachment{}
+	return items, c.get("/api/documents/"+url.PathEscape(documentID)+"/attachments", nil, &items)
+}
+
+func runAttachmentsList(c *client, f *options, docRef string, out io.Writer) error {
+	d, err := c.resolve(docRef)
+	if err != nil {
+		return err
+	}
+	items, err := c.listAttachments(d.ID)
+	if err != nil {
+		return err
+	}
+	if f.json {
+		return writeJSON(out, items)
+	}
+	for _, a := range items {
+		if a.Kind == "link" {
+			fmt.Fprintf(out, "%s  LINK  %s  %s\n", a.short(), attachmentLabel(a), a.URL)
+			continue
+		}
+		fmt.Fprintf(out, "%s  FILE  %s  %s  %s\n", a.short(), attachmentLabel(a), a.MediaType, formatSize(a.Size))
+	}
+	fmt.Fprintf(out, "共 %d 个附件\n", len(items))
+	return nil
+}
+
+type attachmentAddResult struct {
+	File       string           `json:"file"`
+	Status     string           `json:"status"`
+	Attachment *paperAttachment `json:"attachment,omitempty"`
+	Error      string           `json:"error,omitempty"`
+}
+
+func runAttachmentsAdd(c *client, f *options, docRef string, paths []string, out io.Writer) error {
+	d, err := c.resolve(docRef)
+	if err != nil {
+		return err
+	}
+	results := []attachmentAddResult{}
+	failed := 0
+	for _, path := range paths {
+		result := attachmentAddResult{File: path}
+		info, statErr := os.Stat(path)
+		switch {
+		case statErr != nil:
+			result.Status, result.Error = "failed", "无法读取文件"
+		case info.IsDir():
+			result.Status, result.Error = "failed", "这是一个目录"
+		default:
+			var a paperAttachment
+			status, err := c.uploadAttachment(d.ID, path, &a)
+			switch {
+			case err != nil:
+				var exit exitError
+				if errors.As(err, &exit) {
+					return err
+				}
+				result.Status, result.Error = "failed", err.Error()
+			case status == 201:
+				result.Status, result.Attachment = "added", &a
+			default:
+				result.Status, result.Attachment = "existing", &a
+			}
+		}
+		if result.Status == "failed" {
+			failed++
+		}
+		results = append(results, result)
+		if !f.json {
+			switch result.Status {
+			case "added":
+				fmt.Fprintf(out, "已添加  %s  %s（%s）\n", result.Attachment.short(), attachmentLabel(*result.Attachment), formatSize(result.Attachment.Size))
+			case "existing":
+				fmt.Fprintf(out, "已存在  %s  %s（%s）\n", result.Attachment.short(), attachmentLabel(*result.Attachment), formatSize(result.Attachment.Size))
+			default:
+				fmt.Fprintf(out, "失败    %s：%s\n", path, result.Error)
+			}
+		}
+	}
+	if f.json {
+		if err := writeJSON(out, results); err != nil {
+			return err
+		}
+	}
+	if failed > 0 {
+		return exitError{1, fmt.Sprintf("%d 个附件添加失败", failed)}
+	}
+	return nil
+}
+
+type attachmentDownloadResult struct {
+	DocumentID string          `json:"documentId"`
+	Attachment paperAttachment `json:"attachment"`
+	Path       string          `json:"path"`
+	Bytes      int64           `json:"bytes"`
+}
+
+func runAttachmentsGet(c *client, f *options, docRef, attRef string, out io.Writer) error {
+	d, err := c.resolve(docRef)
+	if err != nil {
+		return err
+	}
+	items, err := c.listAttachments(d.ID)
+	if err != nil {
+		return err
+	}
+	a, err := resolveAttachment(items, attRef)
+	if err != nil {
+		return err
+	}
+	if a.Kind != "file" {
+		return exitError{1, fmt.Sprintf("附件 %q 是链接（%s），无法下载文件", attachmentLabel(a), a.URL)}
+	}
+	filename := safeAttachmentFilename(a)
+	destPath := filename
+	if f.out != "" {
+		destPath = f.out
+		if info, statErr := os.Stat(f.out); statErr == nil && info.IsDir() {
+			destPath = filepath.Join(f.out, filename)
+		}
+	}
+	endpoint := "/api/documents/" + url.PathEscape(d.ID) + "/attachments/" + url.PathEscape(a.ID) + "/file"
+	written, err := c.downloadFile(endpoint, destPath)
+	if err != nil {
+		return err
+	}
+	if f.json {
+		return writeJSON(out, attachmentDownloadResult{DocumentID: d.ID, Attachment: a, Path: destPath, Bytes: written})
+	}
+	fmt.Fprintf(out, "已下载  %s  %s -> %s（%s）\n", a.short(), attachmentLabel(a), destPath, formatSize(written))
+	return nil
+}
+
+type attachmentRemoveResult struct {
+	DocumentID string          `json:"documentId"`
+	Removed    bool            `json:"removed"`
+	Attachment paperAttachment `json:"attachment"`
+}
+
+func runAttachmentsRemove(c *client, f *options, docRef, attRef string, out io.Writer) error {
+	d, err := c.resolve(docRef)
+	if err != nil {
+		return err
+	}
+	items, err := c.listAttachments(d.ID)
+	if err != nil {
+		return err
+	}
+	a, err := resolveAttachment(items, attRef)
+	if err != nil {
+		return err
+	}
+	endpoint := "/api/documents/" + url.PathEscape(d.ID) + "/attachments/" + url.PathEscape(a.ID)
+	if err = c.delete(endpoint); err != nil {
+		return err
+	}
+	if f.json {
+		return writeJSON(out, attachmentRemoveResult{DocumentID: d.ID, Removed: true, Attachment: a})
+	}
+	fmt.Fprintf(out, "已删除  %s  %s\n", a.short(), attachmentLabel(a))
 	return nil
 }
 

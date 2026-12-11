@@ -2,9 +2,14 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,6 +35,49 @@ func fakeReader(t *testing.T) (dir string, requests *[]*http.Request) {
 		d.Tags = slices.Clone(d.Tags)
 		d.Folders = slices.Clone(d.Folders)
 		docs[i] = d
+	}
+	notes := map[string]documentNote{}
+	type storedAttachment struct {
+		meta paperAttachment
+		hash string
+		data []byte
+	}
+	attachments := map[string][]storedAttachment{
+		testDocuments[0].ID: {
+			{
+				meta: paperAttachment{
+					ID:         "att11111000000000000000000000001",
+					DocumentID: testDocuments[0].ID,
+					Kind:       "file",
+					Title:      "summary.md",
+					Filename:   "summary.md",
+					MediaType:  "text/markdown",
+					Size:       14,
+					CreatedAt:  "2026-01-01T00:00:00Z",
+				},
+				hash: "seed-summary",
+				data: []byte("# Seed Summary"),
+			},
+			{
+				meta: paperAttachment{
+					ID:         "att22222000000000000000000000002",
+					DocumentID: testDocuments[0].ID,
+					Kind:       "link",
+					Title:      "Project Page",
+					URL:        "https://example.org/oze",
+					CreatedAt:  "2026-01-02T00:00:00Z",
+				},
+			},
+		},
+	}
+	attSeq := 2
+	findDoc := func(id string) (*document, bool) {
+		for i := range docs {
+			if docs[i].ID == id {
+				return &docs[i], true
+			}
+		}
+		return nil, false
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer secret" {
@@ -111,20 +159,150 @@ func fakeReader(t *testing.T) (dir string, requests *[]*http.Request) {
 			if patch.Folders != nil && !validate(*patch.Folders, "分类必须为数组，最多 30 个，每个 1–40 个字符") {
 				return
 			}
-			for i := range docs {
-				if docs[i].ID == id {
-					if patch.Tags != nil {
-						docs[i].Tags = slices.Clone(*patch.Tags)
-					}
-					if patch.Folders != nil {
-						docs[i].Folders = slices.Clone(*patch.Folders)
-					}
-					reply(docs[i])
+			if d, ok := findDoc(id); ok {
+				if patch.Tags != nil {
+					d.Tags = slices.Clone(*patch.Tags)
+				}
+				if patch.Folders != nil {
+					d.Folders = slices.Clone(*patch.Folders)
+				}
+				reply(*d)
+				return
+			}
+			w.WriteHeader(404)
+			reply(map[string]string{"error": "文档不存在"})
+		case strings.HasPrefix(r.URL.Path, "/api/documents/") && strings.HasSuffix(r.URL.Path, "/note") && r.Method == "GET":
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/documents/"), "/note")
+			reply(notes[id])
+		case strings.HasPrefix(r.URL.Path, "/api/documents/") && strings.HasSuffix(r.URL.Path, "/note") && r.Method == "PUT":
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/documents/"), "/note")
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			var note documentNote
+			if err := dec.Decode(&note); err != nil {
+				w.WriteHeader(400)
+				reply(map[string]string{"error": "无效的请求内容"})
+				return
+			}
+			if utf8.RuneCountInString(note.Body) > 100000 {
+				w.WriteHeader(400)
+				reply(map[string]string{"error": "笔记最多 100000 个字符"})
+				return
+			}
+			if _, ok := findDoc(id); !ok {
+				w.WriteHeader(404)
+				reply(map[string]string{"error": "文档不存在"})
+				return
+			}
+			note.UpdatedAt = "2026-12-11T04:00:00Z"
+			notes[id] = note
+			reply(note)
+		case strings.HasPrefix(r.URL.Path, "/api/documents/") && strings.HasSuffix(r.URL.Path, "/attachments") && r.Method == "GET":
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/documents/"), "/attachments")
+			d, ok := findDoc(id)
+			if !ok {
+				w.WriteHeader(404)
+				reply(map[string]string{"error": "论文不存在或已在回收站中"})
+				return
+			}
+			if d.Type != "pdf" {
+				w.WriteHeader(400)
+				reply(map[string]string{"error": "只有 PDF 论文可以添加附件"})
+				return
+			}
+			items := []paperAttachment{}
+			for _, item := range attachments[id] {
+				items = append(items, item.meta)
+			}
+			reply(items)
+		case strings.HasPrefix(r.URL.Path, "/api/documents/") && strings.HasSuffix(r.URL.Path, "/attachments") && r.Method == "POST":
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/documents/"), "/attachments")
+			d, ok := findDoc(id)
+			if !ok {
+				w.WriteHeader(404)
+				reply(map[string]string{"error": "论文不存在或已在回收站中"})
+				return
+			}
+			if d.Type != "pdf" {
+				w.WriteHeader(400)
+				reply(map[string]string{"error": "只有 PDF 论文可以添加附件"})
+				return
+			}
+			if err := r.ParseMultipartForm(8 << 20); err != nil {
+				w.WriteHeader(400)
+				reply(map[string]string{"error": "文件超过 512 MB 或上传无效"})
+				return
+			}
+			if len(r.MultipartForm.File["file"]) != 1 || len(r.MultipartForm.File) != 1 {
+				w.WriteHeader(400)
+				reply(map[string]string{"error": "每次请求请选择一个附件"})
+				return
+			}
+			file, header, err := r.FormFile("file")
+			if err != nil {
+				w.WriteHeader(400)
+				reply(map[string]string{"error": "请选择附件文件"})
+				return
+			}
+			defer file.Close()
+			raw, _ := io.ReadAll(file)
+			sum := sha256.Sum256(raw)
+			hash := hex.EncodeToString(sum[:])
+			for _, existing := range attachments[id] {
+				if existing.meta.Kind == "file" && existing.hash == hash {
+					reply(existing.meta)
+					return
+				}
+			}
+			attSeq++
+			name := filepath.Base(header.Filename)
+			mt := mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+			if mt == "" {
+				mt = "application/octet-stream"
+			}
+			item := storedAttachment{
+				meta: paperAttachment{
+					ID:         fmt.Sprintf("att%05d00000000000000000000000%d", attSeq, attSeq),
+					DocumentID: id,
+					Kind:       "file",
+					Title:      name,
+					Filename:   name,
+					MediaType:  mt,
+					Size:       int64(len(raw)),
+					CreatedAt:  "2026-12-11T04:00:00Z",
+				},
+				hash: hash,
+				data: raw,
+			}
+			attachments[id] = append(attachments[id], item)
+			w.WriteHeader(201)
+			reply(item.meta)
+		case strings.HasPrefix(r.URL.Path, "/api/documents/") && strings.Contains(r.URL.Path, "/attachments/") && strings.HasSuffix(r.URL.Path, "/file") && r.Method == "GET":
+			rest := strings.TrimPrefix(r.URL.Path, "/api/documents/")
+			docID, tail, _ := strings.Cut(rest, "/attachments/")
+			attID := strings.TrimSuffix(tail, "/file")
+			for _, item := range attachments[docID] {
+				if item.meta.ID == attID && item.meta.Kind == "file" {
+					w.Header().Set("Content-Type", "application/octet-stream")
+					_, _ = w.Write(item.data)
 					return
 				}
 			}
 			w.WriteHeader(404)
-			reply(map[string]string{"error": "文档不存在"})
+			reply(map[string]string{"error": "附件不存在"})
+		case strings.HasPrefix(r.URL.Path, "/api/documents/") && strings.Contains(r.URL.Path, "/attachments/") && r.Method == "DELETE":
+			rest := strings.TrimPrefix(r.URL.Path, "/api/documents/")
+			docID, attID, _ := strings.Cut(rest, "/attachments/")
+			list := attachments[docID]
+			for i, item := range list {
+				if item.meta.ID == attID {
+					attachments[docID] = append(list[:i], list[i+1:]...)
+					w.WriteHeader(204)
+					return
+				}
+			}
+			w.WriteHeader(404)
+			reply(map[string]string{"error": "附件不存在"})
 		case strings.HasSuffix(r.URL.Path, "/text"):
 			reply(documentText{DocumentID: docs[0].ID, Type: "pdf", Units: 3, Parsed: true, Blocks: []textBlock{
 				{ID: "p2-b1", Unit: 2, Label: "paragraph_title", Text: "Evaluation", Translation: "评估"},
@@ -160,6 +338,13 @@ func runCLI(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	var out bytes.Buffer
 	err := run(args, &out)
+	return out.String(), err
+}
+
+func runCLIWithInput(t *testing.T, input string, args ...string) (string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	err := runWithInput(args, strings.NewReader(input), &out)
 	return out.String(), err
 }
 func exitCode(err error) int {
@@ -543,5 +728,194 @@ func TestImportWithTagsAndFolders(t *testing.T) {
 	results = nil
 	if json.Unmarshal([]byte(out), &results) != nil || len(results) != 1 || results[0].Status != "imported" || results[0].MetadataApplied == nil || *results[0].MetadataApplied || results[0].Error == "" {
 		t.Fatalf("unexpected patch failure json:\n%s", out)
+	}
+}
+
+func TestNoteReadAndWrite(t *testing.T) {
+	fakeReader(t)
+
+	// Read empty note (backwards compatible).
+	out, err := runCLI(t, "note", "oze")
+	if err != nil || !strings.Contains(out, "还没有笔记") {
+		t.Fatalf("empty note: %v\n%s", err, out)
+	}
+
+	// Write with --set and read back.
+	out, err = runCLI(t, "note", "oze", "--set", "第一行笔记")
+	if err != nil || !strings.Contains(out, "已更新笔记  aaaa1111") || !strings.Contains(out, "5 字") {
+		t.Fatalf("set note: %v\n%s", err, out)
+	}
+	out, err = runCLI(t, "note", "oze")
+	if err != nil || strings.TrimSpace(out) != "第一行笔记" {
+		t.Fatalf("read back note: %v\n%s", err, out)
+	}
+
+	// Append with --set --append joins with a newline instead of overwriting.
+	out, err = runCLI(t, "note", "oze", "--set", "第二行补充", "--append", "--json")
+	var saved documentNote
+	if err != nil || json.Unmarshal([]byte(out), &saved) != nil || saved.Body != "第一行笔记\n第二行补充" || saved.UpdatedAt == "" {
+		t.Fatalf("append note json: %v\n%s", err, out)
+	}
+
+	// Write from a local file with --file.
+	notePath := filepath.Join(t.TempDir(), "paper.md")
+	if err := os.WriteFile(notePath, []byte("# Title\nBody\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = runCLI(t, "note", "oze", "--file", notePath, "--json")
+	if err != nil || json.Unmarshal([]byte(out), &saved) != nil || saved.Body != "# Title\nBody\n" {
+		t.Fatalf("file note: %v\n%s", err, out)
+	}
+
+	// Append from stdin via --file -.
+	out, err = runCLIWithInput(t, "来自标准输入", "note", "oze", "--file", "-", "--append", "--json")
+	if err != nil || json.Unmarshal([]byte(out), &saved) != nil || saved.Body != "# Title\nBody\n来自标准输入" {
+		t.Fatalf("stdin append note: %v\n%s", err, out)
+	}
+
+	// Append onto an empty document note starts cleanly without a leading newline.
+	out, err = runCLI(t, "note", "aaaa2222", "--set", "首条笔记", "--append", "--json")
+	if err != nil || json.Unmarshal([]byte(out), &saved) != nil || saved.Body != "首条笔记" {
+		t.Fatalf("append empty note: %v\n%s", err, out)
+	}
+
+	// Explicitly clearing a note with --set "" works instead of falling back to read.
+	out, err = runCLI(t, "note", "oze", "--set", "", "--json")
+	if err != nil || json.Unmarshal([]byte(out), &saved) != nil || saved.Body != "" {
+		t.Fatalf("clear note: %v\n%s", err, out)
+	}
+
+	// Error paths.
+	if _, err = runCLI(t, "note", "oze", "--set", "a", "--file", notePath); exitCode(err) != 2 {
+		t.Fatalf("--set and --file conflict not rejected: %v", err)
+	}
+	if _, err = runCLI(t, "note", "oze", "--append"); exitCode(err) != 2 {
+		t.Fatalf("bare --append not rejected: %v", err)
+	}
+	if _, err = runCLI(t, "note", "oze", "--file", filepath.Join(t.TempDir(), "missing.md")); exitCode(err) != 1 {
+		t.Fatalf("missing file not rejected: %v", err)
+	}
+	if _, err = runCLI(t, "note", "oze", "--set", strings.Repeat("x", 100001)); exitCode(err) != 1 || !strings.Contains(err.Error(), "100000") {
+		t.Fatalf("oversized note error not surfaced: %v", err)
+	}
+}
+
+func TestAttachmentsCommands(t *testing.T) {
+	fakeReader(t)
+
+	// Shorthand `attachments <doc>` and explicit `attachments list <doc>`.
+	out, err := runCLI(t, "attachments", "oze")
+	if err != nil || !strings.Contains(out, "att11111  FILE  summary.md") || !strings.Contains(out, "att22222  LINK  Project Page  https://example.org/oze") || !strings.Contains(out, "共 2 个附件") {
+		t.Fatalf("attachments shorthand list: %v\n%s", err, out)
+	}
+	out, err = runCLI(t, "attachments", "list", "oze", "--json")
+	var listed []paperAttachment
+	if err != nil || json.Unmarshal([]byte(out), &listed) != nil || len(listed) != 2 || listed[0].Filename != "summary.md" {
+		t.Fatalf("attachments list json: %v\n%s", err, out)
+	}
+
+	// Upload multiple files + deduplication on re-upload + failure on missing file.
+	srcDir := t.TempDir()
+	mdFile := filepath.Join(srcDir, "notes.md")
+	imgFile := filepath.Join(srcDir, "fig1.png")
+	_ = os.WriteFile(mdFile, []byte("## Findings\nGreat result."), 0600)
+	_ = os.WriteFile(imgFile, []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}, 0600)
+
+	out, err = runCLI(t, "attachments", "add", "oze", mdFile, imgFile)
+	if err != nil || !strings.Contains(out, "已添加") || !strings.Contains(out, "notes.md") || !strings.Contains(out, "fig1.png") {
+		t.Fatalf("attachments add: %v\n%s", err, out)
+	}
+
+	// Re-uploading the same file reports existing (HTTP 200), alongside a missing file reporting failed.
+	out, err = runCLI(t, "attachments", "add", "oze", mdFile, filepath.Join(srcDir, "gone.md"), "--json")
+	if exitCode(err) != 1 {
+		t.Fatalf("expected exit code 1 with partial add failure, got %v", err)
+	}
+	var addResults []attachmentAddResult
+	if json.Unmarshal([]byte(out), &addResults) != nil || len(addResults) != 2 {
+		t.Fatalf("add json: %s", out)
+	}
+	if addResults[0].Status != "existing" || addResults[0].Attachment == nil || addResults[0].Attachment.Filename != "notes.md" {
+		t.Fatalf("dedupe result: %+v", addResults[0])
+	}
+	if addResults[1].Status != "failed" || addResults[1].Error == "" {
+		t.Fatalf("missing file result: %+v", addResults[1])
+	}
+
+	// Download by filename to explicit --out file path.
+	downloadDir := t.TempDir()
+	explicitOut := filepath.Join(downloadDir, "saved-notes.md")
+	out, err = runCLI(t, "attachments", "get", "oze", "notes.md", "--out", explicitOut, "--json")
+	var dl attachmentDownloadResult
+	if err != nil || json.Unmarshal([]byte(out), &dl) != nil || dl.Path != explicitOut || dl.Bytes != int64(len("## Findings\nGreat result.")) {
+		t.Fatalf("get explicit --out: %v\n%s", err, out)
+	}
+	gotBytes, err := os.ReadFile(explicitOut)
+	if err != nil || string(gotBytes) != "## Findings\nGreat result." {
+		t.Fatalf("downloaded content mismatch: %v %q", err, gotBytes)
+	}
+
+	// Download by ID prefix into an existing directory passed via --out.
+	out, err = runCLI(t, "attachments", "get", "oze", "att11111", "--out", downloadDir)
+	if err != nil || !strings.Contains(out, "已下载  att11111") {
+		t.Fatalf("get into dir: %v\n%s", err, out)
+	}
+	gotBytes, err = os.ReadFile(filepath.Join(downloadDir, "summary.md"))
+	if err != nil || string(gotBytes) != "# Seed Summary" {
+		t.Fatalf("downloaded seed content mismatch: %v %q", err, gotBytes)
+	}
+
+	// Download with default destination writes into current working directory.
+	cwdDir := t.TempDir()
+	t.Chdir(cwdDir)
+	out, err = runCLI(t, "attachments", "get", "oze", "fig1.png")
+	if err != nil || !strings.Contains(out, "fig1.png -> fig1.png") {
+		t.Fatalf("get default cwd: %v\n%s", err, out)
+	}
+	gotBytes, err = os.ReadFile(filepath.Join(cwdDir, "fig1.png"))
+	if err != nil || len(gotBytes) != 8 {
+		t.Fatalf("downloaded binary mismatch: %v %v", err, gotBytes)
+	}
+
+	// Refusing to download a link attachment cleanly.
+	if _, err = runCLI(t, "attachments", "get", "oze", "att22222"); exitCode(err) != 1 || !strings.Contains(err.Error(), "链接") {
+		t.Fatalf("link download not refused cleanly: %v", err)
+	}
+
+	// Ambiguous attachment prefix lists candidates and asks for ID.
+	if _, err = runCLI(t, "attachments", "get", "oze", "att0000"); exitCode(err) != 1 || !strings.Contains(err.Error(), "对应 2 个附件") {
+		t.Fatalf("ambiguous attachment not rejected cleanly: %v", err)
+	}
+
+	// Remove by filename and by ID prefix.
+	out, err = runCLI(t, "attachments", "remove", "oze", "notes.md", "--json")
+	var rm attachmentRemoveResult
+	if err != nil || json.Unmarshal([]byte(out), &rm) != nil || !rm.Removed || rm.Attachment.Filename != "notes.md" {
+		t.Fatalf("remove by filename: %v\n%s", err, out)
+	}
+	out, err = runCLI(t, "attachments", "remove", "oze", "att22222")
+	if err != nil || !strings.Contains(out, "已删除  att22222  Project Page") {
+		t.Fatalf("remove by id: %v\n%s", err, out)
+	}
+
+	// Verify list reflects deletions (summary.md + fig1.png remain).
+	out, err = runCLI(t, "attachments", "list", "oze", "--json")
+	listed = nil
+	if err != nil || json.Unmarshal([]byte(out), &listed) != nil || len(listed) != 2 {
+		t.Fatalf("list after remove: %v\n%s", err, out)
+	}
+
+	// Server error on EPUB document and usage errors.
+	if _, err = runCLI(t, "attachments", "阅读"); exitCode(err) != 1 || !strings.Contains(err.Error(), "PDF") {
+		t.Fatalf("epub attachments error not surfaced: %v", err)
+	}
+	if _, err = runCLI(t, "attachments", "list", "oze", "--out", "x"); exitCode(err) != 2 {
+		t.Fatalf("--out on list accepted: %v", err)
+	}
+	if _, err = runCLI(t, "attachments", "unknown", "oze"); exitCode(err) != 2 {
+		t.Fatalf("unknown subcommand accepted: %v", err)
+	}
+	if _, err = runCLI(t, "attachments"); exitCode(err) != 2 {
+		t.Fatalf("missing args accepted: %v", err)
 	}
 }
