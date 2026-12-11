@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"unicode/utf8"
@@ -87,7 +88,7 @@ func (s *Store) readDocumentNote(ctx context.Context, documentID string) (docume
 }
 
 func (s *Server) documentNote(w http.ResponseWriter, r *http.Request) {
-	note, err := s.Store.readDocumentNote(r.Context(), r.PathValue("id"))
+	note, err := s.readDocumentNoteSynced(r.Context(), r.PathValue("id"))
 	if err != nil {
 		fail(w, 500, "无法读取笔记")
 		return
@@ -103,14 +104,16 @@ func (s *Server) saveDocumentNote(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "笔记最多 100000 个字符")
 		return
 	}
-	if _, err := s.Store.Document(r.PathValue("id")); err != nil {
+	doc, err := s.Store.Document(r.PathValue("id"))
+	if err != nil {
 		fail(w, 404, "文档不存在")
 		return
 	}
-	note.UpdatedAt = now()
-	if _, err := s.Store.DB.Exec("INSERT INTO document_notes VALUES(?,?,?) ON CONFLICT(document_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at", r.PathValue("id"), note.Body, note.UpdatedAt); err != nil {
+	saved, err := s.saveDocumentNoteSynced(r.Context(), doc, note.Body)
+	if err != nil {
+		s.diagnosticEvent(slog.LevelError, "obsidian.note.save_failed", "requestId", requestID(r.Context()), "documentId", doc.ID, "errorCode", "storage")
 		fail(w, 500, "笔记保存失败")
 		return
 	}
-	respond(w, 200, note)
+	respond(w, 200, saved)
 }

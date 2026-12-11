@@ -35,6 +35,7 @@ const usage = `neoread：在终端里读取、整理和导入 NeoRead 书库中�
   translate <文档>               触发文档翻译（论文整篇、PDF 按页、EPUB 按章）
   classify <文档>                触发 AI 自动分类（book/article/paper）
   import <文件…>                 导入 PDF 或 EPUB
+  workspace [list|add|remove]    查看或管理 Agent 工作区
 
 <文档> 可以是 ID、ID 前缀（如 list 显示的 8 位），或标题中的一段文字。
 所有命令都支持 --json 输出，以及 --data <目录> 指定书库目录（也可设置 NEOREAD_DATA）。
@@ -112,6 +113,7 @@ var commands = map[string]command{
 	"translate":   {summary: "translate <文档> [--pages 1-5] [--chapters 2-4] [--wait] [--timeout 30m]", run: runTranslate, flags: translateFlags},
 	"classify":    {summary: "classify <文档> [--wait] [--timeout 5m]", run: runClassify, flags: classifyFlags},
 	"import":      {summary: "import <文件…> [--library papers|books] [--allow-large] [--tag 标签] [--folder 分类] [--translate] [--classify]", run: runImport, flags: importFlags},
+	"workspace":   {summary: "workspace [list|add <目录>|remove <ID>]", run: runWorkspace},
 }
 
 func run(args []string, out io.Writer) error {

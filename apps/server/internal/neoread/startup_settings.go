@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -20,5 +21,6 @@ func (s *Server) PrepareStartupSettings() error {
 		return errors.New("保存的主题设置无效")
 	}
 	s.startupSettings = json.RawMessage(value)
+	_, _, _ = s.ensureObsidianWorkspace(context.Background())
 	return nil
 }

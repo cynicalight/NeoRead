@@ -172,6 +172,10 @@ func OpenStore(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err = store.installObsidianNoteSchema(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = store.migrateOrganization(); err != nil {
 		db.Close()
 		return nil, err
