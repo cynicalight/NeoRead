@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -137,19 +138,26 @@ func parseNoteImageName(name string) (hash, ext string, ok bool) {
 	return hash, ext, ok && validAttachmentBlobHash(hash) && noteImageContentType(ext) != ""
 }
 
+var errUnregisteredNoteImage = fmt.Errorf("unregistered note image: %w", os.ErrNotExist)
+
 // openNoteImage also supplies portable exports with an immutable snapshot of
 // the bytes. Its caller must close the file with closeAttachmentBlob.
 func (s *Server) openNoteImage(name string) (*os.File, string, error) {
-	hash, ext, ok := parseNoteImageName(name)
-	if !ok {
-		return nil, "", os.ErrNotExist
-	}
 	s.importMu.Lock()
 	defer s.importMu.Unlock()
+	return s.openNoteImageLocked(name)
+}
+
+// The caller holds importMu and may close the file directly before unlocking.
+func (s *Server) openNoteImageLocked(name string) (*os.File, string, error) {
+	hash, ext, ok := parseNoteImageName(name)
+	if !ok {
+		return nil, "", errUnregisteredNoteImage
+	}
 	var storedExt string
 	err := s.Store.DB.QueryRow("SELECT extension FROM note_image_blobs WHERE sha256=?", hash).Scan(&storedExt)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && ext != storedExt {
-		return nil, "", os.ErrNotExist
+		return nil, "", errUnregisteredNoteImage
 	}
 	if err != nil {
 		return nil, "", err

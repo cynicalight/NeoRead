@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -494,7 +495,9 @@ func TestObsidianReconcilesLinkedSQLiteUpdates(t *testing.T) {
 			frontmatter := "---\ncustom: keep\n---\n\n"
 			workspaceRequest(t, s, "PUT", endpoint, jsonText(documentNote{Body: frontmatter + "Original"}), 200)
 			link := decodeBody[documentNoteLinkResponse](t, workspaceRequest(t, s, "GET", endpoint+"-link", "", 200))
-			const imported = "Updated by an import"
+			imageData := testNotePNG(t, 7)
+			imagePath := addTestNoteImage(t, s, paper.ID, imageData, "png")
+			imported := "Updated by an import\n\n![imported](" + imagePath + ")"
 			if _, err := s.Store.DB.Exec("UPDATE document_notes SET body=?,updated_at=? WHERE document_id=?", imported, now(), paper.ID); err != nil {
 				t.Fatal(err)
 			}
@@ -520,6 +523,122 @@ func TestObsidianReconcilesLinkedSQLiteUpdates(t *testing.T) {
 			if err != nil || string(disk) != wantDisk {
 				t.Fatalf("vault note = %q, want %q, err=%v", disk, wantDisk, err)
 			}
+			image, err := os.ReadFile(filepath.Join(filepath.Dir(link.FilePath), imagePath))
+			if externalEdit {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("conflicted note unexpectedly published an image: %v", err)
+				}
+			} else if err != nil || !bytes.Equal(image, imageData) {
+				t.Fatalf("reconciled note did not publish its image: %v", err)
+			}
+		})
+	}
+}
+
+func TestObsidianSavesManagedNoteImagesBesideMarkdown(t *testing.T) {
+	vault := makeTestVault(t, "paper")
+	t.Setenv("PAPER_VAULT", vault)
+	s := testServer(t)
+	paper := insertTestDoc(t, s, Document{Title: "Note with images"})
+	endpoint := "/api/documents/" + paper.ID + "/note"
+	data := testNotePNG(t, 1)
+	attachment := addedAttachment(t, s, paper.ID, "supplement.png", data)
+	imagePath := addTestNoteImage(t, s, paper.ID, data, "png")
+	codePath := addTestNoteImage(t, s, paper.ID, testNotePNG(t, 2), "png")
+	body := "![Embedded][image]\n\n[image]: " + imagePath + "\n\n![Repeat](" + imagePath + ")\n\n`![Example](" + codePath + ")`"
+	saved := decodeBody[documentNote](t, workspaceRequest(t, s, "PUT", endpoint, jsonText(documentNote{Body: body}), 200))
+	link := decodeBody[documentNoteLinkResponse](t, workspaceRequest(t, s, "GET", endpoint+"-link", "", 200))
+	noteDir := filepath.Dir(link.FilePath)
+	if read := decodeBody[documentNote](t, workspaceRequest(t, s, "GET", endpoint, "", 200)); read.Body != saved.Body || !strings.HasSuffix(read.Body, body) {
+		t.Fatalf("unexpected synced body: %q", read.Body)
+	}
+	assertFile := func(path string, want []byte) {
+		t.Helper()
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("unexpected file %s: %d bytes (%v)", path, len(got), err)
+		}
+	}
+	assertFile(link.FilePath, []byte(saved.Body))
+	asset := filepath.Join(noteDir, imagePath)
+	assertFile(asset, data)
+	for _, path := range []string{filepath.Join(vault, imagePath), filepath.Join(noteDir, codePath)} {
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("unexpected file %s: %v", path, err)
+		}
+	}
+	requireTestNoteImage(t, s, imagePath, data, "image/png")
+	for _, path := range []string{endpoint + "-assets?path=" + url.QueryEscape(imagePath), "/api/documents/" + paper.ID + "/attachments/" + attachment.ID + "/file"} {
+		if w := request(t, s, "GET", path, nil); w.Code != 200 || !bytes.Equal(w.Body.Bytes(), data) {
+			t.Fatalf("GET %s: %d (%d bytes)", path, w.Code, w.Body.Len())
+		}
+	}
+
+	stamp := time.Unix(1700000000, 0)
+	if err := os.Chtimes(asset, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	customPath := "assets/" + strings.Repeat("a", 64) + ".png"
+	customAsset := filepath.Join(noteDir, customPath)
+	customData := testNotePNG(t, 3)
+	if err := os.WriteFile(customAsset, customData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	putNoteImageMarkdown(t, s, paper.ID, body+"\n\n![Vault image]("+customPath+")")
+	assertFile(asset, data)
+	assertFile(customAsset, customData)
+	if info, err := os.Stat(asset); err != nil || !info.ModTime().Equal(stamp) {
+		t.Fatalf("identical managed image was rewritten: %v (%v)", info, err)
+	}
+}
+
+func TestObsidianRejectsConflictingManagedImagePaths(t *testing.T) {
+	for _, conflict := range []string{"existing file", "asset directory symlink", "image symlink"} {
+		t.Run(conflict, func(t *testing.T) {
+			if conflict != "existing file" && runtime.GOOS == "windows" {
+				t.Skip("symbolic links require Windows Developer Mode or elevated privileges")
+			}
+			vault := makeTestVault(t, "paper")
+			t.Setenv("PAPER_VAULT", vault)
+			s := testServer(t)
+			paper := insertTestDoc(t, s, Document{Title: "Protected note"})
+			endpoint := "/api/documents/" + paper.ID + "/note"
+			original := decodeBody[documentNote](t, workspaceRequest(t, s, "PUT", endpoint, jsonText(documentNote{Body: "Original note"}), 200))
+			link := decodeBody[documentNoteLinkResponse](t, workspaceRequest(t, s, "GET", endpoint+"-link", "", 200))
+			data := testNotePNG(t, 4)
+			imagePath := addTestNoteImage(t, s, paper.ID, data, "png")
+			asset := filepath.Join(filepath.Dir(link.FilePath), imagePath)
+			assets := filepath.Dir(asset)
+			protected := asset
+			if conflict == "asset directory symlink" {
+				dir := t.TempDir()
+				protected = filepath.Join(dir, filepath.Base(asset))
+				if err := os.Symlink(dir, assets); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Mkdir(assets, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if conflict == "image symlink" {
+				protected = filepath.Join(t.TempDir(), "outside.png")
+				if err := os.Symlink(protected, asset); err != nil {
+					t.Fatal(err)
+				}
+			}
+			other := bytes.Repeat([]byte{'x'}, len(data))
+			if err := os.WriteFile(protected, other, 0600); err != nil {
+				t.Fatal(err)
+			}
+			workspaceRequest(t, s, "PUT", endpoint, jsonText(documentNote{Body: "![pasted](" + imagePath + ")"}), 500)
+			if actual, err := os.ReadFile(protected); err != nil || !bytes.Equal(actual, other) {
+				t.Fatalf("conflict changed existing attachment: %v", err)
+			}
+			if disk, err := os.ReadFile(link.FilePath); err != nil || string(disk) != original.Body {
+				t.Fatalf("conflict changed Vault Markdown: %v", err)
+			}
+			if read := decodeBody[documentNote](t, workspaceRequest(t, s, "GET", endpoint, "", 200)); read != original {
+				t.Fatalf("conflict changed the saved note: %+v", read)
+			}
+			requireTestNoteImage(t, s, imagePath, data, "image/png")
 		})
 	}
 }

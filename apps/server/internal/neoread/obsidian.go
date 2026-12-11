@@ -1014,7 +1014,7 @@ func (s *Server) saveDocumentNoteSynced(ctx context.Context, doc Document, incom
 // writeObsidianNoteLocked writes incomingBody to existingDiskPath (or creates a
 // new paper note directory + figures/ + <source-id>.md), updates SQLite cache
 // and document_note_links, and returns the persisted note and canonical path.
-// Caller holds s.obsidianMu.
+// Caller holds s.importMu and s.obsidianMu.
 func (s *Server) writeObsidianNoteLocked(ctx context.Context, canonicalVault string, doc Document, existingDiskPath, incomingBody string) (documentNote, string, error) {
 	var targetPath, sourceID, existingContent string
 	if existingDiskPath != "" {
@@ -1045,6 +1045,14 @@ func (s *Server) writeObsidianNoteLocked(ctx context.Context, canonicalVault str
 	}
 
 	content := composeObsidianMarkdown(doc, sourceID, existingContent, incomingBody)
+	if err := s.syncObsidianNoteImages(canonicalVault, targetPath, content); err != nil {
+		reason := "image_write_failed"
+		if errors.Is(err, os.ErrExist) {
+			reason = "image_path_conflict"
+		}
+		s.diagnosticEvent(slog.LevelWarn, "obsidian.note.image_sync_failed", "requestId", requestID(ctx), "documentId", doc.ID, "phase", "write_assets", "errorCode", "filesystem", "reasonCode", reason)
+		return documentNote{}, "", err
+	}
 	data := []byte(content)
 	if err := atomicWriteFile(targetPath, data); err != nil {
 		return documentNote{}, "", err
