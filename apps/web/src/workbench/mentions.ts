@@ -1,8 +1,4 @@
-import type {
-  Document,
-  LibraryMode,
-  PaperLibraryPreferences,
-} from "@neoread/core";
+import type { Document, LibraryMode, LibraryPreferences } from "@neoread/core";
 import { tagKey } from "../library";
 import { categoryParent, inSmartCategory } from "../papers/model";
 import type { WorkbenchDraft } from "./WorkbenchComposer";
@@ -16,7 +12,7 @@ export function mentionAt(text: string, caret: number) {
   if (!match) return;
   return {
     start: caret - match[2].length - 1,
-    end: caret + /^[^\s@#，。；：、]*/u.exec(text.slice(caret))![0].length,
+    end: caret,
     tags: match[1] === "#",
     query: match[2],
   };
@@ -28,7 +24,7 @@ type Option = { label: string; kind: string; ids: string[] };
 export function mentionOptions(
   documents: Document[],
   libraries: LibraryMode[],
-  preferences: PaperLibraryPreferences,
+  preferences: LibraryPreferences,
   trigger: Trigger,
 ) {
   const groups = new Map<string, Option>();
@@ -60,14 +56,14 @@ export function mentionOptions(
         ids: [doc.id],
       });
     }
-    if (doc.library !== "papers") continue;
     for (const folder of doc.folders) {
       for (let name = folder; name; name = categoryParent(name)) {
         group("分类", name, name.toLowerCase(), doc.id);
-        if (preferences.subcategoryItems === false) break;
+        if (preferences[doc.library]?.subcategoryItems === false) break;
       }
     }
-    for (const smart of preferences.smartCategories ?? []) {
+    if (doc.library !== "papers") continue;
+    for (const smart of preferences.papers?.smartCategories ?? []) {
       if (
         smart.name.toLowerCase().includes(query) &&
         inSmartCategory(doc, smart)

@@ -25,7 +25,7 @@ export function useMentions(
   const restore = useRef<number | null>(null);
   const [cursor, setCursor] = useState<{ text: string; caret: number }>();
   const [index, setIndex] = useState(0);
-  const prefs = useReaderStore((s) => s.libraryPreferences.papers);
+  const prefs = useReaderStore((s) => s.libraryPreferences);
   const trigger = useMemo(
     () =>
       !busy && cursor?.text === draft.prompt
@@ -35,9 +35,7 @@ export function useMentions(
   );
   const options = useMemo(
     () =>
-      trigger
-        ? mentionOptions(documents, draft.libraries, prefs ?? {}, trigger)
-        : [],
+      trigger ? mentionOptions(documents, draft.libraries, prefs, trigger) : [],
     [documents, draft.libraries, prefs, trigger],
   );
   const active = Math.min(index, options.length - 1);
@@ -102,6 +100,16 @@ export function useMentions(
         setCursor({ text: value, caret: selectionStart });
         setIndex(0);
         onChange({ ...draft, prompt: value });
+      },
+      onSelect: ({
+        currentTarget,
+      }: React.SyntheticEvent<HTMLTextAreaElement>) => {
+        const { value, selectionStart, selectionEnd } = currentTarget;
+        if (
+          cursor?.text === value &&
+          (selectionStart !== cursor.caret || selectionEnd !== cursor.caret)
+        )
+          close();
       },
       onClick: close,
       onBlur: close,

@@ -460,6 +460,21 @@ it("registers a workspace independently and sends a global task in its group", a
   expect(button("确认保存")).toBeUndefined();
 });
 
+it("closes mention suggestions when the caret leaves the query", async () => {
+  const { composerInput, typeMessage, mount } = workbenchScenario("create");
+  await mount();
+  const input = composerInput();
+  input.focus();
+  await typeMessage("总结 @论文");
+  expect(input.hasAttribute("aria-controls")).toBe(true);
+  await act(async () => {
+    input.setSelectionRange(0, 0);
+    input.dispatchEvent(new KeyboardEvent("keyup", { key: "Home", bubbles: true }));
+  });
+  expect(input.hasAttribute("aria-controls")).toBe(false);
+  expect(input.value).toBe("总结 @论文");
+});
+
 it("steers an active report revision and only saves the latest approved draft", async () => {
   const { host, button, click, typeMessage, composerInput, enter, send, review, approval, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount } = workbenchScenario("report");
   await mount();
