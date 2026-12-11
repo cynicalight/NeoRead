@@ -61,6 +61,7 @@ import { SidebarAppActions } from "../SidebarAppActions";
 import {
   refreshAIConfig,
   refreshLibrary,
+  refreshTrash,
   useReaderStore,
 } from "../store";
 import { AssistantPanel } from "../chat/AssistantPanel";
@@ -429,13 +430,26 @@ export function LiveWorkbench({
     try {
       await Promise.all([
         refreshLibrary(),
+        applied.trashPapers?.length ? refreshTrash() : undefined,
         api.libraryPreferences().then((preferences) => {
           const library = applied.library;
-          const categories = preferences[library]?.categories;
+          const saved = preferences[library];
+          const folders = applied.deleteFolders?.length
+            ? {
+                pinned: saved?.pinned,
+                hidden: saved?.hidden,
+                collapsed: saved?.collapsed,
+                colorCategories: saved?.colorCategories,
+              }
+            : undefined;
           useReaderStore.setState((state) => ({
             libraryPreferences: {
               ...state.libraryPreferences,
-              [library]: { ...state.libraryPreferences[library], categories },
+              [library]: {
+                ...state.libraryPreferences[library],
+                categories: saved?.categories,
+                ...folders,
+              },
             },
           }));
         }),
