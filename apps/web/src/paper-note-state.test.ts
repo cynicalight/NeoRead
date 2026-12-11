@@ -488,3 +488,30 @@ it("rejects an oversized append before it can change the draft", async () => {
   await entry.flush();
   release();
 });
+
+it("waits for a new note to load and save when closing during an append", async () => {
+  const read = deferred();
+  const write = deferred();
+  vi.mocked(api.documentNote).mockReturnValueOnce(read.promise);
+  vi.mocked(api.saveDocumentNote).mockReturnValueOnce(write.promise);
+  const entry = getPaperNote(`note-${++id}`);
+  const append = entry.append("answer");
+  const pendingAtClose = hasPendingPaperNotes();
+  const closed = vi.fn();
+  const closing = flushPaperNotes().then(closed);
+  await vi.advanceTimersByTimeAsync(0);
+  const closedBeforeRead = closed.mock.calls.length;
+  read.resolve("original");
+  await vi.advanceTimersByTimeAsync(0);
+  const closedBeforeWrite = closed.mock.calls.length;
+  write.resolve("original\n\nanswer");
+  await Promise.all([closing, append]);
+  expect(pendingAtClose).toBe(true);
+  expect([closedBeforeRead, closedBeforeWrite]).toEqual([0, 0]);
+  expect(closed).toHaveBeenCalledOnce();
+  expect(api.saveDocumentNote).toHaveBeenCalledExactlyOnceWith(
+    entry.id,
+    "original\n\nanswer",
+  );
+  expect(hasPendingPaperNotes()).toBe(false);
+});

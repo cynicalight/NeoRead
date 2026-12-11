@@ -6,11 +6,13 @@ import { api } from "@neoread/api";
 import { tabCloseWarning } from "./document-tab-guards";
 import type { Annotation } from "@neoread/core";
 import { PaperNote } from "./PaperNote";
+import { openLinkTarget } from "./store";
 import {
   getPaperNote,
   flushPaperNote,
   flushPaperNotes,
 } from "./paper-note-state";
+vi.mock("./store", () => ({ openLinkTarget: vi.fn(async () => true) }));
 vi.mock("@neoread/api", () => ({
   api: {
     documentNote: vi.fn(async () => ({ body: "original", updatedAt: "" })),
@@ -419,3 +421,34 @@ it("returns from source containing br to rich editing and saves subsequent typin
     expect.stringContaining("edited"),
   );
 });
+
+it.each([false, true])(
+  "opens only valid note sources (expanded=%s)",
+  async (expanded) => {
+    const doc = "b".repeat(32);
+    const annotation = "c".repeat(32);
+    vi.mocked(api.documentNote).mockResolvedValueOnce({
+      body: `[网页](https://example.com) [无效](neoread://open?id=bad) [R1 · 原文](neoread://open?id=${doc}&annotation=${annotation}&page=3)`,
+      updatedAt: "",
+    });
+    await mount();
+    if (expanded) await act(async () => button("展开论文笔记").click());
+    await waitForRich();
+    const links =
+      richField()!.querySelectorAll<HTMLElement>("[data-note-link]");
+    expect(links).toHaveLength(3);
+    await act(async () => {
+      links[0].click();
+      links[1].click();
+    });
+    expect(openLinkTarget).not.toHaveBeenCalled();
+    await act(async () => links[2].click());
+    expect(openLinkTarget).toHaveBeenCalledExactlyOnceWith({
+      id: doc,
+      annotation,
+      page: 3,
+    });
+    expect(button("展开论文笔记")).toBeDefined();
+    expect(api.saveDocumentNote).not.toHaveBeenCalled();
+  },
+);

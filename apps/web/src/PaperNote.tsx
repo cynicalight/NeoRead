@@ -4,9 +4,12 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type MouseEvent,
 } from "react";
 import { Check, ListPlus, Maximize2 } from "lucide-react";
-import { neoreadLink, type Annotation } from "@neoread/core";
+import { neoreadLink, parseNeoReadLink, type Annotation } from "@neoread/core";
+import { toast } from "sonner";
+import { openLinkTarget } from "./store";
 import { Button } from "@neoread/ui/components/button";
 import {
   Dialog,
@@ -69,6 +72,28 @@ export function PaperNote({
     [documentId, note],
   );
   const save = () => void note.flush().catch(() => {});
+  const openSource = async (event: MouseEvent) => {
+    if (
+      !(event.target instanceof Element) ||
+      window.getSelection()?.isCollapsed === false
+    )
+      return;
+    const href = event.target.closest<HTMLElement>(
+      ".paper-note-rich [data-note-link]",
+    )?.dataset.noteLink;
+    const target = href && parseNeoReadLink(href);
+    if (!target) return;
+    try {
+      if (!(await openLinkTarget(target))) {
+        toast.error("找不到这份文档，可能已经被删除了");
+        return;
+      }
+      save();
+      setExpanded(false);
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  };
   // Expanding or collapsing swaps editors; an upload outlives the one it began in.
   const imageProps = {
     documentId,
@@ -134,7 +159,7 @@ export function PaperNote({
         if (!value) save();
       }}
     >
-      <div className="paper-note">
+      <div className="paper-note" onClick={openSource}>
         {active && !expanded && (
           <PaperNoteRichEditor
             key={documentId}
@@ -176,7 +201,11 @@ export function PaperNote({
           />
         )}
       </div>
-      <DialogContent className="paper-note-dialog" finalFocus={expandButton}>
+      <DialogContent
+        className="paper-note-dialog"
+        finalFocus={expandButton}
+        onClick={openSource}
+      >
         <DialogHeader>
           <DialogTitle>论文笔记</DialogTitle>
         </DialogHeader>

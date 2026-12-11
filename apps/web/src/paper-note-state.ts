@@ -14,6 +14,8 @@ export function takePaperNoteSaveWarning() {
 }
 const autosaveInterval = 5000;
 const notes = new Map<string, PaperNoteState>();
+// An answer can be queued before the destination note has loaded a draft.
+const pendingAppends = new Set<Promise<void>>();
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "笔记保存失败";
 
@@ -99,7 +101,12 @@ class PaperNoteState {
     if (this.pending) this.scheduleSave();
     else this.clearTimer();
   };
-  async append(text: string) {
+  append(text: string) {
+    const operation = this.appendToDraft(text);
+    pendingAppends.add(operation);
+    return operation.finally(() => pendingAppends.delete(operation));
+  }
+  private async appendToDraft(text: string) {
     // Hold the shared draft across load and save even with the editor closed.
     const release = this.subscribe(() => {});
     try {
@@ -109,7 +116,8 @@ class PaperNoteState {
       if (body !== text && !body.endsWith(`\n\n${text}`)) {
         const next = body ? `${body}\n\n${text}` : text;
         // Match the server's Unicode code point limit before changing the draft.
-        if ([...next].length > 100000) throw new Error("笔记最多 100000 个字符");
+        if ([...next].length > 100000)
+          throw new Error("笔记最多 100000 个字符");
         this.appending = true;
         this.edit(next);
       }
@@ -293,16 +301,18 @@ export async function flushPaperNote(id: string): Promise<string> {
 export async function flushPaperNotes() {
   // Another document may become dirty while the current batch is saving.
   while (hasPendingPaperNotes()) {
-    const results = await Promise.allSettled(
-      [...notes.values()]
+    const results = await Promise.allSettled([
+      ...pendingAppends,
+      ...[...notes.values()]
         .filter((note) => note.hasPending())
         .map((note) => note.flush()),
-    );
+    ]);
     const failed = results.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") throw failed.reason;
   }
 }
 export const hasPendingPaperNotes = () =>
+  pendingAppends.size > 0 ||
   [...notes.values()].some((note) => note.hasPending());
 
 /** Persist participating drafts before merging, then reconcile the open editor. */
