@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -119,12 +120,13 @@ type SessionPatch = Parameters<typeof api.updateChatSession>[2];
 type WorkspaceConfirmation = "archive" | "remove";
 type Confirmation = { kind: WorkspaceConfirmation; id: string; name: string; key: string };
 const defaultWorkspaceKey = "";
+const newDraftKey = (key: string) => `new:${key}`;
 const unregisteredAutomationWorkspace = "__unregistered_workspace__";
-const newTask: View = {
+const newTask = {
   kind: "new",
   workspaceKey: defaultWorkspaceKey,
   draftActive: false,
-};
+} satisfies View;
 
 function workspaceKey(directory?: string, defaultDirectory?: string) {
   return directory && directory !== defaultDirectory
@@ -177,6 +179,22 @@ export function LiveWorkbench({
   const aiModelSaving = useReaderStore((s) => s.aiModelSaving);
   const provider = aiConfig?.primary ?? "";
   const [view, setView] = useState<View>(newTask);
+  const paperIds = useReaderStore((s) => s.workbench?.paperIds);
+  useLayoutEffect(() => {
+    if (!paperIds?.length) return;
+    const key = newDraftKey(defaultWorkspaceKey);
+    composerStore.setState(({ drafts }) => ({
+      drafts: {
+        ...drafts,
+        [key]: {
+          prompt: drafts[key]?.prompt ?? "",
+          libraries: ["papers"],
+          documentIds: paperIds,
+        },
+      },
+    }));
+    setView({ ...newTask, draftActive: true });
+  }, [composerStore, paperIds]);
   const [sessions, setSessions] = useState<DocumentChatSession[]>([]);
   const [sessionFilter, setSessionFilter] = useState<SessionFilter>("hide");
   const [forking, setForking] = useState(false);
@@ -326,9 +344,22 @@ export function LiveWorkbench({
     setView({ kind: "new", workspaceKey: selectedWorkspace, draftActive: false });
   }
   const draftKey =
-    view.kind === "thread" ? view.id : `new:${selectedWorkspace}`;
+    view.kind === "thread" ? view.id : newDraftKey(selectedWorkspace);
   const draft = useStore(composerStore, (state) => state.drafts[draftKey]) ??
     (view.kind === "thread" ? sessionDraft(chat) : defaultDraft);
+  const prompts = draft.documentIds.length
+    ? [
+        {
+          title: draft.documentIds.length === 1
+            ? "总结这份文档的主要内容"
+            : draft.libraries.length === 1 && draft.libraries[0] === "papers"
+              ? "对比所选论文的方法和实验"
+              : "对比所选文档的主要观点和依据",
+          libraries: draft.libraries,
+        },
+        { title: "根据我的批注整理复习提纲", libraries: draft.libraries },
+      ]
+    : suggestions;
   const preparing = useStore(composerStore, (state) => state.preparing);
   const busy =
     preparing || chat.busy || current?.latestRun?.status === "running";
@@ -516,7 +547,9 @@ export function LiveWorkbench({
         (id) =>
           !documents.some(
             (document) =>
-              document.id === id && draft.libraries.includes(document.library),
+              document.id === id &&
+              !document.deletedAt &&
+              draft.libraries.includes(document.library),
           ),
       )
     ) {
@@ -840,13 +873,13 @@ export function LiveWorkbench({
                 <CalendarClock /> 从当前草稿创建自动化任务
               </Button>
               <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
-                {suggestions.map(({ title, libraries }) => (
+                {prompts.map(({ title, libraries }) => (
                   <Button
                     key={title}
                     variant="ghost"
                     className="workbench-card h-auto min-w-0 justify-start px-3 py-2.5"
                     onClick={() =>
-                      changeDraft({ prompt: title, libraries, documentIds: [] })
+                      changeDraft({ ...draft, prompt: title, libraries })
                     }
                   >
                     <Sparkles className="size-4 shrink-0 text-muted-foreground" />

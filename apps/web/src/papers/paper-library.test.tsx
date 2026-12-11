@@ -131,6 +131,7 @@ beforeEach(async () => {
   );
   useReaderStore.setState({
     documents: docs,
+    workbench: null,
     trash: [],
     libraryPreferences: { mode: "papers", papers: { sort: "title" } },
   });
@@ -1278,6 +1279,29 @@ it.each(["card", "table"] as const)(
     expect(navButton("解析中")).toBeDefined();
   },
 );
+
+it("opens the workbench with the batch selection in pick order", async () => {
+  await act(async () => button("批量").click());
+  expect(button("向 AI 提问").disabled).toBe(true);
+  await act(async () => usePaperUI.getState().setPicked(["b", "a"]));
+  await act(async () => button("向 AI 提问").click());
+  expect(useReaderStore.getState().workbench).toEqual({
+    active: true,
+    paperIds: ["b", "a"],
+  });
+  expect(usePaperUI.getState().picking).toBe(false);
+});
+
+it("keeps the whole selection when it exceeds the workbench limit", async () => {
+  const papers = Array.from({ length: 33 }, (_, i) => paper({ id: String(i) }));
+  const ids = papers.map((doc) => doc.id);
+  await act(async () => useReaderStore.setState({ documents: papers }));
+  await act(async () => usePaperUI.getState().startPicking(ids));
+  await act(async () => button("向 AI 提问").click());
+  expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("32"));
+  expect(useReaderStore.getState().workbench).toBeNull();
+  expect([...usePaperUI.getState().picked]).toEqual(ids);
+});
 
 it("exports the batch selection through the shared export dialog in pick order", async () => {
   await act(async () => button("批量").click());
