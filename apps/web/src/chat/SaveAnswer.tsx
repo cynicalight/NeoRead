@@ -96,8 +96,12 @@ export function SaveAnswer({
                     setOpen(false);
                     setQuery("");
                     toast.success("已追加到论文笔记");
-                  } catch {
-                    toast.error("笔记保存失败，请重试");
+                  } catch (error) {
+                    toast.error(
+                      error instanceof Error
+                        ? error.message
+                        : "笔记保存失败，请重试",
+                    );
                   } finally {
                     setSaving(false);
                   }

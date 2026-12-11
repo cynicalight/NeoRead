@@ -478,3 +478,13 @@ it("saves a cited answer after pending edits and retries without duplicating it"
   expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, draft);
   release();
 });
+
+it("rejects an oversized append before it can change the draft", async () => {
+  const { entry, release } = await note();
+  entry.edit("😀".repeat(99998));
+  await expect(entry.append("x")).rejects.toThrow("100000");
+  expect(entry.getSnapshot().body.length).toBe(99998 * 2);
+  expect(api.saveDocumentNote).not.toHaveBeenCalled();
+  await entry.flush();
+  release();
+});

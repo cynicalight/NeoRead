@@ -5,7 +5,7 @@ import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics"
 
 type NoteStatus = "loading" | "load-error" | "dirty" | "saving" | "saved";
 type NoteSnapshot = { body: string; status: NoteStatus; error: string };
-// One renderer session / library. Failed writes discard pending edits.
+// One renderer session / library. Only discarded edits need a one-shot warning.
 let saveWarning = false;
 export function takePaperNoteSaveWarning() {
   const warning = saveWarning;
@@ -107,8 +107,11 @@ class PaperNoteState {
       if (this.discarded) throw new Error("论文已移除");
       const { body } = this.snapshot;
       if (body !== text && !body.endsWith(`\n\n${text}`)) {
+        const next = body ? `${body}\n\n${text}` : text;
+        // Match the server's Unicode code point limit before changing the draft.
+        if ([...next].length > 100000) throw new Error("笔记最多 100000 个字符");
         this.appending = true;
-        this.edit(body ? `${body}\n\n${text}` : text);
+        this.edit(next);
       }
       await this.flush();
       if (this.discarded) throw new Error("论文已移除");
