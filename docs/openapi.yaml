@@ -7369,7 +7369,7 @@
       },
       "/api/chat-sessions/{session}/messages/{message}/folder-plan/apply": {
         "post": {
-          "summary": "Confirm and apply the exact library folder plan saved on a Workbench assistant message",
+          "summary": "Confirm and apply the exact library plan saved on a Workbench assistant message",
           "parameters": [
             {
               "in": "path",
@@ -7829,7 +7829,7 @@
           },
           "WorkbenchFolderPlan": {
             "type": "object",
-            "description": "Canonical, user-reviewable folder changes from one completed Workbench turn.",
+            "description": "Canonical, user-reviewable library changes from one completed Workbench turn. Folder deletion and paper trash are each separate from all other actions.",
             "required": [
               "library",
               "create",
@@ -7885,6 +7885,25 @@
                   }
                 }
               },
+              "deleteFolders": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "required": ["path", "documentCount"],
+                  "properties": { "path": { "type": "string" }, "documentCount": { "type": "integer" } }
+                }
+              },
+              "trashPapers": {
+                "type": "array",
+                "maxItems": 50,
+                "items": {
+                  "type": "object",
+                  "required": ["documentId", "title", "createdAt"],
+                  "properties": { "documentId": { "type": "string" }, "title": { "type": "string" }, "createdAt": { "type": "string" } }
+                }
+              },
+              "deletionSnapshot": { "type": "string", "description": "Server-generated opaque fingerprint of a folder deletion preview." },
               "appliedAt": {
                 "type": "string",
                 "format": "date-time"

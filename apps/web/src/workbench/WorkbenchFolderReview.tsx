@@ -19,13 +19,18 @@ export function WorkbenchFolderReview({
   onApply: () => void;
 }) {
   const titleId = useId();
+  const folders = plan.deleteFolders ?? [];
+  const papers = plan.trashPapers ?? [];
+  const deleting = folders.length > 0 || papers.length > 0;
   return (
     <section
       aria-labelledby={titleId}
       className="mt-2 grid min-w-0 gap-3 rounded-lg border bg-background p-3 text-sm"
     >
       <header className="flex flex-wrap items-center gap-2">
-        <h3 id={titleId} className="font-medium">文件夹变更</h3>
+        <h3 id={titleId} className="font-medium">
+          {deleting ? "书库删除方案" : "文件夹变更"}
+        </h3>
         <Badge variant="secondary">{libraryModes[plan.library].label}</Badge>
         {plan.appliedAt && <Badge variant="secondary" role="status">已应用</Badge>}
       </header>
@@ -34,6 +39,39 @@ export function WorkbenchFolderReview({
         viewportProps={{ role: "group", "aria-label": "变更明细", tabIndex: 0 }}
       >
         <div className="grid min-w-0 gap-3 whitespace-pre-wrap wrap-anywhere">
+          {folders.length > 0 && (
+            <div>
+              <h4 className="font-medium">删除书库文件夹</h4>
+              <p className="text-muted-foreground">
+                删除所列文件夹及子文件夹，保留其中的文档和其他归类。
+              </p>
+              <ul className="list-disc ps-4">
+                {folders.map(({ path, documentCount }) => (
+                  <li key={path}>{path} · 保留 {documentCount} 份文档</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {papers.length > 0 && (
+            <div>
+              <h4 className="font-medium">将论文移入回收站</h4>
+              <p className="text-muted-foreground">
+                不会删除文件夹，论文可以从回收站恢复。
+              </p>
+              <ul className="divide-y">
+                {papers.map(({ documentId, title }) => (
+                  <li key={documentId} className="space-y-0.5 py-1.5">
+                    <div className="font-medium">{title || documentId}</div>
+                    {title && (
+                      <div className="text-xs text-muted-foreground">
+                        ID：{documentId}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {plan.create.length > 0 && (
             <div>
               <h4 className="font-medium">新建文件夹</h4>
@@ -73,8 +111,18 @@ export function WorkbenchFolderReview({
       </ScrollArea>
       {pending && <p role="status" className="text-muted-foreground">正在应用…</p>}
       {!plan.appliedAt && !pending && !busy && (
-        <Button type="button" className="justify-self-start" size="sm" onClick={onApply}>
-          确认应用
+        <Button
+          type="button"
+          variant={deleting ? "destructive" : "default"}
+          className="justify-self-start"
+          size="sm"
+          onClick={onApply}
+        >
+          {papers.length
+            ? "确认移入回收站"
+            : folders.length
+              ? "确认删除文件夹"
+              : "确认应用"}
         </Button>
       )}
       {error && <p role="alert" className="wrap-anywhere text-destructive">{error}</p>}
