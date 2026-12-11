@@ -5,7 +5,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Check, ListPlus, Maximize2 } from "lucide-react";
+import { Check, ListPlus, Maximize2, RefreshCw } from "lucide-react";
 import { neoreadLink, type Annotation } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -15,11 +15,18 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@neoread/ui/components/dialog";
+import { toast } from "sonner";
 import { annotationDigest } from "./notes-export";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { getPaperNote } from "./paper-note-state";
 import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
 import { appendNoteMarkdown } from "./note-images";
+import {
+  clearNoteAssetCache,
+  fetchDocumentNoteLink,
+  noteLinkFileName,
+  type ObsidianNoteLink,
+} from "./obsidian-note-api";
 
 const statusLabels = {
   loading: "读取中…",
@@ -44,12 +51,43 @@ export function PaperNote({
     note.getSnapshot,
   );
   const [expanded, setExpanded] = useState(false);
+  const [obsidianLink, setObsidianLink] = useState<ObsidianNoteLink | null>(
+    null,
+  );
+  const [refreshing, setRefreshing] = useState(false);
+  const [assetVersion, setAssetVersion] = useState(0);
   const expandButton = useRef<HTMLButtonElement>(null);
   const uploads = useRef(0);
+  const lastFocusRefresh = useRef(0);
   const unavailable = status === "loading" || status === "load-error";
   useEffect(() => {
     void note.load().catch(() => {});
   }, [note]);
+  useEffect(() => {
+    setObsidianLink(null);
+    const controller = new AbortController();
+    void fetchDocumentNoteLink(documentId, controller.signal).then((link) => {
+      if (!controller.signal.aborted) setObsidianLink(link);
+    });
+    return () => controller.abort();
+  }, [documentId]);
+  useEffect(() => {
+    if (!active) return;
+    const syncOnFocus = () => {
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      if (now - lastFocusRefresh.current < 800) return;
+      lastFocusRefresh.current = now;
+      if (note.hasPending()) return;
+      void note.reload({ silent: true }).catch(() => {});
+    };
+    window.addEventListener("focus", syncOnFocus);
+    document.addEventListener("visibilitychange", syncOnFocus);
+    return () => {
+      window.removeEventListener("focus", syncOnFocus);
+      document.removeEventListener("visibilitychange", syncOnFocus);
+    };
+  }, [active, note]);
   useEffect(() => {
     if (active) return;
     setExpanded(false);
@@ -69,6 +107,48 @@ export function PaperNote({
     [documentId, note],
   );
   const save = () => void note.flush().catch(() => {});
+  const refreshFromObsidian = () => {
+    if (refreshing || note.hasPending()) return;
+    setRefreshing(true);
+    clearNoteAssetCache(documentId);
+    setAssetVersion((v) => v + 1);
+    void note
+      .reload({ silent: false })
+      .catch(() => {
+        toast.error("刷新笔记失败");
+      })
+      .finally(() => setRefreshing(false));
+  };
+  const obsidianBar = obsidianLink?.linked ? (
+    <div className="obsidian-sync-bar" role="status">
+      <div
+        className="obsidian-sync-info"
+        title={obsidianLink.filePath || obsidianLink.relativePath || undefined}
+      >
+        <span className="obsidian-sync-dot" aria-hidden="true" />
+        <span className="obsidian-sync-label">
+          已同步 Obsidian · {noteLinkFileName(obsidianLink)}
+        </span>
+      </div>
+      <Button
+        variant="ghost"
+        size="icon-xs"
+        className="obsidian-sync-refresh"
+        aria-label="刷新 Obsidian 笔记"
+        title={
+          note.hasPending()
+            ? "请先保存当前本地修改后再刷新"
+            : "从 Obsidian 拉取最新内容"
+        }
+        disabled={
+          refreshing || unavailable || status === "dirty" || status === "saving"
+        }
+        onClick={refreshFromObsidian}
+      >
+        <RefreshCw className={refreshing ? "size-3 animate-spin" : "size-3"} />
+      </Button>
+    </div>
+  ) : null;
   // Expanding or collapsing swaps editors; an upload outlives the one it began in.
   const imageProps = {
     documentId,
@@ -143,6 +223,10 @@ export function PaperNote({
             disabled={unavailable}
             onChange={note.edit}
             onBlur={save}
+            enablePreview
+            defaultPreview={Boolean(obsidianLink?.linked)}
+            assetVersion={assetVersion}
+            header={obsidianBar}
             besideTabs={excerpt}
             actions={
               <>
@@ -188,6 +272,10 @@ export function PaperNote({
             disabled={unavailable}
             onChange={note.edit}
             onBlur={save}
+            enablePreview
+            defaultPreview={Boolean(obsidianLink?.linked)}
+            assetVersion={assetVersion}
+            header={obsidianBar}
             besideTabs={excerpt}
             actions={
               <>
