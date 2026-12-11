@@ -163,6 +163,13 @@ func (c *client) sendJSON(method, path string, payload any, out any) (int, error
 	return c.do(method, path, bytes.NewReader(data), "application/json", out)
 }
 
+func (c *client) post(path string, payload any, out any) (int, error) {
+	if payload == nil {
+		return c.do("POST", path, nil, "", out)
+	}
+	return c.sendJSON("POST", path, payload, out)
+}
+
 func (c *client) patch(path string, payload any, out any) error {
 	_, err := c.sendJSON("PATCH", path, payload, out)
 	return err

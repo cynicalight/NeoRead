@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 )
 
 var neoreadVersion = "dev"
@@ -31,6 +32,8 @@ const usage = `neoread：在终端里读取、整理和导入 NeoRead 书库中�
   attachments <文档>             管理论文附件（list/add/get/remove）
   tag <文档>                     查看或更新文档标签
   folder <文档>                  查看或更新文档分类
+  translate <文档>               触发文档翻译（论文整篇、PDF 按页、EPUB 按章）
+  classify <文档>                触发 AI 自动分类（book/article/paper）
   import <文件…>                 导入 PDF 或 EPUB
 
 <文档> 可以是 ID、ID 前缀（如 list 显示的 8 位），或标题中的一段文字。
@@ -82,10 +85,12 @@ func (o *optionalString) Set(v string) error {
 // options holds every command's flags; each command registers the ones it uses.
 type options struct {
 	json, allowLarge, append                  bool
+	wait, translate, classify                 bool
 	data, library, tag, folder, status, query string
 	docType, kind, pages, chapters, side, doc string
 	noteFile, out                             string
 	limit                                     int
+	timeout                                   time.Duration
 	add, remove, tags, folders                stringSlice
 	noteSet                                   optionalString
 	stdin                                     io.Reader
@@ -104,7 +109,9 @@ var commands = map[string]command{
 	"attachments": {summary: attachmentsSummary, run: runAttachments, flags: attachmentFlags},
 	"tag":         {summary: "tag <文档> [--add 标签] [--remove 标签]", run: runTag, flags: tagFlags},
 	"folder":      {summary: "folder <文档> [--add 分类] [--remove 分类]", run: runFolder, flags: folderFlags},
-	"import":      {summary: "import <文件…> [--library papers|books] [--allow-large] [--tag 标签] [--folder 分类]", run: runImport, flags: importFlags},
+	"translate":   {summary: "translate <文档> [--pages 1-5] [--chapters 2-4] [--wait] [--timeout 30m]", run: runTranslate, flags: translateFlags},
+	"classify":    {summary: "classify <文档> [--wait] [--timeout 5m]", run: runClassify, flags: classifyFlags},
+	"import":      {summary: "import <文件…> [--library papers|books] [--allow-large] [--tag 标签] [--folder 分类] [--translate] [--classify]", run: runImport, flags: importFlags},
 }
 
 func run(args []string, out io.Writer) error {

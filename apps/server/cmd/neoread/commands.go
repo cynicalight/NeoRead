@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -33,20 +34,24 @@ type metadata struct {
 	Remark          string    `json:"remark"`
 }
 type document struct {
-	ID                string   `json:"id"`
-	Type              string   `json:"type"`
-	Title             string   `json:"title"`
-	Author            string   `json:"author"`
-	Library           string   `json:"library"`
-	Tags              []string `json:"tags"`
-	Folders           []string `json:"folders"`
-	ReadingStatus     string   `json:"readingStatus"`
-	Percentage        float64  `json:"percentage"`
-	NoteCount         int      `json:"noteCount"`
-	HighlightCount    int      `json:"highlightCount"`
-	OpenQuestionCount int      `json:"openQuestionCount"`
-	CreatedAt         string   `json:"createdAt"`
-	Metadata          metadata `json:"metadata"`
+	ID                   string   `json:"id"`
+	Type                 string   `json:"type"`
+	Title                string   `json:"title"`
+	Author               string   `json:"author"`
+	Library              string   `json:"library"`
+	Category             string   `json:"category,omitempty"`
+	CategorySource       string   `json:"categorySource,omitempty"`
+	ClassificationStatus string   `json:"classificationStatus,omitempty"`
+	ClassificationError  string   `json:"classificationError,omitempty"`
+	Tags                 []string `json:"tags"`
+	Folders              []string `json:"folders"`
+	ReadingStatus        string   `json:"readingStatus"`
+	Percentage           float64  `json:"percentage"`
+	NoteCount            int      `json:"noteCount"`
+	HighlightCount       int      `json:"highlightCount"`
+	OpenQuestionCount    int      `json:"openQuestionCount"`
+	CreatedAt            string   `json:"createdAt"`
+	Metadata             metadata `json:"metadata"`
 }
 
 func (d document) short() string { return d.ID[:min(8, len(d.ID))] }
@@ -1124,37 +1129,850 @@ func runFolder(c *client, f *options, args []string, out io.Writer) error {
 	return nil
 }
 
+var pollInterval = time.Second
+
+type processingStage struct {
+	Status  string `json:"status"`
+	Detail  string `json:"detail"`
+	Warning string `json:"warning,omitempty"`
+}
+
+type processingStatus struct {
+	DocumentID        string           `json:"documentId"`
+	Phase             string           `json:"phase"`
+	Status            string           `json:"status"`
+	Enabled           bool             `json:"enabled"`
+	ManualTranslation bool             `json:"manualTranslation,omitempty"`
+	Retranslating     bool             `json:"retranslating,omitempty"`
+	Reparsing         bool             `json:"reparsing,omitempty"`
+	PagesDone         int              `json:"pagesDone"`
+	PagesTotal        int              `json:"pagesTotal"`
+	TranslationsDone  int              `json:"translationsDone"`
+	TranslationsTotal int              `json:"translationsTotal"`
+	Detail            string           `json:"detail"`
+	WaitReason        string           `json:"waitReason,omitempty"`
+	Warning           string           `json:"warning,omitempty"`
+	Translating       *processingStage `json:"translating,omitempty"`
+	Converting        *processingStage `json:"converting,omitempty"`
+	UpdatedAt         string           `json:"updatedAt,omitempty"`
+}
+
+type translationSummary struct {
+	Total    int `json:"total"`
+	Complete int `json:"complete"`
+	Pending  int `json:"pending"`
+	Running  int `json:"running"`
+	Failed   int `json:"failed"`
+	Idle     int `json:"idle"`
+}
+
+type chapterTranslateResult struct {
+	Chapter    int    `json:"chapter"`
+	Href       string `json:"href"`
+	Title      string `json:"title,omitempty"`
+	Queued     int    `json:"queued"`
+	Characters int    `json:"characters"`
+}
+
+type translateResult struct {
+	DocumentID   string                   `json:"documentId"`
+	Title        string                   `json:"title"`
+	Type         string                   `json:"type"`
+	Library      string                   `json:"library"`
+	Mode         string                   `json:"mode"`
+	Status       string                   `json:"status"`
+	Queued       bool                     `json:"queued"`
+	Parsing      bool                     `json:"parsing,omitempty"`
+	FromPage     int                      `json:"fromPage,omitempty"`
+	ToPage       int                      `json:"toPage,omitempty"`
+	FromChapter  int                      `json:"fromChapter,omitempty"`
+	ToChapter    int                      `json:"toChapter,omitempty"`
+	QueuedBlocks int                      `json:"queuedBlocks,omitempty"`
+	Characters   int                      `json:"characters,omitempty"`
+	Chapters     []chapterTranslateResult `json:"chapters,omitempty"`
+	Waited       bool                     `json:"waited,omitempty"`
+	Message      string                   `json:"message,omitempty"`
+	Processing   *processingStatus        `json:"processing,omitempty"`
+	Summary      *translationSummary      `json:"summary,omitempty"`
+}
+
+func (c *client) assistance(documentID string) (processingStatus, error) {
+	var p processingStatus
+	return p, c.get("/api/documents/"+url.PathEscape(documentID)+"/assistance", nil, &p)
+}
+
+func (c *client) setAssistance(documentID, action string) (processingStatus, error) {
+	var p processingStatus
+	_, err := c.post("/api/documents/"+url.PathEscape(documentID)+"/assistance", map[string]string{"action": action}, &p)
+	return p, err
+}
+
+func (c *client) translationSummary(documentID string) (*translationSummary, error) {
+	items := []struct {
+		Status string `json:"status"`
+	}{}
+	if err := c.get("/api/documents/"+url.PathEscape(documentID)+"/translations", nil, &items); err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return nil, nil
+	}
+	summary := &translationSummary{Total: len(items)}
+	for _, item := range items {
+		switch item.Status {
+		case "complete":
+			summary.Complete++
+		case "pending":
+			summary.Pending++
+		case "running":
+			summary.Running++
+		case "failed":
+			summary.Failed++
+		case "idle":
+			summary.Idle++
+		}
+	}
+	return summary, nil
+}
+
+func (c *client) pdfPageCount(documentID string) int {
+	if p, err := c.assistance(documentID); err == nil && p.PagesTotal > 0 {
+		return p.PagesTotal
+	}
+	var text documentText
+	if err := c.get("/api/documents/"+url.PathEscape(documentID)+"/text", url.Values{"side": {"source"}}, &text); err == nil && text.Units > 0 {
+		return text.Units
+	}
+	return 0
+}
+
+func translateFlags(fs *flag.FlagSet, f *options) {
+	fs.StringVar(&f.pages, "pages", "", "PDF 页码范围，如 1-5 或 3（不传时论文库 PDF 触发整篇翻译）")
+	fs.StringVar(&f.chapters, "chapters", "", "EPUB 章节范围（按阅读顺序），如 2 或 2-4")
+	fs.BoolVar(&f.wait, "wait", false, "阻塞等待翻译完成或失败后再返回（默认立即返回触发状态）")
+	fs.DurationVar(&f.timeout, "timeout", 30*time.Minute, "配合 --wait 使用的等待超时（0 表示不限）")
+}
+
+func triggerPaperWholeTranslation(c *client, d document) (translateResult, error) {
+	result := translateResult{
+		DocumentID: d.ID,
+		Title:      d.Title,
+		Type:       d.Type,
+		Library:    d.Library,
+		Mode:       "document",
+	}
+	p, err := c.assistance(d.ID)
+	if err != nil {
+		return result, err
+	}
+	if p.Phase == "learning" && !p.Retranslating {
+		if !p.Enabled || (p.Status != "queued" && p.Status != "running") {
+			updated, startErr := c.setAssistance(d.ID, "start")
+			if startErr != nil {
+				return result, startErr
+			}
+			p = updated
+		}
+		result.Status = "parsing"
+		result.Parsing = true
+		result.Queued = false
+		result.Processing = &p
+		result.Message = "PDF 正在进行版面解析，解析完成后才能开始翻译；可使用 --wait 等待解析并自动触发翻译，或稍后重试"
+		return result, nil
+	}
+	if !p.Enabled || p.Status == "paused" || p.Status == "failed" {
+		updated, startErr := c.setAssistance(d.ID, "start")
+		if startErr != nil {
+			return result, startErr
+		}
+		result.Queued = true
+		result.Processing = &updated
+		result.Status = updated.Status
+		if result.Status == "" {
+			result.Status = "queued"
+		}
+		return result, nil
+	}
+	var resp struct {
+		Queued bool `json:"queued"`
+	}
+	_, err = c.post("/api/documents/"+url.PathEscape(d.ID)+"/translations", map[string]any{"blockId": "", "force": false}, &resp)
+	var api apiError
+	if errors.As(err, &api) && api.Status == 409 && api.Error() == "请先开始翻译" {
+		updated, startErr := c.setAssistance(d.ID, "start")
+		if startErr != nil {
+			return result, startErr
+		}
+		result.Queued = true
+		result.Processing = &updated
+		result.Status = updated.Status
+		if result.Status == "" {
+			result.Status = "queued"
+		}
+		return result, nil
+	}
+	if err != nil {
+		return result, err
+	}
+	if latest, assistErr := c.assistance(d.ID); assistErr == nil {
+		p = latest
+	}
+	result.Queued = resp.Queued
+	result.Processing = &p
+	result.Status = p.Status
+	if result.Status == "" {
+		if resp.Queued {
+			result.Status = "queued"
+		} else {
+			result.Status = "complete"
+		}
+	}
+	return result, nil
+}
+
+func triggerPDFRangeTranslation(c *client, d document, from, to int) (translateResult, error) {
+	result := translateResult{
+		DocumentID: d.ID,
+		Title:      d.Title,
+		Type:       d.Type,
+		Library:    d.Library,
+		Mode:       "pages",
+		FromPage:   from,
+		ToPage:     to,
+	}
+	var resp struct {
+		Queued     int  `json:"queued"`
+		Characters int  `json:"characters"`
+		NextPage   int  `json:"nextPage"`
+		Parsing    bool `json:"parsing"`
+	}
+	_, err := c.post("/api/documents/"+url.PathEscape(d.ID)+"/translations/range", map[string]any{
+		"fromPage":    from,
+		"toPage":      to,
+		"retranslate": false,
+	}, &resp)
+	var api apiError
+	if errors.As(err, &api) && api.Status == 409 && api.Error() == "正文仍在解析中" {
+		p, assistErr := c.assistance(d.ID)
+		if assistErr == nil {
+			if p.Phase == "learning" && (!p.Enabled || (p.Status != "queued" && p.Status != "running")) {
+				if updated, startErr := c.setAssistance(d.ID, "start"); startErr == nil {
+					p = updated
+				}
+			}
+			result.Processing = &p
+		}
+		result.Status = "parsing"
+		result.Parsing = true
+		result.Queued = false
+		result.Message = "PDF 正在进行版面解析，解析完成后才能按页翻译；可使用 --wait 等待解析并自动触发翻译，或稍后重试"
+		return result, nil
+	}
+	if err != nil {
+		return result, err
+	}
+	var pPtr *processingStatus
+	if latest, assistErr := c.assistance(d.ID); assistErr == nil {
+		pPtr = &latest
+	}
+	result.QueuedBlocks = resp.Queued
+	result.Characters = resp.Characters
+	result.Parsing = resp.Parsing
+	result.Processing = pPtr
+	switch {
+	case resp.Parsing:
+		result.Status = "parsing"
+		result.Queued = false
+		result.Message = "正在解析所选页面，解析完成后将自动开始翻译"
+	case resp.Queued > 0:
+		result.Status = "queued"
+		result.Queued = true
+	case pPtr != nil && (pPtr.Status == "running" || pPtr.Status == "queued"):
+		result.Status = pPtr.Status
+		result.Queued = false
+	default:
+		result.Status = "complete"
+		result.Queued = false
+		result.Message = "该页码范围内没有需要新增翻译的段落"
+	}
+	return result, nil
+}
+
+func triggerEPUBChaptersTranslation(c *client, d document, from, to int) (translateResult, error) {
+	result := translateResult{
+		DocumentID:  d.ID,
+		Title:       d.Title,
+		Type:        d.Type,
+		Library:     d.Library,
+		Mode:        "chapters",
+		FromChapter: from,
+	}
+	var chaptersResp struct {
+		Chapters []struct {
+			Href       string `json:"href"`
+			Title      string `json:"title"`
+			Index      int    `json:"index"`
+			Characters int    `json:"characters"`
+		} `json:"chapters"`
+	}
+	if err := c.get("/api/documents/"+url.PathEscape(d.ID)+"/epub-chapters", url.Values{"summary": {"1"}}, &chaptersResp); err != nil {
+		return result, err
+	}
+	if len(chaptersResp.Chapters) == 0 {
+		return result, exitError{1, "这份 EPUB 没有可翻译的章节"}
+	}
+	if to == 0 {
+		to = len(chaptersResp.Chapters)
+	}
+	if from < 1 || to > len(chaptersResp.Chapters) {
+		return result, usageError("章节范围 %d-%d 超出范围（共 %d 章）", from, to, len(chaptersResp.Chapters))
+	}
+	result.ToChapter = to
+	result.Chapters = make([]chapterTranslateResult, 0, to-from+1)
+	for ch := from; ch <= to; ch++ {
+		chapter := chaptersResp.Chapters[ch-1]
+		var resp struct {
+			Queued     int  `json:"queued"`
+			Characters int  `json:"characters"`
+			HasMore    bool `json:"hasMore"`
+		}
+		_, err := c.post("/api/documents/"+url.PathEscape(d.ID)+"/translations/chapter", map[string]any{
+			"location": map[string]any{
+				"type": "epub",
+				"href": chapter.Href,
+			},
+			"retranslate": false,
+		}, &resp)
+		if err != nil {
+			return result, err
+		}
+		result.QueuedBlocks += resp.Queued
+		result.Characters += resp.Characters
+		result.Chapters = append(result.Chapters, chapterTranslateResult{
+			Chapter:    ch,
+			Href:       chapter.Href,
+			Title:      chapter.Title,
+			Queued:     resp.Queued,
+			Characters: resp.Characters,
+		})
+	}
+	var pPtr *processingStatus
+	if latest, assistErr := c.assistance(d.ID); assistErr == nil {
+		pPtr = &latest
+	}
+	result.Processing = pPtr
+	switch {
+	case result.QueuedBlocks > 0:
+		result.Status = "queued"
+		result.Queued = true
+	case pPtr != nil && (pPtr.Status == "running" || pPtr.Status == "queued"):
+		result.Status = pPtr.Status
+		result.Queued = false
+	default:
+		result.Status = "complete"
+		result.Queued = false
+		result.Message = "该章节范围内没有需要新增翻译的段落"
+	}
+	return result, nil
+}
+
+func formatTranslateFailure(prefix, detail string) string {
+	detail = strings.TrimSpace(detail)
+	if detail == "" {
+		return prefix
+	}
+	return prefix + "：" + detail
+}
+
+func waitSleep(deadline time.Time, hasTimeout bool) {
+	d := pollInterval
+	if hasTimeout {
+		if remaining := time.Until(deadline); remaining < d {
+			d = remaining
+		}
+	}
+	if d <= 0 {
+		return
+	}
+	timer := time.NewTimer(d)
+	<-timer.C
+	timer.Stop()
+}
+
+func waitForTranslation(c *client, d document, result *translateResult, deferredTrigger func() (translateResult, error), timeout time.Duration) error {
+	result.Waited = true
+	waitingForDeferred := deferredTrigger != nil
+	hasTimeout := timeout > 0
+	var deadline time.Time
+	if hasTimeout {
+		deadline = time.Now().Add(timeout)
+	}
+	for {
+		p, err := c.assistance(d.ID)
+		if err != nil {
+			return err
+		}
+		result.Processing = &p
+		if p.Phase == "learning" && !p.Retranslating {
+			switch p.Status {
+			case "failed":
+				result.Status = "failed"
+				result.Parsing = false
+				result.Message = formatTranslateFailure("PDF 版面解析失败", p.Detail)
+				return exitError{1, result.Message}
+			case "paused":
+				result.Status = "paused"
+				result.Parsing = false
+				result.Message = formatTranslateFailure("PDF 版面解析已暂停", p.Detail)
+				return exitError{1, result.Message}
+			}
+		} else {
+			result.Parsing = false
+			if waitingForDeferred {
+				waitingForDeferred = false
+				next, triggerErr := deferredTrigger()
+				if triggerErr != nil {
+					return triggerErr
+				}
+				next.Waited = true
+				*result = next
+				if next.Status == "complete" {
+					if summary, sumErr := c.translationSummary(d.ID); sumErr == nil {
+						result.Summary = summary
+					}
+					return nil
+				}
+				continue
+			}
+			stageDetail := p.Detail
+			if p.Translating != nil && p.Translating.Detail != "" {
+				stageDetail = p.Translating.Detail
+			}
+			switch {
+			case p.Status == "complete" || p.Phase == "ready":
+				result.Status = "complete"
+				result.Message = ""
+				if summary, sumErr := c.translationSummary(d.ID); sumErr == nil {
+					result.Summary = summary
+				}
+				return nil
+			case p.Status == "failed":
+				result.Status = "failed"
+				result.Message = stageDetail
+				if summary, sumErr := c.translationSummary(d.ID); sumErr == nil {
+					result.Summary = summary
+				}
+				return exitError{1, formatTranslateFailure("翻译失败", stageDetail)}
+			case p.Status == "waiting":
+				result.Status = "waiting"
+				result.Message = stageDetail
+				if summary, sumErr := c.translationSummary(d.ID); sumErr == nil {
+					result.Summary = summary
+				}
+				return exitError{1, formatTranslateFailure("翻译等待模型配置或凭证", stageDetail)}
+			case p.Status == "paused":
+				if (result.Mode == "pages" || result.Mode == "chapters") && stageDetail == "其余段落等待手动翻译" {
+					result.Status = "complete"
+					result.Message = "所选范围翻译完成（其余段落等待手动翻译）"
+					if summary, sumErr := c.translationSummary(d.ID); sumErr == nil {
+						result.Summary = summary
+					}
+					return nil
+				}
+				result.Status = "paused"
+				result.Message = stageDetail
+				if summary, sumErr := c.translationSummary(d.ID); sumErr == nil {
+					result.Summary = summary
+				}
+				return exitError{1, formatTranslateFailure("翻译已暂停", stageDetail)}
+			}
+		}
+		if hasTimeout && !time.Now().Before(deadline) {
+			result.Status = "timeout"
+			result.Message = fmt.Sprintf("等待翻译超时（%s）", timeout)
+			if summary, sumErr := c.translationSummary(d.ID); sumErr == nil {
+				result.Summary = summary
+			}
+			return exitError{1, result.Message}
+		}
+		waitSleep(deadline, hasTimeout)
+	}
+}
+
+func formatPageRange(from, to int) string {
+	if from == to {
+		return fmt.Sprintf("第 %d 页", from)
+	}
+	return fmt.Sprintf("第 %d–%d 页", from, to)
+}
+
+func formatChapterRange(from, to int) string {
+	if from == to {
+		return fmt.Sprintf("第 %d 章", from)
+	}
+	return fmt.Sprintf("第 %d–%d 章", from, to)
+}
+
+func writeTranslateText(out io.Writer, d document, result translateResult) {
+	short := d.short()
+	switch result.Status {
+	case "parsing":
+		switch result.Mode {
+		case "pages":
+			fmt.Fprintf(out, "正在解析版面  %s  %s（%s）\n", short, d.Title, formatPageRange(result.FromPage, result.ToPage))
+		default:
+			fmt.Fprintf(out, "正在解析版面  %s  %s\n", short, d.Title)
+		}
+		if result.Message != "" {
+			fmt.Fprintln(out, result.Message)
+		}
+	case "complete":
+		prefix := "翻译完成"
+		if !result.Waited && !result.Queued {
+			prefix = "无需新增翻译"
+		}
+		switch result.Mode {
+		case "pages":
+			fmt.Fprintf(out, "%s  %s  %s（%s）\n", prefix, short, d.Title, formatPageRange(result.FromPage, result.ToPage))
+		case "chapters":
+			fmt.Fprintf(out, "%s  %s  %s（%s）\n", prefix, short, d.Title, formatChapterRange(result.FromChapter, result.ToChapter))
+		default:
+			fmt.Fprintf(out, "%s  %s  %s\n", prefix, short, d.Title)
+		}
+		if result.Summary != nil {
+			fmt.Fprintf(out, "译文统计：共 %d 段，已完成 %d 段，失败 %d 段\n", result.Summary.Total, result.Summary.Complete, result.Summary.Failed)
+		}
+		if result.Message != "" {
+			fmt.Fprintln(out, result.Message)
+		}
+	case "queued", "running":
+		switch result.Mode {
+		case "pages":
+			if result.QueuedBlocks > 0 {
+				fmt.Fprintf(out, "已触发按页翻译  %s  %s（%s，入队 %d 段，约 %d 字）\n", short, d.Title, formatPageRange(result.FromPage, result.ToPage), result.QueuedBlocks, result.Characters)
+			} else {
+				fmt.Fprintf(out, "翻译进行中  %s  %s（%s）\n", short, d.Title, formatPageRange(result.FromPage, result.ToPage))
+			}
+		case "chapters":
+			if result.QueuedBlocks > 0 {
+				fmt.Fprintf(out, "已触发按章翻译  %s  %s（%s，入队 %d 段，约 %d 字）\n", short, d.Title, formatChapterRange(result.FromChapter, result.ToChapter), result.QueuedBlocks, result.Characters)
+			} else {
+				fmt.Fprintf(out, "翻译进行中  %s  %s（%s）\n", short, d.Title, formatChapterRange(result.FromChapter, result.ToChapter))
+			}
+		default:
+			fmt.Fprintf(out, "已触发整篇翻译  %s  %s\n", short, d.Title)
+		}
+		if result.Processing != nil {
+			if result.Processing.TranslationsTotal > 0 {
+				fmt.Fprintf(out, "进度：%d/%d 段（%s）\n", result.Processing.TranslationsDone, result.Processing.TranslationsTotal, result.Processing.Detail)
+			} else if result.Processing.Detail != "" {
+				fmt.Fprintf(out, "状态：%s\n", result.Processing.Detail)
+			}
+		}
+	default:
+		fmt.Fprintf(out, "翻译未完成  %s  %s（%s）\n", short, d.Title, result.Status)
+		if result.Message != "" {
+			fmt.Fprintln(out, result.Message)
+		}
+	}
+}
+
+func runTranslate(c *client, f *options, args []string, out io.Writer) error {
+	ref, err := oneDocument(args, "translate")
+	if err != nil {
+		return err
+	}
+	if f.pages != "" && f.chapters != "" {
+		return usageError("--pages 和 --chapters 不能同时使用")
+	}
+	if f.timeout < 0 {
+		return usageError("--timeout 不能为负数")
+	}
+	var from, to int
+	if f.pages != "" {
+		if from, to, err = parseRange(f.pages); err != nil {
+			return err
+		}
+	}
+	if f.chapters != "" {
+		if from, to, err = parseRange(f.chapters); err != nil {
+			return err
+		}
+	}
+	d, err := c.resolve(ref)
+	if err != nil {
+		return err
+	}
+	if d.Type == "epub" {
+		if f.pages != "" {
+			return usageError("EPUB 不支持 --pages，请改用 --chapters")
+		}
+		if f.chapters == "" {
+			return usageError("EPUB 图书请使用 --chapters 指定章节范围（如 --chapters 1 或 --chapters 1-3，--chapters 1- 表示全部章节）；服务端按章节翻译")
+		}
+	} else if d.Type == "pdf" {
+		if f.chapters != "" {
+			return usageError("PDF 不支持 --chapters，请改用 --pages")
+		}
+		if f.pages == "" && d.Library == "books" {
+			return usageError("图书库 PDF 请使用 --pages 指定页码范围（如 --pages 1-20）；服务端仅支持论文库 PDF 整篇翻译")
+		}
+	} else {
+		return exitError{1, fmt.Sprintf("不支持翻译 %q 类型的文档", d.Type)}
+	}
+
+	var result translateResult
+	var deferredTrigger func() (translateResult, error)
+	switch {
+	case d.Type == "epub":
+		result, err = triggerEPUBChaptersTranslation(c, d, from, to)
+	case f.pages != "":
+		if to == 0 {
+			pages := c.pdfPageCount(d.ID)
+			if pages == 0 {
+				return usageError("未解析的 PDF 无法自动推断总页数，请明确指定结束页（如 --pages %d-20）", from)
+			}
+			if from > pages {
+				return usageError("页码范围 %d- 超出总页数（共 %d 页）", from, pages)
+			}
+			to = pages
+		}
+		result, err = triggerPDFRangeTranslation(c, d, from, to)
+		if err == nil && result.Parsing && d.Library == "papers" {
+			deferredTrigger = func() (translateResult, error) {
+				return triggerPDFRangeTranslation(c, d, from, to)
+			}
+		}
+	default:
+		result, err = triggerPaperWholeTranslation(c, d)
+		if err == nil && result.Parsing {
+			deferredTrigger = func() (translateResult, error) {
+				return triggerPaperWholeTranslation(c, d)
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+
+	var waitErr error
+	if f.wait && (result.Status != "complete" || deferredTrigger != nil) {
+		waitErr = waitForTranslation(c, d, &result, deferredTrigger, f.timeout)
+	}
+	if f.json {
+		if err := writeJSON(out, result); err != nil {
+			return err
+		}
+		return waitErr
+	}
+	writeTranslateText(out, d, result)
+	return waitErr
+}
+
+type classifyResult struct {
+	DocumentID           string `json:"documentId"`
+	Title                string `json:"title"`
+	Type                 string `json:"type"`
+	Library              string `json:"library"`
+	Category             string `json:"category"`
+	CategorySource       string `json:"categorySource"`
+	ClassificationStatus string `json:"classificationStatus"`
+	ClassificationError  string `json:"classificationError,omitempty"`
+	Waited               bool   `json:"waited,omitempty"`
+	Timeout              bool   `json:"timeout,omitempty"`
+}
+
+func categoryLabel(category string) string {
+	switch category {
+	case "book":
+		return "图书"
+	case "article":
+		return "文章"
+	case "paper":
+		return "论文"
+	default:
+		return category
+	}
+}
+
+func classifyFlags(fs *flag.FlagSet, f *options) {
+	fs.BoolVar(&f.wait, "wait", false, "阻塞等待 AI 分类完成或失败后再返回（默认立即返回当前状态）")
+	fs.DurationVar(&f.timeout, "timeout", 5*time.Minute, "配合 --wait 使用的等待超时（0 表示不限）")
+}
+
+func (c *client) findDocumentByID(id string) (document, error) {
+	docs, err := c.documents()
+	if err != nil {
+		return document{}, err
+	}
+	for _, d := range docs {
+		if d.ID == id {
+			return d, nil
+		}
+	}
+	return document{}, exitError{1, fmt.Sprintf("文档 %s 不存在", id)}
+}
+
+func runClassify(c *client, f *options, args []string, out io.Writer) error {
+	ref, err := oneDocument(args, "classify")
+	if err != nil {
+		return err
+	}
+	if f.timeout < 0 {
+		return usageError("--timeout 不能为负数")
+	}
+	d, err := c.resolve(ref)
+	if err != nil {
+		return err
+	}
+	var updated document
+	if _, err = c.post("/api/documents/"+url.PathEscape(d.ID)+"/classification", nil, &updated); err != nil {
+		return err
+	}
+	result := classifyResult{
+		DocumentID:           updated.ID,
+		Title:                updated.Title,
+		Type:                 updated.Type,
+		Library:              updated.Library,
+		Category:             updated.Category,
+		CategorySource:       updated.CategorySource,
+		ClassificationStatus: updated.ClassificationStatus,
+		ClassificationError:  updated.ClassificationError,
+	}
+	var waitErr error
+	if f.wait && (result.ClassificationStatus == "pending" || result.ClassificationStatus == "running") {
+		result.Waited = true
+		hasTimeout := f.timeout > 0
+		var deadline time.Time
+		if hasTimeout {
+			deadline = time.Now().Add(f.timeout)
+		}
+		for {
+			if hasTimeout && !time.Now().Before(deadline) {
+				result.Timeout = true
+				waitErr = exitError{1, fmt.Sprintf("等待 AI 分类超时（%s）", f.timeout)}
+				break
+			}
+			waitSleep(deadline, hasTimeout)
+			current, readErr := c.findDocumentByID(d.ID)
+			if readErr != nil {
+				return readErr
+			}
+			result.Category = current.Category
+			result.CategorySource = current.CategorySource
+			result.ClassificationStatus = current.ClassificationStatus
+			result.ClassificationError = current.ClassificationError
+			if current.ClassificationStatus == "done" || current.CategorySource == "manual" {
+				break
+			}
+			if current.ClassificationStatus == "failed" {
+				waitErr = exitError{1, formatTranslateFailure("AI 分类失败", current.ClassificationError)}
+				break
+			}
+		}
+	} else if result.ClassificationStatus == "failed" {
+		waitErr = exitError{1, formatTranslateFailure("AI 分类失败", result.ClassificationError)}
+	}
+	if f.json {
+		if err := writeJSON(out, result); err != nil {
+			return err
+		}
+		return waitErr
+	}
+	switch {
+	case result.Timeout:
+		fmt.Fprintf(out, "等待分类超时  %s  %s（状态：%s）\n", updated.short(), updated.Title, result.ClassificationStatus)
+	case result.ClassificationStatus == "done":
+		fmt.Fprintf(out, "已完成分类  %s  %s\n类型：%s（%s，来源：%s）\n", updated.short(), updated.Title, categoryLabel(result.Category), result.Category, result.CategorySource)
+	case result.ClassificationStatus == "running":
+		fmt.Fprintf(out, "正在分类中  %s  %s\n当前类型：%s（%s，状态：running）\n", updated.short(), updated.Title, categoryLabel(result.Category), result.Category)
+	case result.ClassificationStatus == "failed":
+		fmt.Fprintf(out, "分类失败  %s  %s：%s\n", updated.short(), updated.Title, result.ClassificationError)
+	default:
+		fmt.Fprintf(out, "已加入分类队列  %s  %s\n当前类型：%s（%s，状态：%s）\n", updated.short(), updated.Title, categoryLabel(result.Category), result.Category, result.ClassificationStatus)
+	}
+	return waitErr
+}
+
 func importFlags(fs *flag.FlagSet, f *options) {
 	fs.StringVar(&f.library, "library", "papers", "导入论文库（papers）或图书库（books）")
 	fs.BoolVar(&f.allowLarge, "allow-large", false, "超过 100 页且大于 100 MB 的 PDF 仍导入论文库")
 	fs.Var(&f.tags, "tag", "导入后添加标签（可重复指定）")
 	fs.Var(&f.folders, "folder", "导入后添加分类（可重复指定）")
+	fs.BoolVar(&f.translate, "translate", false, "导入成功后触发翻译（仅论文库 PDF；未解析完成的 PDF 会确保解析队列已启动）")
+	fs.BoolVar(&f.classify, "classify", false, "导入成功后触发 AI 自动分类")
+}
+
+type importTranslationResult struct {
+	Status  string `json:"status"`
+	Queued  bool   `json:"queued"`
+	Parsing bool   `json:"parsing,omitempty"`
+	Message string `json:"message,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+type importClassificationResult struct {
+	Status         string `json:"status"`
+	Category       string `json:"category,omitempty"`
+	CategorySource string `json:"categorySource,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 type importResult struct {
-	File            string    `json:"file"`
-	Status          string    `json:"status"`
-	Document        *document `json:"document,omitempty"`
-	MetadataApplied *bool     `json:"metadataApplied,omitempty"`
-	Error           string    `json:"error,omitempty"`
+	File            string                      `json:"file"`
+	Status          string                      `json:"status"`
+	Document        *document                   `json:"document,omitempty"`
+	MetadataApplied *bool                       `json:"metadataApplied,omitempty"`
+	Translation     *importTranslationResult    `json:"translation,omitempty"`
+	Classification  *importClassificationResult `json:"classification,omitempty"`
+	Error           string                      `json:"error,omitempty"`
 }
 
-func formatImportMetadataSuffix(result importResult, hasTags, hasFolders bool) string {
-	if !hasTags && !hasFolders {
-		return ""
-	}
-	if result.MetadataApplied != nil && !*result.MetadataApplied {
-		return fmt.Sprintf("（%s）", result.Error)
-	}
-	if result.Document == nil {
-		return ""
-	}
+func formatImportSuffix(result importResult, hasTags, hasFolders bool) string {
 	parts := []string{}
-	if hasTags {
-		parts = append(parts, "标签："+strings.Join(nonNilStrings(result.Document.Tags), "，"))
+	if hasTags || hasFolders {
+		if result.MetadataApplied != nil && !*result.MetadataApplied {
+			parts = append(parts, result.Error)
+		} else if result.Document != nil {
+			if hasTags {
+				parts = append(parts, "标签："+strings.Join(nonNilStrings(result.Document.Tags), "，"))
+			}
+			if hasFolders {
+				parts = append(parts, "分类："+strings.Join(nonNilStrings(result.Document.Folders), "，"))
+			}
+		}
 	}
-	if hasFolders {
-		parts = append(parts, "分类："+strings.Join(nonNilStrings(result.Document.Folders), "，"))
+	if result.Translation != nil {
+		switch result.Translation.Status {
+		case "parsing":
+			parts = append(parts, "翻译：等待版面解析完成")
+		case "skipped":
+			parts = append(parts, "翻译：需按页或按章指定")
+		case "failed":
+			parts = append(parts, "翻译失败："+result.Translation.Error)
+		case "complete":
+			parts = append(parts, "翻译：已完成")
+		default:
+			parts = append(parts, "翻译：已入队")
+		}
+	}
+	if result.Classification != nil {
+		switch result.Classification.Status {
+		case "done":
+			parts = append(parts, "AI分类："+categoryLabel(result.Classification.Category))
+		case "running":
+			parts = append(parts, "AI分类：运行中")
+		case "failed":
+			parts = append(parts, "AI分类失败："+result.Classification.Error)
+		default:
+			parts = append(parts, "AI分类：已入队")
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	if (hasTags || hasFolders) && result.MetadataApplied != nil && !*result.MetadataApplied && result.Translation == nil && result.Classification == nil {
+		return fmt.Sprintf("（%s）", result.Error)
 	}
 	return "  [" + strings.Join(parts, "；") + "]"
 }
@@ -1204,9 +2022,8 @@ func runImport(c *client, f *options, args []string, out io.Writer) error {
 				result.Status, result.Document = "existing", &d
 			}
 		}
-		if result.Status == "failed" {
-			failed++
-		} else if len(f.tags) > 0 || len(f.folders) > 0 {
+		fileFailed := result.Status == "failed"
+		if !fileFailed && (len(f.tags) > 0 || len(f.folders) > 0) {
 			patch := map[string]any{}
 			if len(f.tags) > 0 {
 				merged, err := mergeLabels(result.Document.Tags, f.tags, nil, "标签")
@@ -1231,16 +2048,63 @@ func runImport(c *client, f *options, args []string, out io.Writer) error {
 				applied := false
 				result.MetadataApplied = &applied
 				result.Error = fmt.Sprintf("已入库，但更新标签/分类失败：%v", err)
-				failed++
+				fileFailed = true
 			} else {
 				result.Document = &updated
 				applied := true
 				result.MetadataApplied = &applied
 			}
 		}
+		if result.Status != "failed" && f.translate {
+			if result.Document.Type == "pdf" && result.Document.Library == "papers" {
+				tr, err := triggerPaperWholeTranslation(c, *result.Document)
+				if err != nil {
+					var exit exitError
+					if errors.As(err, &exit) {
+						return err
+					}
+					result.Translation = &importTranslationResult{Status: "failed", Error: err.Error()}
+					fileFailed = true
+				} else {
+					result.Translation = &importTranslationResult{
+						Status:  tr.Status,
+						Queued:  tr.Queued,
+						Parsing: tr.Parsing,
+						Message: tr.Message,
+					}
+				}
+			} else {
+				result.Translation = &importTranslationResult{
+					Status:  "skipped",
+					Queued:  false,
+					Message: "图书/EPUB 需按页或按章节翻译，请运行 neoread translate <文档> --pages/--chapters",
+				}
+			}
+		}
+		if result.Status != "failed" && f.classify {
+			var classified document
+			if _, err := c.post("/api/documents/"+url.PathEscape(result.Document.ID)+"/classification", nil, &classified); err != nil {
+				var exit exitError
+				if errors.As(err, &exit) {
+					return err
+				}
+				result.Classification = &importClassificationResult{Status: "failed", Error: err.Error()}
+				fileFailed = true
+			} else {
+				result.Document = &classified
+				result.Classification = &importClassificationResult{
+					Status:         classified.ClassificationStatus,
+					Category:       classified.Category,
+					CategorySource: classified.CategorySource,
+				}
+			}
+		}
+		if fileFailed {
+			failed++
+		}
 		results = append(results, result)
 		if !f.json {
-			suffix := formatImportMetadataSuffix(result, len(f.tags) > 0, len(f.folders) > 0)
+			suffix := formatImportSuffix(result, len(f.tags) > 0, len(f.folders) > 0)
 			switch result.Status {
 			case "imported":
 				fmt.Fprintf(out, "已导入  %s  %s%s\n", result.Document.short(), result.Document.Title, suffix)
