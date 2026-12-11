@@ -228,3 +228,41 @@ func TestDiscoveryFileIsPrivateAndRemovedOnlyByItsWriter(t *testing.T) {
 		t.Fatalf("temporary files left behind: %v", entries)
 	}
 }
+
+func TestLibrarySearchReusesTextAndTracksSourceChanges(t *testing.T) {
+	s := textFixture(t)
+	d, err := s.Store.Document("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	search := func(term string, want int) {
+		t.Helper()
+		hits, err := s.searchLibrary(t.Context(), []Document{d}, searchTerms(term), 0, 10, nil)
+		if err != nil || len(hits) != want {
+			t.Fatalf("%s: %v %+v", term, err, hits)
+		}
+	}
+	search("阻塞", 1)
+	if _, ok := s.Store.searchCache.entries[d.ID]; !ok {
+		t.Fatal("search did not cache the parsed PDF")
+	}
+	search("Oze", 1)
+	if _, err := s.Store.DB.Exec("DELETE FROM translations WHERE document_id=?", d.ID); err != nil {
+		t.Fatal(err)
+	}
+	search("阻塞", 0)
+	filename := filepath.Join(s.analysisDir(d.ID), "manifest.json")
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filename, []byte(strings.Replace(string(data), "Oze", "ABC", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	search("Oze", 0)
+	search("ABC", 1)
+	if err := os.Remove(filename); err != nil {
+		t.Fatal(err)
+	}
+	search("ABC", 0)
+}
