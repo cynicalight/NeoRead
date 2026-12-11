@@ -555,6 +555,24 @@ func TestDocumentAnnotationToolsEPUB(t *testing.T) {
 	if err != nil || !strings.Contains(string(bmRaw), `"status":"created"`) {
 		t.Fatalf("EPUB bookmark failed: %s err=%v", bmRaw, err)
 	}
+
+	// A bookmark on the same paragraph must keep its stable anchor without a quote.
+	bmRaw, err = a.call(t.Context(), "create_annotation", json.RawMessage(jsonText(map[string]any{
+		"kind":    "bookmark",
+		"blockId": loc.BlockID,
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(bmRaw, &created); err != nil || created.Status != "created" {
+		t.Fatalf("EPUB paragraph bookmark failed: %s err=%v", bmRaw, err)
+	}
+	_ = json.Unmarshal([]byte(storedAnnotationBody(t, s, created.AnnotationID)), &stored)
+	var bookmark EPUBReadingLocation
+	if err := json.Unmarshal(stored.Location, &bookmark); err != nil || !validLocation(stored.Location, "epub") ||
+		bookmark.BlockID != loc.BlockID || bookmark.Href != loc.Href || bookmark.Start != bookmark.End {
+		t.Fatalf("invalid EPUB paragraph bookmark: %s err=%v", stored.Location, err)
+	}
 }
 
 func TestDocumentAnnotationToolsEndToEndAPIChatAndResponses(t *testing.T) {

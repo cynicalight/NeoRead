@@ -1277,8 +1277,19 @@ func (a *documentAgent) resolveEPUBAnnotation(ctx context.Context, doc Document,
 		if len(candidates) == 0 {
 			return nil, "", map[string]any{"error": "chapter_not_found", "message": "Use a chapter path or blockId returned by a reading tool."}
 		}
+		if q.BlockID != "" {
+			if len(candidates) != 1 {
+				return nil, "", map[string]any{"error": "ambiguous_block", "message": "The passage matches multiple paragraphs. Provide the stable blockId for one paragraph."}
+			}
+			block := candidates[0]
+			location := EPUBReadingLocation{
+				Type: "epub", Href: block.Location.Href, BlockID: block.ID,
+				Start: block.Location.Start, End: block.Location.Start, Order: block.Location.Order,
+			}
+			return json.RawMessage(jsonText(location)), "", nil
+		}
 		loc := map[string]any{"type": "epub", "href": targetHref, "progression": 0}
-		if len(candidates) > 0 && candidates[0].Location.Order != nil {
+		if candidates[0].Location.Order != nil {
 			loc["order"] = candidates[0].Location.Order
 		}
 		return json.RawMessage(jsonText(loc)), strings.TrimSpace(q.Quote), nil
