@@ -675,7 +675,7 @@ test.each(["truncated", "anthropic", "refusal"])(
 );
 
 // These fixtures exercise the packaged worker and the real Pi Responses adapter.
-function responseEvents(output: any, terminal = "completed", totalTokens = 15) {
+function responseEvents(output: any, terminal = "completed", totalTokens = 15, cacheRead?: number) {
   const events: any[] = [
     {
       type: "response.created",
@@ -721,6 +721,7 @@ function responseEvents(output: any, terminal = "completed", totalTokens = 15) {
         output: [output],
         usage: {
           input_tokens: totalTokens - 5,
+          ...(cacheRead !== undefined && { input_tokens_details: { cached_tokens: cacheRead } }),
           output_tokens: 5,
           total_tokens: totalTokens,
         },
@@ -1203,7 +1204,7 @@ test("Responses reports usage for both rounds when the refill fails without savi
             arguments: '{"query":"answer"}',
             status: "completed",
           })
-        : responseEvents(responseText, "incomplete"),
+        : responseEvents(responseText, "incomplete", 15, 0),
     );
   });
   await new Promise<void>((resolve) =>
@@ -1224,10 +1225,11 @@ test("Responses reports usage for both rounds when the refill fails without savi
           status: event.status,
           input: event.usage.input,
           output: event.usage.output,
+          cacheRead: event.usage.cacheRead,
         })),
     ).toEqual([
-      { status: "complete", input: 10, output: 5 },
-      { status: "failed", input: 10, output: 5 },
+      { status: "complete", input: 10, output: 5, cacheRead: undefined },
+      { status: "failed", input: 10, output: 5, cacheRead: 0 },
     ]);
     expect(result.events.some((event) => event.type === "complete")).toBe(
       false,

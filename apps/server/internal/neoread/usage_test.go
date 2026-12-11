@@ -254,3 +254,24 @@ func TestTurnUsageCountsFinalMetricsOnceAcrossCheckpoints(t *testing.T) {
 		t.Fatalf("incomplete cache data or mutated checkpoint: %+v, %+v", got, cp)
 	}
 }
+
+func TestPiCacheReadPresence(t *testing.T) {
+	for _, test := range []struct {
+		wire string
+		want int64
+	}{
+		{`{"usage":{"input":10,"output":2}}`, -1},
+		{`{"usage":{"input":10,"output":2,"cacheRead":0}}`, 0},
+		{`{"usage":{"input":6,"output":2,"cacheRead":4}}`, 4},
+	} {
+		var event piEvent
+		if err := json.Unmarshal([]byte(test.wire), &event); err != nil {
+			t.Fatal(err)
+		}
+		got := event.tokens()
+		if got.TotalTokens != 12 || (got.CachedInputTokens == nil) != (test.want == -1) ||
+			(got.CachedInputTokens != nil && *got.CachedInputTokens != test.want) {
+			t.Fatal(test.wire, got)
+		}
+	}
+}

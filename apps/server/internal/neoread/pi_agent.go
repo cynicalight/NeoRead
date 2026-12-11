@@ -52,35 +52,38 @@ type piCatalogModel struct {
 
 type piEvent struct {
 	piLoginFailure
-	Diagnostics    *piFailureDiagnostics                                `json:"diagnostics,omitempty"`
-	Diagnostic     *piLoginDiagnostic                                   `json:"diagnostic,omitempty"`
-	Quota          *agentQuota                                          `json:"quota,omitempty"`
-	Phase          string                                               `json:"phase"`
-	UpstreamStatus int                                                  `json:"upstreamStatus"`
-	ErrorCode      ErrorKind                                            `json:"errorCode"`
-	Code           string                                               `json:"code"`
-	URL            string                                               `json:"url"`
-	Models         []piCatalogModel                                     `json:"models"`
-	CanContinue    bool                                                 `json:"canContinue"`
-	Version        int                                                  `json:"version"`
-	RunID          string                                               `json:"runId"`
-	Status         string                                               `json:"status"`
-	Type           string                                               `json:"type"`
-	Text           string                                               `json:"text"`
-	Reset          bool                                                 `json:"reset"`
-	Keep           bool                                                 `json:"keep,omitempty"`
-	Message        string                                               `json:"message"`
-	ID             string                                               `json:"id"`
-	Name           string                                               `json:"name"`
-	Args           json.RawMessage                                      `json:"args"`
-	Result         json.RawMessage                                      `json:"result,omitempty"`
-	Diff           string                                               `json:"diff,omitempty"`
-	ExitCode       *int                                                 `json:"exitCode,omitempty"`
-	DurationMs     *int64                                               `json:"durationMs,omitempty"`
-	Truncated      bool                                                 `json:"truncated,omitempty"`
-	Entries        json.RawMessage                                      `json:"entries"`
-	Model          string                                               `json:"model"`
-	Usage          struct{ Input, Output, CacheRead, CacheWrite int64 } `json:"usage"`
+	Diagnostics    *piFailureDiagnostics `json:"diagnostics,omitempty"`
+	Diagnostic     *piLoginDiagnostic    `json:"diagnostic,omitempty"`
+	Quota          *agentQuota           `json:"quota,omitempty"`
+	Phase          string                `json:"phase"`
+	UpstreamStatus int                   `json:"upstreamStatus"`
+	ErrorCode      ErrorKind             `json:"errorCode"`
+	Code           string                `json:"code"`
+	URL            string                `json:"url"`
+	Models         []piCatalogModel      `json:"models"`
+	CanContinue    bool                  `json:"canContinue"`
+	Version        int                   `json:"version"`
+	RunID          string                `json:"runId"`
+	Status         string                `json:"status"`
+	Type           string                `json:"type"`
+	Text           string                `json:"text"`
+	Reset          bool                  `json:"reset"`
+	Keep           bool                  `json:"keep,omitempty"`
+	Message        string                `json:"message"`
+	ID             string                `json:"id"`
+	Name           string                `json:"name"`
+	Args           json.RawMessage       `json:"args"`
+	Result         json.RawMessage       `json:"result,omitempty"`
+	Diff           string                `json:"diff,omitempty"`
+	ExitCode       *int                  `json:"exitCode,omitempty"`
+	DurationMs     *int64                `json:"durationMs,omitempty"`
+	Truncated      bool                  `json:"truncated,omitempty"`
+	Entries        json.RawMessage       `json:"entries"`
+	Model          string                `json:"model"`
+	Usage          struct {
+		Input, Output, CacheWrite int64
+		CacheRead                 *int64
+	} `json:"usage"`
 }
 
 func piImage(data []byte) map[string]string {
@@ -88,6 +91,16 @@ func piImage(data []byte) map[string]string {
 }
 
 type piToolHandler func(name string, args json.RawMessage, callID string) ([]any, error)
+
+func (e piEvent) tokens() *TokenCounts {
+	u := e.Usage
+	input := u.Input + u.CacheWrite
+	if u.CacheRead != nil {
+		input += *u.CacheRead
+	}
+	return &TokenCounts{InputTokens: input, OutputTokens: u.Output, TotalTokens: input + u.Output,
+		CachedInputTokens: u.CacheRead, CacheWriteInputTokens: tokenCount(u.CacheWrite)}
+}
 
 func runPiWorker(ctx context.Context, root string, request piRequest, event func(piEvent) error, tool piToolHandler) (piEvent, error) {
 	return runPiOperation(ctx, root, "start", request.RunID, request, request.DurableCheckpoints, event, tool)
@@ -791,8 +804,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 		case "usage":
 			if in.UsageSink != nil {
-				u := e.Usage
-				tokens := &TokenCounts{InputTokens: u.Input + u.CacheRead + u.CacheWrite, OutputTokens: u.Output, TotalTokens: u.Input + u.CacheRead + u.CacheWrite + u.Output, CachedInputTokens: tokenCount(u.CacheRead), CacheWriteInputTokens: tokenCount(u.CacheWrite)}
+				tokens := e.tokens()
 				if tokens.TotalTokens == 0 {
 					tokens = nil
 				}
@@ -951,11 +963,7 @@ func (s *Server) streamPiPrompt(ctx context.Context, c APIConnection, req comple
 		case "usage":
 			if emit != nil {
 				return emit(ProviderEvent{Metrics: []ModelTokens{{
-					Model: e.Model, Tokens: &TokenCounts{
-						InputTokens: e.Usage.Input + e.Usage.CacheRead + e.Usage.CacheWrite, OutputTokens: e.Usage.Output,
-						TotalTokens:       e.Usage.Input + e.Usage.CacheRead + e.Usage.CacheWrite + e.Usage.Output,
-						CachedInputTokens: &e.Usage.CacheRead, CacheWriteInputTokens: &e.Usage.CacheWrite,
-					},
+					Model: e.Model, Tokens: e.tokens(),
 				}}})
 			}
 		}

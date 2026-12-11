@@ -29,6 +29,7 @@ import {
   type ImageContent,
   type ProviderStreams,
   type StreamOptions,
+  type Usage,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
@@ -131,10 +132,38 @@ type RunBinding = {
   callTool: CallTool;
   signal: AbortSignal;
   diagnostics: RunDiagnostics;
+  reportedCacheRead?: boolean;
   checkpointBarrier: Promise<void>;
   checkpointFailure?: Error;
   beforeTool?: (abort?: AbortSignal) => Promise<void>;
 };
+
+// Pi normalizes an absent cache count to zero. Check the original protocol
+// field before exposing that zero as a measured hit rate.
+function reportsCacheRead(raw: unknown) {
+  const event = raw as {
+    usage?: {
+      prompt_tokens_details?: { cached_tokens?: number };
+      prompt_cache_hit_tokens?: number;
+      cached_tokens?: number;
+      cache_read_input_tokens?: number;
+    };
+    message?: { usage?: { cache_read_input_tokens?: number } };
+    response?: { usage?: { input_tokens_details?: { cached_tokens?: number } } };
+    usageMetadata?: { cachedContentTokenCount?: number };
+  };
+  const value = event?.usage?.prompt_tokens_details?.cached_tokens ??
+    event?.usage?.prompt_cache_hit_tokens ?? event?.usage?.cached_tokens ??
+    event?.usage?.cache_read_input_tokens ?? event?.message?.usage?.cache_read_input_tokens ??
+    event?.response?.usage?.input_tokens_details?.cached_tokens ??
+    event?.usageMetadata?.cachedContentTokenCount;
+  return typeof value === "number" && value >= 0;
+}
+
+function reportedUsage(run: RunBinding, usage: Usage) {
+  if (run.reportedCacheRead || usage.cacheRead > 0) return usage;
+  return { ...usage, cacheRead: undefined };
+}
 
 type AgentState = {
   binding: { run?: RunBinding };
@@ -454,7 +483,7 @@ export async function runAgent(
       emit({
         type: "usage",
         model: m.model,
-        usage: m.usage,
+        usage: reportedUsage(run, m.usage),
         status:
           m.stopReason === "aborted"
             ? "cancelled"
@@ -472,7 +501,7 @@ export async function runAgent(
         });
     }
     if (event.type === "compaction_end" && event.result?.usage) {
-      emit({ type: "usage", model: model.id, usage: event.result.usage });
+      emit({ type: "usage", model: model.id, usage: reportedUsage(run, event.result.usage) });
     }
     if (event.type === "compaction_start")
       emit({ type: "activity", message: "正在整理对话上下文" });
@@ -668,6 +697,7 @@ async function createState(
     ...(model.api === "openai-responses" && { maxRetries: 0 }),
     onProviderStreamEvent: async (event: unknown, currentModel: Model<Api>) => {
       current.diagnostics.provider(event);
+      current.reportedCacheRead ||= reportsCacheRead(event);
       // NeoRead only accepts an explicit, matching Responses terminal status.
       if (model.api === "openai-responses") {
         const value = event as { type?: string; response?: { status?: string } };
@@ -685,6 +715,7 @@ async function createState(
       await options?.onProviderStreamEvent?.(event, currentModel);
     },
     onPayload: async (payload: unknown, currentModel: Model<Api>) => {
+      current.reportedCacheRead = false;
       await current.checkpointBarrier;
       current.signal.throwIfAborted();
       return options?.onPayload?.(payload, currentModel);
