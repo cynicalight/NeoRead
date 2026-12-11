@@ -1,0 +1,778 @@
+/* Obsidian-compatible note preview, frontmatter card, callouts, and sync bar. */
+
+.obsidian-sync-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--muted) 55%, var(--background));
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.obsidian-sync-info {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.obsidian-sync-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #16a34a;
+  flex-shrink: 0;
+}
+
+.dark .obsidian-sync-dot {
+  background: #4ade80;
+}
+
+.obsidian-sync-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.obsidian-sync-refresh {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+
+.obsidian-sync-refresh:hover {
+  color: var(--foreground);
+}
+
+/* Preview scroll container matching .paper-note-rich geometry */
+.paper-note-preview {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+}
+
+.obsidian-note-preview {
+  padding: 14px 16px 20px;
+  font-size: 13.5px;
+  line-height: 1.72;
+  color: var(--foreground);
+  min-width: 0;
+}
+
+.paper-note-dialog .obsidian-note-preview {
+  padding: 20px 28px 28px;
+  font-size: 14.5px;
+  line-height: 1.78;
+}
+
+.obsidian-note-empty {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+.obsidian-note-raw-fallback {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12.5px;
+  margin: 0;
+}
+
+.obsidian-note-preview > :first-child {
+  margin-top: 0;
+}
+
+.obsidian-note-preview h1,
+.obsidian-note-preview h2,
+.obsidian-note-preview h3,
+.obsidian-note-preview h4 {
+  color: var(--foreground);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.obsidian-note-preview h1 {
+  font-size: 1.32em;
+  margin: 1.15em 0 0.55em;
+  padding-bottom: 0.28em;
+  border-bottom: 1px solid var(--border);
+}
+
+.obsidian-note-preview h2 {
+  font-size: 1.16em;
+  margin: 1.25em 0 0.5em;
+  padding-bottom: 0.22em;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+}
+
+.obsidian-note-preview h3 {
+  font-size: 1.04em;
+  margin: 1em 0 0.4em;
+}
+
+.obsidian-note-preview h4 {
+  font-size: 0.96em;
+  margin: 0.85em 0 0.35em;
+}
+
+.obsidian-note-preview hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.25em 0;
+}
+
+.obsidian-note-preview ul,
+.obsidian-note-preview ol {
+  margin: 0.55em 0;
+}
+
+.obsidian-note-preview li {
+  margin: 0.22em 0;
+}
+
+.obsidian-note-preview li > p {
+  margin: 0.25em 0;
+}
+
+.obsidian-note-preview :not(pre) > code {
+  padding: 0.12em 0.38em;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--muted) 85%, transparent);
+  font-size: 0.88em;
+}
+
+.obsidian-note-preview blockquote {
+  margin: 0.8em 0;
+  padding: 0.35em 0 0.35em 0.95em;
+  border-left: 3px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  color: var(--muted-foreground);
+}
+
+/* YAML Frontmatter Properties Card */
+.obsidian-frontmatter {
+  margin: 0 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--muted) 45%, var(--background));
+  overflow: hidden;
+}
+
+.obsidian-frontmatter-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 11px;
+  border: 0;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.obsidian-frontmatter-header:hover {
+  background: color-mix(in srgb, var(--muted) 75%, transparent);
+  color: var(--foreground);
+}
+
+.obsidian-frontmatter-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.obsidian-frontmatter-count {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 65%, transparent);
+  color: var(--muted-foreground);
+}
+
+.obsidian-frontmatter-body {
+  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  padding: 6px 11px 8px;
+}
+
+.obsidian-frontmatter-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.obsidian-frontmatter-row {
+  display: grid;
+  grid-template-columns: minmax(76px, 32%) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.paper-note-dialog .obsidian-frontmatter-row {
+  grid-template-columns: minmax(110px, 22%) minmax(0, 1fr);
+  font-size: 12.5px;
+}
+
+.obsidian-frontmatter-key {
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.obsidian-frontmatter-value {
+  margin: 0;
+  min-width: 0;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+.obsidian-prop-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  vertical-align: middle;
+}
+
+.obsidian-prop-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: color-mix(in srgb, var(--primary) 9%, var(--muted));
+  color: var(--foreground);
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+}
+
+.obsidian-prop-pill[data-kind="tag"] {
+  background: color-mix(in srgb, #2563eb 10%, var(--background));
+  border-color: color-mix(in srgb, #2563eb 24%, transparent);
+  color: #1d4ed8;
+}
+
+.dark .obsidian-prop-pill[data-kind="tag"] {
+  background: color-mix(in srgb, #60a5fa 14%, var(--background));
+  border-color: color-mix(in srgb, #60a5fa 28%, transparent);
+  color: #93c5fd;
+}
+
+:root[data-theme="sepia"] .obsidian-prop-pill[data-kind="tag"] {
+  background: color-mix(in srgb, #c2643e 11%, var(--background));
+  border-color: color-mix(in srgb, #c2643e 26%, transparent);
+  color: #9a4725;
+}
+
+.obsidian-prop-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.dark .obsidian-prop-link {
+  color: #60a5fa;
+}
+
+:root[data-theme="sepia"] .obsidian-prop-link {
+  color: #ac512e;
+}
+
+.obsidian-prop-link-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.obsidian-prop-bool {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--foreground);
+}
+
+.obsidian-prop-checkbox {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  background: var(--background);
+}
+
+.obsidian-prop-bool[data-checked="true"] .obsidian-prop-checkbox {
+  border-color: #16a34a;
+  background: color-mix(in srgb, #16a34a 15%, var(--background));
+  color: #15803d;
+}
+
+.dark .obsidian-prop-bool[data-checked="true"] .obsidian-prop-checkbox {
+  border-color: #4ade80;
+  background: color-mix(in srgb, #4ade80 18%, var(--background));
+  color: #86efac;
+}
+
+.obsidian-prop-empty {
+  color: var(--muted-foreground);
+  opacity: 0.72;
+  font-style: italic;
+  font-size: 11.5px;
+}
+
+.obsidian-frontmatter-more {
+  margin-top: 6px;
+  padding: 3px 0 0;
+  border: 0;
+  border-top: 1px dashed color-mix(in srgb, var(--border) 75%, transparent);
+  width: 100%;
+  text-align: center;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.obsidian-frontmatter-more:hover {
+  color: var(--foreground);
+}
+
+/* Obsidian Callouts */
+.obsidian-callout {
+  --callout-accent: #2563eb;
+  margin: 0.9em 0;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--callout-accent) 22%, var(--border));
+  border-left: 3.5px solid var(--callout-accent);
+  background: color-mix(in srgb, var(--callout-accent) 7%, var(--background));
+  overflow: hidden;
+}
+
+.dark .obsidian-callout {
+  background: color-mix(in srgb, var(--callout-accent) 12%, var(--background));
+  border-color: color-mix(in srgb, var(--callout-accent) 28%, var(--border));
+}
+
+.obsidian-callout[data-callout="abstract"] {
+  --callout-accent: #0891b2;
+}
+.dark .obsidian-callout[data-callout="abstract"] {
+  --callout-accent: #38bdf8;
+}
+
+.obsidian-callout[data-callout="note"],
+.obsidian-callout[data-callout="info"] {
+  --callout-accent: #2563eb;
+}
+.dark .obsidian-callout[data-callout="note"],
+.dark .obsidian-callout[data-callout="info"] {
+  --callout-accent: #60a5fa;
+}
+
+.obsidian-callout[data-callout="tip"] {
+  --callout-accent: #059669;
+}
+.dark .obsidian-callout[data-callout="tip"] {
+  --callout-accent: #34d399;
+}
+
+.obsidian-callout[data-callout="success"] {
+  --callout-accent: #16a34a;
+}
+.dark .obsidian-callout[data-callout="success"] {
+  --callout-accent: #4ade80;
+}
+
+.obsidian-callout[data-callout="question"] {
+  --callout-accent: #ea580c;
+}
+.dark .obsidian-callout[data-callout="question"] {
+  --callout-accent: #fb923c;
+}
+
+.obsidian-callout[data-callout="warning"] {
+  --callout-accent: #d97706;
+}
+.dark .obsidian-callout[data-callout="warning"] {
+  --callout-accent: #fbbf24;
+}
+
+.obsidian-callout[data-callout="danger"] {
+  --callout-accent: #dc2626;
+}
+.dark .obsidian-callout[data-callout="danger"] {
+  --callout-accent: #f87171;
+}
+
+.obsidian-callout[data-callout="example"] {
+  --callout-accent: #7c3aed;
+}
+.dark .obsidian-callout[data-callout="example"] {
+  --callout-accent: #a78bfa;
+}
+
+.obsidian-callout[data-callout="quote"] {
+  --callout-accent: var(--muted-foreground);
+}
+
+.obsidian-callout-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  color: var(--callout-accent);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.obsidian-callout-toggle {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.obsidian-callout-toggle:hover {
+  background: color-mix(in srgb, var(--callout-accent) 8%, transparent);
+}
+
+.obsidian-callout-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.obsidian-callout-title {
+  overflow-wrap: anywhere;
+}
+
+.obsidian-callout-body {
+  padding: 0 12px 10px;
+  color: var(--foreground);
+  font-size: 13px;
+}
+
+.paper-note-dialog .obsidian-callout-body {
+  padding: 0 14px 12px;
+  font-size: 14px;
+}
+
+.obsidian-callout-body > :first-child {
+  margin-top: 0;
+}
+
+.obsidian-callout-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* GFM Tables with horizontal scroll */
+.obsidian-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0.75em 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--background);
+}
+
+.obsidian-table-wrap table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.obsidian-table-wrap th,
+.obsidian-table-wrap td {
+  padding: 6px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  vertical-align: top;
+}
+
+.obsidian-table-wrap th:last-child,
+.obsidian-table-wrap td:last-child {
+  border-right: 0;
+}
+
+.obsidian-table-wrap tr:last-child td {
+  border-bottom: 0;
+}
+
+.obsidian-table-wrap thead th {
+  background: color-mix(in srgb, var(--muted) 75%, var(--background));
+  font-weight: 600;
+  color: var(--foreground);
+  white-space: nowrap;
+}
+
+.obsidian-table-wrap tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--muted) 28%, transparent);
+}
+
+/* Wikilink pill badge */
+.obsidian-wikilink {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 0 6px;
+  margin-inline: 1px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, #2563eb 24%, var(--border));
+  background: color-mix(in srgb, #2563eb 8%, var(--background));
+  color: #1d4ed8;
+  font-size: 0.92em;
+  line-height: 1.45;
+  vertical-align: baseline;
+}
+
+.dark .obsidian-wikilink {
+  border-color: color-mix(in srgb, #60a5fa 28%, var(--border));
+  background: color-mix(in srgb, #60a5fa 12%, var(--background));
+  color: #93c5fd;
+}
+
+:root[data-theme="sepia"] .obsidian-wikilink {
+  border-color: color-mix(in srgb, #c2643e 28%, var(--border));
+  background: color-mix(in srgb, #c2643e 10%, var(--background));
+  color: #9a4725;
+}
+
+/* Obsidian embedded images */
+.obsidian-embed-image {
+  display: inline-block;
+  max-width: 100%;
+  margin: 6px 4px 4px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+  vertical-align: top;
+  border-radius: 8px;
+}
+
+.obsidian-embed-image:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.obsidian-embed-image img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 6%);
+}
+
+.dark .obsidian-embed-image img {
+  box-shadow: 0 2px 12px rgb(0 0 0 / 28%);
+}
+
+.obsidian-image-loading,
+.obsidian-image-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 4px 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px dashed var(--border);
+  background: color-mix(in srgb, var(--muted) 55%, var(--background));
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* Collapsible <details><summary> archive block */
+.obsidian-details {
+  margin: 0.9em 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--muted) 30%, var(--background));
+  overflow: hidden;
+}
+
+.obsidian-details-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--foreground);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background-color 120ms ease;
+}
+
+.obsidian-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.obsidian-details-summary:hover {
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+}
+
+.obsidian-details-chevron {
+  color: var(--muted-foreground);
+  transition: transform 140ms ease;
+}
+
+.obsidian-details[open] > .obsidian-details-summary .obsidian-details-chevron {
+  transform: rotate(90deg);
+}
+
+.obsidian-details-body {
+  padding: 4px 12px 12px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.obsidian-details-body > :first-child {
+  margin-top: 4px;
+}
+
+.obsidian-details-body > :last-child {
+  margin-bottom: 0;
+}
+
+/* Mermaid diagram card */
+.obsidian-mermaid {
+  margin: 0.85em 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--background);
+  overflow: hidden;
+}
+
+.obsidian-mermaid-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--muted) 75%, var(--background));
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+
+.obsidian-mermaid-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 500;
+}
+
+.obsidian-mermaid-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.obsidian-mermaid-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.obsidian-mermaid-toggle:hover {
+  background: color-mix(in srgb, var(--accent) 80%, transparent);
+  color: var(--foreground);
+}
+
+.obsidian-mermaid-canvas {
+  padding: 12px;
+  overflow-x: auto;
+  text-align: center;
+}
+
+.obsidian-mermaid-canvas svg {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+}
+
+.obsidian-mermaid-source,
+.obsidian-mermaid-fallback pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  background: transparent;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.obsidian-mermaid-error {
+  margin: 0;
+  padding: 6px 12px 0;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+
+.obsidian-math-fallback {
+  color: var(--muted-foreground);
+}
+
+:root[data-reduced-motion="true"] {
+  .obsidian-frontmatter-header,
+  .obsidian-callout-toggle,
+  .obsidian-details-summary,
+  .obsidian-details-chevron {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .obsidian-frontmatter-header,
+  .obsidian-callout-toggle,
+  .obsidian-details-summary,
+  .obsidian-details-chevron {
+    transition: none;
+  }
+}
