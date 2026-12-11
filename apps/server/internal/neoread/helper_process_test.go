@@ -44,6 +44,11 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", documents); err != nil {
 		panic(err)
 	}
+	// Keep tests isolated from the host machine's Obsidian vault configuration.
+	_ = os.Unsetenv("PAPER_VAULT")
+	obsidianConfigPath = func() string {
+		return filepath.Join(documents, "no-paper-to-obsidian-config.json")
+	}
 	code := m.Run()
 	os.RemoveAll(documents)
 	os.Exit(code)

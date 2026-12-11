@@ -36,6 +36,7 @@ type Server struct {
 	chatReservations       map[string]bool
 	chatMu                 sync.Mutex
 	workspaceWriteMu       sync.Mutex
+	obsidianMu             sync.Mutex
 	chatRuns               map[string]*chatRun
 	Diagnostics            *diagnostics.Store
 	connectorMu            sync.Mutex
@@ -184,6 +185,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/navigation", s.documentNavigation)
 	mux.HandleFunc("PUT /api/documents/{id}/navigation", s.saveDocumentNavigation)
 	mux.HandleFunc("GET /api/documents/{id}/note", s.documentNote)
+	mux.HandleFunc("GET /api/documents/{id}/note-link", s.documentNoteLink)
+	mux.HandleFunc("POST /api/documents/{id}/note-link", s.createOrBindDocumentNoteLink)
+	mux.HandleFunc("GET /api/documents/{id}/note-assets", s.documentNoteAsset)
 	mux.HandleFunc("GET /api/documents/{id}/attachments", s.listPaperAttachments)
 	mux.HandleFunc("POST /api/documents/{id}/attachments", s.addPaperAttachment)
 	mux.HandleFunc("PATCH /api/documents/{id}/attachments/{attachment}", s.updatePaperAttachment)
