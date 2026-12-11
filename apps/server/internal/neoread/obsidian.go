@@ -350,6 +350,10 @@ func sha256Hex(data []byte) string {
 }
 
 func atomicWriteFile(path string, data []byte) error {
+	info, err := os.Stat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	dir := filepath.Dir(path)
 	temp, err := os.CreateTemp(dir, ".neoread-note-*.tmp")
 	if err != nil {
@@ -366,14 +370,17 @@ func atomicWriteFile(path string, data []byte) error {
 		_ = temp.Close()
 		return err
 	}
+	if info != nil {
+		if err := temp.Chmod(info.Mode().Perm()); err != nil {
+			_ = temp.Close()
+			return err
+		}
+	}
 	if err := temp.Sync(); err != nil {
 		_ = temp.Close()
 		return err
 	}
 	if err := temp.Close(); err != nil {
-		return err
-	}
-	if err := os.Chmod(tempName, 0o644); err != nil {
 		return err
 	}
 	if err := os.Rename(tempName, path); err != nil {

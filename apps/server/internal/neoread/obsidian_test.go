@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -520,6 +521,36 @@ func TestObsidianReconcilesLinkedSQLiteUpdates(t *testing.T) {
 				t.Fatalf("vault note = %q, want %q, err=%v", disk, wantDisk, err)
 			}
 		})
+	}
+}
+
+func TestObsidianAtomicNoteWritePreservesPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file permission bits")
+	}
+	for _, existingMode := range []os.FileMode{0, 0o600, 0o640} {
+		path := filepath.Join(t.TempDir(), "note.md")
+		wantMode := existingMode
+		if existingMode == 0 {
+			wantMode = 0o600
+		} else {
+			if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, existingMode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := atomicWriteFile(path, []byte("updated")); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if mode := info.Mode().Perm(); mode != wantMode {
+			t.Fatalf("note permissions = %o, want %o", mode, wantMode)
+		}
 	}
 }
 
