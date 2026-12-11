@@ -17,7 +17,7 @@ var libraryToolDefinitions = []documentToolDefinition{
 	{"library_status", "Count available documents within this turn's library scope. Includes the current document ID only in a document chat.", json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`)},
 	{"library_list", "List documents within this turn's library scope. Each item includes importedAt (when it was added to the library), distinct from the bibliographic date. Filter by library, type, tag, folder (including descendants), reading status, or bibliographic query. Use nextOffset to continue with the same filters.", json.RawMessage(`{"type":"object","properties":{"library":{"type":"string","enum":["papers","books"]},"type":{"type":"string","enum":["pdf","epub"]},"tag":{"type":"string"},"folder":{"type":"string"},"status":{"type":"string","enum":["unread","reading","read"]},"query":{"type":"string"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":30}},"additionalProperties":false}`)},
 	{"library_show", "Read metadata, abstract, library import time (importedAt), reading progress and annotation counts. Document accepts an exact ID, a unique ID prefix of at least four characters, or part of an original or translated title. Omit it only when the chat has a current document.", json.RawMessage(`{"type":"object","properties":{"document":{"type":"string"}},"additionalProperties":false}`)},
-	{"library_search", "Search original text and available translations within this turn's library scope. All space-separated words must occur in the same block. Optional document (ID or title) or library narrows the search. PDF text requires existing layout analysis. Results contain title, page or reading-order chapter, side and excerpt. Use nextOffset to continue with the same filters.", json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":%d},"document":{"type":"string"},"library":{"type":"string","enum":["papers","books"]},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["query"],"additionalProperties":false}`, documentSearchQueryMaxLength))},
+	{"library_search", "Search original text and available translations within this turn's library scope. All space-separated words must occur in the same block. Optional document (ID or title) or library narrows the search. PDF text requires existing layout analysis. Results contain title, page or reading-order chapter, side and excerpt. For an explicit multi-document selection, hits alternate across matching documents. Use nextOffset to continue with the same filters.", json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":%d},"document":{"type":"string"},"library":{"type":"string","enum":["papers","books"]},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":50}},"required":["query"],"additionalProperties":false}`, documentSearchQueryMaxLength))},
 	{"library_read", "Read original text, existing translation, or both. The document is an ID or title; omit it only when the chat has a current document. from/to are inclusive 1-based PDF pages or EPUB reading-order chapters. Use nextOffset with otherwise identical arguments to continue. A block larger than the response budget is split into numbered parts. This does not start translation.", json.RawMessage(`{"type":"object","properties":{"document":{"type":"string"},"from":{"type":"integer","minimum":1},"to":{"type":"integer","minimum":1},"side":{"type":"string","enum":["source","translation","both"]},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":12}},"additionalProperties":false}`)},
 	{"library_annotations", "Read an item's highlights, underlines, annotation notes, bookmarks, or questions and their saved answers. The document is an ID or title; omit it only when the chat has a current document. Use nextOffset to continue with the same filter.", json.RawMessage(`{"type":"object","properties":{"document":{"type":"string"},"kind":{"type":"string","enum":["highlight","underline","note","question","bookmark"]},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":12}},"additionalProperties":false}`)},
 	{"library_note", "Read the free-form paper note. The document is an ID or title; omit it only when the chat has a current document. Use nextOffset as the byte offset to continue reading a long note.", json.RawMessage(`{"type":"object","properties":{"document":{"type":"string"},"offset":{"type":"integer","minimum":0}},"additionalProperties":false}`)},
@@ -593,7 +593,11 @@ func (c *chatInput) librarySearch(ctx context.Context, raw json.RawMessage, repo
 		}
 	}
 	coverage := &librarySearchCoverage{}
-	hits, err := c.server.searchLibrary(ctx, docs, terms, in.Offset, limit+1, coverage)
+	search := c.server.searchLibrary
+	if c.globalLibraryTurn() && len(c.DocumentIDs) > 1 && len(docs) > 1 {
+		search = c.server.searchSelectedDocuments
+	}
+	hits, err := search(ctx, docs, terms, in.Offset, limit+1, coverage)
 	report.add("scopedDocumentCount", len(docs), "scannedDocumentCount", coverage.Scanned, "unparsedDocuments", coverage.Unparsed,
 		"failedDocuments", coverage.Failed, "failureCounts", coverage.Reasons, "resultCount", min(len(hits), limit), "hasMore", len(hits) > limit)
 	if err != nil {
@@ -628,6 +632,73 @@ func (c *chatInput) librarySearch(ctx context.Context, raw json.RawMessage, repo
 		report.resources = append(report.resources, libraryPassageResource(hit.DocumentID, hit.Title, hit.Type, hit.BlockID, hit.Href, hit.Unit, hit.SourceHash))
 	}
 	return result, nil
+}
+
+// Give each matching document one passage per round, in reading order within
+// that document. Opening a citation changes library recency, so use stable IDs
+// to keep the same sequence across pages.
+func (s *Server) searchSelectedDocuments(ctx context.Context, docs []Document, terms []string, offset, limit int, coverage *librarySearchCoverage) ([]searchHit, error) {
+	slices.SortFunc(docs, func(a, b Document) int { return strings.Compare(a.ID, b.ID) })
+	// For deep pages, skip complete rounds without retaining all earlier
+	// excerpts. A document drops out of the rotation once its hits run out.
+	start := 0
+	if offset > limit {
+		counts := make([]int, len(docs))
+		var probe librarySearchCoverage
+		for i := range docs {
+			before := probe.matched
+			if _, err := s.searchLibrary(ctx, docs[i:i+1], terms, offset, 1, &probe); err != nil {
+				return nil, err
+			}
+			counts[i] = probe.matched - before
+		}
+		slices.Sort(counts)
+		for i, count := range counts {
+			remaining := len(counts) - i
+			rounds := min(count-start, offset/remaining)
+			start += rounds
+			offset -= rounds * remaining
+			if start < count {
+				break
+			}
+		}
+		if start == counts[len(counts)-1] {
+			*coverage = probe
+			return []searchHit{}, nil
+		}
+	}
+	byDocument := make([][]searchHit, 0, len(docs))
+	for i := range docs {
+		hits, err := s.searchLibrary(ctx, docs[i:i+1], terms, start, offset+limit, coverage)
+		if err != nil {
+			return nil, err
+		}
+		if len(hits) > 0 {
+			byDocument = append(byDocument, hits)
+		}
+	}
+	page := make([]searchHit, 0, limit)
+	for len(byDocument) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		next := byDocument[:0]
+		for _, hits := range byDocument {
+			if offset > 0 {
+				offset--
+			} else {
+				page = append(page, hits[0])
+				if len(page) == limit {
+					return page, nil
+				}
+			}
+			if len(hits) > 1 {
+				next = append(next, hits[1:])
+			}
+		}
+		byDocument = next
+	}
+	return page, nil
 }
 
 type libraryTextPart struct {
