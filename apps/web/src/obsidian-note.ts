@@ -401,6 +401,7 @@ export function sanitizeNoteAssetPath(rawPath: string): string | null {
 
   // Decode up to twice to catch single- and double-encoded traversal (`%2e%2e`, `%252e%252e`).
   let decoded = normalized;
+  let filesystemPath = normalized;
   for (let pass = 0; pass < 2; pass++) {
     let next: string;
     try {
@@ -410,6 +411,7 @@ export function sanitizeNoteAssetPath(rawPath: string): string | null {
     }
     if (next === decoded) break;
     decoded = next.replace(/\\/g, "/");
+    if (pass === 0) filesystemPath = decoded;
     if (
       /[\x00-\x1f\x7f?:]/.test(decoded) ||
       decoded.startsWith("/") ||
@@ -430,8 +432,10 @@ export function sanitizeNoteAssetPath(rawPath: string): string | null {
     return segments;
   };
 
-  const cleanSegments = checkSegments(normalized);
-  if (!cleanSegments || !checkSegments(decoded)) return null;
+  const cleanSegments = checkSegments(filesystemPath);
+  if (!cleanSegments || !checkSegments(normalized) || !checkSegments(decoded)) {
+    return null;
+  }
   return cleanSegments.join("/");
 }
 

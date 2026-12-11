@@ -1,5 +1,5 @@
 import { paperAttachmentSource } from "@neoread/api";
-import { buildNoteAssetUrl, sanitizeNoteAssetPath } from "./obsidian-note";
+import { buildNoteAssetUrl } from "./obsidian-note";
 
 export interface ObsidianNoteLink {
   linked: boolean;
@@ -86,28 +86,21 @@ type CachedAsset = {
 const assets = new Map<string, CachedAsset>();
 const RELEASE_DELAY = 10_000;
 
-function cacheKey(documentId: string, cleanPath: string) {
-  return `${documentId}\0${cleanPath}`;
-}
-
 /**
  * Fetches an Obsidian relative note asset through the authenticated
  * `/api/documents/{id}/note-assets?path=...` endpoint, caching blob object URLs
  * by refcount using the same lifecycle pattern as `acquireNoteImage`.
  */
 export function acquireNoteAsset(documentId: string, relativePath: string) {
-  const cleanPath = sanitizeNoteAssetPath(relativePath);
-  const requestUrl = cleanPath
-    ? buildNoteAssetUrl(documentId, cleanPath)
-    : null;
-  if (!cleanPath || !requestUrl) {
+  const requestUrl = buildNoteAssetUrl(documentId, relativePath);
+  if (!requestUrl) {
     return {
       url: Promise.reject(new Error("无效的笔记资源路径")),
       release() {},
     };
   }
 
-  const key = cacheKey(documentId, cleanPath);
+  const key = requestUrl;
   let entry = assets.get(key);
   if (!entry) {
     const controller = new AbortController();

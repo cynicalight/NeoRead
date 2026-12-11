@@ -205,7 +205,7 @@ function ObsidianNoteImage({
 
   useEffect(() => {
     if (managedLibraryImage || !documentId || !cleanPath) return;
-    const asset = acquireNoteAsset(documentId, cleanPath);
+    const asset = acquireNoteAsset(documentId, rawPath);
     let active = true;
     asset.url.then(
       (url) => {
@@ -219,7 +219,7 @@ function ObsidianNoteImage({
       active = false;
       asset.release();
     };
-  }, [managedLibraryImage, documentId, cleanPath, loadKey]);
+  }, [managedLibraryImage, documentId, cleanPath, loadKey, rawPath]);
 
   if (managedLibraryImage) {
     return <NoteImage src={rawPath} alt={alt} title={title} />;

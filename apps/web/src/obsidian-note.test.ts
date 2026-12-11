@@ -95,6 +95,15 @@ describe("sanitizeNoteAssetPath & buildNoteAssetUrl", () => {
     expect(buildNoteAssetUrl("doc-1", "figures/fig_01.png")).toBe(
       "/api/documents/doc-1/note-assets?path=figures%2Ffig_01.png",
     );
+    expect(buildNoteAssetUrl("doc-1", "figures/fig%2001.png")).toBe(
+      "/api/documents/doc-1/note-assets?path=figures%2Ffig%2001.png",
+    );
+    expect(sanitizeNoteAssetPath("images/%E7%BB%93%E6%9E%84.png")).toBe(
+      "images/结构.png",
+    );
+    expect(sanitizeNoteAssetPath("figures/fig%252001.png")).toBe(
+      "figures/fig%2001.png",
+    );
   });
 
   it.each([

@@ -75,7 +75,7 @@ verified: true
 
 ## 三、机制
 
-![架构图](figures/fig_02.png)
+![架构图](figures/fig%2002.png)
 
 $$
 \\hat{I}_t = f_\\theta(I_{t-1}, a_t)
@@ -208,7 +208,7 @@ describe("ObsidianNotePreview", () => {
       "/api/documents/doc-obsidian/note-assets?path=figures%2Ffig_01.png",
     );
     expect(requestedUrls).toContain(
-      "/api/documents/doc-obsidian/note-assets?path=figures%2Ffig_02.png",
+      "/api/documents/doc-obsidian/note-assets?path=figures%2Ffig%2002.png",
     );
     expect(
       requestedUrls.some(
