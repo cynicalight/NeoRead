@@ -29,6 +29,7 @@ const usage = `neoread：在终端里读取和导入 NeoRead 书库中的文档�
   annotations <文档>             列出高亮、笔记和问题
   note <文档>                    读取论文笔记
   import <文件…>                 导入 PDF 或 EPUB
+  workspace [list|add|remove]    查看或管理 Agent 工作区
 
 <文档> 可以是 ID、ID 前缀（如 list 显示的 8 位），或标题中的一段文字。
 所有命令都支持 --json 输出，以及 --data <目录> 指定书库目录（也可设置 NEOREAD_DATA）。
@@ -71,6 +72,7 @@ var commands = map[string]command{
 	"annotations": {summary: "annotations <文档> [--kind highlight|underline|note|question|bookmark]", run: runAnnotations, flags: annotationFlags},
 	"note":        {summary: "note <文档>", run: runNote},
 	"import":      {summary: "import <文件…> [--library papers|books] [--allow-large]", run: runImport, flags: importFlags},
+	"workspace":   {summary: "workspace [list|add <目录>|remove <ID>]", run: runWorkspace},
 }
 
 func run(args []string, out io.Writer) error {
