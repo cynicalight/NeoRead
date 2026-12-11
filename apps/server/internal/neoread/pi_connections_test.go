@@ -63,10 +63,11 @@ lines.once("line", (line) => {
   } else if (type === "catalog") {
     send({type: "complete", models: [{id: "fixture", name: "Fixture"}]});
   } else {
-    send({type: "draft", text: "测试回答"});
+    const text = process.env.NEOREAD_PI_FIXTURE === "check-compact" && input.compactBeforeSend ? "compact-requested" : "测试回答";
+    send({type: "draft", text});
     if (process.env.NEOREAD_PI_FIXTURE === "cancel") return;
     send({type: "usage", model: input.model.id, usage: {input: 20, output: 10}});
-    send({type: "complete", text: "测试回答", entries: [{type: "session"}]});
+    send({type: "complete", text, entries: [{type: "session"}]});
   }
   lines.close();
   process.stdin.destroy();
@@ -370,5 +371,14 @@ func TestPiLoginNetworkFailureDoesNotReturnAnEarlierUpstreamResponse(t *testing.
 	}
 	if terminal["upstreamStatus"] != nil || terminal["upstreamErrorBody"] != nil {
 		t.Fatal("an earlier response survived the failed retry")
+	}
+}
+
+func TestSessionlessChatForwardsCompaction(t *testing.T) {
+	s := textFixture(t)
+	fakePiConnection(t, s, "codex", "check-compact")
+	out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"codex","prompt":"explain","context":"","compactBeforeSend":true}`))
+	if !strings.Contains(out.Body.String(), "compact-requested") || !strings.Contains(out.Body.String(), "event: done") {
+		t.Fatal(out.Body.String())
 	}
 }
