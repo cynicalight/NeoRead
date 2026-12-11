@@ -854,6 +854,8 @@ export interface Message {
   sessionId?: string;
   /** Provider-returned thinking, displayed separately and never added to answer context. */
   reasoning?: string;
+  /** Pi estimate after this reply, including retained tool context. */
+  contextUsage?: { tokens: number; contextWindow: number; compacted?: boolean };
   /** Navigation snapshot at send time; not an original-text citation. */
   readingLocation?: DocumentLocation;
   attachments?: ImageAttachment[];

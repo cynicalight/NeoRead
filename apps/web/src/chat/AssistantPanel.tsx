@@ -225,6 +225,7 @@ export function AssistantPanel({
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
   const regenerable = retryAction === "regenerate";
+  const usage = state.messages.at(-1)?.contextUsage;
   // Rows render in order, so each answer also sees earlier turns' resources.
   let resourceTools: ToolActivity[] = [];
   return (
@@ -474,6 +475,13 @@ export function AssistantPanel({
               </Fragment>
             );
           })}
+          {!state.busy && !retryAction && usage && (
+            <ContextControl
+              usage={usage}
+              selected={!!state.compactBeforeSend}
+              onToggle={() => session.toggleCompaction()}
+            />
+          )}
           {retryAction && retryAction !== "regenerate" && (
             <Button
               variant="ghost"
@@ -509,6 +517,37 @@ export function AssistantPanel({
           <ArrowDown aria-hidden="true" />
         </Button>
       )}
+    </div>
+  );
+}
+
+function ContextControl({
+  usage,
+  selected,
+  onToggle,
+}: {
+  usage: NonNullable<Message["contextUsage"]>;
+  selected: boolean;
+  onToggle: () => void;
+}) {
+  const { tokens, contextWindow, compacted } = usage;
+  const percent = Math.round((tokens / contextWindow) * 100);
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-1 text-xs text-muted-foreground">
+      <span title={`上轮结束时约 ${tokens.toLocaleString()} / ${contextWindow.toLocaleString()} tokens`}>
+        {compacted === true && "已压缩 · "}
+        {compacted === false && "无可压缩的历史 · "}
+        上下文约 {percent}%
+      </span>
+      <Button
+        size="xs"
+        variant={selected ? "secondary" : "ghost"}
+        aria-pressed={selected}
+        onClick={onToggle}
+        title="下次发送前让模型总结较早的对话，保留最近的内容和完整聊天记录。可能产生额外用量"
+      >
+        {selected ? "取消压缩" : "下次发送前压缩"}
+      </Button>
     </div>
   );
 }

@@ -299,7 +299,7 @@ func imageParagraphs(blocks []PDFBlock, id string) string {
 	return context.String()
 }
 
-func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document Document, provider, question, textContext string, references json.RawMessage, ids []string, readingLocation json.RawMessage, userMessageID string, skill *chatSkill, search *bool) {
+func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document Document, provider, question, textContext string, references json.RawMessage, ids []string, readingLocation json.RawMessage, userMessageID string, skill *chatSkill, search *bool, compactBeforeSend bool) {
 	documentID := document.ID
 	if len(ids) > 4 {
 		fail(w, 400, "每次最多附加 4 张图片")
@@ -355,7 +355,7 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 	if !ok {
 		return
 	}
-	user := Message{WebSearch: webSearch, ID: userMessageID, DocumentID: documentID, Role: "user", Content: question, Context: textContext, References: references, Attachments: attachments, ReadingLocation: readingLocation}
+	user := Message{compactBeforeSend: compactBeforeSend, WebSearch: webSearch, ID: userMessageID, DocumentID: documentID, Role: "user", Content: question, Context: textContext, References: references, Attachments: attachments, ReadingLocation: readingLocation}
 	if skill != nil {
 		user.Skill = skill.name
 	}

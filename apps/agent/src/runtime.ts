@@ -42,6 +42,7 @@ export interface AgentRequest {
   runId: string;
   prompt: string;
   mode?: "prompt" | "continue";
+  compactBeforeSend?: boolean;
   durableCheckpoints?: boolean;
   workspace?: { directory: string; agentDir: string };
   workTrace?: boolean;
@@ -304,6 +305,7 @@ export async function runAgent(
   const maxToolRounds = 255;
   let rounds = 0;
   const stop = () => {
+    session.abortCompaction();
     void session.abort();
   };
   signal.addEventListener("abort", stop, { once: true });
@@ -525,6 +527,22 @@ export async function runAgent(
       state.extensionsBound = true;
       signal.throwIfAborted();
     }
+    let compacted: boolean | undefined;
+    if (input.compactBeforeSend && input.mode !== "continue") {
+      compacted = false;
+      if (input.entries?.length) {
+        try {
+          await session.compact();
+          compacted = true;
+        } catch (error) {
+          // Pi keeps recent messages verbatim. A short session can have no older prefix.
+          if (!(error instanceof Error) ||
+              !["Nothing to compact (session too small)", "Already compacted"].includes(error.message))
+            throw error;
+        }
+        signal.throwIfAborted();
+      }
+    }
     if (input.mode === "continue") {
       await session.sendCustomMessage(
         {
@@ -580,7 +598,11 @@ export async function runAgent(
       state.leaf = manager.getLeafId();
       kept = state;
     }
-    return { text, entries };
+    const usage = session.getContextUsage();
+    const contextUsage = usage?.tokens != null && usage.contextWindow > 0
+      ? { tokens: usage.tokens, contextWindow: usage.contextWindow, compacted }
+      : undefined;
+    return { text, entries, contextUsage };
   } catch (error) {
     const canContinue =
       !signal.aborted && !run.checkpointFailure && canContinueSession(manager);

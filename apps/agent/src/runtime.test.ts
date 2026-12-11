@@ -1473,12 +1473,13 @@ test.each(["openai-responses", "openai-completions", "anthropic-messages"])(
 );
 
 test.each([
-  { totalTokens: 25599, compact: false },
-  { totalTokens: 25600, compact: false },
-  { totalTokens: 25601, compact: true },
+  { totalTokens: 25599, compact: false, manual: false },
+  { totalTokens: 1024, compact: true, manual: true },
+  { totalTokens: 25600, compact: false, manual: false },
+  { totalTokens: 25601, compact: true, manual: false },
 ])(
-  "80% context threshold at $totalTokens tokens compacts=$compact",
-  async ({ totalTokens, compact }) => {
+  "context at $totalTokens tokens, manual=$manual compacts=$compact",
+  async ({ totalTokens, compact, manual }) => {
     let requests = 0;
     const upstream = createServer(async (req, res) => {
       for await (const _chunk of req) {
@@ -1512,8 +1513,10 @@ test.each([
       );
       const first = await responseWorker(input);
       expect(first.code).toBe(0);
+      expect(first.events.at(-1).contextUsage).toMatchObject({ contextWindow: 32000, tokens: 15 });
       const second = await responseWorker({
         ...input,
+        compactBeforeSend: manual,
         entries: first.events.at(-1).entries,
       } as ReturnType<typeof responsesInput>);
       expect(second.code).toBe(0);

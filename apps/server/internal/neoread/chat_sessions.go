@@ -596,6 +596,7 @@ func (s *Store) saveChatAnswer(ctx context.Context, chat *chatInput, text, reaso
 		return err
 	}
 	defer tx.Rollback()
+	message.ContextUsage = chat.contextUsage
 	var body any = message
 	var origin *workbenchArtifactOrigin
 	if chat.globalLibraryTurn() {
