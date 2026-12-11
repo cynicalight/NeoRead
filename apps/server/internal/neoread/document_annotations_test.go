@@ -575,6 +575,81 @@ func TestDocumentAnnotationToolsEPUB(t *testing.T) {
 	}
 }
 
+func TestDocumentAnnotationToolsEPUBTranslationAnchoring(t *testing.T) {
+	s, _ := epubRangeFixture(t, nil)
+	const source = "😀 First sentence. Second sentence."
+	const targetPrefix = "😀 第一句。"
+	const targetQuote = "第二句。"
+	chapter := filepath.Join(s.Store.Root, "cache", "doc", "a.xhtml")
+	if err := os.WriteFile(chapter, []byte("<h1>Introduction</h1><p>Opening.</p><p>"+source+"</p><p>Closing.</p>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	blocks, err := s.readEPUBBlocks("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := blocks[2]
+	if block.Text != source {
+		t.Fatalf("unexpected fixture block: %+v", block)
+	}
+	tr := TranslationBlock{
+		BlockID: block.ID, SourceHash: translationHash(source), Status: "complete",
+		Sentences: []TranslationSentence{
+			{Source: "😀 First sentence.", Target: targetPrefix},
+			{Source: " Second sentence.", Target: targetQuote},
+		},
+	}
+	if err := s.saveTranslation("doc", tr, blocks); err != nil {
+		t.Fatal(err)
+	}
+	corpus, err := s.documentCorpus(t.Context(), "doc", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &documentAgent{server: s, corpus: corpus, ctx: t.Context(), ID: id()}
+	for _, test := range []struct{ side, quote string }{{"source", "Second sentence."}, {"translation", targetQuote}} {
+		raw, err := a.call(t.Context(), "create_annotation", json.RawMessage(jsonText(createAnnotationRequest{
+			Kind: "highlight", Href: "a.xhtml", Side: test.side, Quote: test.quote,
+		})))
+		if err != nil || !strings.Contains(string(raw), `"status":"created"`) {
+			t.Fatalf("create %s annotation: %s (%v)", test.side, raw, err)
+		}
+	}
+	items := decodeBody[[]Annotation](t, workspaceRequest(t, s, "GET", "/api/documents/doc/annotations", "", 200))
+	if len(items) != 2 {
+		t.Fatalf("got %d annotations, want 2", len(items))
+	}
+	for _, item := range items {
+		var loc struct {
+			EPUBReadingLocation
+			Translation *translationMark `json:"translation"`
+		}
+		if err := json.Unmarshal(item.Location, &loc); err != nil {
+			t.Fatal(err)
+		}
+		if loc.Href != "a.xhtml" || loc.BlockID != block.ID || loc.Order == nil || *loc.Order != *block.Location.Order || loc.End != 35 {
+			t.Fatalf("unexpected reading location: %s", item.Location)
+		}
+		if item.Quote != targetQuote {
+			if loc.Translation != nil || loc.Start != 19 || loc.Quote != "Second sentence." {
+				t.Fatalf("unexpected source annotation: %s", item.Location)
+			}
+			continue
+		}
+		mark := loc.Translation
+		if mark == nil || len(mark.Ranges) != 1 || loc.Start != 0 || loc.Quote != source {
+			t.Fatalf("missing source anchor or translation range: %s", item.Location)
+		}
+		part := mark.Ranges[0]
+		if part.BlockID != block.ID || part.Start != 7 || part.End != 11 || part.Quote != targetQuote || len(part.SentenceIndexes) != 1 || part.SentenceIndexes[0] != 1 {
+			t.Fatalf("unexpected translated range: %s", item.Location)
+		}
+		if string(part.Location) != jsonText(block.Location) {
+			t.Fatalf("unexpected source range: %s", part.Location)
+		}
+	}
+}
+
 func TestDocumentAnnotationToolsEndToEndAPIChatAndResponses(t *testing.T) {
 	for _, protocol := range []string{"openai", "responses"} {
 		t.Run(protocol, func(t *testing.T) {

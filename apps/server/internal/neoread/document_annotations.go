@@ -1351,13 +1351,12 @@ func (a *documentAgent) resolveEPUBAnnotation(ctx context.Context, doc Document,
 		if !ok {
 			return nil, "", map[string]any{"error": "quote_not_found", "message": "Could not align quote to a translated EPUB sentence."}
 		}
-		mark := translationMark{translationMarkRange: part, Ranges: []translationMarkRange{part}}
-		loc := map[string]any{
-			"type":        "epub",
-			"href":        h.block.Location.Href,
-			"order":       h.block.Location.Order,
-			"quote":       h.match.Matched,
-			"translation": mark,
+		loc := struct {
+			EPUBReadingLocation
+			Translation translationMark `json:"translation"`
+		}{
+			EPUBReadingLocation: sourceLoc,
+			Translation:         translationMark{translationMarkRange: part, Ranges: []translationMarkRange{part}},
 		}
 		return json.RawMessage(jsonText(loc)), h.match.Matched, nil
 	}
