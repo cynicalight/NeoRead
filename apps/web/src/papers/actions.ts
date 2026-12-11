@@ -28,6 +28,7 @@ import {
   hasTag,
   sameCategory,
   sameTag,
+  tagMatcher,
   inSmartCategory,
   validCategory,
   withinCategory,
@@ -140,9 +141,6 @@ function queueTagWrite<T>(write: () => Promise<T>): Promise<T> {
   return next;
 }
 
-const sameBookTag = (a: string, b: string) =>
-  a.toLowerCase() === b.toLowerCase();
-
 function writeDocumentTags(
   docs: Document[],
   edit: (tags: string[], equal: typeof sameTag) => string[],
@@ -156,8 +154,7 @@ function writeDocumentTags(
     const changes: [Document, Patch][] = [];
     for (const doc of useReaderStore.getState().documents) {
       if (!ids.has(doc.id)) continue;
-      const equal = doc.library === "books" ? sameBookTag : sameTag;
-      const tags = edit(doc.tags, equal);
+      const tags = edit(doc.tags, tagMatcher(doc.library));
       if (tags.length !== doc.tags.length) changes.push([doc, { tags }]);
     }
     return patchPapers(changes);
