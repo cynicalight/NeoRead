@@ -22,6 +22,7 @@ class PaperNoteState {
   private listeners = new Set<() => void>();
   private saved: string | undefined;
   private pending = false;
+  private appending = false;
   private uncertain = false;
   private timer?: ReturnType<typeof setTimeout>;
   private loading?: Promise<void>;
@@ -42,7 +43,8 @@ class PaperNoteState {
       // Strict Mode's immediate remount keeps the same entry and request.
       queueMicrotask(() => {
         if (this.listeners.size) return;
-        if (this.pending) void this.flush().catch(() => {});
+        if (this.pending && !this.snapshot.error)
+          void this.flush().catch(() => {});
         else this.release();
       });
     };
@@ -97,6 +99,23 @@ class PaperNoteState {
     if (this.pending) this.scheduleSave();
     else this.clearTimer();
   };
+  async append(text: string) {
+    // Hold the shared draft across load and save even with the editor closed.
+    const release = this.subscribe(() => {});
+    try {
+      await this.load();
+      if (this.discarded) throw new Error("论文已移除");
+      const { body } = this.snapshot;
+      if (body !== text && !body.endsWith(`\n\n${text}`)) {
+        this.appending = true;
+        this.edit(body ? `${body}\n\n${text}` : text);
+      }
+      await this.flush();
+      if (this.discarded) throw new Error("论文已移除");
+    } finally {
+      release();
+    }
+  }
   flush = (): Promise<string> => {
     if (this.discarded) return Promise.resolve(this.snapshot.body);
     this.clearTimer();
@@ -121,6 +140,7 @@ class PaperNoteState {
     // A fixed deadline from the first edit: continuous typing must not postpone it.
     if (
       this.discarded ||
+      this.snapshot.error ||
       this.timer !== undefined ||
       this.saving ||
       this.merging ||
@@ -206,11 +226,17 @@ class PaperNoteState {
         this.saved = body;
         this.pending = this.snapshot.body !== body;
       }
+      this.appending = false;
       this.update({ status: "saved", error: "" });
       return this.snapshot.body;
     } catch (error) {
       if (this.discarded) return this.snapshot.body;
       this.clearTimer();
+      // A chat action must not discard text being edited in the notes panel.
+      if (this.appending) {
+        this.update({ status: "dirty", error: message(error) });
+        throw error;
+      }
       this.pending = false;
       this.uncertain = false;
       this.needsRefresh = false;

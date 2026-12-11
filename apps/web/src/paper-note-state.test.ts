@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { answerNote } from "./chat/answer-note";
 import { toast } from "sonner";
 import { reportDiagnostic } from "./diagnostics";
 import { api } from "@neoread/api";
@@ -437,5 +438,43 @@ it("refreshes an open note after import and holds autosave during import", async
   expect(await importing).toBe("imported");
   expect(await note.flush()).toBe("long imported note from Zotero");
   expect(api.saveDocumentNote).not.toHaveBeenCalled();
+  release();
+});
+
+it("saves a cited answer after pending edits and retries without duplicating it", async () => {
+  const { entry, release } = await note();
+  entry.edit("未保存的草稿");
+  const content = "见 [S1] [R2] [R2]、`[R3]` 和 [网页](https://example.org)";
+  const answer = answerNote(
+    {
+      content,
+      documentId: "doc",
+      references: [
+        { sourceId: "S1", text: "原文", location: { type: "pdf", page: 3 } },
+      ],
+    },
+    [
+      {
+        id: "R2",
+        documentId: "other",
+        title: "论文 B",
+        kind: "annotation",
+        annotationId: "mark",
+      },
+      { id: "R3", documentId: "unused", title: "未引用", kind: "document" },
+    ],
+  );
+  expect(answer).toContain(content);
+  expect(answer).toContain("neoread://open?id=doc&page=3");
+  expect(
+    answer.match(/neoread:\/\/open\?id=other&annotation=mark/g),
+  ).toHaveLength(1);
+  expect(answer).not.toContain("unused");
+  vi.mocked(api.saveDocumentNote).mockRejectedValueOnce(new Error("offline"));
+  await expect(entry.append(answer)).rejects.toThrow("offline");
+  const draft = entry.getSnapshot().body;
+  expect(draft).toBe("未保存的草稿\n\n" + answer);
+  await entry.append(answer);
+  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, draft);
   release();
 });

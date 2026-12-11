@@ -23,6 +23,7 @@ export function AnswerActions({
   onRegenerate,
   regenerateDisabled = false,
   status,
+  children,
 }: {
   content: string;
   timestamp?: Date;
@@ -31,6 +32,7 @@ export function AnswerActions({
   regenerateDisabled?: boolean;
   /** Failure or recovery text shown after the buttons; keeps the row visible. */
   status?: ReactNode;
+  children?: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // Counts copies so a repeated click restarts the hold and replays the check animation.
@@ -90,6 +92,7 @@ export function AnswerActions({
           )}
         </Button>
       )}
+      {children}
       {onRegenerate && (
         <Button
           size="icon-xs"
