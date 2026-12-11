@@ -68,9 +68,11 @@ func (s *Server) searchTextKey(ctx context.Context, id string) ([sha256.Size]byt
 	if err != nil {
 		return key, false, err
 	}
-	defer f.Close()
 	h := sha256.New()
-	if _, err = io.Copy(h, f); err != nil {
+	_, err = io.Copy(h, f)
+	// On Windows a reparse must be able to replace the file while SQLite is busy.
+	f.Close()
+	if err != nil {
 		return key, false, err
 	}
 	rows, err := s.Store.DB.QueryContext(ctx, "SELECT body FROM translations WHERE document_id=? ORDER BY block_id,source_hash", id)
