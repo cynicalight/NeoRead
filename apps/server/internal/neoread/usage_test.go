@@ -275,3 +275,28 @@ func TestPiCacheReadPresence(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnUsageHidesPartialTotals(t *testing.T) {
+	known := UsageCall{Status: "complete", Models: []ModelTokens{{Tokens: &TokenCounts{InputTokens: 100, OutputTokens: 20, TotalTokens: 120, CachedInputTokens: tokenCount(50)}}}}
+	unknown := UsageCall{Status: "complete", Models: []ModelTokens{{Model: "no-metrics"}}}
+	for _, calls := range [][]UsageCall{{known, unknown}, {unknown, known}} {
+		chat := &chatInput{}
+		for _, call := range calls {
+			chat.turnUsageSink(nil)(call)
+		}
+		if got := chat.usageSnapshot(); got != nil {
+			t.Fatalf("partial totals shown as a whole turn: %+v", got)
+		}
+		cp := piCheckpoint{}
+		cp.Usage, cp.UsageIncomplete = chat.usageState()
+		var decoded piCheckpoint
+		if err := json.Unmarshal([]byte(jsonText(cp)), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		resumed := &chatInput{usage: decoded.Usage, usageIncomplete: decoded.UsageIncomplete}
+		resumed.turnUsageSink(nil)(known)
+		if resumed.usageSnapshot() != nil {
+			t.Fatal("a continued turn lost its incomplete usage flag")
+		}
+	}
+}

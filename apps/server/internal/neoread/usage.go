@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -478,11 +479,17 @@ func (c *chatInput) turnUsageSink(persist func(UsageCall) error) func(UsageCall)
 		}
 		c.toolMu.Lock()
 		defer c.toolMu.Unlock()
+		if c.usageIncomplete {
+			return nil
+		}
+		if len(call.Models) == 0 || slices.ContainsFunc(call.Models, func(m ModelTokens) bool {
+			return !validTokens(m.Tokens) || m.Tokens.TotalTokens == 0
+		}) {
+			c.usage, c.usageIncomplete = nil, true
+			return nil
+		}
 		for _, model := range call.Models {
 			t := model.Tokens
-			if !validTokens(t) || t.TotalTokens == 0 {
-				continue
-			}
 			// Keep previous checkpoints immutable. A cache rate needs complete data.
 			total := &TokenCounts{}
 			if c.usage != nil {
@@ -499,10 +506,15 @@ func (c *chatInput) turnUsageSink(persist func(UsageCall) error) func(UsageCall)
 }
 
 func (c *chatInput) usageSnapshot() *TokenCounts {
+	counts, _ := c.usageState()
+	return counts
+}
+
+func (c *chatInput) usageState() (*TokenCounts, bool) {
 	if c == nil {
-		return nil
+		return nil, false
 	}
 	c.toolMu.Lock()
 	defer c.toolMu.Unlock()
-	return c.usage
+	return c.usage, c.usageIncomplete
 }

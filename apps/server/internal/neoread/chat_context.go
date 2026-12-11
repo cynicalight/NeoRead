@@ -45,6 +45,7 @@ type chatInput struct {
 	Tools                  []ToolActivity
 	WebSources             []WebSource
 	usage                  *TokenCounts
+	usageIncomplete        bool
 	toolMu                 sync.Mutex
 	toolEvent              func(ToolActivity) error
 	timeline               workTimeline

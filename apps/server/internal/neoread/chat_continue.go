@@ -9,6 +9,7 @@ import (
 // piCheckpoint 只写本地运行记录，不作为回答或已接受的对话发布。
 type piCheckpoint struct {
 	Usage               *TokenCounts                `json:"usage,omitempty"`
+	UsageIncomplete     bool                        `json:"usageIncomplete,omitempty"`
 	RunID               string                      `json:"runId"`
 	Binding             string                      `json:"binding"`
 	Model               string                      `json:"model"`
@@ -225,7 +226,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	// Continuation reuses the original prompt from the checkpoint.
 	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
 	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs
-	chat.usage = checkpoint.Usage
+	chat.usage, chat.usageIncomplete = checkpoint.Usage, checkpoint.UsageIncomplete
 	chat.timeline.parts = append([]WorkTimelinePart(nil), checkpoint.WorkTimeline...)
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }
