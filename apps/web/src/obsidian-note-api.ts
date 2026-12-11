@@ -77,6 +77,7 @@ export async function fetchDocumentNoteLink(
 }
 
 type CachedAsset = {
+  documentId: string;
   count: number;
   url: Promise<string>;
   controller: AbortController;
@@ -85,6 +86,11 @@ type CachedAsset = {
 
 const assets = new Map<string, CachedAsset>();
 const RELEASE_DELAY = 10_000;
+
+function disposeNoteAsset(entry: CachedAsset) {
+  entry.controller.abort();
+  entry.url.then(URL.revokeObjectURL, () => {});
+}
 
 /**
  * Fetches an Obsidian relative note asset through the authenticated
@@ -105,6 +111,7 @@ export function acquireNoteAsset(documentId: string, relativePath: string) {
   if (!entry) {
     const controller = new AbortController();
     const created: CachedAsset = {
+      documentId,
       count: 0,
       controller,
       url: fetch(requestUrl, {
@@ -136,11 +143,14 @@ export function acquireNoteAsset(documentId: string, relativePath: string) {
       if (released) return;
       released = true;
       if (--held.count > 0) return;
+      if (assets.get(key) !== held) {
+        disposeNoteAsset(held);
+        return;
+      }
       held.timer = setTimeout(() => {
         if (held.count > 0) return;
         if (assets.get(key) === held) assets.delete(key);
-        held.controller.abort();
-        held.url.then(URL.revokeObjectURL, () => {});
+        disposeNoteAsset(held);
       }, RELEASE_DELAY);
     },
   };
@@ -149,12 +159,9 @@ export function acquireNoteAsset(documentId: string, relativePath: string) {
 /** Evicts cached note asset URLs (for manual refresh or test teardown). */
 export function clearNoteAssetCache(documentId?: string) {
   for (const [key, entry] of assets.entries()) {
-    if (documentId && !key.startsWith(`${documentId}\0`)) continue;
+    if (documentId !== undefined && entry.documentId !== documentId) continue;
     clearTimeout(entry.timer);
     assets.delete(key);
-    if (entry.count <= 0) {
-      entry.controller.abort();
-      entry.url.then(URL.revokeObjectURL, () => {});
-    }
+    if (entry.count === 0) disposeNoteAsset(entry);
   }
 }

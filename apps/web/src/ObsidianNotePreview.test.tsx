@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
 import { ObsidianNotePreview } from "./ObsidianNotePreview";
 import { PaperNote } from "./PaperNote";
-import { clearNoteAssetCache } from "./obsidian-note-api";
+import { acquireNoteAsset, clearNoteAssetCache } from "./obsidian-note-api";
 
 const mermaidMocks = vi.hoisted(() => ({
   initialize: vi.fn(),
@@ -293,9 +293,55 @@ describe("ObsidianNotePreview", () => {
   });
 });
 
+it("refreshes only the selected document and disposes late image responses after release", async () => {
+  let finishOldRequest!: (response: Response) => void;
+  const oldRequest = new Promise<Response>((resolve) => {
+    finishOldRequest = resolve;
+  });
+  const imageResponse = () => new Response(new Blob(["png"]));
+  const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+    imageResponse(),
+  );
+  fetchMock.mockReturnValueOnce(oldRequest);
+  vi.stubGlobal("fetch", fetchMock);
+  vi.mocked(URL.createObjectURL)
+    .mockReturnValueOnce("blob:other")
+    .mockReturnValueOnce("blob:new")
+    .mockReturnValueOnce("blob:old");
+
+  const old = acquireNoteAsset("doc/with space", "figure.png");
+  const shared = acquireNoteAsset("doc/with space", "figure.png");
+  const other = acquireNoteAsset("doc/with space-extra", "figure.png");
+  expect(shared.url).toBe(old.url);
+  await expect(other.url).resolves.toBe("blob:other");
+
+  clearNoteAssetCache("doc/with space");
+  const refreshed = acquireNoteAsset("doc/with space", "figure.png");
+  await expect(refreshed.url).resolves.toBe("blob:new");
+  const stillCached = acquireNoteAsset("doc/with space-extra", "figure.png");
+  expect(stillCached.url).toBe(other.url);
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+  expect(fetchMock.mock.calls[2][0]).toBe(fetchMock.mock.calls[0][0]);
+
+  const signal = fetchMock.mock.calls[0][1]?.signal;
+  old.release();
+  old.release();
+  expect(signal?.aborted).toBe(false);
+  shared.release();
+  expect(signal?.aborted).toBe(true);
+  // Simulate the old fetch already resolving despite cancellation.
+  finishOldRequest(imageResponse());
+  await expect(old.url).resolves.toBe("blob:old");
+  expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:old");
+  const current = acquireNoteAsset("doc/with space", "figure.png");
+  expect(current.url).toBe(refreshed.url);
+  for (const asset of [other, stillCached, refreshed, current]) asset.release();
+});
+
 describe("PaperNote Obsidian mode & sync integration", () => {
   it("opens Obsidian notes in lossless preview mode, shows sync bar, and refreshes cleanly", async () => {
     const docId = `obs-doc-${++docCounter}`;
+    const imageUrl = `/api/documents/${docId}/note-assets?path=figures%2Ffig_01.png`;
     vi.mocked(api.documentNote).mockResolvedValueOnce({
       body: SAMPLE_OBSIDIAN_NOTE,
       updatedAt: "",
@@ -359,19 +405,31 @@ describe("PaperNote Obsidian mode & sync integration", () => {
 
     // Switching back to 预览 and clicking manual refresh pulls latest Obsidian changes
     await act(async () => button("预览")!.click());
+    expect(host.querySelector('img[src="blob:mock-asset-url"]')).not.toBeNull();
+    const initialRequests = fetchMock.mock.calls.filter(
+      ([url]) => url === imageUrl,
+    ).length;
+    expect(initialRequests).toBe(1);
     const updatedNote =
-      "---\ntitle: Updated From Obsidian\n---\n\n> [!tip] 新进展\n> 已更新";
+      "---\ntitle: Updated From Obsidian\n---\n\n> [!tip] 新进展\n> 已更新\n\n![[figures/fig_01.png]]";
     vi.mocked(api.documentNote).mockResolvedValueOnce({
       body: updatedNote,
       updatedAt: "",
     });
+    vi.mocked(URL.createObjectURL).mockReturnValue("blob:refreshed-asset");
     await act(async () => button("刷新 Obsidian 笔记")!.click());
     await act(async () => {
       await vi.waitFor(() => {
         expect(host.textContent).toContain("Updated From Obsidian");
         expect(host.textContent).toContain("新进展");
+        expect(
+          host.querySelector('img[src="blob:refreshed-asset"]'),
+        ).not.toBeNull();
       });
     });
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url === imageUrl),
+    ).toHaveLength(2);
   });
 
   it("gracefully hides the Obsidian bar when note-link returns 404 and auto-refreshes on focus only when not dirty", async () => {
