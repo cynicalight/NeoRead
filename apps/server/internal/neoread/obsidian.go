@@ -1047,8 +1047,11 @@ func (s *Server) writeObsidianNoteLocked(ctx context.Context, canonicalVault str
 	content := composeObsidianMarkdown(doc, sourceID, existingContent, incomingBody)
 	if err := s.syncObsidianNoteImages(canonicalVault, targetPath, content); err != nil {
 		reason := "image_write_failed"
-		if errors.Is(err, os.ErrExist) {
+		switch {
+		case errors.Is(err, os.ErrExist):
 			reason = "image_path_conflict"
+		case errors.Is(err, errObsidianImagePublishUnsupported):
+			reason = "image_publish_unsupported"
 		}
 		s.diagnosticEvent(slog.LevelWarn, "obsidian.note.image_sync_failed", "requestId", requestID(ctx), "documentId", doc.ID, "phase", "write_assets", "errorCode", "filesystem", "reasonCode", reason)
 		return documentNote{}, "", err

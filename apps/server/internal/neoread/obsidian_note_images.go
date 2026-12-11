@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 )
 
+var errObsidianImagePublishUnsupported = errors.New("filesystem does not support atomic image publication")
+
 // Publish managed images before writing the Markdown that references them.
 // Caller holds importMu, so the registered blobs cannot be purged while copying.
 func (s *Server) syncObsidianNoteImages(vault, notePath, markdown string) error {
@@ -97,8 +99,7 @@ func publishObsidianNoteImage(assets *os.Root, name string, data []byte) error {
 		if err := errors.Join(err, file.Close()); err != nil {
 			return err
 		}
-		// A concurrent writer may have created this path. Link never replaces it.
-		if err := assets.Link(temp, name); !errors.Is(err, os.ErrExist) {
+		if err := publishNewObsidianNoteImage(assets, temp, name); !errors.Is(err, os.ErrExist) {
 			return err
 		}
 		info, err = assets.Lstat(name)
@@ -123,6 +124,32 @@ func publishObsidianNoteImage(assets *os.Root, name string, data []byte) error {
 	}
 	if !bytes.Equal(data, current) {
 		return os.ErrExist
+	}
+	return nil
+}
+
+// Both names are single components: temp is generated locally and name passed
+// parseNoteImageName. Publish only complete bytes, even when another writer
+// creates the destination after our Lstat.
+func publishNewObsidianNoteImage(assets *os.Root, temp, name string) error {
+	if !filepath.IsLocal(temp) || filepath.Base(temp) != temp ||
+		!filepath.IsLocal(name) || filepath.Base(name) != name {
+		return os.ErrInvalid
+	}
+	dir, err := assets.Open(".")
+	if err == nil {
+		err = renameObsidianNoteImageNoReplace(dir, temp, name)
+		dir.Close()
+	}
+	if err == nil || errors.Is(err, os.ErrExist) {
+		return err
+	}
+	// Some filesystems or kernels lack no-replace rename but support hard links.
+	if linkErr := assets.Link(temp, name); linkErr != nil {
+		if errors.Is(err, errors.ErrUnsupported) && errors.Is(linkErr, errors.ErrUnsupported) {
+			return errObsidianImagePublishUnsupported
+		}
+		return errors.Join(err, linkErr)
 	}
 	return nil
 }

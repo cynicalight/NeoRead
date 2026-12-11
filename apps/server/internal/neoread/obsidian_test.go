@@ -591,6 +591,79 @@ func TestObsidianSavesManagedNoteImagesBesideMarkdown(t *testing.T) {
 	}
 }
 
+func TestObsidianNoteImageRenameKeepsConcurrentWinner(t *testing.T) {
+	assets, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assets.Close()
+	dir, err := assets.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+
+	const destination = "image.png"
+	type result struct {
+		name string
+		err  error
+	}
+	names := []string{"one.tmp", "two.tmp"}
+	for _, name := range names {
+		if err := assets.WriteFile(name, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := make(chan struct{})
+	results := make(chan result, len(names))
+	for _, name := range names {
+		go func() {
+			<-start
+			results <- result{name, renameObsidianNoteImageNoReplace(dir, name, destination)}
+		}()
+	}
+	close(start)
+	winner, loser := <-results, <-results
+	if errors.Is(winner.err, errors.ErrUnsupported) && errors.Is(loser.err, errors.ErrUnsupported) {
+		t.Skip("filesystem or platform does not support no-replace rename")
+	}
+	if loser.err == nil {
+		winner, loser = loser, winner
+	}
+	if winner.err != nil || !errors.Is(loser.err, os.ErrExist) {
+		t.Fatalf("expected one successful rename and one conflict: %+v %+v", winner, loser)
+	}
+	if data, err := assets.ReadFile(destination); err != nil || string(data) != winner.name {
+		t.Fatalf("wrong destination bytes after concurrent rename: %q (%v)", data, err)
+	}
+	if data, err := assets.ReadFile(loser.name); err != nil || string(data) != loser.name {
+		t.Fatalf("failed rename changed the staged file: %q (%v)", data, err)
+	}
+	if _, err := assets.Lstat(winner.name); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("successful rename left the staged file: %v", err)
+	}
+}
+
+func TestObsidianNoteImagePublishRejectsPathsOutsideAssets(t *testing.T) {
+	assets, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assets.Close()
+	if err := assets.WriteFile("stage", []byte("image bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	absolute := filepath.Join(t.TempDir(), "escaped.png")
+	for _, path := range []string{absolute, "../escaped.png"} {
+		if err := publishNewObsidianNoteImage(assets, "stage", path); !errors.Is(err, os.ErrInvalid) {
+			t.Fatalf("accepted destination outside assets: %v", err)
+		}
+		if err := publishNewObsidianNoteImage(assets, path, "image.png"); !errors.Is(err, os.ErrInvalid) {
+			t.Fatalf("accepted source outside assets: %v", err)
+		}
+	}
+}
+
 func TestObsidianRejectsConflictingManagedImagePaths(t *testing.T) {
 	for _, conflict := range []string{"existing file", "asset directory symlink", "image symlink"} {
 		t.Run(conflict, func(t *testing.T) {
