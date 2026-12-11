@@ -178,10 +178,21 @@ export const tagKey = (name: string) =>
     .toLowerCase();
 export const sameTag = (a: string, b: string) => tagKey(a) === tagKey(b);
 
+// Saved book boards use JavaScript's lowercase keys.
+const sameBookTag = (a: string, b: string) =>
+  a.toLowerCase() === b.toLowerCase();
+export const tagMatcher = (library?: LibraryMode) =>
+  library === "books" ? sameBookTag : sameTag;
+
 export const sameCategory = (a: string, b: string) =>
   a.toLowerCase() === b.toLowerCase();
-export const hasTag = (doc: Pick<Document, "tags">, name: string) =>
-  doc.tags.some((tag) => sameTag(tag, name));
+export function hasTag(
+  doc: Pick<Document, "tags"> & { library?: LibraryMode },
+  name: string,
+) {
+  const equal = tagMatcher(doc.library);
+  return doc.tags.some((tag) => equal(tag, name));
+}
 
 /** A smart category holds the papers that carry every one of its tags. */
 export const inSmartCategory = (

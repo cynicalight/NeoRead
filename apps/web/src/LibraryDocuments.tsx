@@ -29,11 +29,11 @@ import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { DocumentBatchBar } from "./DocumentBatchBar";
 import { CategoryDialog } from "./papers/CategoryDialog";
 import { addTags } from "./papers/actions";
-import { hasTag, paperCategories, paperTags } from "./papers/model";
+import { hasTag, paperCategories } from "./papers/model";
 import { useBookUI } from "./papers/state";
 import { useClickIntent } from "./DetailSheet";
 import { useReaderStore } from "./store";
-import { displayTitleTranslation } from "./library";
+import { displayTitleTranslation, libraryTags } from "./library";
 import { DOCUMENT_DRAG_TYPE } from "./LibrarySidebar";
 import { setPaperDragImage } from "./papers/paper-drag-image";
 
@@ -103,7 +103,7 @@ export function LibraryDocuments({
   const category = view.startsWith("folder:") ? view.slice(7) : "";
   const books = allDocuments.filter((doc) => doc.library === "books");
   const categories = paperCategories(bookPrefs || {}, books);
-  const tags = paperTags(books);
+  const tags = libraryTags(books);
   const clickIntent = useClickIntent(activeId);
   const pending = useRef(false);
   const dragImage = useRef<() => void>(undefined);

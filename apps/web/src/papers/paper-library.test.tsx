@@ -16,6 +16,7 @@ import {
   changePaperLibraryTag,
   deleteCategory,
   renameCategory,
+  toggleTagFor,
 } from "./actions";
 import { doubleClickWindow } from "../DetailSheet";
 import { LibrarySidebar } from "../LibrarySidebar";
@@ -270,9 +271,9 @@ it("reloads tags after losing the acknowledgement of a library-wide removal", as
   );
   vi.mocked(api.documents).mockRejectedValueOnce(new Error("offline"));
   await act(async () => {
-    await expect(changePaperLibraryTag("Draft", undefined, [stale.id])).rejects.toThrow(
-      "lost response",
-    );
+    await expect(
+      changePaperLibraryTag("Draft", undefined, [stale.id]),
+    ).rejects.toThrow("lost response");
   });
   expect(reportDiagnostic).toHaveBeenCalledWith({
     event: "paper.tag_change.failed",
@@ -3519,6 +3520,17 @@ it("recovers the committed smart rules before a second tag rename", async () => 
     renamed,
   );
   expect(useReaderStore.getState().libraryPreferences.papers).toEqual(renamed);
+});
+
+it("removes an existing book tag when toggled by its saved board key", async () => {
+  const book = paper({ id: "book", library: "books", tags: ["İ", "Keep"] });
+  await act(async () => {
+    useReaderStore.setState({ documents: [book] });
+    await toggleTagFor([book], "i\u0307");
+  });
+  expect(api.update).toHaveBeenCalledExactlyOnceWith(book.id, {
+    tags: ["Keep"],
+  });
 });
 
 it("saves book sidebar preferences when renaming a book category", async () => {
