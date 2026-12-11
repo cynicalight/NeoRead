@@ -423,6 +423,7 @@ export function AssistantPanel({
                   <AnswerActions
                     content={fullContent}
                     timestamp={timestamp}
+                    usage={message?.usage}
                     onRegenerate={answer && canRegenerate ? onRegenerate : undefined}
                     regenerateDisabled={state.busy || regenerateDisabled}
                     status={canRegenerate ? status : undefined}

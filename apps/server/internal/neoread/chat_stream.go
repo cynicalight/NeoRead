@@ -180,6 +180,9 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 		}
 		service.usageSink = s.processingUsageSink(documentID, "chat", requestID)
 	}
+	if in.Chat != nil {
+		service.usageSink = in.Chat.turnUsageSink(service.usageSink)
+	}
 	citations := &webCitationStream{normalize: func(text string) string { return in.Chat.normalizeWebCitations(text) }}
 	result, err := service.Generate(ctx, in, true, func(e ProviderEvent) error {
 		in.Chat.recordWorkModel(e)

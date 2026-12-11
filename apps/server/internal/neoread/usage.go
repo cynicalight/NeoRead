@@ -464,3 +464,45 @@ func trackModelUsage(call UsageCall, sink func(UsageCall) error, emit func(Provi
 	}
 	return result, err
 }
+
+func (c *chatInput) turnUsageSink(persist func(UsageCall) error) func(UsageCall) error {
+	return func(call UsageCall) error {
+		if persist != nil {
+			if err := persist(call); err != nil {
+				return err
+			}
+		}
+		// Streaming updates replace the same call. Only its final snapshot counts.
+		if call.Status == "running" {
+			return nil
+		}
+		c.toolMu.Lock()
+		defer c.toolMu.Unlock()
+		for _, model := range call.Models {
+			t := model.Tokens
+			if !validTokens(t) || t.TotalTokens == 0 {
+				continue
+			}
+			// Keep previous checkpoints immutable. A cache rate needs complete data.
+			total := &TokenCounts{}
+			if c.usage != nil {
+				addTokens(total, *c.usage)
+			}
+			addTokens(total, *t)
+			if t.CachedInputTokens == nil || (c.usage != nil && c.usage.CachedInputTokens == nil) {
+				total.CachedInputTokens = nil
+			}
+			c.usage = total
+		}
+		return nil
+	}
+}
+
+func (c *chatInput) usageSnapshot() *TokenCounts {
+	if c == nil {
+		return nil
+	}
+	c.toolMu.Lock()
+	defer c.toolMu.Unlock()
+	return c.usage
+}

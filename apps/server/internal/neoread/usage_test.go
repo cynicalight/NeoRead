@@ -156,6 +156,11 @@ func TestChatUsageRecordsTextAndImageAndSeparatesProcessing(t *testing.T) {
 	if err != nil || !r.HistoryComplete || len(r.Calls) != 2 || r.Total.TotalTokens != 60 || r.Calls[0].Target == r.Calls[1].Target || r.Calls[0].Models[0].Model != "fixture" {
 		t.Fatal(r, err)
 	}
+	for _, msg := range chatMessages(t, s) {
+		if msg.Role == "assistant" && (msg.Usage == nil || msg.Usage.TotalTokens != 30) {
+			t.Fatalf("expected 30 tokens for each answer, got %+v", msg.Usage)
+		}
+	}
 	processing, err := s.Store.usageReport("doc")
 	if err != nil || len(processing.Calls) != 0 || processing.Total.TotalTokens != 0 {
 		t.Fatal(processing, err)
@@ -228,5 +233,24 @@ func TestChatUsageMigrationAndDocumentIsolation(t *testing.T) {
 	other, err := s.Store.scopedUsageReport("other", true)
 	if err != nil || len(other.Calls) != 0 || other.Total.TotalTokens != 0 || !other.HistoryComplete {
 		t.Fatal(other, err)
+	}
+}
+
+func TestTurnUsageCountsFinalMetricsOnceAcrossCheckpoints(t *testing.T) {
+	chat := &chatInput{}
+	collect := chat.turnUsageSink(nil)
+	call := UsageCall{Status: "running", Models: []ModelTokens{{Tokens: &TokenCounts{InputTokens: 8, CachedInputTokens: tokenCount(4), TotalTokens: 10}}}}
+	collect(call)
+	if chat.usageSnapshot() != nil {
+		t.Fatal("counted a streaming update")
+	}
+	call.Status = "complete"
+	collect(call)
+	cp := chat.usageSnapshot()
+	resumed := &chatInput{usage: cp}
+	collect = resumed.turnUsageSink(nil)
+	collect(UsageCall{Status: "complete", Models: []ModelTokens{{Tokens: &TokenCounts{InputTokens: 2, TotalTokens: 3}}}})
+	if got := resumed.usageSnapshot(); got.TotalTokens != 13 || got.CachedInputTokens != nil || cp.TotalTokens != 10 {
+		t.Fatalf("incomplete cache data or mutated checkpoint: %+v, %+v", got, cp)
 	}
 }

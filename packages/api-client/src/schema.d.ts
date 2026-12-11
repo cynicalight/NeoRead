@@ -7711,6 +7711,7 @@ export interface components {
             overwrite: boolean;
         };
         Message: {
+            usage?: components["schemas"]["TokenCounts"];
             /** @description Standalone report submitted by a completed Workbench turn, separate from the chat reply. */
             workbenchReportDraft?: {
                 title: string;
