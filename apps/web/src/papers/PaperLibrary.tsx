@@ -1760,9 +1760,11 @@ function PaperRow({
                       : column === "arxiv"
                         ? doc.metadata.arxiv
                         : column === "added"
-                          ? new Date(doc.createdAt).toLocaleString("zh-CN")
+                          ? new Date(doc.createdAt).toLocaleString(locale())
                           : column === "opened" && wasOpened(doc)
-                            ? new Date(doc.lastOpenedAt).toLocaleString("zh-CN")
+                            ? new Date(doc.lastOpenedAt).toLocaleString(
+                                locale(),
+                              )
                             : undefined
                   }
                 >

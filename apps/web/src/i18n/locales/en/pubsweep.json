@@ -1,0 +1,7 @@
+{
+  "重新解析": "Reparse",
+  "还没有笔记或标注": "No notes or annotations yet",
+  "正在提交 {{count}} 份文档的重新解析…": "Submitting {{count}} documents for re-parsing…",
+  "{{count}} 份文档提交重新解析失败：{{detail}}": "{{count}} documents failed to submit for re-parsing: {{detail}}",
+  "已开始重新解析 {{count}} 份文档，进度见处理状态。": "Started re-parsing {{count}} documents. Track progress in processing status."
+}
