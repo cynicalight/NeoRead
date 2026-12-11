@@ -60,17 +60,21 @@ export function PaperNote({
   const uploads = useRef(0);
   const lastFocusRefresh = useRef(0);
   const unavailable = status === "loading" || status === "load-error";
+  const savedBody = status === "saved" ? body : null;
   useEffect(() => {
     void note.load().catch(() => {});
   }, [note]);
   useEffect(() => {
     setObsidianLink(null);
+  }, [documentId]);
+  useEffect(() => {
+    if (savedBody === null) return;
     const controller = new AbortController();
     void fetchDocumentNoteLink(documentId, controller.signal).then((link) => {
       if (!controller.signal.aborted) setObsidianLink(link);
     });
     return () => controller.abort();
-  }, [documentId]);
+  }, [documentId, savedBody]);
   useEffect(() => {
     if (!active) return;
     const syncOnFocus = () => {

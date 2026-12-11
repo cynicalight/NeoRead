@@ -264,8 +264,20 @@ func (s *Store) readDocumentNoteLink(ctx context.Context, documentID string) (do
 	return link, true, nil
 }
 
-func (s *Store) saveDocumentNoteLink(ctx context.Context, link documentNoteLink) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO document_note_links(document_id,vault_path,file_path,file_mtime,file_sha256,updated_at)
+func (s *Store) saveDocumentNoteWithLink(ctx context.Context, link documentNoteLink, body string) (documentNote, error) {
+	stamp := now()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return documentNote{}, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx,
+		"INSERT INTO document_notes VALUES(?,?,?) ON CONFLICT(document_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at",
+		link.DocumentID, body, stamp,
+	); err != nil {
+		return documentNote{}, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO document_note_links(document_id,vault_path,file_path,file_mtime,file_sha256,updated_at)
 		VALUES(?,?,?,?,?,?)
 		ON CONFLICT(document_id) DO UPDATE SET
 			vault_path=excluded.vault_path,
@@ -273,9 +285,14 @@ func (s *Store) saveDocumentNoteLink(ctx context.Context, link documentNoteLink)
 			file_mtime=excluded.file_mtime,
 			file_sha256=excluded.file_sha256,
 			updated_at=excluded.updated_at`,
-		link.DocumentID, link.VaultPath, link.FilePath, link.FileMtime, link.FileSHA256, link.UpdatedAt,
-	)
-	return err
+		link.DocumentID, link.VaultPath, link.FilePath, link.FileMtime, link.FileSHA256, stamp,
+	); err != nil {
+		return documentNote{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return documentNote{}, err
+	}
+	return documentNote{Body: body, UpdatedAt: stamp}, nil
 }
 
 func isObsidianPaper(d Document) bool {
@@ -906,22 +923,13 @@ func (s *Server) readDocumentNoteSynced(ctx context.Context, documentID string) 
 		linkMatches := hasLink && storedLink.VaultPath == vaultPath && storedLink.FilePath == diskPath
 		diskChanged := !linkMatches || diskHash != storedLink.FileSHA256 || diskMtime != storedLink.FileMtime
 		if diskChanged || (dbNote.Body == "" && diskBody != "") {
-			stamp := now()
-			if _, execErr := s.Store.DB.ExecContext(ctx,
-				"INSERT INTO document_notes VALUES(?,?,?) ON CONFLICT(document_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at",
-				documentID, diskBody, stamp,
-			); execErr != nil {
-				return documentNote{}, execErr
-			}
-			_ = s.Store.saveDocumentNoteLink(ctx, documentNoteLink{
+			return s.Store.saveDocumentNoteWithLink(ctx, documentNoteLink{
 				DocumentID: documentID,
 				VaultPath:  vaultPath,
 				FilePath:   diskPath,
 				FileMtime:  diskMtime,
 				FileSHA256: diskHash,
-				UpdatedAt:  stamp,
-			})
-			return documentNote{Body: diskBody, UpdatedAt: stamp}, nil
+			}, diskBody)
 		}
 		return dbNote, nil
 	}
@@ -990,9 +998,11 @@ func (s *Server) writeObsidianNoteLocked(ctx context.Context, canonicalVault str
 		}
 		targetPath = resolved
 		sourceID = strings.TrimSuffix(filepath.Base(targetPath), filepath.Ext(targetPath))
-		if raw, err := os.ReadFile(targetPath); err == nil {
-			existingContent = string(raw)
+		raw, err := os.ReadFile(targetPath)
+		if err != nil {
+			return documentNote{}, "", err
 		}
+		existingContent = string(raw)
 	} else {
 		paperDir, genID, genPath := generateObsidianNoteTarget(canonicalVault, doc)
 		if !checkNewPathWithinVault(canonicalVault, genPath) {
@@ -1021,37 +1031,14 @@ func (s *Server) writeObsidianNoteLocked(ctx context.Context, canonicalVault str
 	if err != nil {
 		return documentNote{}, "", err
 	}
-	mtime := info.ModTime().UnixNano()
-	hash := sha256Hex(data)
-	stamp := now()
-
-	tx, err := s.Store.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return documentNote{}, "", err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx,
-		"INSERT INTO document_notes VALUES(?,?,?) ON CONFLICT(document_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at",
-		doc.ID, content, stamp,
-	); err != nil {
-		return documentNote{}, "", err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO document_note_links(document_id,vault_path,file_path,file_mtime,file_sha256,updated_at)
-		VALUES(?,?,?,?,?,?)
-		ON CONFLICT(document_id) DO UPDATE SET
-			vault_path=excluded.vault_path,
-			file_path=excluded.file_path,
-			file_mtime=excluded.file_mtime,
-			file_sha256=excluded.file_sha256,
-			updated_at=excluded.updated_at`,
-		doc.ID, canonicalVault, canonicalTarget, mtime, hash, stamp,
-	); err != nil {
-		return documentNote{}, "", err
-	}
-	if err := tx.Commit(); err != nil {
-		return documentNote{}, "", err
-	}
-	return documentNote{Body: content, UpdatedAt: stamp}, canonicalTarget, nil
+	saved, err := s.Store.saveDocumentNoteWithLink(ctx, documentNoteLink{
+		DocumentID: doc.ID,
+		VaultPath:  canonicalVault,
+		FilePath:   canonicalTarget,
+		FileMtime:  info.ModTime().UnixNano(),
+		FileSHA256: sha256Hex(data),
+	}, content)
+	return saved, canonicalTarget, err
 }
 
 // --- HTTP Handlers: note-link & note-assets ---
@@ -1081,7 +1068,7 @@ func (s *Server) documentNoteLink(w http.ResponseWriter, r *http.Request) {
 	s.obsidianMu.Lock()
 	defer s.obsidianMu.Unlock()
 
-	diskPath, storedLink, hasLink, err := s.resolveExistingObsidianNote(ctx, vaultPath, doc)
+	diskPath, _, _, err := s.resolveExistingObsidianNote(ctx, vaultPath, doc)
 	if err != nil {
 		s.diagnosticEvent(slog.LevelError, "obsidian.note.link_lookup_failed", "requestId", requestID(ctx), "documentId", docID, "errorCode", "storage")
 		fail(w, 500, "无法读取笔记关联状态")
@@ -1094,22 +1081,6 @@ func (s *Server) documentNoteLink(w http.ResponseWriter, r *http.Request) {
 			WorkspaceID: workspaceID,
 		})
 		return
-	}
-
-	// Remember newly discovered links without modifying the existing .md file.
-	if !hasLink || storedLink.VaultPath != vaultPath || storedLink.FilePath != diskPath {
-		if info, statErr := os.Stat(diskPath); statErr == nil {
-			if raw, readErr := os.ReadFile(diskPath); readErr == nil {
-				_ = s.Store.saveDocumentNoteLink(ctx, documentNoteLink{
-					DocumentID: docID,
-					VaultPath:  vaultPath,
-					FilePath:   diskPath,
-					FileMtime:  info.ModTime().UnixNano(),
-					FileSHA256: sha256Hex(raw),
-					UpdatedAt:  now(),
-				})
-			}
-		}
 	}
 
 	rel, err := filepath.Rel(vaultPath, diskPath)
@@ -1197,34 +1168,13 @@ func (s *Server) createOrBindDocumentNoteLink(w http.ResponseWriter, r *http.Req
 			fail(w, 500, "无法读取目标笔记文件")
 			return
 		}
-		stamp := now()
-		tx, txErr := s.Store.DB.BeginTx(ctx, nil)
-		if txErr != nil {
-			fail(w, 500, "无法保存笔记关联")
-			return
-		}
-		defer tx.Rollback()
-		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO document_notes VALUES(?,?,?) ON CONFLICT(document_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at",
-			docID, string(raw), stamp,
-		); err != nil {
-			fail(w, 500, "无法保存笔记缓存")
-			return
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO document_note_links(document_id,vault_path,file_path,file_mtime,file_sha256,updated_at)
-			VALUES(?,?,?,?,?,?)
-			ON CONFLICT(document_id) DO UPDATE SET
-				vault_path=excluded.vault_path,
-				file_path=excluded.file_path,
-				file_mtime=excluded.file_mtime,
-				file_sha256=excluded.file_sha256,
-				updated_at=excluded.updated_at`,
-			docID, vaultPath, resolved, info.ModTime().UnixNano(), sha256Hex(raw), stamp,
-		); err != nil {
-			fail(w, 500, "无法保存笔记关联")
-			return
-		}
-		if err := tx.Commit(); err != nil {
+		if _, err = s.Store.saveDocumentNoteWithLink(ctx, documentNoteLink{
+			DocumentID: docID,
+			VaultPath:  vaultPath,
+			FilePath:   resolved,
+			FileMtime:  info.ModTime().UnixNano(),
+			FileSHA256: sha256Hex(raw),
+		}, string(raw)); err != nil {
 			fail(w, 500, "无法保存笔记关联")
 			return
 		}
@@ -1240,22 +1190,28 @@ func (s *Server) createOrBindDocumentNoteLink(w http.ResponseWriter, r *http.Req
 	}
 
 	// req.Create == true: return existing match/link if present; else create for papers.
-	existingPath, _, _, err := s.resolveExistingObsidianNote(ctx, vaultPath, doc)
+	existingPath, storedLink, hasLink, err := s.resolveExistingObsidianNote(ctx, vaultPath, doc)
 	if err != nil {
 		fail(w, 500, "无法检查已有笔记")
 		return
 	}
 	if existingPath != "" {
-		if info, statErr := os.Stat(existingPath); statErr == nil {
-			if raw, readErr := os.ReadFile(existingPath); readErr == nil {
-				_ = s.Store.saveDocumentNoteLink(ctx, documentNoteLink{
-					DocumentID: docID,
-					VaultPath:  vaultPath,
-					FilePath:   existingPath,
-					FileMtime:  info.ModTime().UnixNano(),
-					FileSHA256: sha256Hex(raw),
-					UpdatedAt:  now(),
-				})
+		if !hasLink || storedLink.VaultPath != vaultPath || storedLink.FilePath != existingPath {
+			info, statErr := os.Stat(existingPath)
+			raw, readErr := os.ReadFile(existingPath)
+			if statErr != nil || readErr != nil {
+				fail(w, 500, "无法读取目标笔记文件")
+				return
+			}
+			if _, err = s.Store.saveDocumentNoteWithLink(ctx, documentNoteLink{
+				DocumentID: docID,
+				VaultPath:  vaultPath,
+				FilePath:   existingPath,
+				FileMtime:  info.ModTime().UnixNano(),
+				FileSHA256: sha256Hex(raw),
+			}, string(raw)); err != nil {
+				fail(w, 500, "无法保存笔记关联")
+				return
 			}
 		}
 		rel, _ := filepath.Rel(vaultPath, existingPath)

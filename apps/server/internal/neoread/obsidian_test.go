@@ -447,6 +447,37 @@ func TestObsidianBidirectionalNoteSyncAndCreation(t *testing.T) {
 	workspaceRequest(t, s, "POST", "/api/documents/"+epubBook.ID+"/note-link", `{"create":true}`, 400)
 }
 
+func TestObsidianLinkLookupDoesNotMarkAStaleNoteAsSynced(t *testing.T) {
+	vault := makeTestVault(t, "paper")
+	t.Setenv("PAPER_VAULT", vault)
+	s := testServer(t)
+	for _, method := range []string{"GET", "POST"} {
+		t.Run(method, func(t *testing.T) {
+			paper := insertTestDoc(t, s, Document{Title: "Linked paper " + method})
+			if _, err := s.Store.DB.Exec("INSERT INTO document_notes VALUES(?,?,?)", paper.ID, "old SQLite note", now()); err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(vault, "wiki", "sources", "papers", "2026", paper.Title)
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			body := "---\nneoread_id: " + paper.ID + "\n---\n\nNewest Vault note"
+			if err := os.WriteFile(filepath.Join(dir, "paper.md"), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			path := "/api/documents/" + paper.ID + "/note"
+			link := decodeBody[documentNoteLinkResponse](t, workspaceRequest(t, s, method, path+"-link", `{"create":true}`, 200))
+			if !link.Linked {
+				t.Fatalf("expected a matched note: %+v", link)
+			}
+			note := decodeBody[documentNote](t, workspaceRequest(t, s, "GET", path, "", 200))
+			if note.Body != body {
+				t.Fatalf("note = %q, want %q", note.Body, body)
+			}
+		})
+	}
+}
+
 func TestObsidianPostNoteLinkCreateAndBindSecurity(t *testing.T) {
 	vault := makeTestVault(t, "paper")
 	t.Setenv("PAPER_VAULT", vault)

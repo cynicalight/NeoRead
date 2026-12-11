@@ -96,7 +96,8 @@ class PaperNoteState {
     if (this.discarded || this.hasPending() || this.loading) {
       return Promise.resolve(false);
     }
-    if (this.reloading) return this.reloading;
+    if (this.reloading)
+      return silent ? this.reloading.catch(() => false) : this.reloading;
     if (this.saved === undefined) {
       return this.load()
         .then(() => false)
@@ -105,10 +106,12 @@ class PaperNoteState {
           throw error;
         });
     }
+    const before = this.snapshot;
     const request = api
       .documentNote(this.id)
       .then((remote) => {
-        if (this.discarded || this.hasPending()) return false;
+        if (this.discarded || this.hasPending() || this.snapshot !== before)
+          return false;
         const changed = remote.body !== this.saved;
         this.saved = remote.body;
         if (changed) {
@@ -117,7 +120,7 @@ class PaperNoteState {
         return changed;
       })
       .catch((error) => {
-        if (silent || this.discarded) return false;
+        if (this.discarded) return false;
         throw error;
       })
       .finally(() => {
@@ -125,7 +128,7 @@ class PaperNoteState {
         this.release();
       });
     this.reloading = request;
-    return request;
+    return silent ? request.catch(() => false) : request;
   };
   edit = (body: string) => {
     if (this.discarded || this.saved === undefined) return;
@@ -243,11 +246,14 @@ class PaperNoteState {
         const body = this.snapshot.body;
         this.update({ status: "saving", error: "" });
         this.uncertain = true;
-        await api.saveDocumentNote(this.id, body);
+        const saved = await api.saveDocumentNote(this.id, body);
         if (this.discarded) return this.snapshot.body;
         this.uncertain = false;
-        this.saved = body;
-        this.pending = this.snapshot.body !== body;
+        this.saved = saved.body;
+        this.pending =
+          this.snapshot.body !== body && this.snapshot.body !== saved.body;
+        if (!this.pending && this.snapshot.body !== saved.body)
+          this.update({ body: saved.body });
       }
       this.update({ status: "saved", error: "" });
       return this.snapshot.body;

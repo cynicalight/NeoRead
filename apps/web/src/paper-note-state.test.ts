@@ -61,6 +61,24 @@ it("automatically saves the latest text every five seconds", async () => {
   expect(entry.getSnapshot()).toMatchObject({ body: "two", status: "saved" });
   release();
 });
+it("uses the saved Vault Markdown and ignores a refresh overtaken by a save", async () => {
+  const { entry, release } = await note();
+  const refresh = deferred();
+  const body = "---\ncustom: keep\n---\n\nupdated";
+  vi.mocked(api.documentNote).mockReturnValueOnce(refresh.promise);
+  vi.mocked(api.saveDocumentNote).mockResolvedValueOnce({ body });
+  const reloading = entry.reload();
+  entry.edit("updated");
+  await expect(entry.flush()).resolves.toBe(body);
+  refresh.resolve("stale result");
+  await expect(reloading).resolves.toBe(false);
+  expect(entry.getSnapshot()).toMatchObject({ body, status: "saved" });
+  expect(api.saveDocumentNote).toHaveBeenCalledExactlyOnceWith(
+    entry.id,
+    "updated",
+  );
+  release();
+});
 it("serializes writes and persists a revert made while an earlier write is in flight", async () => {
   const { entry, release } = await note();
   const first = deferred(),
