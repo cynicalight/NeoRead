@@ -142,6 +142,21 @@ func TestObsidianVaultResolutionPriorityAndGracefulDisable(t *testing.T) {
 	}
 }
 
+func TestObsidianIsolatedProfileDoesNotFallBackToConfiguredVault(t *testing.T) {
+	t.Setenv("PAPER_VAULT", makeTestVault(t, "configured"))
+	vault := makeTestVault(t, "vault")
+	t.Setenv("NEOREAD_ISOLATED_PROFILE", filepath.Dir(vault))
+	if got := resolveObsidianVault(); got != vault {
+		t.Fatalf("isolated vault = %q, want %q", got, vault)
+	}
+	if err := os.Remove(filepath.Join(vault, ".obsidian")); err != nil {
+		t.Fatal(err)
+	}
+	if got := resolveObsidianVault(); got != "" {
+		t.Fatalf("missing isolated vault fell back to %q", got)
+	}
+}
+
 func TestObsidianWorkspaceAutoRegistrationAndSymlinkDedup(t *testing.T) {
 	vault := makeTestVault(t, "paper")
 	symlinkParent := t.TempDir()

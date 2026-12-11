@@ -77,11 +77,6 @@ const isolation = devIsolation({
   isPackaged: app.isPackaged,
   env: process.env,
 });
-if (isolation.userDataDirectory)
-  app.setPath(
-    "userData",
-    join(app.getPath("appData"), isolation.userDataDirectory),
-  );
 let updateService: Awaited<ReturnType<typeof startUpdateService>> | undefined;
 let diagnostics: ReturnType<typeof startDiagnosticService> | undefined;
 const migrationController = new AbortController();
@@ -209,7 +204,9 @@ async function startServer() {
   if (quitting) throw new Error("Startup cancelled");
   let documentsDirectory: string | undefined;
   try {
-    documentsDirectory = app.getPath("documents");
+    documentsDirectory = app.getPath(
+      isolation.profileDirectory ? "userData" : "documents",
+    );
   } catch {
     // The server can try its system lookup when Work is first opened.
   }
@@ -505,7 +502,7 @@ app
     startupStage("startup.loading_visible");
     if (quitting) return;
     let migration: ReaderMigration | undefined;
-    if (app.isPackaged) {
+    if (app.isPackaged && !isolation.profileDirectory) {
       const detection = await detectReaderMigration(
         app.getPath("appData"),
         app.getPath("userData"),
@@ -963,7 +960,11 @@ app
         if (canShow()) diagnostics?.record("startup.exit_failed", error);
       }
       startupStage("startup.renderer_loaded");
-      if (window === createdWindow && !createdWindow.isDestroyed()) {
+      if (
+        !isolation.profileDirectory &&
+        window === createdWindow &&
+        !createdWindow.isDestroyed()
+      ) {
         void proxyReady
           .then(async () => {
             if (

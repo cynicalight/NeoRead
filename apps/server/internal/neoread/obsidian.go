@@ -93,10 +93,22 @@ func isValidObsidianVault(raw string) (string, bool) {
 }
 
 // resolveObsidianVault resolves the active Obsidian vault path in order:
-// 1. PAPER_VAULT environment variable
-// 2. ~/.config/paper-to-obsidian/config.json {"vault": "..."}
+// 1. The isolated desktop profile's vault, when a profile is configured
+// 2. PAPER_VAULT environment variable
+// 3. ~/.config/paper-to-obsidian/config.json {"vault": "..."}
 // Returns "" when no valid vault is configured.
 func resolveObsidianVault() string {
+	if profile := os.Getenv("NEOREAD_ISOLATED_PROFILE"); profile != "" {
+		root, err := filepath.EvalSymlinks(profile)
+		if err != nil {
+			return ""
+		}
+		path := filepath.Join(root, "vault")
+		if vault, ok := isValidObsidianVault(path); ok && vault == path {
+			return vault
+		}
+		return ""
+	}
 	if env := os.Getenv("PAPER_VAULT"); env != "" {
 		if canonical, ok := isValidObsidianVault(env); ok {
 			return canonical

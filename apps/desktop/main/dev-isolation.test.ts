@@ -22,6 +22,30 @@ it("isolates unpackaged runs by default", () => {
   });
 });
 
+it("disables native integrations for an isolated packaged profile", () => {
+  const profile = process.platform === "win32" ? "C:\\preview" : "/tmp/preview";
+  expect(
+    devIsolation({
+      isPackaged: true,
+      env: {
+        NEOREAD_ISOLATED_PROFILE: profile,
+        NEOREAD_DEV_PROTOCOL: "1",
+        NEOREAD_DEV_CONNECTOR: "1",
+      },
+    }),
+  ).toMatchObject({
+    profileDirectory: profile,
+    registerProtocol: false,
+    enableConnector: false,
+  });
+  expect(() =>
+    devIsolation({
+      isPackaged: true,
+      env: { NEOREAD_ISOLATED_PROFILE: "relative" },
+    }),
+  ).toThrow("绝对路径");
+});
+
 it("enables only explicitly opted-in development integrations", () => {
   expect(
     devIsolation({ isPackaged: false, env: { NEOREAD_DEV_PROTOCOL: "1" } }),

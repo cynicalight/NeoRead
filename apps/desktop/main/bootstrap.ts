@@ -1,5 +1,6 @@
 import { app, dialog } from "electron";
 import type { EventEmitter } from "node:events";
+import { realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { devIsolation } from "./dev-isolation";
 import { readStartupAppearance } from "./startup-appearance-cache";
@@ -12,15 +13,28 @@ export async function bootstrapDesktop(loadDesktop: () => DesktopModule) {
   const appEvents: EventEmitter = app;
   const startedAt = performance.now();
   const entryMs = Math.round(process.uptime() * 1000);
-  const isolation = devIsolation({
-    isPackaged: app.isPackaged,
-    env: process.env,
-  });
-  if (isolation.userDataDirectory)
-    app.setPath(
-      "userData",
-      join(app.getPath("appData"), isolation.userDataDirectory),
-    );
+  try {
+    const isolation = devIsolation({
+      isPackaged: app.isPackaged,
+      env: process.env,
+    });
+    if (isolation.profileDirectory) {
+      const profile = realpathSync(isolation.profileDirectory);
+      if (!statSync(profile).isDirectory())
+        throw new Error("NEOREAD_ISOLATED_PROFILE 必须指向目录");
+      app.setPath("userData", profile);
+      app.setPath("sessionData", profile);
+    } else if (isolation.userDataDirectory) {
+      app.setPath(
+        "userData",
+        join(app.getPath("appData"), isolation.userDataDirectory),
+      );
+    }
+  } catch (error) {
+    dialog.showErrorBox("NeoRead 无法启动", (error as Error).message);
+    app.quit();
+    return;
+  }
   if (!app.requestSingleInstanceLock()) {
     app.quit();
     return;
