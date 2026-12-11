@@ -9,9 +9,6 @@ import (
 )
 
 func probeAPIDocumentTools(ctx context.Context, c APIConnection, model string) (string, error) {
-	if resolveAPIEndpoint(c).Protocol == "anthropic" {
-		return "unsupported", generationError(ErrorCapability, "Messages API 暂未适配文档工具调用")
-	}
 	req := completionRequest{Model: model}
 	tool := map[string]any{"type": "function", "function": map[string]any{"name": "neoread_probe", "description": "Get the hidden random nonce. Call this to obtain it.", "parameters": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}}}
 	messages := []toolCompletionMessage{{Role: "user", Content: "Call neoread_probe once, then reply with its exact returned nonce. Do not guess."}}
@@ -23,8 +20,12 @@ func probeAPIDocumentTools(ctx context.Context, c APIConnection, model string) (
 		return "unsupported", fmt.Errorf("模型未返回合法工具调用")
 	}
 	nonce := "neoread-" + id()
-	messages = append(messages, toolCompletionMessage{Role: "assistant", Content: result.Text, Calls: result.Calls, Reasoning: result.Reasoning, ResponsesOutput: result.ResponsesOutput, GeminiParts: result.GeminiParts}, toolCompletionMessage{Role: "tool", CallID: result.Calls[0].ID, Content: nonce})
-	result, e = toolCompletion(ctx, c, req, messages, nil)
+	messages = append(messages, toolCompletionMessage{Role: "assistant", Content: result.Text, Calls: result.Calls, Reasoning: result.Reasoning, ResponsesOutput: result.ResponsesOutput, GeminiParts: result.GeminiParts, AnthropicBlocks: result.AnthropicBlocks}, toolCompletionMessage{Role: "tool", CallID: result.Calls[0].ID, Content: nonce})
+	var tools []any
+	if resolveAPIEndpoint(c).Protocol == "anthropic" {
+		tools = []any{tool}
+	}
+	result, e = toolCompletion(ctx, c, req, messages, tools)
 	if e != nil {
 		return "failed", e
 	}

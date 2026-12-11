@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"mime"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -24,10 +25,10 @@ func streamAnthropic(ctx context.Context, c APIConnection, req completionRequest
 	payload["system"] = in.systemPrompt()
 	delete(payload, "n")
 	delete(payload, "stream_options")
-	return requestAnthropic(ctx, c, payload, emit)
+	return requestAnthropic(ctx, c, payload, emit, nil)
 }
 
-func requestAnthropic(ctx context.Context, c APIConnection, payload map[string]any, emit func(ProviderEvent) error) (GenerateResult, error) {
+func requestAnthropic(ctx context.Context, c APIConnection, payload map[string]any, emit func(ProviderEvent) error, transcript *toolCompletionResult) (GenerateResult, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return GenerateResult{}, generationError(ErrorConfiguration, "无法构造 API 请求")
@@ -48,7 +49,7 @@ func requestAnthropic(ctx context.Context, c APIConnection, payload map[string]a
 	if t, ok := ctx.Value(apiTraceKey{}).(*apiTrace); ok {
 		t.Stage = "stream"
 	}
-	return readAnthropicStream(ctx, response.Body, c, emit)
+	return readAnthropicStream(ctx, response.Body, c, emit, transcript)
 }
 
 type anthropicUsage struct {
@@ -58,7 +59,27 @@ type anthropicUsage struct {
 	Write  *int64 `json:"cache_creation_input_tokens"`
 }
 
-func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit func(ProviderEvent) error) (GenerateResult, error) {
+type anthropicContentBlock struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text,omitempty"`
+	Thinking  string          `json:"thinking,omitempty"`
+	Signature string          `json:"signature,omitempty"`
+	Data      string          `json:"data,omitempty"`
+	ID        string          `json:"id,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Input     json.RawMessage `json:"input,omitempty"`
+	partial   strings.Builder
+	overflow  bool
+}
+
+func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit func(ProviderEvent) error, transcripts ...*toolCompletionResult) (GenerateResult, error) {
+	var transcript *toolCompletionResult
+	if len(transcripts) > 0 {
+		transcript = transcripts[0]
+	}
+	ordered := map[int]*anthropicContentBlock{}
+	callIDs := map[string]bool{}
+	calls := map[int]completionToolCall{}
 	var frame, text strings.Builder
 	started, finished := false, false
 	model := ""
@@ -124,16 +145,14 @@ func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit
 				Model string         `json:"model"`
 				Usage anthropicUsage `json:"usage"`
 			} `json:"message"`
-			Block struct {
-				Type     string `json:"type"`
-				Text     string `json:"text"`
-				Thinking string `json:"thinking"`
-			} `json:"content_block"`
+			Block anthropicContentBlock `json:"content_block"`
 			Delta struct {
-				Type     string `json:"type"`
-				Text     string `json:"text"`
-				Reason   string `json:"stop_reason"`
-				Thinking string `json:"thinking"`
+				Type        string `json:"type"`
+				Text        string `json:"text"`
+				Reason      string `json:"stop_reason"`
+				Thinking    string `json:"thinking"`
+				Signature   string `json:"signature"`
+				PartialJSON string `json:"partial_json"`
 			} `json:"delta"`
 			Usage anthropicUsage `json:"usage"`
 		}
@@ -158,7 +177,7 @@ func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit
 			return false, protocol()
 		}
 		if e.Type == "message_stop" {
-			if !finished || len(blocks) != 0 || text.Len() == 0 {
+			if !finished || len(blocks) != 0 || (text.Len() == 0 && len(calls) == 0) {
 				return false, protocol()
 			}
 			return true, nil
@@ -175,8 +194,20 @@ func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit
 			switch e.Block.Type {
 			case "text", "thinking", "redacted_thinking":
 				blocks[*e.Index] = e.Block.Type
+			case "tool_use":
+				if transcript == nil {
+					return false, generationError(ErrorCapability, "Messages API 返回不支持的工具调用")
+				}
+				if e.Block.ID == "" || e.Block.Name == "" || callIDs[e.Block.ID] {
+					return false, protocol()
+				}
+				callIDs[e.Block.ID] = true
+				blocks[*e.Index] = e.Block.Type
 			default:
 				return false, generationError(ErrorCapability, "Messages API 返回不支持的内容或工具调用")
+			}
+			if transcript != nil {
+				ordered[*e.Index] = &e.Block
 			}
 			if e.Block.Type == "text" {
 				return false, add(e.Block.Text)
@@ -188,18 +219,51 @@ func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit
 			if e.Index == nil || blocks[*e.Index] == "" {
 				return false, protocol()
 			}
+			content := ordered[*e.Index]
 			if e.Delta.Type == "text_delta" && blocks[*e.Index] == "text" {
+				if content != nil {
+					content.partial.WriteString(e.Delta.Text)
+				}
 				return false, add(e.Delta.Text)
+			}
+			if content != nil && content.Type == "tool_use" && e.Delta.Type == "input_json_delta" {
+				if content.partial.Len()+len(e.Delta.PartialJSON) > toolArgumentMaxBytes(content.Name) {
+					content.overflow = true
+				}
+				if !content.overflow {
+					content.partial.WriteString(e.Delta.PartialJSON)
+				}
+				return false, nil
 			}
 			if blocks[*e.Index] != "thinking" || (e.Delta.Type != "thinking_delta" && e.Delta.Type != "signature_delta") {
 				return false, protocol()
 			}
 			if e.Delta.Type == "thinking_delta" {
+				if content != nil {
+					content.partial.WriteString(e.Delta.Thinking)
+				}
 				return false, observeThinking(e.Delta.Thinking)
+			}
+			if content != nil {
+				content.Signature += e.Delta.Signature
 			}
 		case "content_block_stop":
 			if e.Index == nil || blocks[*e.Index] == "" {
 				return false, protocol()
+			}
+			if content := ordered[*e.Index]; content != nil && content.Type == "tool_use" {
+				args := strings.TrimSpace(string(content.Input))
+				if content.partial.Len() > 0 {
+					args = strings.TrimSpace(content.partial.String())
+				}
+				call := completionToolCall{ID: content.ID, Type: "function"}
+				if content.overflow || len(args) > toolArgumentMaxBytes(content.Name) || !strings.HasPrefix(args, "{") || !json.Valid([]byte(args)) {
+					call.InvalidArguments = true
+					args = "{}"
+				}
+				content.Input = json.RawMessage(args)
+				call.Function.Name, call.Function.Arguments = content.Name, args
+				calls[*e.Index] = call
 			}
 			delete(blocks, *e.Index)
 		case "message_delta":
@@ -208,13 +272,22 @@ func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit
 			}
 			switch e.Delta.Reason {
 			case "end_turn", "stop_sequence":
+				if len(calls) != 0 {
+					return false, protocol()
+				}
 				finished = true
 			case "max_tokens":
 				return false, generationError(ErrorLimit, "API 回答达到输出限制")
 			case "refusal":
 				return false, generationError(ErrorContent, "API 拒绝回答")
 			case "tool_use":
-				return false, generationError(ErrorCapability, "API 返回了不支持的工具调用")
+				if transcript == nil {
+					return false, generationError(ErrorCapability, "API 返回了不支持的工具调用")
+				}
+				if len(calls) == 0 {
+					return false, protocol()
+				}
+				finished = true
 			default:
 				return false, protocol()
 			}
@@ -231,37 +304,116 @@ func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit
 	if err != nil {
 		return GenerateResult{}, err
 	}
+	if transcript != nil {
+		indices := make([]int, 0, len(ordered))
+		for index := range ordered {
+			indices = append(indices, index)
+		}
+		sort.Ints(indices)
+		for _, index := range indices {
+			block := ordered[index]
+			var body any = block
+			switch block.Type {
+			case "text":
+				block.Text += block.partial.String()
+				if block.Text == "" {
+					continue
+				}
+			case "thinking":
+				body = map[string]string{"type": block.Type, "thinking": block.Thinking + block.partial.String(), "signature": block.Signature}
+			case "tool_use":
+				transcript.Calls = append(transcript.Calls, calls[index])
+			}
+			transcript.AnthropicBlocks = append(transcript.AnthropicBlocks, json.RawMessage(jsonText(body)))
+		}
+	}
 	return GenerateResult{Text: text.String(), FinishReason: "stop"}, nil
 }
 
-// The Messages adapter currently supports text generation, so document chat
-// uses the shared pre-retrieval path and persists the same active window.
-func anthropicDocumentCompletion(ctx context.Context, c APIConnection, payload map[string]any, messages []toolCompletionMessage, callbacks ...toolStreamCallbacks) (toolCompletionResult, error) {
-	system, history, err := textDocumentMessages(messages, "Messages API")
+func anthropicDocumentCompletion(ctx context.Context, c APIConnection, payload map[string]any, messages []toolCompletionMessage, tools []any, callbacks ...toolStreamCallbacks) (toolCompletionResult, error) {
+	system, history, err := anthropicDocumentMessages(messages)
 	if err != nil {
 		return toolCompletionResult{}, err
 	}
 	payload["system"], payload["messages"] = system, history
 	delete(payload, "n")
 	delete(payload, "stream_options")
-	return textDocumentCompletion(func(emit func(ProviderEvent) error) (GenerateResult, error) {
-		return requestAnthropic(ctx, c, payload, emit)
+	if len(tools) > 0 {
+		definitions := make([]any, 0, len(tools))
+		for _, tool := range tools {
+			t, _ := tool.(map[string]any)
+			f, _ := t["function"].(map[string]any)
+			definitions = append(definitions, map[string]any{"name": f["name"], "description": f["description"], "input_schema": f["parameters"]})
+		}
+		payload["tools"] = definitions
+	}
+	var transcript toolCompletionResult
+	result, err := textDocumentCompletion(func(emit func(ProviderEvent) error) (GenerateResult, error) {
+		return requestAnthropic(ctx, c, payload, emit, &transcript)
 	}, callbacks...)
+	result.Calls, result.AnthropicBlocks = transcript.Calls, transcript.AnthropicBlocks
+	if err == nil && len(result.Calls) > 0 && result.Text != "" && len(callbacks) > 0 && callbacks[0].Draft != nil {
+		err = callbacks[0].Draft("", true)
+	}
+	return result, err
 }
 
-// textDocumentMessages 拆出系统提示和纯文本历史；含工具调用或页面图片的记录不能改用 Messages。
-func textDocumentMessages(messages []toolCompletionMessage, protocol string) (string, []completionMessage, error) {
+func anthropicDocumentMessages(messages []toolCompletionMessage) (string, []completionMessage, error) {
 	var system []string
 	var history []completionMessage
 	for _, m := range messages {
-		text, ok := m.Content.(string)
-		if !ok || len(m.Calls) > 0 || m.CallID != "" || len(m.PageImages) > 0 {
-			return "", nil, generationError(ErrorCapability, protocol+" 暂未适配文档工具消息")
-		}
-		if m.Role == "system" {
+		text, _ := m.Content.(string)
+		var blocks []any
+		role := m.Role
+		switch m.Role {
+		case "system":
 			system = append(system, text)
+			continue
+		case "user":
+			parts, err := responsesContent(m.Content)
+			if err != nil {
+				return "", nil, err
+			}
+			for _, part := range parts {
+				p := part.(map[string]any)
+				if p["type"] == "input_image" {
+					url, _ := p["image_url"].(string)
+					metadata, data, ok := strings.Cut(url, ",")
+					if !ok || !strings.HasPrefix(metadata, "data:image/") || !strings.HasSuffix(metadata, ";base64") {
+						return "", nil, generationError(ErrorProtocol, "Messages API 页面图片格式无效")
+					}
+					media := strings.TrimSuffix(strings.TrimPrefix(metadata, "data:"), ";base64")
+					blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": media, "data": data}})
+				} else if p["text"] != "" {
+					blocks = append(blocks, map[string]any{"type": "text", "text": p["text"]})
+				}
+			}
+		case "assistant":
+			if len(m.AnthropicBlocks) > 0 {
+				for _, block := range m.AnthropicBlocks {
+					blocks = append(blocks, block)
+				}
+				break
+			}
+			if text != "" {
+				blocks = append(blocks, map[string]any{"type": "text", "text": text})
+			}
+			for _, call := range m.Calls {
+				blocks = append(blocks, map[string]any{"type": "tool_use", "id": call.ID, "name": call.Function.Name, "input": json.RawMessage(call.Function.Arguments)})
+			}
+		case "tool":
+			role = "user"
+			blocks = append(blocks, map[string]any{"type": "tool_result", "tool_use_id": m.CallID, "content": text})
+		default:
+			return "", nil, generationError(ErrorProtocol, "Messages API 不支持的消息角色")
+		}
+		if len(blocks) == 0 {
+			continue
+		}
+		if n := len(history); n > 0 && history[n-1].Role == role {
+			history[n-1].Content = append(history[n-1].Content.([]any), blocks...)
 		} else {
-			history = append(history, completionMessage{Role: m.Role, Content: text})
+			history = append(history, completionMessage{Role: role, Content: blocks})
 		}
 	}
 	return strings.Join(system, "\n\n"), history, nil

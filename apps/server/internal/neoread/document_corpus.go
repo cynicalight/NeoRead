@@ -344,19 +344,57 @@ func (s *Server) epubCorpus(ctx context.Context, d Document, c *documentCorpus) 
 	return nil
 }
 
+type pdfTextSpan struct {
+	Text   string        `json:"text"`
+	Bounds pdfPageBounds `json:"bounds"`
+}
+
 type extractedPDF struct {
 	TotalPages int `json:"totalPages"`
 	Pages      []struct {
-		Page  int `json:"page"`
-		Spans []struct {
-			Text   string                                `json:"text"`
-			Bounds struct{ X, Y, Width, Height float64 } `json:"bounds"`
-		} `json:"spans"`
+		Page  int           `json:"page"`
+		Spans []pdfTextSpan `json:"spans"`
 	} `json:"pages"`
 	Outline []struct {
 		Title string `json:"title"`
 		Page  int    `json:"page"`
 	} `json:"outline"`
+}
+
+func (s *Server) extractPDFText(ctx context.Context, d Document, pages []string) (extractedPDF, error) {
+	var extracted extractedPDF
+	work, err := os.MkdirTemp(filepath.Join(s.Store.Root, "ai-work"), "corpus-")
+	if err != nil {
+		return extracted, err
+	}
+	defer os.RemoveAll(work)
+	out := filepath.Join(work, "text.json")
+	cmd := runtimeenv.CommandContext(ctx, os.Getenv("NEOREAD_NODE"), corpusProcessor(), "--input", s.Store.File(d), "--output", out)
+	if len(pages) > 0 {
+		cmd.Args = append(cmd.Args, "--pages", strings.Join(pages, ","))
+	}
+	cmd.Dir = work
+	cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1")
+	cmd.Stderr = io.Discard
+	cmd.WaitDelay = 3 * time.Second
+	if err = cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return extracted, ctx.Err()
+		}
+		return extracted, generationError(ErrorConfiguration, "全文文字提取失败，请检查 PDF 或本地解析程序")
+	}
+	info, err := os.Stat(out)
+	if err != nil || info.Size() > 32<<20 {
+		return extracted, generationError(ErrorLimit, "PDF 原文索引不可用或过大")
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		return extracted, err
+	}
+	if json.Unmarshal(data, &extracted) != nil || len(extracted.Pages) < 1 || extracted.TotalPages < 1 || extracted.TotalPages > 1000 {
+		return extractedPDF{}, fmt.Errorf("PDF corpus invalid")
+	}
+	return extracted, nil
 }
 
 func (s *Server) pdfCorpus(ctx context.Context, d Document, c *documentCorpus) error {
@@ -377,36 +415,10 @@ func (s *Server) pdfCorpus(ctx context.Context, d Document, c *documentCorpus) e
 	worker := corpusProcessor()
 	node := os.Getenv("NEOREAD_NODE")
 	if needsExtraction && worker != "" && node != "" {
-		work, err := os.MkdirTemp(filepath.Join(s.Store.Root, "ai-work"), "corpus-")
+		var err error
+		extracted, err = s.extractPDFText(ctx, d, missingPages)
 		if err != nil {
 			return err
-		}
-		defer os.RemoveAll(work)
-		out := filepath.Join(work, "text.json")
-		cmd := runtimeenv.CommandContext(ctx, node, worker, "--input", s.Store.File(d), "--output", out)
-		if layoutErr == nil {
-			cmd.Args = append(cmd.Args, "--pages", strings.Join(missingPages, ","))
-		}
-		cmd.Dir = work
-		cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1")
-		cmd.Stderr = io.Discard
-		cmd.WaitDelay = 3_000_000_000
-		if err = cmd.Run(); err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return generationError(ErrorConfiguration, "全文文字提取失败，请检查 PDF 或本地解析程序")
-		}
-		info, err := os.Stat(out)
-		if err != nil || info.Size() > 32<<20 {
-			return generationError(ErrorLimit, "PDF 原文索引不可用或过大")
-		}
-		data, err := os.ReadFile(out)
-		if err != nil {
-			return err
-		}
-		if json.Unmarshal(data, &extracted) != nil || len(extracted.Pages) < 1 || extracted.TotalPages < 1 || extracted.TotalPages > 1000 {
-			return fmt.Errorf("PDF corpus invalid")
 		}
 	}
 	if len(extracted.Pages) == 0 && layoutErr != nil {
