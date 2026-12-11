@@ -891,6 +891,9 @@ func (s *Server) readDocumentNoteSynced(ctx context.Context, documentID string) 
 		return s.Store.readDocumentNote(ctx, documentID)
 	}
 
+	// Import and duplicate merging also write document_notes.
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
 	s.obsidianMu.Lock()
 	defer s.obsidianMu.Unlock()
 
@@ -921,17 +924,31 @@ func (s *Server) readDocumentNoteSynced(ctx context.Context, documentID string) 
 		diskHash := sha256Hex(raw)
 
 		linkMatches := hasLink && storedLink.VaultPath == vaultPath && storedLink.FilePath == diskPath
-		diskChanged := !linkMatches || diskHash != storedLink.FileSHA256 || diskMtime != storedLink.FileMtime
-		if diskChanged || (dbNote.Body == "" && diskBody != "") {
-			return s.Store.saveDocumentNoteWithLink(ctx, documentNoteLink{
-				DocumentID: documentID,
-				VaultPath:  vaultPath,
-				FilePath:   diskPath,
-				FileMtime:  diskMtime,
-				FileSHA256: diskHash,
-			}, diskBody)
+		if linkMatches && storedLink.FileSHA256 != "" && dbNote.UpdatedAt != "" {
+			dbHash := sha256Hex([]byte(dbNote.Body))
+			if diskHash == storedLink.FileSHA256 {
+				if dbHash == diskHash {
+					return dbNote, nil
+				}
+				synced, _, syncErr := s.writeObsidianNoteLocked(ctx, vaultPath, doc, diskPath, dbNote.Body)
+				if syncErr != nil {
+					s.diagnosticEvent(slog.LevelWarn, "obsidian.note.sync_failed", "requestId", requestID(ctx), "documentId", documentID, "phase", "flush_sqlite", "errorCode", "save")
+					return dbNote, nil
+				}
+				return synced, nil
+			}
+			if dbHash != storedLink.FileSHA256 && dbHash != diskHash {
+				s.diagnosticEvent(slog.LevelWarn, "obsidian.note.sync_failed", "requestId", requestID(ctx), "documentId", documentID, "phase", "reconcile", "errorCode", "conflict")
+				return dbNote, nil
+			}
 		}
-		return dbNote, nil
+		return s.Store.saveDocumentNoteWithLink(ctx, documentNoteLink{
+			DocumentID: documentID,
+			VaultPath:  vaultPath,
+			FilePath:   diskPath,
+			FileMtime:  diskMtime,
+			FileSHA256: diskHash,
+		}, diskBody)
 	}
 
 	// Disk has no note yet: never create an empty shell on read, but flush an
@@ -960,6 +977,8 @@ func (s *Server) saveDocumentNoteSynced(ctx context.Context, doc Document, incom
 		return documentNote{Body: incomingBody, UpdatedAt: stamp}, nil
 	}
 
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
 	s.obsidianMu.Lock()
 	defer s.obsidianMu.Unlock()
 
@@ -1128,6 +1147,8 @@ func (s *Server) createOrBindDocumentNoteLink(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
 	s.obsidianMu.Lock()
 	defer s.obsidianMu.Unlock()
 

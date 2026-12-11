@@ -478,6 +478,51 @@ func TestObsidianLinkLookupDoesNotMarkAStaleNoteAsSynced(t *testing.T) {
 	}
 }
 
+func TestObsidianReconcilesLinkedSQLiteUpdates(t *testing.T) {
+	for _, externalEdit := range []bool{false, true} {
+		name := "mtime only"
+		if externalEdit {
+			name = "both copies edited"
+		}
+		t.Run(name, func(t *testing.T) {
+			vault := makeTestVault(t, "paper")
+			t.Setenv("PAPER_VAULT", vault)
+			s := testServer(t)
+			paper := insertTestDoc(t, s, Document{Title: "Linked note"})
+			endpoint := "/api/documents/" + paper.ID + "/note"
+			frontmatter := "---\ncustom: keep\n---\n\n"
+			workspaceRequest(t, s, "PUT", endpoint, jsonText(documentNote{Body: frontmatter + "Original"}), 200)
+			link := decodeBody[documentNoteLinkResponse](t, workspaceRequest(t, s, "GET", endpoint+"-link", "", 200))
+			const imported = "Updated by an import"
+			if _, err := s.Store.DB.Exec("UPDATE document_notes SET body=?,updated_at=? WHERE document_id=?", imported, now(), paper.ID); err != nil {
+				t.Fatal(err)
+			}
+			wantDB, wantDisk := frontmatter+imported, frontmatter+imported
+			if externalEdit {
+				wantDB, wantDisk = imported, frontmatter+"Edited in Obsidian"
+				if err := os.WriteFile(link.FilePath, []byte(wantDisk), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				future := time.Now().Add(time.Minute)
+				if err := os.Chtimes(link.FilePath, future, future); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for range 2 {
+				note := decodeBody[documentNote](t, workspaceRequest(t, s, "GET", endpoint, "", 200))
+				if note.Body != wantDB {
+					t.Fatalf("read note = %q, want %q", note.Body, wantDB)
+				}
+			}
+			disk, err := os.ReadFile(link.FilePath)
+			if err != nil || string(disk) != wantDisk {
+				t.Fatalf("vault note = %q, want %q, err=%v", disk, wantDisk, err)
+			}
+		})
+	}
+}
+
 func TestObsidianPostNoteLinkCreateAndBindSecurity(t *testing.T) {
 	vault := makeTestVault(t, "paper")
 	t.Setenv("PAPER_VAULT", vault)
