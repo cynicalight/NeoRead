@@ -852,7 +852,15 @@ export function LiveWorkbench({
             </Button>
           </section>
         ) : view.kind === "research" ? (
-          <ResearchProjects documents={documents} inbox={inbox} onAsk={({id,version,memories},draft,revisions) =>
+          <ResearchProjects documents={documents} inbox={inbox} onWatch={(input)=>{
+            if(newAutomation){
+              toast.info("请先保存或取消已有的自动化任务草稿。");
+              return;
+            }
+            automationDraftOrigin.current=view;
+            setNewAutomation(input);
+            setView({kind:"schedules", creating:true});
+          }} onAsk={({id,version,memories},draft,revisions) =>
             setView({ kind:"new", workspaceKey:defaultWorkspaceKey, draftActive:true, research: {id,version,draft,sources: memories.flatMap(({source})=>source && revisions[source.documentId] === source.revision && draft.documentIds.includes(source.documentId) ? [[source.documentId,source.revision] as [string,string]] : [])} })
           }/>
         ) : view.kind === "new" ? (

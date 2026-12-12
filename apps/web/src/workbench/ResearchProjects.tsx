@@ -32,6 +32,9 @@ import { Input } from "@neoread/ui/components/input";
 import { Textarea } from "@neoread/ui/components/textarea";
 import { toast } from "sonner";
 import { openLinkTarget, useReaderStore } from "../store";
+import { createResearchWatch } from "./research-watch";
+import { webSearchEnabled } from "../chat/web-search";
+import type { WorkbenchAutomationInput } from "@neoread/core";
 import { paperCategories } from "../papers/model";
 import type { ResearchDiscovery } from "@neoread/core";
 import { WorkbenchSelect } from "./WorkbenchSelect";
@@ -132,12 +135,15 @@ export function useResearchInbox(active: boolean) {
 }
 type Inbox = ReturnType<typeof useResearchInbox>;
 
+type StartWatch = (input: WorkbenchAutomationInput) => void;
 export function ResearchProjects({
+  onWatch,
   inbox,
   documents,
   onAsk,
 }: {
   inbox: Inbox;
+  onWatch: StartWatch;
   documents: Document[];
   onAsk: (
     p: ResearchProject,
@@ -244,7 +250,16 @@ export function ResearchProjects({
           ) : (
             <Project
               key={p.id}
-              {...{ p, documents, edit: setEdit, save, busy, onAsk, inbox }}
+              {...{
+                p,
+                documents,
+                edit: setEdit,
+                save,
+                busy,
+                onAsk,
+                inbox,
+                onWatch,
+              }}
               modelReady={!!data.modelReady}
               onInstalled={() => refresh((i) => i + 1)}
               revisions={data.revisions}
@@ -305,6 +320,7 @@ export function ResearchProjects({
 }
 
 function Project({
+  onWatch,
   inbox,
   p,
   documents,
@@ -317,6 +333,7 @@ function Project({
   onAsk,
 }: {
   p: ResearchProject;
+  onWatch: StartWatch;
   inbox: Inbox;
   documents: Document[];
   revisions: Record<string, string>;
@@ -331,6 +348,7 @@ function Project({
     revisions: Record<string, string>,
   ) => void;
 }) {
+  const [watch, setWatch] = useState<string>();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ResearchResults>();
   const [searching, setSearching] = useState(false);
@@ -501,6 +519,14 @@ function Project({
             >
               新会话提问
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy || q.paused}
+              onClick={() => setWatch(q.terms ?? "")}
+            >
+              追踪新文献
+            </Button>
             {p.folder && !q.paused && (
               <div className="w-full text-xs text-muted-foreground">
                 跟踪词 · {q.terms || q.text}
@@ -582,6 +608,12 @@ function Project({
           </div>
         ))}
       </section>
+      {watch !== undefined && (
+        <WatchDialog
+          {...{ p, documents, onWatch, watch }}
+          close={() => setWatch(undefined)}
+        />
+      )}
       <section>
         <form
           className="flex items-center gap-2"
@@ -763,6 +795,76 @@ function Project({
         ))}
       </section>
     </>
+  );
+}
+
+function WatchDialog({
+  watch,
+  close,
+  onWatch,
+  p,
+  documents,
+}: {
+  watch: string;
+  close: () => void;
+  onWatch: StartWatch;
+  p: ResearchProject;
+  documents: Document[];
+}) {
+  const [keywords, setKeywords] = useState(watch);
+  const config = useReaderStore((s) => s.aiConfig);
+  const enabled = webSearchEnabled(config?.primary ?? "", config?.webSearch);
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>每周追踪新文献</DialogTitle>
+        </DialogHeader>
+        <Input
+          autoFocus
+          aria-label="公开检索词"
+          placeholder="填写可公开的检索词"
+          value={keywords}
+          maxLength={250}
+          onChange={(e) => setKeywords(e.target.value)}
+        />
+        <div className="space-y-2 text-sm text-muted-foreground">
+          <p>
+            只把检索词写入任务指令。任务运行时会使用配置的模型和联网搜索，可能产生费用。
+          </p>
+          <p>
+            任务可访问当前选中的 {p.documentIds.length}{" "}
+            份资料。保存后独立运行，暂停问题或删除项目不会取消任务，请在「自动化任务」中单独管理。
+          </p>
+          {!enabled && <p role="status">请先在设置里配置模型和联网搜索。</p>}
+          {!p.documentIds.length && (
+            <p role="status">请先选择项目资料，避免访问整个书库。</p>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={close}>
+            取消
+          </Button>
+          <Button
+            disabled={!enabled || !keywords.trim() || !p.documentIds.length}
+            onClick={() => {
+              try {
+                onWatch(createResearchWatch(p, documents, keywords, config));
+              } catch (e) {
+                toast.error((e as Error).message);
+              }
+            }}
+          >
+            检查任务草稿
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
