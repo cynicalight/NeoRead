@@ -81,6 +81,7 @@ type Message struct {
 }
 type Store struct {
 	processingWriteMu sync.Mutex
+	searchCache       librarySearchCache
 	epubBlocksMu      sync.Mutex
 	epubBlocksCache   map[string]epubChapterBlocksCache
 	DB                *sql.DB

@@ -258,14 +258,14 @@ type librarySearchCoverage struct {
 }
 
 // searchLibrary scans the text of every document in reading order. Documents
-// are scanned on demand; there is no index for PDF layout text yet.
+// are loaded on demand so the result limit still stops I/O early.
 func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []string, offset, limit int, coverage *librarySearchCoverage) ([]searchHit, error) {
 	hits := []searchHit{}
 	for _, d := range docs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		text, err := s.readDocumentText(d, true)
+		text, err := s.searchText(ctx, d)
 		if coverage != nil {
 			coverage.Scanned++
 			if err != nil {
