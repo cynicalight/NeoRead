@@ -92,10 +92,11 @@ func (s *Server) semanticKeys(ctx context.Context, scope map[string]string, q st
 	defer s.embeddingMu.Unlock()
 	raw, _ := json.Marshal(scope)
 	const batch = 256
-	rows, err := s.Store.DB.QueryContext(ctx, `SELECT f.document_id,f.revision,f.block_id,f.content
- FROM document_passages_fts f JOIN json_each(?) j ON j.key=f.document_id AND j.value=f.revision
- LEFT JOIN research_vectors v ON v.document_id=f.document_id AND v.revision=f.revision AND v.block_id=f.block_id AND v.model=?
- WHERE v.block_id IS NULL ORDER BY f.rowid LIMIT ?`, string(raw), researchModel, batch+1)
+	rows, err := s.Store.DB.QueryContext(ctx, `SELECT c.document_id,c.revision,json_extract(f.value,'$.blockId'),json_extract(f.value,'$.text')
+ FROM json_each(?) j CROSS JOIN document_corpora c ON c.document_id=j.key AND c.revision=j.value
+ CROSS JOIN json_each(c.body,'$.passages') f
+ LEFT JOIN research_vectors v ON v.document_id=c.document_id AND v.revision=c.revision AND v.block_id=json_extract(f.value,'$.blockId') AND v.model=?
+ WHERE v.block_id IS NULL LIMIT ?`, string(raw), researchModel, batch+1)
 	if err != nil {
 		return nil, false, err
 	}
@@ -143,7 +144,7 @@ func (s *Server) semanticKeys(ctx context.Context, scope map[string]string, q st
 		}
 	}
 	rows, err = s.Store.DB.QueryContext(ctx, `SELECT v.document_id,v.revision,v.block_id,v.vector
- FROM json_each(?) j JOIN research_vectors v ON j.key=v.document_id AND j.value=v.revision WHERE v.model=?`, string(raw), researchModel)
+ FROM json_each(?) j CROSS JOIN research_vectors v ON j.key=v.document_id AND j.value=v.revision WHERE v.model=?`, string(raw), researchModel)
 	if err != nil {
 		return nil, false, err
 	}

@@ -128,7 +128,10 @@ func (s *Server) researchKeywords(ctx context.Context, scope map[string]string, 
 	if err != nil || len(keys) > 0 {
 		return keys, err
 	}
-	rows, err = s.Store.DB.QueryContext(ctx, `SELECT document_id,revision,block_id`+scoped+`WHERE instr(lower(content),lower(?))>0 ORDER BY f.rowid LIMIT 48`, string(raw), query)
+	rows, err = s.Store.DB.QueryContext(ctx, `SELECT c.document_id,c.revision,json_extract(f.value,'$.blockId')
+ FROM json_each(?) j CROSS JOIN document_corpora c ON c.document_id=j.key AND c.revision=j.value
+ CROSS JOIN json_each(c.body,'$.passages') f
+ WHERE instr(lower(json_extract(f.value,'$.text')),lower(?))>0 LIMIT 48`, string(raw), query)
 	if err != nil {
 		return nil, err
 	}

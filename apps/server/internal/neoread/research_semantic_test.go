@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,10 +53,16 @@ func TestResearchMultilingual(t *testing.T) {
 	if _, err := s.Store.DB.Exec("DELETE FROM document_passages_fts"); err != nil {
 		t.Fatal(err)
 	}
+	var corpus documentCorpus
 	for i, txt := range docs {
+		corpus.Passages = append(corpus.Passages, documentPassage{ID: string(rune('0' + i)), Text: txt})
 		if _, err := s.Store.DB.Exec("INSERT INTO document_passages_fts VALUES(?,?,?,?)", "doc", rev, i, txt); err != nil {
 			t.Fatal(err)
 		}
+	}
+	raw, _ := json.Marshal(corpus)
+	if _, err := s.Store.DB.Exec("UPDATE document_corpora SET body=? WHERE document_id='doc'", string(raw)); err != nil {
+		t.Fatal(err)
 	}
 	scope := map[string]string{"doc": rev}
 	first, top5, lex := 0, 0, 0
@@ -86,6 +93,13 @@ func TestResearchMultilingual(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("lexical %d, top1 %d, top5 %d of %d; vectors %d bytes", lex, first, top5, len(queries), size)
+	if _, err := s.Store.DB.Exec("UPDATE document_corpora SET revision='new' WHERE document_id='doc'"); err != nil {
+		t.Fatal(err)
+	}
+	var old int
+	if err := s.Store.DB.QueryRow("SELECT count(*) FROM research_vectors").Scan(&old); err != nil || old != 0 {
+		t.Fatal("outdated embeddings survived", err)
+	}
 	if top5 < len(queries) || count != len(docs) {
 		t.Fatal("semantic search or caching failed")
 	}
