@@ -292,6 +292,16 @@ export function ResearchProjects({
               modelReady={!!data.modelReady}
               onInstalled={() => refresh((i) => i + 1)}
               revisions={data.revisions}
+              onNewRevisions={(hits) => {
+                // Parsing can finish while this project is open. Keep the
+                // source links and the next draft on the same revision.
+                setData((current) => {
+                  if (current !== data) return current;
+                  const revisions = { ...current.revisions };
+                  for (const hit of hits) revisions[hit.documentId] = hit.revision;
+                  return { ...current, revisions };
+                });
+              }}
             />
           )}
         </div>
@@ -354,6 +364,7 @@ function Project({
   p,
   documents,
   revisions,
+  onNewRevisions,
   modelReady,
   onInstalled,
   edit,
@@ -366,6 +377,7 @@ function Project({
   inbox: Inbox;
   documents: Document[];
   revisions: Record<string, string>;
+  onNewRevisions: (hits: ResearchHit[]) => void;
   modelReady: boolean;
   onInstalled: () => void;
   edit: (e: Edit) => void;
@@ -398,7 +410,10 @@ function Project({
     setSearching(true);
     try {
       const value = await api.searchResearch(p, text, c.signal);
-      if (!c.signal.aborted) setResults(value);
+      if (c.signal.aborted) return;
+      if (value.hits.some((hit) => revisions[hit.documentId] !== hit.revision))
+        onNewRevisions(value.hits);
+      setResults(value);
     } catch (e) {
       if (!c.signal.aborted) toast.error((e as Error).message);
     } finally {

@@ -431,6 +431,39 @@ it("keeps discoveries outside the scope until the reviewer decides", async () =>
   }
 });
 
+it("opens new search hits without reusing a finding from an earlier corpus", async () => {
+  const { mount, click, host, composerInput } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ id: "d", title: "Short events" })] });
+  const source = {
+    documentId: "d", revision: "old", blockId: "old-block",
+    text: "First version", label: "第 1 页", location: { type: "pdf" as const, page: 1 },
+  };
+  vi.mocked(api.researchProjects).mockResolvedValue({
+    revisions: { d: "old" },
+    projects: [{
+      id: "p", version: 1, name: "Video", criteria: "", documentIds: ["d"],
+      memories: [{ id: "m", kind: "finding", text: "Outdated claim", source }],
+      questions: [{ id: "q", text: "Recall?", paused: false }],
+    }],
+  });
+  const search = vi.spyOn(api, "searchResearch").mockResolvedValue({
+    hits: [{ ...source, text: "Revised text", revision: "new", blockId: "new-block", label: "第 2 页", location: { type: "pdf", page: 2 } }],
+    waiting: 0,
+  });
+  try {
+    await mount();
+    await click("研究项目");
+    await click("查原文");
+    const link = [...host.querySelectorAll("button")].find(b => b.textContent.includes("第 2 页"));
+    expect(link?.disabled).toBe(false);
+    expect(host.textContent).toContain("待复核，提问时不引用");
+    await click("新会话提问");
+    expect(composerInput().value).not.toContain("Outdated claim");
+  } finally {
+    search.mockRestore();
+  }
+});
+
 it("starts research with explicit sources without replacing a scratch draft", async () => {
   const { mount, click, composerInput, typeMessage, button } = workbenchScenario("create");
   useReaderStore.setState({ documents: [paper({ id: "d", title: "VideoMAE" })] });
