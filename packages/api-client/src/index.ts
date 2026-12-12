@@ -978,6 +978,8 @@ export const api = {
     request<{ ok: boolean }>(`/api/chat-workspaces/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
+  installResearchModel: (signal: AbortSignal) =>
+    request<void>(`${researchPath}/model`, { method: "POST", signal }),
   researchProjects: (signal?: AbortSignal) =>
     request<ResearchCatalog>(researchPath, { signal }),
   saveResearch: (project: ResearchProject) =>

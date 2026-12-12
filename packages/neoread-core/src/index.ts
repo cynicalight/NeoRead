@@ -120,14 +120,17 @@ export interface ResearchProject {
   name: string;
   criteria: string;
   documentIds: string[];
+  semantic?: boolean;
   questions: ResearchQuestion[];
   memories: ResearchMemory[];
 }
 export interface ResearchCatalog {
+  modelReady?: boolean;
   projects: ResearchProject[];
   revisions: Record<string, string>;
 }
 export interface ResearchResults {
+  semantic?: "ready" | "partial" | "unavailable";
   hits: ResearchHit[];
   waiting: number;
 }

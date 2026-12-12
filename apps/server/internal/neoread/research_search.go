@@ -5,13 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 )
 
 type researchResults struct {
-	Hits    []researchHit `json:"hits"`
-	Waiting int           `json:"waiting"`
+	Semantic string        `json:"semantic,omitempty"`
+	Hits     []researchHit `json:"hits"`
+	Waiting  int           `json:"waiting"`
 }
 
 func (s *Server) searchResearch(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +33,7 @@ func (s *Server) searchResearch(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	results, err := s.researchSearch(r.Context(), p.DocumentIDs, input.Query)
+	results, err := s.researchSearch(r.Context(), p.DocumentIDs, input.Query, p.Semantic)
 	if err != nil {
 		fail(w, 500, "检索原文失败")
 		return
@@ -41,7 +43,7 @@ func (s *Server) searchResearch(w http.ResponseWriter, r *http.Request) {
 
 type researchKey struct{ doc, rev, block string }
 
-func (s *Server) researchSearch(ctx context.Context, ids []string, query string) (researchResults, error) {
+func (s *Server) researchSearch(ctx context.Context, ids []string, query string, semantic bool) (researchResults, error) {
 	result := researchResults{Hits: []researchHit{}}
 	scope := map[string]string{}
 	for _, key := range ids {
@@ -61,6 +63,22 @@ func (s *Server) researchSearch(ctx context.Context, ids []string, query string)
 	keys, err := s.researchKeywords(ctx, scope, query)
 	if err != nil {
 		return result, err
+	}
+	if semantic {
+		vector, pending, e := s.semanticKeys(ctx, scope, query)
+		switch {
+		case ctx.Err() != nil:
+			return result, ctx.Err()
+		case e != nil:
+			result.Semantic = "unavailable"
+			s.diagnosticEvent(slog.LevelWarn, "research.semantic.fallback", "requestId", requestID(ctx), "errorCode", errorKind(e))
+		default:
+			result.Semantic = "ready"
+			if pending {
+				result.Semantic = "partial"
+			}
+			keys = researchFusion(keys, vector)
+		}
 	}
 	keys = keys[:min(12, len(keys))]
 	hits := map[researchKey]researchHit{}

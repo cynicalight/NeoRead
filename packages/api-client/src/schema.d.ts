@@ -6426,6 +6426,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/research/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install verified multilingual search model */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Install verified multilingual search model */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/automations": {
         parameters: {
             query?: never;
@@ -7492,6 +7527,7 @@ export interface components {
             documentIds: string[];
             questions: components["schemas"]["ResearchQuestion"][];
             memories: components["schemas"]["ResearchMemory"][];
+            semantic?: boolean;
         };
         ResearchQuestion: {
             id: string;
@@ -7518,6 +7554,7 @@ export interface components {
             revisions: {
                 [key: string]: string;
             };
+            modelReady?: boolean;
         };
         ResearchQuery: {
             version: number;
@@ -7526,6 +7563,8 @@ export interface components {
         ResearchResults: {
             hits: components["schemas"]["ResearchHit"][];
             waiting: number;
+            /** @enum {string} */
+            semantic?: "partial" | "ready" | "unavailable";
         };
         WorkbenchArtifact: {
             id: string;

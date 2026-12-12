@@ -106,7 +106,11 @@ export function ResearchProjects({
   onAsk,
 }: {
   documents: Document[];
-  onAsk: (p: ResearchProject, draft: WorkbenchDraft, revisions: Record<string,string>) => void;
+  onAsk: (
+    p: ResearchProject,
+    draft: WorkbenchDraft,
+    revisions: Record<string, string>,
+  ) => void;
 }) {
   const [data, setData] = useState<ResearchCatalog>();
   const [selected, select] = useState("");
@@ -204,6 +208,8 @@ export function ResearchProjects({
             <Project
               key={p.id}
               {...{ p, documents, edit: setEdit, save, busy, onAsk }}
+              modelReady={!!data.modelReady}
+              onInstalled={() => refresh((i) => i + 1)}
               revisions={data.revisions}
             />
           )}
@@ -257,6 +263,8 @@ function Project({
   p,
   documents,
   revisions,
+  modelReady,
+  onInstalled,
   edit,
   save,
   busy,
@@ -265,10 +273,16 @@ function Project({
   p: ResearchProject;
   documents: Document[];
   revisions: Record<string, string>;
+  modelReady: boolean;
+  onInstalled: () => void;
   edit: (e: Edit) => void;
   save: (p: ResearchProject) => Promise<void>;
   busy: boolean;
-  onAsk: (p: ResearchProject, draft: WorkbenchDraft, revisions: Record<string,string>) => void;
+  onAsk: (
+    p: ResearchProject,
+    draft: WorkbenchDraft,
+    revisions: Record<string, string>,
+  ) => void;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<ResearchResults>();
@@ -462,12 +476,21 @@ function Project({
             {searching ? "检索中" : "检索"}
           </Button>
         </form>
+        <SemanticSearch
+          {...{ modelReady, onInstalled, p, save }}
+          busy={busy || searching}
+        />
         {results && (
           <div className="mt-3 space-y-3" aria-live="polite">
             <p className="text-xs text-muted-foreground">
               {results.hits.length
                 ? `找到 ${results.hits.length} 段原文`
                 : "未找到相关段落"}
+              {results.semantic === "ready" && " · 已合并关键词和语义结果"}
+              {results.semantic === "unavailable" &&
+                " · 本地模型忙或不可用，当前仅显示关键词结果"}
+              {results.semantic === "partial" &&
+                " · 正在分批建索引，可再次检索以补充更多段落"}
               {results.waiting > 0 && ` · ${results.waiting} 份资料暂不可检索`}
             </p>
             {results.hits.map((h) => (
@@ -563,6 +586,58 @@ function Project({
         ))}
       </section>
     </>
+  );
+}
+
+function SemanticSearch({
+  p,
+  save,
+  busy,
+  modelReady,
+  onInstalled,
+}: {
+  p: ResearchProject;
+  save: (p: ResearchProject) => Promise<void>;
+  busy: boolean;
+  modelReady: boolean;
+  onInstalled: () => void;
+}) {
+  const [download, setDownload] = useState<AbortController>();
+  useEffect(() => () => download?.abort(), [download]);
+  async function install() {
+    const c = new AbortController();
+    setDownload(c);
+    try {
+      await api.installResearchModel(c.signal);
+      if (!c.signal.aborted) onInstalled();
+    } catch (e) {
+      if (!c.signal.aborted) toast.error((e as Error).message);
+    } finally {
+      setDownload(undefined);
+    }
+  }
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <label className="flex items-center gap-2">
+        <Checkbox
+          checked={!!p.semantic}
+          disabled={busy || (!modelReady && !p.semantic)}
+          onCheckedChange={(semantic) => void save({ ...p, semantic })}
+        />
+        本地语义检索
+      </label>
+      {!modelReady && (
+        <Button
+          size="xs"
+          variant="link"
+          disabled={busy}
+          onClick={() => (download ? download.abort() : void install())}
+        >
+          {download ? "正在下载 · 取消" : "下载多语种模型（135 MB）"}
+        </Button>
+      )}
+      {p.semantic && <span>仅在本机处理，首次检索会分批建立索引</span>}
+    </div>
   );
 }
 

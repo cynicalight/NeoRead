@@ -15,6 +15,7 @@ type researchProject struct {
 	ID          string             `json:"id"`
 	Version     int                `json:"version"`
 	Name        string             `json:"name"`
+	Semantic    bool               `json:"semantic"`
 	Criteria    string             `json:"criteria"`
 	DocumentIDs []string           `json:"documentIds"`
 	Questions   []researchQuestion `json:"questions"`
@@ -82,7 +83,7 @@ func (s *Server) listResearch(w http.ResponseWriter, r *http.Request) {
 			revisions[key] = rev
 		}
 	}
-	respond(w, 200, map[string]any{"projects": projects, "revisions": revisions})
+	respond(w, 200, map[string]any{"projects": projects, "revisions": revisions, "modelReady": s.researchModelReady()})
 }
 
 // Only published, current corpora are eligible. Never parse a PDF on the request thread.

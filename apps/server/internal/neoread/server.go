@@ -52,6 +52,7 @@ type Server struct {
 	annotationSubscribers  map[string]map[chan struct{}]struct{}
 	annotationHistory      []annotationChange
 	corpusMu               sync.Mutex
+	embeddingMu            sync.Mutex
 	overviewMu             sync.Mutex
 	overviewActive         map[string]context.CancelFunc
 	Store                  *Store
@@ -263,6 +264,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/chat-workspaces/{workspace}", s.removeChatWorkspace)
 	mux.HandleFunc("GET /api/workbench/research", s.listResearch)
 	mux.HandleFunc("POST /api/workbench/research", s.saveResearch)
+	mux.HandleFunc("POST /api/workbench/research/model", s.installResearchModel)
 	mux.HandleFunc("PUT /api/workbench/research/{project}", s.saveResearch)
 	mux.HandleFunc("DELETE /api/workbench/research/{project}", s.deleteResearch)
 	mux.HandleFunc("POST /api/workbench/research/{project}/search", s.searchResearch)
