@@ -178,7 +178,9 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 解析子进程在 `page_render` 阶段崩溃（被信号终止，或 Windows 上以异常码退出）时，服务端跳过该页的渲染重新解析整个范围，每份文档最多跳过 3 页。每次运行各有一组 `pdf.parse.start / finish`：`start` 的 `skipRenderPages` 列出本次跳过的页，`finish` 的 `page` 是最后阶段所在页。被跳过的页只保留文字，不生成版面块，清单的 `warnings` 中有对应说明。
 
-在 `ortProvider=auto` 下，若解析或扫描抽查子进程在 `session_create`、`page_inference` 或 `page_ocr` 阶段异常退出或崩溃，服务端记录一条 `warn` 级别的 `pdf.parse.gpu_fallback`（含阶段、页码、退出码与信号），在当前服务生命周期内切换为 `NEOREAD_ORT_EP=cpu` 并立即重试本次任务。
+在 `ortProvider=auto` 下，若解析或扫描抽查子进程在 `session_create`、`page_inference` 或 `page_ocr` 阶段异常退出或崩溃，或在这些阶段卡住超时（模型加载 60 秒、首页推理 60 秒、之后每页推理 30 秒、文字识别 120 秒；只约束 GPU，CPU 不设阶段上限），服务端结束该子进程，记录一条 `warn` 级别的 `pdf.parse.gpu_fallback`（`reason` 为 `crash` 或 `timeout`，含阶段、页码；崩溃时另含退出码与信号），并立即用 `NEOREAD_ORT_EP=cpu` 重试本次任务。CPU 重试成功时记录 `pdf.parse.gpu_disabled`，关闭设置中的「GPU 加速」（`settings` 表 `layout.gpu=off`），并留下待确认通知（`layout.gpu_notice=1`），界面据此提示一次；保存失败记录 `pdf.parse.gpu_disable_failed`。CPU 也失败时不改设置，下次任务仍先用 GPU。用户在设置中手动开关时记录 `pdf.parse.gpu_preference`。
+
+Windows 上只有检测到独立显卡时才使用 WebGPU：服务端用 DXGI 列出适配器，对每个硬件适配器创建 D3D12 设备并读取 `D3D12_FEATURE_DATA_ARCHITECTURE.UMA`，`UMA=false`（自有显存）才算独显。只有核显、只有软件适配器（WARP，`Microsoft Basic Render Driver`），或检测失败时，服务端首次解析前记录一条 `info` 级别的 `pdf.parse.no_discrete_gpu`（`adapters` 为全部适配器名称），本次服务生命周期内直接使用 `NEOREAD_ORT_EP=cpu`。核显上 WebGPU 版面推理曾长时间无响应（issue #419），WARP 则用 CPU 模拟 GPU，均不如 CPU 后端可靠。
 
 `ocr.scan.detected` 表示发现扫描正文，不表示文字识别已经完成。旧缓存的只读抽查记录 `ocr.scan_probe.start / finish`；实际识别进入 `pdf.parse.stage` 的 `page_ocr`。长 PDF 正常推进不会因为总时长超过 30 分钟而中断；超时针对后台 worker 无进展。`ocr.download.start / finish` 通过 `taskId` 对照用户主动下载模型的结果，记录模型版本、字节数、受控失败原因，不含 PDF 内容或 OCR 文本。
 

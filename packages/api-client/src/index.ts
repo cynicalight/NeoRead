@@ -228,6 +228,8 @@ export type ChapterTranslationStatus =
   paths["/api/documents/{id}/translations/chapter-status"]["post"]["responses"]["200"]["content"]["application/json"];
 export type OCRStatus = components["schemas"]["OCRStatus"];
 export type OCRAction = components["schemas"]["OCRAction"];
+export type GPUStatus = components["schemas"]["GPUStatus"];
+export type GPUAction = components["schemas"]["GPUAction"];
 
 function fetchMarkdownExport(
   id: string,
@@ -1317,6 +1319,12 @@ export const api = {
   ocr: () => request<OCRStatus>("/api/ocr"),
   updateOCR: (payload: OCRAction) =>
     request<OCRStatus>("/api/ocr", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  gpu: () => request<GPUStatus>("/api/gpu"),
+  updateGPU: (payload: GPUAction) =>
+    request<GPUStatus>("/api/gpu", {
       method: "POST",
       body: JSON.stringify(payload),
     }),

@@ -3051,6 +3051,48 @@
                 },
             },
         },
+      "/api/gpu":
+        {
+          "get":
+            {
+              "description": "Read whether PDF layout parsing may and does use GPU acceleration, and whether an automatic switch to CPU awaits acknowledgement.",
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "GPU acceleration status",
+                      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GPUStatus" } } },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
+                    },
+                },
+            },
+          "post":
+            {
+              "description": "Turn GPU acceleration on or off, or acknowledge the automatic switch to CPU. Enabling without a discrete GPU on Windows returns 409. Turning it on or off also acknowledges the notice.",
+              "requestBody":
+                {
+                  "required": true,
+                  "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GPUAction" } } },
+                },
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Updated GPU acceleration status",
+                      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GPUStatus" } } },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } },
+                    },
+                },
+            },
+        },
       "/api/settings":
         {
           "get":
@@ -9327,6 +9369,23 @@
                   "action": { "type": "string", "enum": ["download", "use-system", "use-paddle", "dismiss"] },
                   "documentId": { "type": "string", "description": "Required for dismiss." },
                 },
+            },
+          "GPUStatus":
+            {
+              "type": "object",
+              "required": ["supported", "enabled", "notice"],
+              "properties":
+                {
+                  "supported": { "type": "boolean", "description": "False on Windows without a discrete GPU." },
+                  "enabled": { "type": "boolean", "description": "Whether PDF layout parsing uses GPU acceleration." },
+                  "notice": { "type": "boolean", "description": "GPU acceleration was turned off after a GPU failure recovered on CPU; not yet acknowledged." },
+                },
+            },
+          "GPUAction":
+            {
+              "type": "object",
+              "required": ["action"],
+              "properties": { "action": { "type": "string", "enum": ["enable", "disable", "dismiss"] } },
             },
           "Settings": { "type": "object", "additionalProperties": true },
           "ChatStreamEvent":
