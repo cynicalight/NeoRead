@@ -31,7 +31,9 @@ import {
 import { Input } from "@neoread/ui/components/input";
 import { Textarea } from "@neoread/ui/components/textarea";
 import { toast } from "sonner";
-import { openLinkTarget } from "../store";
+import { openLinkTarget, useReaderStore } from "../store";
+import { paperCategories } from "../papers/model";
+import type { ResearchDiscovery } from "@neoread/core";
 import { WorkbenchSelect } from "./WorkbenchSelect";
 import type { WorkbenchDraft } from "./WorkbenchComposer";
 
@@ -84,7 +86,7 @@ export function researchDraft(
 type Edit =
   | { mode: "project"; value: ResearchProject }
   | { mode: "question"; value: ResearchQuestion }
-  | { mode: "memory"; value: ResearchMemory }
+  | { mode: "memory"; value: ResearchMemory; includeDocument?: string }
   | { mode: "delete"; value: ResearchProject };
 const empty: ResearchProject = {
   id: "",
@@ -101,10 +103,41 @@ function upsert<T extends { id: string }>(list: T[], item: T) {
     : [...list, item];
 }
 
+export function useResearchInbox(active: boolean) {
+  const [items, replace] = useState<ResearchDiscovery[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [epoch, setEpoch] = useState(0);
+  useEffect(() => {
+    if (!active) return;
+    const c = new AbortController();
+    const read = async () => {
+      try {
+        const data = await api.researchDiscoveries(c.signal);
+        if (!c.signal.aborted) {
+          replace(data);
+          setFailed(false);
+        }
+      } catch {
+        if (!c.signal.aborted) setFailed(true);
+      }
+    };
+    void read();
+    const timer = window.setInterval(() => void read(), 30000);
+    return () => {
+      c.abort();
+      window.clearInterval(timer);
+    };
+  }, [active, epoch]);
+  return { items, failed, refresh: () => setEpoch((n) => n + 1) };
+}
+type Inbox = ReturnType<typeof useResearchInbox>;
+
 export function ResearchProjects({
+  inbox,
   documents,
   onAsk,
 }: {
+  inbox: Inbox;
   documents: Document[];
   onAsk: (
     p: ResearchProject,
@@ -149,6 +182,7 @@ export function ResearchProjects({
         );
       }
       setEdit(undefined);
+      inbox.refresh();
       refresh((i) => i + 1);
     } catch (e) {
       toast.error((e as Error).message);
@@ -176,7 +210,10 @@ export function ResearchProjects({
           <Button
             size="sm"
             variant="ghost"
-            onClick={() => refresh((i) => i + 1)}
+            onClick={() => {
+              inbox.refresh();
+              refresh((i) => i + 1);
+            }}
           >
             刷新
           </Button>
@@ -207,7 +244,7 @@ export function ResearchProjects({
           ) : (
             <Project
               key={p.id}
-              {...{ p, documents, edit: setEdit, save, busy, onAsk }}
+              {...{ p, documents, edit: setEdit, save, busy, onAsk, inbox }}
               modelReady={!!data.modelReady}
               onInstalled={() => refresh((i) => i + 1)}
               revisions={data.revisions}
@@ -218,6 +255,7 @@ export function ResearchProjects({
       {edit && (
         <Editor
           {...{ edit, documents, busy }}
+          scope={p?.documentIds ?? []}
           close={() => setEdit(undefined)}
           submit={(item) => {
             if (item.mode === "project" || item.mode === "delete")
@@ -226,7 +264,13 @@ export function ResearchProjects({
               void save(
                 item.mode === "question"
                   ? { ...p, questions: upsert(p.questions, item.value) }
-                  : { ...p, memories: upsert(p.memories, item.value) },
+                  : {
+                      ...p,
+                      documentIds: item.includeDocument
+                        ? [...p.documentIds, item.includeDocument]
+                        : p.documentIds,
+                      memories: upsert(p.memories, item.value),
+                    },
               );
           }}
           remove={
@@ -260,6 +304,7 @@ export function ResearchProjects({
 }
 
 function Project({
+  inbox,
   p,
   documents,
   revisions,
@@ -271,6 +316,7 @@ function Project({
   onAsk,
 }: {
   p: ResearchProject;
+  inbox: Inbox;
   documents: Document[];
   revisions: Record<string, string>;
   modelReady: boolean;
@@ -398,8 +444,16 @@ function Project({
         </div>
         {p.questions.length === 0 && (
           <p className="text-muted-foreground">
-            写下要验证的判断，或粘贴阅读时留下的问题。
+            写下要验证的判断，或从阅读批注中选择问题。
           </p>
+        )}
+        {p.folder && (
+          <p className="mb-1 text-xs text-muted-foreground">
+            监听「{p.folder}」及其子分类 · 只检查本地原文
+          </p>
+        )}
+        {inbox.failed && p.folder && (
+          <p role="alert">读取待核对证据失败，请刷新</p>
         )}
         {p.questions.map((q) => (
           <div
@@ -432,7 +486,9 @@ function Project({
               variant="ghost"
               size="sm"
               disabled={!p.documentIds.length}
-              onClick={() => void search(q.text)}
+              onClick={() =>
+                void search((q.terms || q.text).replace(/[,，]/g, " "))
+              }
             >
               查原文
             </Button>
@@ -444,6 +500,84 @@ function Project({
             >
               新会话提问
             </Button>
+            {p.folder && !q.paused && (
+              <div className="w-full text-xs text-muted-foreground">
+                跟踪词 · {q.terms || q.text}
+              </div>
+            )}
+            {p.folder &&
+              !q.paused &&
+              inbox.items
+                .filter(
+                  (x) =>
+                    x.projectId === p.id &&
+                    x.questionId === q.id &&
+                    !p.documentIds.includes(x.hit.documentId),
+                )
+                .map(({ id, checkedAt, hit }) => (
+                  <article
+                    key={id}
+                    className="my-1 grid w-full min-w-0 gap-1 rounded-lg bg-muted/60 p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                      <span>
+                        待核对 · {new Date(checkedAt).toLocaleDateString()}
+                      </span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() =>
+                          void api
+                            .dismissDiscovery(id)
+                            .then(inbox.refresh)
+                            .catch((e) => toast.error(e.message))
+                        }
+                      >
+                        忽略
+                      </Button>
+                    </div>
+                    <p className="max-h-32 overflow-auto whitespace-pre-wrap text-sm wrap-anywhere">
+                      {hit.text}
+                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <Button
+                        className="min-w-0 px-0"
+                        variant="link"
+                        size="xs"
+                        onClick={() =>
+                          void openLinkTarget({
+                            id: hit.documentId,
+                            location: hit.location,
+                          }).catch((e) => toast.error(e.message))
+                        }
+                      >
+                        <BookOpen />
+                        <span className="truncate">
+                          {title(hit.documentId) || "查看原文"} · {hit.label}
+                        </span>
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={busy || p.documentIds.length >= 32}
+                        onClick={() =>
+                          edit({
+                            mode: "memory",
+                            includeDocument: hit.documentId,
+                            value: {
+                              id: crypto.randomUUID(),
+                              text: "",
+                              kind: "finding",
+                              source: hit,
+                            },
+                          })
+                        }
+                      >
+                        加入并记录
+                      </Button>
+                    </div>
+                  </article>
+                ))}
           </div>
         ))}
       </section>
@@ -641,7 +775,73 @@ function SemanticSearch({
   );
 }
 
+function AnnotationQuestions({
+  ids,
+  choose,
+}: {
+  ids: string[];
+  choose: (text: string) => void;
+}) {
+  const [notes, setNotes] = useState<string[]>();
+  const [busy, setBusy] = useState(false);
+  const c = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => c.current?.abort(), []);
+  async function load() {
+    const controller = (c.current = new AbortController());
+    setBusy(true);
+    try {
+      const found: string[] = [];
+      for (const id of ids) {
+        const annotations = await api.annotations(id, controller.signal);
+        for (const a of annotations)
+          if (
+            a.kind === "question" &&
+            !a.resolved &&
+            !a.answerId &&
+            a.note.trim()
+          )
+            found.push(a.note);
+      }
+      setNotes(found);
+    } catch (e) {
+      if (!controller.signal.aborted) toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return notes ? (
+    <div className="grid max-h-36 gap-1 overflow-y-auto">
+      {notes.length ? (
+        notes.map((text, i) => (
+          <Button
+            key={i}
+            variant="ghost"
+            className="h-auto justify-start whitespace-normal text-left"
+            onClick={() => choose(text)}
+          >
+            {text}
+          </Button>
+        ))
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          项目资料中没有未解决的问题
+        </p>
+      )}
+    </div>
+  ) : (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={busy}
+      onClick={() => void load()}
+    >
+      从问题批注选择
+    </Button>
+  );
+}
+
 function Editor({
+  scope,
   edit,
   existing,
   busy,
@@ -650,6 +850,7 @@ function Editor({
   remove,
   close,
 }: {
+  scope: string[];
   edit: Edit;
   existing: boolean;
   busy: boolean;
@@ -658,6 +859,11 @@ function Editor({
   remove?: () => void;
   close: () => void;
 }) {
+  const preferences = useReaderStore((s) => s.libraryPreferences.papers);
+  const folders = paperCategories(
+    preferences || {},
+    documents.filter((d) => d.library === "papers"),
+  );
   const [item, set] = useState(edit);
   const [query, filter] = useState("");
   const [confirm, confirmRemoval] = useState(false);
@@ -727,6 +933,33 @@ function Editor({
                 })
               }
             />
+            <div className="flex items-center justify-between gap-2 text-sm">
+              追踪新资料
+              <WorkbenchSelect
+                label="监听分类"
+                value={item.value.folder || ""}
+                options={[
+                  ["", "不监听"],
+                  ...folders.map((f) => [f, f] as const),
+                  ...(item.value.folder && !folders.includes(item.value.folder)
+                    ? [
+                        [
+                          item.value.folder,
+                          item.value.folder + "（分类不存在）",
+                        ] as const,
+                      ]
+                    : []),
+                ]}
+                onChange={(folder) =>
+                  set({ ...item, value: { ...item.value, folder } })
+                }
+              />
+            </div>
+            {item.value.folder && (
+              <p className="text-xs text-muted-foreground">
+                先检查分类内已有的论文，之后自动检查新增论文。确认后才会加入项目。
+              </p>
+            )}
             <div className="text-sm">项目资料 · {chosen.length} / 32</div>
             <Input
               aria-label="搜索资料"
@@ -765,6 +998,38 @@ function Editor({
           </>
         ) : (
           <>
+            {item.mode === "question" &&
+              !existing &&
+              !item.value.text &&
+              !!scope.length && (
+                <AnnotationQuestions
+                  ids={scope}
+                  choose={(text) =>
+                    set({ ...item, value: { ...item.value, text } })
+                  }
+                />
+              )}
+            {item.mode === "memory" && item.includeDocument && (
+              <p className="text-sm">
+                保存后将《
+                {documents.find((d) => d.id === item.includeDocument)?.title}
+                》加入项目。
+              </p>
+            )}
+            {item.mode === "question" && (
+              <Input
+                aria-label="跟踪词"
+                placeholder="跟踪词，用逗号分隔，留空匹配问题原句"
+                maxLength={120}
+                value={item.value.terms || ""}
+                onChange={(e) =>
+                  set({
+                    ...item,
+                    value: { ...item.value, terms: e.target.value },
+                  })
+                }
+              />
+            )}
             {item.mode === "memory" &&
               (item.value.source ? (
                 <blockquote className="max-h-44 overflow-y-auto border-l-2 pl-3 text-sm text-muted-foreground wrap-anywhere">

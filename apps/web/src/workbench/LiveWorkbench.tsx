@@ -74,7 +74,7 @@ import { getChatSession } from "../chat/session-registry";
 import { webSearchEnabled } from "../chat/web-search";
 import { WorkbenchMascot } from "./WorkbenchMascot";
 import { WorkbenchComposer, type WorkbenchDraft } from "./WorkbenchComposer";
-import { ResearchProjects } from "./ResearchProjects";
+import { ResearchProjects, useResearchInbox } from "./ResearchProjects";
 import type { WorkbenchComposerStore } from "./composer-store";
 import {
   WorkbenchSidebar,
@@ -209,6 +209,7 @@ export function LiveWorkbench({
   const [reportApprovals, setReportApprovals] = useState<Partial<Record<string, ReportApproval>>>({});
   const folderApprovalLocks = useRef(new Set<string>());
   const [folderApprovals, setFolderApprovals] = useState<Partial<Record<string, FolderApproval>>>({});
+  const inbox = useResearchInbox(active);
   const artifacts = useWorkbenchArtifacts(active && view.kind !== "new");
   const automations = useWorkbenchAutomationCatalog(active && view.kind === "schedules");
   const sessionRuns = useWorkbenchSessionRuns(active && view.kind === "thread" ? view.id : undefined);
@@ -819,11 +820,17 @@ export function LiveWorkbench({
               key={kind}
               variant="ghost"
               className={`nav-item ${view.kind === kind ? "active" : ""}`}
+              aria-label={label}
               aria-current={view.kind === kind ? "page" : undefined}
               onClick={() => setView({ kind })}
             >
               <Icon />
               {label}
+              {kind === "research" && inbox.items.length > 0 && (
+                <Badge variant="secondary" className="ml-auto" aria-label="待核对">
+                  {inbox.items.length === 50 ? "50+" : inbox.items.length}
+                </Badge>
+              )}
             </Button>
           ))}
         </nav>
@@ -845,7 +852,7 @@ export function LiveWorkbench({
             </Button>
           </section>
         ) : view.kind === "research" ? (
-          <ResearchProjects documents={documents} onAsk={({id,version,memories},draft,revisions) =>
+          <ResearchProjects documents={documents} inbox={inbox} onAsk={({id,version,memories},draft,revisions) =>
             setView({ kind:"new", workspaceKey:defaultWorkspaceKey, draftActive:true, research: {id,version,draft,sources: memories.flatMap(({source})=>source && revisions[source.documentId] === source.revision && draft.documentIds.includes(source.documentId) ? [[source.documentId,source.revision] as [string,string]] : [])} })
           }/>
         ) : view.kind === "new" ? (

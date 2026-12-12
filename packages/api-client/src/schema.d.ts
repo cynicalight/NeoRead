@@ -6461,6 +6461,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/research/discoveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List pending research evidence */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List pending research evidence */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ResearchDiscovery"][];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/research/discoveries/{discovery}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Dismiss a candidate without changing its document */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    discovery: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Dismiss a candidate without changing its document */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/automations": {
         parameters: {
             query?: never;
@@ -7528,11 +7602,13 @@ export interface components {
             questions: components["schemas"]["ResearchQuestion"][];
             memories: components["schemas"]["ResearchMemory"][];
             semantic?: boolean;
+            folder?: string;
         };
         ResearchQuestion: {
             id: string;
             text: string;
             paused: boolean;
+            terms?: string;
         };
         ResearchMemory: {
             id: string;
@@ -7565,6 +7641,13 @@ export interface components {
             waiting: number;
             /** @enum {string} */
             semantic?: "partial" | "ready" | "unavailable";
+        };
+        ResearchDiscovery: {
+            id: string;
+            projectId: string;
+            questionId: string;
+            hit: components["schemas"]["ResearchHit"];
+            checkedAt: string;
         };
         WorkbenchArtifact: {
             id: string;

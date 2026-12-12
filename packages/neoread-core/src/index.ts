@@ -109,12 +109,21 @@ export interface ResearchMemory {
   text: string;
   source?: ResearchHit;
 }
+export interface ResearchDiscovery {
+  id: string;
+  questionId: string;
+  projectId: string;
+  checkedAt: string;
+  hit: ResearchHit;
+}
 export interface ResearchQuestion {
+  terms?: string;
   id: string;
   text: string;
   paused: boolean;
 }
 export interface ResearchProject {
+  folder?: string;
   id: string;
   version: number;
   name: string;

@@ -47,6 +47,7 @@ vi.mock("@neoread/api", async (importOriginal) => {
       archiveChatWorkspaceSessions: vi.fn(),
       removeChatWorkspace: vi.fn(),
       researchProjects: vi.fn(),
+      researchDiscoveries: vi.fn(async () => []),
       workbenchArtifacts: vi.fn(async () => []),
       workbenchArtifact: vi.fn(),
       workbenchArtifactFile: vi.fn(),
@@ -396,6 +397,39 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar") {
   };
   return { host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
 }
+
+it("keeps discoveries outside the scope until the reviewer decides", async () => {
+  const { mount, click, host } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ id: "d", title: "VideoMAE" })] });
+  const save = vi.spyOn(api, "saveResearch");
+  const dismiss = vi.spyOn(api, "dismissDiscovery").mockResolvedValue(undefined);
+  vi.mocked(api.researchDiscoveries).mockResolvedValueOnce([{
+    id: "item", projectId: "p", questionId: "q", checkedAt: "2026-10-01",
+    hit: { documentId: "d", revision: "r", blockId: "b", label: "p. 6",
+      text: "Short events", location: { type: "pdf", page: 6 } },
+  }]);
+  vi.mocked(api.researchProjects).mockResolvedValue({
+    revisions: {},
+    projects: [{ id: "p", version: 1, name: "Video", folder: "Vision",
+      criteria: "", documentIds: [], memories: [],
+      questions: [{ id: "q", text: "Recall?", paused: false }] }],
+  });
+  try {
+    await mount();
+    await click("研究项目");
+    expect(host.textContent).toContain("Short events");
+    await click("加入并记录");
+    await click("取消");
+    expect(save).not.toHaveBeenCalled();
+    await click("忽略");
+    expect(dismiss).toHaveBeenCalledWith("item");
+    expect(host.textContent).not.toContain("Short events");
+    expect(api.startChatRun).not.toHaveBeenCalled();
+  } finally {
+    save.mockRestore();
+    dismiss.mockRestore();
+  }
+});
 
 it("starts research with explicit sources without replacing a scratch draft", async () => {
   const { mount, click, composerInput, typeMessage, button } = workbenchScenario("create");

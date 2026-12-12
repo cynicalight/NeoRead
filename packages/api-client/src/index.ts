@@ -33,6 +33,7 @@ import type {
   DocumentChatSession,
   WorkbenchArtifact,
   WorkbenchArtifactDetail,
+  ResearchDiscovery,
   ResearchProject,
   ResearchCatalog,
   ResearchResults,
@@ -978,6 +979,10 @@ export const api = {
     request<{ ok: boolean }>(`/api/chat-workspaces/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
+  researchDiscoveries: (signal?: AbortSignal) =>
+    request<ResearchDiscovery[]>(`${researchPath}/discoveries`, { signal }),
+  dismissDiscovery: (id: string) =>
+    request<void>(`${researchPath}/discoveries/${encodeURIComponent(id)}`, { method: "DELETE" }),
   installResearchModel: (signal: AbortSignal) =>
     request<void>(`${researchPath}/model`, { method: "POST", signal }),
   researchProjects: (signal?: AbortSignal) =>

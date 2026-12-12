@@ -12,6 +12,7 @@ import (
 )
 
 type researchProject struct {
+	Folder      string             `json:"folder,omitempty"`
 	ID          string             `json:"id"`
 	Version     int                `json:"version"`
 	Name        string             `json:"name"`
@@ -22,6 +23,7 @@ type researchProject struct {
 	Memories    []researchMemory   `json:"memories"`
 }
 type researchQuestion struct {
+	Terms  string `json:"terms,omitempty"`
 	ID     string `json:"id"`
 	Text   string `json:"text"`
 	Paused bool   `json:"paused"`
@@ -139,6 +141,10 @@ func (s *Server) saveResearch(w http.ResponseWriter, r *http.Request) {
 		p.ID = old.ID
 	}
 	p.Name = strings.TrimSpace(p.Name)
+	if p.Folder != "" && !validImportFolder(p.Folder) {
+		fail(w, 400, "监听分类无效")
+		return
+	}
 	if p.Name == "" || len(p.Name) > 512 || p.DocumentIDs == nil || len(p.DocumentIDs) > 32 || p.Memories == nil || p.Questions == nil {
 		fail(w, 400, "请填写项目名，最多选择 32 份资料")
 		return
@@ -151,7 +157,7 @@ func (s *Server) saveResearch(w http.ResponseWriter, r *http.Request) {
 	}
 	seen := map[string]bool{}
 	for _, q := range p.Questions {
-		if q.ID == "" || seen[q.ID] || strings.TrimSpace(q.Text) == "" || len(q.Text) > 2000 {
+		if q.ID == "" || seen[q.ID] || strings.TrimSpace(q.Text) == "" || len(q.Text) > 2000 || len(q.Terms) > 512 || strings.ContainsRune(q.Terms, 0) {
 			fail(w, 400, "请检查研究问题")
 			return
 		}
