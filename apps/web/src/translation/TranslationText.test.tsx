@@ -725,3 +725,85 @@ it.each([
     expect(host.textContent).toContain(status === "complete" ? "(3)" : "(9)");
   },
 );
+
+it("applies PDF emphasis without changing saved text, math, and citation anchors", async () => {
+  const target = "由深度图 $D_i$ 推导出坐标 [25]。";
+  const translation: TranslationBlock = {
+    blockId: base.id,
+    sourceHash: "hash",
+    status: "complete",
+    sentences: [{ source: "The depth map yields coordinates.", target }],
+  };
+  const start = target.indexOf("深度图");
+  const draw = async (bold: boolean) => {
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={{ ...base, label: "text", image: undefined }}
+          documentId="doc"
+          translation={translation}
+          emphasis={
+            bold ? [[{ start, end: start + "深度图".length }]] : undefined
+          }
+          retry={() => {}}
+          onCitation={() => {}}
+        />,
+      ),
+    );
+    const sentence = host.querySelector('[data-sentence="0"]')!;
+    return {
+      text: sentence.textContent,
+      math: sentence.querySelector(".katex")?.textContent,
+      citation: sentence.querySelector("a")?.getAttribute("href"),
+      emphasis: [...sentence.querySelectorAll("strong")].map(
+        (item) => item.textContent,
+      ),
+    };
+  };
+  const before = await draw(false);
+  expect(before.math).toBeTruthy();
+  expect(before.citation).toBeTruthy();
+  expect(before.emphasis).toEqual([]);
+  expect(await draw(true)).toEqual({ ...before, emphasis: ["深度图"] });
+  expect(await draw(false)).toEqual(before);
+  expect(translation.sentences[0].target).toBe(target);
+});
+
+it.each(["Figure 3", "Figure [3]"])(
+  "preserves the %s link when its prefix is emphasized",
+  async (label) => {
+    const target = "See " + label + " and the depth map.";
+    const start = target.indexOf("depth map");
+    const translation: TranslationBlock = {
+      blockId: base.id,
+      sourceHash: "hash",
+      status: "complete",
+      sentences: [{ source: target, target }],
+    };
+    await act(async () =>
+      root.render(
+        <TranslationText
+          block={{ ...base, label: "text", image: undefined }}
+          translation={translation}
+          documentId="doc"
+          retry={() => {}}
+          onCitation={() => {}}
+          emphasis={[
+            [
+              { start: 4, end: 10 },
+              { start, end: start + 9 },
+            ],
+          ]}
+        />,
+      ),
+    );
+    const sentence = host.querySelector('[data-sentence="0"]')!;
+    const link = sentence.querySelector("a");
+    expect(link?.textContent).toBe(label);
+    expect(decodeURIComponent(link?.getAttribute("href") ?? "")).toContain(
+      "figure:3",
+    );
+    expect(sentence.querySelector("strong")?.textContent).toBe("depth map");
+    expect(sentence.textContent).toBe(target);
+  },
+);

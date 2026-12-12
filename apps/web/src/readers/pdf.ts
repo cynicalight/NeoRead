@@ -16,6 +16,7 @@ import { PDFAnnotationLayer } from "./pdf-annotations";
 import { PDFLinkPreview } from "./pdf-link-preview";
 import { PDFOCRText } from "./pdf-ocr-text";
 import { PDFTextLayerScale } from "./pdf-text-scale";
+import { pdfTextRuns } from "./pdf-text-runs";
 import * as pdfjs from "pdfjs-dist";
 import {
   EventBus,
@@ -464,6 +465,11 @@ export class PDFReaderAdapter implements ReaderAdapter {
   }
   async previous() {
     await this.goTo({ type: "pdf", page: this.location.page - 1 });
+  }
+  async getPdfTextRuns(page: number) {
+    return this.pdf && !this.disposed
+      ? pdfTextRuns(await this.pdf.getPage(page))
+      : [];
   }
   private async pageText(page: number) {
     if (!this.texts.has(page) && this.pdf) {
