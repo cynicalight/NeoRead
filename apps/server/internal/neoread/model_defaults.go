@@ -25,6 +25,7 @@ var taskFamilies = map[modelTask]map[string][]string{
 		// is a default; users can still pick them.
 		"codex":  {"sol", "terra"},
 		"claude": {"opus", "sonnet"},
+		"gemini": {"pro", "flash"},
 		// API endpoints without a matching tier fall back to their first model.
 		"api": {"pro", "max", "plus"},
 	},
@@ -32,6 +33,7 @@ var taskFamilies = map[modelTask]map[string][]string{
 		"codex":  {"luna", "mini", "terra"},
 		"claude": {"sonnet", "haiku"},
 		"kimi":   {"flash", "turbo", "lite", "mini"},
+		"gemini": {"flash", "lite"},
 		"api":    {"flash", "turbo", "lite", "mini"},
 		"":       {"luna", "sonnet", "flash", "mini", "lite", "haiku"},
 	},

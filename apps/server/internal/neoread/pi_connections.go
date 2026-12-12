@@ -25,12 +25,13 @@ type piProviderSpec struct {
 	provider, url, protocol string
 }
 
-var piProviderOrder = []string{"codex", "claude", "kimi"}
+var piProviderOrder = []string{"codex", "claude", "kimi", "gemini"}
 
 var piProviders = map[string]piProviderSpec{
 	"codex":  {"openai", "https://api.openai.com/v1", "responses"},
 	"claude": {"anthropic", "https://api.anthropic.com/v1", "anthropic"},
 	"kimi":   {"kimi-coding", "https://api.kimi.com/coding/v1", "openai"},
+	"gemini": {"gemini", "https://cloudcode-pa.googleapis.com", "gemini"},
 }
 
 // The former API-key cards used Pi's per-provider files. Only an active
@@ -115,6 +116,8 @@ func piAuthorizationURL(provider, raw string) bool {
 		case "auth.kimi.com", "kimi.com", "www.kimi.com", "kimi.ai", "www.kimi.ai", "auth.kimi.ai":
 			return true
 		}
+	case "gemini":
+		return target.Host == "accounts.google.com"
 	}
 	return false
 }
@@ -135,6 +138,9 @@ func (s *Server) piAPIConnection(provider string) (APIConnection, bool) {
 	}
 	path := filepath.Join(dir, string(rev), "auth.json")
 	if _, err := os.Stat(path); err != nil {
+		return APIConnection{}, false
+	}
+	if provider == "gemini" && !hasGeminiOAuthCreds(filepath.Join(dir, string(rev))) {
 		return APIConnection{}, false
 	}
 	return APIConnection{URL: spec.url, Protocol: spec.protocol, pi: &piConnection{spec.provider, path}}, true
@@ -201,10 +207,14 @@ func (s *Server) loginPiProvider(w http.ResponseWriter, r *http.Request) {
 			_ = os.RemoveAll(newDir)
 		}
 	}()
-	deviceID, err := s.piDeviceID()
-	if err != nil {
-		fail(w, 500, "无法保存设备标识")
-		return
+	var deviceID string
+	var err error
+	if provider != "gemini" {
+		deviceID, err = s.piDeviceID()
+		if err != nil {
+			fail(w, 500, "无法保存设备标识")
+			return
+		}
 	}
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	w.Header().Set("Cache-Control", "no-store")
@@ -220,50 +230,64 @@ func (s *Server) loginPiProvider(w http.ResponseWriter, r *http.Request) {
 	var upstreamErrorBody *string
 	var failure piLoginFailure
 	callbackStage := ""
-	_, err = runPiOperation(ctx, s.Store.Root, "login", runID, map[string]any{
-		"runId": runID, "connection": connection, "deviceId": deviceID,
-	}, false, func(e piEvent) error {
-		switch e.Type {
-		case "diagnostic":
-			if e.Diagnostic != nil && e.Diagnostic.Kind == "callback" {
-				callbackStage = loginDiagnosticValue(e.Diagnostic.Stage, "listen_start listening listen_failed received rejected accepted completed close_requested cancelled timeout failed")
+	var geminiModels []AgentModel
+	if provider == "gemini" {
+		var geminiDetail string
+		phase, geminiModels, geminiDetail, err = s.runGeminiLogin(ctx, runID, newDir, send)
+		if err != nil && geminiDetail != "" {
+			upstreamErrorBody = &geminiDetail
+			var rpcErr *geminiRPCError
+			if errors.As(err, &rpcErr) && rpcErr.code >= 400 && rpcErr.code <= 599 {
+				upstreamStatus = rpcErr.code
 			}
-			if d := e.Diagnostic; d != nil && d.Kind == "request" {
-				// A new request or transport failure invalidates an earlier
-				// rejected response, so retries never show stale details.
-				if d.Stage == "start" || d.Stage == "failed" {
-					upstreamStatus, upstreamErrorBody = 0, nil
+			s.diagnosticEvent(slog.LevelWarn, "ai.connection.request", "requestId", requestID(ctx), "provider", provider, "runId", runID, "stage", "rejected", "operation", "gemini_acp_authenticate", "upstreamStatus", upstreamStatus, "upstreamErrorBody", geminiDetail)
+		}
+	} else {
+		_, err = runPiOperation(ctx, s.Store.Root, "login", runID, map[string]any{
+			"runId": runID, "connection": connection, "deviceId": deviceID,
+		}, false, func(e piEvent) error {
+			switch e.Type {
+			case "diagnostic":
+				if e.Diagnostic != nil && e.Diagnostic.Kind == "callback" {
+					callbackStage = loginDiagnosticValue(e.Diagnostic.Stage, "listen_start listening listen_failed received rejected accepted completed close_requested cancelled timeout failed")
 				}
-				if d.UpstreamStatus >= 100 && d.UpstreamStatus <= 599 {
-					upstreamStatus = d.UpstreamStatus
-					if d.UpstreamStatus >= 400 && d.UpstreamErrorBody != nil {
-						upstreamErrorBody = d.UpstreamErrorBody
+				if d := e.Diagnostic; d != nil && d.Kind == "request" {
+					// A new request or transport failure invalidates an earlier
+					// rejected response, so retries never show stale details.
+					if d.Stage == "start" || d.Stage == "failed" {
+						upstreamStatus, upstreamErrorBody = 0, nil
+					}
+					if d.UpstreamStatus >= 100 && d.UpstreamStatus <= 599 {
+						upstreamStatus = d.UpstreamStatus
+						if d.UpstreamStatus >= 400 && d.UpstreamErrorBody != nil {
+							upstreamErrorBody = d.UpstreamErrorBody
+						}
 					}
 				}
+				s.recordPiLoginDiagnostic(requestID(ctx), provider, runID, e.Diagnostic)
+			case "progress":
+				if e.Phase != "authorizing" && e.Phase != "exchanging" {
+					return generationError(ErrorProtocol, "授权阶段无效")
+				}
+				phase = e.Phase
+				s.diagnosticEvent(slog.LevelInfo, "ai.connection.phase", "requestId", requestID(ctx), "provider", provider, "runId", runID, "phase", phase)
+				return send(map[string]string{"type": "progress", "phase": phase})
+			case "error":
+				failure = e.piLoginFailure.safe()
+				if e.ErrorCode == ErrorNetwork {
+					upstreamStatus, upstreamErrorBody = 0, nil
+				} else if e.UpstreamStatus >= 100 && e.UpstreamStatus <= 599 {
+					upstreamStatus = e.UpstreamStatus
+				}
+			case "auth_url", "device_code":
+				if !piAuthorizationURL(provider, e.URL) || (e.Type == "device_code" && (e.Code == "" || len(e.Code) > 32)) {
+					return generationError(ErrorProtocol, "授权地址或验证码无效")
+				}
+				return send(map[string]string{"type": e.Type, "url": e.URL, "code": e.Code})
 			}
-			s.recordPiLoginDiagnostic(requestID(ctx), provider, runID, e.Diagnostic)
-		case "progress":
-			if e.Phase != "authorizing" && e.Phase != "exchanging" {
-				return generationError(ErrorProtocol, "授权阶段无效")
-			}
-			phase = e.Phase
-			s.diagnosticEvent(slog.LevelInfo, "ai.connection.phase", "requestId", requestID(ctx), "provider", provider, "runId", runID, "phase", phase)
-			return send(map[string]string{"type": "progress", "phase": phase})
-		case "error":
-			failure = e.piLoginFailure.safe()
-			if e.ErrorCode == ErrorNetwork {
-				upstreamStatus, upstreamErrorBody = 0, nil
-			} else if e.UpstreamStatus >= 100 && e.UpstreamStatus <= 599 {
-				upstreamStatus = e.UpstreamStatus
-			}
-		case "auth_url", "device_code":
-			if !piAuthorizationURL(provider, e.URL) || (e.Type == "device_code" && (e.Code == "" || len(e.Code) > 32)) {
-				return generationError(ErrorProtocol, "授权地址或验证码无效")
-			}
-			return send(map[string]string{"type": e.Type, "url": e.URL, "code": e.Code})
-		}
-		return nil
-	}, nil)
+			return nil
+		}, nil)
+	}
 	if err == nil {
 		if _, statErr := os.Stat(connection.AuthPath); statErr != nil {
 			err = generationError(ErrorSave, "无法保存本地授权凭据")
@@ -281,7 +305,21 @@ func (s *Server) loginPiProvider(w http.ResponseWriter, r *http.Request) {
 		s.configMu.Unlock()
 		if err == nil {
 			committed = true
+			if len(geminiModels) > 0 {
+				s.modelMu.Lock()
+				if s.modelCache == nil {
+					s.modelCache = map[string]modelCatalogEntry{}
+				}
+				s.modelCache["pi:"+connection.AuthPath] = modelCatalogEntry{
+					models:  taskRecommendations(provider, geminiModels),
+					expires: time.Now().Add(modelCatalogTTL),
+				}
+				s.modelMu.Unlock()
+			}
 			if hadOld {
+				if provider == "gemini" {
+					logoutGeminiACP(ctx, s.Store.Root, filepath.Dir(old.pi.AuthPath))
+				}
 				_ = os.RemoveAll(filepath.Dir(old.pi.AuthPath))
 			}
 			_ = send(map[string]string{"type": "complete"})
@@ -300,17 +338,25 @@ func (s *Server) loginPiProvider(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Err() == nil {
 			message := "连接未完成，请检查账号授权或网络后重试"
 			switch kind {
+			case ErrorConfiguration:
+				message = err.Error()
 			case ErrorNetwork, ErrorTimeout:
 				message = "无法连接授权服务，请检查网络或桌面代理设置后重试"
 			case ErrorAuthentication, ErrorPermission:
-				message = "授权服务拒绝了请求，请检查账号权限后重试"
+				if provider == "gemini" {
+					message = err.Error()
+				} else {
+					message = "授权服务拒绝了请求，请检查账号权限后重试"
+				}
 			case ErrorSave:
 				message = "授权凭据无法保存，请检查本地书库权限后重试"
 			}
 			event := map[string]any{"type": "error"}
 			if upstreamStatus >= 400 && upstreamStatus <= 599 {
 				event["upstreamStatus"] = upstreamStatus
-				if upstreamErrorBody != nil {
+			}
+			if upstreamErrorBody != nil && *upstreamErrorBody != "" {
+				if upstreamStatus >= 400 && upstreamStatus <= 599 {
 					var body struct {
 						Error struct {
 							Code string `json:"code"`
@@ -319,8 +365,8 @@ func (s *Server) loginPiProvider(w http.ResponseWriter, r *http.Request) {
 					if json.Unmarshal([]byte(*upstreamErrorBody), &body) == nil && body.Error.Code == "unsupported_country_region_territory" {
 						message = "授权服务拒绝了你的 IP 位置，请检查代理后重试"
 					}
-					event["upstreamErrorBody"] = *upstreamErrorBody
 				}
+				event["upstreamErrorBody"] = *upstreamErrorBody
 			}
 			event["error"] = message
 			_ = send(event)
@@ -344,13 +390,17 @@ func (s *Server) logoutPiProvider(w http.ResponseWriter, r *http.Request) {
 	}
 	defer s.piLogins.Delete(provider)
 	s.configMu.Lock()
-	defer s.configMu.Unlock()
 	old, ok := s.piAPIConnection(provider)
 	if err := os.Remove(filepath.Join(s.piAuthDir(provider), "active")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		s.configMu.Unlock()
 		fail(w, 500, "无法断开模型连接")
 		return
 	}
+	s.configMu.Unlock()
 	if ok {
+		if provider == "gemini" {
+			logoutGeminiACP(r.Context(), s.Store.Root, filepath.Dir(old.pi.AuthPath))
+		}
 		_ = os.RemoveAll(filepath.Dir(old.pi.AuthPath))
 	}
 	w.WriteHeader(204)
@@ -358,6 +408,13 @@ func (s *Server) logoutPiProvider(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) piModelCatalog(ctx context.Context, c APIConnection, provider string) ([]AgentModel, error) {
 	return s.cachedCatalog(ctx, "pi:"+c.pi.AuthPath, func(ctx context.Context) ([]AgentModel, error) {
+		if provider == "gemini" {
+			models, err := discoverGeminiModels(ctx, s.Store.Root, filepath.Dir(c.pi.AuthPath))
+			if err != nil {
+				return nil, err
+			}
+			return taskRecommendations(provider, models), nil
+		}
 		runID := id()
 		result, err := runPiOperation(ctx, s.Store.Root, "catalog", runID, map[string]any{
 			"runId": runID, "connection": c.pi,
@@ -423,6 +480,12 @@ func (a piProviderAdapter) Stream(ctx context.Context, req GenerateRequest, emit
 	c, completion, err := a.resolve(ctx, len(req.Input.images()) > 0)
 	if err != nil {
 		return GenerateResult{}, err
+	}
+	if a.provider == "gemini" {
+		if req.Input.Chat != nil {
+			return streamGeminiACPChat(ctx, c, completion, req.Input, emit)
+		}
+		return streamGeminiACPPrompt(ctx, a.server.Store.Root, c, completion, req.Input, emit)
 	}
 	if req.Input.Chat != nil {
 		return streamPiChat(ctx, c, completion, req.Input, emit)
