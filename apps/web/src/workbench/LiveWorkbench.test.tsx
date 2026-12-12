@@ -453,6 +453,30 @@ it("starts research with explicit sources without replacing a scratch draft", as
   expect(composerInput().value).toBe("unfinished");
 });
 
+it("sends only project sources and can turn the latest question into a reviewed draft", async () => {
+  const { mount, click, clickMenuItem } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ id: "a", library: "papers" }), paper({ id: "b" })] });
+  vi.mocked(api.researchProjects).mockResolvedValue({
+    revisions: { a: "r" },
+    projects: [{
+      id: "proj", version: 1, name: "Study", criteria: "Match the conditions",
+      documentIds: ["a"], memories: [],
+      questions: [{ id: "q", text: "How long?", paused: false }],
+    }],
+  });
+  await mount();
+  await click("研究项目");
+  await click("新会话提问");
+  await click("发送");
+  const input = vi.mocked(api.startChatRun).mock.calls[0]?.[2];
+  expect(input).toMatchObject({ documentIds: ["a"], libraries: ["papers"] });
+  await click("更多会话操作");
+  await clickMenuItem("持续关注上一条提问");
+  await click("添加到当前项目");
+  expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="研究问题"]')?.value).toBe("How long?");
+  await click("取消");
+});
+
 it("registers a workspace independently and sends a global task in its group", async () => {
   const { host, button, click, clickMenuItem, activeDraftRow, send, openSettings, openAbout, sessionId, mount } = workbenchScenario("create");
   await mount();

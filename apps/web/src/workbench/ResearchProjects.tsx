@@ -137,11 +137,15 @@ type Inbox = ReturnType<typeof useResearchInbox>;
 
 type StartWatch = (input: WorkbenchAutomationInput) => void;
 export function ResearchProjects({
+  initialId,
+  fromChat,
   onWatch,
   inbox,
   documents,
   onAsk,
 }: {
+  initialId?: string;
+  fromChat?: string;
   inbox: Inbox;
   onWatch: StartWatch;
   documents: Document[];
@@ -152,7 +156,8 @@ export function ResearchProjects({
   ) => void;
 }) {
   const [data, setData] = useState<ResearchCatalog>();
-  const [selected, select] = useState("");
+  const [selected, select] = useState(initialId ?? "");
+  const [question, setQuestion] = useState(fromChat);
   const [error, setError] = useState("");
   const [reload, refresh] = useState(0);
   const [edit, setEdit] = useState<Edit>();
@@ -187,6 +192,7 @@ export function ResearchProjects({
           (old) => old && { ...old, projects: upsert(old.projects, saved) },
         );
       }
+      if (edit?.mode === "question") setQuestion(undefined);
       setEdit(undefined);
       inbox.refresh();
       refresh((i) => i + 1);
@@ -235,6 +241,36 @@ export function ResearchProjects({
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-3xl space-y-6 px-6 py-7 text-sm">
+          {question && p && (
+            <section className="rounded-lg bg-muted/60 p-3">
+              <p className="line-clamp-3 wrap-anywhere">{question}</p>
+              <div className="mt-2 flex justify-end gap-1">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setQuestion(undefined)}
+                >
+                  取消
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setEdit({
+                      mode: "question",
+                      value: {
+                        id: crypto.randomUUID(),
+                        text: question,
+                        paused: false,
+                      },
+                    })
+                  }
+                >
+                  添加到当前项目
+                </Button>
+              </div>
+            </section>
+          )}
           {error ? (
             <p role="alert">{error}</p>
           ) : !data ? (

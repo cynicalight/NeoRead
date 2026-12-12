@@ -54,6 +54,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
 import { toast } from "sonner";
@@ -105,7 +106,7 @@ const MessageMarkdown = lazy(() =>
 
 type View =
   | { kind: "new"; workspaceKey: string; draftActive: boolean; research?: { id: string; version: number; draft: WorkbenchDraft; sources: [string,string][] } }
-  | { kind: "research" }
+  | { kind: "research"; id?: string; question?: string }
   | { kind: "schedules"; id?: string; runId?: string; creating?: true }
   | { kind: "artifacts"; id?: string }
   | { kind: "thread"; id: string; target?: WorkbenchThreadTarget };
@@ -310,6 +311,7 @@ export function LiveWorkbench({
       message.classList.remove("workbench-turn-highlight");
     };
   }, [active, chat.loaded, chat.messages, targetMessageId, threadTarget]);
+  const lastQuestion = previousQuestion(chat.messages)?.content.trim();
   const recent = useMemo(
     () =>
       sessions
@@ -852,17 +854,36 @@ export function LiveWorkbench({
             </Button>
           </section>
         ) : view.kind === "research" ? (
-          <ResearchProjects documents={documents} inbox={inbox} onWatch={(input)=>{
-            if(newAutomation){
-              toast.info("请先保存或取消已有的自动化任务草稿。");
-              return;
-            }
-            automationDraftOrigin.current=view;
-            setNewAutomation(input);
-            setView({kind:"schedules", creating:true});
-          }} onAsk={({id,version,memories},draft,revisions) =>
-            setView({ kind:"new", workspaceKey:defaultWorkspaceKey, draftActive:true, research: {id,version,draft,sources: memories.flatMap(({source})=>source && revisions[source.documentId] === source.revision && draft.documentIds.includes(source.documentId) ? [[source.documentId,source.revision] as [string,string]] : [])} })
-          }/>
+          <ResearchProjects
+            initialId={view.id}
+            fromChat={view.question}
+            documents={documents}
+            inbox={inbox}
+            onWatch={(input) => {
+              if (newAutomation) {
+                toast.info("请先保存或取消已有的自动化任务草稿。");
+                return;
+              }
+              automationDraftOrigin.current = view;
+              setNewAutomation(input);
+              setView({ kind: "schedules", creating: true });
+            }}
+            onAsk={({ id, version, memories }, draft, revisions) => {
+              const sources: [string, string][] = [];
+              for (const { source } of memories) {
+                if (source && revisions[source.documentId] === source.revision &&
+                    draft.documentIds.includes(source.documentId)) {
+                  sources.push([source.documentId, source.revision]);
+                }
+              }
+              setView({
+                kind: "new",
+                workspaceKey: defaultWorkspaceKey,
+                draftActive: true,
+                research: { id, version, draft, sources },
+              });
+            }}
+          />
         ) : view.kind === "new" ? (
           <section className="workbench-island" aria-label="新任务">
             <div className="workbench-new">
@@ -874,7 +895,12 @@ export function LiveWorkbench({
                 </p>
               </header>
               {composer("让 Agent 在书库和文库中查找、阅读、整理…")}
-              {research ? <Button variant="ghost" size="sm" onClick={()=>setView({ kind: "research" })}>返回研究项目</Button> : <><Button variant="outline" size="sm" className="self-start" onClick={() => createAutomation(true)}>
+              {research ? (
+                <Button variant="ghost" size="sm" onClick={() => setView({ kind: "research", id: research.id })}>
+                  返回研究项目
+                </Button>
+              ) : <>
+              <Button variant="outline" size="sm" className="self-start" onClick={() => createAutomation(true)}>
                 <CalendarClock /> 从当前草稿创建自动化任务
               </Button>
               <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2">
@@ -900,7 +926,8 @@ export function LiveWorkbench({
                     ))}
                   </Button>
                 ))}
-              </div></>}
+              </div>
+              </>}
               {running.length > 0 && (
                 <section className="w-full" aria-label="进行中的任务">
                   <h3 className="paper-nav-heading px-0">进行中</h3>
@@ -1041,6 +1068,14 @@ export function LiveWorkbench({
                       <MoreHorizontal />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="workbench-action-menu">
+                      {lastQuestion && (
+                        <DropdownMenuItem onClick={() => setView({
+                          kind: "research",
+                          question: lastQuestion.split("\n研究项目 · ")[0],
+                        })}>
+                          持续关注上一条提问
+                        </DropdownMenuItem>
+                      )}
                       <WorkbenchSessionMenuItems
                         kind="dropdown"
                         session={current}
