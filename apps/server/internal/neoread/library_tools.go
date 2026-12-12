@@ -45,6 +45,7 @@ const libraryPaperImportHelp = "用 library_import_paper 导入在线论文，�
 func libraryInstructions(base string, localImport, paperImport bool) string {
 	base = strings.ReplaceAll(base, "本轮实际可调用工具仅有：", "本轮当前文档工具：")
 	base = strings.ReplaceAll(base, "只使用提供的只读文档工具。", "仅调用本轮提供的工具。")
+	base = strings.ReplaceAll(base, "仅调用本轮提供的文档工具。", "仅调用本轮提供的工具。")
 	base = strings.ReplaceAll(base, "不使用工具、读取文件或运行命令。", "仅调用本轮提供的工具。")
 	base = strings.ReplaceAll(base, "Do not use tools, read files, browse, or execute commands.", "Use only the tools provided for this turn.")
 	base += libraryToolRules + libraryResourceRules

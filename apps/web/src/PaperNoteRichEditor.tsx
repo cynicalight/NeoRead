@@ -1,6 +1,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -14,6 +15,8 @@ import { toast } from "sonner";
 import { PaperNoteMathEditor } from "./PaperNoteMathEditor";
 import type { MathEditRequest } from "./paper-note-math";
 import { openNoteImagePreview } from "./NoteImage";
+import { ObsidianNotePreview } from "./ObsidianNotePreview";
+import { hasObsidianSyntax } from "./obsidian-note";
 import {
   appendNoteMarkdown,
   mapTextOffset,
@@ -21,6 +24,10 @@ import {
   uploadNoteImages,
   type NoteInsertionPoint,
 } from "./note-images";
+
+type NoteEditorMode = "preview" | "rich" | "source";
+const OBSIDIAN_LOSSLESS_MESSAGE =
+  "笔记包含 Obsidian 扩展语法，已切换至源码编辑以保证无损保存";
 
 export function PaperNoteRichEditor({
   documentId,
@@ -30,6 +37,7 @@ export function PaperNoteRichEditor({
   onUploadingChange,
   onOrphanedImage,
   onBlur,
+  header,
   leading,
   actions,
   besideTabs,
@@ -39,6 +47,9 @@ export function PaperNoteRichEditor({
   autoFocus = false,
   className = "",
   diagnosticScope = "paper_note",
+  enablePreview = false,
+  defaultPreview = false,
+  assetVersion = 0,
 }: {
   /** Pasted images are uploaded only when a paper attachment ID is supplied. */
   documentId?: string;
@@ -53,6 +64,8 @@ export function PaperNoteRichEditor({
    */
   onOrphanedImage?: (markdown: string) => void;
   onBlur?: () => void;
+  /** Optional banner rendered above the note surface (e.g. Obsidian sync bar). */
+  header?: ReactNode;
   /** Start-side toolbar slot; when set the mode tabs sit centered. */
   leading?: ReactNode;
   actions?: ReactNode;
@@ -65,8 +78,30 @@ export function PaperNoteRichEditor({
   autoFocus?: boolean;
   className?: string;
   diagnosticScope?: "paper_note" | "annotation_note" | "workbench_report";
+  /** Enables the Obsidian-compatible read/preview tab alongside rich and source modes. */
+  enablePreview?: boolean;
+  /** Opens in preview mode by default before the user explicitly picks a tab. */
+  defaultPreview?: boolean;
+  /** Incremented on manual refresh to reload updated relative note assets. */
+  assetVersion?: number;
 }) {
-  const [source, setSource] = useState(false);
+  const [mode, setMode] = useState<NoteEditorMode>("rich");
+  const userSelectedMode = useRef(false);
+  const obsidianBody = useMemo(
+    () => (enablePreview ? hasObsidianSyntax(body) : false),
+    [enablePreview, body],
+  );
+  const effectiveMode: NoteEditorMode = !enablePreview
+    ? mode === "source"
+      ? "source"
+      : "rich"
+    : userSelectedMode.current
+      ? mode
+      : !disabled && (defaultPreview || obsidianBody)
+        ? "preview"
+        : mode;
+  const source = effectiveMode === "source";
+  const preview = enablePreview && !disabled && effectiveMode === "preview";
   const [mathEdit, setMathEdit] = useState<
     (MathEditRequest & { id: number }) | null
   >(null);
@@ -107,7 +142,8 @@ export function PaperNoteRichEditor({
         : "编辑器加载失败，已保留在源码中编辑",
     );
     setLoading(false);
-    setSource(true);
+    userSelectedMode.current = true;
+    setMode("source");
   };
   const latest = useRef({
     body,
@@ -191,19 +227,34 @@ export function PaperNoteRichEditor({
   }, [uploading]);
   useLayoutEffect(() => {
     track(body);
-    try {
-      editorRef.current?.setMarkdown(body);
-    } catch (error) {
-      showError(error, "synchronize");
+    if (effectiveMode === "rich") {
+      if (enablePreview && obsidianBody) {
+        setReason(OBSIDIAN_LOSSLESS_MESSAGE);
+        userSelectedMode.current = true;
+        setMode("source");
+      } else {
+        try {
+          editorRef.current?.setMarkdown(body);
+        } catch (error) {
+          showError(error, "synchronize");
+        }
+      }
     }
     const input = sourceInput.current;
     if (caret.current && input) {
       input.setSelectionRange(caret.current.start, caret.current.end);
       caret.current = null;
     }
-  }, [body]);
+  }, [body, effectiveMode, enablePreview, obsidianBody]);
   useEffect(() => {
-    if (source || disabled) return;
+    if (effectiveMode !== "rich" || disabled) return;
+    if (enablePreview && obsidianBody) {
+      setReason(OBSIDIAN_LOSSLESS_MESSAGE);
+      setLoading(false);
+      userSelectedMode.current = true;
+      setMode("source");
+      return;
+    }
     let active = true;
     // A separate mount isolates pending async creation during Strict Mode cleanup.
     const mount = document.createElement("div");
@@ -221,6 +272,7 @@ export function PaperNoteRichEditor({
               () => latest.current.body,
               (markdown) => {
                 if (!active) return;
+                userSelectedMode.current = true;
                 track(markdown);
                 latest.current.body = markdown;
                 latest.current.onChange(markdown);
@@ -264,15 +316,25 @@ export function PaperNoteRichEditor({
       mount.remove();
       void destroy?.();
     };
-  }, [source, disabled, ariaLabel, autoFocus, documentId]);
+  }, [
+    effectiveMode,
+    disabled,
+    ariaLabel,
+    autoFocus,
+    documentId,
+    enablePreview,
+    obsidianBody,
+  ]);
   // The rich surface shows (and animates in) while its chunk loads; there is
   // no loading notice or source fallback for the short wait.
-  const showSource = source || disabled || !!reason;
+  const showPreview = preview;
+  const showSource = !showPreview && (source || disabled || !!reason);
+  const showRich = !showPreview && !showSource;
   useLayoutEffect(() => {
-    if (showSource || loading || !focusRequested.current) return;
+    if (!showRich || loading || !focusRequested.current) return;
     focusRequested.current = false;
     editorRef.current?.focus?.();
-  }, [showSource, loading]);
+  }, [showRich, loading]);
   const toolbar = (
     <div
       className="paper-note-toolbar"
@@ -280,18 +342,33 @@ export function PaperNoteRichEditor({
     >
       {leading && <div className="paper-note-leading">{leading}</div>}
       <Tabs
-        value={source ? "source" : "rich"}
+        value={effectiveMode}
         onValueChange={(value) => {
-          if (value === "source") {
+          userSelectedMode.current = true;
+          if (value === "preview") {
             setMathEdit(null);
-            setSource(true);
+            setReason("");
+            setMode("preview");
+          } else if (value === "source") {
+            setMathEdit(null);
+            setMode("source");
+          } else if (enablePreview && obsidianBody) {
+            setMathEdit(null);
+            setReason(OBSIDIAN_LOSSLESS_MESSAGE);
+            setMode("source");
           } else {
+            setReason("");
             focusRequested.current = autoFocus;
-            setSource(false);
+            setMode("rich");
           }
         }}
       >
         <TabsList aria-label={`${ariaLabel}模式`}>
+          {enablePreview && (
+            <TabsTrigger value="preview" className="px-2.5 text-xs">
+              预览
+            </TabsTrigger>
+          )}
           <TabsTrigger value="rich" className="px-2.5 text-xs">
             编辑
           </TabsTrigger>
@@ -307,7 +384,8 @@ export function PaperNoteRichEditor({
   return (
     <div className={`paper-note-workspace ${className}`}>
       {toolbarPlacement === "top" && toolbar}
-      {reason && (
+      {header}
+      {!showPreview && reason && (
         <p className="paper-note-editor-message" role="status">
           {reason}
         </p>
@@ -316,6 +394,15 @@ export function PaperNoteRichEditor({
         <p className="paper-note-editor-message" role="status">
           正在上传图片…
         </p>
+      )}
+      {showPreview && (
+        <div className="paper-note-preview">
+          <ObsidianNotePreview
+            documentId={documentId}
+            body={body}
+            assetVersion={assetVersion}
+          />
+        </div>
       )}
       {showSource && (
         <Textarea
@@ -327,7 +414,8 @@ export function PaperNoteRichEditor({
           value={body}
           onChange={(event) => {
             // Stay in source if the user starts typing while the chunk loads.
-            setSource(true);
+            userSelectedMode.current = true;
+            setMode("source");
             track(event.target.value);
             latest.current.body = event.target.value;
             onChange(event.target.value);
@@ -337,7 +425,8 @@ export function PaperNoteRichEditor({
             const files = pastedNoteImages(event.clipboardData);
             if (!files.length) return;
             event.preventDefault();
-            setSource(true);
+            userSelectedMode.current = true;
+            setMode("source");
             const input = event.currentTarget;
             const { selectionStart: start, selectionEnd: end, value } = input;
             const point = { offset: start };
@@ -361,7 +450,7 @@ export function PaperNoteRichEditor({
           className="paper-note-editor-input"
         />
       )}
-      {!showSource && mathEdit && (
+      {showRich && mathEdit && (
         <PaperNoteMathEditor
           key={mathEdit.id}
           request={mathEdit}
@@ -371,7 +460,7 @@ export function PaperNoteRichEditor({
       <div
         ref={container}
         className="paper-note-rich message-markdown paper-note-markdown"
-        hidden={showSource}
+        hidden={!showRich}
         onBlur={onBlur}
       />
       {toolbarPlacement === "bottom" && toolbar}

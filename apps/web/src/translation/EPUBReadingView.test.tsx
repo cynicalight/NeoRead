@@ -255,6 +255,33 @@ it("supports all modes and chapter navigation without PDF page locations", async
     expect.objectContaining({ type: "epub", href: "b.xhtml" }),
   );
 });
+it("forwards a translated annotation's source anchor when jumping in either reading mode", async () => {
+  const source = blocks[0].location;
+  const translated = {
+    blockId: blocks[0].id,
+    sourceHash: "hash",
+    sentenceIndexes: [1],
+    start: 4,
+    end: 8,
+  };
+  const location = {
+    ...source,
+    translation: {
+      ...translated,
+      ranges: [{ ...translated, quote: "第二句。", location: source }],
+    },
+  };
+  for (const mode of ["原文", "译文"]) {
+    await click(mode);
+    vi.mocked(adapter.goTo).mockClear();
+    await act(async () => fixture.ready!.jumpToAnnotation!(location));
+    expect(adapter.goTo).toHaveBeenCalledWith(location);
+    expect(events.location).toHaveBeenLastCalledWith(
+      location,
+      expect.any(Number),
+    );
+  }
+});
 it("keeps translated selection while source navigation emits selection resets", async () => {
   await click("对照");
   await act(async () => new Promise((resolve) => setTimeout(resolve, 30)));

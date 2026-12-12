@@ -45,6 +45,7 @@ func (w *chatWorkspace) scan(row rowScanner) error {
 }
 
 func (s *Server) listChatWorkspaces(w http.ResponseWriter, r *http.Request) {
+	_, _, _ = s.ensureObsidianWorkspace(r.Context())
 	rows, err := s.Store.DB.QueryContext(r.Context(), chatWorkspaceSelect+" ORDER BY r.is_default DESC,r.rowid")
 	if err != nil {
 		fail(w, 500, "无法读取工作区列表")
@@ -294,6 +295,7 @@ func (s *Server) selectChatWorkspace(ctx context.Context, workspaceID, pickedDir
 		}
 		return resolved, 200, nil
 	default:
+		_, _, _ = s.ensureObsidianWorkspace(ctx)
 		err := s.Store.DB.QueryRowContext(ctx, "SELECT directory FROM chat_workspace_registry WHERE is_default=1").Scan(&directory)
 		if errors.Is(err, sql.ErrNoRows) {
 			created, err := s.prepareDefaultChatWorkspace(ctx)

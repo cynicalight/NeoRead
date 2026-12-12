@@ -98,9 +98,6 @@ func compactAPIConversation(ctx context.Context, c APIConnection, req completion
 		keep[last] = true
 		used += conversationTokens(groups[last])
 	}
-	if used > limit-4096 {
-		return nil, generationError(ErrorLimit, "本轮输入超过可用上下文，未截断原文")
-	}
 	for i := len(groups) - 1; i >= 0; i-- {
 		if keep[i] {
 			continue

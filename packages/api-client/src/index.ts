@@ -205,12 +205,15 @@ async function saveDocumentNote(id: string, body: string) {
 // Keep annotation writes and undo in the same client order, including failures.
 let annotationQueue = Promise.resolve();
 let annotationSession = "";
-function annotationRequest<T>(path: string, init: RequestInit): Promise<T> {
+function annotationUndoHeaders() {
   annotationSession ||= crypto.randomUUID();
+  return { "X-NeoRead-Undo-Session": annotationSession };
+}
+function annotationRequest<T>(path: string, init: RequestInit): Promise<T> {
   const operation = annotationQueue.then(() =>
     request<T>(path, {
       ...init,
-      headers: { ...init.headers, "X-NeoRead-Undo-Session": annotationSession },
+      headers: { ...init.headers, ...annotationUndoHeaders() },
     }),
   );
   annotationQueue = operation.then(
@@ -1073,6 +1076,7 @@ export const api = {
   ) =>
     request<ChatRun>(`${chatSessionPath(id, sessionId)}/chat`, {
       method: "POST",
+      headers: id ? annotationUndoHeaders() : undefined,
       body: JSON.stringify(input),
       signal: AbortSignal.timeout(30_000),
     }),
@@ -1086,6 +1090,7 @@ export const api = {
       `${chatRunPath(id, sessionId, runId)}/continue`,
       {
         method: "POST",
+        headers: id ? annotationUndoHeaders() : undefined,
         signal: signal
           ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
           : AbortSignal.timeout(30_000),
@@ -1348,6 +1353,7 @@ export async function chat(
     headers: {
       Authorization: `Bearer ${sessionToken}`,
       "Content-Type": "application/json",
+      ...annotationUndoHeaders(),
     },
     body: JSON.stringify({
       provider,

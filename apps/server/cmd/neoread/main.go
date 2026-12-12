@@ -11,11 +11,12 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 )
 
 var neoreadVersion = "dev"
 
-const usage = `neoread：在终端里读取和导入 NeoRead 书库中的文档（需要 NeoRead 正在运行）。
+const usage = `neoread：在终端里读取、整理和导入 NeoRead 书库中的文档（需要 NeoRead 正在运行）。
 
 用法：
   neoread <命令> [参数] [选项]
@@ -27,8 +28,14 @@ const usage = `neoread：在终端里读取和导入 NeoRead 书库中的文档�
   search <关键词…>               在全部文档的原文和译文中搜索
   read <文档>                    按页（PDF）或章节（EPUB）读取正文
   annotations <文档>             列出高亮、笔记和问题
-  note <文档>                    读取论文笔记
+  note <文档>                    读取或写入论文笔记
+  attachments <文档>             管理论文附件（list/add/get/remove）
+  tag <文档>                     查看或更新文档标签
+  folder <文档>                  查看或更新文档分类
+  translate <文档>               触发文档翻译（论文整篇、PDF 按页、EPUB 按章）
+  classify <文档>                触发 AI 自动分类（book/article/paper）
   import <文件…>                 导入 PDF 或 EPUB
+  workspace [list|add|remove]    查看或管理 Agent 工作区
 
 <文档> 可以是 ID、ID 前缀（如 list 显示的 8 位），或标题中的一段文字。
 所有命令都支持 --json 输出，以及 --data <目录> 指定书库目录（也可设置 NEOREAD_DATA）。
@@ -54,13 +61,43 @@ type command struct {
 	flags   func(fs *flag.FlagSet, f *options)
 }
 
+// stringSlice collects repeatable string flags.
+type stringSlice []string
+
+func (s *stringSlice) String() string { return strings.Join(*s, ",") }
+func (s *stringSlice) Set(v string) error {
+	*s = append(*s, v)
+	return nil
+}
+
+// optionalString distinguishes an explicitly provided empty flag from an omitted one.
+type optionalString struct {
+	set   bool
+	value string
+}
+
+func (o *optionalString) String() string { return o.value }
+func (o *optionalString) Set(v string) error {
+	o.set = true
+	o.value = v
+	return nil
+}
+
 // options holds every command's flags; each command registers the ones it uses.
 type options struct {
-	json, allowLarge                          bool
+	json, allowLarge, append                  bool
+	wait, translate, classify                 bool
 	data, library, tag, folder, status, query string
 	docType, kind, pages, chapters, side, doc string
+	noteFile, out                             string
 	limit                                     int
+	timeout                                   time.Duration
+	add, remove, tags, folders                stringSlice
+	noteSet                                   optionalString
+	stdin                                     io.Reader
 }
+
+const attachmentsSummary = "attachments [list|add|get|remove] <文档> [参数…] [--out 路径]"
 
 var commands = map[string]command{
 	"status":      {summary: "status", run: runStatus},
@@ -69,11 +106,21 @@ var commands = map[string]command{
 	"search":      {summary: "search <关键词…> [--doc 文档] [--library papers|books] [--limit N]", run: runSearch, flags: searchFlags},
 	"read":        {summary: "read <文档> [--pages 3-5] [--chapters 2] [--side source|translation|both]", run: runRead, flags: readFlags},
 	"annotations": {summary: "annotations <文档> [--kind highlight|underline|note|question|bookmark]", run: runAnnotations, flags: annotationFlags},
-	"note":        {summary: "note <文档>", run: runNote},
-	"import":      {summary: "import <文件…> [--library papers|books] [--allow-large]", run: runImport, flags: importFlags},
+	"note":        {summary: "note <文档> [--set 文字 | --file 路径] [--append]", run: runNote, flags: noteFlags},
+	"attachments": {summary: attachmentsSummary, run: runAttachments, flags: attachmentFlags},
+	"tag":         {summary: "tag <文档> [--add 标签] [--remove 标签]", run: runTag, flags: tagFlags},
+	"folder":      {summary: "folder <文档> [--add 分类] [--remove 分类]", run: runFolder, flags: folderFlags},
+	"translate":   {summary: "translate <文档> [--pages 1-5] [--chapters 2-4] [--wait] [--timeout 30m]", run: runTranslate, flags: translateFlags},
+	"classify":    {summary: "classify <文档> [--wait] [--timeout 5m]", run: runClassify, flags: classifyFlags},
+	"import":      {summary: "import <文件…> [--library papers|books] [--allow-large] [--tag 标签] [--folder 分类] [--translate] [--classify]", run: runImport, flags: importFlags},
+	"workspace":   {summary: "workspace [list|add <目录>|remove <ID>]", run: runWorkspace},
 }
 
 func run(args []string, out io.Writer) error {
+	return runWithInput(args, os.Stdin, out)
+}
+
+func runWithInput(args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
 		fmt.Fprint(out, usage)
 		return nil
@@ -86,7 +133,7 @@ func run(args []string, out io.Writer) error {
 	if !ok {
 		return usageError("未知命令 %q，运行 neoread help 查看可用命令", args[0])
 	}
-	f := &options{}
+	f := &options{stdin: in}
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.BoolVar(&f.json, "json", false, "以 JSON 输出")

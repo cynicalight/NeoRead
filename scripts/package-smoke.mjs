@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import { cp, mkdtemp, rm } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -87,6 +87,7 @@ try {
   if (agent.error) throw agent.error;
   assert.equal(agent.status, 0, "Packaged pi worker smoke failed");
   const token = randomBytes(32).toString("hex");
+  await mkdir(join(temporary, "vault/.obsidian"), { recursive: true });
   child = spawn(
     join(resources, "bin", `neoread-server${windows ? ".exe" : ""}`),
     [
@@ -102,6 +103,7 @@ try {
       cwd: temporary,
       env: {
         ...process.env,
+        NEOREAD_ISOLATED_PROFILE: temporary,
         NEOREAD_TOKEN: token,
         NEOREAD_NODE: electron,
         NEOREAD_AGENT: join(resources, "agent.asar/dist/main.mjs"),

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"unicode/utf8"
@@ -50,16 +51,7 @@ func (s *Server) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Update only the given fields in one statement. Concurrent underline merges
-	// cannot be overwritten by a stale copy of the original location or quote.
-	var body string
-	err := s.Store.DB.QueryRow(`UPDATE annotations SET body=json_set(body,
-  '$.note',COALESCE(?,json_extract(body,'$.note')),
-  '$.color',COALESCE(?,json_extract(body,'$.color')),
-  '$.answerId',COALESCE(?,json_extract(body,'$.answerId'),''),
-  '$.resolved',json(CASE WHEN ? IS NULL THEN (CASE WHEN json_extract(body,'$.resolved') THEN 'true' ELSE 'false' END) WHEN ? THEN 'true' ELSE 'false' END),
-  '$.tags',json(COALESCE(?,json_extract(body,'$.tags'),'[]')))
-  WHERE id=? AND document_id=? RETURNING body`, patch.Note, patch.Color, patch.AnswerID, patch.Resolved, patch.Resolved, tags, r.PathValue("annotation"), documentID).Scan(&body)
+	body, err := s.Store.patchAnnotation(r.Context(), documentID, r.PathValue("annotation"), patch.Note, patch.Color, patch.AnswerID, patch.Resolved, tags)
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "标注不存在，请重新选择原文")
 		return
@@ -69,6 +61,29 @@ func (s *Server) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 200, json.RawMessage(body))
+}
+
+func (s *Store) patchAnnotation(ctx context.Context, documentID, annotationID string, note, color, answerID *string, resolved *bool, tags *string) (string, error) {
+	// Update only the given fields in one statement. Concurrent underline merges
+	// cannot be overwritten by a stale copy of the original location or quote.
+	var body string
+	err := s.DB.QueryRowContext(ctx, `UPDATE annotations SET body=json_set(body,
+  '$.note',COALESCE(?,json_extract(body,'$.note')),
+  '$.color',COALESCE(?,json_extract(body,'$.color')),
+  '$.answerId',COALESCE(?,json_extract(body,'$.answerId'),''),
+  '$.resolved',json(CASE WHEN ? IS NULL THEN (CASE WHEN json_extract(body,'$.resolved') THEN 'true' ELSE 'false' END) WHEN ? THEN 'true' ELSE 'false' END),
+  '$.tags',json(COALESCE(?,json_extract(body,'$.tags'),'[]')))
+  WHERE id=? AND document_id=? RETURNING body`, note, color, answerID, resolved, resolved, tags, annotationID, documentID).Scan(&body)
+	return body, err
+}
+
+func (s *Store) deleteAnnotation(ctx context.Context, documentID, annotationID string) (bool, error) {
+	result, err := s.DB.ExecContext(ctx, "DELETE FROM annotations WHERE id=? AND document_id=?", annotationID, documentID)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected > 0, err
 }
 
 type documentNote struct {
@@ -87,7 +102,7 @@ func (s *Store) readDocumentNote(ctx context.Context, documentID string) (docume
 }
 
 func (s *Server) documentNote(w http.ResponseWriter, r *http.Request) {
-	note, err := s.Store.readDocumentNote(r.Context(), r.PathValue("id"))
+	note, err := s.readDocumentNoteSynced(r.Context(), r.PathValue("id"))
 	if err != nil {
 		fail(w, 500, "无法读取笔记")
 		return
@@ -103,14 +118,16 @@ func (s *Server) saveDocumentNote(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "笔记最多 100000 个字符")
 		return
 	}
-	if _, err := s.Store.Document(r.PathValue("id")); err != nil {
+	doc, err := s.Store.Document(r.PathValue("id"))
+	if err != nil {
 		fail(w, 404, "文档不存在")
 		return
 	}
-	note.UpdatedAt = now()
-	if _, err := s.Store.DB.Exec("INSERT INTO document_notes VALUES(?,?,?) ON CONFLICT(document_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at", r.PathValue("id"), note.Body, note.UpdatedAt); err != nil {
+	saved, err := s.saveDocumentNoteSynced(r.Context(), doc, note.Body)
+	if err != nil {
+		s.diagnosticEvent(slog.LevelError, "obsidian.note.save_failed", "requestId", requestID(r.Context()), "documentId", doc.ID, "errorCode", "storage")
 		fail(w, 500, "笔记保存失败")
 		return
 	}
-	respond(w, 200, note)
+	respond(w, 200, saved)
 }

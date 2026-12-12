@@ -56,3 +56,22 @@ it("a failed save does not block the next undo", async () => {
     undone: false,
   });
 });
+
+it("uses the same undo session for document chat runs and undo", async () => {
+  const fetch = vi.fn(async (..._args: Parameters<typeof globalThis.fetch>) =>
+    Response.json({}),
+  );
+  vi.stubGlobal("fetch", fetch);
+  await api.startChatRun("doc", "chat", {
+    provider: "api",
+    prompt: "标注摘要",
+    context: "",
+  });
+  await api.continueChatRun("doc", "chat", "run");
+  await api.undoAnnotation("doc");
+  const undoSessions = fetch.mock.calls.map(([, init]) =>
+    new Headers(init?.headers).get("X-NeoRead-Undo-Session"),
+  );
+  expect(undoSessions[0]).toBeTruthy();
+  expect(undoSessions).toEqual(Array(3).fill(undoSessions[0]));
+});

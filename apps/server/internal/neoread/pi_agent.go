@@ -591,8 +591,11 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				return GenerateResult{}, generationError(ErrorProtocol, "会话记录不一致，历史已保留")
 			}
 		}
-		current := *in.Chat
-		current.History = history
+		current := chatInput{
+			History: history, SessionID: in.Chat.SessionID, DocumentID: in.Chat.DocumentID,
+			Title: in.Chat.Title, Summary: in.Chat.Summary, CurrentText: in.Chat.CurrentText,
+			Question: in.Chat.Question, Skill: in.Chat.Skill, appliedInstructions: in.Chat.appliedInstructions,
+		}
 		instructions := chatInstructions
 		if useLibrary {
 			instructions = strings.ReplaceAll(instructions, "不使用工具、读取文件或运行命令。", "仅调用本轮提供的工具。")
@@ -605,7 +608,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 				instructions += "\n当前模型不能调用书库工具，不要声称已检索或读取书库。"
 			}
 		}
-		request.Prompt = current.legacyPromptWithInstructions(instructions) + readingLocationPrompt(current.ReadingLocation)
+		request.Prompt = current.legacyPromptWithInstructions(instructions) + readingLocationPrompt(in.Chat.ReadingLocation)
 		request.Entries = state.PiEntries
 		if cp := in.Chat.piResume; cp != nil {
 			if cp.Revision != "" {
@@ -848,7 +851,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if a == nil {
 			return []any{map[string]string{"type": "text", "text": `{"error":"tool_unavailable","message":"Document tools are unavailable in this session."}`}}, nil
 		}
-		v := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: "读取文档", Target: name, Status: "running", Work: in.Chat.hostToolTrace(args)}
+		v := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: documentToolTitle(name), Target: name, Status: "running", Work: in.Chat.hostToolTrace(args)}
 		if err := in.Chat.recordTool(v); err != nil {
 			return nil, err
 		}

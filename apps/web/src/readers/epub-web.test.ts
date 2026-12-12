@@ -731,6 +731,37 @@ it("keeps UTF-16 offsets correct across inline markup and trimmed block whitespa
   expect(reader.getSelection()?.text).toBe("words. Same words.");
   expect(reader.getSelection()?.location).toMatchObject({ start: 5, end: 23 });
 });
+it("jumps to a mid-chapter Agent annotation using its source or translated anchor", async () => {
+  await open();
+  const source = { ...b.location, start: 12, quote: "Next sentence." };
+  const translated = {
+    blockId: b.id,
+    sourceHash: "hash",
+    sentenceIndexes: [1],
+    start: 7,
+    end: 11,
+  };
+  const translation = {
+    ...translated,
+    ranges: [{ ...translated, quote: "下一句话", location: b.location }],
+  };
+
+  await reader.goTo(source);
+  expect(reader.getSelection()?.text).toBe("Next sentence.");
+  for (const location of [
+    { ...b.location, translation },
+    {
+      type: "epub" as const,
+      href: b.location.href,
+      quote: "下一句话",
+      translation,
+    },
+  ]) {
+    await reader.goTo(location);
+    expect(reader.getLocation()).toMatchObject({ ...b.location, translation });
+    expect(reader.getSelection()).toBeNull();
+  }
+});
 it("restores migrated chapter progress without writing on open", async () => {
   await open({
     type: "epub",

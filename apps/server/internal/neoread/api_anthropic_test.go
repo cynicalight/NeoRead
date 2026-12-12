@@ -82,11 +82,17 @@ func TestAnthropicDocumentRetrievalConversation(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Error(err)
 		}
-		if len(payload.Tools) > 0 || len(payload.System) == 0 {
-			t.Error("invalid retrieval payload")
-		}
-		if !strings.Contains(jsonText(payload.Messages), "first-turn-marker") {
-			t.Error("lost conversation history")
+		if calls == 1 {
+			if len(payload.Tools) != 1 || !strings.Contains(jsonText(payload.Tools), "neoread_probe") {
+				t.Error("missing tool capability probe")
+			}
+		} else {
+			if len(payload.Tools) > 0 || len(payload.System) == 0 {
+				t.Error("invalid retrieval payload")
+			}
+			if !strings.Contains(jsonText(payload.Messages), "first-turn-marker") {
+				t.Error("lost conversation history")
+			}
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, frame := range strings.Split(anthropicTestWire("answer"), "\n\n") {
@@ -116,7 +122,7 @@ func TestAnthropicDocumentRetrievalConversation(t *testing.T) {
 			t.Fatal(r.Body)
 		}
 	}
-	if calls != 2 {
+	if calls != 3 {
 		t.Fatalf("unexpected capability calls: %d", calls)
 	}
 	var raw string

@@ -635,6 +635,16 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   async goTo(location: DocumentLocation) {
     this.cancelBlockFocus();
     if (location.type !== "epub" || this.disposed) return;
+    // Older Agent annotations placed the source anchor only in the translation range.
+    const source = location.translation?.ranges?.[0]?.location;
+    if (
+      !location.blockId &&
+      !location.unresolved &&
+      source?.blockId &&
+      source.href === location.href
+    ) {
+      location = { ...location, ...source };
+    }
     const chapter = this.chapter(location.href);
     if (!chapter) throw new Error("该章节不属于当前书籍");
     const revision = ++this.navigation;

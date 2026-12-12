@@ -22,6 +22,7 @@ type toolCompletionMessage struct {
 	// Opaque provider continuation fields are excluded from generic message JSON.
 	ResponsesOutput []json.RawMessage    `json:"-"`
 	GeminiParts     []json.RawMessage    `json:"-"`
+	AnthropicBlocks []json.RawMessage    `json:"-"`
 	PageImages      []documentPageImage  `json:"readerPageImages,omitempty"`
 	Reasoning       string               `json:"reasoning_content,omitempty"`
 	Role            string               `json:"role"`
@@ -32,6 +33,7 @@ type toolCompletionMessage struct {
 type toolCompletionResult struct {
 	ResponsesOutput []json.RawMessage
 	GeminiParts     []json.RawMessage
+	AnthropicBlocks []json.RawMessage
 	Reasoning       string
 	Text            string
 	Calls           []completionToolCall
@@ -194,7 +196,7 @@ func readToolCompletionWithConnection(ctx context.Context, r io.Reader, c APICon
 				}
 				if !c.InvalidArguments {
 					c.Function.Arguments += part.Function.Arguments
-					if len(c.Function.Arguments) > 4096 {
+					if maxBytes := toolArgumentMaxBytes(c.Function.Name); maxBytes > 0 && len(c.Function.Arguments) > maxBytes {
 						c.InvalidArguments = true
 						c.Function.Arguments = "{}"
 					}
@@ -245,10 +247,7 @@ func toolCompletion(ctx context.Context, c APIConnection, req completionRequest,
 	applyOutputLimit(payload, endpoint.Protocol, req.MaxOutput)
 	switch endpoint.Protocol {
 	case "anthropic":
-		if len(tools) > 0 {
-			return toolCompletionResult{}, generationError(ErrorCapability, "Messages API 暂未适配文档工具调用")
-		}
-		return anthropicDocumentCompletion(ctx, c, payload, messages, callbacks...)
+		return anthropicDocumentCompletion(ctx, c, payload, wire, tools, callbacks...)
 	case "responses":
 		return responsesToolCompletion(ctx, c, payload, wire, tools, callbacks...)
 	case "gemini":
@@ -373,7 +372,7 @@ func streamAPIDocumentChat(ctx context.Context, c APIConnection, req completionR
 		if err != nil {
 			return GenerateResult{}, err
 		}
-		assistant := toolCompletionMessage{Role: "assistant", Content: response.Text, Calls: response.Calls, Reasoning: response.Reasoning, ResponsesOutput: response.ResponsesOutput, GeminiParts: response.GeminiParts}
+		assistant := toolCompletionMessage{Role: "assistant", Content: response.Text, Calls: response.Calls, Reasoning: response.Reasoning, ResponsesOutput: response.ResponsesOutput, GeminiParts: response.GeminiParts, AnthropicBlocks: response.AnthropicBlocks}
 		messages = append(messages, assistant)
 		a.conversationEvents = append(a.conversationEvents, assistant)
 		if len(response.Calls) == 0 {

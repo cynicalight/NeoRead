@@ -20,6 +20,27 @@ type markdownExportDocument struct {
 
 var archiveMarkdownParser = goldmark.New(goldmark.WithExtensions(extension.GFM)).Parser()
 
+func markdownNoteImageNames(markdown string) []string {
+	if !strings.Contains(markdown, "assets/") {
+		return nil
+	}
+	var names []string
+	seen := make(map[string]bool)
+	root := archiveMarkdownParser.Parse(text.NewReader([]byte(markdown)))
+	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if image, ok := node.(*ast.Image); entering && ok {
+			if name, local := strings.CutPrefix(string(image.Destination), "assets/"); local && !seen[name] {
+				if _, _, valid := parseNoteImageName(name); valid {
+					seen[name] = true
+					names = append(names, name)
+				}
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	return names
+}
+
 func originalArchiveMarkdown(title string, source translationInput, assets *exportSourceAssets) (string, bool) {
 	var out strings.Builder
 	fmt.Fprintf(&out, "# %s\n\n", strings.NewReplacer("\r", " ", "\n", " ").Replace(title))
@@ -80,37 +101,17 @@ func (s *Server) writeMarkdownArchive(file io.Writer, rootPath string, docs []ma
 			return err
 		}
 	}
-	if strings.Contains(notes, "assets/") {
-		root := archiveMarkdownParser.Parse(text.NewReader([]byte(notes)))
-		seen := make(map[string]struct{})
-		if err := ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-			image, ok := node.(*ast.Image)
-			if !entering || !ok {
-				return ast.WalkContinue, nil
-			}
-			path := string(image.Destination)
-			name, local := strings.CutPrefix(path, "assets/")
-			if !local {
-				return ast.WalkContinue, nil
-			}
-			if _, _, valid := parseNoteImageName(name); !valid {
-				return ast.WalkContinue, nil
-			}
-			if _, exists := seen[name]; exists {
-				return ast.WalkContinue, nil
-			}
-			seen[name] = struct{}{}
-			imageFile, _, err := s.openNoteImage(name)
-			if err != nil {
-				return ast.WalkStop, err
-			}
-			defer s.closeAttachmentBlob(imageFile)
-			entry, err := z.CreateHeader(&zip.FileHeader{Name: path, Method: zip.Store})
-			if err == nil {
-				_, err = io.Copy(entry, imageFile)
-			}
-			return ast.WalkContinue, err
-		}); err != nil {
+	for _, name := range markdownNoteImageNames(notes) {
+		imageFile, _, err := s.openNoteImage(name)
+		if err != nil {
+			return err
+		}
+		entry, err := z.CreateHeader(&zip.FileHeader{Name: "assets/" + name, Method: zip.Store})
+		if err == nil {
+			_, err = io.Copy(entry, imageFile)
+		}
+		s.closeAttachmentBlob(imageFile)
+		if err != nil {
 			return err
 		}
 	}
