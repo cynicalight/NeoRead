@@ -6255,6 +6255,177 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/research": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List research projects */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description List research projects */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ResearchCatalog"];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        put?: never;
+        /** Create research project */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ResearchProject"];
+                };
+            };
+            responses: {
+                /** @description Create research project */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ResearchProject"];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/research/{project}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save research project */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    project: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ResearchProject"];
+                };
+            };
+            responses: {
+                /** @description Save research project */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ResearchProject"];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        post?: never;
+        /** Delete research project */
+        delete: {
+            parameters: {
+                query: {
+                    version: number;
+                };
+                header?: never;
+                path: {
+                    project: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Delete research project */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/research/{project}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search selected project sources */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    project: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ResearchQuery"];
+                };
+            };
+            responses: {
+                /** @description Search selected project sources */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ResearchResults"];
+                    };
+                };
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/automations": {
         parameters: {
             query?: never;
@@ -7312,6 +7483,49 @@ export interface components {
             status: "queued" | "applied" | "not-applied";
             /** Format: date-time */
             createdAt?: string;
+        };
+        ResearchProject: {
+            id?: string;
+            version?: number;
+            name: string;
+            criteria: string;
+            documentIds: string[];
+            questions: components["schemas"]["ResearchQuestion"][];
+            memories: components["schemas"]["ResearchMemory"][];
+        };
+        ResearchQuestion: {
+            id: string;
+            text: string;
+            paused: boolean;
+        };
+        ResearchMemory: {
+            id: string;
+            /** @enum {string} */
+            kind: "rule" | "finding" | "hypothesis";
+            text: string;
+            source?: components["schemas"]["ResearchHit"];
+        };
+        ResearchHit: {
+            documentId: string;
+            revision: string;
+            blockId: string;
+            text: string;
+            label: string;
+            location: Record<string, never>;
+        };
+        ResearchCatalog: {
+            projects: components["schemas"]["ResearchProject"][];
+            revisions: {
+                [key: string]: string;
+            };
+        };
+        ResearchQuery: {
+            version: number;
+            query: string;
+        };
+        ResearchResults: {
+            hits: components["schemas"]["ResearchHit"][];
+            waiting: number;
         };
         WorkbenchArtifact: {
             id: string;

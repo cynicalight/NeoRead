@@ -94,6 +94,43 @@ export type EPUBLocation = {
   quote?: string;
 };
 export type DocumentLocation = PDFLocation | EPUBLocation;
+
+export interface ResearchHit {
+  documentId: string;
+  revision: string;
+  blockId: string;
+  text: string;
+  label: string;
+  location: DocumentLocation;
+}
+export interface ResearchMemory {
+  id: string;
+  kind: "rule" | "hypothesis" | "finding";
+  text: string;
+  source?: ResearchHit;
+}
+export interface ResearchQuestion {
+  id: string;
+  text: string;
+  paused: boolean;
+}
+export interface ResearchProject {
+  id: string;
+  version: number;
+  name: string;
+  criteria: string;
+  documentIds: string[];
+  questions: ResearchQuestion[];
+  memories: ResearchMemory[];
+}
+export interface ResearchCatalog {
+  projects: ResearchProject[];
+  revisions: Record<string, string>;
+}
+export interface ResearchResults {
+  hits: ResearchHit[];
+  waiting: number;
+}
 export type DocumentCategory = "book" | "article" | "paper";
 /** Books and papers are separate libraries; large PDFs require confirmation. */
 export type LibraryMode = "books" | "papers";

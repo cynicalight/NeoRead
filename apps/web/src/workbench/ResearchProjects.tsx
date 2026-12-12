@@ -1,0 +1,762 @@
+import { useEffect, useState, useRef } from "react";
+import {
+  BookOpen,
+  ChevronRight,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
+import { api } from "@neoread/api";
+import type {
+  Document,
+  ResearchCatalog,
+  ResearchHit,
+  ResearchMemory,
+  ResearchProject,
+  ResearchQuestion,
+  ResearchResults,
+} from "@neoread/core";
+import { Button } from "@neoread/ui/components/button";
+import { Checkbox } from "@neoread/ui/components/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from "@neoread/ui/components/dialog";
+import { Input } from "@neoread/ui/components/input";
+import { Textarea } from "@neoread/ui/components/textarea";
+import { toast } from "sonner";
+import { openLinkTarget } from "../store";
+import { WorkbenchSelect } from "./WorkbenchSelect";
+import type { WorkbenchDraft } from "./WorkbenchComposer";
+
+const labels = { rule: "研究约定", hypothesis: "假设", finding: "已核对" };
+function available(
+  p: ResearchProject,
+  docs: Document[],
+  revisions: Record<string, string>,
+  hit: ResearchHit,
+) {
+  return (
+    p.documentIds.includes(hit.documentId) &&
+    revisions[hit.documentId] === hit.revision &&
+    docs.some((d) => d.id === hit.documentId && !d.deletedAt)
+  );
+}
+export function researchDraft(
+  p: ResearchProject,
+  docs: Document[],
+  revisions: Record<string, string>,
+  question: string,
+): WorkbenchDraft {
+  const sources = docs.filter(
+    (d) => !d.deletedAt && p.documentIds.includes(d.id),
+  );
+  if (!sources.length || sources.length !== p.documentIds.length)
+    throw Error("请先检查项目资料，移除已不可用的文档");
+  const context = p.memories.flatMap((m) => {
+    const h = m.source;
+    if (h && !available(p, docs, revisions, h)) return [];
+    const title = h && sources.find((d) => d.id === h.documentId)?.title;
+    return [
+      `- ${labels[m.kind]} · ${m.text}${h ? `（《${title}》${h.label}）` : ""}`,
+    ];
+  });
+  return {
+    libraries: [...new Set(sources.map((d) => d.library))],
+    documentIds: p.documentIds,
+    prompt: [
+      question,
+      `研究项目 · ${p.name}`,
+      p.criteria,
+      ...context,
+      "请只依据所选资料作答，引用原文并标明出处。区分已有判断、假设和新证据。",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+  };
+}
+type Edit =
+  | { mode: "project"; value: ResearchProject }
+  | { mode: "question"; value: ResearchQuestion }
+  | { mode: "memory"; value: ResearchMemory }
+  | { mode: "delete"; value: ResearchProject };
+const empty: ResearchProject = {
+  id: "",
+  name: "",
+  criteria: "",
+  documentIds: [],
+  memories: [],
+  questions: [],
+  version: 0,
+};
+function upsert<T extends { id: string }>(list: T[], item: T) {
+  return list.some((i) => i.id === item.id)
+    ? list.map((i) => (i.id === item.id ? item : i))
+    : [...list, item];
+}
+
+export function ResearchProjects({
+  documents,
+  onAsk,
+}: {
+  documents: Document[];
+  onAsk: (p: ResearchProject, draft: WorkbenchDraft, revisions: Record<string,string>) => void;
+}) {
+  const [data, setData] = useState<ResearchCatalog>();
+  const [selected, select] = useState("");
+  const [error, setError] = useState("");
+  const [reload, refresh] = useState(0);
+  const [edit, setEdit] = useState<Edit>();
+  const [busy, setBusy] = useState(false);
+  const p =
+    data?.projects.find((item) => item.id === selected) ?? data?.projects[0];
+  useEffect(() => {
+    const c = new AbortController();
+    api
+      .researchProjects(c.signal)
+      .then((value) => {
+        if (!c.signal.aborted) {
+          setData(value);
+          setError("");
+        }
+      })
+      .catch((e: Error) => {
+        if (!c.signal.aborted) setError(e.message);
+      });
+    return () => c.abort();
+  }, [reload]);
+  async function save(next: ResearchProject, remove = false) {
+    setBusy(true);
+    try {
+      if (remove) {
+        await api.deleteResearch(next);
+        select("");
+      } else {
+        const saved = await api.saveResearch(next);
+        select(saved.id);
+        setData(
+          (old) => old && { ...old, projects: upsert(old.projects, saved) },
+        );
+      }
+      setEdit(undefined);
+      refresh((i) => i + 1);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="workbench-island" aria-label="研究项目">
+      <header className="workbench-header border-b">
+        <h2 className="shrink-0 text-sm font-medium">研究项目</h2>
+        <div className="flex min-w-0 items-center gap-2">
+          {data && p && (
+            <WorkbenchSelect
+              label="切换项目"
+              size="sm"
+              value={p.id}
+              options={data.projects.map(
+                (item) => [item.id, item.name] as const,
+              )}
+              onChange={select}
+              disabled={busy}
+            />
+          )}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => refresh((i) => i + 1)}
+          >
+            刷新
+          </Button>
+          <Button
+            size="sm"
+            disabled={!data || busy}
+            onClick={() => setEdit({ mode: "project", value: empty })}
+          >
+            <Plus />
+            新建项目
+          </Button>
+        </div>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-3xl space-y-6 px-6 py-7 text-sm">
+          {error ? (
+            <p role="alert">{error}</p>
+          ) : !data ? (
+            <p role="status">正在读取项目…</p>
+          ) : !p ? (
+            <div className="grid justify-items-center gap-3 py-24 text-center">
+              <BookOpen className="size-7 text-muted-foreground" />
+              <h3 className="font-medium">想持续研究什么问题？</h3>
+              <p className="text-muted-foreground">
+                新建项目，选好要读的文章，再记录问题和证据。
+              </p>
+            </div>
+          ) : (
+            <Project
+              key={p.id}
+              {...{ p, documents, edit: setEdit, save, busy, onAsk }}
+              revisions={data.revisions}
+            />
+          )}
+        </div>
+      </div>
+      {edit && (
+        <Editor
+          {...{ edit, documents, busy }}
+          close={() => setEdit(undefined)}
+          submit={(item) => {
+            if (item.mode === "project" || item.mode === "delete")
+              void save(item.value, item.mode === "delete");
+            else if (p)
+              void save(
+                item.mode === "question"
+                  ? { ...p, questions: upsert(p.questions, item.value) }
+                  : { ...p, memories: upsert(p.memories, item.value) },
+              );
+          }}
+          remove={
+            p
+              ? () => {
+                  if (edit.mode === "memory")
+                    void save({
+                      ...p,
+                      memories: p.memories.filter(
+                        (m) => m.id !== edit.value.id,
+                      ),
+                    });
+                  if (edit.mode === "question")
+                    void save({
+                      ...p,
+                      questions: p.questions.filter(
+                        (q) => q.id !== edit.value.id,
+                      ),
+                    });
+                }
+              : undefined
+          }
+          existing={
+            !!p &&
+            [...p.questions, ...p.memories].some((i) => i.id === edit.value.id)
+          }
+        />
+      )}
+    </section>
+  );
+}
+
+function Project({
+  p,
+  documents,
+  revisions,
+  edit,
+  save,
+  busy,
+  onAsk,
+}: {
+  p: ResearchProject;
+  documents: Document[];
+  revisions: Record<string, string>;
+  edit: (e: Edit) => void;
+  save: (p: ResearchProject) => Promise<void>;
+  busy: boolean;
+  onAsk: (p: ResearchProject, draft: WorkbenchDraft, revisions: Record<string,string>) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [results, setResults] = useState<ResearchResults>();
+  const [searching, setSearching] = useState(false);
+  const abort = useRef<AbortController | undefined>(undefined);
+  useEffect(() => {
+    setResults(undefined);
+    setSearching(false);
+    return () => abort.current?.abort();
+  }, [p.version]);
+  const title = (id: string) =>
+    documents.find((d) => d.id === id && !d.deletedAt)?.title;
+  const configure = () => edit({ mode: "project", value: p });
+  async function search(text: string) {
+    abort.current?.abort();
+    const c = (abort.current = new AbortController());
+    setQuery(text);
+    setResults(undefined);
+    setSearching(true);
+    try {
+      const value = await api.searchResearch(p, text, c.signal);
+      if (!c.signal.aborted) setResults(value);
+    } catch (e) {
+      if (!c.signal.aborted) toast.error((e as Error).message);
+    } finally {
+      if (!c.signal.aborted) setSearching(false);
+    }
+  }
+  function ask(question: string) {
+    try {
+      onAsk(p, researchDraft(p, documents, revisions, question), revisions);
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  }
+  function link(h: ResearchHit) {
+    const ok = available(p, documents, revisions, h);
+    return (
+      <Button
+        variant="link"
+        size="xs"
+        className="max-w-full px-0"
+        disabled={!ok}
+        onClick={() =>
+          void openLinkTarget({ id: h.documentId, location: h.location })
+            .then((open) => {
+              if (!open) toast.error("原文已不可用");
+            })
+            .catch((e) => toast.error(e.message))
+        }
+      >
+        <BookOpen />
+        <span className="truncate">
+          {title(h.documentId) || "资料不可用"} · {h.label || "原文"}
+        </span>
+        {ok ? <ChevronRight /> : "待复核"}
+      </Button>
+    );
+  }
+  return (
+    <>
+      <div>
+        <div className="flex items-center gap-2">
+          <h2 className="min-w-0 flex-1 truncate text-xl font-semibold">
+            {p.name}
+          </h2>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={configure}
+          >
+            管理资料 · {p.documentIds.length}
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="删除项目"
+            disabled={busy}
+            onClick={() => edit({ mode: "delete", value: p })}
+          >
+            <Trash2 />
+          </Button>
+        </div>
+        {p.criteria && (
+          <p className="mt-2 whitespace-pre-wrap text-muted-foreground wrap-anywhere">
+            {p.criteria}
+          </p>
+        )}
+        {p.documentIds.some((id) => !title(id)) && (
+          <p role="alert" className="mt-2 text-destructive">
+            部分资料已移除，请在管理资料中更新范围
+          </p>
+        )}
+      </div>
+      <section>
+        <div className="flex items-center justify-between">
+          <h3 className="font-medium">关注的问题</h3>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() =>
+              edit({
+                mode: "question",
+                value: { id: crypto.randomUUID(), text: "", paused: false },
+              })
+            }
+          >
+            <Plus />
+            添加问题
+          </Button>
+        </div>
+        {p.questions.length === 0 && (
+          <p className="text-muted-foreground">
+            写下要验证的判断，或粘贴阅读时留下的问题。
+          </p>
+        )}
+        {p.questions.map((q) => (
+          <div
+            key={q.id}
+            className="flex flex-wrap items-center gap-1 border-b py-2 last:border-b-0"
+          >
+            <button
+              className="min-w-40 flex-1 text-left wrap-anywhere hover:underline"
+              disabled={busy}
+              onClick={() => edit({ mode: "question", value: q })}
+            >
+              {q.paused && "已暂停 · "}
+              {q.text}
+            </button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              disabled={busy}
+              aria-label={q.paused ? "继续关注" : "暂停关注"}
+              onClick={() =>
+                void save({
+                  ...p,
+                  questions: upsert(p.questions, { ...q, paused: !q.paused }),
+                })
+              }
+            >
+              {q.paused ? <Play /> : <Pause />}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!p.documentIds.length}
+              onClick={() => void search(q.text)}
+            >
+              查原文
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={!p.documentIds.length || busy}
+              onClick={() => ask(q.text)}
+            >
+              新会话提问
+            </Button>
+          </div>
+        ))}
+      </section>
+      <section>
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (query.trim()) void search(query);
+          }}
+        >
+          <Input
+            aria-label="检索项目原文"
+            placeholder="在项目资料中查找原文"
+            value={query}
+            maxLength={500}
+            onChange={(e) => {
+              abort.current?.abort();
+              setSearching(false);
+              setQuery(e.target.value);
+              setResults(undefined);
+            }}
+          />
+          <Button
+            size="sm"
+            type="submit"
+            disabled={!p.documentIds.length || !query.trim() || searching}
+          >
+            <Search />
+            {searching ? "检索中" : "检索"}
+          </Button>
+        </form>
+        {results && (
+          <div className="mt-3 space-y-3" aria-live="polite">
+            <p className="text-xs text-muted-foreground">
+              {results.hits.length
+                ? `找到 ${results.hits.length} 段原文`
+                : "未找到相关段落"}
+              {results.waiting > 0 && ` · ${results.waiting} 份资料暂不可检索`}
+            </p>
+            {results.hits.map((h) => (
+              <article
+                key={h.documentId + h.blockId}
+                className="border-l-2 pl-3"
+              >
+                <p className="max-h-40 overflow-y-auto whitespace-pre-wrap wrap-anywhere">
+                  {h.text}
+                </p>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <div className="min-w-0">{link(h)}</div>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      edit({
+                        mode: "memory",
+                        value: {
+                          id: crypto.randomUUID(),
+                          kind: "finding",
+                          text: "",
+                          source: h,
+                        },
+                      })
+                    }
+                  >
+                    记录证据
+                  </Button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+      <section>
+        <div className="flex items-center justify-between">
+          <h3 className="font-medium">项目记忆</h3>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={busy}
+            onClick={() =>
+              edit({
+                mode: "memory",
+                value: { id: crypto.randomUUID(), kind: "rule", text: "" },
+              })
+            }
+          >
+            <Plus />
+            添加记忆
+          </Button>
+        </div>
+        {!p.memories.length && (
+          <p className="text-muted-foreground">
+            可以记录研究约定、假设，或从原文保存证据。
+          </p>
+        )}
+        {p.memories.map((m) => (
+          <article key={m.id} className="border-b py-3 last:border-b-0">
+            <div className="flex items-start gap-3">
+              <span className="shrink-0 rounded bg-muted px-1.5 py-1 text-xs">
+                {labels[m.kind]}
+              </span>
+              <p className="flex-1 whitespace-pre-wrap wrap-anywhere">
+                {m.text}
+              </p>
+              <Button
+                aria-label="编辑记忆"
+                variant="ghost"
+                size="icon-sm"
+                disabled={busy}
+                onClick={() => edit({ mode: "memory", value: m })}
+              >
+                <Pencil />
+              </Button>
+            </div>
+            {m.source && (
+              <details className="mt-1 text-xs text-muted-foreground">
+                <summary className="cursor-pointer">
+                  查看摘录
+                  {!available(p, documents, revisions, m.source) &&
+                    " · 待复核，提问时不引用"}
+                </summary>
+                <blockquote className="mt-2 whitespace-pre-wrap wrap-anywhere">
+                  {m.source.text}
+                </blockquote>
+                {link(m.source)}
+              </details>
+            )}
+          </article>
+        ))}
+      </section>
+    </>
+  );
+}
+
+function Editor({
+  edit,
+  existing,
+  busy,
+  documents,
+  submit,
+  remove,
+  close,
+}: {
+  edit: Edit;
+  existing: boolean;
+  busy: boolean;
+  documents: Document[];
+  submit: (e: Edit) => void;
+  remove?: () => void;
+  close: () => void;
+}) {
+  const [item, set] = useState(edit);
+  const [query, filter] = useState("");
+  const [confirm, confirmRemoval] = useState(false);
+  const chosen = item.mode === "project" ? item.value.documentIds : [];
+  const matches = documents
+    .filter(
+      (d) =>
+        !d.deletedAt &&
+        !chosen.includes(d.id) &&
+        [d.title, d.author, ...d.tags]
+          .join(" ")
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+    )
+    .slice(0, 40);
+  const title =
+    item.mode === "delete"
+      ? "删除研究项目"
+      : item.mode === "project"
+        ? item.value.id
+          ? "项目设置"
+          : "新建研究项目"
+        : item.mode === "question"
+          ? "研究问题"
+          : "项目记忆";
+  const disabled =
+    item.mode === "project"
+      ? !item.value.name.trim()
+      : item.mode === "delete"
+        ? false
+        : !item.value.text.trim();
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !busy) close();
+      }}
+    >
+      <DialogContent className="max-h-[85vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        {item.mode === "delete" ? (
+          <p className="text-sm wrap-anywhere">
+            删除「{item.value.name}」及其研究问题和记忆？书库里的原文会保留。
+          </p>
+        ) : item.mode === "project" ? (
+          <>
+            <Input
+              autoFocus
+              placeholder="项目名称"
+              aria-label="项目名称"
+              maxLength={120}
+              value={item.value.name}
+              onChange={(e) =>
+                set({ ...item, value: { ...item.value, name: e.target.value } })
+              }
+            />
+            <Textarea
+              placeholder="研究目标、比较条件或排除标准"
+              aria-label="研究目标"
+              value={item.value.criteria}
+              onChange={(e) =>
+                set({
+                  ...item,
+                  value: { ...item.value, criteria: e.target.value },
+                })
+              }
+            />
+            <div className="text-sm">项目资料 · {chosen.length} / 32</div>
+            <Input
+              aria-label="搜索资料"
+              placeholder="搜索标题、作者或标签"
+              value={query}
+              onChange={(e) => filter(e.target.value)}
+            />
+            <div className="max-h-56 overflow-y-auto">
+              {[...chosen, ...matches.map((d) => d.id)].map((id) => (
+                <label
+                  key={id}
+                  className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-accent"
+                >
+                  <Checkbox
+                    checked={chosen.includes(id)}
+                    disabled={chosen.length >= 32 && !chosen.includes(id)}
+                    onCheckedChange={(add) =>
+                      set({
+                        ...item,
+                        value: {
+                          ...item.value,
+                          documentIds: add
+                            ? [...chosen, id]
+                            : chosen.filter((k) => k !== id),
+                        },
+                      })
+                    }
+                  />
+                  <span className="truncate">
+                    {documents.find((d) => d.id === id)?.title ||
+                      "已移除的资料"}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </>
+        ) : (
+          <>
+            {item.mode === "memory" &&
+              (item.value.source ? (
+                <blockquote className="max-h-44 overflow-y-auto border-l-2 pl-3 text-sm text-muted-foreground wrap-anywhere">
+                  {item.value.source.text}
+                </blockquote>
+              ) : (
+                <WorkbenchSelect
+                  label="记忆类型"
+                  options={[
+                    ["rule", "研究约定"],
+                    ["hypothesis", "假设"],
+                  ]}
+                  value={item.value.kind}
+                  onChange={(kind) =>
+                    set({ ...item, value: { ...item.value, kind } })
+                  }
+                />
+              ))}
+            <Textarea
+              autoFocus
+              aria-label={title}
+              maxLength={item.mode === "question" ? 500 : 4000}
+              placeholder={
+                item.mode === "question"
+                  ? "想持续跟进什么问题？"
+                  : "写下自己的判断和适用条件"
+              }
+              value={item.value.text}
+              onChange={(e) =>
+                set(
+                  item.mode === "question"
+                    ? {
+                        ...item,
+                        value: { ...item.value, text: e.target.value },
+                      }
+                    : {
+                        ...item,
+                        value: { ...item.value, text: e.target.value },
+                      },
+                )
+              }
+            />
+          </>
+        )}
+        <DialogFooter>
+          {existing && (
+            <Button
+              className="mr-auto"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => (confirm ? remove?.() : confirmRemoval(true))}
+            >
+              {confirm ? "确认删除" : "删除"}
+            </Button>
+          )}
+          <Button variant="outline" disabled={busy} onClick={close}>
+            取消
+          </Button>
+          <Button
+            disabled={busy || disabled}
+            variant={item.mode === "delete" ? "destructive" : "default"}
+            onClick={() => submit(item)}
+          >
+            {item.mode === "delete" ? "确认删除" : "保存"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

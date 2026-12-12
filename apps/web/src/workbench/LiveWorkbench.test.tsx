@@ -46,6 +46,7 @@ vi.mock("@neoread/api", async (importOriginal) => {
       renameChatWorkspace: vi.fn(),
       archiveChatWorkspaceSessions: vi.fn(),
       removeChatWorkspace: vi.fn(),
+      researchProjects: vi.fn(),
       workbenchArtifacts: vi.fn(async () => []),
       workbenchArtifact: vi.fn(),
       workbenchArtifactFile: vi.fn(),
@@ -395,6 +396,28 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar") {
   };
   return { host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
 }
+
+it("starts research with explicit sources without replacing a scratch draft", async () => {
+  const { mount, click, composerInput, typeMessage, button } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ id: "d", title: "VideoMAE" })] });
+  vi.mocked(api.researchProjects).mockResolvedValue({
+    revisions: { d: "r1" },
+    projects: [{
+      id: "p", version: 1, name: "Video", criteria: "Same model",
+      documentIds: ["d"], memories: [],
+      questions: [{ id: "q", text: "Does recall improve?", paused: false }],
+    }],
+  });
+  await mount();
+  await typeMessage("unfinished");
+  await click("研究项目");
+  await click("新会话提问");
+  expect(composerInput().value).toContain("Does recall improve?");
+  expect(button("指定文档")).toBeUndefined();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  await click("在默认工作区新建会话");
+  expect(composerInput().value).toBe("unfinished");
+});
 
 it("registers a workspace independently and sends a global task in its group", async () => {
   const { host, button, click, clickMenuItem, activeDraftRow, send, openSettings, openAbout, sessionId, mount } = workbenchScenario("create");
