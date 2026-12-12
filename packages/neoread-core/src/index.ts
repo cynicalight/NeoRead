@@ -94,6 +94,64 @@ export type EPUBLocation = {
   quote?: string;
 };
 export type DocumentLocation = PDFLocation | EPUBLocation;
+
+export interface ResearchHit {
+  documentId: string;
+  revision: string;
+  blockId: string;
+  text: string;
+  label: string;
+  location: DocumentLocation;
+}
+export interface ResearchRevision {
+  kind: "rule" | "hypothesis" | "finding";
+  text: string;
+  source?: ResearchHit;
+  replacedAt: string;
+  reason?: string;
+}
+export interface ResearchMemory {
+  history?: ResearchRevision[];
+  reason?: string;
+  id: string;
+  kind: "rule" | "hypothesis" | "finding";
+  text: string;
+  source?: ResearchHit;
+}
+export interface ResearchDiscovery {
+  id: string;
+  questionId: string;
+  projectId: string;
+  checkedAt: string;
+  hit: ResearchHit;
+}
+export interface ResearchQuestion {
+  terms?: string;
+  id: string;
+  text: string;
+  paused: boolean;
+}
+export interface ResearchProject {
+  folder?: string;
+  id: string;
+  version: number;
+  name: string;
+  criteria: string;
+  documentIds: string[];
+  semantic?: boolean;
+  questions: ResearchQuestion[];
+  memories: ResearchMemory[];
+}
+export interface ResearchCatalog {
+  modelReady?: boolean;
+  projects: ResearchProject[];
+  revisions: Record<string, string>;
+}
+export interface ResearchResults {
+  semantic?: "ready" | "partial" | "unavailable";
+  hits: ResearchHit[];
+  waiting: number;
+}
 export type DocumentCategory = "book" | "article" | "paper";
 /** Books and papers are separate libraries; large PDFs require confirmation. */
 export type LibraryMode = "books" | "papers";

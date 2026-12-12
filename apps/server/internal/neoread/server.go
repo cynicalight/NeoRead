@@ -52,6 +52,7 @@ type Server struct {
 	annotationSubscribers  map[string]map[chan struct{}]struct{}
 	annotationHistory      []annotationChange
 	corpusMu               sync.Mutex
+	embeddingMu            sync.Mutex
 	overviewMu             sync.Mutex
 	overviewActive         map[string]context.CancelFunc
 	Store                  *Store
@@ -261,6 +262,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/chat-workspaces/{workspace}", s.renameChatWorkspace)
 	mux.HandleFunc("POST /api/chat-workspaces/{workspace}/archive-sessions", s.archiveChatWorkspaceSessions)
 	mux.HandleFunc("DELETE /api/chat-workspaces/{workspace}", s.removeChatWorkspace)
+	mux.HandleFunc("GET /api/workbench/research/discoveries", s.listDiscoveries)
+	mux.HandleFunc("DELETE /api/workbench/research/discoveries/{discovery}", s.dismissDiscovery)
+	mux.HandleFunc("GET /api/workbench/research", s.listResearch)
+	mux.HandleFunc("POST /api/workbench/research", s.saveResearch)
+	mux.HandleFunc("POST /api/workbench/research/model", s.installResearchModel)
+	mux.HandleFunc("PUT /api/workbench/research/{project}", s.saveResearch)
+	mux.HandleFunc("DELETE /api/workbench/research/{project}", s.deleteResearch)
+	mux.HandleFunc("POST /api/workbench/research/{project}/search", s.searchResearch)
 	mux.HandleFunc("GET /api/workbench/artifacts", s.listWorkbenchArtifacts)
 	mux.HandleFunc("POST /api/workbench/artifacts", s.saveWorkbenchArtifact)
 	mux.HandleFunc("GET /api/workbench/artifacts/{artifact}", s.getWorkbenchArtifact)
