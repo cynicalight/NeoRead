@@ -1046,6 +1046,33 @@
                                       "maxLength": 80,
                                       "pattern": "^[a-z][a-z0-9_.-]{0,79}$",
                                     },
+                                  "operation":
+                                    {
+                                      "type": "string",
+                                      "enum": ["rename", "remove"],
+                                    },
+                                  "reasonCode":
+                                    {
+                                      "type": "string",
+                                      "enum":
+                                        [
+                                          "invalid_response",
+                                          "change_failed",
+                                          "preferences_failed",
+                                        ],
+                                    },
+                                  "documentsRefresh":
+                                    {
+                                      "type": "string",
+                                      "enum":
+                                        ["reloaded", "superseded", "failed"],
+                                    },
+                                  "trashRefresh":
+                                    {
+                                      "type": "string",
+                                      "enum":
+                                        ["reloaded", "superseded", "failed"],
+                                    },
                                   "detail":
                                     { "type": "string", "maxLength": 512 },
                                   "stack":
@@ -1059,6 +1086,24 @@
                                   "status": { "type": "number", "minimum": 0 },
                                   "durationMs":
                                     { "type": "number", "minimum": 0 },
+                                },
+                              "if":
+                                {
+                                  "properties":
+                                    {
+                                      "event":
+                                        { "const": "paper.tag_change.failed" },
+                                    },
+                                },
+                              "else":
+                                {
+                                  "properties":
+                                    {
+                                      "operation": false,
+                                      "reasonCode": false,
+                                      "documentsRefresh": false,
+                                      "trashRefresh": false,
+                                    },
                                 },
                             },
                         },
@@ -5380,11 +5425,12 @@
                               "properties":
                                 {
                                   "from": { "type": "string", "minLength": 1 },
+                                  "preferences": { "type": "object", "additionalProperties": true, "description": "With expectedDocumentIds and to, persist the paper library preferences (smart categories using the new name) in the same transaction." },
                                   "expectedDocumentIds":
                                     {
                                       "type": "array",
                                       "items": { "type": "string" },
-                                      "description": "For paper tag removal, return 409 without changing any document if the affected document IDs differ from the preview.",
+                                      "description": "For confirmed paper tag changes, return 409 if the affected document IDs differ from the preview or the new tag name is already in use.",
                                     },
                                   "to":
                                     {

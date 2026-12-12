@@ -282,6 +282,22 @@ export const useReaderStore = create<{
     set((state) => ({ theme: { ...state.theme, ...patch } })),
 }));
 let libraryRevision = 0;
+const unverifiedTagIds = new Set<string>();
+
+export function invalidateDocumentTags(ids: string[]) {
+  // A read started before the failed write cannot confirm whether it committed.
+  ++libraryRevision;
+  for (const id of ids) unverifiedTagIds.add(id);
+}
+
+export async function verifyDocumentTags(ids: Set<string>) {
+  const needsReload = () =>
+    unverifiedTagIds.size > 0 && [...ids].some((id) => unverifiedTagIds.has(id));
+  if (!needsReload()) return true;
+  await refreshLibrary().catch(() => {});
+  return !needsReload();
+}
+
 export function forgetLibraryDocuments(ids: string[]) {
   ++libraryRevision;
   forgetProgress(ids);
@@ -291,8 +307,10 @@ export function forgetLibraryDocuments(ids: string[]) {
 export async function refreshLibrary() {
   const revision = ++libraryRevision;
   const documents = await api.documents();
-  if (revision === libraryRevision)
-    useReaderStore.getState().setDocuments(documents);
+  if (revision !== libraryRevision) return false;
+  unverifiedTagIds.clear();
+  useReaderStore.getState().setDocuments(documents);
+  return true;
 }
 export async function refreshAIConfig() {
   const before = useReaderStore.getState().aiConfig;
@@ -316,45 +334,64 @@ export async function loadLibraryPreferences() {
   });
 }
 let preferenceWrite = Promise.resolve();
-let pendingFolderMove: Promise<void> | undefined;
-/** Apply locally at once; writes are serialized so the last change wins. */
+let pendingMigration: Promise<void> | undefined;
+// A failed migration may still have committed. If reloading failed too, older
+// snapshots must not be saved until the server's preferences are reloaded.
+let unverifiedPreferences = false;
+
+/** Finish any migration and recover its server-side result before using the rules. */
+export function verifyLibraryPreferences(): Promise<void> {
+  if (!unverifiedPreferences) return pendingMigration ?? Promise.resolve();
+  preferenceWrite = preferenceWrite.catch(() => {}).then(async () => {
+    if (!unverifiedPreferences) return;
+    const persisted = await api.libraryPreferences();
+    useReaderStore.getState().setLibraryPreferences(persisted);
+    unverifiedPreferences = false;
+  });
+  return preferenceWrite;
+}
+
+/**
+ * Apply locally at once; writes are serialized so the last change wins.
+ * `migrate` saves the affected library preferences with a server-side label change.
+ */
 export function updateLibraryPreferences(
   patch: Partial<LibraryPreferences>,
-  move?: { library: LibraryMode; from: string; to?: string },
+  migrate?: (preferences: LibraryPreferences) => Promise<unknown>,
 ) {
+  // The caller built this patch from stale preferences. Reload before accepting a retry.
+  if (unverifiedPreferences)
+    return verifyLibraryPreferences().then(() => {
+      throw new Error("书库设置已从服务器重新载入，请重试");
+    });
   const state = useReaderStore.getState();
   const next = { ...state.libraryPreferences, ...patch };
   state.setLibraryPreferences(next);
-  // Later snapshots can contain the optimistic tree. Only persist them if its
-  // folder migration commits too.
-  const dependency = pendingFolderMove;
+  // Later snapshots can contain the optimistic change. Only persist them if its
+  // migration commits too.
+  const dependency = pendingMigration;
   preferenceWrite = preferenceWrite
     .catch(() => {})
     .then(async () => {
       await dependency;
-      if (move)
-        await api.changeLibraryFolder(
-          move.library,
-          move.from,
-          move.to,
-          next[move.library],
-        );
+      if (migrate) await migrate(next);
       else await api.saveLibraryPreferences(next);
     });
-  if (move) {
+  if (migrate) {
     const migration = preferenceWrite
       .catch(async (error) => {
         state.setLibraryPreferences(state.libraryPreferences);
         // A lost response may follow a successful commit.
         const persisted = await api.libraryPreferences().catch(() => null);
+        unverifiedPreferences = !persisted;
         if (persisted) state.setLibraryPreferences(persisted);
         await refreshLibrary().catch(() => {});
         throw error;
       })
       .finally(() => {
-        if (pendingFolderMove === migration) pendingFolderMove = undefined;
+        if (pendingMigration === migration) pendingMigration = undefined;
       });
-    preferenceWrite = pendingFolderMove = migration;
+    preferenceWrite = pendingMigration = migration;
   }
   return preferenceWrite;
 }
@@ -364,7 +401,9 @@ export async function refreshTrash() {
   const revision = ++trashRevision;
   const state = useReaderStore.getState();
   const trash = await api.trash(libraryMode(state.libraryPreferences));
-  if (revision === trashRevision) useReaderStore.getState().setTrash(trash);
+  if (revision !== trashRevision) return false;
+  useReaderStore.getState().setTrash(trash);
+  return true;
 }
 type ReaderLinkTarget = NeoReadLinkTarget & { location?: DocumentLocation };
 

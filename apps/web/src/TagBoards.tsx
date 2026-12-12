@@ -50,8 +50,6 @@ import {
   initialFilters,
   libraryTags,
   matchTagBoard,
-  sameTag,
-  tagKey,
 } from "./library";
 
 export function TagBoards({
@@ -123,11 +121,12 @@ export function TagBoards({
   const changed =
     active &&
     (active.match !== match ||
-      JSON.stringify(active.tags.map(tagKey).sort()) !==
+      JSON.stringify(active.tags.map((t) => t.toLowerCase()).sort()) !==
         JSON.stringify([...tags].sort()));
   const options = libraryTags(documents);
   for (const tag of [...tags, ...(editor?.tags ?? [])])
-    if (!options.some((t) => sameTag(t, tag))) options.push(tag);
+    if (!options.some((t) => t.toLowerCase() === tag.toLowerCase()))
+      options.push(tag);
   const filtered = filterDocuments(
     matchTagBoard(documents, { tags, match }),
     query,
@@ -135,7 +134,7 @@ export function TagBoards({
   );
   const choose = (board: TagBoard) => {
     setActiveId(board.id);
-    setTags(board.tags.map(tagKey));
+    setTags(board.tags.map((t) => t.toLowerCase()));
     setMatch(board.match);
   };
   const reset = () => {
@@ -202,7 +201,7 @@ export function TagBoards({
       <SelectContent>
         {options.length ? (
           options.map((tag) => (
-            <SelectItem key={tagKey(tag)} value={tagKey(tag)}>
+            <SelectItem key={tag.toLowerCase()} value={tag.toLowerCase()}>
               {tag}
             </SelectItem>
           ))
@@ -289,7 +288,7 @@ export function TagBoards({
                               onClick={() =>
                                 setEditor({
                                   ...board,
-                                  tags: board.tags.map(tagKey),
+                                  tags: board.tags.map((t) => t.toLowerCase()),
                                 })
                               }
                             >
@@ -307,7 +306,7 @@ export function TagBoards({
                         </div>
                         <div className="document-badges">
                           {board.tags.map((tag) => (
-                            <Badge key={tagKey(tag)} variant="secondary">
+                            <Badge key={tag.toLowerCase()} variant="secondary">
                               {tag}
                             </Badge>
                           ))}
@@ -332,7 +331,7 @@ export function TagBoards({
                           onClick={() =>
                             setEditor({
                               ...board,
-                              tags: board.tags.map(tagKey),
+                              tags: board.tags.map((t) => t.toLowerCase()),
                             })
                           }
                         >
@@ -448,7 +447,7 @@ export function TagBoards({
           <div className="document-badges my-3">
             {tags.map((tag) => (
               <Badge key={tag} variant="secondary">
-                {options.find((t) => tagKey(t) === tag) ?? tag}
+                {options.find((t) => t.toLowerCase() === tag) ?? tag}
               </Badge>
             ))}
           </div>

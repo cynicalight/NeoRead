@@ -1081,6 +1081,14 @@ export interface paths {
                         /** @enum {string} */
                         level: "info" | "warn" | "error";
                         event: string;
+                        /** @enum {string} */
+                        operation?: "rename" | "remove";
+                        /** @enum {string} */
+                        reasonCode?: "invalid_response" | "change_failed" | "preferences_failed";
+                        /** @enum {string} */
+                        documentsRefresh?: "reloaded" | "superseded" | "failed";
+                        /** @enum {string} */
+                        trashRefresh?: "reloaded" | "superseded" | "failed";
                         detail?: string;
                         stack?: string;
                         requestId?: string;
@@ -5006,7 +5014,11 @@ export interface paths {
                 content: {
                     "application/json": {
                         from: string;
-                        /** @description For paper tag removal, return 409 without changing any document if the affected document IDs differ from the preview. */
+                        /** @description With expectedDocumentIds and to, persist the paper library preferences (smart categories using the new name) in the same transaction. */
+                        preferences?: {
+                            [key: string]: unknown;
+                        };
+                        /** @description For confirmed paper tag changes, return 409 if the affected document IDs differ from the preview or the new tag name is already in use. */
                         expectedDocumentIds?: string[];
                         to?: string;
                     };

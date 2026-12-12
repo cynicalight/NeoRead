@@ -11,7 +11,7 @@ import type {
   Processing,
   ReadingStatus,
 } from "@neoread/core";
-import { matchTagBoard, sameTag, tagKey } from "../library";
+import { matchTagBoard } from "../library";
 import {
   paperCreators,
   creatorName,
@@ -171,10 +171,28 @@ export function withinCategory(tag: string, name: string) {
   return a === b || a.startsWith(`${b}/`);
 }
 
+/** Fold case like the server's Go strings.ToLower, which has no final sigma. */
+export const tagKey = (name: string) =>
+  name
+    .replace(/[\u03a3\u0130]/g, (c) => (c === "\u03a3" ? "σ" : "i"))
+    .toLowerCase();
+export const sameTag = (a: string, b: string) => tagKey(a) === tagKey(b);
+
+// Saved book boards use JavaScript's lowercase keys.
+const sameBookTag = (a: string, b: string) =>
+  a.toLowerCase() === b.toLowerCase();
+export const tagMatcher = (library?: LibraryMode) =>
+  library === "books" ? sameBookTag : sameTag;
+
 export const sameCategory = (a: string, b: string) =>
   a.toLowerCase() === b.toLowerCase();
-export const hasTag = (doc: Pick<Document, "tags">, name: string) =>
-  doc.tags.some((tag) => sameTag(tag, name));
+export function hasTag(
+  doc: Pick<Document, "tags"> & { library?: LibraryMode },
+  name: string,
+) {
+  const equal = tagMatcher(doc.library);
+  return doc.tags.some((tag) => equal(tag, name));
+}
 
 /** A smart category holds the papers that carry every one of its tags. */
 export const inSmartCategory = (
@@ -336,7 +354,7 @@ export function filterPapers(
           (doc) => matchesView(doc, view, jobs, options) && found(doc),
         );
   const tagged = options.tagFilter
-    ? matchTagBoard(matching, options.tagFilter)
+    ? matchTagBoard(matching, options.tagFilter, tagKey)
     : matching;
   return view === "duplicates"
     ? tagged
@@ -715,7 +733,7 @@ export function recentPapers(docs: Document[], pinned: string[], limit = 10) {
     .slice(0, limit);
 }
 
-export { paperYear, tagKey };
+export { paperYear };
 
 /** Every tag used by the papers, A–Z, keeping the first spelling seen. */
 export function paperTags(docs: Pick<Document, "tags">[]) {
