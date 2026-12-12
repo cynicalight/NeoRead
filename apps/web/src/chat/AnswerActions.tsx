@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, RotateCcw } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
+import type { TokenCounts } from "@neoread/core";
 import { copyText } from "./clipboard";
 
 const messageTimeFormat = new Intl.DateTimeFormat("en", {
@@ -19,6 +20,7 @@ export const COPIED_HOLD_MS = 3000;
 export function AnswerActions({
   content,
   timestamp,
+  usage,
   userMessage = false,
   onRegenerate,
   regenerateDisabled = false,
@@ -26,6 +28,7 @@ export function AnswerActions({
 }: {
   content: string;
   timestamp?: Date;
+  usage?: TokenCounts;
   userMessage?: boolean;
   onRegenerate?: () => void;
   regenerateDisabled?: boolean;
@@ -107,7 +110,31 @@ export function AnswerActions({
           {status}
         </span>
       )}
+      {!userMessage && usage && <TurnUsage usage={usage} />}
       {!userMessage && time}
     </div>
+  );
+}
+
+function TurnUsage({ usage }: { usage: TokenCounts }) {
+  const { inputTokens, outputTokens, totalTokens, cachedInputTokens } = usage;
+  const cache =
+    cachedInputTokens != null &&
+    inputTokens > 0 &&
+    cachedInputTokens <= inputTokens;
+  const count = (value: number) => value.toLocaleString("zh-CN");
+  const detail = [
+    `输入 ${count(inputTokens)}`,
+    `输出 ${count(outputTokens)}`,
+    cache && `缓存读取 ${count(cachedInputTokens)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return (
+    <span className="text-xs text-muted-foreground tabular-nums" title={detail}>
+      {count(totalTokens)} tokens
+      {cache &&
+        ` · 命中 ${Math.round((cachedInputTokens / inputTokens) * 100)}%`}
+    </span>
   );
 }
