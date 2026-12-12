@@ -20,6 +20,9 @@ export function WorkbenchFolderReview({
   onApply: () => void;
 }) {
   const titleId = useId();
+  const folders = plan.deleteFolders ?? [];
+  const papers = plan.trashPapers ?? [];
+  const deleting = folders.length > 0 || papers.length > 0;
   return (
     <section
       aria-labelledby={titleId}
@@ -27,7 +30,7 @@ export function WorkbenchFolderReview({
     >
       <header className="flex flex-wrap items-center gap-2">
         <h3 id={titleId} className="font-medium">
-          {t("文件夹变更")}
+          {deleting ? t("书库删除方案") : t("文件夹变更")}
         </h3>
         <Badge variant="secondary">{libraryModes[plan.library].label}</Badge>
         {plan.appliedAt && (
@@ -45,6 +48,42 @@ export function WorkbenchFolderReview({
         }}
       >
         <div className="grid min-w-0 gap-3 whitespace-pre-wrap wrap-anywhere">
+          {folders.length > 0 && (
+            <div>
+              <h4 className="font-medium">{t("删除书库文件夹")}</h4>
+              <p className="text-muted-foreground">
+                {t("删除所列文件夹及子文件夹，保留其中的文档和其他归类。")}
+              </p>
+              <ul className="list-disc ps-4">
+                {folders.map(({ path, documentCount }) => (
+                  <li key={path}>
+                    {path} ·{" "}
+                    {t("保留 {{count}} 份文档", { count: documentCount })}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {papers.length > 0 && (
+            <div>
+              <h4 className="font-medium">{t("将论文移入回收站")}</h4>
+              <p className="text-muted-foreground">
+                {t("不会删除文件夹，论文可以从回收站恢复。")}
+              </p>
+              <ul className="divide-y">
+                {papers.map(({ documentId, title }) => (
+                  <li key={documentId} className="space-y-0.5 py-1.5">
+                    <div className="font-medium">{title || documentId}</div>
+                    {title && (
+                      <div className="text-xs text-muted-foreground">
+                        {t("ID：{{id}}", { id: documentId })}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {plan.create.length > 0 && (
             <div>
               <h4 className="font-medium">{t("新建文件夹")}</h4>
@@ -115,11 +154,16 @@ export function WorkbenchFolderReview({
       {!plan.appliedAt && !pending && !busy && (
         <Button
           type="button"
+          variant={deleting ? "destructive" : "default"}
           className="justify-self-start"
           size="sm"
           onClick={onApply}
         >
-          {t("确认应用")}
+          {papers.length
+            ? t("确认移入回收站")
+            : folders.length
+              ? t("确认删除文件夹")
+              : t("确认应用")}
         </Button>
       )}
       {error && (

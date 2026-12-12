@@ -66,27 +66,63 @@ func (s *Server) moveToTrash(ctx context.Context, id string) (Document, int, str
 		s.documentMu.Unlock()
 		return Document{}, 500, "无法移到回收站"
 	}
-	tasks := []*documentTask{}
-	for task := range s.documentTasks[id] {
-		task.cancel()
-		tasks = append(tasks, task)
-	}
+	cleanup := s.snapshotTrashWork(id, interrupted)
 	s.documentMu.Unlock()
-	for _, task := range tasks {
-		select {
-		case <-task.done:
-		case <-ctx.Done():
-			// The document is already in the trash; the task stops on its own.
-			return Document{}, 408, "已移到回收站，后台任务仍在停止"
-		}
-	}
-	if interrupted {
-		s.requeueInterrupted(id, "已暂停，恢复后继续")
+	if !s.stopTrashWork(ctx, []trashWork{cleanup}) {
+		return Document{}, 408, "已移到回收站，后台任务仍在停止"
 	}
 	if d, err = s.Store.Document(id); err != nil {
 		return Document{}, 500, "无法读取文档"
 	}
 	return d, 0, ""
+}
+
+type trashWork struct {
+	id          string
+	interrupted bool
+	tasks       []*documentTask
+}
+
+// The caller holds documentMu and must not cancel these tasks before the
+// document's move to the trash is committed.
+func (s *Server) snapshotTrashWork(id string, interrupted bool) trashWork {
+	work := trashWork{id: id, interrupted: interrupted}
+	for task := range s.documentTasks[id] {
+		work.tasks = append(work.tasks, task)
+	}
+	return work
+}
+
+// The caller holds importMu but not documentMu: tasks need documentMu to exit.
+func (s *Server) stopTrashWork(ctx context.Context, work []trashWork) bool {
+	// Even if the request is cancelled, signal every task for the committed move.
+	for _, item := range work {
+		for _, task := range item.tasks {
+			task.cancel()
+		}
+	}
+	complete := true
+nextDocument:
+	for _, item := range work {
+		for _, task := range item.tasks {
+			select {
+			case <-task.done:
+				continue
+			default:
+			}
+			select {
+			case <-task.done:
+			case <-ctx.Done():
+				// Restore handles a document whose processing is still marked running.
+				complete = false
+				continue nextDocument
+			}
+		}
+		if item.interrupted {
+			s.requeueInterrupted(item.id, "已暂停，恢复后继续")
+		}
+	}
+	return complete
 }
 
 // requeueInterrupted returns work stopped by the trash to the queue.

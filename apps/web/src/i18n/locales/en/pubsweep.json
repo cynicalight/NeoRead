@@ -3,5 +3,16 @@
   "还没有笔记或标注": "No notes or annotations yet",
   "正在提交 {{count}} 份文档的重新解析…": "Submitting {{count}} documents for re-parsing…",
   "{{count}} 份文档提交重新解析失败：{{detail}}": "{{count}} documents failed to submit for re-parsing: {{detail}}",
-  "已开始重新解析 {{count}} 份文档，进度见处理状态。": "Started re-parsing {{count}} documents. Track progress in processing status."
+  "已开始重新解析 {{count}} 份文档，进度见处理状态。": "Started re-parsing {{count}} documents. Track progress in processing status.",
+  "书库删除方案": "Library deletion plan",
+  "删除书库文件夹": "Delete library folders",
+  "删除所列文件夹及子文件夹，保留其中的文档和其他归类。": "Deletes the listed folders and their subfolders. Their documents and other categories are kept.",
+  "保留 {{count}} 份文档": "keeps {{count}} documents",
+  "保留 {{count}} 份文档_one": "keeps {{count}} document",
+  "保留 {{count}} 份文档_other": "keeps {{count}} documents",
+  "将论文移入回收站": "Move papers to Trash",
+  "不会删除文件夹，论文可以从回收站恢复。": "No folders are deleted. Papers can be restored from Trash.",
+  "ID：{{id}}": "ID: {{id}}",
+  "确认移入回收站": "Move to Trash",
+  "确认删除文件夹": "Delete Folders"
 }

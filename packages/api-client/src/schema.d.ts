@@ -6951,7 +6951,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm and apply the exact library folder plan saved on a Workbench assistant message */
+        /** Confirm and apply the exact library plan saved on a Workbench assistant message */
         post: {
             parameters: {
                 query?: never;
@@ -7288,7 +7288,7 @@ export interface components {
         ChatLibraries: ("books" | "papers")[];
         /** @description Documents selected for a document-free question, persisted in canonical order. */
         ChatDocumentIds: string[];
-        /** @description Canonical, user-reviewable folder changes from one completed Workbench turn. */
+        /** @description Canonical, user-reviewable library changes from one completed Workbench turn. Folder deletion and paper trash are each separate from all other actions. */
         WorkbenchFolderPlan: {
             /** @enum {string} */
             library: "books" | "papers";
@@ -7302,6 +7302,17 @@ export interface components {
                 /** @description Folder memberships verified at staging time. */
                 before: string[];
             }[];
+            deleteFolders?: {
+                path: string;
+                documentCount: number;
+            }[];
+            trashPapers?: {
+                documentId: string;
+                title: string;
+                createdAt: string;
+            }[];
+            /** @description Server-generated opaque fingerprint of a folder deletion preview. */
+            deletionSnapshot?: string;
             /** Format: date-time */
             appliedAt?: string;
         };

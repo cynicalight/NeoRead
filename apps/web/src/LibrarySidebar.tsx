@@ -957,17 +957,15 @@ export function LibrarySidebar({
           )}
         </section>
       )}
-      {(trashCount > 0 || view === "trash") && (
-        <nav>
-          <SidebarRow
-            icon={Trash2}
-            label={t("回收站")}
-            count={trashCount}
-            active={view === "trash"}
-            onSelect={() => choose("trash")}
-          />
-        </nav>
-      )}
+      <nav>
+        <SidebarRow
+          icon={Trash2}
+          label={t("回收站")}
+          count={trashCount}
+          active={view === "trash"}
+          onSelect={() => choose("trash")}
+        />
+      </nav>
       <AlertDialog
         open={!!deleting}
         onOpenChange={(open) => !open && setDeleting(null)}
