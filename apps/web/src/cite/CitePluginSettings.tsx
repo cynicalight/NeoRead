@@ -2,21 +2,23 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@neoread/ui/components/button";
 import type { CitePluginStatus } from "./plugins";
+import { t } from "../i18n";
 
-const names = { word: "Microsoft Word", wps: "WPS 文字" } as const;
+const pluginName = (kind: CitePluginStatus["kind"]) =>
+  kind === "word" ? "Microsoft Word" : t("WPS 文字");
 
 function describe(plugin: CitePluginStatus) {
-  if (!plugin.supported) return "当前系统暂不支持。";
-  if (!plugin.available) return "这个 NeoRead 版本没有附带该插件。";
+  if (!plugin.supported) return t("当前系统暂不支持。");
+  if (!plugin.available) return t("这个 NeoRead 版本没有附带该插件。");
   if (plugin.installed)
     return plugin.kind === "word"
-      ? "已安装。重新启动 Word 后，在“NeoRead”选项卡中插入引注。"
-      : "已安装。重新启动 WPS 后，在“NeoRead”选项卡中插入引注。";
+      ? t("已安装。重新启动 Word 后，在“NeoRead”选项卡中插入引注。")
+      : t("已安装。重新启动 WPS 后，在“NeoRead”选项卡中插入引注。");
   if (!plugin.detected)
     return plugin.kind === "word"
-      ? "未检测到 Word。安装并打开一次 Word 后再安装插件。"
-      : "未检测到 WPS。";
-  return plugin.kind === "word" ? "安装前请先退出 Word。" : "未安装。";
+      ? t("未检测到 Word。安装并打开一次 Word 后再安装插件。")
+      : t("未检测到 WPS。");
+  return plugin.kind === "word" ? t("安装前请先退出 Word。") : t("未安装。");
 }
 
 /** Desktop only: installs the Word template and the WPS add-in. */
@@ -42,7 +44,7 @@ export function CitePluginSettings({ open }: { open: boolean }) {
           setError(
             reason instanceof Error && reason.message
               ? reason.message
-              : "请重试；如果仍然失败，请从设置中导出诊断包。",
+              : t("请重试；如果仍然失败，请从设置中导出诊断包。"),
           );
       });
     return () => {
@@ -60,7 +62,7 @@ export function CitePluginSettings({ open }: { open: boolean }) {
       setAttempt((value) => value + 1);
     } catch (reason) {
       toast.error(
-        reason instanceof Error ? reason.message : "授权失败，请重试。",
+        reason instanceof Error ? reason.message : t("授权失败，请重试。"),
       );
     } finally {
       setAuthorizing(false);
@@ -77,8 +79,10 @@ export function CitePluginSettings({ open }: { open: boolean }) {
       setPlugins(await action(plugin.kind));
       toast.success(
         install
-          ? `已安装 ${names[plugin.kind]} 插件，重新启动 ${names[plugin.kind]} 后生效`
-          : `已卸载 ${names[plugin.kind]} 插件`,
+          ? t("已安装 {{name}} 插件，重新启动 {{name}} 后生效", {
+              name: pluginName(plugin.kind),
+            })
+          : t("已卸载 {{name}} 插件", { name: pluginName(plugin.kind) }),
       );
     } catch (e) {
       toast.error((e as Error).message);
@@ -89,9 +93,11 @@ export function CitePluginSettings({ open }: { open: boolean }) {
 
   return (
     <section className="text-sm">
-      <h3 className="mb-3 font-medium">引用插件</h3>
+      <h3 className="mb-3 font-medium">{t("引用插件")}</h3>
       <p className="text-xs text-muted-foreground">
-        在文档中插入论文库中的引注和参考文献表。使用时需保持 NeoRead 运行。
+        {t(
+          "在文档中插入论文库中的引注和参考文献表。使用时需保持 NeoRead 运行。",
+        )}
       </p>
       {error ? (
         <div className="mt-3 flex items-start gap-3">
@@ -99,7 +105,9 @@ export function CitePluginSettings({ open }: { open: boolean }) {
             role="alert"
             className="min-w-0 flex-1 break-words text-destructive"
           >
-            无法检测引用插件：{error.replace(/^WORD_ACCESS_REQUIRED:/, "")}
+            {t("无法检测引用插件：{{error}}", {
+              error: error.replace(/^WORD_ACCESS_REQUIRED:/, ""),
+            })}
           </p>
           {needsWordAccess && desktop.authorizeWordPluginAccess && (
             <Button
@@ -108,7 +116,7 @@ export function CitePluginSettings({ open }: { open: boolean }) {
               disabled={authorizing}
               onClick={() => void authorize()}
             >
-              授权访问
+              {t("授权访问")}
             </Button>
           )}
           <Button
@@ -117,17 +125,17 @@ export function CitePluginSettings({ open }: { open: boolean }) {
             disabled={authorizing}
             onClick={() => setAttempt((value) => value + 1)}
           >
-            重试
+            {t("重试")}
           </Button>
         </div>
       ) : !plugins ? (
-        <p className="mt-3 text-muted-foreground">正在检测引用插件…</p>
+        <p className="mt-3 text-muted-foreground">{t("正在检测引用插件…")}</p>
       ) : null}
       <ul className="mt-3 flex flex-col gap-3">
         {plugins?.map((plugin) => (
           <li key={plugin.kind} className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
-              <div>{names[plugin.kind]}</div>
+              <div>{pluginName(plugin.kind)}</div>
               <p className="text-xs text-muted-foreground">
                 {describe(plugin)}
               </p>
@@ -139,7 +147,7 @@ export function CitePluginSettings({ open }: { open: boolean }) {
                 disabled={busy !== null}
                 onClick={() => void change(plugin, false)}
               >
-                卸载
+                {t("卸载")}
               </Button>
             )}
             {plugin.supported && plugin.available && (
@@ -149,7 +157,7 @@ export function CitePluginSettings({ open }: { open: boolean }) {
                 disabled={busy !== null}
                 onClick={() => void change(plugin, true)}
               >
-                {plugin.installed ? "重新安装" : "安装"}
+                {plugin.installed ? t("重新安装") : t("安装")}
               </Button>
             )}
           </li>

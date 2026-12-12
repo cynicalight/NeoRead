@@ -25,6 +25,7 @@ import {
   DropdownMenuSubTrigger,
 } from "@neoread/ui/components/dropdown-menu";
 import { copyText } from "../chat/clipboard";
+import { t } from "../i18n";
 
 const kits = {
   context: {
@@ -80,32 +81,32 @@ export function WorkbenchSessionMenuItems({
       {!session.archived && (
         <K.Item onClick={() => actions.onPin(session)}>
           <PinIcon />
-          {session.pinned ? "取消置顶" : "置顶"}
+          {session.pinned ? t("取消置顶") : t("置顶")}
         </K.Item>
       )}
       <K.Item onClick={() => actions.onRename(session)}>
         <Pencil />
-        重命名
+        {t("重命名")}
       </K.Item>
       <K.Item disabled={forking} onClick={() => actions.onFork(session)}>
         <GitFork />
-        分叉会话
+        {t("分叉会话")}
       </K.Item>
       <K.Separator />
-      <K.Item onClick={() => void copyText(session.id, "已复制 Session ID")}>
+      <K.Item onClick={() => void copyText(session.id, t("已复制 Session ID"))}>
         <Copy />
-        复制 Session ID
+        {t("复制 Session ID")}
       </K.Item>
       <K.Separator />
       <K.Item onClick={() => actions.onArchive(session)}>
         <ArchiveIcon />
-        {session.archived ? "取消归档" : "归档会话"}
+        {session.archived ? t("取消归档") : t("归档会话")}
       </K.Item>
       {moveChoices.length > 0 && !session.automation && (
         <K.Sub>
           <K.SubTrigger disabled={busy}>
             <FolderInput />
-            移到工作区
+            {t("移到工作区")}
           </K.SubTrigger>
           <K.SubContent className="workbench-action-menu">
             {moveChoices.map((workspace) => (

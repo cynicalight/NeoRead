@@ -1,10 +1,5 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { t } from "./i18n";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatCitationNavigation } from "./chat/citations";
 import { ArrowUpRight, Loader2 } from "lucide-react";
 import type {
@@ -86,9 +81,9 @@ export function LiveSourceReferences({
             );
             if (!live()) return;
             const { adapter, onNavigate } = latest.current;
-            if (!adapter) throw new Error("阅读器尚未就绪，暂时无法跳转。");
+            if (!adapter) throw new Error(t("阅读器尚未就绪，暂时无法跳转。"));
             if (!reference.location)
-              throw new Error("该来源缺少原文位置，无法跳转。");
+              throw new Error(t("该来源缺少原文位置，无法跳转。"));
             await onNavigate(reference.location, reference.text);
             if (live())
               adapter.flashReference?.(reference.location, reference.text);
@@ -162,7 +157,7 @@ export function SourceReferences({
         if (!matches.length) matches = await adapter.search(text.slice(0, 40));
         if (serial !== request.current) return;
         if (!matches.length)
-          throw new Error("未找到对应原文，可在书内搜索中查找。");
+          throw new Error(t("未找到对应原文，可在书内搜索中查找。"));
         if (matches.length > 1) {
           setCandidates(
             matches.map((match, i) => ({
@@ -208,9 +203,13 @@ export function SourceReferences({
     >
       {children}
       <div className="chat-user-references">
-        {candidates && <p className="reference-prompt">选择原文位置</p>}
+        {candidates && <p className="reference-prompt">{t("选择原文位置")}</p>}
         {(!children || candidates) && (
-          <div className="reference-list" role="list" aria-label="原文引用列表">
+          <div
+            className="reference-list"
+            role="list"
+            aria-label={t("原文引用列表")}
+          >
             {(candidates || cards).map((card) => (
               <div role="listitem" key={card.id}>
                 <Button
@@ -220,7 +219,9 @@ export function SourceReferences({
                   onClick={() => void choose(card)}
                 >
                   <span className="reference-card-heading">
-                    <span title={card.label}>引用原文 · {card.label}</span>
+                    <span title={card.label}>
+                      {t("引用原文 · {{label}}", { label: card.label })}
+                    </span>
                     {pending === card.id ? (
                       <Loader2 className="size-3 animate-spin" />
                     ) : (
@@ -248,7 +249,7 @@ export function SourceReferences({
               setError("");
             }}
           >
-            返回引用列表
+            {t("返回引用列表")}
           </Button>
         )}
       </div>

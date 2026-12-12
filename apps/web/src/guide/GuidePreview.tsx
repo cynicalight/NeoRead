@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@neoread/ui/components/button";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
+import { t } from "../i18n";
 import { GuideDialog, ReleaseNotesDialog } from "./GuideDialog";
 import { releaseNotes } from "./releases";
 import { guideTopics } from "./topics";
@@ -21,8 +22,8 @@ export default function GuidePreview() {
   const [topic, setTopic] = useState(() => {
     const requested = new URLSearchParams(location.search).get("topic");
     return (
-      guideTopics.find((topic) => topic.id === requested)?.id ??
-      guideTopics[0].id
+      guideTopics().find((topic) => topic.id === requested)?.id ??
+      guideTopics()[0].id
     );
   });
   useEffect(() => {
@@ -48,10 +49,10 @@ export default function GuidePreview() {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={() => setView("guide")}>
-            指南
+            {t("指南")}
           </Button>
           <Button variant="outline" onClick={() => setView("release")}>
-            更新内容
+            {t("更新内容")}
           </Button>
         </div>
       </div>

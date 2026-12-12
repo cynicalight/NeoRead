@@ -4,16 +4,33 @@ import type {
   PaperItemType,
   PaperMetadata,
 } from "@neoread/core";
+import { locale, t } from "../i18n";
 
 export const itemTypeLabels: Record<PaperItemType, string> = {
-  journal: "期刊论文",
-  conference: "会议论文",
-  preprint: "预印本",
-  thesis: "学位论文",
-  book: "图书",
-  chapter: "图书章节",
-  report: "报告",
-  other: "其他",
+  get journal() {
+    return t("期刊论文");
+  },
+  get conference() {
+    return t("会议论文");
+  },
+  get preprint() {
+    return t("预印本");
+  },
+  get thesis() {
+    return t("学位论文");
+  },
+  get book() {
+    return t("图书");
+  },
+  get chapter() {
+    return t("图书章节");
+  },
+  get report() {
+    return t("报告");
+  },
+  get other() {
+    return t("其他");
+  },
 };
 
 const han = /\p{Script=Han}/u;
@@ -116,13 +133,13 @@ export function relativeTime(value: string, now = Date.now()) {
   const time = Date.parse(value);
   if (Number.isNaN(time)) return "";
   const minutes = Math.round((now - time) / 60000);
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 1) return t("刚刚");
+  if (minutes < 60) return t("{{count}} 分钟前", { count: minutes });
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours} 小时前`;
+  if (hours < 24) return t("{{count}} 小时前", { count: hours });
   const days = Math.round(hours / 24);
-  if (days < 30) return `${days} 天前`;
-  return new Date(time).toLocaleDateString("zh-CN");
+  if (days < 30) return t("{{count}} 天前", { count: days });
+  return new Date(time).toLocaleDateString(locale());
 }
 
 /** Preserve date precision; do not invent a month/day or parse in local time. */

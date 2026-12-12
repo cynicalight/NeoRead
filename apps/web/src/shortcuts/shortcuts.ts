@@ -1,21 +1,73 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { api } from "@neoread/api";
 import { documentTabCommand } from "@neoread/core";
+import { t } from "../i18n";
 
 export const shortcutActions = [
-  { id: "readerLeft", name: "阅读模式－左侧栏", scope: "reader", key: "l" },
-  { id: "readerRight", name: "阅读模式－右侧栏", scope: "reader", key: "j" },
+  {
+    id: "readerLeft",
+    get name() {
+      return t("阅读模式－左侧栏");
+    },
+    scope: "reader",
+    key: "l",
+  },
+  {
+    id: "readerRight",
+    get name() {
+      return t("阅读模式－右侧栏");
+    },
+    scope: "reader",
+    key: "j",
+  },
   {
     id: "returnLocation",
-    name: "阅读模式－返回阅读位置",
+    get name() {
+      return t("阅读模式－返回阅读位置");
+    },
     scope: "reader",
     key: "[",
   },
-  { id: "libraryLeft", name: "主界面－左侧栏", scope: "library", key: "l" },
-  { id: "primaryLibrary", name: "首选书库", scope: "all", key: "f1" },
-  { id: "secondaryLibrary", name: "另一个书库", scope: "all", key: "f2" },
-  { id: "search", name: "搜索", scope: "all", key: "f" },
-  { id: "settings", name: "打开设置", scope: "all", key: "," },
+  {
+    id: "libraryLeft",
+    get name() {
+      return t("主界面－左侧栏");
+    },
+    scope: "library",
+    key: "l",
+  },
+  {
+    id: "primaryLibrary",
+    get name() {
+      return t("首选书库");
+    },
+    scope: "all",
+    key: "f1",
+  },
+  {
+    id: "secondaryLibrary",
+    get name() {
+      return t("另一个书库");
+    },
+    scope: "all",
+    key: "f2",
+  },
+  {
+    id: "search",
+    get name() {
+      return t("搜索");
+    },
+    scope: "all",
+    key: "f",
+  },
+  {
+    id: "settings",
+    get name() {
+      return t("打开设置");
+    },
+    scope: "all",
+    key: ",",
+  },
 ] as const;
 export type ShortcutId = (typeof shortcutActions)[number]["id"];
 export type Binding = { key: string; shift: boolean };
@@ -118,7 +170,7 @@ export function bindingError(
 ): string | null {
   // Keep editing, import, command palette and native window shortcuts available.
   if ("acvxyzkoqwrhnt".includes(binding.key))
-    return "该组合键已用于文本编辑或应用、系统操作，请换一个。";
+    return t("该组合键已用于文本编辑或应用、系统操作，请换一个。");
   const action = shortcutActions.find((item) => item.id === id)!;
   const conflict = shortcutActions.find(
     (item) =>
@@ -129,7 +181,9 @@ export function bindingError(
       bindings[item.id].key === binding.key &&
       bindings[item.id].shift === binding.shift,
   );
-  return conflict ? `与「${conflict.name}」冲突，请换一个。` : null;
+  return conflict
+    ? t("与「{{name}}」冲突，请换一个。", { name: conflict.name })
+    : null;
 }
 export function matches(
   event: KeyboardEvent,

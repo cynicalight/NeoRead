@@ -8,27 +8,30 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
+import { t } from "../i18n";
 
 type PermissionOption = {
   value: WorkPermission;
   label: string;
   icon: typeof ShieldCheck;
 };
-const fullAccess = {
-  value: "full-access",
-  label: "完全权限",
-  icon: ShieldAlert,
-} satisfies PermissionOption;
-const workPermissions = [
-  { value: "read-only", label: "仅可查看", icon: ShieldCheck },
-  { value: "workspace-write", label: "工作区内修改", icon: ShieldHalf },
-  fullAccess,
-] satisfies PermissionOption[];
+const fullAccess = () =>
+  ({
+    value: "full-access",
+    label: t("完全权限"),
+    icon: ShieldAlert,
+  }) satisfies PermissionOption;
+const workPermissions = () =>
+  [
+    { value: "read-only", label: t("仅可查看"), icon: ShieldCheck },
+    { value: "workspace-write", label: t("工作区内修改"), icon: ShieldHalf },
+    fullAccess(),
+  ] satisfies PermissionOption[];
 
 export function WorkspacePermissionPicker({
   value,
   disabled,
-  ariaPrefix = "工作区权限",
+  ariaPrefix,
   onChange,
 }: {
   value?: WorkPermission;
@@ -36,9 +39,9 @@ export function WorkspacePermissionPicker({
   ariaPrefix?: string;
   onChange: (value: WorkPermission) => void;
 }) {
+  const options = workPermissions();
   const permission =
-    workPermissions.find((option) => option.value === value) ??
-    fullAccess;
+    options.find((option) => option.value === value) ?? fullAccess();
   const PermissionIcon = permission.icon;
   return (
     <DropdownMenu>
@@ -49,7 +52,10 @@ export function WorkspacePermissionPicker({
             variant="ghost"
             size="icon-xs"
             className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-            aria-label={`${ariaPrefix}，当前为${permission.label}`}
+            aria-label={t("{{prefix}}，当前为{{permission}}", {
+              prefix: ariaPrefix ?? t("工作区权限"),
+              permission: permission.label,
+            })}
             title={permission.label}
             disabled={disabled}
           />
@@ -61,14 +67,12 @@ export function WorkspacePermissionPicker({
         <DropdownMenuRadioGroup
           value={permission.value}
           onValueChange={(next) => {
-            const selected = workPermissions.find(
-              (option) => option.value === next,
-            );
+            const selected = options.find((option) => option.value === next);
             if (selected && selected.value !== permission.value && !disabled)
               onChange(selected.value);
           }}
         >
-          {workPermissions.map(({ value, label, icon: Icon }) => (
+          {options.map(({ value, label, icon: Icon }) => (
             <DropdownMenuRadioItem key={value} value={value}>
               <Icon />
               {label}

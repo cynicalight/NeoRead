@@ -31,6 +31,7 @@ import {
   savedLocalFontFamilies,
 } from "./local-fonts";
 import type { ReadingMode } from "./translation/reading-mode";
+import { t } from "./i18n";
 
 type SetTheme = (patch: Partial<ReaderTheme>) => void;
 
@@ -66,7 +67,7 @@ export function ReadingTextControls({
     try {
       const found = await localFontFamilies();
       setInstalled(found);
-      if (!found.length) toast.info("没有读取到本机字体");
+      if (!found.length) toast.info(t("没有读取到本机字体"));
       return found.length > 0;
     } catch (e) {
       toast.error((e as Error).message);
@@ -90,11 +91,11 @@ export function ReadingTextControls({
     <div className="space-y-4">
       {showSource && (
         <>
-          <Section title="原文">
+          <Section title={t("原文")}>
             {reflowed ? (
               <>
                 <FontRow
-                  label="原文"
+                  label={t("原文")}
                   family={theme.fontFamily}
                   preview={sourceFont}
                   onFamily={(fontFamily) => setTheme({ fontFamily })}
@@ -105,7 +106,7 @@ export function ReadingTextControls({
                   fonts={fonts}
                 />
                 <SizeRow
-                  label="原文字号"
+                  label={t("原文字号")}
                   min={70}
                   max={200}
                   value={epubSizePercent(theme.fontSize)}
@@ -120,19 +121,19 @@ export function ReadingTextControls({
                         setTheme({ fontSize: defaultTheme.fontSize })
                       }
                     >
-                      恢复
+                      {t("恢复")}
                     </Button>
                   }
                 />
               </>
             ) : (
               <SizeRow
-                label="原文缩放"
-                title="缩放"
+                label={t("原文缩放")}
+                title={t("缩放")}
                 min={50}
                 max={300}
                 value={zoom === undefined ? 100 : Math.round(zoom * 100)}
-                display={zoom === undefined ? "自动" : undefined}
+                display={zoom === undefined ? t("自动") : undefined}
                 onValue={(value) => setTheme({ zoom: value / 100 })}
                 action={
                   <Button
@@ -140,7 +141,7 @@ export function ReadingTextControls({
                     variant="outline"
                     onClick={() => setTheme({ zoom: "width" })}
                   >
-                    适宽
+                    {t("适宽")}
                   </Button>
                 }
               />
@@ -149,9 +150,9 @@ export function ReadingTextControls({
           <Separator />
         </>
       )}
-      <Section title="译文">
+      <Section title={t("译文")}>
         <FontRow
-          label="译文"
+          label={t("译文")}
           family={
             theme.translationFontFamily ??
             defaultTheme.translationFontFamily ??
@@ -171,7 +172,7 @@ export function ReadingTextControls({
           fonts={fonts}
         />
         <SizeRow
-          label="译文字号"
+          label={t("译文字号")}
           min={80}
           max={160}
           value={Math.round(translationSize * 100)}
@@ -182,7 +183,7 @@ export function ReadingTextControls({
               variant="outline"
               onClick={() => setTheme({ translationFontSize: 1 })}
             >
-              恢复
+              {t("恢复")}
             </Button>
           }
         />
@@ -201,7 +202,7 @@ export function ReadingTextControls({
           fonts={fonts}
         />
         <SizeRow
-          label="Agent 字号"
+          label={t("Agent 字号")}
           min={80}
           max={160}
           value={Math.round(assistantSize * 100)}
@@ -212,7 +213,7 @@ export function ReadingTextControls({
               variant="outline"
               onClick={() => setTheme({ assistantFontScale: 1 })}
             >
-              恢复
+              {t("恢复")}
             </Button>
           }
         />
@@ -220,10 +221,10 @@ export function ReadingTextControls({
       {showLayout && (
         <>
           <Separator />
-          <Section title="版面">
+          <Section title={t("版面")}>
             <SizeRow
-              label="边距"
-              title="边距"
+              label={t("边距")}
+              title={t("边距")}
               min={READING_MARGIN.min}
               max={READING_MARGIN.max}
               step={READING_MARGIN.step}
@@ -238,13 +239,13 @@ export function ReadingTextControls({
                     setTheme({ readingMargin: defaultTheme.readingMargin })
                   }
                 >
-                  恢复
+                  {t("恢复")}
                 </Button>
               }
             />
             <SizeRow
-              label="行距"
-              title="行距"
+              label={t("行距")}
+              title={t("行距")}
               min={1.4}
               max={2.2}
               step={0.1}
@@ -261,7 +262,7 @@ export function ReadingTextControls({
                     setTheme({ lineHeight: defaultTheme.lineHeight })
                   }
                 >
-                  恢复
+                  {t("恢复")}
                 </Button>
               }
             />
@@ -276,7 +277,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-3">
       <h4 className="text-xs font-medium text-muted-foreground">{title}</h4>
-      <div className="grid grid-cols-[2.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-3">
+      <div className="grid grid-cols-[max-content_minmax(0,1fr)] items-center gap-x-3 gap-y-3">
         {children}
       </div>
     </section>
@@ -294,7 +295,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 function SizeRow({
   label,
-  title = "字号",
+  title = t("字号"),
   min,
   max,
   step = 5,
@@ -366,7 +367,7 @@ function FontRow({
       : [family, ...installed];
   const canLoad = canQueryLocalFonts();
   return (
-    <Row label="字体">
+    <Row label={t("字体")}>
       <div className="flex min-w-0 gap-2">
         <Select
           value={family}
@@ -383,7 +384,7 @@ function FontRow({
           <SelectTrigger
             size="sm"
             className="min-w-0 flex-1"
-            aria-label={`${label}字体`}
+            aria-label={t("{{label}}字体", { label })}
           >
             <SelectValue>
               <span
@@ -399,16 +400,16 @@ function FontRow({
               value="sans-serif"
               style={{ fontFamily: preview("sans-serif") }}
             >
-              黑体 / 无衬线
+              {t("黑体 / 无衬线")}
             </SelectItem>
             <SelectItem value="serif" style={{ fontFamily: preview("serif") }}>
-              宋体 / 衬线
+              {t("宋体 / 衬线")}
             </SelectItem>
             {list.length > 0 && (
               <>
                 <SelectSeparator />
                 <SelectGroup>
-                  <SelectLabel>本机字体</SelectLabel>
+                  <SelectLabel>{t("本机字体")}</SelectLabel>
                   {list.map((name) => (
                     <SelectItem
                       key={name}
@@ -426,10 +427,10 @@ function FontRow({
                 <SelectSeparator />
                 <SelectItem value={LOAD_FONTS} disabled={loading}>
                   {loading
-                    ? "正在读取本机字体…"
+                    ? t("正在读取本机字体…")
                     : installed.length
-                      ? "重新读取本机字体…"
-                      : "读取本机字体…"}
+                      ? t("重新读取本机字体…")
+                      : t("读取本机字体…")}
                 </SelectItem>
               </>
             )}
@@ -439,7 +440,7 @@ function FontRow({
           size="sm"
           variant="outline"
           className="shrink-0"
-          aria-label={`${label}加粗`}
+          aria-label={t("{{label}}加粗", { label })}
           pressed={bold}
           onPressedChange={onBold}
         >

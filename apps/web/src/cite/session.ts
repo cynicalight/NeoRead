@@ -20,6 +20,7 @@ import type {
   NoteType,
 } from "./protocol";
 import { plainText, sameText } from "./runs";
+import { t } from "../i18n";
 
 export interface CiteUI {
   /** Edit an existing citation or build a new one; null when cancelled. */
@@ -171,8 +172,13 @@ export class CiteSession {
         if (
           edited &&
           (await this.ui.confirm(
-            `引注“${field.text.trim()}”已被手动修改。保留修改后，NeoRead 不再更新这条引注。`,
-            "保留修改",
+            t(
+              "引注“{{text}}”已被手动修改。保留修改后，NeoRead 不再更新这条引注。",
+              {
+                text: field.text.trim(),
+              },
+            ),
+            t("保留修改"),
           ))
         )
           citation.properties.dontUpdate = true;
@@ -222,13 +228,13 @@ export class CiteSession {
     const cursor = doc.cursor === null ? null : doc.fields[doc.cursor];
     if (cursor?.parsed.kind === "bibliography") {
       await this.ui.alert(
-        "光标位于参考文献表中。请把光标移到正文后再插入引注。",
+        t("光标位于参考文献表中。请把光标移到正文后再插入引注。"),
       );
       return;
     }
     const existing = cursor ? citationOf(cursor) : null;
     if (!existing && !doc.canInsert) {
-      await this.ui.alert("当前位置不能插入引注。");
+      await this.ui.alert(t("当前位置不能插入引注。"));
       return;
     }
     const citations = this.citations(doc);
@@ -271,7 +277,7 @@ export class CiteSession {
       }));
       doc = await this.reload(doc);
       const field = doc.fields[index];
-      if (!field) throw new Error("插入的引注没有出现在文档中");
+      if (!field) throw new Error(t("插入的引注没有出现在文档中"));
       field.parsed = {
         kind: "citation",
         citation: { ...edited, citationID: newCitationID() },
@@ -295,12 +301,12 @@ export class CiteSession {
     if (!data) return;
     const engine = await createEngine(data.prefs.styleId, data.prefs.locale);
     if (!engine.style.hasBibliography) {
-      await this.ui.alert("当前引用样式没有参考文献表。");
+      await this.ui.alert(t("当前引用样式没有参考文献表。"));
       return;
     }
     if (!doc.fields.some((f) => f.parsed.kind === "bibliography")) {
       if (!doc.canInsert) {
-        await this.ui.alert("当前位置不能插入参考文献表。");
+        await this.ui.alert(t("当前位置不能插入参考文献表。"));
         return;
       }
       const { index } = await this.port.call({
@@ -310,7 +316,7 @@ export class CiteSession {
       });
       doc = await this.reload(doc);
       const field = doc.fields[index];
-      if (!field) throw new Error("插入的参考文献表没有出现在文档中");
+      if (!field) throw new Error(t("插入的参考文献表没有出现在文档中"));
       field.parsed = {
         kind: "bibliography",
         bibliography: { uncited: [], omitted: [] },
@@ -332,7 +338,7 @@ export class CiteSession {
         engine.style.noteStyle
     )
       await this.ui.alert(
-        "已有引注会保留在原来的位置，不会在正文和脚注之间移动。",
+        t("已有引注会保留在原来的位置，不会在正文和脚注之间移动。"),
       );
     await this.update(doc, engine, { force: true });
   }
@@ -340,7 +346,7 @@ export class CiteSession {
   private async refresh() {
     const doc = await load(this.port);
     if (!doc.data && !doc.fields.length) {
-      await this.ui.alert("文档中还没有 NeoRead 引注。");
+      await this.ui.alert(t("文档中还没有 NeoRead 引注。"));
       return;
     }
     const data = await this.prefs(doc, false);
@@ -352,12 +358,14 @@ export class CiteSession {
   private async removeCodes() {
     const doc = await load(this.port);
     if (!doc.fields.length) {
-      await this.ui.alert("文档中没有 NeoRead 引注。");
+      await this.ui.alert(t("文档中没有 NeoRead 引注。"));
       return;
     }
     const confirmed = await this.ui.confirm(
-      "取消链接后，引注和参考文献表会变成普通文字，NeoRead 不能再更新它们。此操作不能撤销，建议先保存一份副本。",
-      "取消链接",
+      t(
+        "取消链接后，引注和参考文献表会变成普通文字，NeoRead 不能再更新它们。此操作不能撤销，建议先保存一份副本。",
+      ),
+      t("取消链接"),
     );
     if (!confirmed) return;
     await this.port.call({

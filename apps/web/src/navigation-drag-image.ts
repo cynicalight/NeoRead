@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { reducedMotion } from "./motion";
 
 /** Pointer offset into the stack; the gathered rows fly to the same corner. */
@@ -35,7 +36,7 @@ export function startNavigationStackDrag(
   label.textContent = title;
   const badge = document.createElement("span");
   badge.className = "navigation-drag-count";
-  badge.textContent = `${count} 项`;
+  badge.textContent = t("{{count}} 项", { count });
   card.append(label, badge);
   preview.append(card);
   document.body.append(preview);
@@ -50,7 +51,12 @@ export function startNavigationStackDrag(
   };
 }
 
-function gatherRows(rows: HTMLElement[], within: Element, x: number, y: number) {
+function gatherRows(
+  rows: HTMLElement[],
+  within: Element,
+  x: number,
+  y: number,
+) {
   const layer = document.createElement("div");
   if (!layer.animate || reducedMotion()) return;
   // Read all geometry before adding any DOM. Collapsed or scrolled-out rows

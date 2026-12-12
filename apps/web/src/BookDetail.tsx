@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useState } from "react";
 import {
   BookOpen,
@@ -29,12 +30,12 @@ import { BookMenuItems, type BookMenuActions } from "./BookMenu";
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { updateLibraryPreferences, useReaderStore } from "./store";
 
-const bookFields: [PaperMetadataField, string, string?][] = [
-  ["translatedTitle", "译名", "添加译名"],
-  ["publisher", "出版社"],
-  ["date", "出版日期", "2024 或 2024-05-17"],
+const bookFields = (): [PaperMetadataField, string, string?][] => [
+  ["translatedTitle", t("译名"), t("添加译名")],
+  ["publisher", t("出版社")],
+  ["date", t("出版日期"), t("2024 或 2024-05-17")],
   ["isbn", "ISBN"],
-  ["language", "语言", "zh-CN"],
+  ["language", t("语言"), "zh-CN"],
 ];
 
 export const saveBookDetailWidth = (detailWidth: number) =>
@@ -78,13 +79,13 @@ export function BookDetail({
     : undefined;
   const m = doc.metadata;
   const descriptionLabel = editingDescription
-    ? "完成"
+    ? t("完成")
     : m.abstract
-      ? "编辑简介"
-      : "添加简介";
+      ? t("编辑简介")
+      : t("添加简介");
   const percent = Math.round(doc.percentage * 100);
   return (
-    <aside className="paper-detail book-detail" aria-label="图书详情">
+    <aside className="paper-detail book-detail" aria-label={t("图书详情")}>
       {exporting && (
         <ExportDocumentDialog
           key={doc.id}
@@ -95,7 +96,7 @@ export function BookDetail({
       {tagging && (
         <CategoryDialog
           kind="tag"
-          itemLabel="本图书"
+          itemLabel={t("本图书")}
           count={1}
           suggestions={libraryTags(documents).filter(
             (tag) => !hasTag(doc, tag),
@@ -114,7 +115,7 @@ export function BookDetail({
         <Textarea
           key={`${doc.id}:${doc.title}`}
           rows={1}
-          aria-label="标题"
+          aria-label={t("标题")}
           className="paper-title-input"
           defaultValue={doc.title}
           onBlur={(e) => {
@@ -132,14 +133,16 @@ export function BookDetail({
         {translated && <p className="detail-title-translation">{translated}</p>}
         <Button className="paper-detail-open" onClick={() => open(doc)}>
           <BookOpen />
-          {percent > 1 ? `继续阅读 · ${percent}%` : "开始阅读"}
+          {percent > 1
+            ? t("继续阅读 · {{percent}}%", { percent })
+            : t("开始阅读")}
         </Button>
         <div className="paper-detail-actions book-detail-actions">
           <Button
             size="sm"
             variant="outline"
-            aria-label={doc.favorite ? "取消收藏" : "收藏文档"}
-            title={doc.favorite ? "取消收藏" : "收藏文档"}
+            aria-label={doc.favorite ? t("取消收藏") : t("收藏文档")}
+            title={doc.favorite ? t("取消收藏") : t("收藏文档")}
             aria-pressed={doc.favorite}
             onClick={() => favorite(doc)}
           >
@@ -150,8 +153,8 @@ export function BookDetail({
           <Button
             size="sm"
             variant="outline"
-            aria-label={pinned ? "取消置顶" : "置顶到侧栏"}
-            title={pinned ? "取消置顶" : "置顶到侧栏"}
+            aria-label={pinned ? t("取消置顶") : t("置顶到侧栏")}
+            title={pinned ? t("取消置顶") : t("置顶到侧栏")}
             aria-pressed={pinned}
             onClick={() =>
               void saveSectionPreferences("books", (p) =>
@@ -164,7 +167,11 @@ export function BookDetail({
           <DropdownMenu>
             <DropdownMenuTrigger
               render={
-                <Button size="sm" variant="outline" aria-label="更多操作" />
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={t("更多操作")}
+                />
               }
             >
               <MoreHorizontal />
@@ -179,15 +186,15 @@ export function BookDetail({
           </DropdownMenu>
         </div>
         <dl className="paper-fields">
-          <dt>评分</dt>
+          <dt>{t("评分")}</dt>
           <dd>
             <Rating doc={doc} />
           </dd>
-          <dt>备注</dt>
+          <dt>{t("备注")}</dt>
           <dd>
             <Field doc={doc} name="remark" multiline />
           </dd>
-          <dt>标签</dt>
+          <dt>{t("标签")}</dt>
           <dd>
             <TagChips
               doc={doc}
@@ -197,14 +204,14 @@ export function BookDetail({
           </dd>
         </dl>
         <div className="paper-fields-heading">
-          <h3>图书信息</h3>
+          <h3>{t("图书信息")}</h3>
         </div>
         <dl className="paper-fields">
-          <dt>作者</dt>
+          <dt>{t("作者")}</dt>
           <dd>
             <Input
               key={`${doc.id}:${doc.author}`}
-              aria-label="作者"
+              aria-label={t("作者")}
               placeholder="—"
               className="paper-field-input"
               defaultValue={doc.author}
@@ -226,7 +233,7 @@ export function BookDetail({
               }}
             />
           </dd>
-          {bookFields.map(([name, label, placeholder]) => (
+          {bookFields().map(([name, label, placeholder]) => (
             <BookField
               key={name}
               doc={doc}
@@ -237,24 +244,27 @@ export function BookDetail({
           ))}
           {doc.type === "pdf" && (
             <>
-              <dt>页数</dt>
+              <dt>{t("页数")}</dt>
               <dd className="paper-field-static">
-                {pages && pages > 0 ? `${pages} 页` : "—"}
+                {pages && pages > 0 ? t("{{count}} 页", { count: pages }) : "—"}
               </dd>
             </>
           )}
-          <dt>文件</dt>
+          <dt>{t("文件")}</dt>
           <dd className="paper-field-static">
             {doc.type.toUpperCase()} · {(doc.size / 1024 / 1024).toFixed(1)} MB
           </dd>
-          <dt>进度</dt>
+          <dt>{t("进度")}</dt>
           <dd className="paper-field-static">
-            {doc.percentage > 0 ? `已读 ${percent}%` : "还未开始阅读"}
+            {doc.percentage > 0
+              ? t("已读 {{percent}}%", { percent })
+              : t("还未开始阅读")}
           </dd>
-          <dt>添加于</dt>
+          <dt>{t("添加于")}</dt>
           <dd className="paper-field-static">
             {relativeTime(doc.createdAt)}
-            {wasOpened(doc) && ` · 上次打开 ${relativeTime(doc.lastOpenedAt)}`}
+            {wasOpened(doc) &&
+              ` · ${t("上次打开 {{time}}", { time: relativeTime(doc.lastOpenedAt) })}`}
           </dd>
         </dl>
         {(doc.noteCount > 0 ||
@@ -262,9 +272,11 @@ export function BookDetail({
           doc.openQuestionCount > 0) && (
           <p className="paper-annotation-counts">
             {[
-              doc.noteCount && `${doc.noteCount} 条批注`,
-              doc.highlightCount && `${doc.highlightCount} 处划线`,
-              doc.openQuestionCount && `${doc.openQuestionCount} 个问题待回答`,
+              doc.noteCount && t("{{count}} 条批注", { count: doc.noteCount }),
+              doc.highlightCount &&
+                t("{{count}} 处划线", { count: doc.highlightCount }),
+              doc.openQuestionCount &&
+                t("{{count}} 个问题待回答", { count: doc.openQuestionCount }),
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -272,7 +284,7 @@ export function BookDetail({
         )}
         <section className="paper-abstract">
           <div className="flex items-center justify-between">
-            <h3>简介</h3>
+            <h3>{t("简介")}</h3>
             <Button
               size="icon-xs"
               variant="ghost"
@@ -290,7 +302,7 @@ export function BookDetail({
             </Button>
           </div>
           {editingDescription ? (
-            <Field doc={doc} name="abstract" label="简介" multiline />
+            <Field doc={doc} name="abstract" label={t("简介")} multiline />
           ) : m.abstract ? (
             <>
               <p data-open={descriptionOpen}>{m.abstract}</p>
@@ -336,7 +348,7 @@ function Rating({ doc }: { doc: Document }) {
     <div
       className="book-rating"
       role="radiogroup"
-      aria-label="评分"
+      aria-label={t("评分")}
       onPointerLeave={() => setHover(0)}
     >
       {[1, 2, 3, 4, 5].map((n) => (
@@ -346,8 +358,8 @@ function Rating({ doc }: { doc: Document }) {
           variant="ghost"
           role="radio"
           aria-checked={rating === n}
-          aria-label={`${n} 星`}
-          title={rating === n ? "清除评分" : `${n} 星`}
+          aria-label={t("{{count}} 星", { count: n })}
+          title={rating === n ? t("清除评分") : t("{{count}} 星", { count: n })}
           onPointerEnter={() => setHover(n)}
           onClick={() =>
             void patchPapers([

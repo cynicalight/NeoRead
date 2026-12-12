@@ -1,3 +1,4 @@
+import { t, locale } from "./i18n";
 import type { CSSProperties } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
@@ -12,7 +13,7 @@ const embeddedImage =
 // The translation export writes marks on translated text as fragment links.
 const translationMark =
   /^#neoread-mark-(\d+)-(highlight|underline|note|question)-([0-9a-f]{6})$/;
-export function markdownPrintHTML(markdown: string, title = "导出"): string {
+export function markdownPrintHTML(markdown: string, title = t("导出")): string {
   const body = renderToStaticMarkup(
     <ReactMarkdown
       skipHtml
@@ -49,7 +50,7 @@ export function markdownPrintHTML(markdown: string, title = "导出"): string {
           typeof src === "string" && embeddedImage.test(src) ? (
             <img src={src} alt={alt || ""} />
           ) : (
-            <span>[图片：{alt || "未包含"}]</span>
+            <span>{t("[图片：{{alt}}]", { alt: alt || t("未包含") })}</span>
           ),
         code: ({ className, children }) => {
           if (
@@ -77,7 +78,7 @@ export function markdownPrintHTML(markdown: string, title = "导出"): string {
       {markdown}
     </ReactMarkdown>,
   );
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+  return `<!doctype html><html lang="${locale()}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 ${renderToStaticMarkup(<title>{title}</title>)}<style>
 @page { size: A4; margin: 20mm; }
@@ -103,7 +104,7 @@ a { color: inherit; } math[display="block"] { margin: 1em 0; }
 export async function printMarkdownInBrowser(
   html: string,
   signal: AbortSignal,
-  filename = "导出",
+  filename = t("导出"),
 ): Promise<void> {
   signal.throwIfAborted();
   const frame = document.createElement("iframe");
@@ -114,9 +115,10 @@ export async function printMarkdownInBrowser(
     "position:fixed;left:-10000px;width:800px;height:600px;border:0";
   try {
     await new Promise<void>((resolve, reject) => {
-      const abort = () => finish(new DOMException("已取消导出", "AbortError"));
+      const abort = () =>
+        finish(new DOMException(t("已取消导出"), "AbortError"));
       const timer = setTimeout(
-        () => finish(new Error("打印页面加载超时")),
+        () => finish(new Error(t("打印页面加载超时"))),
         30_000,
       );
       const finish = (error?: Error) => {
@@ -130,7 +132,7 @@ export async function printMarkdownInBrowser(
       document.body.append(frame);
     });
     signal.throwIfAborted();
-    if (!frame.contentWindow) throw new Error("无法打开打印页面");
+    if (!frame.contentWindow) throw new Error(t("无法打开打印页面"));
     await frame.contentDocument?.fonts.ready;
     signal.throwIfAborted();
     // afterprint closes preview; it does not prove that a file was saved.
@@ -141,7 +143,7 @@ export async function printMarkdownInBrowser(
       };
       const abort = () => {
         signal.removeEventListener("abort", abort);
-        reject(new DOMException("已取消导出", "AbortError"));
+        reject(new DOMException(t("已取消导出"), "AbortError"));
       };
       frame.contentWindow!.addEventListener("afterprint", cleanup, {
         once: true,

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import {
   BookOpen,
@@ -241,9 +242,13 @@ function SectionToggle({
       size="icon-xs"
       variant="ghost"
       className="bg-transparent hover:bg-transparent aria-expanded:bg-transparent dark:hover:bg-transparent"
-      aria-label={`${open ? "收起" : "展开"}${label}`}
+      aria-label={
+        open ? t("收起{{label}}", { label }) : t("展开{{label}}", { label })
+      }
       aria-expanded={open}
-      title={`${open ? "收起" : "展开"}${label}`}
+      title={
+        open ? t("收起{{label}}", { label }) : t("展开{{label}}", { label })
+      }
       onClick={onClick}
     >
       {open ? (
@@ -299,9 +304,9 @@ export function LibrarySidebar({
           : [...items, name],
       };
     });
-  const sectionToggle = (name: string) => (
+  const sectionToggle = (name: string, label: string) => (
     <SectionToggle
-      label={name}
+      label={label}
       open={isOpen(name)}
       onClick={() => toggleSection(name)}
     />
@@ -316,7 +321,6 @@ export function LibrarySidebar({
     : 0;
   const smart = (papers && paperPrefs.smartCategories) || [];
   const context = { subcategories: subcategoryItems, smart };
-  const noun = papers ? "篇论文" : "本书";
   const count = (v: PaperView, subcategories = subcategoryItems) =>
     v === "duplicates"
       ? duplicates
@@ -337,7 +341,7 @@ export function LibrarySidebar({
   const pinItem = (key: string) => (
     <ContextMenuItem onClick={() => void save((p) => togglePinned(p, key))}>
       <Pin />
-      {pinned.includes(key) ? "取消置顶" : "置顶"}
+      {pinned.includes(key) ? t("取消置顶") : t("置顶")}
     </ContextMenuItem>
   );
   const hideItem = (key: string) => (
@@ -348,7 +352,7 @@ export function LibrarySidebar({
       }}
     >
       <Eye />
-      隐藏
+      {t("隐藏")}
     </ContextMenuItem>
   );
   const viewRow = (v: BuiltinView, isPinned = false) => (
@@ -417,7 +421,7 @@ export function LibrarySidebar({
             e.preventDefault();
             const leaf = String(new FormData(e.currentTarget).get("name"));
             if (leaf.includes("/")) {
-              toast.error("分类名不能包含“/”");
+              toast.error(t("分类名不能包含“/”"));
               return;
             }
             void renameCategory(
@@ -434,7 +438,7 @@ export function LibrarySidebar({
             name="name"
             autoFocus
             maxLength={40}
-            aria-label="分类名"
+            aria-label={t("分类名")}
             defaultValue={node.label}
             onKeyDown={(e) => {
               if (e.key === "Escape") setRenaming(null);
@@ -470,10 +474,10 @@ export function LibrarySidebar({
             {pinItem(key)}
             <ContextMenuItem onClick={() => setNaming([], name)}>
               <FolderPlus />
-              新建子分类…
+              {t("新建子分类…")}
             </ContextMenuItem>
             <ContextMenuItem onClick={() => setRenaming(name)}>
-              改名
+              {t("改名")}
             </ContextMenuItem>
             <ContextMenuItem
               disabled={position.index <= 0}
@@ -484,7 +488,7 @@ export function LibrarySidebar({
                 }))
               }
             >
-              上移
+              {t("上移")}
             </ContextMenuItem>
             <ContextMenuItem
               disabled={
@@ -497,12 +501,12 @@ export function LibrarySidebar({
                 }))
               }
             >
-              下移
+              {t("下移")}
             </ContextMenuItem>
             {!isPinned && hideItem(key)}
             {papers && (
               <ContextMenuSub>
-                <ContextMenuSubTrigger>颜色</ContextMenuSubTrigger>
+                <ContextMenuSubTrigger>{t("颜色")}</ContextMenuSubTrigger>
                 <ContextMenuSubContent className="w-40">
                   <ContextMenuRadioGroup
                     value={colored[colorIndex]?.color || ""}
@@ -512,10 +516,13 @@ export function LibrarySidebar({
                         name,
                         value || null,
                       );
-                      if (next) void saveSectionPreferences("papers", () => next);
+                      if (next)
+                        void saveSectionPreferences("papers", () => next);
                       else
                         toast.error(
-                          `最多 ${MAX_COLOR_CATEGORIES} 个彩色分类，对应数字键 1–9`,
+                          t("最多 {{max}} 个彩色分类，对应数字键 1–9", {
+                            max: MAX_COLOR_CATEGORIES,
+                          }),
                         );
                     }}
                   >
@@ -529,14 +536,14 @@ export function LibrarySidebar({
                       </ContextMenuRadioItem>
                     ))}
                     <ContextMenuRadioItem value="">
-                      无颜色
+                      {t("无颜色")}
                     </ContextMenuRadioItem>
                   </ContextMenuRadioGroup>
                   {colorIndex >= 0 && (
                     <>
                       <ContextMenuSeparator />
                       <ContextMenuItem disabled>
-                        快捷键
+                        {t("快捷键")}
                         <ContextMenuShortcut>
                           {colorIndex + 1}
                         </ContextMenuShortcut>
@@ -553,7 +560,7 @@ export function LibrarySidebar({
                   void save((p) => ({ ...p, subcategoryItems: checked }))
                 }
               >
-                {papers ? "显示子分类中的论文" : "显示子分类中的图书"}
+                {papers ? t("显示子分类中的论文") : t("显示子分类中的图书")}
               </ContextMenuCheckboxItem>
             )}
             <ContextMenuSeparator />
@@ -567,7 +574,7 @@ export function LibrarySidebar({
                 }
               >
                 <FileDown />
-                导出引用
+                {t("导出引用")}
               </ContextMenuItem>
             )}
             <ContextMenuItem
@@ -575,7 +582,7 @@ export function LibrarySidebar({
               onClick={() => setDeleting(name)}
             >
               <Trash2 />
-              删除
+              {t("删除")}
             </ContextMenuItem>
           </>
         }
@@ -650,7 +657,11 @@ export function LibrarySidebar({
             size="icon-xs"
             variant="ghost"
             className="paper-nav-twisty"
-            aria-label={`${expanded ? "折叠" : "展开"}“${node.label}”`}
+            aria-label={
+              expanded
+                ? t("折叠“{{name}}”", { name: node.label })
+                : t("展开“{{name}}”", { name: node.label })
+            }
             aria-expanded={expanded}
             onClick={() => toggleCollapsed(name)}
           >
@@ -673,7 +684,7 @@ export function LibrarySidebar({
         <>
           <ContextMenuItem onClick={() => openDocument(doc)}>
             <BookOpen />
-            打开阅读
+            {t("打开阅读")}
           </ContextMenuItem>
           {pinItem(`doc:${doc.id}`)}
           <ContextMenuItem
@@ -682,7 +693,7 @@ export function LibrarySidebar({
               select(doc.id);
             }}
           >
-            查看详情
+            {t("查看详情")}
           </ContextMenuItem>
         </>
       }
@@ -699,7 +710,10 @@ export function LibrarySidebar({
         key={key}
         icon={Tags}
         label={item.name}
-        title={`${item.name}：含 ${item.tags.map((t) => `#${t}`).join(" ")}`}
+        title={t("{{name}}：含 {{tags}}", {
+          name: item.name,
+          tags: item.tags.map((tag) => `#${tag}`).join(" "),
+        })}
         count={count(key)}
         active={view === key}
         pinned={isPinned}
@@ -711,7 +725,7 @@ export function LibrarySidebar({
               onClick={() => usePaperUI.getState().setSmartEditing(item)}
             >
               <Pencil />
-              编辑
+              {t("编辑")}
             </ContextMenuItem>
             {!isPinned && hideItem(key)}
             <ContextMenuSeparator />
@@ -724,7 +738,7 @@ export function LibrarySidebar({
               }
             >
               <FileDown />
-              导出引用
+              {t("导出引用")}
             </ContextMenuItem>
             <ContextMenuItem
               variant="destructive"
@@ -736,7 +750,7 @@ export function LibrarySidebar({
               }}
             >
               <Trash2 />
-              删除
+              {t("删除")}
             </ContextMenuItem>
           </>
         }
@@ -749,10 +763,18 @@ export function LibrarySidebar({
     ).length;
     const items = count(`folder:${name}`, true);
     return [
-      subs && `其中的 ${subs} 个子分类也会删除。`,
+      subs && t("其中的 {{count}} 个子分类也会删除。", { count: subs }),
       items
-        ? `${items} ${noun}不会被删除，只是不再属于这些分类。`
-        : `分类中没有${papers ? "论文" : "图书"}。`,
+        ? papers
+          ? t("{{count}} 篇论文不会被删除，只是不再属于这些分类。", {
+              count: items,
+            })
+          : t("{{count}} 本书不会被删除，只是不再属于这些分类。", {
+              count: items,
+            })
+        : papers
+          ? t("分类中没有论文。")
+          : t("分类中没有图书。"),
     ]
       .filter(Boolean)
       .join("");
@@ -794,12 +816,15 @@ export function LibrarySidebar({
   const hiddenItems = hidden.filter((key) => hiddenLabel(key));
   return (
     <div className="paper-sidebar">
-      <nav className="space-y-1" aria-label={papers ? "论文库" : "图书库"}>
+      <nav
+        className="space-y-1"
+        aria-label={papers ? t("论文库") : t("图书库")}
+      >
         {viewRow("all")}
         {!papers && (
           <SidebarRow
             icon={Tags}
-            label="标签看板"
+            label={t("标签看板")}
             active={view === "tags"}
             onSelect={() => choose("tags")}
           />
@@ -807,12 +832,18 @@ export function LibrarySidebar({
       </nav>
       {pinnedRows.length > 0 && (
         <section>
-          <h3 className="paper-nav-heading">置顶{sectionToggle("置顶")}</h3>
+          <h3 className="paper-nav-heading">
+            {t("置顶")}
+            {sectionToggle("置顶", t("置顶"))}
+          </h3>
           {isOpen("置顶") && <nav className="space-y-0.5">{pinnedRows}</nav>}
         </section>
       )}
       <section>
-        <h3 className="paper-nav-heading">阅读{sectionToggle("阅读")}</h3>
+        <h3 className="paper-nav-heading">
+          {t("阅读")}
+          {sectionToggle("阅读", t("阅读"))}
+        </h3>
         {isOpen("阅读") && (
           <nav className="space-y-0.5">
             {managedViews
@@ -831,7 +862,7 @@ export function LibrarySidebar({
       <section>
         <h3 className="paper-nav-heading">
           <span className="flex items-center">
-            分类
+            {t("分类")}
             {papers ? (
               <DropdownMenu>
                 <DropdownMenuTrigger
@@ -839,7 +870,7 @@ export function LibrarySidebar({
                     <Button
                       size="icon-xs"
                       variant="ghost"
-                      aria-label="新建分类"
+                      aria-label={t("新建分类")}
                     />
                   }
                 >
@@ -848,11 +879,11 @@ export function LibrarySidebar({
                 <DropdownMenuContent align="end" className="w-44">
                   <DropdownMenuItem onClick={onNewCategory}>
                     <Folder />
-                    新建分类
+                    {t("新建分类")}
                   </DropdownMenuItem>
                   <DropdownMenuItem onClick={newSmart}>
                     <Tags />
-                    新建智能标签分类
+                    {t("新建智能标签分类")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -860,15 +891,15 @@ export function LibrarySidebar({
               <Button
                 size="icon-xs"
                 variant="ghost"
-                aria-label="新建分类"
-                title="新建分类"
+                aria-label={t("新建分类")}
+                title={t("新建分类")}
                 onClick={onNewCategory}
               >
                 <Plus />
               </Button>
             )}
           </span>
-          {sectionToggle("分类")}
+          {sectionToggle("分类", t("分类"))}
         </h3>
         {isOpen("分类") && (
           <>
@@ -895,7 +926,7 @@ export function LibrarySidebar({
                     />
                   }
                 >
-                  已隐藏 {hiddenItems.length} 项
+                  {t("已隐藏 {{count}} 项", { count: hiddenItems.length })}
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-48">
                   {hiddenItems.map((key) => (
@@ -904,7 +935,7 @@ export function LibrarySidebar({
                       onClick={() => void save((p) => setHidden(p, key, false))}
                     >
                       <Eye />
-                      显示“{hiddenLabel(key)}”
+                      {t("显示“{{name}}”", { name: hiddenLabel(key) })}
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuContent>
@@ -916,7 +947,8 @@ export function LibrarySidebar({
       {recent.length > 0 && (
         <section>
           <h3 className="paper-nav-heading">
-            最近阅读{sectionToggle("最近阅读")}
+            {t("最近阅读")}
+            {sectionToggle("最近阅读", t("最近阅读"))}
           </h3>
           {isOpen("最近阅读") && (
             <nav className="space-y-0.5">
@@ -928,7 +960,7 @@ export function LibrarySidebar({
       <nav>
         <SidebarRow
           icon={Trash2}
-          label="回收站"
+          label={t("回收站")}
           count={trashCount}
           active={view === "trash"}
           onSelect={() => choose("trash")}
@@ -941,7 +973,9 @@ export function LibrarySidebar({
         <AlertDialogContent showCloseButton>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              删除分类“{deleting && categoryLeaf(deleting)}”？
+              {t("删除分类“{{name}}”？", {
+                name: deleting && categoryLeaf(deleting),
+              })}
             </AlertDialogTitle>
             <AlertDialogDescription>
               {deleting && deleteSummary(deleting)}
@@ -955,7 +989,7 @@ export function LibrarySidebar({
                 setDeleting(null);
               }}
             >
-              删除分类
+              {t("删除分类")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

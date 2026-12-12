@@ -20,6 +20,7 @@ import {
   ReadingLinkNavigation,
 } from "../reading-links";
 import { ErrorBoundary } from "../ErrorBoundary";
+import { t } from "../i18n";
 const FormulaFragment = lazy(() => import("./FormulaFragment"));
 const Markdown = lazy(() =>
   import("../chat/MessageMarkdown").then((module) => ({
@@ -115,7 +116,7 @@ export function TranslationText({
   return (
     <ErrorBoundary
       resetKey={props.translation}
-      fallback={<p className="translation-warning">此段无法显示</p>}
+      fallback={<p className="translation-warning">{t("此段无法显示")}</p>}
     >
       {tools.length > 0 && (
         <div className="translation-inline-tools">
@@ -284,17 +285,17 @@ function TranslationContent({
     !!block.image ||
     ["algorithm", "table", "chart", "image"].includes(block.label);
   const image = block.image ? (
-      <BlockImage
-        key={`${block.id}:${block.image}:${imageTheme ?? ""}`}
-        src={imageURL ?? blockImageURL(documentId, block.id, block.image)}
-        alt={block.caption || block.text || block.label}
-        render={
-          imageURL || !renderImage
-            ? undefined
-            : (width) => renderImage(block.id, width)
-        }
-      />
-    ) : null;
+    <BlockImage
+      key={`${block.id}:${block.image}:${imageTheme ?? ""}`}
+      src={imageURL ?? blockImageURL(documentId, block.id, block.image)}
+      alt={block.caption || block.text || block.label}
+      render={
+        imageURL || !renderImage
+          ? undefined
+          : (width) => renderImage(block.id, width)
+      }
+    />
+  ) : null;
   // PDF tables convert to Markdown during translation. A captioned table's
   // record status belongs to its caption, so the conversion has its own.
   // Showing the original image leaves the conversion and its status unseen.
@@ -316,11 +317,11 @@ function TranslationContent({
   // capsule; the block shows only what is happening.
   const tableNote =
     tableStatus === "failed"
-      ? tableError || "表格识别失败"
+      ? tableError || t("表格识别失败")
       : tableStatus === "pending" || tableStatus === "running"
         ? paused && tableStatus === "pending"
-          ? "翻译已暂停"
-          : "表格识别中…"
+          ? t("翻译已暂停")
+          : t("表格识别中…")
         : "";
   const tableState =
     conversion && !conversion.markdown && showTranslation && tableNote ? (
@@ -334,7 +335,8 @@ function TranslationContent({
     (translation.sentences.length > 0 || translation.formulaMarkdown) ? (
       <div className="translation-pending" role="status">
         <span>
-          {translation.error || (formula ? "公式识别失败" : "此段翻译失败")}
+          {translation.error ||
+            (formula ? t("公式识别失败") : t("此段翻译失败"))}
         </span>
       </div>
     ) : null;
@@ -377,10 +379,10 @@ function TranslationContent({
           <div className="translation-formula-status" role="status">
             <span>
               {translation?.status === "failed"
-                ? translation.error || "公式识别失败"
+                ? translation.error || t("公式识别失败")
                 : halted
-                  ? "图片识别已暂停"
-                  : "公式识别中…"}
+                  ? t("图片识别已暂停")
+                  : t("公式识别中…")}
             </span>
           </div>
         )}
@@ -429,12 +431,12 @@ function TranslationContent({
         <div className="translation-pending" role="status">
           <span>
             {translation?.status === "failed"
-              ? translation.error || "此段翻译失败"
+              ? translation.error || t("此段翻译失败")
               : idle
-                ? "未翻译"
+                ? t("未翻译")
                 : halted
-                  ? "翻译已暂停"
-                  : "翻译中…"}
+                  ? t("翻译已暂停")
+                  : t("翻译中…")}
           </span>
         </div>
       )}

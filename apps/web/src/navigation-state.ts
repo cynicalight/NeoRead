@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { api } from "@neoread/api";
 import type { DocumentNavigation } from "@neoread/core";
 import { emptyNavigation } from "./navigation-model";
+import { t } from "./i18n";
 
 /** A document's table-of-contents edits, shared by the outline and the notes panel. */
 export interface NavigationEntry {
@@ -54,7 +55,7 @@ export function loadNavigation(id: string, force = false) {
         put(id, { state: value, loaded: true });
       },
       (e: unknown) =>
-        put(id, { error: e instanceof Error ? e.message : "无法读取目录" }),
+        put(id, { error: e instanceof Error ? e.message : t("无法读取目录") }),
     )
     .finally(() => loading.delete(id));
 }
@@ -106,7 +107,7 @@ async function flush(id: string) {
     return true;
   } catch (e) {
     queued.delete(id);
-    toast.error(e instanceof Error ? e.message : "目录保存失败");
+    toast.error(e instanceof Error ? e.message : t("目录保存失败"));
     loadNavigation(id, true);
     return false;
   }

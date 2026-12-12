@@ -7,6 +7,7 @@ import type {
   ReaderSelection,
 } from "@neoread/core";
 import { overlap } from "./pdf-reading";
+import { t } from "../i18n";
 
 /**
  * Notes on image blocks (figures, tables, display formulas) are ordinary
@@ -183,8 +184,8 @@ export function createFigureNoteMarker(
   marker.type = "button";
   marker.className = "figure-note-marker";
   marker.setAttribute("data-block-action", "annotation");
-  marker.setAttribute("aria-label", "查看批注");
-  marker.title = "查看批注";
+  marker.setAttribute("aria-label", t("查看批注"));
+  marker.title = t("查看批注");
   setFigureNoteIds(marker, ids);
   marker.addEventListener("pointerenter", () =>
     events().hover?.(figureNoteTarget(marker)),

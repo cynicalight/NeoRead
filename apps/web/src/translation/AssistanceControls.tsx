@@ -14,6 +14,7 @@ import {
 } from "@neoread/ui/components/alert-dialog";
 import { toast } from "sonner";
 import { trackReparsePublication } from "../reparse-document";
+import { t } from "../i18n";
 
 type Action = "start" | "pause" | "resume";
 
@@ -64,29 +65,29 @@ export function AssistanceControls({
   const parsingPending = paperParsing && job.status !== "failed";
   const [action, label]: [Action, string] =
     job?.enabled && (job.status === "failed" || job.status === "paused")
-      ? ["resume", job.status === "failed" ? "重试翻译" : "继续翻译"]
+      ? ["resume", job.status === "failed" ? t("重试翻译") : t("继续翻译")]
       : job?.enabled && !complete
-        ? ["pause", "暂停翻译"]
+        ? ["pause", t("暂停翻译")]
         : !job?.enabled
           ? job?.startedAt && !job.manualTranslation
-            ? ["resume", "继续翻译"]
-            : ["start", "翻译"]
-          : ["start", "翻译完成"];
+            ? ["resume", t("继续翻译")]
+            : ["start", t("翻译", { context: "action" })]
+          : ["start", t("翻译完成")];
   const finished = complete;
   const actionLabel = paperParsing
     ? job.status === "failed"
-      ? "重试识别"
+      ? t("重试识别")
       : job.status === "running"
-        ? "识别中"
-        : "等待识别"
+        ? t("识别中")
+        : t("等待识别")
     : job?.reparsing
       ? action === "pause"
-        ? "暂停识别"
-        : "继续识别"
+        ? t("暂停识别")
+        : t("继续识别")
       : job?.retranslating
         ? action === "pause"
-          ? "暂停重译"
-          : "继续重译"
+          ? t("暂停重译")
+          : t("继续重译")
         : label;
   const run = () => api.setAssistance(documentId, action);
   return (
@@ -97,7 +98,7 @@ export function AssistanceControls({
           size="sm"
           aria-label={actionLabel}
           disabled={busy || !job || parsingPending}
-          title={job?.enabled ? job.detail : "翻译全文和公式"}
+          title={job?.enabled ? job.detail : t("翻译全文和公式")}
           onClick={async () => {
             const operation = ++serial.current;
             setBusy(true);
@@ -132,8 +133,8 @@ export function AssistanceControls({
                 variant="ghost"
                 size="icon-sm"
                 disabled={busy}
-                title="重新识别并翻译"
-                aria-label="重新识别并翻译"
+                title={t("重新识别并翻译")}
+                aria-label={t("重新识别并翻译")}
               />
             }
           >
@@ -141,9 +142,11 @@ export function AssistanceControls({
           </AlertDialogTrigger>
           <AlertDialogContent showCloseButton={!busy}>
             <AlertDialogHeader>
-              <AlertDialogTitle>重新识别并翻译全文？</AlertDialogTitle>
+              <AlertDialogTitle>{t("重新识别并翻译全文？")}</AlertDialogTitle>
               <AlertDialogDescription>
-                会重新识别全文并全部重译。完成前旧译文照常显示，不受自动翻译页数限制。
+                {t(
+                  "会重新识别全文并全部重译。完成前旧译文照常显示，不受自动翻译页数限制。",
+                )}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter variant="action">
@@ -161,7 +164,7 @@ export function AssistanceControls({
                       trackReparsePublication(doc, next);
                       setConfirming(false);
                       setSaved(next);
-                      toast.success("已开始重新识别并翻译全文");
+                      toast.success(t("已开始重新识别并翻译全文"));
                     }
                   } catch (e) {
                     if (operation === serial.current)
@@ -171,7 +174,7 @@ export function AssistanceControls({
                   }
                 }}
               >
-                {busy ? "正在开始…" : "开始重新识别并翻译"}
+                {busy ? t("正在开始…") : t("开始重新识别并翻译")}
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>

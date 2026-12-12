@@ -18,6 +18,7 @@ import {
   savePrompts,
   useCustomPrompts,
 } from "./chat/custom-prompts";
+import { t } from "./i18n";
 
 export function CustomPromptSettings() {
   const id = useId();
@@ -34,11 +35,11 @@ export function CustomPromptSettings() {
     setPrompt("");
   }
   const failed = () =>
-    toast.error("无法保存常用提示词，请稍后重试（最多 50 条）。");
+    toast.error(t("无法保存常用提示词，请稍后重试（最多 50 条）。"));
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="text-sm font-medium">常用提示词</h3>
+        <h3 className="text-sm font-medium">{t("常用提示词")}</h3>
         <Button
           size="sm"
           variant="outline"
@@ -48,7 +49,7 @@ export function CustomPromptSettings() {
             setOpen(true);
           }}
         >
-          添加
+          {t("添加")}
         </Button>
       </div>
       {error && (
@@ -63,7 +64,7 @@ export function CustomPromptSettings() {
             disabled={loading || saving}
             onClick={() => void loadPrompts()}
           >
-            重试
+            {t("重试")}
           </Button>
         </div>
       )}
@@ -76,8 +77,8 @@ export function CustomPromptSettings() {
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label={`编辑 ${p.description}`}
-              title="编辑"
+              aria-label={t("编辑 {{name}}", { name: p.description })}
+              title={t("编辑")}
               disabled={busy}
               onClick={() => {
                 setEditing(p.id);
@@ -91,8 +92,8 @@ export function CustomPromptSettings() {
             <Button
               variant="destructive-ghost"
               size="icon-sm"
-              aria-label={`删除 ${p.description}`}
-              title="删除"
+              aria-label={t("删除 {{name}}", { name: p.description })}
+              title={t("删除")}
               disabled={busy}
               onClick={async () => {
                 if (await savePrompts(prompts.filter((x) => x.id !== p.id))) {
@@ -109,7 +110,7 @@ export function CustomPromptSettings() {
         <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              {editing ? "编辑常用提示词" : "添加常用提示词"}
+              {editing ? t("编辑常用提示词") : t("添加常用提示词")}
             </DialogTitle>
           </DialogHeader>
           <form
@@ -137,7 +138,7 @@ export function CustomPromptSettings() {
           >
             <div className="space-y-2">
               <label htmlFor={`${id}-description`} className="block text-sm">
-                名称
+                {t("名称")}
               </label>
               <Input
                 id={`${id}-description`}
@@ -149,7 +150,7 @@ export function CustomPromptSettings() {
             </div>
             <div className="space-y-2">
               <label htmlFor={`${id}-prompt`} className="block text-sm">
-                提示词内容
+                {t("提示词内容")}
               </label>
               <Textarea
                 id={`${id}-prompt`}
@@ -168,7 +169,7 @@ export function CustomPromptSettings() {
                   role="alert"
                   className="text-sm text-destructive"
                 >
-                  提示词太长了，请精简后再保存。
+                  {t("提示词太长了，请精简后再保存。")}
                 </p>
               )}
             </div>
@@ -179,7 +180,7 @@ export function CustomPromptSettings() {
                   busy || !description.trim() || !prompt.trim() || tooLong
                 }
               >
-                保存
+                {t("保存")}
               </Button>
             </DialogFooter>
           </form>

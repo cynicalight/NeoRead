@@ -9,6 +9,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@neoread/ui/components/trace";
+import { t } from "../i18n";
 
 export function Thinking({
   text,
@@ -37,10 +38,10 @@ export function Thinking({
             </TraceIcon>
             <TraceTitle>
               {active && !nested
-                ? "正在思考…"
+                ? t("正在思考…")
                 : incomplete
-                  ? "思考过程（未完成）"
-                  : "思考过程"}
+                  ? t("思考过程（未完成）")
+                  : t("思考过程")}
             </TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>

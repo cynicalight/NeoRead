@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, RotateCcw } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
+import { locale, t } from "../i18n";
 import { copyText } from "./clipboard";
 
 const messageTimeFormat = new Intl.DateTimeFormat("en", {
@@ -13,6 +14,9 @@ const userTimeFormat = new Intl.DateTimeFormat("zh-CN", {
   minute: "2-digit",
   hourCycle: "h23",
 });
+// Chinese keeps the 24-hour clock on questions; English uses one 12-hour style.
+const timeFormat = (userMessage: boolean) =>
+  userMessage && locale() === "zh-CN" ? userTimeFormat : messageTimeFormat;
 export const COPIED_HOLD_MS = 3000;
 
 /** Copy, optional regenerate and time row. Only answers hide after the copy confirmation. */
@@ -51,10 +55,17 @@ export function AnswerActions({
     message.addEventListener("pointerleave", reset);
     return () => message.removeEventListener("pointerleave", reset);
   }, [dismissed]);
-  const copyLabel = copied ? "已复制" : userMessage ? "复制消息" : "复制回答";
+  const copyLabel = copied
+    ? t("已复制")
+    : userMessage
+      ? t("复制消息")
+      : t("复制回答");
   const time = timestamp && !Number.isNaN(timestamp.getTime()) && (
-    <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>
-      {(userMessage ? userTimeFormat : messageTimeFormat).format(timestamp)}
+    <time
+      dateTime={timestamp.toISOString()}
+      title={timestamp.toLocaleString(locale())}
+    >
+      {timeFormat(userMessage).format(timestamp)}
     </time>
   );
   return (
@@ -94,8 +105,8 @@ export function AnswerActions({
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label="重新生成"
-          title="重新生成"
+          aria-label={t("重新生成")}
+          title={t("重新生成")}
           disabled={regenerateDisabled}
           onClick={onRegenerate}
         >

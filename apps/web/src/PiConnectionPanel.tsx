@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
@@ -22,17 +23,18 @@ type Phase =
   | "disconnected"
   | "failed";
 
-const progress = {
-  starting: ["正在打开浏览器", "准备账号登录"],
-  authorizing: [
-    "请在浏览器中完成授权",
-    "授权完成后会自动连接，无需回到这里操作",
-  ],
-  exchanging: ["正在完成连接", "已收到授权，正在保存登录状态"],
-} as const;
+const progress = () =>
+  ({
+    starting: [t("正在打开浏览器"), t("准备账号登录")],
+    authorizing: [
+      t("请在浏览器中完成授权"),
+      t("授权完成后会自动连接，无需回到这里操作"),
+    ],
+    exchanging: [t("正在完成连接"), t("已收到授权，正在保存登录状态")],
+  }) as const;
 
 // The opener's own error may contain the authorization URL.
-const openFailed = "无法打开浏览器，请复制下方链接";
+const openFailed = () => t("无法打开浏览器，请复制下方链接");
 
 /**
  * Account login for a built-in Pi provider. A disconnected provider starts
@@ -92,7 +94,7 @@ export function PiConnectionPanel({
         setPhase((phase) => (phase === "starting" ? "authorizing" : phase));
         if (event.url !== opened) {
           opened = event.url;
-          openExternalLink(event.url, openFailed);
+          openExternalLink(event.url, openFailed());
         }
       });
       if (!current()) return;
@@ -105,7 +107,7 @@ export function PiConnectionPanel({
       active.current = null;
       setAuthURL("");
       setDeviceCode("");
-      setError(e instanceof Error ? e.message : "连接失败");
+      setError(e instanceof Error ? e.message : t("连接失败"));
       if (e instanceof Error) {
         const status =
           "upstreamStatus" in e &&
@@ -144,7 +146,7 @@ export function PiConnectionPanel({
       setPhase("disconnected");
       latest.current.onChange();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "断开失败");
+      setError(e instanceof Error ? e.message : t("断开失败"));
       setPhase("idle");
     }
   };
@@ -182,7 +184,7 @@ export function PiConnectionPanel({
         <Button
           variant="ghost"
           size="icon-sm"
-          aria-label="返回 Agent 设置"
+          aria-label={t("返回 Agent 设置")}
           onClick={onBack}
         >
           <ChevronLeft />
@@ -190,7 +192,7 @@ export function PiConnectionPanel({
         <ProviderIcon provider={provider} size={24} />
         <h3 className="min-w-0 truncate text-sm font-medium">{label}</h3>
         <span className="ml-auto pr-2 text-xs text-muted-foreground">
-          {linked ? "已连接" : "未连接"}
+          {linked ? t("已连接") : t("未连接")}
         </span>
       </div>
       <div className="space-y-4 p-5">
@@ -205,13 +207,13 @@ export function PiConnectionPanel({
               className="mt-0.5 size-4 shrink-0 animate-spin text-muted-foreground motion-reduce:[animation-duration:3s]"
             />
             <div className="min-w-0 flex-1 space-y-1">
-              <p className="text-sm font-medium">{progress[phase][0]}</p>
+              <p className="text-sm font-medium">{progress()[phase][0]}</p>
               <p className="text-xs text-muted-foreground">
-                {progress[phase][1]}
+                {progress()[phase][1]}
               </p>
               {deviceCode && phase === "authorizing" && (
                 <p className="pt-1 text-sm">
-                  设备验证码{" "}
+                  {t("设备验证码")}{" "}
                   <code className="rounded bg-background px-1.5 py-0.5 font-mono tracking-wider select-all">
                     {deviceCode}
                   </code>
@@ -220,7 +222,7 @@ export function PiConnectionPanel({
               {authURL && phase === "authorizing" && (
                 <div aria-live="off" className="space-y-1.5 pt-2">
                   <p className="text-xs text-muted-foreground">
-                    浏览器没有打开？复制链接到任意浏览器中继续
+                    {t("浏览器没有打开？复制链接到任意浏览器中继续")}
                   </p>
                   <div className="flex min-w-0 items-center gap-2">
                     <p
@@ -230,7 +232,7 @@ export function PiConnectionPanel({
                       {authURL}
                     </p>
                     <CopyButton
-                      label="复制授权链接"
+                      label={t("复制授权链接")}
                       size="icon-sm"
                       variant="outline"
                       onCopy={() => copyText(authURL)}
@@ -243,13 +245,13 @@ export function PiConnectionPanel({
         ) : linked ? (
           <p className="flex items-center gap-2 text-sm">
             <CircleCheck className="size-4 text-muted-foreground" />
-            已使用 {label} 账号登录
+            {t("已使用 {{label}} 账号登录", { label })}
           </p>
         ) : phase === "failed" ? null : (
           <p className="text-sm text-muted-foreground">
             {phase === "cancelled"
-              ? "已取消登录"
-              : `使用 ${label} 账号登录后即可使用`}
+              ? t("已取消登录")
+              : t("使用 {{label}} 账号登录后即可使用", { label })}
           </p>
         )}
         {error && (
@@ -280,13 +282,13 @@ export function PiConnectionPanel({
               {authURL && phase === "authorizing" && (
                 <Button
                   variant="outline"
-                  onClick={() => openExternalLink(authURL, openFailed)}
+                  onClick={() => openExternalLink(authURL, openFailed())}
                 >
-                  重新打开授权页面
+                  {t("重新打开授权页面")}
                 </Button>
               )}
               <Button variant="ghost" onClick={cancel}>
-                取消
+                {t("取消")}
               </Button>
             </>
           ) : linked ? (
@@ -296,21 +298,21 @@ export function PiConnectionPanel({
                 disabled={phase === "disconnecting"}
                 onClick={() => void connect()}
               >
-                重新登录
+                {t("重新登录")}
               </Button>
               <Button
                 variant="destructive-ghost"
                 disabled={phase === "disconnecting"}
                 onClick={() => void disconnect()}
               >
-                {phase === "disconnecting" ? "正在断开" : "断开连接"}
+                {phase === "disconnecting" ? t("正在断开") : t("断开连接")}
               </Button>
             </>
           ) : (
             <Button onClick={() => void connect()}>
               {phase === "failed" || phase === "cancelled"
-                ? "重新登录"
-                : `使用 ${label} 账号登录`}
+                ? t("重新登录")
+                : t("使用 {{label}} 账号登录", { label })}
             </Button>
           )}
         </div>

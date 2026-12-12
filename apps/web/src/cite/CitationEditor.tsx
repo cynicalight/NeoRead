@@ -25,24 +25,25 @@ import type { CiteEngine } from "./engine";
 import { citationItemFor } from "./items";
 import { RunsText } from "./RunsText";
 import { SearchInput } from "../SearchInput";
+import { t } from "../i18n";
 
 /** CSL locator labels, in the order Zotero offers them. */
-export const locatorLabels: Record<string, string> = {
-  page: "页",
-  chapter: "章",
-  section: "节",
-  paragraph: "段",
-  figure: "图",
-  line: "行",
-  volume: "卷",
-  issue: "期",
-  part: "部分",
-  book: "书",
-  column: "栏",
-  note: "注",
-  verse: "诗节",
-  "sub verbo": "词条",
-};
+export const locatorLabels = (): Record<string, string> => ({
+  page: t("页"),
+  chapter: t("章"),
+  section: t("节"),
+  paragraph: t("段"),
+  figure: t("图"),
+  line: t("行"),
+  volume: t("卷"),
+  issue: t("期"),
+  part: t("部分"),
+  book: t("书"),
+  column: t("栏"),
+  note: t("注"),
+  verse: t("诗节"),
+  "sub verbo": t("词条"),
+});
 
 const RESULTS = 50;
 
@@ -119,7 +120,9 @@ export function CitationEditor({
     try {
       return engine.preview(citation, before, after);
     } catch (e) {
-      return [{ text: `无法预览：${(e as Error).message}` }];
+      return [
+        { text: t("无法预览：{{message}}", { message: (e as Error).message }) },
+      ];
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engine, items, unsorted, before, after]);
@@ -163,9 +166,9 @@ export function CitationEditor({
     <Dialog open onOpenChange={(open) => !open && onDone(null)}>
       <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{initial ? "编辑引注" : "添加引注"}</DialogTitle>
+          <DialogTitle>{initial ? t("编辑引注") : t("添加引注")}</DialogTitle>
           <DialogDescription className="sr-only">
-            从论文库选择要引用的论文
+            {t("从论文库选择要引用的论文")}
           </DialogDescription>
         </DialogHeader>
         <div className="relative">
@@ -174,8 +177,8 @@ export function CitationEditor({
             ref={search}
             autoFocus
             className="pl-8"
-            placeholder="按标题、作者、年份搜索论文库"
-            aria-label="搜索论文"
+            placeholder={t("按标题、作者、年份搜索论文库")}
+            aria-label={t("搜索论文")}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -203,7 +206,7 @@ export function CitationEditor({
         </div>
         <div
           role="listbox"
-          aria-label="论文"
+          aria-label={t("论文")}
           className="max-h-56 overflow-y-auto rounded-md border"
         >
           {results.length ? (
@@ -225,12 +228,12 @@ export function CitationEditor({
             ))
           ) : (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-              {query.trim() ? "没有匹配的论文" : "没有其他论文啦～"}
+              {query.trim() ? t("没有匹配的论文") : t("没有其他论文啦～")}
             </p>
           )}
         </div>
         {items.length > 0 && (
-          <ol className="flex flex-col gap-2" aria-label="已选论文">
+          <ol className="flex flex-col gap-2" aria-label={t("已选论文")}>
             {items.map((item, i) => {
               const title = String(item.itemData.title || item.id);
               return (
@@ -242,7 +245,7 @@ export function CitationEditor({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`上移 ${title}`}
+                      aria-label={t("上移 {{title}}", { title })}
                       disabled={i === 0}
                       onClick={() => {
                         move(i, i - 1);
@@ -254,7 +257,7 @@ export function CitationEditor({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`下移 ${title}`}
+                      aria-label={t("下移 {{title}}", { title })}
                       disabled={i === items.length - 1}
                       onClick={() => {
                         move(i, i + 1);
@@ -266,7 +269,7 @@ export function CitationEditor({
                     <Button
                       variant="destructive-ghost"
                       size="icon-sm"
-                      aria-label={`移除 ${title}`}
+                      aria-label={t("移除 {{title}}", { title })}
                       onClick={() =>
                         setItems((list) => list.filter((_, j) => j !== i))
                       }
@@ -281,13 +284,16 @@ export function CitationEditor({
                         value && change(i, { label: value as string })
                       }
                     >
-                      <SelectTrigger size="sm" aria-label={`定位类型 ${title}`}>
+                      <SelectTrigger
+                        size="sm"
+                        aria-label={t("定位类型 {{title}}", { title })}
+                      >
                         <SelectValue>
-                          {locatorLabels[item.label || "page"]}
+                          {locatorLabels()[item.label || "page"]}
                         </SelectValue>
                       </SelectTrigger>
                       <SelectContent>
-                        {Object.entries(locatorLabels).map(([key, label]) => (
+                        {Object.entries(locatorLabels()).map(([key, label]) => (
                           <SelectItem key={key} value={key}>
                             {label}
                           </SelectItem>
@@ -296,8 +302,8 @@ export function CitationEditor({
                     </Select>
                     <Input
                       className="h-8"
-                      aria-label={`定位 ${title}`}
-                      placeholder="如 12-15"
+                      aria-label={t("定位 {{title}}", { title })}
+                      placeholder={t("如 12-15")}
                       value={item.locator || ""}
                       onChange={(e) =>
                         change(i, {
@@ -308,15 +314,15 @@ export function CitationEditor({
                     />
                     <Input
                       className="h-8"
-                      aria-label={`前缀 ${title}`}
-                      placeholder="前缀"
+                      aria-label={t("前缀 {{title}}", { title })}
+                      placeholder={t("前缀")}
                       value={item.prefix || ""}
                       onChange={(e) => change(i, { prefix: e.target.value })}
                     />
                     <Input
                       className="h-8"
-                      aria-label={`后缀 ${title}`}
-                      placeholder="后缀"
+                      aria-label={t("后缀 {{title}}", { title })}
+                      placeholder={t("后缀")}
                       value={item.suffix || ""}
                       onChange={(e) => change(i, { suffix: e.target.value })}
                     />
@@ -334,7 +340,7 @@ export function CitationEditor({
                   checked={unsorted}
                   onCheckedChange={(checked) => setUnsorted(!!checked)}
                 />
-                保持所选顺序
+                {t("保持所选顺序")}
               </label>
             )}
             <label className="flex items-center gap-2 text-sm">
@@ -352,21 +358,21 @@ export function CitationEditor({
                   );
                 }}
               />
-              省略作者
+              {t("省略作者")}
             </label>
           </div>
         )}
         {preview && (
           <p className="rounded-md bg-muted px-3 py-2 text-sm break-words">
-            <span className="text-muted-foreground">引注样式预览：</span>
-            <span aria-label="预览">
+            <span className="text-muted-foreground">{t("引注样式预览：")}</span>
+            <span aria-label={t("预览")}>
               <RunsText runs={preview} />
             </span>
           </p>
         )}
         <DialogFooter variant="action">
           <Button disabled={!items.length} onClick={submit}>
-            {initial ? "更新" : "插入"}
+            {initial ? t("更新") : t("插入")}
           </Button>
         </DialogFooter>
       </DialogContent>

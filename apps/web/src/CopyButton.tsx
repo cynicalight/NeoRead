@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import {
   useEffect,
   useState,
@@ -11,7 +12,7 @@ const COPIED_MS = 1500;
 
 /** Icon-only copy button; a successful copy briefly turns it into a green check. */
 export function CopyButton({
-  label = "复制",
+  label = t("复制"),
   onCopy,
   size = "icon-xs",
   variant = "ghost",
@@ -30,7 +31,7 @@ export function CopyButton({
     const timer = setTimeout(() => setCopied(0), COPIED_MS);
     return () => clearTimeout(timer);
   }, [copied]);
-  const current = copied ? "已复制" : label;
+  const current = copied ? t("已复制") : label;
   return (
     <Button
       size={size}

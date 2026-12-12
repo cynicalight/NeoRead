@@ -1,9 +1,13 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { defaultTheme, validBrandColor, type ReaderTheme } from "@neoread/core";
+import { t } from "./i18n";
 const query = "(prefers-color-scheme: dark)";
 
 type BrandMode = keyof NonNullable<ReaderTheme["brandColors"]>;
-type ThemePalette = Pick<ReaderTheme, "mode" | "pdfDarkContrast" | "brandColors">;
+type ThemePalette = Pick<
+  ReaderTheme,
+  "mode" | "pdfDarkContrast" | "brandColors"
+>;
 
 // Native color inputs need sRGB hex; the grays match the CSS OKLCH defaults.
 const defaultBrandColors: Record<BrandMode, string> = {
@@ -104,12 +108,12 @@ export function resolveTheme(
 /** Graphite and pure black are both the dark appearance, told apart by PDF contrast. */
 export type AppearanceChoice =
   "light" | "sepia" | "graphite" | "black" | "system";
-export const appearanceChoices: [AppearanceChoice, string][] = [
-  ["light", "浅色"],
-  ["sepia", "纸张"],
-  ["graphite", "石墨"],
-  ["black", "纯黑"],
-  ["system", "跟随系统"],
+export const appearanceChoices = (): [AppearanceChoice, string][] => [
+  ["light", t("浅色")],
+  ["sepia", t("纸张")],
+  ["graphite", t("石墨")],
+  ["black", t("纯黑")],
+  ["system", t("跟随系统")],
 ];
 export function appearanceChoice(theme: ReaderTheme): AppearanceChoice {
   const appearance = theme.appearance ?? "system";
@@ -179,7 +183,7 @@ export const translationFontLabel = (
   family = defaultTheme.translationFontFamily ?? "serif",
 ) =>
   family === "sans-serif"
-    ? "黑体 / 无衬线"
+    ? t("黑体 / 无衬线")
     : family === "serif"
-      ? "宋体 / 衬线"
+      ? t("宋体 / 衬线")
       : family;

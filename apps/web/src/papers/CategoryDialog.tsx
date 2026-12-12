@@ -12,13 +12,14 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@neoread/ui/components/toggle-group";
+import { t } from "../i18n";
 import { pickedStyle } from "../picked";
 
 /** Names a new category, or picks existing tags plus an optional new one;
  *  `count` papers receive them on save. */
 export function CategoryDialog({
   count,
-  itemLabel = "篇论文",
+  itemLabel = t("篇论文"),
   parent,
   kind = "category",
   suggestions = [],
@@ -34,7 +35,6 @@ export function CategoryDialog({
   onClose: () => void;
 }) {
   const tag = kind === "tag";
-  const noun = tag ? "标签" : "分类";
   const [name, setName] = useState("");
   const [chosen, setChosen] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
@@ -54,24 +54,35 @@ export function CategoryDialog({
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>
-            {tag ? "新标签" : parent ? "新建子分类" : "新建分类"}
+            {tag ? t("新标签") : parent ? t("新建子分类") : t("新建分类")}
           </DialogTitle>
           <DialogDescription className={count || parent ? "" : "sr-only"}>
             {[
-              parent && `位于“${parent.replaceAll("/", " / ")}”`,
+              parent &&
+                t("位于“{{parent}}”", {
+                  parent: parent.replaceAll("/", " / "),
+                }),
               count &&
                 (tag
-                  ? `加到所选的 ${count} ${itemLabel}`
-                  : `放入所选的 ${count} ${itemLabel}`),
+                  ? t("加到所选的 {{count}} {{item}}", {
+                      count,
+                      item: itemLabel,
+                    })
+                  : t("放入所选的 {{count}} {{item}}", {
+                      count,
+                      item: itemLabel,
+                    })),
             ]
               .filter(Boolean)
-              .join("，") || `输入${noun}名`}
+              .join(t("，")) || tag
+              ? t("输入标签名")
+              : t("输入分类名")}
           </DialogDescription>
         </DialogHeader>
         {tag && suggestions.length > 0 && (
           <ToggleGroup
             multiple
-            aria-label="已有标签"
+            aria-label={t("已有标签")}
             size="sm"
             variant="outline"
             className="max-h-40 flex-wrap justify-start overflow-y-auto"
@@ -100,17 +111,19 @@ export function CategoryDialog({
           <Input
             autoFocus
             maxLength={40}
-            aria-label={`${noun}名`}
+            aria-label={tag ? t("标签名") : t("分类名")}
             placeholder={
               tag && suggestions.length
-                ? "上方选择已有标签，或者输入自定义标签"
-                : `${noun}名`
+                ? t("上方选择已有标签，或者输入自定义标签")
+                : tag
+                  ? t("标签名")
+                  : t("分类名")
             }
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
           <Button type="submit" disabled={!names.length || saving}>
-            {tag ? "添加" : "创建"}
+            {tag ? t("添加") : t("创建")}
           </Button>
         </form>
       </DialogContent>

@@ -1,3 +1,4 @@
+import { t, locale } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import { BookOpen, FileText, RotateCcw, Trash2 } from "lucide-react";
 import type { Document } from "@neoread/core";
@@ -22,7 +23,7 @@ const deletedLabel = (value?: string) => {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? ""
-    : date.toLocaleString("zh-CN", {
+    : date.toLocaleString(locale(), {
         month: "numeric",
         day: "numeric",
         hour: "2-digit",
@@ -57,7 +58,7 @@ export function TrashView({
           discardPaperNotes([d.id]);
         }
       }
-      toast.success(`已彻底删除 ${purging.length} 份`);
+      toast.success(t("已彻底删除 {{count}} 份", { count: purging.length }));
       setPurging(null);
     } catch (e) {
       toast.error((e as Error).message);
@@ -67,10 +68,10 @@ export function TrashView({
     }
   };
   return (
-    <section aria-label="回收站" className="trash-view">
+    <section aria-label={t("回收站")} className="trash-view">
       <div className="trash-toolbar">
         <span className="text-sm text-muted-foreground">
-          {documents.length} 份
+          {t("{{count}} 份", { count: documents.length })}
         </span>
         <Button
           size="sm"
@@ -79,12 +80,12 @@ export function TrashView({
           onClick={() => setPurging(documents)}
         >
           <Trash2 />
-          清空回收站
+          {t("清空回收站")}
         </Button>
       </div>
       {!documents.length && (
         <p className="py-16 text-center text-sm text-muted-foreground">
-          回收站是空的
+          {t("回收站是空的")}
         </p>
       )}
       <ul className="trash-list">
@@ -105,7 +106,7 @@ export function TrashView({
                 {[
                   d.author,
                   deletedLabel(d.deletedAt) &&
-                    `${deletedLabel(d.deletedAt)} 删除`,
+                    t("{{time}} 删除", { time: deletedLabel(d.deletedAt) }),
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -117,14 +118,14 @@ export function TrashView({
               onClick={() => void restoreLibraryDocuments([d.id])}
             >
               <RotateCcw />
-              恢复
+              {t("恢复")}
             </Button>
             <Button
               size="sm"
               variant="destructive-ghost"
               onClick={() => setPurging([d])}
             >
-              彻底删除
+              {t("彻底删除")}
             </Button>
           </li>
         ))}
@@ -138,10 +139,12 @@ export function TrashView({
         <AlertDialogContent showCloseButton={!busy}>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              彻底删除 {purging?.length ?? 0} 份？
+              {t("彻底删除 {{count}} 份？", { count: purging?.length ?? 0 })}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              彻底删除后，批注、笔记和对话都无法恢复。电脑里原来的文件不受影响。
+              {t(
+                "彻底删除后，批注、笔记和对话都无法恢复。电脑里原来的文件不受影响。",
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter variant="action">
@@ -150,7 +153,7 @@ export function TrashView({
               disabled={busy}
               onClick={() => void purge()}
             >
-              {busy ? "删除中…" : "彻底删除"}
+              {busy ? t("删除中…") : t("彻底删除")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

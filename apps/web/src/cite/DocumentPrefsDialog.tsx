@@ -24,6 +24,7 @@ import {
   DEFAULT_STYLE,
   loadStyle,
 } from "./styles";
+import { t } from "../i18n";
 
 const STYLE_DEFAULT = "style-default";
 
@@ -58,26 +59,26 @@ export function DocumentPrefsDialog({
   const styleTitle =
     bundledStyles.find((s) => s.id === prefs.styleId)?.title || prefs.styleId;
   const localeTitle =
-    bundledLocales.find((l) => l.id === prefs.locale)?.title || "跟随样式";
+    bundledLocales.find((l) => l.id === prefs.locale)?.title || t("跟随样式");
   return (
     <Dialog open onOpenChange={(open) => !open && onDone(null)}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>文档首选项</DialogTitle>
+          <DialogTitle>{t("文档首选项")}</DialogTitle>
           <DialogDescription>
-            设置只保存在当前文档中，换一台电脑打开也保持一致。
+            {t("设置只保存在当前文档中，换一台电脑打开也保持一致。")}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-4 text-sm">
           <div className="flex flex-col gap-1.5">
-            <span className="font-medium">引用样式</span>
+            <span className="font-medium">{t("引用样式")}</span>
             <Select
               value={prefs.styleId}
               onValueChange={(value) =>
                 value && setPrefs((p) => ({ ...p, styleId: value as string }))
               }
             >
-              <SelectTrigger aria-label="引用样式" className="w-full">
+              <SelectTrigger aria-label={t("引用样式")} className="w-full">
                 <SelectValue>{styleTitle}</SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -93,7 +94,7 @@ export function DocumentPrefsDialog({
             </Select>
           </div>
           <div className="flex flex-col gap-1.5">
-            <span className="font-medium">语言</span>
+            <span className="font-medium">{t("语言")}</span>
             <Select
               value={prefs.locale || STYLE_DEFAULT}
               onValueChange={(value) =>
@@ -104,11 +105,11 @@ export function DocumentPrefsDialog({
                 }))
               }
             >
-              <SelectTrigger aria-label="语言" className="w-full">
+              <SelectTrigger aria-label={t("语言")} className="w-full">
                 <SelectValue>{localeTitle}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={STYLE_DEFAULT}>跟随样式</SelectItem>
+                <SelectItem value={STYLE_DEFAULT}>{t("跟随样式")}</SelectItem>
                 {bundledLocales.map((locale) => (
                   <SelectItem key={locale.id} value={locale.id}>
                     {locale.title}
@@ -119,7 +120,7 @@ export function DocumentPrefsDialog({
           </div>
           {noteStyle && (
             <div className="flex flex-col gap-1.5">
-              <span className="font-medium">引注显示为</span>
+              <span className="font-medium">{t("引注显示为")}</span>
               <RadioGroup
                 value={String(prefs.noteType === 2 ? 2 : 1)}
                 onValueChange={(value) =>
@@ -131,11 +132,11 @@ export function DocumentPrefsDialog({
               >
                 <label className="flex items-center gap-2">
                   <RadioGroupItem value="1" />
-                  脚注
+                  {t("脚注")}
                 </label>
                 <label className="flex items-center gap-2">
                   <RadioGroupItem value="2" />
-                  尾注
+                  {t("尾注")}
                 </label>
               </RadioGroup>
             </div>
@@ -148,9 +149,11 @@ export function DocumentPrefsDialog({
               }
             />
             <span>
-              自动更新引注
+              {t("自动更新引注")}
               <span className="block text-xs text-muted-foreground">
-                关闭后，插入引注只更新这一处，其余引注和参考文献表在点“刷新”时更新
+                {t(
+                  "关闭后，插入引注只更新这一处，其余引注和参考文献表在点“刷新”时更新",
+                )}
               </span>
             </span>
           </label>
@@ -164,7 +167,7 @@ export function DocumentPrefsDialog({
               })
             }
           >
-            确定
+            {t("确定")}
           </Button>
         </DialogFooter>
       </DialogContent>

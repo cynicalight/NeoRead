@@ -1,0 +1,10 @@
+{
+  "可以在这里查看本地调用记录。返回卡片后继续引导。": "Review local call history here. Go back to the cards to continue the tour.",
+  "会话模式": "Session mode",
+  "Work 权限": "Work permissions",
+  "工作区权限": "Workspace permissions",
+  "{{prefix}}，当前为{{permission}}": "{{prefix}}, currently {{permission}}",
+  "工作台快捷入口": "Workbench shortcut",
+  "向 Work Agent 发送任务": "Send a task to the Work Agent",
+  "描述要在工作区完成的任务…": "Describe the task to complete in the workspace…"
+}

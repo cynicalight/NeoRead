@@ -12,7 +12,8 @@ import {
   readPalette,
   stillTime,
 } from "./canvas";
-import { scenes } from "./scenes";
+import { sceneFor } from "./scenes";
+import { setLanguage } from "../i18n";
 import { guideTopics } from "./topics";
 import { guideLaunch, releaseNotes } from "./releases";
 import { GuideHost } from "./GuideHost";
@@ -28,6 +29,7 @@ vi.setConfig({ testTimeout: 20_000 });
 /** A 2D context that accepts every call and measures 6px per character. */
 function recordingContext() {
   const calls: string[] = [];
+  const texts: string[] = [];
   const state: Record<string, unknown> = {};
   const ctx = new Proxy(state, {
     get(target, key: string) {
@@ -38,6 +40,7 @@ function recordingContext() {
         if (args.some((a) => typeof a === "number" && !Number.isFinite(a)))
           throw new Error(`${key} received a non-finite number`);
         calls.push(key);
+        if (key === "fillText") texts.push(String(args[0]));
       };
     },
     set(target, key: string, value) {
@@ -45,7 +48,7 @@ function recordingContext() {
       return true;
     },
   });
-  return { ctx: ctx as unknown as CanvasRenderingContext2D, calls };
+  return { ctx: ctx as unknown as CanvasRenderingContext2D, calls, texts };
 }
 
 describe("guide launch", () => {
@@ -93,14 +96,15 @@ describe("guide launch", () => {
 
 describe("guide content", () => {
   it("uses unique ids and existing scenes", () => {
-    const steps = guideTopics.flatMap((t) => t.steps);
+    const topics = guideTopics();
+    const steps = topics.flatMap((t) => t.steps);
     expect(new Set(steps.map((s) => s.id)).size).toBe(steps.length);
-    expect(new Set(guideTopics.map((t) => t.id)).size).toBe(guideTopics.length);
-    for (const step of steps) expect(scenes[step.scene]).toBeDefined();
+    expect(new Set(topics.map((t) => t.id)).size).toBe(topics.length);
+    for (const step of steps) expect(sceneFor(step.scene)).toBeDefined();
     for (const items of Object.values(releaseNotes))
       for (const item of items)
         if (item.topic)
-          expect(guideTopics.some((t) => t.id === item.topic)).toBe(true);
+          expect(topics.some((t) => t.id === item.topic)).toBe(true);
   });
 });
 
@@ -122,7 +126,7 @@ describe("reading interaction scenes", () => {
   it.each(["reflow", "blockFocus", "autoCopy", "rankTable"] as const)(
     "renders %s across transitions and in reduced motion",
     (id) => {
-      const scene = scenes[id];
+      const scene = sceneFor(id);
       const palette = readPalette();
       for (const dark of [false, true]) {
         const { ctx, calls } = recordingContext();
@@ -138,6 +142,46 @@ describe("reading interaction scenes", () => {
       }
     },
   );
+});
+
+describe("English guide", () => {
+  afterEach(() => setLanguage("zh"));
+
+  it("draws every scene in English, with only sample document text left in Chinese", async () => {
+    await setLanguage("en");
+    const palette = readPalette();
+    const chinese = new Set<string>();
+    for (const topic of guideTopics()) {
+      expect(topic.title).not.toMatch(/\p{Script=Han}/u);
+      for (const step of topic.steps) {
+        expect(`${step.title}${step.body}`).not.toMatch(/\p{Script=Han}/u);
+        const scene = sceneFor(step.scene);
+        const { ctx, texts } = recordingContext();
+        const painter = new Painter(ctx, palette, "sans-serif");
+        const times = new Set<number>([
+          0,
+          scene.script.duration - 1,
+          stillTime(scene) ?? 0,
+        ]);
+        for (const time of Object.values(scene.script.marks))
+          for (const offset of [0, 300, 900]) times.add((time ?? 0) + offset);
+        for (const time of times) paint(scene, painter, time);
+        for (const text of texts)
+          if (/\p{Script=Han}/u.test(text)) chinese.add(text);
+      }
+    }
+    // The paper's sample translation and the CLI's own output are not interface text.
+    const sample =
+      /注意力|循环|编码器|仅基于|相距较远|实验表明|第 8 页|共 1 条|原文\.pdf/;
+    expect([...chinese].filter((text) => !sample.test(text))).toEqual([]);
+  });
+
+  it("types and streams English text for as long as the English text is", async () => {
+    const duration = () => sceneFor("assistant").script.duration;
+    const chinese = duration();
+    await setLanguage("en");
+    expect(duration()).toBeGreaterThan(chinese);
+  });
 });
 
 describe("guide host", () => {

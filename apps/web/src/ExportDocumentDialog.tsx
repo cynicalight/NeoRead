@@ -36,29 +36,32 @@ import {
   type ExportTarget,
 } from "./document-export";
 import { pickedStyle } from "./picked";
+import { t } from "./i18n";
 
-const targetLabels = {
-  original: "原文",
-  translation: "译文",
-  annotations: "批注",
-  paperNote: "笔记",
-  chat: "Agent 对话",
-} satisfies Record<ExportTarget, string>;
+const targetLabels = () =>
+  ({
+    original: t("原文"),
+    translation: t("译文"),
+    annotations: t("批注"),
+    paperNote: t("笔记"),
+    chat: t("Agent 对话"),
+  }) satisfies Record<ExportTarget, string>;
 const sourceRow: ExportTarget[] = ["original", "translation"];
 const noteRow: ExportTarget[] = ["annotations", "paperNote", "chat"];
-const formatLabels = {
-  pdf: "PDF",
-  epub: "EPUB",
-  markdown: "Markdown",
-  zip: "含图ZIP",
-} satisfies Record<ExportChoice, string>;
+const formatLabels = () =>
+  ({
+    pdf: "PDF",
+    epub: "EPUB",
+    markdown: "Markdown",
+    zip: t("含图ZIP"),
+  }) satisfies Record<ExportChoice, string>;
 const pressedStyle = `flex-1 ${pickedStyle}`;
-type DialogFormat = keyof typeof formatLabels;
+type DialogFormat = keyof ReturnType<typeof formatLabels>;
 const isSource = (target: ExportTarget): target is "original" | "translation" =>
   target === "original" || target === "translation";
 
 const storageKey = "neoread.annotation-export-kinds";
-const allKinds = Object.keys(annotationExportKinds) as AnnotationExportKind[];
+const allKinds = Object.keys(annotationExportKinds()) as AnnotationExportKind[];
 function savedKinds(): AnnotationExportKind[] {
   try {
     const value: unknown = JSON.parse(localStorage.getItem(storageKey) || "");
@@ -116,7 +119,7 @@ export function ExportDocumentDialog({
         if (!controller.signal.aborted) setSessions(list);
       },
       () => {
-        if (!controller.signal.aborted) setSessionsError("无法读取会话");
+        if (!controller.signal.aborted) setSessionsError(t("无法读取会话"));
       },
     );
     return () => controller.abort();
@@ -208,7 +211,7 @@ export function ExportDocumentDialog({
         })),
       );
       if (!conversations.some(({ messages }) => messages.length))
-        throw new NothingToExport("没有可导出的 Agent 对话");
+        throw new NothingToExport(t("没有可导出的 Agent 对话"));
       return conversations;
     };
     return async (selected: ExportTarget[], includeTitle: boolean) => {
@@ -226,9 +229,9 @@ export function ExportDocumentDialog({
         marks &&
         !marks[0].some((a) => kinds.includes(a.kind as AnnotationExportKind))
       )
-        throw new NothingToExport("没有可导出的批注");
+        throw new NothingToExport(t("没有可导出的批注"));
       if (!marks && !chat && !paperNote.trim())
-        throw new NothingToExport("没有可导出的论文笔记");
+        throw new NothingToExport(t("没有可导出的论文笔记"));
       return selectedNotesMarkdown(
         doc,
         marks?.[0] ?? [],
@@ -241,9 +244,7 @@ export function ExportDocumentDialog({
   };
   const save = async (action: "download" | "copy") => {
     if (
-      (action === "download"
-        ? !plan.length
-        : batch || !noteTargets.length) ||
+      (action === "download" ? !plan.length : batch || !noteTargets.length) ||
       !targets.length ||
       request.current ||
       annotationsUnavailable ||
@@ -279,14 +280,14 @@ export function ExportDocumentDialog({
               ]),
               text,
             ]);
-            toast.success("已复制 Markdown", { id: "neoread-clipboard" });
+            toast.success(t("已复制 Markdown"), { id: "neoread-clipboard" });
           } else {
-            await copyText(await markdown, "已复制 Markdown");
+            await copyText(await markdown, t("已复制 Markdown"));
           }
         } catch (error) {
           if (!controller.signal.aborted)
             setError(
-              error instanceof Error ? error.message : "复制失败，请重试",
+              error instanceof Error ? error.message : t("复制失败，请重试"),
             );
         }
         return;
@@ -348,7 +349,7 @@ export function ExportDocumentDialog({
                   controller.signal.throwIfAborted();
                   await saveExportBlob(
                     blob,
-                    `${fileTitle(doc.title)}-译文.md`,
+                    `${fileTitle(doc.title)}-${t("译文")}.md`,
                     controller.signal,
                   );
                 }
@@ -356,7 +357,7 @@ export function ExportDocumentDialog({
                 const markdown = await notesFor([selection], true);
                 delivery = await exportMarkdownFile(
                   markdown,
-                  `${fileTitle(doc.title)}-${selection === "paperNote" ? "论文笔记" : targetLabels[selection]}`,
+                  `${fileTitle(doc.title)}-${selection === "paperNote" ? t("论文笔记") : targetLabels()[selection]}`,
                   format === "pdf" ? "pdf" : "markdown",
                   controller.signal,
                 );
@@ -376,14 +377,16 @@ export function ExportDocumentDialog({
                 controller.abort();
                 toast.info(
                   savedCount
-                    ? `已取消导出，已保存 ${savedCount} 个文件`
-                    : "已取消导出",
+                    ? t("已取消导出，已保存 {{count}} 个文件", {
+                        count: savedCount,
+                      })
+                    : t("已取消导出"),
                 );
                 return;
               }
               if (controller.signal.aborted) return;
               const message =
-                error instanceof Error ? error.message : "导出失败，请重试";
+                error instanceof Error ? error.message : t("导出失败，请重试");
               if (batch && error instanceof NothingToExport) {
                 skippedCount++;
                 continue;
@@ -393,7 +396,13 @@ export function ExportDocumentDialog({
                 setError(message);
                 return;
               }
-              failures.push(`《${doc.title}》${targetLabels[selection]}：${message}`);
+              failures.push(
+                t("《{{title}}》{{target}}：{{message}}", {
+                  title: doc.title,
+                  target: targetLabels()[selection],
+                  message,
+                }),
+              );
             } finally {
               if (controller.signal.aborted) report("cancelled");
             }
@@ -401,18 +410,24 @@ export function ExportDocumentDialog({
         }
       }
       if (!controller.signal.aborted) {
-        const skipped = skippedCount ? `，${skippedCount} 项无内容已跳过` : "";
+        const skipped = skippedCount
+          ? t("，{{count}} 项无内容已跳过", { count: skippedCount })
+          : "";
         if (savedCount)
           toast.success(
             (window.neoreadDesktop?.saveExportFile
-              ? `已保存 ${savedCount} 个文件`
-              : `已发起 ${savedCount} 个文件的下载`) + skipped,
+              ? t("已保存 {{count}} 个文件", { count: savedCount })
+              : t("已发起 {{count}} 个文件的下载", { count: savedCount })) +
+              skipped,
           );
         else if (skippedCount && !failures.length)
-          toast.info(`没有可导出的内容${skipped}`);
+          toast.info(t("没有可导出的内容{{skipped}}", { skipped }));
         if (failures.length)
           setError(
-            `${failures.length} 项导出失败：${failures.slice(0, 3).join("；")}${failures.length > 3 ? "…" : ""}`,
+            t("{{count}} 项导出失败：{{details}}", {
+              count: failures.length,
+              details: `${failures.slice(0, 3).join(t("；"))}${failures.length > 3 ? "…" : ""}`,
+            }),
           );
         else onClose();
       }
@@ -428,14 +443,24 @@ export function ExportDocumentDialog({
       <DialogContent aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>
-            {batch ? `导出 ${documents.length} 篇文档` : "导出"}
+            {batch
+              ? t("导出 {{count}} 篇文档", { count: documents.length })
+              : t("导出")}
           </DialogTitle>
         </DialogHeader>
-        <div className="flex flex-col gap-2" role="group" aria-label="导出内容">
+        <div
+          className="flex flex-col gap-2"
+          role="group"
+          aria-label={t("导出内容")}
+        >
           {[sourceRow, noteRow].map((row) => (
             <div
               key={row[0]}
-              className={row.length === 2 ? "grid grid-cols-2 gap-2" : "grid grid-cols-3 gap-2"}
+              className={
+                row.length === 2
+                  ? "grid grid-cols-2 gap-2"
+                  : "grid grid-cols-3 gap-2"
+              }
             >
               {row.map((selection) => (
                 <Toggle
@@ -453,7 +478,7 @@ export function ExportDocumentDialog({
                   className={pressedStyle}
                 >
                   {targets.includes(selection) && <Check aria-hidden="true" />}
-                  {targetLabels[selection]}
+                  {targetLabels()[selection]}
                 </Toggle>
               ))}
             </div>
@@ -464,12 +489,12 @@ export function ExportDocumentDialog({
             {allKinds.map((kind) => (
               <label key={kind} className="flex items-center gap-2 text-sm">
                 <Checkbox
-                  aria-label={annotationExportKinds[kind]}
+                  aria-label={annotationExportKinds()[kind]}
                   checked={kinds.includes(kind)}
                   disabled={!!busy}
                   onCheckedChange={(checked) => toggle(kind, !!checked)}
                 />
-                {annotationExportKinds[kind]}
+                {annotationExportKinds()[kind]}
               </label>
             ))}
           </div>
@@ -478,7 +503,7 @@ export function ExportDocumentDialog({
           <div
             className="max-h-[min(12rem,25dvh)] overflow-y-auto px-1 scrollbar-none"
             role="group"
-            aria-label="选择对话"
+            aria-label={t("选择对话")}
           >
             {sessionsError ? (
               <div className="flex items-center gap-2">
@@ -490,12 +515,12 @@ export function ExportDocumentDialog({
                   size="sm"
                   onClick={() => setSessionsError("")}
                 >
-                  重试
+                  {t("重试")}
                 </Button>
               </div>
             ) : !sessions ? (
               <p role="status" className="text-sm text-muted-foreground">
-                正在读取会话…
+                {t("正在读取会话…")}
               </p>
             ) : sessions.length ? (
               sessions.map(({ id, title }) => (
@@ -524,7 +549,7 @@ export function ExportDocumentDialog({
               ))
             ) : (
               <p role="status" className="text-sm text-muted-foreground">
-                暂无对话
+                {t("暂无对话")}
               </p>
             )}
           </div>
@@ -533,14 +558,16 @@ export function ExportDocumentDialog({
         <div
           className={`grid gap-2 ${formatOptions.length > 3 ? "grid-cols-2" : "grid-cols-3"}`}
           role="group"
-          aria-label="导出格式"
+          aria-label={t("导出格式")}
         >
           {formatOptions.map((format) => (
             <Toggle
               key={format}
               variant="outline"
               pressed={formats.includes(format)}
-              disabled={!!busy || (format === "epub" && !targets.includes("original"))}
+              disabled={
+                !!busy || (format === "epub" && !targets.includes("original"))
+              }
               onPressedChange={(pressed) =>
                 setFormats((current) =>
                   pressed
@@ -551,7 +578,7 @@ export function ExportDocumentDialog({
               className={pressedStyle}
             >
               {formats.includes(format) && <Check aria-hidden="true" />}
-              {formatLabels[format]}
+              {formatLabels()[format]}
             </Toggle>
           ))}
         </div>
@@ -564,7 +591,7 @@ export function ExportDocumentDialog({
                 disabled={!!busy}
                 onCheckedChange={(checked) => setOriginalAnnotations(!!checked)}
               />
-              原文 PDF 包含批注
+              {t("原文 PDF 包含批注")}
             </label>
           )}
         {error && (
@@ -579,7 +606,7 @@ export function ExportDocumentDialog({
             disabled={busy || annotationsUnavailable || chatUnavailable}
             onClick={() => void save("copy")}
           >
-            复制 Markdown
+            {t("复制 Markdown")}
           </Button>
         )}
         <Button
@@ -598,7 +625,7 @@ export function ExportDocumentDialog({
           ) : (
             <Download className="size-4" />
           )}
-          导出
+          {t("导出")}
         </Button>
       </DialogContent>
     </Dialog>

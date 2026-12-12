@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { api } from "@neoread/api";
 import type { Annotation, EPUBLocation, TOCItem } from "@neoread/core";
 import { flattenTOC } from "./navigation-model";
@@ -84,7 +85,7 @@ export async function epubNavigationOrders(
       } catch {
         /* invalid fragment */
       }
-      if (!anchor) throw new Error("无法定位目录锚点，暂不能调整层级");
+      if (!anchor) throw new Error(t("无法定位目录锚点，暂不能调整层级"));
       const runs = Array.from(
         doc.querySelectorAll<HTMLElement>("[data-epub-run]"),
       );
@@ -102,7 +103,7 @@ export async function epubNavigationOrders(
             .slice(0, chapter.indexOf(target))
             .reduce((n, b) => n + b.text.length, 0)
         : undefined;
-      if (offset === undefined) throw new Error("无法确定目录的原文顺序");
+      if (offset === undefined) throw new Error(t("无法确定目录的原文顺序"));
     }
     if (offset === undefined && location.progression !== undefined) {
       const end = chapter.reduce((n, b) => n + b.text.length, 0);

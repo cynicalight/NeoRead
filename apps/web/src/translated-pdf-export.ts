@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { api } from "@neoread/api";
 import { saveExportBlob, exportCancelled, fileTitle } from "./download";
 import { reportDiagnostic } from "./diagnostics";
+import { t } from "./i18n";
 export type PDFExportProgress = { phase: "preparing" | "saving" };
 export type TranslatedPDFResult = { delivery: "download" | "print" };
 
@@ -44,7 +45,7 @@ export async function exportTranslatedPDF(
     event("stage");
     const html = engine.markdownPrintHTML(
       await blob.text(),
-      `${fileTitle(doc.title)}-译文`,
+      `${fileTitle(doc.title)}-${t("译文")}`,
     );
     signal.throwIfAborted();
     phase = "saving";
@@ -55,7 +56,7 @@ export async function exportTranslatedPDF(
       await engine.printMarkdownInBrowser(
         html,
         signal,
-        `${fileTitle(doc.title)}-译文`,
+        `${fileTitle(doc.title)}-${t("译文")}`,
       );
       event("print_dialog_closed");
       return { delivery: "print" };
@@ -74,7 +75,7 @@ export async function exportTranslatedPDF(
     phase = "download";
     await saveExportBlob(
       new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
-      `${fileTitle(doc.title)}-译文.pdf`,
+      `${fileTitle(doc.title)}-${t("译文")}.pdf`,
       signal,
     );
     event(
@@ -100,7 +101,7 @@ export async function exportTranslatedPDF(
             ),
           ),
     );
-    if (cancelled) throw new DOMException("已取消导出", "AbortError");
+    if (cancelled) throw new DOMException(t("已取消导出"), "AbortError");
     throw error;
   }
 }
@@ -108,8 +109,8 @@ export async function exportTranslatedPDF(
 /** The library menu closes before export finishes; keep progress and cancellation available. */
 export async function exportTranslatedPDFWithToast(doc: Document) {
   const controller = new AbortController();
-  const action = { label: "取消", onClick: () => controller.abort() };
-  const id = toast.loading("正在读取译文…", { action });
+  const action = { label: t("取消"), onClick: () => controller.abort() };
+  const id = toast.loading(t("正在读取译文…"), { action });
   try {
     const result = await exportTranslatedPDF(
       doc,
@@ -117,7 +118,9 @@ export async function exportTranslatedPDFWithToast(doc: Document) {
       (progress) => {
         if (controller.signal.aborted) return;
         toast.loading(
-          progress.phase === "preparing" ? "正在读取译文…" : "正在生成 PDF…",
+          progress.phase === "preparing"
+            ? t("正在读取译文…")
+            : t("正在生成 PDF…"),
           { id, action },
         );
       },
@@ -125,17 +128,17 @@ export async function exportTranslatedPDFWithToast(doc: Document) {
     if (result.delivery === "download")
       toast.success(
         window.neoreadDesktop?.saveExportFile
-          ? "已保存译文 PDF"
-          : "已开始下载译文 PDF",
+          ? t("已保存译文 PDF")
+          : t("已开始下载译文 PDF"),
         { id, action: undefined },
       );
-    else toast.info("打印窗口已关闭", { id, action: undefined });
+    else toast.info(t("打印窗口已关闭"), { id, action: undefined });
   } catch (error) {
     if (exportCancelled(error, controller.signal))
-      toast.info("已取消导出", { id, action: undefined });
+      toast.info(t("已取消导出"), { id, action: undefined });
     else
       toast.error(
-        error instanceof Error ? error.message : "译文 PDF 导出失败，请重试",
+        error instanceof Error ? error.message : t("译文 PDF 导出失败，请重试"),
         { id, action: undefined },
       );
   }
@@ -143,8 +146,8 @@ export async function exportTranslatedPDFWithToast(doc: Document) {
 
 export async function exportTranslatedMarkdownWithToast(doc: Document) {
   const controller = new AbortController();
-  const id = toast.loading("正在读取译文…", {
-    action: { label: "取消", onClick: () => controller.abort() },
+  const id = toast.loading(t("正在读取译文…"), {
+    action: { label: t("取消"), onClick: () => controller.abort() },
   });
   try {
     const blob = await api.exportTranslation(
@@ -155,21 +158,21 @@ export async function exportTranslatedMarkdownWithToast(doc: Document) {
     controller.signal.throwIfAborted();
     await saveExportBlob(
       blob,
-      `${fileTitle(doc.title)}-译文.md`,
+      `${fileTitle(doc.title)}-${t("译文")}.md`,
       controller.signal,
     );
     toast.success(
       window.neoreadDesktop?.saveExportFile
-        ? "已保存译文 Markdown"
-        : "已开始下载译文 Markdown",
+        ? t("已保存译文 Markdown")
+        : t("已开始下载译文 Markdown"),
       { id, action: undefined },
     );
   } catch (error) {
     if (exportCancelled(error, controller.signal))
-      toast.info("已取消导出", { id, action: undefined });
+      toast.info(t("已取消导出"), { id, action: undefined });
     else
       toast.error(
-        error instanceof Error ? error.message : "译文导出失败，请重试",
+        error instanceof Error ? error.message : t("译文导出失败，请重试"),
         { id, action: undefined },
       );
   }

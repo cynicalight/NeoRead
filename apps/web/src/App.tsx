@@ -101,6 +101,7 @@ import { filterDocuments, initialFilters, tagKey } from "./library";
 import { GuideHost } from "./guide/GuideHost";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
+import { t } from "./i18n";
 // Scan detection may finish without changing processing rows, so every poll
 // re-reads OCR notices; refreshOCR coalesces the requests.
 const pollOCR = () => void refreshOCR();
@@ -209,7 +210,7 @@ export function App() {
       refreshLibrary(),
       loadLibraryPreferences(),
       loadBindings().catch(() =>
-        toast.error("快捷键设置读取失败，暂时使用默认快捷键。"),
+        toast.error(t("快捷键设置读取失败，暂时使用默认快捷键。")),
       ),
       api.settings().then((value) => {
         setTheme(value);
@@ -324,7 +325,10 @@ export function App() {
           );
       await refreshLibrary();
       toast.success(
-        `已导入 ${papers.length} 个文件到${libraryModes[library].label}`,
+        t("已导入 {{count}} 个文件到{{library}}", {
+          count: papers.length,
+          library: libraryModes[library].label,
+        }),
       );
     } catch (e) {
       toast.error((e as Error).message);
@@ -336,9 +340,9 @@ export function App() {
     }
   };
   const openOpened = (id: string) =>
-    openWhenParsed(id, () => toast.info("论文正在处理，好了会自动打开"))
+    openWhenParsed(id, () => toast.info(t("论文正在处理，好了会自动打开")))
       .then((found) => {
-        if (!found) toast.error("找不到这份文档，可能已经被删除了");
+        if (!found) toast.error(t("找不到这份文档，可能已经被删除了"));
       })
       .catch((e) => toast.error((e as Error).message));
   useEffect(() => {
@@ -358,7 +362,7 @@ export function App() {
     return window.neoreadDesktop?.onOpenLink?.((target) => {
       void openLinkTarget(target)
         .then((found) => {
-          if (!found) toast.error("找不到这份文档，可能已经被删除了");
+          if (!found) toast.error(t("找不到这份文档，可能已经被删除了"));
         })
         .catch((e) => toast.error((e as Error).message));
     });
@@ -400,8 +404,8 @@ export function App() {
     if (accepted.length < files.length)
       toast.info(
         target === "papers"
-          ? "论文库只支持 PDF，已跳过其他文件"
-          : "仅支持 EPUB 和 PDF，已跳过其他文件",
+          ? t("论文库只支持 PDF，已跳过其他文件")
+          : t("仅支持 EPUB 和 PDF，已跳过其他文件"),
       );
     if (!accepted.length) return;
     setBusy(true);
@@ -427,10 +431,14 @@ export function App() {
       setLargePaperFolder(folder);
       if (elsewhere.length)
         toast.info(
-          `这 ${elsewhere.length} 个文件已在${libraryModes[elsewhere[0].library].label}里了`,
+          t("这 {{count}} 个文件已在{{library}}里了", {
+            count: elsewhere.length,
+            library: libraryModes[elsewhere[0].library].label,
+          }),
         );
       const imported = accepted.length - elsewhere.length - large.length;
-      if (imported > 0) toast.success(`已导入 ${imported} 个文件`);
+      if (imported > 0)
+        toast.success(t("已导入 {{count}} 个文件", { count: imported }));
       setError("");
     } catch (e) {
       toast.error((e as Error).message);
@@ -443,11 +451,11 @@ export function App() {
     try {
       for (const name of ["the-art-of-reading.epub", "reading-notes.pdf"]) {
         const response = await fetch(`/samples/${name}`);
-        if (!response.ok) throw new Error("示例文件不可用");
+        if (!response.ok) throw new Error(t("示例文件不可用"));
         await api.import(new File([await response.blob()], name));
       }
       await refreshLibrary();
-      toast.success("已添加两份示例");
+      toast.success(t("已添加两份示例"));
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -479,7 +487,9 @@ export function App() {
     try {
       await api.update(doc.id, { library });
       await refreshLibrary();
-      toast.success(`已移到${libraryModes[library].label}`);
+      toast.success(
+        t("已移到{{library}}", { library: libraryModes[library].label }),
+      );
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -528,9 +538,9 @@ export function App() {
   );
   const bookTitle =
     bookView === "tags"
-      ? "标签看板"
+      ? t("标签看板")
       : bookView === "trash"
-        ? "回收站"
+        ? t("回收站")
         : bookView.startsWith("folder:")
           ? categoryLeaf(bookView.slice(7))
           : viewLabel("books", bookView as BuiltinView);
@@ -647,8 +657,10 @@ export function App() {
                 <Button
                   size="icon"
                   variant="ghost"
-                  aria-label="快速查找"
-                  title={`快速查找（${isMac() ? "⌘ K" : "Ctrl + K"}）`}
+                  aria-label={t("快速查找")}
+                  title={t("快速查找（{{shortcut}}）", {
+                    shortcut: isMac() ? "⌘ K" : "Ctrl + K",
+                  })}
                   onClick={() => setCommand(true)}
                 >
                   <Search className="size-4.5" />
@@ -672,7 +684,7 @@ export function App() {
                   onClick={() => openWorkbench()}
                 >
                   <WorkbenchMascot />
-                  工作台
+                  {t("工作台")}
                 </Button>
                 <Button
                   data-tour="import"
@@ -688,7 +700,11 @@ export function App() {
                     <CirclePlus className="size-4" />
                   )}
                   <span>
-                    {busy ? "导入中…" : papers ? "导入论文" : "导入文档"}
+                    {busy
+                      ? t("导入中…")
+                      : papers
+                        ? t("导入论文")
+                        : t("导入文档")}
                   </span>
                 </Button>
                 <SidebarAppActions
@@ -737,7 +753,7 @@ export function App() {
                     <Button
                       size="icon-sm"
                       variant="ghost"
-                      aria-label="切换侧栏"
+                      aria-label={t("切换侧栏")}
                       aria-expanded={nav}
                       onClick={() => setNav(!nav)}
                     >
@@ -749,8 +765,8 @@ export function App() {
                     <div className="search-field">
                       <Search className="size-4" />
                       <SearchInput
-                        aria-label="搜索书库"
-                        placeholder="搜索标题、作者、标签…"
+                        aria-label={t("搜索书库")}
+                        placeholder={t("搜索标题、作者、标签…")}
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                         onClear={() => setQuery("")}
@@ -783,8 +799,8 @@ export function App() {
                             <div className="search-field">
                               <Search className="size-4" />
                               <SearchInput
-                                aria-label="搜索书库"
-                                placeholder="搜索标题、作者、标签…"
+                                aria-label={t("搜索书库")}
+                                placeholder={t("搜索标题、作者、标签…")}
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
                                 onClear={() => setQuery("")}
@@ -801,24 +817,26 @@ export function App() {
                       )}
                       {processingError && (
                         <p className="processing-warning" role="status">
-                          处理进度暂时不可用：{processingError}
+                          {t("处理进度暂时不可用：{{error}}", {
+                            error: processingError,
+                          })}
                         </p>
                       )}
                       {error ? (
                         <div className="empty-state">
-                          <h2>书库加载失败</h2>
+                          <h2>{t("书库加载失败")}</h2>
                           <p>{error}</p>
                           <Button
                             variant="outline"
                             onClick={() => location.reload()}
                           >
-                            重新加载
+                            {t("重新加载")}
                           </Button>
                         </div>
                       ) : loading ? (
                         <div className="empty-state">
                           <Loader2 className="animate-spin text-muted-foreground" />
-                          <p>正在打开书库…</p>
+                          <p>{t("正在打开书库…")}</p>
                         </div>
                       ) : bookView === "trash" ? (
                         <TrashView documents={trash} />
@@ -868,8 +886,8 @@ export function App() {
                           </div>
                           <h2>
                             {documents.length
-                              ? "没有符合筛选条件的文档"
-                              : "暂无文档"}
+                              ? t("没有符合筛选条件的文档")
+                              : t("暂无文档")}
                           </h2>
                           {!!documents.length && (
                             <Button
@@ -880,7 +898,7 @@ export function App() {
                                 setBookView("all");
                               }}
                             >
-                              显示全部图书
+                              {t("显示全部图书")}
                             </Button>
                           )}
                           {!documents.length && !papers && (
@@ -889,7 +907,8 @@ export function App() {
                               onClick={() => void sample()}
                               disabled={busy}
                             >
-                              看看示例文档 <ArrowUpRight className="size-3" />
+                              {t("看看示例文档")}{" "}
+                              <ArrowUpRight className="size-3" />
                             </Button>
                           )}
                         </div>
@@ -907,7 +926,7 @@ export function App() {
                     open={!!detail}
                     onClose={() => setDetailId(null)}
                     container={libraryBody}
-                    label="图书详情"
+                    label={t("图书详情")}
                     width={bookPrefs?.detailWidth}
                     saveWidth={saveBookDetailWidth}
                   >
@@ -936,7 +955,7 @@ export function App() {
                 {bookNaming && (
                   <CategoryDialog
                     count={bookNaming.length}
-                    itemLabel="本图书"
+                    itemLabel={t("本图书")}
                     parent={bookNamingParent}
                     onClose={() => setBookNaming(null)}
                     onSave={([name]) =>
@@ -994,16 +1013,18 @@ export function App() {
         <Dialog open={about} onOpenChange={setAbout}>
           <DialogContent className="sm:max-w-sm">
             <DialogHeader>
-              <DialogTitle>关于 NeoRead</DialogTitle>
-              <DialogDescription>本地优先的论文与电子书阅读器</DialogDescription>
+              <DialogTitle>{t("关于 NeoRead")}</DialogTitle>
+              <DialogDescription>
+                {t("本地优先的论文与电子书阅读器")}
+              </DialogDescription>
             </DialogHeader>
             <dl className="space-y-2 text-sm">
               <div className="flex items-center justify-between">
-                <dt className="text-muted-foreground">版本</dt>
+                <dt className="text-muted-foreground">{t("版本")}</dt>
                 <dd>{version}</dd>
               </div>
               <div className="flex items-center justify-between">
-                <dt className="text-muted-foreground">官网</dt>
+                <dt className="text-muted-foreground">{t("官网")}</dt>
                 <dd>
                   <a
                     href="https://neoread.app"
@@ -1030,7 +1051,7 @@ export function App() {
                     .finally(() => setCheckingUpdates(false));
                 }}
               >
-                {checkingUpdates ? "正在检查更新…" : "检查更新"}
+                {checkingUpdates ? t("正在检查更新…") : t("检查更新")}
               </Button>
             )}
           </DialogContent>
@@ -1040,19 +1061,19 @@ export function App() {
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2">
                 <Command size={18} />
-                快速查找
+                {t("快速查找")}
                 <kbd className="rounded border border-border bg-muted px-1.5 font-sans text-xs font-normal text-muted-foreground">
                   {isMac() ? "⌘ K" : "Ctrl K"}
                 </kbd>
               </DialogTitle>
               <DialogDescription>
-                搜索书库与设置，或打开常用操作。
+                {t("搜索书库与设置，或打开常用操作。")}
               </DialogDescription>
             </DialogHeader>
             <SearchInput
               autoFocus
-              aria-label="快速查找"
-              placeholder="搜索标题、作者、标签、设置…"
+              aria-label={t("快速查找")}
+              placeholder={t("搜索标题、作者、标签、设置…")}
               value={commandQuery}
               onChange={(e) => setCommandQuery(e.target.value)}
               onClear={() => setCommandQuery("")}
@@ -1076,7 +1097,9 @@ export function App() {
                 </Button>
               ))}
               {settingsResults.length > 0 && (
-                <p className="pt-2 text-xs text-muted-foreground">设置</p>
+                <p className="pt-2 text-xs text-muted-foreground">
+                  {t("设置")}
+                </p>
               )}
               {settingsResults.map((destination) => (
                 <Button
@@ -1111,7 +1134,7 @@ export function App() {
                   }}
                 >
                   <Settings2 />
-                  打开设置
+                  {t("打开设置")}
                 </Button>
               )}
             </div>

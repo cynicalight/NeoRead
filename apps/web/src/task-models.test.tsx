@@ -98,7 +98,7 @@ it("saves the translation effort without touching chat", async () => {
   config.translationModels = { claude: "fable" };
   useReaderStore.setState({ aiConfig: config });
   await act(async () => root.render(<TaskModels disabled={false} />));
-  await choose("翻译思考强度", "低");
+  await choose("翻译思考强度", "Low");
   expect(config.translationEfforts).toEqual({ claude: { fable: "low" } });
   expect(config.efforts).toEqual({ claude: { opus: "high" } });
 });

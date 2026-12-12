@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { api } from "@neoread/api";
 
 /** Font families installed on this computer, via the Local Font Access API. */
@@ -41,13 +42,13 @@ export function savedLocalFontFamilies(): Promise<string[]> {
  */
 export async function localFontFamilies(): Promise<string[]> {
   const query = (window as { queryLocalFonts?: FontQuery }).queryLocalFonts;
-  if (!query) throw new Error("当前环境无法读取本机字体");
+  if (!query) throw new Error(t("当前环境无法读取本机字体"));
   let fonts: FontData[];
   try {
     fonts = await query.call(window);
   } catch (error) {
     throw error instanceof Error && error.name === "SecurityError"
-      ? new Error("没有读取本机字体的权限")
+      ? new Error(t("没有读取本机字体的权限"))
       : error;
   }
   loaded = [...new Set(fonts.map((font) => font.family).filter(Boolean))].sort(

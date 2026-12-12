@@ -33,6 +33,7 @@ import {
   type CitationOrder,
   type CitationStyle,
 } from "./citation";
+import { t } from "../i18n";
 
 const safeName = (name: string) =>
   // eslint-disable-next-line no-control-regex
@@ -69,7 +70,11 @@ export function CitationDialog({
     void formatCitations(items, style)
       .then((text) => alive && setPreview(text))
       .catch(
-        (e) => alive && setPreview(`无法生成引用：${(e as Error).message}`),
+        (e) =>
+          alive &&
+          setPreview(
+            t("无法生成引用：{{message}}", { message: (e as Error).message }),
+          ),
       );
     return () => {
       alive = false;
@@ -96,10 +101,13 @@ export function CitationDialog({
       <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="truncate">
-            导出引用 · {title}（{items.length} 篇）
+            {t("导出引用 · {{title}}（{{count}} 篇）", {
+              title,
+              count: items.length,
+            })}
           </DialogTitle>
           <DialogDescription className="sr-only">
-            选择引用格式和顺序，复制或保存为文件
+            {t("选择引用格式和顺序，复制或保存为文件")}
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -113,7 +121,7 @@ export function CitationDialog({
               }));
             }}
           >
-            <TabsList aria-label="引用格式">
+            <TabsList aria-label={t("引用格式")}>
               {(Object.keys(citationStyles) as CitationStyle[]).map((key) => (
                 <TabsTrigger key={key} value={key} className="px-2.5">
                   {citationStyles[key].label}
@@ -127,7 +135,7 @@ export function CitationDialog({
               value && changeOrder(value as CitationOrder)
             }
           >
-            <SelectTrigger size="sm" aria-label="引用顺序">
+            <SelectTrigger size="sm" aria-label={t("引用顺序")}>
               <SelectValue>{citationOrders[order]}</SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -139,7 +147,7 @@ export function CitationDialog({
             </SelectContent>
           </Select>
         </div>
-        <ol className="citation-items" aria-label="引用顺序，可拖动调整">
+        <ol className="citation-items" aria-label={t("引用顺序，可拖动调整")}>
           {items.map((doc, i) => {
             const missing = missingFields(doc, style);
             return (
@@ -168,20 +176,22 @@ export function CitationDialog({
                 </span>
                 {missing.length > 0 && (
                   <>
-                    <Badge variant="outline">缺{missing.join("、")}</Badge>
+                    <Badge variant="outline">
+                      {t("缺{{fields}}", { fields: missing.join(t("、")) })}
+                    </Badge>
                     <Button
                       size="xs"
                       variant="link"
                       onClick={() => onEdit(doc)}
                     >
-                      去补
+                      {t("去补")}
                     </Button>
                   </>
                 )}
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={`上移 ${doc.title}`}
+                  aria-label={t("上移 {{title}}", { title: doc.title })}
                   disabled={i === 0}
                   onClick={() => move(i, i - 1)}
                 >
@@ -190,7 +200,7 @@ export function CitationDialog({
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={`下移 ${doc.title}`}
+                  aria-label={t("下移 {{title}}", { title: doc.title })}
                   disabled={i === items.length - 1}
                   onClick={() => move(i, i + 1)}
                 >
@@ -202,7 +212,7 @@ export function CitationDialog({
         </ol>
         <Textarea
           readOnly
-          aria-label="引用预览"
+          aria-label={t("引用预览")}
           spellCheck={false}
           className="citation-preview"
           value={preview}
@@ -220,7 +230,7 @@ export function CitationDialog({
             }
           >
             <Download />
-            保存为文件
+            {t("保存为文件")}
           </Button>
           <CopyButton
             size="icon"

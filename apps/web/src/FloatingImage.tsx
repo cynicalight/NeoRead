@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownRight, X } from "lucide-react";
@@ -91,8 +92,8 @@ export function FloatingImage({
         autoFocus
         variant="ghost"
         className="floating-image-drag"
-        aria-label="移动图片，可使用方向键"
-        title="拖动图片移动位置，方向键微调"
+        aria-label={t("移动图片，可使用方向键")}
+        title={t("拖动图片移动位置，方向键微调")}
         onPointerDown={start}
         onPointerMove={(event) => move(event)}
         onLostPointerCapture={() => {
@@ -123,7 +124,7 @@ export function FloatingImage({
         variant="secondary"
         size="icon-sm"
         className="floating-image-close"
-        aria-label="关闭浮动图片"
+        aria-label={t("关闭浮动图片")}
         onClick={onClose}
       >
         <X />
@@ -132,8 +133,8 @@ export function FloatingImage({
         variant="secondary"
         size="icon-sm"
         className="floating-image-resize"
-        aria-label="按比例缩放图片，可使用方向键"
-        title="拖动缩放，方向键调整大小"
+        aria-label={t("按比例缩放图片，可使用方向键")}
+        title={t("拖动缩放，方向键调整大小")}
         onPointerDown={start}
         onPointerMove={(event) => move(event, true)}
         onLostPointerCapture={() => {

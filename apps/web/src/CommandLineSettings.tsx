@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { LoaderCircle, SquareTerminal } from "lucide-react";
 import type { CommandLineStatus } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
+import { t } from "./i18n";
+import { Trans } from "react-i18next";
 
 /** Puts the bundled `neoread` command on PATH for terminals and coding agents. */
 export function CommandLineSettings({ open }: { open: boolean }) {
@@ -28,7 +30,7 @@ export function CommandLineSettings({ open }: { open: boolean }) {
       const next = await desktop.setCommandLine!(installed);
       setStatus(next);
       if (installed && desktop.platform === "win32")
-        setNotice("已加入 PATH，新打开的终端可以运行 reader。");
+        setNotice(t("已加入 PATH，新打开的终端可以运行 reader。"));
     } catch (error) {
       setNotice((error as Error).message);
     } finally {
@@ -37,15 +39,20 @@ export function CommandLineSettings({ open }: { open: boolean }) {
   };
   return (
     <section>
-      <h3 className="mb-3 text-sm font-medium">命令行工具</h3>
+      <h3 className="mb-3 text-sm font-medium">{t("命令行工具")}</h3>
       <p className="mb-4 text-xs leading-5 text-muted-foreground">
-        在终端运行 <code>reader</code>，让 Claude Code、Codex
-        等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。
+        <Trans
+          i18nKey="在终端运行 <code>reader</code>，让 Claude Code、Codex 等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。"
+          components={{ code: <code /> }}
+        />
       </p>
       {status && !status.supported ? (
         <p className="text-xs leading-5 text-muted-foreground">
-          开发版不安装命令行工具，可直接运行{" "}
-          <code className="break-all">{status.location}</code>。
+          <Trans
+            i18nKey="开发版不安装命令行工具，可直接运行 <code>{{location}}</code>。"
+            values={{ location: status.location }}
+            components={{ code: <code className="break-all" /> }}
+          />
         </p>
       ) : (
         <div className="flex flex-wrap items-center gap-3 [-webkit-app-region:no-drag]">
@@ -59,17 +66,21 @@ export function CommandLineSettings({ open }: { open: boolean }) {
             ) : (
               <SquareTerminal />
             )}
-            {status?.installed ? "卸载 neoread 命令" : "安装 neoread 命令"}
+            {status?.installed
+              ? t("卸载 neoread 命令")
+              : t("安装 neoread 命令")}
           </Button>
           {status && (
             <span className="min-w-0 break-all text-xs text-muted-foreground">
               {status.conflict
-                ? `${status.location} 已被其他程序占用`
+                ? t("{{location}} 已被其他程序占用", {
+                    location: status.location,
+                  })
                 : status.installed
-                  ? `已安装：${status.location}`
+                  ? t("已安装：{{location}}", { location: status.location })
                   : desktop.platform === "darwin"
-                    ? "将安装到 /usr/local/bin，可能需要输入密码"
-                    : "将加入当前用户的 PATH"}
+                    ? t("将安装到 /usr/local/bin，可能需要输入密码")
+                    : t("将加入当前用户的 PATH")}
             </span>
           )}
         </div>

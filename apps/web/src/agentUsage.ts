@@ -54,7 +54,7 @@ export async function recentAgentCalls(
       );
       return {
         id: `${doc.id}:${call.id}`,
-        label: usageStageLabels[call.stage] ?? call.stage,
+        label: usageStageLabels()[call.stage] ?? call.stage,
         target: doc.title,
         model: call.models.map((model) => model.model).join("、"),
         amount: tokens ? `${count(tokens)} tokens` : "",

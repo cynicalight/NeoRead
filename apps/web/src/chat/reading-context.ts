@@ -5,6 +5,7 @@ import {
   type SourceReference,
 } from "@neoread/core";
 import { contextReferences } from "../references";
+import { t } from "../i18n";
 
 // Mirrors the server request limit. Explicit quotations are never shortened.
 export const chatContextBytes = 256000;
@@ -53,6 +54,6 @@ export async function readingContext(
       : [];
   }
   if (new TextEncoder().encode(context).length > chatContextBytes)
-    throw new Error("引用的内容太长了，请少选一点或分开提问。");
+    throw new Error(t("引用的内容太长了，请少选一点或分开提问。"));
   return { context, references, readingLocation };
 }
