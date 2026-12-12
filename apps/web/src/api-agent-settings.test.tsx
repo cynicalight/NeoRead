@@ -14,6 +14,7 @@ vi.mock("@neoread/api", () => ({
   api: {
     ocr: () => readEmptyOCRStatus(),
     connectorStatus: vi.fn(async () => ({ available: true })),
+    gpu: async () => ({ supported: true, enabled: true, notice: false }),
     paperRefreshStatus: vi.fn(async () => ({
       status: "idle",
       total: 0,

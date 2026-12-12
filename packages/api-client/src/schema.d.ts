@@ -2910,6 +2910,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gpu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read whether PDF layout parsing may and does use GPU acceleration, and whether an automatic switch to CPU awaits acknowledgement. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GPU acceleration status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GPUStatus"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** @description Turn GPU acceleration on or off, or acknowledge the automatic switch to CPU. Enabling without a discrete GPU on Windows returns 409. Turning it on or off also acknowledges the notice. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GPUAction"];
+                };
+            };
+            responses: {
+                /** @description Updated GPU acceleration status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GPUStatus"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -7805,6 +7883,18 @@ export interface components {
             action: "download" | "use-system" | "use-paddle" | "dismiss";
             /** @description Required for dismiss. */
             documentId?: string;
+        };
+        GPUStatus: {
+            /** @description False on Windows without a discrete GPU. */
+            supported: boolean;
+            /** @description Whether PDF layout parsing uses GPU acceleration. */
+            enabled: boolean;
+            /** @description GPU acceleration was turned off after a GPU failure recovered on CPU; not yet acknowledged. */
+            notice: boolean;
+        };
+        GPUAction: {
+            /** @enum {string} */
+            action: "enable" | "disable" | "dismiss";
         };
         Settings: {
             [key: string]: unknown;

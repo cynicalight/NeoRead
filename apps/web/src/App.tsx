@@ -82,6 +82,7 @@ import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
 import { WorkbenchLauncher } from "./workbench/WorkbenchLauncher";
 import { WorkbenchMascot } from "./workbench/WorkbenchMascot";
 import { flushProgress } from "./progress";
+import { refreshGPU, useGPUStore } from "./gpu";
 import { useProcessing } from "./ProcessingStatus";
 import { observeReparsedLayouts } from "./reparse-document";
 import { OCRHost } from "./OCRHost";
@@ -102,9 +103,12 @@ import { GuideHost } from "./guide/GuideHost";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
 import { t } from "./i18n";
-// Scan detection may finish without changing processing rows, so every poll
-// re-reads OCR notices; refreshOCR coalesces the requests.
-const pollOCR = () => void refreshOCR();
+// Scan detection and GPU fallback may finish without changing processing
+// rows, so every poll re-reads their notices; both refreshes coalesce.
+const pollNotices = () => {
+  void refreshOCR();
+  void refreshGPU();
+};
 const currentMode = () =>
   libraryMode(useReaderStore.getState().libraryPreferences);
 /** Whether a press landed on library space rather than a book or control. */
@@ -131,7 +135,7 @@ export function App() {
   const papers = mode === "papers";
   const documents = allDocuments.filter((d) => d.library === mode);
   const resolvedTheme = useResolvedTheme(theme);
-  const { jobs, error: processingError } = useProcessing(pollOCR);
+  const { jobs, error: processingError } = useProcessing(pollNotices);
   useEffect(() => observeReparsedLayouts(jobs), [jobs]);
   useUpdateProgress();
   const jobsById = useMemo(
@@ -149,6 +153,15 @@ export function App() {
   useEffect(() => {
     if (ocrSettingsRequest) openSettings(sectionTarget("ocr"));
   }, [ocrSettingsRequest]);
+  // A subscription, not an effect on the counter: opening settings sets state.
+  useEffect(
+    () =>
+      useGPUStore.subscribe((state, previous) => {
+        if (state.settingsRequest !== previous.settingsRequest)
+          openSettings(sectionTarget("gpu"));
+      }),
+    [],
+  );
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [about, setAbout] = useState(false);
   const [guide, setGuide] = useState(false);

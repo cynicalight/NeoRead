@@ -13,6 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SettingsTarget } from "./settings-destinations";
 import { OCRSettings } from "./OCRSettings";
 import { LayoutSettings } from "./LayoutSettings";
+import { GPUSettings } from "./GPUSettings";
 import { FormulaSettings } from "./FormulaSettings";
 import {
   ChevronLeft,
@@ -1218,6 +1219,9 @@ export function Settings({
               </div>
             </section>
             <OCRSettings open={open} />
+            <div id="settings-gpu" data-settings-block>
+              <GPUSettings open={open} />
+            </div>
             <div id="settings-layout" data-settings-block>
               <LayoutSettings theme={theme} setTheme={setTheme} />
             </div>

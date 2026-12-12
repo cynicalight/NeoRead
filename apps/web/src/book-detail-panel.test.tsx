@@ -14,6 +14,7 @@ vi.mock("@neoread/api", () => ({
   api: {
     ocr: () => readEmptyOCRStatus(),
     documents: vi.fn(),
+    gpu: async () => ({ supported: true, enabled: true, notice: false }),
     libraryPreferences: vi
       .fn()
       .mockResolvedValue({ mode: "books", primaryMode: "books" }),
