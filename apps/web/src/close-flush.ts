@@ -32,14 +32,18 @@ export function installCloseFlush() {
       flushPaperNotes(),
       saveReaderSettings(useReaderStore.getState().theme),
     ]);
-    // Note write failures are already reported and discarded. Other reading
-    // state failures retain the existing close protection.
+    // Give pending paper notes a second chance after the other writes finish.
     const failed = [results[0], results[2]].find(
       (result) => result.status === "rejected",
     );
     if (failed?.status === "rejected") throw failed.reason;
     // Editing can continue while progress/settings requests are in flight.
-    await flushPaperNotes().catch(() => {});
+    try {
+      await flushPaperNotes();
+    } catch (error) {
+      // A retained draft can still be recovered by returning to the editor.
+      if (hasPendingPaperNotes()) throw error;
+    }
     if (takePaperNoteSaveWarning()) return { noteSaveDiscarded: true };
   });
   return () => {

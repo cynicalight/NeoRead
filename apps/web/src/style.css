@@ -5185,6 +5185,9 @@ textarea.citation-preview {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+:is(.paper-note, .paper-note-dialog) .paper-note-rich [data-note-link^="neoread://open?"] {
+  cursor: pointer;
+}
 .paper-note-rich li[data-item-type="task"] {
   position: relative;
   list-style: none;

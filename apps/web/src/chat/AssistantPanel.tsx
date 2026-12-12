@@ -33,6 +33,7 @@ import {
   type ChatSnapshot,
   type PendingAnswer,
 } from "./chat-session";
+import { SaveAnswer } from "./SaveAnswer";
 import { AnswerActions } from "./AnswerActions";
 import { splitSteeredOutput } from "./instruction-positions";
 const MessageMarkdown = lazy(() =>
@@ -426,7 +427,11 @@ export function AssistantPanel({
                     onRegenerate={answer && canRegenerate ? onRegenerate : undefined}
                     regenerateDisabled={state.busy || regenerateDisabled}
                     status={canRegenerate ? status : undefined}
-                  />
+                  >
+                    {message?.role === "assistant" && message.content.trim() && (
+                      <SaveAnswer message={message} tools={scopedTools} />
+                    )}
+                  </AnswerActions>
                 )}
                 {message && extras(message)}
                 {assistant && <RunFooter run={run} />}

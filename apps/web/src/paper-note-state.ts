@@ -5,7 +5,7 @@ import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics"
 
 type NoteStatus = "loading" | "load-error" | "dirty" | "saving" | "saved";
 type NoteSnapshot = { body: string; status: NoteStatus; error: string };
-// One renderer session / library. Failed writes discard pending edits.
+// One renderer session / library. Only discarded edits need a one-shot warning.
 let saveWarning = false;
 export function takePaperNoteSaveWarning() {
   const warning = saveWarning;
@@ -14,6 +14,8 @@ export function takePaperNoteSaveWarning() {
 }
 const autosaveInterval = 5000;
 const notes = new Map<string, PaperNoteState>();
+// An answer can be queued before the destination note has loaded a draft.
+const pendingAppends = new Set<Promise<void>>();
 const message = (error: unknown) =>
   error instanceof Error ? error.message : "笔记保存失败";
 
@@ -22,6 +24,7 @@ class PaperNoteState {
   private listeners = new Set<() => void>();
   private saved: string | undefined;
   private pending = false;
+  private appending = false;
   private uncertain = false;
   private timer?: ReturnType<typeof setTimeout>;
   private loading?: Promise<void>;
@@ -42,7 +45,8 @@ class PaperNoteState {
       // Strict Mode's immediate remount keeps the same entry and request.
       queueMicrotask(() => {
         if (this.listeners.size) return;
-        if (this.pending) void this.flush().catch(() => {});
+        if (this.pending && !this.snapshot.error)
+          void this.flush().catch(() => {});
         else this.release();
       });
     };
@@ -97,6 +101,32 @@ class PaperNoteState {
     if (this.pending) this.scheduleSave();
     else this.clearTimer();
   };
+  append(text: string) {
+    const operation = this.appendToDraft(text);
+    pendingAppends.add(operation);
+    return operation.finally(() => pendingAppends.delete(operation));
+  }
+  private async appendToDraft(text: string) {
+    // Hold the shared draft across load and save even with the editor closed.
+    const release = this.subscribe(() => {});
+    try {
+      await this.load();
+      if (this.discarded) throw new Error("论文已移除");
+      const { body } = this.snapshot;
+      if (body !== text && !body.endsWith(`\n\n${text}`)) {
+        const next = body ? `${body}\n\n${text}` : text;
+        // Match the server's Unicode code point limit before changing the draft.
+        if ([...next].length > 100000)
+          throw new Error("笔记最多 100000 个字符");
+        this.appending = true;
+        this.edit(next);
+      }
+      await this.flush();
+      if (this.discarded) throw new Error("论文已移除");
+    } finally {
+      release();
+    }
+  }
   flush = (): Promise<string> => {
     if (this.discarded) return Promise.resolve(this.snapshot.body);
     this.clearTimer();
@@ -121,6 +151,7 @@ class PaperNoteState {
     // A fixed deadline from the first edit: continuous typing must not postpone it.
     if (
       this.discarded ||
+      this.snapshot.error ||
       this.timer !== undefined ||
       this.saving ||
       this.merging ||
@@ -206,11 +237,17 @@ class PaperNoteState {
         this.saved = body;
         this.pending = this.snapshot.body !== body;
       }
+      this.appending = false;
       this.update({ status: "saved", error: "" });
       return this.snapshot.body;
     } catch (error) {
       if (this.discarded) return this.snapshot.body;
       this.clearTimer();
+      // A chat action must not discard text being edited in the notes panel.
+      if (this.appending) {
+        this.update({ status: "dirty", error: message(error) });
+        throw error;
+      }
       this.pending = false;
       this.uncertain = false;
       this.needsRefresh = false;
@@ -264,16 +301,18 @@ export async function flushPaperNote(id: string): Promise<string> {
 export async function flushPaperNotes() {
   // Another document may become dirty while the current batch is saving.
   while (hasPendingPaperNotes()) {
-    const results = await Promise.allSettled(
-      [...notes.values()]
+    const results = await Promise.allSettled([
+      ...pendingAppends,
+      ...[...notes.values()]
         .filter((note) => note.hasPending())
         .map((note) => note.flush()),
-    );
+    ]);
     const failed = results.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") throw failed.reason;
   }
 }
 export const hasPendingPaperNotes = () =>
+  pendingAppends.size > 0 ||
   [...notes.values()].some((note) => note.hasPending());
 
 /** Persist participating drafts before merging, then reconcile the open editor. */

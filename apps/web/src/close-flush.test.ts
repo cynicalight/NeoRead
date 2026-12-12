@@ -117,6 +117,11 @@ it("waits for note writes and reports discarded notes without blocking close", a
   calls.length = 0;
   vi.mocked(takePaperNoteSaveWarning).mockReturnValueOnce(true);
   await expect(close()).resolves.toEqual({ noteSaveDiscarded: true });
+  pending.value = true;
+  vi.mocked(flushPaperNotes)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new Error("still offline"));
+  await expect(close()).rejects.toThrow("still offline");
   expect(calls).toContain("settings");
   uninstall();
 });
