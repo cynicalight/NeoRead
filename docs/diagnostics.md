@@ -180,6 +180,8 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 在 `ortProvider=auto` 下，若解析或扫描抽查子进程在 `session_create`、`page_inference` 或 `page_ocr` 阶段异常退出或崩溃，服务端记录一条 `warn` 级别的 `pdf.parse.gpu_fallback`（含阶段、页码、退出码与信号），在当前服务生命周期内切换为 `NEOREAD_ORT_EP=cpu` 并立即重试本次任务。
 
+Windows 上只有检测到独立显卡时才使用 WebGPU：服务端用 DXGI 列出适配器，对每个硬件适配器创建 D3D12 设备并读取 `D3D12_FEATURE_DATA_ARCHITECTURE.UMA`，`UMA=false`（自有显存）才算独显。只有核显、只有软件适配器（WARP，`Microsoft Basic Render Driver`），或检测失败时，服务端首次解析前记录一条 `info` 级别的 `pdf.parse.no_discrete_gpu`（`adapters` 为全部适配器名称），本次服务生命周期内直接使用 `NEOREAD_ORT_EP=cpu`。核显上 WebGPU 版面推理曾长时间无响应（issue #419），WARP 则用 CPU 模拟 GPU，均不如 CPU 后端可靠。
+
 `ocr.scan.detected` 表示发现扫描正文，不表示文字识别已经完成。旧缓存的只读抽查记录 `ocr.scan_probe.start / finish`；实际识别进入 `pdf.parse.stage` 的 `page_ocr`。长 PDF 正常推进不会因为总时长超过 30 分钟而中断；超时针对后台 worker 无进展。`ocr.download.start / finish` 通过 `taskId` 对照用户主动下载模型的结果，记录模型版本、字节数、受控失败原因，不含 PDF 内容或 OCR 文本。
 
 用户安装包含此改动的版本后，对同一 PDF 点击重试，等待成功或失败再导出诊断包即可。无需开启调试模式或提供书库数据库。新增日志用于定位故障，不代表已修复原有解析问题。

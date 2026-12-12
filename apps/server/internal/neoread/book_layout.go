@@ -13,8 +13,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+// The adapter list does not change while the server runs.
+var detectDiscreteGPU = sync.OnceValues(discreteGPU)
 
 // Parse long chapters in bounded worker runs, continuing automatically.
 const bookLayoutPages = 30
@@ -63,6 +67,12 @@ const maxLayoutSkippedPages = 3
 
 func (s *Server) layoutORTProvider() string {
 	if os.Getenv("NEOREAD_ORT_EP") == "cpu" || s.layoutCPUOnly.Load() {
+		return "cpu"
+	}
+	if found, adapters := detectDiscreteGPU(); !found {
+		if s.layoutCPUOnly.CompareAndSwap(false, true) {
+			s.diagnosticEvent(slog.LevelInfo, "pdf.parse.no_discrete_gpu", "adapters", adapters)
+		}
 		return "cpu"
 	}
 	return "auto"

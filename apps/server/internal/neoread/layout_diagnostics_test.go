@@ -293,6 +293,7 @@ func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
 	for _, stage := range []string{"session_create", "page_inference", "page_ocr"} {
 		t.Run(stage, func(t *testing.T) {
 			s := testServer(t)
+			hardwareGPU(t)
 			directory := filepath.Join(s.Store.Root, "logs")
 			logs, err := diagnostics.New(directory, "gpu-fallback-test")
 			if err != nil {
@@ -335,5 +336,63 @@ func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
 				t.Fatalf("missing gpu_fallback diagnostic event in %s", all.String())
 			}
 		})
+	}
+}
+
+func hardwareGPU(t *testing.T) {
+	previous := detectDiscreteGPU
+	detectDiscreteGPU = func() (bool, []string) { return true, nil }
+	t.Cleanup(func() { detectDiscreteGPU = previous })
+}
+
+func TestLayoutUsesCPUWithoutDiscreteGPU(t *testing.T) {
+	previous := detectDiscreteGPU
+	detectDiscreteGPU = func() (bool, []string) { return false, []string{"Intel(R) UHD Graphics"} }
+	t.Cleanup(func() { detectDiscreteGPU = previous })
+	s := testServer(t)
+	directory := filepath.Join(s.Store.Root, "logs")
+	logs, err := diagnostics.New(directory, "no-discrete-gpu-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetDiagnostics(logs)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(t.TempDir(), "calls.txt")
+	t.Setenv("NEOREAD_NODE", executable)
+	t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
+	t.Setenv("NEOREAD_ORT_EP", "")
+	// The stub crashes unless it runs on CPU.
+	t.Setenv("NEOREAD_LAYOUT_TEST_GPU_FAIL_STAGE", "page_inference")
+	t.Setenv("NEOREAD_LAYOUT_TEST_GPU_CALLS", calls)
+	work := filepath.Join(s.Store.Root, "work")
+	for _, id := range []string{"doc-1", "doc-2"} {
+		if err := s.runLayout(context.Background(), Document{ID: id}, work, 0, 0, &Processing{}); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	recorded, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Fields(string(recorded)); !slices.Equal(got, []string{"cpu", "cpu"}) {
+		t.Fatalf("provider sequence %v, want [cpu cpu]", got)
+	}
+	files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
+	var all strings.Builder
+	for _, file := range files {
+		b, _ := os.ReadFile(file)
+		all.Write(b)
+	}
+	if n := strings.Count(all.String(), `"event":"pdf.parse.no_discrete_gpu"`); n != 1 {
+		t.Fatalf("no_discrete_gpu events = %d, want 1", n)
+	}
+	if !strings.Contains(all.String(), "Intel(R) UHD Graphics") {
+		t.Fatal("no_discrete_gpu must record the adapter names")
+	}
+	if strings.Contains(all.String(), "pdf.parse.gpu_fallback") {
+		t.Fatal("missing discrete GPU must not go through the crash fallback")
 	}
 }

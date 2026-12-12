@@ -13,9 +13,10 @@ export function resetONNXProviderFallbackForTest() {
 
 /**
  * Selects WebGPU + CPU on macOS/Windows when the installed onnxruntime-node
- * binary bundles the WebGPU provider (Metal on macOS, D3D12 high-performance
- * adapter on Windows). Falls back to CPU when NEOREAD_ORT_EP=cpu or after an
- * in-process WebGPU session failure.
+ * binary bundles the WebGPU provider (Metal on macOS, D3D12 on Windows). The
+ * server passes NEOREAD_ORT_EP=cpu on Windows machines without a discrete
+ * GPU, and after a WebGPU failure; an in-process session failure also falls
+ * back to CPU.
  */
 export function preferredExecutionProviders(
   env: NodeJS.ProcessEnv = process.env,
