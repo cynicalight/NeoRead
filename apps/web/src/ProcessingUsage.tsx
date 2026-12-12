@@ -26,6 +26,7 @@ const providers = (): Record<string, string> => ({
   codex: "Codex",
   claude: "Claude Code",
   kimi: "Kimi Code",
+  gemini: "Gemini",
   api: "API",
   "text-api": t("文字 API"),
   "image-api": t("图片 API"),

@@ -2730,7 +2730,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
+                        provider: "codex" | "claude" | "kimi" | "gemini" | "api";
                         attachments?: string[];
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
@@ -3450,7 +3450,7 @@ export interface paths {
             query?: never;
             header?: never;
             path: {
-                provider: "codex" | "claude" | "kimi";
+                provider: "codex" | "claude" | "kimi" | "gemini";
             };
             cookie?: never;
         };
@@ -3462,7 +3462,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    provider: "codex" | "claude" | "kimi";
+                    provider: "codex" | "claude" | "kimi" | "gemini";
                 };
                 cookie?: never;
             };
@@ -3498,7 +3498,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    provider: "codex" | "claude" | "kimi";
+                    provider: "codex" | "claude" | "kimi" | "gemini";
                 };
                 cookie?: never;
             };
@@ -3538,7 +3538,7 @@ export interface paths {
         get: {
             parameters: {
                 query: {
-                    provider: "codex" | "claude" | "kimi" | "api";
+                    provider: "codex" | "claude" | "kimi" | "gemini" | "api";
                     /** @description Reload an expired catalog from the Settings picker. Fresh snapshots are reused. */
                     refresh?: boolean;
                     /** @description Read the existing snapshot, including expired data, without starting discovery. */
@@ -5535,7 +5535,7 @@ export interface paths {
                     "application/json": {
                         title?: string;
                         /** @enum {unknown} */
-                        provider: "api" | "codex" | "claude" | "kimi";
+                        provider: "api" | "codex" | "claude" | "kimi" | "gemini";
                     };
                 };
             };
@@ -5738,7 +5738,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
+                        provider: "codex" | "claude" | "kimi" | "gemini" | "api";
                         attachments?: string[];
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
@@ -7779,7 +7779,7 @@ export interface components {
         };
         Provider: {
             /** @enum {string} */
-            id: "codex" | "claude" | "kimi" | "api";
+            id: "codex" | "claude" | "kimi" | "gemini" | "api";
             /** @description Whether the connection is configured. */
             installed: boolean;
             /** @enum {string} */
@@ -8336,7 +8336,7 @@ export interface components {
         UpdateDocumentChatSession: {
             title?: string;
             /** @enum {unknown} */
-            provider?: "api" | "codex" | "claude" | "kimi";
+            provider?: "api" | "codex" | "claude" | "kimi" | "gemini";
             /** @enum {unknown} */
             mode?: "chat" | "work";
             workPermission?: components["schemas"]["WorkPermission"];

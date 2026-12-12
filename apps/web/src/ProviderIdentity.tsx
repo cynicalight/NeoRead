@@ -35,6 +35,7 @@ const providers = {
   codex: { Icon: OpenAI, Avatar: OpenAI.Avatar, label: "ChatGPT" },
   claude: { Icon: Claude, Avatar: Claude.Avatar, label: "Claude" },
   kimi: { Icon: Kimi, Avatar: Kimi.Avatar, label: "Kimi Code" },
+  gemini: { Icon: Gemini, Avatar: Gemini.Avatar, label: "Gemini" },
   "openai-api": { Icon: OpenAI, Avatar: OpenAI.Avatar, label: "OpenAI API" },
   "claude-api": { Icon: Claude, Avatar: Claude.Avatar, label: "Claude API" },
   "kimi-api": {

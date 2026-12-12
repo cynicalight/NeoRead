@@ -53,7 +53,7 @@ afterEach(() => {
 });
 
 const render = async (
-  props: { connected?: boolean; autoConnect?: boolean } = {},
+  props: { provider?: string; connected?: boolean; autoConnect?: boolean } = {},
 ) => {
   const onChange = vi.fn();
   const onBack = vi.fn();
@@ -61,7 +61,7 @@ const render = async (
     root.render(
       <StrictMode>
         <PiConnectionPanel
-          provider="claude"
+          provider={props.provider ?? "claude"}
           connected={props.connected ?? false}
           autoConnect={props.autoConnect ?? true}
           onBack={onBack}
@@ -185,4 +185,27 @@ it("shows the full upstream failure below the login message as text and clears i
   );
   expect(host.textContent).not.toContain("HTTP 403");
   expect(host.querySelector("pre")).toBeNull();
+});
+
+it("handles Google browser login and completion for the gemini account provider", async () => {
+  const { onChange, onBack } = await render({ provider: "gemini" });
+  expect(host.textContent).toContain("Gemini");
+  expect(api.connectPiProvider).toHaveBeenCalledWith(
+    "gemini",
+    expect.any(AbortSignal),
+    expect.any(Function),
+  );
+  const [login] = logins;
+  const url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=test";
+  await act(async () => {
+    login.emit({ type: "auth_url", url });
+    login.emit({ type: "progress", phase: "authorizing" });
+  });
+  expect(openExternalLink).toHaveBeenCalledWith(url, expect.any(String));
+  expect(host.querySelector('[role="status"]')?.textContent).toContain(
+    "请在浏览器中完成授权",
+  );
+  await act(async () => login.finish());
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(onBack).toHaveBeenCalledTimes(1);
 });

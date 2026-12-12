@@ -99,7 +99,7 @@ import { themeBrandColor, useResolvedTheme } from "./appearance";
 import { AgentDeck, type DeckItem } from "./AgentDeck";
 import { recentAgentCalls } from "./agentUsage";
 // Checks run automatically for this many API models; the rest on demand.
-const agentConnections = ["codex", "claude", "kimi", "api"];
+const agentConnections = ["codex", "claude", "kimi", "gemini", "api"];
 const autoAPIChecks = 12;
 const resetHint = (value?: string) =>
   value

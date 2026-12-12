@@ -731,7 +731,7 @@ export function locationLabel(location?: DocumentLocation): string {
 }
 export interface Provider {
   authMethod?: "oauth";
-  id: "codex" | "claude" | "kimi" | "api";
+  id: "codex" | "claude" | "kimi" | "gemini" | "api";
   installed: boolean;
   authenticated: boolean;
   status: string;

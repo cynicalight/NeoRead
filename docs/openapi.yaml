@@ -2878,7 +2878,7 @@
                                   "provider":
                                     {
                                       "enum":
-                                        ["codex", "claude", "kimi", "api"],
+                                        ["codex", "claude", "kimi", "gemini", "api"],
                                     },
                                   "attachments":
                                     {
@@ -3585,7 +3585,7 @@
                 "name": "provider",
                 "required": true,
                 "schema":
-                  { "type": "string", "enum": ["codex", "claude", "kimi"] },
+                  { "type": "string", "enum": ["codex", "claude", "kimi", "gemini"] },
               },
             ],
           "post":
@@ -3666,7 +3666,7 @@
                     "schema":
                       {
                         "type": "string",
-                        "enum": ["codex", "claude", "kimi", "api"],
+                        "enum": ["codex", "claude", "kimi", "gemini", "api"],
                       },
                   },
                   {
@@ -5978,7 +5978,7 @@
                                   "provider":
                                     {
                                       "enum":
-                                        ["api", "codex", "claude", "kimi"],
+                                        ["api", "codex", "claude", "kimi", "gemini"],
                                     },
                                 },
                               "required": ["provider"],
@@ -6246,7 +6246,7 @@
                                   "provider":
                                     {
                                       "enum":
-                                        ["codex", "claude", "kimi", "api"],
+                                        ["codex", "claude", "kimi", "gemini", "api"],
                                     },
                                   "attachments":
                                     {
@@ -9281,7 +9281,7 @@
                   "id":
                     {
                       "type": "string",
-                      "enum": ["codex", "claude", "kimi", "api"],
+                      "enum": ["codex", "claude", "kimi", "gemini", "api"],
                     },
                   "installed":
                     {
@@ -10604,7 +10604,7 @@
               "properties":
                 {
                   "title": { "type": "string", "maxLength": 80 },
-                  "provider": { "enum": ["api", "codex", "claude", "kimi"] },
+                  "provider": { "enum": ["api", "codex", "claude", "kimi", "gemini"] },
                   "mode": { "enum": ["chat", "work"] },
                   "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
                   "workspaceId":

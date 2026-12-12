@@ -95,6 +95,7 @@ export const agentNames: Record<string, string> = {
   codex: "ChatGPT",
   claude: "Claude",
   kimi: "Kimi",
+  gemini: "Gemini",
   api: "API",
 };
 
@@ -126,7 +127,7 @@ const closeDeck = (): TourView => ({
 });
 const apiKey = `${tour("api-form")} input[aria-label="API Key"]`;
 const deepseek = "https://platform.deepseek.com/api_keys";
-const localAgents = ["codex", "claude", "kimi"];
+const localAgents = ["codex", "claude", "kimi", "gemini"];
 const connections = () => [
   { value: "local", label: t("内置模型连接") },
   { value: "api", label: "API Key" },
