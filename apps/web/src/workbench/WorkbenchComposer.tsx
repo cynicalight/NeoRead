@@ -18,6 +18,7 @@ import { LibraryIcon, libraryModes } from "../LibraryModeSwitcher";
 import { ModelSelector } from "../ModelSelector";
 import { WorkspacePermissionPicker } from "../chat/WorkspacePermissionPicker";
 import { pickedStyle } from "../picked";
+import { workbenchDocumentLimit } from "./composer-store";
 
 export interface WorkbenchDraft {
   prompt: string;
@@ -142,7 +143,10 @@ export function WorkbenchComposer({
   return (
     <div className="chat-compose workbench-compose">
       {selectedIds.size > 0 && (
-        <ul aria-label="已指定文档" className="flex flex-wrap gap-1.5">
+        <ul
+          aria-label="已指定文档"
+          className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto"
+        >
           {Array.from(selectedIds, (id) => {
             const document = selectedDocuments.get(id);
             const available =
@@ -240,7 +244,9 @@ export function WorkbenchComposer({
               initialFocus={search}
               className="w-72 max-w-[calc(100vw-2rem)]"
             >
-              <PopoverTitle>指定文档（可选）</PopoverTitle>
+              <PopoverTitle>
+                指定文档（最多 {workbenchDocumentLimit} 份）
+              </PopoverTitle>
               <Input
                 ref={search}
                 aria-label="搜索文档"
@@ -261,7 +267,11 @@ export function WorkbenchComposer({
                       variant="ghost"
                       className="h-auto min-h-8 min-w-0 justify-start px-2 py-1 text-left font-normal"
                       aria-pressed={selectedIds.has(document.id)}
-                      disabled={busy}
+                      disabled={
+                        busy ||
+                        (selectedIds.size >= workbenchDocumentLimit &&
+                          !selectedIds.has(document.id))
+                      }
                       onClick={() => toggleDocument(document.id)}
                     >
                       <LibraryIcon library={document.library} />

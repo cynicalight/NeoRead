@@ -18,7 +18,7 @@ type ClosedTabGroup = {
   tabs: { id: string; index: number }[];
   activeId: string;
 };
-type WorkbenchTab = { active: boolean };
+type WorkbenchTab = { active: boolean; paperIds?: string[] };
 
 const leaveWorkbench = (tab: WorkbenchTab | null) =>
   tab?.active ? { active: false } : tab;
@@ -56,7 +56,7 @@ export const useReaderStore = create<{
   tabIds: string[];
   visitedTabs: string[];
   workbench: WorkbenchTab | null;
-  openWorkbench: () => void;
+  openWorkbench: (paperIds?: string[]) => void;
   closeWorkbench: () => void;
   sessionReady: boolean;
   restoreSession: () => void;
@@ -88,10 +88,10 @@ export const useReaderStore = create<{
   tabIds: [],
   visitedTabs: [],
   workbench: null,
-  openWorkbench: () => {
-    if (get().workbench?.active) return;
+  openWorkbench: (paperIds) => {
+    if (!paperIds && get().workbench?.active) return;
     ++openRevision;
-    set({ workbench: { active: true } });
+    set({ workbench: { active: true, paperIds } });
   },
   closeWorkbench: () => {
     ++openRevision;
