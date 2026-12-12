@@ -23,8 +23,10 @@ export function LanguageBoundary({
     let live = true;
     // The remount reloads settings from disk, so the choice must be saved first.
     void settingsSaved()
-      .then(() => setLanguage(wanted))
-      .then(() => live && setActive(wanted));
+      .then(() => (live ? setLanguage(wanted) : undefined))
+      .then(() => {
+        if (live) setActive(wanted);
+      });
     return () => {
       live = false;
     };

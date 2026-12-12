@@ -79,3 +79,11 @@ it("returns the Chinese key in Chinese and the English text in English", async (
     await setLanguage("zh");
   }
 });
+
+it("keeps the latest language when an earlier switch to English finishes later", async () => {
+  const english = setLanguage("en");
+  await setLanguage("zh");
+  await english;
+  expect(currentLanguage()).toBe("zh");
+  expect(document.documentElement.lang).toBe("zh-CN");
+});

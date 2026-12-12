@@ -58,8 +58,12 @@ function loadEnglish() {
   return loaded;
 }
 
+let requested: Language | undefined;
 export async function setLanguage(language: Language) {
+  requested = language;
   if (language === "en") await loadEnglish();
+  // A later call won while English was loading; applying this one would undo it.
+  if (requested !== language) return;
   await i18next.changeLanguage(language);
   document.documentElement.lang = language === "en" ? "en" : "zh-CN";
   try {
