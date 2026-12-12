@@ -28,11 +28,20 @@ type researchQuestion struct {
 	Text   string `json:"text"`
 	Paused bool   `json:"paused"`
 }
+type researchRevision struct {
+	Text       string       `json:"text"`
+	Kind       string       `json:"kind"`
+	Source     *researchHit `json:"source,omitempty"`
+	ReplacedAt string       `json:"replacedAt"`
+	Reason     string       `json:"reason,omitempty"`
+}
 type researchMemory struct {
-	ID     string       `json:"id"`
-	Kind   string       `json:"kind"`
-	Text   string       `json:"text"`
-	Source *researchHit `json:"source,omitempty"`
+	History []researchRevision `json:"history,omitempty"`
+	Reason  string             `json:"reason,omitempty"`
+	ID      string             `json:"id"`
+	Kind    string             `json:"kind"`
+	Text    string             `json:"text"`
+	Source  *researchHit       `json:"source,omitempty"`
 }
 type researchHit struct {
 	DocumentID string          `json:"documentId"`
@@ -169,28 +178,41 @@ func (s *Server) saveResearch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		seen[m.ID] = true
-		if m.Source != nil {
-			// Keep historical quotes intact even if the document has since changed or left the project.
-			src := m.Source
-			historical := false
-			for _, prev := range old.Memories {
-				if prev.ID == m.ID && prev.Source != nil && prev.Source.DocumentID == src.DocumentID && prev.Source.Revision == src.Revision && prev.Source.BlockID == src.BlockID {
-					p.Memories[i].Source = prev.Source
-					historical = true
-					break
-				}
+		next := &p.Memories[i]
+		next.History = nil
+		var prev *researchMemory
+		for j := range old.Memories {
+			if old.Memories[j].ID == m.ID {
+				prev = &old.Memories[j]
+				break
 			}
-			if historical {
-				continue
-			}
-			hit, err := s.researchPassage(r.Context(), src.DocumentID, src.Revision, src.BlockID)
-			rev, e := s.researchRevision(r.Context(), src.DocumentID)
-			if !slices.Contains(p.DocumentIDs, src.DocumentID) || err != nil || e != nil || rev != src.Revision {
-				fail(w, 409, "原文已变更，请重新检索")
-				return
-			}
-			p.Memories[i].Source = &hit
 		}
+		// A historical source survives removal or re-parsing. Canonicalize
+		// new excerpts from the corpus, never from client-supplied text.
+		if src := m.Source; src != nil {
+			if prev != nil && prev.Source != nil && prev.Source.DocumentID == src.DocumentID && prev.Source.Revision == src.Revision && prev.Source.BlockID == src.BlockID {
+				next.Source = prev.Source
+			} else {
+				if !slices.Contains(p.DocumentIDs, src.DocumentID) {
+					fail(w, 400, "出处不在项目范围内")
+					return
+				}
+				hit, err := s.researchPassage(r.Context(), src.DocumentID, src.Revision, src.BlockID)
+				rev, e := s.researchRevision(r.Context(), src.DocumentID)
+				if err != nil || e != nil || rev != src.Revision {
+					fail(w, 409, "原文已变更，请重新检索")
+					return
+				}
+				next.Source = &hit
+			}
+		}
+		if prev != nil {
+			next.History = prev.History
+			if prev.Text != next.Text || prev.Kind != next.Kind || prev.Source != next.Source {
+				next.History = append(next.History, researchRevision{prev.Text, prev.Kind, prev.Source, now(), next.Reason})
+			}
+		}
+		next.Reason = ""
 	}
 	p.Version++
 	data, err := json.Marshal(p)

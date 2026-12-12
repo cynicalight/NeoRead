@@ -7616,6 +7616,8 @@ export interface components {
             kind: "rule" | "finding" | "hypothesis";
             text: string;
             source?: components["schemas"]["ResearchHit"];
+            history?: components["schemas"]["ResearchRevision"][];
+            reason?: string;
         };
         ResearchHit: {
             documentId: string;
@@ -7648,6 +7650,14 @@ export interface components {
             questionId: string;
             hit: components["schemas"]["ResearchHit"];
             checkedAt: string;
+        };
+        ResearchRevision: {
+            text: string;
+            /** @enum {string} */
+            kind: "rule" | "finding" | "hypothesis";
+            source?: components["schemas"]["ResearchHit"];
+            replacedAt: string;
+            reason?: string;
         };
         WorkbenchArtifact: {
             id: string;

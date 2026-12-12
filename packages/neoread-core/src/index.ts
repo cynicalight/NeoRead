@@ -103,7 +103,16 @@ export interface ResearchHit {
   label: string;
   location: DocumentLocation;
 }
+export interface ResearchRevision {
+  kind: "rule" | "hypothesis" | "finding";
+  text: string;
+  source?: ResearchHit;
+  replacedAt: string;
+  reason?: string;
+}
 export interface ResearchMemory {
+  history?: ResearchRevision[];
+  reason?: string;
   id: string;
   kind: "rule" | "hypothesis" | "finding";
   text: string;

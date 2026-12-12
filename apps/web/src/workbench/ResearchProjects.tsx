@@ -256,6 +256,7 @@ export function ResearchProjects({
         <Editor
           {...{ edit, documents, busy }}
           scope={p?.documentIds ?? []}
+          memories={p?.memories ?? []}
           close={() => setEdit(undefined)}
           submit={(item) => {
             if (item.mode === "project" || item.mode === "delete")
@@ -694,6 +695,22 @@ function Project({
                 {m.text}
               </p>
               <Button
+                variant="ghost"
+                size="xs"
+                disabled={
+                  busy ||
+                  !p.documentIds.length ||
+                  (!!m.source && !available(p, documents, revisions, m.source))
+                }
+                onClick={() =>
+                  ask(
+                    `请核对这个判断是否仍然成立，找出支持和反驳它的原文。逐条对照实验条件、样本和指标，指出哪些差异使证据不可比。证据不足时请说明缺口。最后给出一条可供我确认的修订建议，不要修改任何数据。\n待核对的判断 · ${m.text}`,
+                  )
+                }
+              >
+                查找反例
+              </Button>
+              <Button
                 aria-label="编辑记忆"
                 variant="ghost"
                 size="icon-sm"
@@ -703,6 +720,32 @@ function Project({
                 <Pencil />
               </Button>
             </div>
+            {!!m.history?.length && (
+              <details className="mt-2 text-xs text-muted-foreground">
+                <summary className="cursor-pointer">
+                  修订记录 · {m.history.length}
+                </summary>
+                {m.history
+                  .slice()
+                  .reverse()
+                  .map((v, i) => (
+                    <div key={i} className="mt-2 border-l pl-3 wrap-anywhere">
+                      <p>
+                        {new Date(v.replacedAt).toLocaleString()} ·{" "}
+                        {labels[v.kind]}
+                      </p>
+                      <p className="my-1">{v.text}</p>
+                      {v.source && (
+                        <>
+                          <blockquote>{v.source.text}</blockquote>
+                          {link(v.source)}
+                        </>
+                      )}
+                      {v.reason && <p>修订原因 · {v.reason}</p>}
+                    </div>
+                  ))}
+              </details>
+            )}
             {m.source && (
               <details className="mt-1 text-xs text-muted-foreground">
                 <summary className="cursor-pointer">
@@ -841,6 +884,7 @@ function AnnotationQuestions({
 }
 
 function Editor({
+  memories,
   scope,
   edit,
   existing,
@@ -851,6 +895,7 @@ function Editor({
   close,
 }: {
   scope: string[];
+  memories: ResearchMemory[];
   edit: Edit;
   existing: boolean;
   busy: boolean;
@@ -1031,6 +1076,45 @@ function Editor({
               />
             )}
             {item.mode === "memory" &&
+              item.value.source &&
+              !existing &&
+              memories.length > 0 && (
+                <WorkbenchSelect
+                  label="保存方式"
+                  value={item.value.id}
+                  options={[
+                    [edit.value.id, "存成新证据"],
+                    ...memories.map(
+                      (m) => [m.id, "修订 · " + m.text.slice(0, 35)] as const,
+                    ),
+                  ]}
+                  onChange={(id) =>
+                    set({
+                      ...item,
+                      value: {
+                        ...item.value,
+                        id,
+                        text: memories.find((m) => m.id === id)?.text || "",
+                      },
+                    })
+                  }
+                />
+              )}
+            {item.mode === "memory" &&
+              memories.some((m) => m.id === item.value.id) && (
+                <Input
+                  aria-label="修订原因"
+                  placeholder="修订原因（选填）"
+                  value={item.value.reason || ""}
+                  onChange={(e) =>
+                    set({
+                      ...item,
+                      value: { ...item.value, reason: e.target.value },
+                    })
+                  }
+                />
+              )}
+            {item.mode === "memory" &&
               (item.value.source ? (
                 <blockquote className="max-h-44 overflow-y-auto border-l-2 pl-3 text-sm text-muted-foreground wrap-anywhere">
                   {item.value.source.text}
@@ -1093,7 +1177,11 @@ function Editor({
             variant={item.mode === "delete" ? "destructive" : "default"}
             onClick={() => submit(item)}
           >
-            {item.mode === "delete" ? "确认删除" : "保存"}
+            {item.mode === "delete"
+              ? "确认删除"
+              : item.mode === "memory" && item.value.id !== edit.value.id
+                ? "确认修订"
+                : "保存"}
           </Button>
         </DialogFooter>
       </DialogContent>
