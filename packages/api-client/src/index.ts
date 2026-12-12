@@ -1060,6 +1060,7 @@ export const api = {
     id: string,
     sessionId: string,
     input: Pick<Message, "libraries" | "documentIds"> & {
+      compactBeforeSend?: boolean;
       provider: string;
       prompt: string;
       skill?: string;

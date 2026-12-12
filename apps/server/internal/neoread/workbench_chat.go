@@ -8,7 +8,7 @@ import (
 	"slices"
 )
 
-func (s *Server) startWorkbenchChat(w http.ResponseWriter, r *http.Request, provider, prompt, userID, skillName string, search *bool, libraries, documentIDs []string) {
+func (s *Server) startWorkbenchChat(w http.ResponseWriter, r *http.Request, provider, prompt, userID, skillName string, search *bool, libraries, documentIDs []string, compactBeforeSend bool) {
 	if err := s.validateWorkbenchScope(libraries, documentIDs); err != nil {
 		fail(w, 400, err.Error())
 		return
@@ -21,7 +21,7 @@ func (s *Server) startWorkbenchChat(w http.ResponseWriter, r *http.Request, prov
 	if !ok {
 		return
 	}
-	user := Message{ID: userID, Role: "user", Content: prompt, WebSearch: webSearch, Libraries: libraries, DocumentIDs: documentIDs}
+	user := Message{compactBeforeSend: compactBeforeSend, ID: userID, Role: "user", Content: prompt, WebSearch: webSearch, Libraries: libraries, DocumentIDs: documentIDs}
 	if skill != nil {
 		user.Skill = skill.name
 	}

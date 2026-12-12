@@ -255,6 +255,7 @@ func (s *Server) startManagedSessionChat(admission, parent context.Context, sess
 	s.chatRuns[sessionID] = run
 	s.logSkillAttachment(ctx, skill)
 	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: sessionID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: text, History: history, ReadingLocation: user.ReadingLocation, Skill: skill}
+	chat.compactBeforeSend = user.compactBeforeSend
 	chat.appliedInstructions = appliedInstructions
 	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs
 	chat.libraryResourceIDs = libraryIDs

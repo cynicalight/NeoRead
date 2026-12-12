@@ -24,6 +24,7 @@ type piWorkspace struct {
 	AgentDir  string `json:"agentDir"`
 }
 type piRequest struct {
+	CompactBeforeSend  bool                `json:"compactBeforeSend,omitempty"`
 	Workspace          *piWorkspace        `json:"workspace,omitempty"`
 	WorkTrace          bool                `json:"workTrace,omitempty"`
 	DisableRetry       bool                `json:"disableRetry,omitempty"`
@@ -51,6 +52,7 @@ type piCatalogModel struct {
 }
 
 type piEvent struct {
+	ContextUsage *chatContextUsage `json:"contextUsage,omitempty"`
 	piLoginFailure
 	Diagnostics    *piFailureDiagnostics                                `json:"diagnostics,omitempty"`
 	Diagnostic     *piLoginDiagnostic                                   `json:"diagnostic,omitempty"`
@@ -713,6 +715,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 	}
 	workerCanContinue := false
+	request.CompactBeforeSend = in.Chat.compactBeforeSend && request.Mode != "continue"
 	complete, err := in.Chat.server.runPiGeneration(ctx, request, func(e piEvent) error {
 		switch e.Type {
 		case "workspace_tool":
@@ -914,6 +917,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return GenerateResult{}, err
 		}
 	}
+	in.Chat.contextUsage = complete.ContextUsage
 	result = GenerateResult{Text: complete.Text, FinishReason: "stop"}
 	if a != nil {
 		return a.finishDocumentAnswer(ctx, result, emit)

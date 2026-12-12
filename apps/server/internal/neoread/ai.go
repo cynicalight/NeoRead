@@ -43,17 +43,18 @@ var chatMessageIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		WebSearch       *bool           `json:"webSearch"`
-		UserMessageID   string          `json:"userMessageId"`
-		Provider        string          `json:"provider"`
-		Prompt          string          `json:"prompt"`
-		Skill           string          `json:"skill"`
-		Context         *string         `json:"context"`
-		ReadingLocation json.RawMessage `json:"readingLocation"`
-		References      json.RawMessage `json:"references"`
-		Attachments     []string        `json:"attachments"`
-		Libraries       []string        `json:"libraries"`
-		DocumentIDs     []string        `json:"documentIds"`
+		WebSearch         *bool           `json:"webSearch"`
+		CompactBeforeSend bool            `json:"compactBeforeSend"`
+		UserMessageID     string          `json:"userMessageId"`
+		Provider          string          `json:"provider"`
+		Prompt            string          `json:"prompt"`
+		Skill             string          `json:"skill"`
+		Context           *string         `json:"context"`
+		ReadingLocation   json.RawMessage `json:"readingLocation"`
+		References        json.RawMessage `json:"references"`
+		Attachments       []string        `json:"attachments"`
+		Libraries         []string        `json:"libraries"`
+		DocumentIDs       []string        `json:"documentIds"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -80,7 +81,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "工作台任务不接受阅读位置、摘录或阅读器附件")
 			return
 		}
-		s.startWorkbenchChat(w, r, req.Provider, req.Prompt, req.UserMessageID, req.Skill, req.WebSearch, req.Libraries, req.DocumentIDs)
+		s.startWorkbenchChat(w, r, req.Provider, req.Prompt, req.UserMessageID, req.Skill, req.WebSearch, req.Libraries, req.DocumentIDs, req.CompactBeforeSend)
 		return
 	}
 	if req.Libraries != nil || req.DocumentIDs != nil {
@@ -114,5 +115,5 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			r.SetPathValue("legacy", "true")
 		}
 	}
-	s.chatDocument(w, r, d, req.Provider, req.Prompt, *req.Context, req.References, req.Attachments, req.ReadingLocation, req.UserMessageID, skill, req.WebSearch)
+	s.chatDocument(w, r, d, req.Provider, req.Prompt, *req.Context, req.References, req.Attachments, req.ReadingLocation, req.UserMessageID, skill, req.WebSearch, req.CompactBeforeSend)
 }
