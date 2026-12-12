@@ -1,5 +1,5 @@
 import { subscribeModelCatalog } from "./model-catalog";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@neoread/api";
 import type {
   AIConfig,
@@ -14,7 +14,12 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@neoread/ui/components/popover";
-import { Slider } from "@neoread/ui/components/slider";
+import { EffortSlider } from "./EffortSlider";
+import {
+  effectiveModel,
+  effortLabel,
+  modelEffortSelection,
+} from "./model-efforts";
 import { Button } from "@neoread/ui/components/button";
 import {
   Select,
@@ -27,18 +32,6 @@ import { useReaderStore } from "./store";
 import { ProviderIcon } from "./ProviderIdentity";
 import { toast } from "sonner";
 
-export const efforts: ReasoningEffort[] = ["low", "medium", "high", "max"];
-// Base UI emits a scalar for a single-thumb pointer interaction, even when
-// the controlled value is a one-element array. Keyboard input can emit an array.
-const effortFromSlider = (value: number | readonly number[]) =>
-  efforts[typeof value === "number" ? value : value[0]!]!;
-const effortLabels: Record<ReasoningEffort, string> = {
-  low: "低",
-  medium: "中",
-  high: "高",
-  max: "最高",
-};
-export const effortLabel = (value: ReasoningEffort) => effortLabels[value];
 // Use the same GPT label before and after the SDK catalog arrives.
 export const modelDisplayName = (id: string, name = id) =>
   /^gpt-\d/i.test(id)
@@ -82,6 +75,7 @@ export function ModelSelector({
   } = useReaderStore();
   const provider = config?.primary ?? "";
   const revision = catalogRevision(config);
+  const lastRevision = useRef(revision);
   const [catalog, setCatalog] = useState<{
     provider: string;
     models: AgentModel[];
@@ -92,7 +86,6 @@ export function ModelSelector({
   const [retry, setRetry] = useState(0);
   const [open, setOpen] = useState(false);
   const [effortSaving, setEffortSaving] = useState(false);
-  const [animateEffort, setAnimateEffort] = useState(true);
   const effortQueue = useRef<ReasoningEffort | null>(null);
   const effortSaveRunning = useRef(false);
   const [draftEffort, setDraftEffort] = useState<ReasoningEffort | null>(null);
@@ -102,12 +95,14 @@ export function ModelSelector({
       return;
     }
     const controller = new AbortController();
+    const readOnly = !lastRevision.current || lastRevision.current === revision;
+    lastRevision.current = revision;
     const update = ++catalogUpdate.current;
     setLoading(true);
     setCatalog({ provider: "", models: [] });
     setError("");
     void api
-      .agentModels(provider, controller.signal, false, true)
+      .agentModels(provider, controller.signal, false, readOnly)
       .then((models) => {
         if (!controller.signal.aborted && update === catalogUpdate.current)
           setCatalog({
@@ -145,17 +140,28 @@ export function ModelSelector({
     [provider],
   );
   const models = catalog.provider === provider ? catalog.models : [];
-  const configuredModel = config?.models[provider] ?? "";
+  const configuredModel = effectiveModel(
+    config,
+    provider,
+    config?.models[provider],
+  );
   const usable = usableModels(provider, models, "chat");
   const current = configuredModel
     ? selectedAgentModel(models, configuredModel)
     : selectedAgentModel(usable, "");
-  const effortInfo = current?.effortInfo;
-  const fixedEffort =
-    effortInfo?.mode === "fixed" || effortInfo?.mode === "unknown";
-  const currentEffort =
-    config?.efforts?.[provider]?.[configuredModel] ?? "medium";
-  const effort = draftEffort ?? currentEffort;
+  const {
+    levels,
+    active: activeLevel,
+    defaultLevel: resetLevel,
+    fixed: fixedEffort,
+  } = modelEffortSelection(
+    current,
+    config?.efforts?.[provider]?.[configuredModel],
+  );
+  const effort =
+    draftEffort && levels.includes(draftEffort) ? draftEffort : activeLevel;
+  const displayedEffort =
+    fixedEffort || levels.length === 0 ? "自动" : effortLabel(effort);
   useEffect(() => {
     setDraftEffort(null);
   }, [provider, configuredModel]);
@@ -211,7 +217,8 @@ export function ModelSelector({
         const latest = await api.aiConfig();
         if (
           latest.primary !== provider ||
-          (latest.models[provider] ?? "") !== configuredModel
+          effectiveModel(latest, provider, latest.models[provider]) !==
+            configuredModel
         ) {
           setAIConfig(latest);
           throw new Error("模型已改变，请重新选择思考强度");
@@ -271,9 +278,7 @@ export function ModelSelector({
         <span className="model-trigger-name">
           {current?.name ?? (loading ? "加载模型…" : "选择模型")}
         </span>
-        <span className="model-trigger-effort">
-          {fixedEffort ? "自动" : effortLabel(currentEffort)}
-        </span>
+        <span className="model-trigger-effort">{displayedEffort}</span>
       </PopoverTrigger>
       <PopoverContent
         className="effort-panel"
@@ -284,23 +289,23 @@ export function ModelSelector({
         <div className="effort-heading">
           <Zap size={16} className="effort-symbol" aria-hidden="true" />
           <PopoverTitle className="effort-title" aria-live="polite">
-            {fixedEffort ? "自动" : effortLabel(effort)}
+            {displayedEffort}
           </PopoverTitle>
           <Button
             variant="ghost"
             size="icon"
             className="effort-reset"
             aria-label="恢复默认思考强度"
-            title="恢复默认思考强度（中）"
+            title={`恢复默认思考强度（${effortLabel(resetLevel)}）`}
             disabled={
               disabled ||
               fixedEffort ||
               (saving && !effortSaving) ||
-              effort === "medium"
+              levels.length === 0 ||
+              effort === resetLevel
             }
             onClick={() => {
-              setAnimateEffort(true);
-              void chooseEffort("medium");
+              void chooseEffort(resetLevel);
             }}
           >
             <RotateCcw size={16} />
@@ -356,36 +361,17 @@ export function ModelSelector({
             </SelectContent>
           </Select>
         </div>
-        <div className="effort-slider-wrap">
-          <Slider
-            className="effort-slider"
-            min={0}
-            max={3}
-            step={1}
-            value={[efforts.indexOf(effort)]}
+        {levels.length > 0 && (
+          <EffortSlider
+            levels={levels}
+            effort={effort}
             disabled={disabled || fixedEffort || (saving && !effortSaving)}
-            data-instant={!animateEffort || undefined}
-            style={
-              {
-                "--effort-position": efforts.indexOf(effort) / 3,
-              } as CSSProperties
-            }
-            thumbLabel="思考强度"
-            getAriaValueText={(_, value) => effortLabel(efforts[value]!)}
-            onValueChange={(value, details) => {
-              setAnimateEffort(details.reason !== "keyboard");
-              setDraftEffort(effortFromSlider(value));
-            }}
-            onValueCommitted={(value) =>
-              void chooseEffort(effortFromSlider(value))
-            }
+            label="思考强度"
+
+            onChange={setDraftEffort}
+            onCommit={chooseEffort}
           />
-          <div className="effort-ticks" aria-hidden="true">
-            {efforts.map((value) => (
-              <span key={value} />
-            ))}
-          </div>
-        </div>
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -394,7 +380,8 @@ export function ModelSelector({
 /** The API agent's catalog carries per-model check results; reload it after
  * the address, the added models or any model check changes. */
 export function catalogRevision(config: AIConfig | null | undefined) {
-  if (config?.primary !== "api") return "";
+  if (config?.primary !== "api")
+    return JSON.stringify(config?.accountEfforts?.[config.primary]) ?? "";
   const checks = Object.entries(config.capabilities)
     .filter(([key]) => key.startsWith("api:"))
     .map(([key, value]) => `${key}@${value.checkedAt}`)
@@ -403,6 +390,12 @@ export function catalogRevision(config: AIConfig | null | undefined) {
     config.activeAPIProfile ?? "",
     config.api.url,
     config.api.protocol ?? "auto",
+    JSON.stringify(config.api.modelSettings),
+    JSON.stringify([
+      config.models?.api,
+      config.translationModels?.api,
+      config.visionModels?.api,
+    ]),
     ...(config.apiModels ?? []),
     ...(config.apiDisabledModels ?? []).map((id) => `disabled:${id}`),
     ...checks,

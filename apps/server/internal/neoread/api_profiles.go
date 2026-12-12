@@ -8,20 +8,21 @@ import (
 )
 
 type APIProfile struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Protocol string `json:"protocol,omitempty"`
-	URL      string `json:"url"`
-	Key      string `json:"key,omitempty"`
-	HasKey   bool   `json:"hasKey"`
+	ModelSettings *APIModelSettingsMap `json:"modelSettings,omitempty"`
+	ID            string               `json:"id"`
+	Name          string               `json:"name"`
+	Protocol      string               `json:"protocol,omitempty"`
+	URL           string               `json:"url"`
+	Key           string               `json:"key,omitempty"`
+	HasKey        bool                 `json:"hasKey"`
 }
 
 func (p APIProfile) connection() APIConnection {
-	return APIConnection{Protocol: p.Protocol, URL: p.URL, Key: p.Key, HasKey: p.HasKey}
+	return APIConnection{ModelSettings: p.ModelSettings, Protocol: p.Protocol, URL: p.URL, Key: p.Key, HasKey: p.HasKey}
 }
 
 func apiProfileFromConnection(id, name string, c APIConnection) APIProfile {
-	return APIProfile{ID: id, Name: name, URL: c.URL, Protocol: c.Protocol, Key: c.Key}
+	return APIProfile{ModelSettings: c.ModelSettings, ID: id, Name: name, URL: c.URL, Protocol: c.Protocol, Key: c.Key}
 }
 
 // Upgrade on read without writing secrets or changing existing check fingerprints.
@@ -62,6 +63,9 @@ func (c *AIConfig) mergeAPIProfiles(old AIConfig) error {
 	if c.APIProfiles == nil {
 		// Legacy clients write the mirrored connection but cannot replace the
 		// profile collection. Do not discard inactive profiles on their saves.
+		if c.API.ModelSettings == nil {
+			c.API.ModelSettings = old.API.ModelSettings
+		}
 		conn, err := mergeAPIConnection(c.API, old.API)
 		if err != nil {
 			return err
@@ -101,6 +105,9 @@ func (c *AIConfig) mergeAPIProfiles(old AIConfig) error {
 			return errors.New("请填写模板名称和 API 地址")
 		}
 		previous := oldByID[p.ID]
+		if p.ModelSettings == nil {
+			p.ModelSettings = previous.ModelSettings
+		}
 		if p.HasKey && strings.TrimSpace(p.Key) == "" && previous.Key == "" {
 			return errors.New("请重新填写 API Key")
 		}

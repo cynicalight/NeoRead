@@ -46,6 +46,7 @@ type piRequest struct {
 	workSession, workDocument string
 }
 type piCatalogModel struct {
+	ThinkingMode string `json:"thinkingMode"`
 	AgentModel
 	Efforts []string `json:"supportedEfforts"`
 }
@@ -449,7 +450,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	useLibrary := req.Tools && in.Chat.SessionID != ""
 	endpoint := resolveAPIEndpoint(c)
 	if a != nil {
-		if override := a.server.documentContextOverride(); override > 0 {
+		if override := a.server.documentContextOverride(); override > 0 && (c.settingsFor(req.Model).ContextWindow == 0 || override < req.ContextWindow) {
 			req.ContextWindow = override
 		}
 	}
@@ -984,9 +985,9 @@ func newPiRequest(c APIConnection, req completionRequest) (piRequest, string, in
 	if window <= 0 {
 		window = defaultDocumentContextTokens
 	}
-	rule := reasoningRule(endpoint, req.Model, req.SupportedEfforts)
+	rule := req.reasoningRule(c)
 	payload := map[string]any{}
-	rule.apply(payload, endpoint.Protocol, req.Effort, rule.resolve(req.Effort))
+	rule.apply(payload, endpoint.Protocol, rule.resolve(req.Effort))
 	applyOutputLimit(payload, endpoint.Protocol, req.MaxOutput)
 	if c.pi == nil && api == "openai-completions" {
 		payload["n"] = 1

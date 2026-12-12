@@ -1,5 +1,5 @@
 import { loadModelCatalog } from "./model-catalog";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@neoread/api";
 import type {
   AIConfig,
@@ -17,13 +17,17 @@ import {
 import { toast } from "sonner";
 import {
   catalogRevision,
-  effortLabel,
   usableModels,
-  efforts,
   modelDisplayName,
   selectedAgentModel,
 } from "./ModelSelector";
 import { useReaderStore } from "./store";
+import { EffortSlider } from "./EffortSlider";
+import {
+  effortLabel,
+  modelEffortSelection,
+  effectiveModel,
+} from "./model-efforts";
 import { ProviderIcon } from "./ProviderIdentity";
 
 const AUTO = "__auto__";
@@ -41,9 +45,60 @@ const fields = {
 
 export function taskChoice(config: AIConfig, task: ModelTask) {
   const provider = config.primary;
-  const model = config[fields[task].models]?.[provider] ?? "";
-  const effort = config[fields[task].efforts]?.[provider]?.[model] ?? "medium";
+  const model = effectiveModel(
+    config,
+    provider,
+    config[fields[task].models]?.[provider],
+  );
+  const effort = config[fields[task].efforts]?.[provider]?.[model];
   return { model, effort };
+}
+
+function TaskEffortSlider({
+  levels,
+  saved,
+  label,
+  disabled,
+  fixed,
+  save,
+}: {
+  levels: ReasoningEffort[];
+  saved: ReasoningEffort;
+  label: string;
+  disabled: boolean;
+  fixed: boolean;
+  save: (value: ReasoningEffort) => Promise<void>;
+}) {
+  const [draft, setDraft] = useState<ReasoningEffort | null>(null);
+  const value = draft && levels.includes(draft) ? draft : saved;
+  if (fixed || !levels.length)
+    return (
+      <span className="text-xs text-muted-foreground" aria-label={label}>
+        固定／自动
+      </span>
+    );
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <div className="min-w-0 flex-1">
+        <EffortSlider
+          levels={levels}
+          effort={value}
+          label={label}
+
+          disabled={disabled}
+          onChange={setDraft}
+          onCommit={async (next) => {
+            try {
+              await save(next);
+            } finally {
+              setDraft(null);
+            }
+          }}
+        />
+      </div>
+      <span className="w-12 text-end text-xs">{effortLabel(value)}</span>
+    </div>
+  );
 }
 
 export function TaskModels({
@@ -63,6 +118,7 @@ export function TaskModels({
   } = useReaderStore();
   const provider = config?.primary ?? "";
   const revision = catalogRevision(config);
+  const lastRevision = useRef(revision);
   const [catalog, setCatalog] = useState<{
     provider: string;
     models: AgentModel[];
@@ -78,12 +134,11 @@ export function TaskModels({
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    void loadModelCatalog(
-      provider,
-      controller.signal,
-      !!openPicker,
-      !openPicker,
-    )
+    const readOnly =
+      !openPicker &&
+      (!lastRevision.current || lastRevision.current === revision);
+    lastRevision.current = revision;
+    void loadModelCatalog(provider, controller.signal, !!openPicker, readOnly)
       .then((models) => {
         if (!controller.signal.aborted) {
           if (provider === "api") onAPIModelsLoaded?.(models);
@@ -112,7 +167,11 @@ export function TaskModels({
     setAIModelSaving(true);
     try {
       const latest = await api.aiConfig();
-      if (latest.primary !== provider) {
+      if (
+        latest.primary !== provider ||
+        (provider === "api" &&
+          latest.activeAPIProfile !== config.activeAPIProfile)
+      ) {
         setAIConfig(latest);
         throw new Error("AI 连接已改变，请重新选择模型");
       }
@@ -137,7 +196,13 @@ export function TaskModels({
     value: ReasoningEffort,
   ) =>
     save((latest) => {
-      if ((latest[fields[task].models]?.[provider] ?? "") !== model)
+      if (
+        effectiveModel(
+          latest,
+          provider,
+          latest[fields[task].models]?.[provider],
+        ) !== model
+      )
         throw new Error("模型已改变，请重新选择思考强度");
       const key = fields[task].efforts;
       return {
@@ -160,7 +225,7 @@ export function TaskModels({
   return (
     <div className="flex flex-col gap-2">
       {(provider === "api" ? apiTasks : tasks).map(([task, label]) => {
-        const { model, effort } = taskChoice(config, task);
+        const { model, effort: savedEffort } = taskChoice(config, task);
         const usable = usableModels(provider, models, task);
         const recommended = selectedAgentModel(usable, "", task);
         const current = model ? selectedAgentModel(models, model, task) : null;
@@ -174,9 +239,13 @@ export function TaskModels({
         const defaultLabel =
           recommended?.name ??
           (!empty ? "默认模型" : untested ? "等待检测" : "无可用模型");
-        const effortInfo = (current ?? recommended)?.effortInfo;
-        const fixedEffort =
-          effortInfo?.mode === "fixed" || effortInfo?.mode === "unknown";
+        const selected = current ?? recommended;
+        const modelId = selected?.id;
+        const {
+          levels,
+          active: effort,
+          fixed: fixedEffort,
+        } = modelEffortSelection(selected, savedEffort);
         const options =
           current &&
           provider !== "api" &&
@@ -185,7 +254,7 @@ export function TaskModels({
             : usable;
         return (
           <div key={task}>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span
                 className="w-10 shrink-0 text-sm"
                 id={`${task}-model-label`}
@@ -253,28 +322,22 @@ export function TaskModels({
                   )}
                 </SelectContent>
               </Select>
-              <Select
-                value={effort}
-                disabled={
-                  disabled || saving || fixedEffort || (empty && !current)
-                }
-                onValueChange={(value) =>
-                  value && void chooseEffort(task, model, value)
-                }
-              >
-                <SelectTrigger className="w-28" aria-label={`${label}思考强度`}>
-                  <SelectValue>
-                    {fixedEffort ? "固定／自动" : effortLabel(effort)}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {efforts.map((value) => (
-                    <SelectItem key={value} value={value}>
-                      {effortLabel(value)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <div className="w-full min-w-0 pl-12 sm:w-44 sm:pl-0">
+                <TaskEffortSlider
+                  key={JSON.stringify([
+                    provider,
+                    config.activeAPIProfile,
+                    modelId,
+                    model,
+                  ])}
+                  levels={levels}
+                  saved={effort}
+                  label={`${label}思考强度`}
+                  fixed={fixedEffort}
+                  disabled={disabled || saving || (empty && !current)}
+                  save={(value) => chooseEffort(task, model, value)}
+                />
+              </div>
             </div>
           </div>
         );

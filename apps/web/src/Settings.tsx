@@ -1,3 +1,4 @@
+import { updateModelSettings } from "./model-efforts";
 import { PiConnectionPanel } from "./PiConnectionPanel";
 import { loadModelCatalog } from "./model-catalog";
 import { useLocalQuota, type LocalQuota } from "./useLocalQuota";
@@ -38,6 +39,7 @@ import { CommandLineSettings } from "./CommandLineSettings";
 import { PrimaryLanguagePicker } from "./PrimaryLanguagePicker";
 import { choosePrimaryLanguage } from "./neoread-settings";
 import { ProviderIcon, providerLabel } from "./ProviderIdentity";
+import { ModelSettingsButton } from "./ModelSettingsButton";
 import { TaskModels } from "./TaskModels";
 import { APIProfilesForm, APIModelForm } from "./APIAgentForm";
 import { api } from "@neoread/api";
@@ -248,6 +250,9 @@ export function Settings({
   const [apiModels, setAPIModels] = useState<AgentModel[]>([]);
   const [apiModelsError, setAPIModelsError] = useState("");
   const [apiDetails, setAPIDetails] = useState(false);
+  const [editableAccountModels, setEditableAccountModels] = useState<
+    Record<string, AgentModel[]>
+  >({});
   const [piDetails, setPiDetails] = useState<string | null>(null);
   const [journalRank, setJournalRank] = useState<JournalRankConfig | null>(
     null,
@@ -441,6 +446,17 @@ export function Settings({
       const results = await Promise.allSettled(
         catalogProviders.map(({ id }) => loadModelCatalog(id)),
       );
+      const editable: Record<string, AgentModel[]> = {};
+      catalogProviders.forEach(({ id }, index) => {
+        const account = config.accountEfforts?.[id];
+        const result = results[index];
+        if (account && result?.status === "fulfilled") {
+          editable[account.connectionId] = result.value.filter(
+            (model) => (model.detectedEffortInfo ?? model.effortInfo)?.mode === "unknown",
+          );
+        }
+      });
+      setEditableAccountModels(editable);
       let models: AgentModel[] = [];
       const apiIndex = catalogProviders.findIndex(({ id }) => id === "api");
       const apiResult = results[apiIndex];
@@ -757,6 +773,7 @@ export function Settings({
   );
   const installed = (name: string) =>
     !!providers.find((p) => p.id === name)?.installed;
+  const detailAccount = piDetails ? config?.accountEfforts?.[piDetails] : undefined;
   const openPiConfig = (name: string) => {
     setDeckOpen(true);
     setAPIDetails(false);
@@ -1425,7 +1442,31 @@ export function Settings({
                           checked.current.clear();
                           void refresh(true);
                         }}
-                      />
+                      >
+                        {detailAccount &&
+                          editableAccountModels[detailAccount.connectionId]?.map((model) => (
+                            <div
+                              key={detailAccount.connectionId + ":" + model.id}
+                              className="flex items-center justify-between gap-3"
+                            >
+                              <span className="min-w-0 break-all text-sm" title={model.id}>
+                                {model.name}
+                              </span>
+                              <ModelSettingsButton
+                                effortOnly
+                                model={model}
+                                connectionId={detailAccount.connectionId}
+                                disabled={saving || refreshingAPI || aiModelSaving}
+                                settings={{ manualEfforts: detailAccount.models?.[model.id] }}
+                                onSave={(id, settings) =>
+                                  saveConfig((latest) =>
+                                    updateModelSettings(latest, piDetails, id, model.id, settings),
+                                  )
+                                }
+                              />
+                            </div>
+                          ))}
+                      </PiConnectionPanel>
                     ) : apiDetails ? (
                       <div className="p-5" data-tour="api-panel">
                         <Button
@@ -1510,54 +1551,78 @@ export function Settings({
                                           key={model.id}
                                           className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 py-1"
                                         >
-                                          <span className="flex min-w-0 flex-1 items-center gap-1">
-                                            <span
-                                              className="min-w-0 truncate text-sm"
-                                              title={model.id}
+                                          <span
+                                            className="w-full min-w-0 break-all text-sm font-medium"
+                                            title={model.id}
+                                          >
+                                            {model.name}
+                                          </span>
+                                          <ModelSettingsButton
+                                            model={model}
+                                            connectionId={
+                                              config.activeAPIProfile
+                                            }
+                                            settings={
+                                              config.api.modelSettings?.[
+                                                model.id
+                                              ]
+                                            }
+                                            disabled={
+                                              saving ||
+                                              refreshingAPI ||
+                                              testing.has(id)
+                                            }
+                                            onSave={(connectionId, settings) =>
+                                              saveConfig((latest) =>
+                                                updateModelSettings(
+                                                  latest,
+                                                  "api",
+                                                  connectionId,
+                                                  model.id,
+                                                  settings,
+                                                ),
+                                              )
+                                            }
+                                          />
+                                          <span className="api-model-actions">
+                                            <Button
+                                              variant="ghost"
+                                              size="icon-xs"
+                                              aria-label={`停用 ${model.id}`}
+                                              title="停用"
+                                              disabled={
+                                                saving || testing.has(id)
+                                              }
+                                              onClick={() =>
+                                                void setAPIModelDisabled(
+                                                  model,
+                                                  true,
+                                                )
+                                              }
                                             >
-                                              {model.name}
-                                            </span>
-                                            <span className="api-model-actions">
+                                              <CircleMinus className="size-3.5" />
+                                            </Button>
+                                            {model.custom && (
                                               <Button
-                                                variant="ghost"
+                                                variant="destructive-ghost"
                                                 size="icon-xs"
-                                                aria-label={`停用 ${model.id}`}
-                                                title="停用"
+                                                aria-label={`移除 ${model.id}`}
+                                                title="移除"
                                                 disabled={
                                                   saving || testing.has(id)
                                                 }
                                                 onClick={() =>
-                                                  void setAPIModelDisabled(
-                                                    model,
-                                                    true,
+                                                  void saveAPIModels((models) =>
+                                                    models.filter(
+                                                      (item) =>
+                                                        item !== model.id,
+                                                    ),
                                                   )
                                                 }
                                               >
-                                                <CircleMinus className="size-3.5" />
+                                                <X className="size-3.5" />
                                               </Button>
-                                              {model.custom && (
-                                                <Button
-                                                  variant="destructive-ghost"
-                                                  size="icon-xs"
-                                                  aria-label={`移除 ${model.id}`}
-                                                  title="移除"
-                                                  disabled={
-                                                    saving || testing.has(id)
-                                                  }
-                                                  onClick={() =>
-                                                    void saveAPIModels(
-                                                      (models) =>
-                                                        models.filter(
-                                                          (item) =>
-                                                            item !== model.id,
-                                                        ),
-                                                    )
-                                                  }
-                                                >
-                                                  <X className="size-3.5" />
-                                                </Button>
-                                              )}
-                                            </span>
+                                            )}
                                           </span>
                                           {(testing.has(id) || retry) &&
                                             checkStatus(id, result, true)}

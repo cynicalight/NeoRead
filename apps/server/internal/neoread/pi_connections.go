@@ -27,6 +27,7 @@ type piProviderSpec struct {
 
 var piProviderOrder = []string{"codex", "claude", "kimi"}
 
+// Account catalog sources are registered by these IDs; the worker owns discovery.
 var piProviders = map[string]piProviderSpec{
 	"codex":  {"openai", "https://api.openai.com/v1", "responses"},
 	"claude": {"anthropic", "https://api.anthropic.com/v1", "anthropic"},
@@ -356,24 +357,6 @@ func (s *Server) logoutPiProvider(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-func (s *Server) piModelCatalog(ctx context.Context, c APIConnection, provider string) ([]AgentModel, error) {
-	return s.cachedCatalog(ctx, "pi:"+c.pi.AuthPath, func(ctx context.Context) ([]AgentModel, error) {
-		runID := id()
-		result, err := runPiOperation(ctx, s.Store.Root, "catalog", runID, map[string]any{
-			"runId": runID, "connection": c.pi,
-		}, false, nil, nil)
-		if err != nil {
-			return nil, err
-		}
-		models := make([]AgentModel, 0, len(result.Models))
-		for _, entry := range result.Models {
-			entry.AgentModel.SupportedEfforts = entry.Efforts
-			models = append(models, entry.AgentModel)
-		}
-		return taskRecommendations(provider, models), nil
-	})
-}
-
 type piProviderAdapter struct {
 	server   *Server
 	provider string
@@ -386,17 +369,16 @@ func (a piProviderAdapter) resolve(ctx context.Context, vision bool) (APIConnect
 	if !ok {
 		return c, completionRequest{}, generationError(ErrorAuthentication, "请在设置中连接模型服务")
 	}
-	models, err := a.server.piModelCatalog(ctx, c, a.provider)
+	models, err := a.server.modelCatalog(ctx, a.provider, a.config)
 	if err != nil {
 		return c, completionRequest{}, generationError(ErrorModel, "无法读取已连接账号的模型")
 	}
-	selected, efforts, task := a.config.Models[a.provider], a.config.Efforts[a.provider], a.task
-	if task == taskTranslation {
-		selected, efforts = a.config.TranslationModels[a.provider], a.config.TranslationEfforts[a.provider]
-	}
+	task := a.task
 	if vision && a.config.VisionModels[a.provider] != "" {
-		selected, efforts, task = a.config.VisionModels[a.provider], a.config.VisionEfforts[a.provider], taskVision
+		task = taskVision
 	}
+	choice := a.config.taskChoice(a.provider, task)
+	selected := choice.model
 	if selected == "" {
 		selected = defaultTaskModel(task, a.provider, models)
 		if selected == "" && len(models) > 0 {
@@ -405,13 +387,10 @@ func (a piProviderAdapter) resolve(ctx context.Context, vision bool) (APIConnect
 	}
 	for _, model := range models {
 		if model.ID == selected {
-			effort := efforts[selected]
-			if effort == "" {
-				effort = "medium"
-			}
+			effort := c.effortRuleFor(model).info().selection(choice.level)
 			return c, completionRequest{
 				Model: selected, Effort: effort, ContextWindow: model.ContextWindow,
-				MaxOutput: model.MaxOutputTokens, SupportedEfforts: model.SupportedEfforts,
+				MaxOutput: model.MaxOutputTokens, SupportedEfforts: model.SupportedEfforts, ThinkingMode: model.ThinkingMode,
 				Tools: true, Vision: a.config.Capabilities[a.provider].Vision,
 			}, nil
 		}

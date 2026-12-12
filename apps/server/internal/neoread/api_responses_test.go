@@ -26,7 +26,7 @@ func TestResponsesStreamErrorsAreClassified(t *testing.T) {
 	}
 }
 
-// 不支持工具的文档问答在 Responses 下改用同一组文本消息。
+// Toolless Responses requests use the same text messages.
 func TestResponsesDocumentCompletionWithoutTools(t *testing.T) {
 	var body map[string]any
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +51,7 @@ func responsesFunctionCallWire(callID, name, arguments string) string {
 		`data: {"type":"response.completed","response":{"status":"completed","model":"gpt-test"}}` + "\n\n"
 }
 
-// Responses 的文档工具轮次：扁平工具定义、function_call 解析，以及下一轮回传调用与结果。
+// Check flat tool definitions, parsed function calls and the follow-up tool result.
 func TestResponsesDocumentToolRounds(t *testing.T) {
 	var bodies []map[string]any
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +118,7 @@ func TestResponsesToolStreamRejectsIncompleteCalls(t *testing.T) {
 	}
 }
 
-// 工具检测对 Responses 连接实际往返一次，而不是直接判定不支持。
+// The Responses tool probe makes a real round trip.
 func TestResponsesDocumentToolProbe(t *testing.T) {
 	var nonce string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -141,10 +141,10 @@ func TestResponsesDocumentToolProbe(t *testing.T) {
 	}
 }
 
-func TestOpenAIResponsesSharesOfficialEffortLevels(t *testing.T) {
-	r := reasoningRule(resolveAPIEndpoint(APIConnection{URL: "https://api.openai.com", Protocol: "responses"}), "gpt-5.5", nil)
+func TestResponsesEncodesAdvertisedEffort(t *testing.T) {
+	r := discoveredRule(APIConnection{Protocol: "responses"}, AgentModel{SupportedEfforts: []string{"high", "xhigh"}})
 	payload := map[string]any{}
-	r.apply(payload, "responses", "max", r.resolve("max"))
+	r.apply(payload, "responses", r.resolve("xhigh"))
 	if r.Mode != "levels" || jsonText(payload) != `{"reasoning":{"effort":"xhigh"}}` {
 		t.Fatalf("rule=%+v payload=%s", r, jsonText(payload))
 	}

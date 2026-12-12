@@ -12,6 +12,7 @@ const upstream = createServer(async (req, res) => {
   for await (const part of req) raw += part;
   const request = JSON.parse(raw);
   calls++;
+  assert.equal(request.reasoning_effort, "xhigh");
   const read = request.messages.some(
     (m) => m.role === "tool" && m.content.includes("neoread-smoke"),
   );
@@ -63,6 +64,7 @@ const input = {
   system: "Use only read_passage",
   key: "",
   effort: "off",
+  payload: { reasoning_effort: "xhigh" },
   tools: [
     {
       name: "read_passage",

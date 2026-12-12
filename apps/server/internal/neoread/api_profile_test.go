@@ -43,24 +43,17 @@ func (f apiRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) { re
 
 // Capture the actual HTTP payload with official URLs, without real credentials
 // or external network calls. Tests in this package do not run in parallel.
-func TestSevenProviderWireParameters(t *testing.T) {
+func TestAdvertisedWireParameters(t *testing.T) {
 	original := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = original })
-	for _, tt := range []struct{ url, model, level, field, value, thinking string }{
-		{"https://api.openai.com", "gpt-5", "medium", "reasoning_effort", "medium", ""},
-		{"https://api.anthropic.com", "claude-sonnet-4-6", "high", "output_config", "high", "adaptive"},
-		{"https://generativelanguage.googleapis.com/v1beta", "gemini-3-pro-preview", "medium", "reasoning_effort", "high", ""},
-		{"https://api.moonshot.ai/v1", "kimi-k3", "medium", "reasoning_effort", "high", ""},
-		{"https://api.moonshot.ai/v1", "kimi-k2.6", "high", "", "", "enabled"},
-		{"https://api.z.ai/api/paas/v4", "glm-5.3", "medium", "reasoning_effort", "high", "enabled"},
-		{"https://api.z.ai/api/paas/v4", "glm-5.2", "low", "reasoning_effort", "high", "enabled"},
-		{"https://api.deepseek.com", "deepseek-flash", "medium", "reasoning_effort", "high", "enabled"},
-		{"https://api.minimax.io/v1", "MiniMax-M3.1-Flash-Preview", "max", "reasoning_effort", "max", "adaptive"},
-		{"https://api.minimax.io/v1", "MiniMax-M2.7", "high", "", "", ""},
-		{"https://relay.test/v1", "claude-sonnet-4-6", "medium", "reasoning_effort", "medium", ""},
-		{"https://relay.test/v1", "gemini-3-pro-preview", "medium", "reasoning_effort", "medium", ""},
-		{"https://api.openai.com/v1", "gpt-4o", "high", "", "", ""},
-		{"https://api.openai.com/v1", "future-model", "high", "", "", ""},
+	for _, tt := range []struct {
+		url, model, level, field, value, thinking string
+		levels                                    []string
+	}{
+		{"https://api.openai.com", "gpt-5", "medium", "reasoning_effort", "medium", "", []string{"low", "medium", "high"}},
+		{"https://api.anthropic.com", "new-model", "high", "output_config", "high", "", []string{"high"}},
+		{"https://api.deepseek.com", "deepseek-flash", "high", "", "", "", nil},
+		{"https://relay.test/v1", "claude-sonnet-4-6", "high", "", "", "", nil},
 	} {
 		t.Run(tt.model+tt.url, func(t *testing.T) {
 			calls := 0
@@ -105,21 +98,20 @@ func TestSevenProviderWireParameters(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(wire))}, nil
 			})
-			result, err := streamCompletion(t.Context(), APIConnection{URL: tt.url, Key: "test-key"}, completionRequest{Model: tt.model, Effort: tt.level}, AIInput{Prompt: "private"}, nil)
+			result, err := streamCompletion(t.Context(), APIConnection{URL: tt.url, Key: "test-key"}, completionRequest{Model: tt.model, Effort: tt.level, SupportedEfforts: tt.levels}, AIInput{Prompt: "private"}, nil)
 			if err != nil || result.Text != "ok" || calls != 1 {
 				t.Fatalf("%+v %v calls=%d", result, err, calls)
 			}
-			document, err := toolCompletion(t.Context(), APIConnection{URL: tt.url, Key: "test-key"}, completionRequest{Model: tt.model, Effort: tt.level}, []toolCompletionMessage{{Role: "system", Content: "document instructions"}, {Role: "user", Content: "private"}}, nil)
+			document, err := toolCompletion(t.Context(), APIConnection{URL: tt.url, Key: "test-key"}, completionRequest{Model: tt.model, Effort: tt.level, SupportedEfforts: tt.levels}, []toolCompletionMessage{{Role: "system", Content: "document instructions"}, {Role: "user", Content: "private"}}, nil)
 			if err != nil || document.Text != "ok" || calls != 2 {
 				t.Fatalf("document request: %+v %v calls=%d", document, err, calls)
 			}
 		})
 	}
 }
-func TestUnknownAdvertisedEffortAndFingerprint(t *testing.T) {
-	e := resolveAPIEndpoint(APIConnection{URL: "https://relay.test/v1"})
-	r := reasoningRule(e, "gpt-5", []string{"off", "on"})
-	if r.resolve("medium") != "" || r.info().Mode != "unknown" {
+func TestNativeAdvertisedEffortAndFingerprint(t *testing.T) {
+	r := discoveredRule(APIConnection{URL: "https://relay.test/v1"}, AgentModel{ID: "gpt-5", SupportedEfforts: []string{"off", "on"}})
+	if r.resolve("on") != "on" || r.info().Mode != "levels" {
 		t.Fatal(r)
 	}
 	c := AIConfig{API: APIConnection{URL: "https://relay.test/v1"}}
@@ -148,44 +140,17 @@ func TestCustomAnthropicProtocolAndImage(t *testing.T) {
 		fmt.Fprint(w, anthropicTestWire("ok"))
 	}))
 	defer upstream.Close()
-	_, err := streamCompletion(context.Background(), APIConnection{URL: upstream.URL, Protocol: "anthropic"}, completionRequest{Model: "custom", Effort: "medium"}, AIInput{Prompt: "image", Image: []byte{1}}, nil)
+	_, err := streamCompletion(context.Background(), APIConnection{URL: upstream.URL, Protocol: "anthropic"}, completionRequest{Model: "custom", Effort: "medium", SupportedEfforts: []string{"medium"}}, AIInput{Prompt: "image", Image: []byte{1}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestProviderModelBoundaries(t *testing.T) {
-	for _, tt := range []struct{ url, model, mode, requested, want string }{
-		{"https://api.openai.com", "gpt-6.1-sol", "levels", "max", "max"},
-		{"https://api.openai.com", "gpt-5.5", "levels", "max", "xhigh"},
-		{"https://generativelanguage.googleapis.com", "gemini-2.5-flash-image", "unknown", "medium", ""},
-		{"https://api.minimax.io", "MiniMax-M2-future", "unknown", "high", ""},
-		{"https://api.anthropic.com", "claude-haiku-4-5-20251001", "budget", "high", "8192"},
-	} {
-		r := reasoningRule(resolveAPIEndpoint(APIConnection{URL: tt.url}), tt.model, nil)
-		if r.Mode != tt.mode || r.resolve(tt.requested) != tt.want {
-			t.Fatalf("%s: %+v", tt.model, r)
-		}
-	}
-	r := reasoningRule(resolveAPIEndpoint(APIConnection{URL: "https://api.moonshot.ai"}), "kimi-k2-thinking", nil)
-	if r.Mode != "fixed" || r.Thinking != "" {
-		t.Fatalf("K2 Thinking must not receive a hybrid thinking toggle: %+v", r)
-	}
-}
-
-func TestClaudeFableAndMythosEffort(t *testing.T) {
-	for _, model := range []string{"claude-fable-5-1", "claude-mythos-5-1", "claude-fable-5", "claude-mythos-5"} {
-		for _, level := range []string{"low", "medium", "high", "xhigh", "max"} {
-			r := reasoningRule(resolveAPIEndpoint(APIConnection{URL: "https://api.anthropic.com"}), model, nil)
-			p := map[string]any{}
-			r.apply(p, "anthropic", level, r.resolve(level))
-			if r.Mode != "levels" || r.info().Mappings["medium"] != "medium" || p["output_config"].(map[string]string)["effort"] != level || p["thinking"].(map[string]any)["type"] != "adaptive" || p["max_tokens"] != 32768 {
-				t.Fatalf("%s %s: %+v", model, level, p)
-			}
-			relay := reasoningRule(resolveAPIEndpoint(APIConnection{URL: "https://relay.test/v1"}), model, nil)
-			if relay.Source == "official" || relay.Thinking != "" || relay.resolve("max") != "high" {
-				t.Fatal(relay)
-			}
+func TestMissingEffortsAreUnknownEvenForKnownOfficialIDs(t *testing.T) {
+	for _, tc := range []struct{ url, model string }{{"https://api.openai.com", "gpt-5.5"}, {"https://api.anthropic.com", "claude-sonnet-4-5"}, {"https://api.moonshot.ai", "moonshot-v1-8k"}} {
+		rule := discoveredRule(APIConnection{URL: tc.url}, AgentModel{ID: tc.model})
+		if rule.info().Mode != "unknown" || len(rule.info().Available) != 0 || rule.resolve("max") != "" {
+			t.Fatal(rule)
 		}
 	}
 }

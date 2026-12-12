@@ -38,6 +38,10 @@ func fakeAPI(t *testing.T, reply func(int, apiCall) string) (*httptest.Server, f
 			io.WriteString(w, deepSeekModels)
 			return
 		}
+		if r.Method == "GET" {
+			http.NotFound(w, r)
+			return
+		}
 		var call apiCall
 		if r.URL.Path != "/v1/chat/completions" || json.NewDecoder(r.Body).Decode(&call) != nil {
 			w.WriteHeader(400)
@@ -115,7 +119,7 @@ func TestAPIAgentUsesOnlyCheckedModels(t *testing.T) {
 	if _, err := s.apiAgentAdapter(config, taskChat).Stream(t.Context(), GenerateRequest{AIInput{Prompt: "hi"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := calls()[len(calls())-1]; got.Model != "plain" || got.Effort != "high" {
+	if got := calls()[len(calls())-1]; got.Model != "plain" || got.Effort != "" {
 		t.Fatalf("chosen model: %+v", got)
 	}
 	models, err := s.apiAgentModels(t.Context(), config)
@@ -143,12 +147,13 @@ func TestAPIAgentSkipsDisabledModels(t *testing.T) {
 	config := AIConfig{Primary: "api", API: APIConnection{URL: upstream.URL + "/v1", Key: "sk-test"}, Models: map[string]string{"api": "deepseek-v4-pro"}}
 	passModels(&config, map[string]bool{"deepseek-flash": true, "deepseek-v4-pro": false})
 	config.APIDisabledModels = []string{"deepseek-v4-pro"}
+	config.Efforts = map[string]map[string]string{"api": {"deepseek-v4-pro": "max", "": "low"}}
 	// A disabled chat choice falls back to the remaining checked model.
 	if _, err := s.apiAgentAdapter(config, taskChat).Stream(t.Context(), GenerateRequest{AIInput{Prompt: "hi"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := calls()[len(calls())-1].Model; got != "deepseek-flash" {
-		t.Fatalf("disabled model was used: %q", got)
+	if got := calls()[len(calls())-1]; got.Model != "deepseek-flash" || got.Effort != "low" {
+		t.Fatalf("expected automatic model and effort, got %q/%q", got.Model, got.Effort)
 	}
 	models, err := s.apiAgentModels(t.Context(), config)
 	if err != nil {
@@ -358,10 +363,7 @@ func TestAPIAgentEffortWithoutMetadata(t *testing.T) {
 				if _, err := s.apiAgentAdapter(config, task).Stream(t.Context(), GenerateRequest{input}, nil); err != nil {
 					t.Fatal(err)
 				}
-				want := level
-				if want == "max" {
-					want = "high"
-				}
+				want := "" // No catalog declaration or manual mapping.
 				if got := calls()[0].Effort; got != want {
 					t.Fatalf("sent reasoning_effort %q, want %q", got, want)
 				}
@@ -370,20 +372,22 @@ func TestAPIAgentEffortWithoutMetadata(t *testing.T) {
 	}
 }
 
-func TestAPIEffortNearestSupportedTier(t *testing.T) {
+func TestMiddleAvailableEffort(t *testing.T) {
 	for _, tt := range []struct {
-		level     string
-		supported []string
-		want      string
+		levels []string
+		middle string
 	}{
-		{"medium", []string{"low", "high"}, "high"},
-		{"high", []string{"medium", "max"}, "medium"},
-		{"low", []string{"max"}, "max"},
-		{"max", []string{"low", "medium", "high", "xhigh"}, "xhigh"},
-		{"max", []string{"low", "high", "max"}, "max"},
+		{[]string{"low", "high", "xhigh"}, "high"}, {[]string{"minimal", "low", "high", "xhigh"}, "low"},
+		{[]string{"deep"}, "deep"}, {[]string{}, ""},
 	} {
-		if got := apiEffort(tt.level, tt.supported); got != tt.want {
-			t.Fatalf("%s/%v: got %s want %s", tt.level, tt.supported, got, tt.want)
+		rule := discoveredRule(APIConnection{Protocol: "responses"}, AgentModel{SupportedEfforts: tt.levels})
+		if info := rule.info(); info.Default != tt.middle || info.selection("obsolete") != tt.middle {
+			t.Fatal(info)
+		}
+		for _, level := range tt.levels {
+			if rule.resolve(level) != level {
+				t.Fatalf("changed available level %s", level)
+			}
 		}
 	}
 }
@@ -392,7 +396,7 @@ func TestAPIAgentEffortSurvivesMissingCatalog(t *testing.T) {
 	for _, custom := range []bool{false, true} {
 		adapter := apiAgentAdapter{
 			conn: APIConnection{URL: "https://example.test/v1"},
-			text: apiModelChoice{"custom-model", "low"},
+			text: taskModelChoice{"custom-model", "low"},
 			catalog: func(context.Context) ([]AgentModel, error) {
 				if custom {
 					return []AgentModel{{ID: "custom-model", Custom: true}}, nil
@@ -401,7 +405,7 @@ func TestAPIAgentEffortSurvivesMissingCatalog(t *testing.T) {
 			},
 		}
 		req, err := adapter.resolve(t.Context(), false)
-		if err != nil || req.Model != "custom-model" || req.Effort != "low" {
+		if err != nil || req.Model != "custom-model" || req.Effort != "" {
 			t.Fatalf("%+v %v", req, err)
 		}
 	}

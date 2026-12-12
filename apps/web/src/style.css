@@ -149,7 +149,7 @@
   [data-slot="select-item-indicator"] {
   color: var(--primary);
 }
-:root[data-theme="sepia"] .effort-panel {
+:root[data-theme="sepia"] :is(.effort-panel, .effort-slider-wrap) {
   --effort-blue: color-mix(in srgb, #c2643e 90%, transparent);
 }
 @theme inline {
@@ -1789,8 +1789,11 @@ kbd {
   color: var(--muted-foreground);
   white-space: nowrap;
 }
-.effort-panel {
+.effort-panel,
+.effort-slider-wrap {
   --effort-blue: #5197f5;
+}
+.effort-panel {
   width: 256px;
   max-width: calc(100vw - 24px);
   gap: 12px;

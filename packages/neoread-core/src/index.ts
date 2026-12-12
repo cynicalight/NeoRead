@@ -206,7 +206,7 @@ export interface LibrarySidebarPreferences {
   hidden?: string[];
   /** Categories whose subcategories are folded in the sidebar. */
   collapsed?: string[];
-  /** Folded sidebar sections, by heading ("置顶", "阅读", "分类", "最近阅读"). */
+  /** Folded sidebar sections, keyed by their localized heading. */
   collapsedSections?: string[];
   /** A category also lists documents filed in its subcategories (default on). */
   subcategoryItems?: boolean;
@@ -982,7 +982,14 @@ export interface AICapability {
   checkedAt: string;
   error?: string;
 }
+export interface APIModelSettings {
+  manualEfforts?: string[];
+  contextWindow?: number;
+  maxOutput?: number;
+  thinkingLevelMap?: Partial<Record<ReasoningEffort, string | null>> | null;
+}
 export interface APIConnection {
+  modelSettings?: Record<string, APIModelSettings>;
   /** openai is Chat Completions. "auto" only appears in configurations saved before the explicit choice. */
   protocol?: "openai" | "responses" | "anthropic" | "gemini" | "auto";
   url: string;
@@ -994,7 +1001,8 @@ export interface APIProfile extends Omit<APIConnection, "model"> {
   id: string;
   name: string;
 }
-export type ReasoningEffort = "low" | "medium" | "high" | "max";
+/** A model-scoped selection ID supplied by the model catalog. */
+export type ReasoningEffort = string;
 
 export interface WebSearchConfig {
   provider: "" | "deepseek" | "keenable";
@@ -1004,6 +1012,10 @@ export interface WebSearchConfig {
 }
 
 export interface AIConfig {
+  accountEfforts?: Record<
+    string,
+    { connectionId: string; models?: Record<string, string[]> }
+  >;
   /** Persistent search permissions and a search connection independent of the model. */
   webSearch?: WebSearchConfig;
   primary: string;
@@ -1032,9 +1044,14 @@ export interface AIConfig {
 export interface AgentModel {
   contextWindow?: number;
   maxOutputTokens?: number;
+  detectedEffortInfo?: AgentModel["effortInfo"];
   effortInfo?: {
     mode: "levels" | "budget" | "fixed" | "unknown";
     note: string;
+    default?: ReasoningEffort;
+    budgetPresets?: Record<string, number>;
+    source?: string;
+    available?: ReasoningEffort[];
     mappings?: Partial<Record<ReasoningEffort, string>>;
   };
   id: string;

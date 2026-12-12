@@ -9752,6 +9752,7 @@
               "type": "object",
               "properties":
                 {
+                  "modelSettings": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/APIModelSettings" } },
                   "protocol":
                     {
                       "type": "string",
@@ -9766,11 +9767,20 @@
                 },
               "required": ["url", "model", "hasKey"],
             },
+          "APIModelSettings": {
+            "type": "object", "properties": {
+              "contextWindow": {"type":"integer","minimum":0},
+              "maxOutput": {"type":"integer","minimum":0},
+              "manualEfforts": {"type":"array","uniqueItems":true,"items":{"$ref":"#/components/schemas/ReasoningEffort"}},
+              "thinkingLevelMap": {"type":"object","nullable":true,"additionalProperties":{"type":"string","nullable":true}}
+            }
+          },
           "APIProfile":
             {
               "type": "object",
               "properties":
                 {
+                  "modelSettings": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/APIModelSettings" } },
                   "id": { "type": "string" },
                   "name": { "type": "string" },
                   "protocol":
@@ -9796,25 +9806,8 @@
                       "description": "Provider-reported context capacity; omitted when unavailable",
                     },
                   "maxOutputTokens": { "type": "integer" },
-                  "effortInfo":
-                    {
-                      "type": "object",
-                      "required": ["mode", "note"],
-                      "properties":
-                        {
-                          "mode":
-                            {
-                              "type": "string",
-                              "enum": ["levels", "budget", "fixed", "unknown"],
-                            },
-                          "note": { "type": "string" },
-                          "mappings":
-                            {
-                              "type": "object",
-                              "additionalProperties": { "type": "string" },
-                            },
-                        },
-                    },
+                  "effortInfo": {"$ref":"#/components/schemas/ModelEffortInfo"},
+                  "detectedEffortInfo": {"$ref":"#/components/schemas/ModelEffortInfo"},
                   "id": { "type": "string" },
                   "name": { "type": "string" },
                   "description": { "type": "string" },
@@ -9847,8 +9840,30 @@
                     },
                 },
             },
+          "ModelEffortInfo": {
+                      "type": "object",
+                      "required": ["mode", "note"],
+                      "properties":
+                        {
+                          "mode":
+                            {
+                              "type": "string",
+                              "enum": ["levels", "budget", "fixed", "unknown"],
+                            },
+                          "note": { "type": "string" },
+                          "default": {"$ref":"#/components/schemas/ReasoningEffort"},
+                          "source": {"type":"string"},
+                          "budgetPresets": {"type":"object","additionalProperties":{"type":"integer"}},
+                          "available": {"type":"array","items":{"$ref":"#/components/schemas/ReasoningEffort"}},
+                          "mappings":
+                            {
+                              "type": "object",
+                              "additionalProperties": { "type": "string" },
+                            },
+                        },
+                    },
           "ReasoningEffort":
-            { "type": "string", "enum": ["low", "medium", "high", "max"] },
+            { "type": "string", "pattern":"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$", "description":"Selection ID scoped to the model's effortInfo." },
           "WebSearchConfig":
             {
               "type": "object",
@@ -9881,6 +9896,14 @@
                 {
                   "webSearch":
                     { "$ref": "#/components/schemas/WebSearchConfig" },
+                  "accountEfforts": {
+                    "type":"object", "additionalProperties":{
+                      "type":"object","required":["connectionId"],"properties":{
+                        "connectionId":{"type":"string"},
+                        "models":{"type":"object","additionalProperties":{"type":"array","uniqueItems":true,"items":{"$ref":"#/components/schemas/ReasoningEffort"}}}
+                      }
+                    }
+                  },
                   "primary": { "type": "string" },
                   "models":
                     {
@@ -9890,7 +9913,7 @@
                   "efforts":
                     {
                       "type": "object",
-                      "description": "NeoRead effort by provider and model ID. Defaults to medium; adapted to SDK-native values on invocation.",
+                      "description": "NeoRead effort by provider and model ID. Uses the middle available level by default (lower middle for even counts).",
                       "additionalProperties":
                         {
                           "type": "object",
@@ -9913,7 +9936,7 @@
                   "translationEfforts":
                     {
                       "type": "object",
-                      "description": "Translation effort by provider and model ID. Defaults to medium.",
+                      "description": "Translation effort by provider and model ID. Uses the model catalog default.",
                       "additionalProperties":
                         {
                           "type": "object",
@@ -10015,7 +10038,7 @@
                     {
                       "enum":
                         ["idle", "pending", "running", "complete", "failed"],
-                      "description": "idle: a book paragraph that has not been requested. failed with error \"重新解析后匹配错误\": an earlier translation lost its correspondence to a replaced layout and no new translation is queued.",
+                      "description": "idle: a book paragraph that has not been requested. failed with a reparse matching error: an earlier translation lost its correspondence to a replaced layout and no new translation is queued.",
                     },
                   "sentences":
                     {

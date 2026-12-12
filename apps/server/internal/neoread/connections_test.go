@@ -198,7 +198,7 @@ func TestSaveConfigRetainsUnavailableProviderEfforts(t *testing.T) {
 			if !bytes.Equal(got, want) {
 				t.Fatalf("efforts changed: got %s, want %s", got, want)
 			}
-			payload[field] = map[string]map[string]string{"api": {"model": "invalid"}}
+			payload[field] = map[string]map[string]string{"api": {"model": "invalid value"}}
 			raw, _ = json.Marshal(payload)
 			response = httptest.NewRecorder()
 			s.putAIConfig(response, httptest.NewRequest(http.MethodPut, "/api/ai/config", bytes.NewReader(raw)))

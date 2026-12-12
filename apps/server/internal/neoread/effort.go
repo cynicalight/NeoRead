@@ -22,18 +22,6 @@ type modelCatalogEntry struct {
 	expires time.Time
 }
 
-// Reuse metadata already loaded by the picker for the same connection.
-func (s *Server) modelCatalog(ctx context.Context, provider string) ([]AgentModel, error) {
-	if provider == "api" {
-		return s.apiAgentModels(ctx, s.aiConfig())
-	}
-	c, ok := s.piAPIConnection(provider)
-	if !ok {
-		return nil, generationError(ErrorAuthentication, "请先连接模型服务")
-	}
-	return s.piModelCatalog(ctx, c, provider)
-}
-
 func (s *Server) cachedCatalog(ctx context.Context, key string, discover func(context.Context) ([]AgentModel, error)) ([]AgentModel, error) {
 	refresh, _ := ctx.Value(refreshModelCatalogKey{}).(bool)
 	cacheOnly, _ := ctx.Value(cachedModelsOnlyKey{}).(bool)

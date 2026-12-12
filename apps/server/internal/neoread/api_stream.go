@@ -62,6 +62,7 @@ type completionRequest struct {
 	ContextWindow    int
 	Tools            bool
 	Model, Effort    string
+	ThinkingMode     string
 	SupportedEfforts []string
 	// MaxOutput is the model catalog output limit; zero retains the protocol default.
 	MaxOutput int
@@ -157,7 +158,7 @@ func streamCompletion(ctx context.Context, c APIConnection, req completionReques
 	started := time.Now()
 	ctx, trace := traceAPI(ctx, c, req.Model)
 	endpoint := resolveAPIEndpoint(c)
-	rule := reasoningRule(endpoint, req.Model, req.SupportedEfforts)
+	rule := req.reasoningRule(c)
 	trace.Stage = "prepare"
 	trace.Requested = req.Effort
 	trace.Resolved = rule.resolve(req.Effort)
@@ -175,11 +176,9 @@ func streamCompletion(ctx context.Context, c APIConnection, req completionReques
 			trace.EffortField = "reasoning.effort"
 		case "gemini":
 			trace.EffortField = "generationConfig.thinkingConfig.thinkingLevel"
-			if rule.Mode == "budget" {
-				trace.EffortField = "generationConfig.thinkingConfig.thinkingBudget"
-			}
+
 		}
-		if rule.Mode == "budget" && endpoint.Protocol != "gemini" {
+		if rule.Mode == "budget" {
 			trace.EffortField = "thinking.budget_tokens"
 		}
 	}
@@ -204,7 +203,7 @@ func streamCompletion(ctx context.Context, c APIConnection, req completionReques
 	}
 	messages := []completionMessage{{Role: "system", Content: in.systemPrompt()}, {Role: "user", Content: completionContent(in)}}
 	payload := map[string]any{"model": req.Model, "messages": messages, "stream": true, "n": 1, "stream_options": map[string]bool{"include_usage": true}}
-	rule.apply(payload, endpoint.Protocol, req.Effort, trace.Resolved)
+	rule.apply(payload, endpoint.Protocol, trace.Resolved)
 	applyOutputLimit(payload, endpoint.Protocol, req.MaxOutput)
 	switch endpoint.Protocol {
 	case "anthropic":

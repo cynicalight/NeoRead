@@ -222,6 +222,7 @@ export function APIAgentForm({
     setSaving(true);
     try {
       const saved = await onSave({
+        ...profile,
         id: profile.id,
         name: name.trim() || defaultName,
         url: url.trim(),

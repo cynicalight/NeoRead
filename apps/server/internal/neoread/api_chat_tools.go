@@ -240,8 +240,8 @@ func toolCompletion(ctx context.Context, c APIConnection, req completionRequest,
 		payload["tools"] = tools
 	}
 	endpoint := resolveAPIEndpoint(c)
-	rule := reasoningRule(endpoint, req.Model, req.SupportedEfforts)
-	rule.apply(payload, endpoint.Protocol, req.Effort, rule.resolve(req.Effort))
+	rule := req.reasoningRule(c)
+	rule.apply(payload, endpoint.Protocol, rule.resolve(req.Effort))
 	applyOutputLimit(payload, endpoint.Protocol, req.MaxOutput)
 	switch endpoint.Protocol {
 	case "anthropic":

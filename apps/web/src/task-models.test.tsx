@@ -17,6 +17,12 @@ const models: AgentModel[] = [
   {
     id: "fable",
     name: "Fable",
+    effortInfo: {
+      mode: "levels",
+      note: "",
+      available: ["low", "medium", "high"],
+      default: "medium",
+    },
     description: "",
     isDefault: false,
     recommendedFor: ["chat"],
@@ -81,11 +87,27 @@ async function choose(label: string, text: string) {
     option.click();
   });
 }
+it("uses the automatic preference while the configured API model is disabled", () => {
+  const configWithDisabled: AIConfig = {
+    ...config,
+    primary: "api",
+    models: { api: "disabled-model" },
+    apiDisabledModels: ["disabled-model"],
+    efforts: { api: { "disabled-model": "max", "": "low" } },
+  };
+  expect(taskChoice(configWithDisabled, "chat")).toEqual({
+    model: "",
+    effort: "low",
+  });
+  expect(
+    taskChoice({ ...configWithDisabled, apiDisabledModels: [] }, "chat"),
+  ).toEqual({ model: "disabled-model", effort: "max" });
+});
 it("defaults effort to medium and keys choices per task", () => {
   expect(taskChoice(config, "chat")).toEqual({ model: "opus", effort: "high" });
   expect(taskChoice(config, "translation")).toEqual({
     model: "",
-    effort: "medium",
+    effort: undefined,
   });
 });
 it("saves the translation model without touching chat", async () => {
@@ -98,7 +120,11 @@ it("saves the translation effort without touching chat", async () => {
   config.translationModels = { claude: "fable" };
   useReaderStore.setState({ aiConfig: config });
   await act(async () => root.render(<TaskModels disabled={false} />));
-  await choose("翻译思考强度", "低");
+  await act(async () =>
+    trigger("翻译思考强度").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Home", bubbles: true }),
+    ),
+  );
   expect(config.translationEfforts).toEqual({ claude: { fable: "low" } });
   expect(config.efforts).toEqual({ claude: { opus: "high" } });
 });
@@ -174,12 +200,14 @@ it("disables effort for fixed models and keeps tunable models selectable", async
       effortInfo: {
         mode: "levels",
         note: "官方映射",
-        mappings: { medium: "high" },
+        available: ["medium", "high"],
+        default: "medium",
+        mappings: { medium: "medium" },
       },
     },
   ]);
   await act(async () => root.render(<TaskModels disabled={false} />));
-  expect(trigger("问答思考强度").disabled).toBe(true);
+  expect(trigger("问答思考强度").tagName).toBe("SPAN");
   expect(trigger("问答思考强度").textContent).toContain("固定／自动");
   expect(trigger("翻译思考强度").disabled).toBe(false);
 });
@@ -244,5 +272,76 @@ it("reloads the catalog after detection while retaining the selected model", asy
   expect(trigger("问答模型").textContent).toContain("Opus");
   expect(useReaderStore.getState().aiConfig?.primary).toBe("claude");
   await act(async () => resolve(models));
+  expect(api.saveAIConfig).not.toHaveBeenCalled();
+});
+
+it("uses only enabled stops for each custom API task slider", async () => {
+  const id = "qwen";
+  config = {
+    ...config,
+    primary: "api",
+    models: { api: id },
+    translationModels: { api: id },
+    visionModels: { api: id },
+    api: {
+      ...config.api,
+      modelSettings: {
+        [id]: {
+          thinkingLevelMap: {
+            off: null,
+            minimal: null,
+            medium: null,
+            max: null,
+          },
+        },
+      },
+    },
+  };
+  useReaderStore.setState({ aiConfig: config });
+  vi.mocked(api.agentModels).mockResolvedValue([
+    {
+      ...apiModels[0]!,
+      id,
+      effortInfo: {
+        mode: "levels",
+        note: "",
+        available: ["low", "high", "xhigh"],
+      },
+    },
+  ]);
+  await act(async () => root.render(<TaskModels disabled={false} />));
+  for (const label of ["问答", "翻译", "图片"]) {
+    const slider = trigger(label + "思考强度");
+    expect(slider.getAttribute("max")).toBe("2");
+    await act(async () =>
+      slider.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "End", bubbles: true }),
+      ),
+    );
+    expect(slider.getAttribute("aria-valuetext")).toBe("XHigh");
+  }
+  for (const key of ["efforts", "translationEfforts", "visionEfforts"] as const)
+    expect(config[key]?.api?.[id]).toBe("xhigh");
+});
+
+it("keeps manual effort editing out of task rows", async () => {
+  config = {
+    ...config,
+    primary: "kimi",
+    models: { kimi: "k-unknown" },
+    translationModels: { kimi: "k-fixed" },
+    accountEfforts: { kimi: { connectionId: "active-login" } },
+  };
+  useReaderStore.setState({ aiConfig: config });
+  vi.mocked(api.agentModels).mockResolvedValue([
+    {
+      ...models[0]!,
+      id: "k-unknown",
+      effortInfo: { mode: "unknown", note: "" },
+    },
+    { ...models[0]!, id: "k-fixed", effortInfo: { mode: "fixed", note: "" } },
+  ]);
+  await act(async () => root.render(<TaskModels disabled={false} />));
+  expect(host.textContent).not.toContain("填写档位");
   expect(api.saveAIConfig).not.toHaveBeenCalled();
 });

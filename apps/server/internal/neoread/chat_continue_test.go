@@ -184,7 +184,7 @@ func TestBYOKFailedRunContinuesWithoutRepeatingTools(t *testing.T) {
 	if history[0].Skill != "check" || history[0].Context != "" {
 		t.Fatal("saved user turn did not preserve the skill independently from context")
 	}
-	// 模拟持久化检查点后的进程退出：重启恢复只能标记 interrupted，不能补写回答。
+	// An exit after a durable checkpoint marks the turn interrupted on restart.
 	if _, err := s.Store.DB.Exec("UPDATE chat_runs SET body=json_set(body,'$.status','running','$.events',json(?)) WHERE id=?", jsonText(failed.Events[:len(failed.Events)-1]), run.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestBYOKFailedRunContinuesWithoutRepeatingTools(t *testing.T) {
 	if _, err := s.Store.DB.Exec("UPDATE messages SET body=? WHERE id=?", jsonText(originalUser), originalUser.ID); err != nil {
 		t.Fatal(err)
 	}
-	// 模型、API 凭据和文档变化都必须在追加模型请求前拒绝。
+	// Reject changed models, credentials and documents before issuing a continuation.
 	changed := s.aiConfig()
 	changed.Models = map[string]string{"api": "other"}
 	if err := s.writeAIConfig(changed); err != nil {
@@ -499,6 +499,10 @@ func configureContinueTestAPI(t *testing.T, s *Server, url string) AIConfig {
 }
 
 func continueTestModels(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/models/") {
+		http.NotFound(w, r)
+		return true
+	}
 	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models") {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"data":[{"id":"test"}]}`)
