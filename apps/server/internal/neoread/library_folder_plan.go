@@ -43,10 +43,13 @@ type libraryFolderPlanAssignment struct {
 }
 
 type libraryFolderPlan struct {
-	Library     string                        `json:"library"`
-	Create      []string                      `json:"create"`
-	Assignments []libraryFolderPlanAssignment `json:"assignments"`
-	AppliedAt   string                        `json:"appliedAt,omitempty"`
+	Library          string                        `json:"library"`
+	Create           []string                      `json:"create"`
+	Assignments      []libraryFolderPlanAssignment `json:"assignments"`
+	DeleteFolders    []libraryFolderSummary        `json:"deleteFolders,omitempty"`
+	TrashPapers      []libraryPaperDeletion        `json:"trashPapers,omitempty"`
+	DeletionSnapshot string                        `json:"deletionSnapshot,omitempty"`
+	AppliedAt        string                        `json:"appliedAt,omitempty"`
 }
 
 type libraryFolderEntry struct {
@@ -329,8 +332,19 @@ type libraryFolderPlanConflict string
 
 func (e libraryFolderPlanConflict) Error() string { return string(e) }
 
-func (s *Store) applyStoredLibraryFolderPlan(ctx context.Context, session, message string) (*libraryFolderPlan, bool, error) {
-	tx, err := s.DB.BeginTx(ctx, nil)
+func (s *Server) applyStoredLibraryFolderPlan(ctx context.Context, session, message string) (*libraryFolderPlan, bool, error) {
+	// Serialize with trash, restore, and new document work until the batch is committed.
+	s.importMu.Lock()
+	defer s.importMu.Unlock()
+	s.documentMu.Lock()
+	var cleanup func()
+	defer func() {
+		s.documentMu.Unlock()
+		if cleanup != nil {
+			cleanup()
+		}
+	}()
+	tx, err := s.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
 	}
@@ -347,40 +361,69 @@ func (s *Store) applyStoredLibraryFolderPlan(ctx context.Context, session, messa
 	if err := json.Unmarshal(raw, &plan); err != nil {
 		return nil, false, err
 	}
-	if !validLibrary(plan.Library) || plan.Create == nil || plan.Assignments == nil || len(plan.Create)+len(plan.Assignments) == 0 ||
-		len(plan.Create) > maxFolderPlanCreates || len(plan.Assignments) > maxFolderPlanAssignments {
-		return nil, false, errors.New("invalid saved folder plan")
+	folderDeletion, paperDeletion := len(plan.DeleteFolders) != 0, len(plan.TrashPapers) != 0
+	folderChanges := len(plan.Create)+len(plan.Assignments) != 0
+	if !validLibrary(plan.Library) || plan.Create == nil || plan.Assignments == nil ||
+		len(plan.Create) > maxFolderPlanCreates || len(plan.Assignments) > maxFolderPlanAssignments ||
+		len(plan.DeleteFolders) > maxFolderPlanDeletions || len(plan.TrashPapers) > maxLibraryPaperDeletions ||
+		folderDeletion && (paperDeletion || folderChanges) || paperDeletion && (folderChanges || plan.Library != "papers") ||
+		!folderDeletion && !paperDeletion && !folderChanges || folderDeletion != (plan.DeletionSnapshot != "") {
+		return nil, false, errors.New("invalid saved library plan")
 	}
 	if plan.AppliedAt != "" {
 		return &plan, true, nil
 	}
 
-	catalog, err := readLibraryFolderCatalog(ctx, tx, plan.Library, nil, false)
+	var afterCommit func()
+	switch {
+	case folderDeletion:
+		err = applyLibraryFolderDeletions(ctx, tx, plan.Library, plan.DeleteFolders, plan.DeletionSnapshot)
+	case paperDeletion:
+		afterCommit, err = s.applyLibraryPaperDeletions(ctx, tx, plan.TrashPapers)
+	default:
+		err = applyLibraryFolderChanges(ctx, tx, &plan)
+	}
 	if err != nil {
 		return nil, false, err
 	}
+	plan.AppliedAt = now()
+	if _, err = tx.ExecContext(ctx, `UPDATE messages SET body=json_set(body,'$.workbenchFolderPlan.appliedAt',?) WHERE id=?`, plan.AppliedAt, message); err != nil {
+		return nil, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, err
+	}
+	cleanup = afterCommit
+	return &plan, false, nil
+}
+
+func applyLibraryFolderChanges(ctx context.Context, tx *sql.Tx, plan *libraryFolderPlan) error {
+	catalog, err := readLibraryFolderCatalog(ctx, tx, plan.Library, nil, false)
+	if err != nil {
+		return err
+	}
 	for _, path := range plan.Create {
 		if catalog.path(path) != "" {
-			return nil, false, libraryFolderPlanConflict("folder_already_exists")
+			return libraryFolderPlanConflict("folder_already_exists")
 		}
 		if parent := libraryFolderParent(path); parent != "" && catalog.path(parent) != parent {
-			return nil, false, libraryFolderPlanConflict("folder_parent_changed")
+			return libraryFolderPlanConflict("folder_parent_changed")
 		}
 		catalog.add(path, 0)
 	}
 	for _, a := range plan.Assignments {
 		if catalog.path(a.To) != a.To {
-			return nil, false, libraryFolderPlanConflict("folder_destination_changed")
+			return libraryFolderPlanConflict("folder_destination_changed")
 		}
 		_, current, err := readLibraryFolderMemberships(ctx, tx, plan.Library, a.DocumentID)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, false, libraryFolderPlanConflict("document_unavailable")
+			return libraryFolderPlanConflict("document_unavailable")
 		}
 		if err != nil {
-			return nil, false, err
+			return err
 		}
 		if !slices.Equal(current, a.Before) {
-			return nil, false, libraryFolderPlanConflict("document_memberships_changed")
+			return libraryFolderPlanConflict("document_memberships_changed")
 		}
 		if a.From == "" {
 			current = append(current, a.To)
@@ -393,25 +436,16 @@ func (s *Store) applyStoredLibraryFolderPlan(ctx context.Context, session, messa
 		}
 		folders, err := json.Marshal(current)
 		if err != nil {
-			return nil, false, err
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE documents SET folders=? WHERE id=?`, string(folders), a.DocumentID); err != nil {
-			return nil, false, err
+			return err
 		}
 	}
 	if len(plan.Create) != 0 {
-		if err := saveLibraryFolderPlanCreates(ctx, tx, plan.Library, append(catalog.prefs, plan.Create...)); err != nil {
-			return nil, false, err
-		}
+		return saveLibraryFolderPlanCreates(ctx, tx, plan.Library, append(catalog.prefs, plan.Create...))
 	}
-	plan.AppliedAt = now()
-	if _, err = tx.ExecContext(ctx, `UPDATE messages SET body=json_set(body,'$.workbenchFolderPlan.appliedAt',?) WHERE id=?`, plan.AppliedAt, message); err != nil {
-		return nil, false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, false, err
-	}
-	return &plan, false, nil
+	return nil
 }
 
 func saveLibraryFolderPlanCreates(ctx context.Context, tx *sql.Tx, library string, categories []string) error {
@@ -442,21 +476,21 @@ func (s *Server) applyLibraryFolderPlan(w http.ResponseWriter, r *http.Request) 
 	var extra [1]byte
 	_, bodyErr := io.ReadFull(r.Body, extra[:])
 	if bodyErr == io.EOF && session != "" && message != "" {
-		plan, replayed, err = s.Store.applyStoredLibraryFolderPlan(ctx, session, message)
+		plan, replayed, err = s.applyStoredLibraryFolderPlan(ctx, session, message)
 	}
 
 	level, status, outcome, reason, code, notice := slog.LevelInfo, http.StatusOK, "success", "", "", ""
 	switch {
 	case bodyErr != io.EOF || session == "" || message == "":
-		status, outcome, reason, code, notice = http.StatusBadRequest, "rejected", "invalid_request", "invalid_arguments", "确认请求不应包含文件夹更改内容。"
+		status, outcome, reason, code, notice = http.StatusBadRequest, "rejected", "invalid_request", "invalid_arguments", "确认请求不应包含书库变更内容。"
 	case errors.Is(err, sql.ErrNoRows):
-		status, outcome, reason, code, notice = http.StatusNotFound, "rejected", "plan_not_found", "not_found", "找不到这条消息的文件夹计划。"
+		status, outcome, reason, code, notice = http.StatusNotFound, "rejected", "plan_not_found", "not_found", "找不到这条消息的书库变更方案。"
 	case errors.As(err, &conflicting):
-		status, outcome, reason, code, notice = http.StatusConflict, "conflict", string(conflicting), "stale_plan", "书库文件夹或文档归类已变化，请重新生成计划。"
+		status, outcome, reason, code, notice = http.StatusConflict, "conflict", string(conflicting), "stale_plan", "书库状态已变化，本次未应用任何更改，请重新拟定方案。"
 	case errors.Is(err, errFolderPreferencesTooLarge):
 		status, outcome, reason, code, notice = http.StatusConflict, "conflict", "folder_preferences_too_large", "storage_limit", "书库文件夹设置已达大小上限，无法添加。"
 	case err != nil:
-		level, status, outcome, reason, code, notice = slog.LevelError, http.StatusInternalServerError, "failed", "transaction_failed", "storage", "无法应用文件夹计划，未保存任何更改。"
+		level, status, outcome, reason, code, notice = slog.LevelError, http.StatusInternalServerError, "failed", "transaction_failed", "storage", "无法应用书库变更方案，未保存任何更改。"
 		if ctx.Err() != nil {
 			level, outcome, reason, code = slog.LevelInfo, "cancelled", "request_cancelled", "cancelled"
 		}
@@ -468,7 +502,7 @@ func (s *Server) applyLibraryFolderPlan(w http.ResponseWriter, r *http.Request) 
 		fields = append(fields, "sessionId", session)
 	}
 	if plan != nil {
-		fields = append(fields, "library", plan.Library, "createdCount", len(plan.Create), "assignmentCount", len(plan.Assignments))
+		fields = append(fields, "library", plan.Library, "createdCount", len(plan.Create), "assignmentCount", len(plan.Assignments), "deletedFolderCount", len(plan.DeleteFolders), "trashedPaperCount", len(plan.TrashPapers))
 	}
 	s.diagnosticEvent(level, "chat.folder_plan.apply", fields...)
 	if status != http.StatusOK {
