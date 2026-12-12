@@ -1,0 +1,10 @@
+{
+  "回答一下我阅读时的这个问题：{{note}}": "Answer this question I had while reading: {{note}}",
+  "解释一下这张图或公式。": "Explain this figure or formula.",
+  "解释一下这段内容。": "Explain this passage.",
+  "解释一下这张图和里面的符号在文中的意思。": "Explain this figure and what its symbols mean in the text.",
+  "解释一下这张图。": "Explain this figure.",
+  "总结一下这一章讲了什么。": "Summarize this chapter.",
+  "总结一下这一页讲了什么。": "Summarize this page.",
+  "这一段有哪些关键概念？帮我解释一下。": "What are the key concepts in this passage? Explain them."
+}

@@ -929,7 +929,7 @@ export function Workspace({
     setAnswering((ids) => new Set(ids).add(annotation.id));
     try {
       const answerId = await send(
-        `回答一下我阅读时的这个问题：${annotation.note}`,
+        t("回答一下我阅读时的这个问题：{{note}}", { note: annotation.note }),
         annotation.quote
           ? [{ text: annotation.quote, location: annotation.location }]
           : [],
@@ -1011,7 +1011,7 @@ export function Workspace({
       return;
     }
     if (!question.trim() && attachments.length)
-      question = "解释一下这张图或公式。";
+      question = t("解释一下这张图或公式。");
     if (!question.trim()) return;
     if (!session.getSnapshot().loaded) {
       toast.error(t("对话还没加载好，请重试。"));
@@ -1124,7 +1124,7 @@ export function Workspace({
     translation?: ReaderSelection,
   ) =>
     void send(
-      "解释一下这段内容。",
+      t("解释一下这段内容。"),
       translation ? [source, translation] : [source],
     );
   // A figure has one note: its badge's note opens for editing instead. The
@@ -1221,7 +1221,7 @@ export function Workspace({
     setRightTab("ai");
     if (action === "explain") {
       void send(
-        "解释一下这张图和里面的符号在文中的意思。",
+        t("解释一下这张图和里面的符号在文中的意思。"),
         [],
         false,
         [image],
@@ -1306,7 +1306,7 @@ export function Workspace({
     }
     setRight(true);
     setRightTab("ai");
-    void send("解释一下这张图。", [], false, [image], true);
+    void send(t("解释一下这张图。"), [], false, [image], true);
   };
   const imageAttachments = (items: ImageAttachment[], removable = false) => (
     <div className="image-attachments">
@@ -1616,8 +1616,8 @@ export function Workspace({
                 onClick={() =>
                   void send(
                     doc.type === "epub"
-                      ? "总结一下这一章讲了什么。"
-                      : "总结一下这一页讲了什么。",
+                      ? t("总结一下这一章讲了什么。")
+                      : t("总结一下这一页讲了什么。"),
                     [],
                     true,
                   )
@@ -1632,7 +1632,7 @@ export function Workspace({
                 className="suggestion"
                 disabled={!adapter}
                 onClick={() =>
-                  void send("这一段有哪些关键概念？帮我解释一下。", [], true)
+                  void send(t("这一段有哪些关键概念？帮我解释一下。"), [], true)
                 }
               >
                 <MessageSquare />
@@ -2099,7 +2099,9 @@ export function Workspace({
                 </IconButton>
                 <IconButton
                   label={t("问 AI")}
-                  onClick={() => void send("解释一下这段内容。", [selection])}
+                  onClick={() =>
+                    void send(t("解释一下这段内容。"), [selection])
+                  }
                 >
                   <Sparkles />
                 </IconButton>
