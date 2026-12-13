@@ -228,6 +228,9 @@ func (s *Server) runLayoutOnce(ctx context.Context, runID string, d Document, wo
 				s.diagnosticEvent(slog.LevelWarn, "pdf.parse.gpu_fallback", "runId", runID, "documentId", d.ID,
 					"reason", "session_error", "stage", lastStage, "page", lastPage)
 			}
+			// The worker now runs on CPU; GPU stage limits no longer apply.
+			gpu.stop()
+			gpu = nil
 			continue
 		case "scan":
 			if event.validScan() {

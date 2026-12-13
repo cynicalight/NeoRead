@@ -83,6 +83,9 @@ func init() {
 		fmt.Println(`{"event":"diagnostic","stage":"session_create","status":"start"}`)
 		if os.Getenv("NEOREAD_ORT_EP") != "cpu" {
 			fmt.Println(`{"event":"gpu_fallback"}`)
+			// CPU inference slower than the GPU limit must not be cut off.
+			fmt.Println(`{"event":"diagnostic","stage":"page_inference","status":"start","page":1}`)
+			time.Sleep(300 * time.Millisecond)
 		}
 		os.Exit(0)
 	}
@@ -515,6 +518,9 @@ func TestGPUAccelerationSetting(t *testing.T) {
 }
 
 func TestLayoutRemembersInProcessGPUFallback(t *testing.T) {
+	previous := gpuStageLimits
+	gpuStageLimits.firstInference, gpuStageLimits.inference = 50*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { gpuStageLimits = previous })
 	for _, probe := range []bool{false, true} {
 		t.Run(fmt.Sprint("probe=", probe), func(t *testing.T) {
 			s := testServer(t)
@@ -539,6 +545,10 @@ func TestLayoutRemembersInProcessGPUFallback(t *testing.T) {
 			}
 			if s.layoutORTProvider() != "cpu" {
 				t.Fatal("the next parse must skip WebGPU")
+			}
+			// The slow CPU inference after the fallback ran to completion.
+			if recorded, _ := os.ReadFile(calls); !slices.Equal(strings.Fields(string(recorded)), []string{"auto"}) {
+				t.Fatalf("provider sequence %q, want one run", recorded)
 			}
 		})
 	}
