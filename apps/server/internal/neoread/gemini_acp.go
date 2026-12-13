@@ -36,29 +36,73 @@ const (
 
 var geminiGoogleAuthURLPattern = regexp.MustCompile(`https://accounts\.google\.com/[^\s"'<>]+`)
 
+// resolveGeminiBinary finds the CLI for a new login: the official Antigravity
+// CLI (agy acp) first, then the legacy gemini-cli.
 func resolveGeminiBinary() (binPath, backend string, err error) {
+	return resolveGeminiBinaryFor("")
+}
+
+// resolveGeminiBinaryFor finds the CLI for a backend. An existing connection
+// passes the backend recorded in its auth.json, so installing or removing the
+// other CLI later never runs one backend against the other's credential home.
+// An empty backend means a new login, which prefers agy.
+func resolveGeminiBinaryFor(backend string) (binPath, resolved string, err error) {
 	if override := strings.TrimSpace(os.Getenv("NEOREAD_GEMINI_BIN")); override != "" {
-		if info, statErr := os.Stat(override); statErr == nil && !info.IsDir() {
-			if strings.EqualFold(strings.TrimSpace(os.Getenv("NEOREAD_GEMINI_BACKEND")), geminiBackendAgy) ||
-				strings.HasPrefix(strings.ToLower(filepath.Base(override)), "agy") {
-				return override, geminiBackendAgy, nil
-			}
-			return override, geminiBackendLegacy, nil
+		info, statErr := os.Stat(override)
+		if statErr != nil || info.IsDir() {
+			return "", "", generationError(ErrorConfiguration, "指定的 Gemini/Antigravity CLI 路径不可用")
 		}
-		return "", "", generationError(ErrorConfiguration, "指定的 Gemini/Antigravity CLI 路径不可用")
+		resolved = geminiBackendLegacy
+		if strings.EqualFold(strings.TrimSpace(os.Getenv("NEOREAD_GEMINI_BACKEND")), geminiBackendAgy) ||
+			strings.HasPrefix(strings.ToLower(filepath.Base(override)), "agy") {
+			resolved = geminiBackendAgy
+		}
+		if backend != "" && backend != resolved {
+			return "", "", geminiBackendMismatchError(backend)
+		}
+		return override, resolved, nil
 	}
-
-	home, _ := os.UserHomeDir()
-
+	switch backend {
+	case geminiBackendAgy:
+		if found := findAgyBinary(); found != "" {
+			return found, geminiBackendAgy, nil
+		}
+		return "", "", geminiBackendMismatchError(backend)
+	case geminiBackendLegacy:
+		if found := findLegacyGeminiBinary(); found != "" {
+			return found, geminiBackendLegacy, nil
+		}
+		return "", "", geminiBackendMismatchError(backend)
+	}
 	// Prefer Google's official Antigravity CLI (agy acp), which replaced the
 	// deprecated standalone gemini-cli for personal Google accounts.
+	if found := findAgyBinary(); found != "" {
+		return found, geminiBackendAgy, nil
+	}
+	// Fallback to legacy gemini-cli (still used by some GCP/Enterprise accounts).
+	if found := findLegacyGeminiBinary(); found != "" {
+		return found, geminiBackendLegacy, nil
+	}
+	return "", "", generationError(ErrorConfiguration, "未检测到官方 Antigravity CLI (agy)，请先安装（brew install --cask antigravity-cli 或前往 https://antigravity.google 安装）后重试")
+}
+
+func geminiBackendMismatchError(backend string) error {
+	name := "旧版 Gemini CLI (gemini)"
+	if backend == geminiBackendAgy {
+		name = "官方 Antigravity CLI (agy)"
+	}
+	return generationError(ErrorConfiguration, "这个 Gemini 连接是用"+name+"登录的，现在找不到它。请重新安装该 CLI，或断开后重新连接 Gemini 账号")
+}
+
+func findAgyBinary() string {
+	home, _ := os.UserHomeDir()
 	agyNames := []string{"agy"}
 	if runtime.GOOS == "windows" {
 		agyNames = []string{"agy.exe", "agy.cmd", "agy"}
 	}
 	for _, name := range agyNames {
 		if found, lookErr := exec.LookPath(name); lookErr == nil && found != "" {
-			return found, geminiBackendAgy, nil
+			return found
 		}
 	}
 	var agyCandidates []string
@@ -94,18 +138,22 @@ func resolveGeminiBinary() (binPath, backend string, err error) {
 	}
 	for _, candidate := range agyCandidates {
 		if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
-			return candidate, geminiBackendAgy, nil
+			return candidate
 		}
 	}
 
-	// Fallback to legacy gemini-cli (still used by some GCP/Enterprise accounts).
+	return ""
+}
+
+func findLegacyGeminiBinary() string {
+	home, _ := os.UserHomeDir()
 	names := []string{"gemini"}
 	if runtime.GOOS == "windows" {
 		names = []string{"gemini.cmd", "gemini.exe", "gemini"}
 	}
 	for _, name := range names {
 		if found, lookErr := exec.LookPath(name); lookErr == nil && found != "" {
-			return found, geminiBackendLegacy, nil
+			return found
 		}
 	}
 	var candidates []string
@@ -152,10 +200,10 @@ func resolveGeminiBinary() (binPath, backend string, err error) {
 	}
 	for _, candidate := range candidates {
 		if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
-			return candidate, geminiBackendLegacy, nil
+			return candidate
 		}
 	}
-	return "", "", generationError(ErrorConfiguration, "未检测到官方 Antigravity CLI (agy)，请先安装（brew install --cask antigravity-cli 或前往 https://antigravity.google 安装）后重试")
+	return ""
 }
 
 func geminiAuthBackend(homeDir string) string {
@@ -433,6 +481,42 @@ type geminiACPOptions struct {
 	allowedMCP       map[string]bool
 }
 
+var geminiShimArgPattern = regexp.MustCompile(`^[A-Za-z0-9._:/=@+-]+$`)
+
+// geminiCommand starts the CLI. os/exec runs executables directly and never
+// goes through a shell, so a Windows npm shim such as gemini.cmd has to be
+// launched by cmd.exe. Only plain arguments are allowed on that path, because
+// cmd.exe expands characters like % ^ & | < > and quotes on its own.
+func geminiCommand(ctx context.Context, goos, geminiBin string, args []string) (*exec.Cmd, error) {
+	ext := strings.ToLower(filepath.Ext(geminiBin))
+	if goos != "windows" || (ext != ".cmd" && ext != ".bat") {
+		return runtimeenv.CommandContext(ctx, geminiBin, args...), nil
+	}
+	line, err := geminiShimCommandLine(geminiBin, args)
+	if err != nil {
+		return nil, err
+	}
+	comspec := os.Getenv("ComSpec")
+	if comspec == "" {
+		comspec = "cmd.exe"
+	}
+	cmd := runtimeenv.CommandContext(ctx, comspec)
+	setGeminiRawCommandLine(cmd, `"`+comspec+`" `+line)
+	return cmd, nil
+}
+
+func geminiShimCommandLine(geminiBin string, args []string) (string, error) {
+	if strings.ContainsAny(geminiBin, "\"%!^\r\n") {
+		return "", generationError(ErrorConfiguration, "Gemini CLI 的安装路径含有无法安全启动的字符")
+	}
+	for _, arg := range args {
+		if !geminiShimArgPattern.MatchString(arg) {
+			return "", generationError(ErrorConfiguration, "Gemini CLI 启动参数含有无法安全传递的字符")
+		}
+	}
+	return `/d /s /c ""` + geminiBin + `" ` + strings.Join(args, " ") + `"`, nil
+}
+
 func startGeminiACP(ctx context.Context, geminiBin, workDir, homeDir string, opts geminiACPOptions) (*geminiACPProcess, error) {
 	backend := opts.backend
 	if backend == "" {
@@ -451,7 +535,11 @@ func startGeminiACP(ctx context.Context, geminiBin, workDir, homeDir string, opt
 	}
 
 	childCtx, cancelChild := context.WithCancel(context.WithoutCancel(ctx))
-	cmd := runtimeenv.CommandContext(childCtx, geminiBin, args...)
+	cmd, err := geminiCommand(childCtx, runtime.GOOS, geminiBin, args)
+	if err != nil {
+		cancelChild()
+		return nil, err
+	}
 	cmd.Dir = workDir
 	cmd.Env = geminiCommandEnv(geminiBin, backend, homeDir, opts.systemPromptPath, opts.browserShimDir, opts.urlFile)
 	if opts.stderr != nil {
@@ -830,17 +918,35 @@ func parseGeminiCatalogModels(session geminiACPSessionResult) []AgentModel {
 	return models
 }
 
-func (p *geminiACPProcess) selectSessionModel(ctx context.Context, sessionID, currentModel, targetModel string) {
+// selectSessionModel switches the session to the model the user picked.
+// Legacy gemini-cli already got the model through -m, so its switch is best
+// effort. Antigravity only takes the model here: if it cannot switch, the
+// turn stops instead of answering with another model under the chosen name.
+func (p *geminiACPProcess) selectSessionModel(ctx context.Context, sessionID, currentModel, targetModel string) error {
 	if targetModel == "" || currentModel == targetModel {
-		return
+		return nil
 	}
 	if p.backend == geminiBackendAgy {
-		if _, err := p.call(ctx, 3, "session/set_model", map[string]any{"sessionId": sessionID, "modelId": targetModel}, nil); err != nil {
-			_, _ = p.call(ctx, 3, "session/set_config_option", map[string]any{"sessionId": sessionID, "configId": "model", "value": targetModel}, nil)
+		_, err := p.call(ctx, 3, "session/set_model", map[string]any{"sessionId": sessionID, "modelId": targetModel}, nil)
+		if err == nil {
+			return nil
 		}
-		return
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if _, err = p.call(ctx, 5, "session/set_config_option", map[string]any{"sessionId": sessionID, "configId": "model", "value": targetModel}, nil); err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if kind := errorKind(err); kind == ErrorAuthentication || kind == ErrorNetwork {
+			return err
+		}
+		return generationError(ErrorModel, "Gemini 无法切换到所选模型 "+targetModel+"，请在设置中换一个模型后重试")
 	}
 	_, _ = p.call(ctx, 3, "unstable_setSessionModel", map[string]any{"sessionId": sessionID, "modelId": targetModel}, nil)
+	return nil
 }
 
 func geminiNewSessionParams(backend, workDir string, mcpServers []any, systemPrompt string) map[string]any {
@@ -864,8 +970,8 @@ func logoutGeminiACP(ctx context.Context, root, authHome string) {
 	if geminiAuthBackend(authHome) != geminiBackendAgy {
 		return
 	}
-	geminiBin, backend, err := resolveGeminiBinary()
-	if err != nil || backend != geminiBackendAgy {
+	geminiBin, backend, err := resolveGeminiBinaryFor(geminiBackendAgy)
+	if err != nil {
 		return
 	}
 	workDir, err := os.MkdirTemp(filepath.Join(root, "ai-work"), "gemini-logout-")
@@ -890,20 +996,30 @@ func logoutGeminiACP(ctx context.Context, root, authHome string) {
 }
 
 func (s *Server) runGeminiLogin(ctx context.Context, runID, newDir string, send func(any) error) (phase string, models []AgentModel, detail string, err error) {
-	phase = "starting"
+	// The stderr reader, the URL poller and this goroutine all report the
+	// phase and write to the login stream, so both are guarded. The named
+	// result is only set on return, after those goroutines have stopped.
+	current := "starting"
+	streamSend := send
+	var sendMu sync.Mutex
+	send = func(event any) error {
+		sendMu.Lock()
+		defer sendMu.Unlock()
+		return streamSend(event)
+	}
 	geminiBin, backend, err := resolveGeminiBinary()
 	if err != nil {
-		return phase, nil, "", err
+		return current, nil, "", err
 	}
 	workDir, err := os.MkdirTemp(filepath.Join(s.Store.Root, "ai-work"), "gemini-login-")
 	if err != nil {
-		return phase, nil, "", generationError(ErrorSave, "无法创建临时登录工作目录")
+		return current, nil, "", generationError(ErrorSave, "无法创建临时登录工作目录")
 	}
 	defer os.RemoveAll(workDir)
 
 	shimDir, urlFile, err := createBrowserOpenShim(workDir)
 	if err != nil {
-		return phase, nil, "", generationError(ErrorSave, "无法准备浏览器授权环境")
+		return current, nil, "", generationError(ErrorSave, "无法准备浏览器授权环境")
 	}
 
 	stderrReader, stderrWriter := io.Pipe()
@@ -921,7 +1037,7 @@ func (s *Server) runGeminiLogin(ctx context.Context, runID, newDir string, send 
 		already := seenURL == match
 		if !already {
 			seenURL = match
-			phase = "authorizing"
+			current = "authorizing"
 		}
 		stateMu.Unlock()
 		if !already {
@@ -949,8 +1065,8 @@ func (s *Server) runGeminiLogin(ctx context.Context, runID, newDir string, send 
 			}
 			if strings.Contains(line, "Authentication succeeded") {
 				stateMu.Lock()
-				if phase != "exchanging" {
-					phase = "exchanging"
+				if current != "exchanging" {
+					current = "exchanging"
 					stateMu.Unlock()
 					s.diagnosticEvent(slog.LevelInfo, "ai.connection.phase", "requestId", requestID(ctx), "provider", "gemini", "runId", runID, "phase", "exchanging")
 					_ = send(map[string]string{"type": "progress", "phase": "exchanging"})
@@ -996,7 +1112,7 @@ func (s *Server) runGeminiLogin(ctx context.Context, runID, newDir string, send 
 		<-urlPollDone
 		_ = stderrWriter.Close()
 		<-stderrDone
-		return phase, nil, "", err
+		return current, nil, "", err
 	}
 	defer func() {
 		proc.close()
@@ -1019,19 +1135,19 @@ func (s *Server) runGeminiLogin(ctx context.Context, runID, newDir string, send 
 
 	if err := proc.initialize(ctx, false); err != nil {
 		stateMu.Lock()
-		p := phase
+		p := current
 		stateMu.Unlock()
 		return p, nil, extractDetail(err), err
 	}
 	if _, err := proc.call(ctx, 2, "authenticate", map[string]any{"methodId": "oauth-personal"}, nil); err != nil {
 		stateMu.Lock()
-		p := phase
+		p := current
 		stateMu.Unlock()
 		return p, nil, extractDetail(err), err
 	}
 	stateMu.Lock()
-	if phase != "exchanging" {
-		phase = "exchanging"
+	if current != "exchanging" {
+		current = "exchanging"
 		stateMu.Unlock()
 		s.diagnosticEvent(slog.LevelInfo, "ai.connection.phase", "requestId", requestID(ctx), "provider", "gemini", "runId", runID, "phase", "exchanging")
 		_ = send(map[string]string{"type": "progress", "phase": "exchanging"})
@@ -1074,7 +1190,7 @@ func discoverGeminiModels(ctx context.Context, root, authHome string) ([]AgentMo
 	if !hasGeminiOAuthCreds(authHome) {
 		return nil, generationError(ErrorAuthentication, "请先连接 Gemini 账号")
 	}
-	geminiBin, backend, err := resolveGeminiBinary()
+	geminiBin, backend, err := resolveGeminiBinaryFor(geminiAuthBackend(authHome))
 	if err != nil {
 		return nil, err
 	}
@@ -1199,7 +1315,7 @@ func streamGeminiACPPrompt(ctx context.Context, root string, c APIConnection, re
 	if !hasGeminiOAuthCreds(authHome) {
 		return GenerateResult{}, generationError(ErrorAuthentication, "Gemini 账号凭据不可用，请重新登录")
 	}
-	geminiBin, backend, err := resolveGeminiBinary()
+	geminiBin, backend, err := resolveGeminiBinaryFor(geminiAuthBackend(authHome))
 	if err != nil {
 		return GenerateResult{}, err
 	}
@@ -1242,7 +1358,9 @@ func streamGeminiACPPrompt(ctx context.Context, root string, c APIConnection, re
 		return GenerateResult{}, generationError(ErrorProtocol, "Gemini 会话无效")
 	}
 	proc.setSessionID(session.SessionID)
-	proc.selectSessionModel(ctx, session.SessionID, session.currentModelID(), req.Model)
+	if err := proc.selectSessionModel(ctx, session.SessionID, session.currentModelID(), req.Model); err != nil {
+		return GenerateResult{}, err
+	}
 
 	var text strings.Builder
 	var reasoning strings.Builder
@@ -1608,7 +1726,7 @@ func streamGeminiACPChat(ctx context.Context, c APIConnection, req completionReq
 	if in.Chat.WebSearch && !validSearchConnection(in.Chat.WebAPI) {
 		return GenerateResult{}, generationError(ErrorConfiguration, "请先在设置中配置搜索 API")
 	}
-	geminiBin, backend, err := resolveGeminiBinary()
+	geminiBin, backend, err := resolveGeminiBinaryFor(geminiAuthBackend(authHome))
 	if err != nil {
 		return GenerateResult{}, err
 	}
@@ -1756,7 +1874,9 @@ func streamGeminiACPChat(ctx context.Context, c APIConnection, req completionReq
 		return GenerateResult{}, generationError(ErrorProtocol, "Gemini 会话无效")
 	}
 	proc.setSessionID(session.SessionID)
-	proc.selectSessionModel(turnCtx, session.SessionID, session.currentModelID(), req.Model)
+	if err := proc.selectSessionModel(turnCtx, session.SessionID, session.currentModelID(), req.Model); err != nil {
+		return GenerateResult{}, err
+	}
 
 	var currentTurn strings.Builder
 	var reasoning strings.Builder

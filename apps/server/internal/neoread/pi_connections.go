@@ -339,7 +339,11 @@ func (s *Server) loginPiProvider(w http.ResponseWriter, r *http.Request) {
 			message := "连接未完成，请检查账号授权或网络后重试"
 			switch kind {
 			case ErrorConfiguration:
-				message = err.Error()
+				// Gemini's configuration errors say which CLI to install or
+				// reinstall; the other providers keep the generic message.
+				if provider == "gemini" {
+					message = err.Error()
+				}
 			case ErrorNetwork, ErrorTimeout:
 				message = "无法连接授权服务，请检查网络或桌面代理设置后重试"
 			case ErrorAuthentication, ErrorPermission:
@@ -355,8 +359,11 @@ func (s *Server) loginPiProvider(w http.ResponseWriter, r *http.Request) {
 			if upstreamStatus >= 400 && upstreamStatus <= 599 {
 				event["upstreamStatus"] = upstreamStatus
 			}
-			if upstreamErrorBody != nil && *upstreamErrorBody != "" {
-				if upstreamStatus >= 400 && upstreamStatus <= 599 {
+			// The Gemini CLI reports JSON-RPC errors without an HTTP status, so
+			// only Gemini shows the (already redacted) detail without one.
+			hasHTTPStatus := upstreamStatus >= 400 && upstreamStatus <= 599
+			if upstreamErrorBody != nil && *upstreamErrorBody != "" && (hasHTTPStatus || provider == "gemini") {
+				if hasHTTPStatus {
 					var body struct {
 						Error struct {
 							Code string `json:"code"`
@@ -445,6 +452,15 @@ func (a piProviderAdapter) resolve(ctx context.Context, vision bool) (APIConnect
 	}
 	models, err := a.server.piModelCatalog(ctx, c, a.provider)
 	if err != nil {
+		// Gemini reads its catalog through the official CLI, which reports a
+		// revoked or expired Google sign-in and a missing CLI precisely; keep
+		// those so the user is told to reconnect or reinstall.
+		if a.provider == "gemini" {
+			switch errorKind(err) {
+			case ErrorAuthentication, ErrorPermission, ErrorConfiguration:
+				return c, completionRequest{}, err
+			}
+		}
 		return c, completionRequest{}, generationError(ErrorModel, "无法读取已连接账号的模型")
 	}
 	selected, efforts, task := a.config.Models[a.provider], a.config.Efforts[a.provider], a.task

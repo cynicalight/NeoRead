@@ -7453,6 +7453,7 @@
                         "codex",
                         "claude",
                         "kimi",
+                        "gemini",
                         "api"
                       ]
                     },
@@ -8306,7 +8307,8 @@
                   "api",
                   "codex",
                   "claude",
-                  "kimi"
+                  "kimi",
+                  "gemini"
                 ]
               },
               "workspaceId": {
@@ -8327,7 +8329,8 @@
                   "api",
                   "codex",
                   "claude",
-                  "kimi"
+                  "kimi",
+                  "gemini"
                 ]
               },
               "workPermission": {

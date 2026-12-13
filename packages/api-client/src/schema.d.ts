@@ -7022,7 +7022,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {unknown} */
-                        provider: "codex" | "claude" | "kimi" | "api";
+                        provider: "codex" | "claude" | "kimi" | "gemini" | "api";
                         prompt: string;
                         /**
                          * @description Document-free runs require empty reader context.
@@ -7416,14 +7416,14 @@ export interface components {
         CreateDocumentChatSession: {
             title?: string;
             /** @enum {unknown} */
-            provider: "api" | "codex" | "claude" | "kimi";
+            provider: "api" | "codex" | "claude" | "kimi" | "gemini";
             /** @description Create the session in this registered workspace. If omitted, use the default workspace when available. */
             workspaceId?: string;
         };
         ChatSessionChanges: {
             title?: string;
             /** @enum {unknown} */
-            provider?: "api" | "codex" | "claude" | "kimi";
+            provider?: "api" | "codex" | "claude" | "kimi" | "gemini";
             workPermission?: components["schemas"]["WorkPermission"];
             /** @description Select a registered workspace. */
             workspaceId?: string;

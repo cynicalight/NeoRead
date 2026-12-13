@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func writeFakeGeminiCLI(t *testing.T) string {
@@ -116,6 +117,10 @@ rl.on("line", async (line) => {
     return;
   }
   if (msg.method === "session/new") {
+    if (process.env.NEOREAD_GEMINI_MOCK_MODE === "catalog-expired") {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: 401, message: "invalid_grant: Token has been expired or revoked." } });
+      return;
+    }
     mcpServer = (msg.params?.mcpServers ?? [])[0] ?? null;
     send({
       jsonrpc: "2.0",
@@ -446,7 +451,11 @@ rl.on("line", async (line) => {
     });
     return;
   }
-  if (msg.method === "session/set_model") {
+  if (msg.method === "session/set_model" || msg.method === "session/set_config_option") {
+    if (process.env.NEOREAD_AGY_MOCK_REJECT_MODEL) {
+      send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "unknown model" } });
+      return;
+    }
     send({ jsonrpc: "2.0", id: msg.id, result: {} });
     return;
   }
@@ -635,5 +644,77 @@ func TestGeminiACPDocumentToolsAndDraftReset(t *testing.T) {
 	refsRaw, err := agent.references(res.Text)
 	if err != nil || !strings.Contains(string(refsRaw), `"sourceId":"S1"`) {
 		t.Fatalf("expected resolved [S1] citation from MCP read_passage, got %s (err=%v)", string(refsRaw), err)
+	}
+}
+
+func TestGeminiAgyModelSwitchFailureStopsTheTurn(t *testing.T) {
+	mockBin := writeFakeAgyCLI(t)
+	t.Setenv("NEOREAD_AGY_MOCK_REJECT_MODEL", "1")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	workDir, homeDir := t.TempDir(), t.TempDir()
+	proc, err := startGeminiACP(ctx, mockBin, workDir, homeDir, geminiACPOptions{backend: geminiBackendAgy, withSelectedAuth: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proc.close()
+	if err := proc.initialize(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := proc.selectSessionModel(ctx, "sess-agy-1", "gemini-3-pro", "gemini-3-pro"); err != nil {
+		t.Fatalf("staying on the current model needs no switch, got %v", err)
+	}
+	err = proc.selectSessionModel(ctx, "sess-agy-1", "gemini-3-pro", "gemini-3-flash")
+	if errorKind(err) != ErrorModel || !strings.Contains(err.Error(), "gemini-3-flash") {
+		t.Fatalf("expected a model error naming the requested model, got %v", err)
+	}
+}
+
+func TestGeminiExpiredSignInSurvivesCatalogDiscovery(t *testing.T) {
+	s := testServer(t)
+	t.Setenv("NEOREAD_GEMINI_BIN", writeFakeGeminiCLI(t))
+	res := request(t, s, "POST", "/api/ai/auth/gemini", strings.NewReader("{}"))
+	if !strings.Contains(res.Body.String(), `"type":"complete"`) {
+		t.Fatalf("expected login to succeed, got: %s", res.Body.String())
+	}
+	t.Setenv("NEOREAD_GEMINI_MOCK_MODE", "catalog-expired")
+	s.modelMu.Lock()
+	s.modelCache = nil
+	s.modelMu.Unlock()
+	config := s.aiConfig()
+	_, _, err := (piProviderAdapter{s, "gemini", config, taskChat}).resolve(context.Background(), false)
+	if errorKind(err) != ErrorAuthentication {
+		t.Fatalf("expected the expired Google sign-in to ask for a new login, got %v (kind %v)", err, errorKind(err))
+	}
+}
+
+func TestGeminiConnectionKeepsItsRecordedCLI(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "gemini")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NEOREAD_GEMINI_BIN", bin)
+	if _, backend, err := resolveGeminiBinaryFor(geminiBackendLegacy); err != nil || backend != geminiBackendLegacy {
+		t.Fatalf("expected the legacy CLI for a legacy connection, got %q (%v)", backend, err)
+	}
+	t.Setenv("NEOREAD_GEMINI_BACKEND", geminiBackendAgy)
+	_, _, err := resolveGeminiBinaryFor(geminiBackendLegacy)
+	if errorKind(err) != ErrorConfiguration || !strings.Contains(err.Error(), "重新连接") {
+		t.Fatalf("expected a legacy connection to refuse agy and ask for a reconnect, got %v", err)
+	}
+}
+
+func TestGeminiWindowsShimLaunchesThroughCmd(t *testing.T) {
+	line, err := geminiShimCommandLine(`C:\Users\me\AppData\Roaming\npm\gemini.cmd`, []string{"-e", "none", "-m", "gemini-2.5-pro", "--acp"})
+	if err != nil || line != `/d /s /c ""C:\Users\me\AppData\Roaming\npm\gemini.cmd" -e none -m gemini-2.5-pro --acp"` {
+		t.Fatalf("unexpected cmd.exe line %q (%v)", line, err)
+	}
+	for _, bad := range []string{"gemini&calc", "100%", `a"b`, "x|y"} {
+		if _, err := geminiShimCommandLine(`C:\npm\gemini.cmd`, []string{"-m", bad}); err == nil {
+			t.Fatalf("expected %q to be refused on the cmd.exe path", bad)
+		}
+	}
+	if cmd, err := geminiCommand(context.Background(), "linux", "/usr/local/bin/gemini", []string{"--acp"}); err != nil || filepath.Base(cmd.Path) != "gemini" {
+		t.Fatalf("expected other systems to run the CLI directly, got %v (%v)", cmd, err)
 	}
 }
