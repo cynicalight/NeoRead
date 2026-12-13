@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"neoread.local/server/internal/diagnostics"
 )
@@ -64,7 +65,27 @@ func init() {
 		}
 		fmt.Printf(`{"event":"diagnostic","stage":%q,"status":"start","page":1}`+"\n", stage)
 		if os.Getenv("NEOREAD_ORT_EP") != "cpu" {
+			if os.Getenv("NEOREAD_LAYOUT_TEST_GPU_HANG") == "1" {
+				time.Sleep(time.Hour)
+			}
 			os.Exit(139)
+		}
+		if os.Getenv("NEOREAD_LAYOUT_TEST_CPU_FAIL") == "1" {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if os.Getenv("NEOREAD_LAYOUT_TEST_SESSION_FALLBACK") == "1" {
+		if f, err := os.OpenFile(os.Getenv("NEOREAD_LAYOUT_TEST_GPU_CALLS"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+			fmt.Fprintln(f, os.Getenv("NEOREAD_ORT_EP"))
+			_ = f.Close()
+		}
+		fmt.Println(`{"event":"diagnostic","stage":"session_create","status":"start"}`)
+		if os.Getenv("NEOREAD_ORT_EP") != "cpu" {
+			fmt.Println(`{"event":"gpu_fallback"}`)
+			// CPU inference slower than the GPU limit must not be cut off.
+			fmt.Println(`{"event":"diagnostic","stage":"page_inference","status":"start","page":1}`)
+			time.Sleep(300 * time.Millisecond)
 		}
 		os.Exit(0)
 	}
@@ -293,6 +314,10 @@ func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
 	for _, stage := range []string{"session_create", "page_inference", "page_ocr"} {
 		t.Run(stage, func(t *testing.T) {
 			s := testServer(t)
+			hardwareGPU(t)
+			if stage == "page_ocr" {
+				paddleOCR(t, s)
+			}
 			directory := filepath.Join(s.Store.Root, "logs")
 			logs, err := diagnostics.New(directory, "gpu-fallback-test")
 			if err != nil {
@@ -314,7 +339,7 @@ func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
 			if err := s.runLayout(context.Background(), Document{ID: "doc-1"}, work, 0, 0, &Processing{}); err != nil {
 				t.Fatalf("parse did not recover via CPU fallback on %s: %v", stage, err)
 			}
-			// Subsequent parses in the same server session go straight to CPU.
+			// GPU acceleration is now off, so later parses go straight to CPU.
 			if err := s.runLayout(context.Background(), Document{ID: "doc-2"}, work, 0, 0, &Processing{}); err != nil {
 				t.Fatalf("subsequent CPU parse failed: %v", err)
 			}
@@ -324,6 +349,9 @@ func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
 			}
 			if got := strings.Fields(string(recorded)); !slices.Equal(got, []string{"auto", "cpu", "cpu"}) {
 				t.Fatalf("unexpected provider sequence %v, want [auto cpu cpu]", got)
+			}
+			if status, err := s.readGPUStatus(); err != nil || status.Enabled || !status.Notice {
+				t.Fatalf("GPU status after CPU recovery = %+v, %v; want disabled with notice", status, err)
 			}
 			files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
 			var all strings.Builder
@@ -335,5 +363,331 @@ func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
 				t.Fatalf("missing gpu_fallback diagnostic event in %s", all.String())
 			}
 		})
+	}
+}
+
+// paddleOCR makes the parser run PaddleOCR (ONNX) for scanned pages.
+func paddleOCR(t *testing.T, s *Server) {
+	dir := s.ocrModelDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, artifact := range ocrArtifacts {
+		if err := os.WriteFile(filepath.Join(dir, artifact.name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(filepath.Join(dir, artifact.name), artifact.bytes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Store.DB.Exec("INSERT INTO settings(key,value) VALUES('ocr.engine','paddle') ON CONFLICT(key) DO UPDATE SET value=excluded.value"); err != nil {
+		t.Fatal(err)
+	}
+	if engine, _ := s.workerOCREnv(); engine != "paddle" {
+		t.Fatalf("OCR engine %q, want paddle", engine)
+	}
+}
+
+func TestSystemOCRIsNotAGPUStage(t *testing.T) {
+	previous := gpuStageLimits
+	gpuStageLimits.ocr = 20 * time.Millisecond
+	t.Cleanup(func() { gpuStageLimits = previous })
+	for _, engine := range []string{"system", "none"} {
+		expired := make(chan struct{}, 1)
+		w := newGPUWatchdog("auto", engine, func() { expired <- struct{}{} })
+		w.stage("page_ocr")
+		select {
+		case <-expired:
+			t.Fatalf("%s OCR was bounded by the GPU limit", engine)
+		case <-time.After(100 * time.Millisecond):
+		}
+		w.stop()
+		if layoutONNXStage("page_ocr", engine) {
+			t.Fatalf("a crash in %s OCR must not count as a GPU failure", engine)
+		}
+	}
+	if !layoutONNXStage("page_ocr", "paddle") {
+		t.Fatal("PaddleOCR runs on ONNX")
+	}
+}
+
+func TestLayoutRetriesHungGPUStageOnCPU(t *testing.T) {
+	previous := gpuStageLimits
+	gpuStageLimits.session, gpuStageLimits.firstInference, gpuStageLimits.inference, gpuStageLimits.ocr =
+		50*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { gpuStageLimits = previous })
+	for _, stage := range []string{"session_create", "page_inference", "page_ocr"} {
+		t.Run(stage, func(t *testing.T) {
+			s := testServer(t)
+			hardwareGPU(t)
+			if stage == "page_ocr" {
+				paddleOCR(t, s)
+			}
+			directory := filepath.Join(s.Store.Root, "logs")
+			logs, err := diagnostics.New(directory, "gpu-timeout-test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.SetDiagnostics(logs)
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := filepath.Join(t.TempDir(), "calls.txt")
+			t.Setenv("NEOREAD_NODE", executable)
+			t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
+			t.Setenv("NEOREAD_ORT_EP", "")
+			t.Setenv("NEOREAD_LAYOUT_TEST_GPU_FAIL_STAGE", stage)
+			t.Setenv("NEOREAD_LAYOUT_TEST_GPU_HANG", "1")
+			t.Setenv("NEOREAD_LAYOUT_TEST_GPU_CALLS", calls)
+			started := time.Now()
+			if err := s.runLayout(context.Background(), Document{ID: "doc-1"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{}); err != nil {
+				t.Fatalf("hung GPU stage did not recover on CPU: %v", err)
+			}
+			if elapsed := time.Since(started); elapsed > 20*time.Second {
+				t.Fatalf("recovery took %v", elapsed)
+			}
+			recorded, _ := os.ReadFile(calls)
+			if got := strings.Fields(string(recorded)); !slices.Equal(got, []string{"auto", "cpu"}) {
+				t.Fatalf("provider sequence %v, want [auto cpu]", got)
+			}
+			if status, err := s.readGPUStatus(); err != nil || status.Enabled || !status.Notice {
+				t.Fatalf("GPU status = %+v, %v; want disabled with notice", status, err)
+			}
+			files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
+			var all strings.Builder
+			for _, file := range files {
+				b, _ := os.ReadFile(file)
+				all.Write(b)
+			}
+			for _, want := range []string{`"event":"pdf.parse.gpu_fallback"`, `"reason":"timeout"`, `"event":"pdf.parse.gpu_disabled"`} {
+				if !strings.Contains(all.String(), want) {
+					t.Fatalf("missing %s in %s", want, all.String())
+				}
+			}
+		})
+	}
+}
+
+func TestLayoutKeepsGPUWhenCPUAlsoFails(t *testing.T) {
+	s := testServer(t)
+	hardwareGPU(t)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(t.TempDir(), "calls.txt")
+	t.Setenv("NEOREAD_NODE", executable)
+	t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
+	t.Setenv("NEOREAD_ORT_EP", "")
+	t.Setenv("NEOREAD_LAYOUT_TEST_GPU_FAIL_STAGE", "page_inference")
+	t.Setenv("NEOREAD_LAYOUT_TEST_CPU_FAIL", "1")
+	t.Setenv("NEOREAD_LAYOUT_TEST_GPU_CALLS", calls)
+	work := filepath.Join(s.Store.Root, "work")
+	for _, id := range []string{"doc-1", "doc-2"} {
+		if err := s.runLayout(context.Background(), Document{ID: id}, work, 0, 0, &Processing{}); err == nil {
+			t.Fatalf("%s: parse failing on CPU too reported success", id)
+		}
+	}
+	recorded, _ := os.ReadFile(calls)
+	if got := strings.Fields(string(recorded)); !slices.Equal(got, []string{"auto", "cpu", "auto", "cpu"}) {
+		t.Fatalf("provider sequence %v, want [auto cpu auto cpu]", got)
+	}
+	if status, err := s.readGPUStatus(); err != nil || !status.Enabled || status.Notice {
+		t.Fatalf("GPU status = %+v, %v; want still enabled without notice", status, err)
+	}
+}
+
+func TestGPUWatchdogGivesTheFirstInferenceLonger(t *testing.T) {
+	previous := gpuStageLimits
+	gpuStageLimits.firstInference, gpuStageLimits.inference = time.Hour, 20*time.Millisecond
+	t.Cleanup(func() { gpuStageLimits = previous })
+	expired := make(chan struct{}, 1)
+	w := newGPUWatchdog("auto", "none", func() { expired <- struct{}{} })
+	defer w.stop()
+	w.stage("page_inference")
+	select {
+	case <-expired:
+		t.Fatal("first inference used the later-page limit")
+	case <-time.After(100 * time.Millisecond):
+	}
+	w.stage("page_text")
+	w.stage("page_inference")
+	select {
+	case <-expired:
+	case <-time.After(5 * time.Second):
+		t.Fatal("later inference never timed out")
+	}
+	if newGPUWatchdog("cpu", "paddle", func() {}) != nil {
+		t.Fatal("CPU runs must not be bounded")
+	}
+}
+
+func TestGPUAccelerationSetting(t *testing.T) {
+	s := testServer(t)
+	hardwareGPU(t)
+	t.Setenv("NEOREAD_ORT_EP", "")
+	get := func() string {
+		w := request(t, s, "GET", "/api/gpu", nil)
+		if w.Code != 200 {
+			t.Fatalf("GET /api/gpu = %d %s", w.Code, w.Body)
+		}
+		return strings.TrimSpace(w.Body.String())
+	}
+	if got := get(); got != `{"supported":true,"enabled":true,"notice":false}` {
+		t.Fatalf("default status %s", got)
+	}
+	if w := request(t, s, "POST", "/api/gpu", strings.NewReader(`{"action":"disable"}`)); w.Code != 200 || s.layoutORTProvider() != "cpu" {
+		t.Fatalf("disable = %d %s, provider %s", w.Code, w.Body, s.layoutORTProvider())
+	}
+	s.disableGPUAfterFallback("run", "doc")
+	if got := get(); got != `{"supported":true,"enabled":false,"notice":true}` {
+		t.Fatalf("after fallback %s", got)
+	}
+	if w := request(t, s, "POST", "/api/gpu", strings.NewReader(`{"action":"dismiss"}`)); w.Code != 200 {
+		t.Fatalf("dismiss = %d", w.Code)
+	}
+	if w := request(t, s, "POST", "/api/gpu", strings.NewReader(`{"action":"enable"}`)); w.Code != 200 || s.layoutORTProvider() != "auto" {
+		t.Fatalf("enable = %d %s, provider %s", w.Code, w.Body, s.layoutORTProvider())
+	}
+	if got := get(); got != `{"supported":true,"enabled":true,"notice":false}` {
+		t.Fatalf("after enable %s", got)
+	}
+	previous := detectDiscreteGPU
+	detectDiscreteGPU = func() (bool, []string) { return false, nil }
+	t.Cleanup(func() { detectDiscreteGPU = previous })
+	if got := get(); got != `{"supported":false,"reason":"no_discrete_gpu","enabled":false,"notice":false}` {
+		t.Fatalf("without discrete GPU %s", got)
+	}
+	if w := request(t, s, "POST", "/api/gpu", strings.NewReader(`{"action":"enable"}`)); w.Code != 409 {
+		t.Fatalf("enable without discrete GPU = %d", w.Code)
+	}
+	gpuPlatform = false
+	if got := get(); got != `{"supported":false,"reason":"platform","enabled":false,"notice":false}` || s.layoutORTProvider() != "cpu" {
+		t.Fatalf("on Linux %s, provider %s", got, s.layoutORTProvider())
+	}
+}
+
+func TestLayoutRemembersInProcessGPUFallback(t *testing.T) {
+	previous := gpuStageLimits
+	gpuStageLimits.firstInference, gpuStageLimits.inference = 50*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { gpuStageLimits = previous })
+	for _, probe := range []bool{false, true} {
+		t.Run(fmt.Sprint("probe=", probe), func(t *testing.T) {
+			s := testServer(t)
+			hardwareGPU(t)
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := filepath.Join(t.TempDir(), "calls.txt")
+			t.Setenv("NEOREAD_NODE", executable)
+			t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
+			t.Setenv("NEOREAD_ORT_EP", "")
+			t.Setenv("NEOREAD_LAYOUT_TEST_SESSION_FALLBACK", "1")
+			t.Setenv("NEOREAD_LAYOUT_TEST_GPU_CALLS", calls)
+			if probe {
+				s.runCachedScanProbe(context.Background(), Document{ID: "doc-1", Type: "pdf"}, executable, "unused-worker", 1)
+			} else if err := s.runLayout(context.Background(), Document{ID: "doc-1"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{}); err != nil {
+				t.Fatal(err)
+			}
+			if status, err := s.readGPUStatus(); err != nil || status.Enabled || !status.Notice {
+				t.Fatalf("GPU status = %+v, %v; want disabled with notice", status, err)
+			}
+			if s.layoutORTProvider() != "cpu" {
+				t.Fatal("the next parse must skip WebGPU")
+			}
+			// The slow CPU inference after the fallback ran to completion.
+			if recorded, _ := os.ReadFile(calls); !slices.Equal(strings.Fields(string(recorded)), []string{"auto"}) {
+				t.Fatalf("provider sequence %q, want one run", recorded)
+			}
+		})
+	}
+}
+
+func TestScanProbeRetriesHungGPUStageOnCPU(t *testing.T) {
+	previous := gpuStageLimits
+	gpuStageLimits.firstInference = 50 * time.Millisecond
+	t.Cleanup(func() { gpuStageLimits = previous })
+	s := testServer(t)
+	hardwareGPU(t)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(t.TempDir(), "calls.txt")
+	t.Setenv("NEOREAD_ORT_EP", "")
+	t.Setenv("NEOREAD_LAYOUT_TEST_GPU_FAIL_STAGE", "page_inference")
+	t.Setenv("NEOREAD_LAYOUT_TEST_GPU_HANG", "1")
+	t.Setenv("NEOREAD_LAYOUT_TEST_GPU_CALLS", calls)
+	s.runCachedScanProbe(context.Background(), Document{ID: "doc-1", Type: "pdf"}, executable, "unused-worker", 1)
+	recorded, _ := os.ReadFile(calls)
+	if got := strings.Fields(string(recorded)); !slices.Equal(got, []string{"auto", "cpu"}) {
+		t.Fatalf("provider sequence %v, want [auto cpu]", got)
+	}
+	if status, err := s.readGPUStatus(); err != nil || status.Enabled || !status.Notice {
+		t.Fatalf("GPU status = %+v, %v; want disabled with notice", status, err)
+	}
+}
+
+// hardwareGPU simulates macOS or Windows with a discrete GPU.
+func hardwareGPU(t *testing.T) {
+	gpuMachine(t, true, nil)
+}
+
+func gpuMachine(t *testing.T, discrete bool, adapters []string) {
+	previous, platform := detectDiscreteGPU, gpuPlatform
+	detectDiscreteGPU = func() (bool, []string) { return discrete, adapters }
+	gpuPlatform = true
+	t.Cleanup(func() { detectDiscreteGPU, gpuPlatform = previous, platform })
+}
+
+func TestLayoutUsesCPUWithoutDiscreteGPU(t *testing.T) {
+	gpuMachine(t, false, []string{"Intel(R) UHD Graphics"})
+	s := testServer(t)
+	directory := filepath.Join(s.Store.Root, "logs")
+	logs, err := diagnostics.New(directory, "no-discrete-gpu-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetDiagnostics(logs)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(t.TempDir(), "calls.txt")
+	t.Setenv("NEOREAD_NODE", executable)
+	t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
+	t.Setenv("NEOREAD_ORT_EP", "")
+	// The stub crashes unless it runs on CPU.
+	t.Setenv("NEOREAD_LAYOUT_TEST_GPU_FAIL_STAGE", "page_inference")
+	t.Setenv("NEOREAD_LAYOUT_TEST_GPU_CALLS", calls)
+	work := filepath.Join(s.Store.Root, "work")
+	for _, id := range []string{"doc-1", "doc-2"} {
+		if err := s.runLayout(context.Background(), Document{ID: id}, work, 0, 0, &Processing{}); err != nil {
+			t.Fatalf("%s: %v", id, err)
+		}
+	}
+	recorded, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Fields(string(recorded)); !slices.Equal(got, []string{"cpu", "cpu"}) {
+		t.Fatalf("provider sequence %v, want [cpu cpu]", got)
+	}
+	files, _ := filepath.Glob(filepath.Join(directory, "*.jsonl"))
+	var all strings.Builder
+	for _, file := range files {
+		b, _ := os.ReadFile(file)
+		all.Write(b)
+	}
+	if n := strings.Count(all.String(), `"event":"pdf.parse.no_discrete_gpu"`); n != 1 {
+		t.Fatalf("no_discrete_gpu events = %d, want 1", n)
+	}
+	if !strings.Contains(all.String(), "Intel(R) UHD Graphics") {
+		t.Fatal("no_discrete_gpu must record the adapter names")
+	}
+	if strings.Contains(all.String(), "pdf.parse.gpu_fallback") {
+		t.Fatal("missing discrete GPU must not go through the crash fallback")
 	}
 }

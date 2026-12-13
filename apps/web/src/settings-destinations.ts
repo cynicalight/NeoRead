@@ -9,8 +9,8 @@ export const settingsTabs = [
 ] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
 
-/** Legacy keys a notification or notice can name; "ocr" is a block inside 阅读. */
-export const settingsSections = [...settingsTabs, "ocr"] as const;
+/** Legacy keys a notification or notice can name; "ocr" and "gpu" are blocks inside 阅读. */
+export const settingsSections = [...settingsTabs, "ocr", "gpu"] as const;
 export type SettingsSection = (typeof settingsSections)[number];
 
 /** Where the settings dialog opens: a tab, and optionally the element to reveal. */
@@ -37,9 +37,9 @@ export const settingsTabLabels: Record<SettingsTab, string> = {
 };
 
 export function sectionTarget(section: SettingsSection): SettingsTarget {
-  return section === "ocr"
-    ? { tab: "reading", anchor: "settings-ocr" }
-    : { tab: section };
+  if (section === "ocr") return { tab: "reading", anchor: "settings-ocr" };
+  if (section === "gpu") return { tab: "reading", anchor: "settings-gpu" };
+  return { tab: section };
 }
 
 /** A block inside a settings tab, findable from quick search. */
@@ -172,6 +172,14 @@ export const settingsDestinations: SettingsDestination[] = [
       return t("文字识别");
     },
     keywords: "ocr 扫描 scan 识别 模型",
+  },
+  {
+    id: "settings-gpu",
+    tab: "reading",
+    get title() {
+      return t("GPU 加速");
+    },
+    keywords: "gpu 显卡 加速 acceleration webgpu cpu 解析",
   },
   {
     id: "settings-layout",
