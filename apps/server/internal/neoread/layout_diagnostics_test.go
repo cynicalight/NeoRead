@@ -315,6 +315,9 @@ func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			s := testServer(t)
 			hardwareGPU(t)
+			if stage == "page_ocr" {
+				paddleOCR(t, s)
+			}
 			directory := filepath.Join(s.Store.Root, "logs")
 			logs, err := diagnostics.New(directory, "gpu-fallback-test")
 			if err != nil {
@@ -363,6 +366,51 @@ func TestLayoutFallsBackToCPUWhenGPUStageFails(t *testing.T) {
 	}
 }
 
+// paddleOCR makes the parser run PaddleOCR (ONNX) for scanned pages.
+func paddleOCR(t *testing.T, s *Server) {
+	dir := s.ocrModelDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, artifact := range ocrArtifacts {
+		if err := os.WriteFile(filepath.Join(dir, artifact.name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Truncate(filepath.Join(dir, artifact.name), artifact.bytes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.Store.DB.Exec("INSERT INTO settings(key,value) VALUES('ocr.engine','paddle') ON CONFLICT(key) DO UPDATE SET value=excluded.value"); err != nil {
+		t.Fatal(err)
+	}
+	if engine, _ := s.workerOCREnv(); engine != "paddle" {
+		t.Fatalf("OCR engine %q, want paddle", engine)
+	}
+}
+
+func TestSystemOCRIsNotAGPUStage(t *testing.T) {
+	previous := gpuStageLimits
+	gpuStageLimits.ocr = 20 * time.Millisecond
+	t.Cleanup(func() { gpuStageLimits = previous })
+	for _, engine := range []string{"system", "none"} {
+		expired := make(chan struct{}, 1)
+		w := newGPUWatchdog("auto", engine, func() { expired <- struct{}{} })
+		w.stage("page_ocr")
+		select {
+		case <-expired:
+			t.Fatalf("%s OCR was bounded by the GPU limit", engine)
+		case <-time.After(100 * time.Millisecond):
+		}
+		w.stop()
+		if layoutONNXStage("page_ocr", engine) {
+			t.Fatalf("a crash in %s OCR must not count as a GPU failure", engine)
+		}
+	}
+	if !layoutONNXStage("page_ocr", "paddle") {
+		t.Fatal("PaddleOCR runs on ONNX")
+	}
+}
+
 func TestLayoutRetriesHungGPUStageOnCPU(t *testing.T) {
 	previous := gpuStageLimits
 	gpuStageLimits.session, gpuStageLimits.firstInference, gpuStageLimits.inference, gpuStageLimits.ocr =
@@ -372,6 +420,9 @@ func TestLayoutRetriesHungGPUStageOnCPU(t *testing.T) {
 		t.Run(stage, func(t *testing.T) {
 			s := testServer(t)
 			hardwareGPU(t)
+			if stage == "page_ocr" {
+				paddleOCR(t, s)
+			}
 			directory := filepath.Join(s.Store.Root, "logs")
 			logs, err := diagnostics.New(directory, "gpu-timeout-test")
 			if err != nil {
@@ -452,7 +503,7 @@ func TestGPUWatchdogGivesTheFirstInferenceLonger(t *testing.T) {
 	gpuStageLimits.firstInference, gpuStageLimits.inference = time.Hour, 20*time.Millisecond
 	t.Cleanup(func() { gpuStageLimits = previous })
 	expired := make(chan struct{}, 1)
-	w := newGPUWatchdog("auto", func() { expired <- struct{}{} })
+	w := newGPUWatchdog("auto", "none", func() { expired <- struct{}{} })
 	defer w.stop()
 	w.stage("page_inference")
 	select {
@@ -467,7 +518,7 @@ func TestGPUWatchdogGivesTheFirstInferenceLonger(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("later inference never timed out")
 	}
-	if newGPUWatchdog("cpu", func() {}) != nil {
+	if newGPUWatchdog("cpu", "paddle", func() {}) != nil {
 		t.Fatal("CPU runs must not be bounded")
 	}
 }

@@ -84,8 +84,10 @@ func (s *Server) layoutORTProvider() string {
 	return "auto"
 }
 
-func layoutONNXStage(stage string) bool {
-	return stage == "session_create" || stage == "page_inference" || stage == "page_ocr"
+// layoutONNXStage reports a stage that runs ONNX, and so WebGPU when enabled.
+// OCR counts only for PaddleOCR; Apple's system OCR does not use ONNX.
+func layoutONNXStage(stage, ocrEngine string) bool {
+	return stage == "session_create" || stage == "page_inference" || (stage == "page_ocr" && ocrEngine == "paddle")
 }
 
 // runLayoutWithIdleTimeout retries a run that failed or hung on the GPU once
@@ -160,7 +162,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, runID string, d Document, wo
 	defer cancel(nil)
 	idle := time.AfterFunc(idleTimeout, func() { cancel(errLayoutIdle) })
 	defer idle.Stop()
-	gpu := newGPUWatchdog(ortProvider, func() { cancel(errGPUStageTimeout) })
+	gpu := newGPUWatchdog(ortProvider, engine, func() { cancel(errGPUStageTimeout) })
 	defer gpu.stop()
 	args := []string{worker, "--input", s.Store.File(d), "--output", work,
 		"--panel-confidence", strconv.FormatFloat(panelConfidence, 'f', -1, 64)}
@@ -287,7 +289,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, runID string, d Document, wo
 	if err != nil || scan.Err() != nil {
 		if scan.Err() == nil && lastStage == "page_render" && layoutCrashed(signal, exitCode) {
 			crashed = lastPage
-		} else if ortProvider != "cpu" && layoutONNXStage(lastStage) {
+		} else if ortProvider != "cpu" && layoutONNXStage(lastStage, engine) {
 			fallbackCPU = true
 			s.diagnosticEvent(slog.LevelWarn, "pdf.parse.gpu_fallback", "runId", runID, "documentId", d.ID,
 				"reason", "crash", "stage", lastStage, "page", lastPage, "exitCode", exitCode, "exitCodeHex", layoutExitHex(exitCode), "signal", signal)

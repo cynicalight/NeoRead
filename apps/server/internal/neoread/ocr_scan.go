@@ -108,7 +108,7 @@ func (s *Server) runCachedScanProbe(ctx context.Context, d Document, node, worke
 	for {
 		lastStage := "bootstrap"
 		attempt, stop := context.WithCancelCause(child)
-		gpu := newGPUWatchdog(ortProvider, func() { stop(errGPUStageTimeout) })
+		gpu := newGPUWatchdog(ortProvider, "none", func() { stop(errGPUStageTimeout) })
 		cmd := runtimeenv.CommandContext(attempt, node, worker, "--input", s.Store.File(d), "--scan-only", "--from-page", strconv.Itoa(from))
 		cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1", "NODE_USE_ENV_PROXY=1", "ORT_DISABLE_TELEMETRY=1",
 			"NEOREAD_ORT_EP="+ortProvider, "NEOREAD_OCR_ENGINE=none", "NEOREAD_OCR_MODEL_DIR=")
@@ -155,7 +155,7 @@ func (s *Server) runCachedScanProbe(ctx context.Context, d Document, node, worke
 		if waitErr == nil && scanner.Err() == nil && ctx.Err() == nil {
 			break
 		}
-		if ctx.Err() != nil || child.Err() != nil || ortProvider == "cpu" || (!timedOut && !layoutONNXStage(lastStage)) {
+		if ctx.Err() != nil || child.Err() != nil || ortProvider == "cpu" || (!timedOut && !layoutONNXStage(lastStage, "none")) {
 			return
 		}
 		exitCode := -1

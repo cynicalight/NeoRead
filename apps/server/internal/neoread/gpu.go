@@ -25,14 +25,17 @@ var errGPUStageTimeout = errors.New("gpu stage timeout")
 type gpuWatchdog struct {
 	timer    *time.Timer
 	inferred bool
-	expire   func()
+	// ocrONNX is set when page_ocr runs PaddleOCR on ONNX; Apple's system OCR
+	// does not use WebGPU and is never bounded here.
+	ocrONNX bool
+	expire  func()
 }
 
-func newGPUWatchdog(ortProvider string, expire func()) *gpuWatchdog {
+func newGPUWatchdog(ortProvider, ocrEngine string, expire func()) *gpuWatchdog {
 	if ortProvider == "cpu" {
 		return nil
 	}
-	return &gpuWatchdog{expire: expire}
+	return &gpuWatchdog{ocrONNX: ocrEngine == "paddle", expire: expire}
 }
 
 // stage reports that the worker started stage, which ends the previous one.
@@ -52,6 +55,9 @@ func (w *gpuWatchdog) stage(name string) {
 		}
 		w.inferred = true
 	case "page_ocr":
+		if !w.ocrONNX {
+			return
+		}
 		limit = gpuStageLimits.ocr
 	default:
 		return
