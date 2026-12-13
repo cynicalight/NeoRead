@@ -3,6 +3,7 @@ package neoread
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -380,7 +381,7 @@ func writeFakeAgyCLI(t *testing.T) string {
 	code := `#!` + node + `
 import { createInterface } from "node:readline";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 if (process.argv[2] !== "acp") {
@@ -399,6 +400,9 @@ let loggedOut = false;
 rl.on("line", async (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
+  if (process.env.NEOREAD_AGY_MOCK_LOG && msg.method) {
+    appendFileSync(process.env.NEOREAD_AGY_MOCK_LOG, JSON.stringify({ method: msg.method, params: msg.params ?? {} }) + "\n");
+  }
   if (msg.method === "initialize") {
     send({
       jsonrpc: "2.0",
@@ -449,6 +453,10 @@ rl.on("line", async (line) => {
         ],
       },
     });
+    return;
+  }
+  if (msg.method === "session/set_config_option" && msg.params?.configId === "thought_level" && process.env.NEOREAD_AGY_MOCK_REJECT_EFFORT) {
+    send({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "unknown thought level" } });
     return;
   }
   if (msg.method === "session/set_model" || msg.method === "session/set_config_option") {
@@ -667,6 +675,97 @@ func TestGeminiAgyModelSwitchFailureStopsTheTurn(t *testing.T) {
 	err = proc.selectSessionModel(ctx, "sess-agy-1", "gemini-3-pro", "gemini-3-flash")
 	if errorKind(err) != ErrorModel || !strings.Contains(err.Error(), "gemini-3-flash") {
 		t.Fatalf("expected a model error naming the requested model, got %v", err)
+	}
+}
+
+func TestGeminiSelectedEffortReachesTheSession(t *testing.T) {
+	s := testServer(t)
+	t.Setenv("NEOREAD_GEMINI_BIN", writeFakeAgyCLI(t))
+	res := request(t, s, "POST", "/api/ai/auth/gemini", strings.NewReader("{}"))
+	if !strings.Contains(res.Body.String(), `"type":"complete"`) {
+		t.Fatalf("expected agy login to succeed, got: %s", res.Body.String())
+	}
+	logPath := filepath.Join(t.TempDir(), "acp-calls.log")
+	t.Setenv("NEOREAD_AGY_MOCK_LOG", logPath)
+
+	run := func(effort string) []map[string]any {
+		t.Helper()
+		_ = os.Remove(logPath)
+		config := s.aiConfig()
+		config.Models = map[string]string{"gemini": "gemini-3-pro"}
+		config.Efforts = map[string]map[string]string{"gemini": {"gemini-3-pro": effort}}
+		out, err := (piProviderAdapter{s, "gemini", config, taskChat}).Stream(context.Background(), GenerateRequest{Input: AIInput{Prompt: "hello"}}, func(ProviderEvent) error { return nil })
+		if err != nil || !strings.Contains(out.Text, "NEOREAD_OK") {
+			t.Fatalf("expected the prompt to finish with effort %q, got %q (%v)", effort, out.Text, err)
+		}
+		raw, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var calls []map[string]any
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			var call map[string]any
+			if json.Unmarshal([]byte(line), &call) == nil {
+				calls = append(calls, call)
+			}
+		}
+		return calls
+	}
+	effortCalls := func(calls []map[string]any) (values []string, beforePrompt bool) {
+		promptAt := -1
+		for i, call := range calls {
+			if call["method"] == "session/prompt" {
+				promptAt = i
+			}
+		}
+		beforePrompt = true
+		for i, call := range calls {
+			params, _ := call["params"].(map[string]any)
+			if call["method"] == "session/set_config_option" && params["configId"] == "thought_level" {
+				values = append(values, fmt.Sprint(params["value"]))
+				if promptAt >= 0 && i > promptAt {
+					beforePrompt = false
+				}
+			}
+		}
+		return values, beforePrompt
+	}
+
+	values, beforePrompt := effortCalls(run("high"))
+	if !slices.Equal(values, []string{"high"}) || !beforePrompt {
+		t.Fatalf("expected thought_level high to be set once before session/prompt, got %v (before prompt: %v)", values, beforePrompt)
+	}
+	if values, _ := effortCalls(run("medium")); len(values) != 0 {
+		t.Fatalf("the CLI already runs at medium, expected no thought_level change, got %v", values)
+	}
+}
+
+func TestGeminiAgyEffortRefusalStopsTheTurn(t *testing.T) {
+	mockBin := writeFakeAgyCLI(t)
+	t.Setenv("NEOREAD_AGY_MOCK_REJECT_EFFORT", "1")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	proc, err := startGeminiACP(ctx, mockBin, t.TempDir(), t.TempDir(), geminiACPOptions{backend: geminiBackendAgy, withSelectedAuth: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proc.close()
+	if err := proc.initialize(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	var session geminiACPSessionResult
+	if err := json.Unmarshal([]byte(`{"sessionId":"sess-agy-1","configOptions":[{"id":"thought_level","currentValue":"medium","options":[{"value":"low"},{"value":"medium"},{"value":"high"}]}]}`), &session); err != nil {
+		t.Fatal(err)
+	}
+	if err := proc.selectSessionEffort(ctx, session.SessionID, session, "medium"); err != nil {
+		t.Fatalf("staying on the current effort needs no switch, got %v", err)
+	}
+	if err := proc.selectSessionEffort(ctx, session.SessionID, session, "max"); err != nil {
+		t.Fatalf("a level the session does not offer keeps the CLI default, got %v", err)
+	}
+	err = proc.selectSessionEffort(ctx, session.SessionID, session, "High")
+	if errorKind(err) != ErrorModel || !strings.Contains(err.Error(), "high") {
+		t.Fatalf("expected a model error naming the requested effort, got %v", err)
 	}
 }
 

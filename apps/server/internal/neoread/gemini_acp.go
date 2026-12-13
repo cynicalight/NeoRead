@@ -949,6 +949,48 @@ func (p *geminiACPProcess) selectSessionModel(ctx context.Context, sessionID, cu
 	return nil
 }
 
+// selectSessionEffort applies the reasoning effort the user picked through
+// the session's thought_level option, which is where the catalog read the
+// supported levels from. A session without that option, or one that does not
+// offer the picked level, keeps the CLI default. Antigravity stops the turn
+// when it refuses the level, so the answer never comes from another effort
+// under the chosen one; legacy gemini-cli is best effort.
+func (p *geminiACPProcess) selectSessionEffort(ctx context.Context, sessionID string, session geminiACPSessionResult, effort string) error {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	if effort == "" {
+		return nil
+	}
+	for _, opt := range session.ConfigOptions {
+		if opt.ID != "thought_level" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(opt.CurrentValue), effort) {
+			return nil
+		}
+		for _, v := range opt.Options {
+			if !strings.EqualFold(strings.TrimSpace(v.Value), effort) {
+				continue
+			}
+			_, err := p.call(ctx, 6, "session/set_config_option", map[string]any{"sessionId": sessionID, "configId": "thought_level", "value": v.Value}, nil)
+			if err == nil {
+				return nil
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if kind := errorKind(err); kind == ErrorAuthentication || kind == ErrorNetwork {
+				return err
+			}
+			if p.backend == geminiBackendAgy {
+				return generationError(ErrorModel, "Gemini 无法切换到所选思考强度 "+effort+"，请在设置中换一个思考强度后重试")
+			}
+			return nil
+		}
+		return nil
+	}
+	return nil
+}
+
 func geminiNewSessionParams(backend, workDir string, mcpServers []any, systemPrompt string) map[string]any {
 	params := map[string]any{
 		"cwd":        workDir,
@@ -1359,6 +1401,9 @@ func streamGeminiACPPrompt(ctx context.Context, root string, c APIConnection, re
 	}
 	proc.setSessionID(session.SessionID)
 	if err := proc.selectSessionModel(ctx, session.SessionID, session.currentModelID(), req.Model); err != nil {
+		return GenerateResult{}, err
+	}
+	if err := proc.selectSessionEffort(ctx, session.SessionID, session, req.Effort); err != nil {
 		return GenerateResult{}, err
 	}
 
@@ -1875,6 +1920,9 @@ func streamGeminiACPChat(ctx context.Context, c APIConnection, req completionReq
 	}
 	proc.setSessionID(session.SessionID)
 	if err := proc.selectSessionModel(turnCtx, session.SessionID, session.currentModelID(), req.Model); err != nil {
+		return GenerateResult{}, err
+	}
+	if err := proc.selectSessionEffort(turnCtx, session.SessionID, session, req.Effort); err != nil {
 		return GenerateResult{}, err
 	}
 
