@@ -75,6 +75,17 @@ func init() {
 		}
 		os.Exit(0)
 	}
+	if os.Getenv("NEOREAD_LAYOUT_TEST_SESSION_FALLBACK") == "1" {
+		if f, err := os.OpenFile(os.Getenv("NEOREAD_LAYOUT_TEST_GPU_CALLS"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+			fmt.Fprintln(f, os.Getenv("NEOREAD_ORT_EP"))
+			_ = f.Close()
+		}
+		fmt.Println(`{"event":"diagnostic","stage":"session_create","status":"start"}`)
+		if os.Getenv("NEOREAD_ORT_EP") != "cpu" {
+			fmt.Println(`{"event":"gpu_fallback"}`)
+		}
+		os.Exit(0)
+	}
 }
 
 func TestLayoutDisablesTelemetry(t *testing.T) {
@@ -491,11 +502,45 @@ func TestGPUAccelerationSetting(t *testing.T) {
 	previous := detectDiscreteGPU
 	detectDiscreteGPU = func() (bool, []string) { return false, nil }
 	t.Cleanup(func() { detectDiscreteGPU = previous })
-	if got := get(); got != `{"supported":false,"enabled":false,"notice":false}` {
+	if got := get(); got != `{"supported":false,"reason":"no_discrete_gpu","enabled":false,"notice":false}` {
 		t.Fatalf("without discrete GPU %s", got)
 	}
 	if w := request(t, s, "POST", "/api/gpu", strings.NewReader(`{"action":"enable"}`)); w.Code != 409 {
 		t.Fatalf("enable without discrete GPU = %d", w.Code)
+	}
+	gpuPlatform = false
+	if got := get(); got != `{"supported":false,"reason":"platform","enabled":false,"notice":false}` || s.layoutORTProvider() != "cpu" {
+		t.Fatalf("on Linux %s, provider %s", got, s.layoutORTProvider())
+	}
+}
+
+func TestLayoutRemembersInProcessGPUFallback(t *testing.T) {
+	for _, probe := range []bool{false, true} {
+		t.Run(fmt.Sprint("probe=", probe), func(t *testing.T) {
+			s := testServer(t)
+			hardwareGPU(t)
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := filepath.Join(t.TempDir(), "calls.txt")
+			t.Setenv("NEOREAD_NODE", executable)
+			t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
+			t.Setenv("NEOREAD_ORT_EP", "")
+			t.Setenv("NEOREAD_LAYOUT_TEST_SESSION_FALLBACK", "1")
+			t.Setenv("NEOREAD_LAYOUT_TEST_GPU_CALLS", calls)
+			if probe {
+				s.runCachedScanProbe(context.Background(), Document{ID: "doc-1", Type: "pdf"}, executable, "unused-worker", 1)
+			} else if err := s.runLayout(context.Background(), Document{ID: "doc-1"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{}); err != nil {
+				t.Fatal(err)
+			}
+			if status, err := s.readGPUStatus(); err != nil || status.Enabled || !status.Notice {
+				t.Fatalf("GPU status = %+v, %v; want disabled with notice", status, err)
+			}
+			if s.layoutORTProvider() != "cpu" {
+				t.Fatal("the next parse must skip WebGPU")
+			}
+		})
 	}
 }
 
@@ -524,16 +569,20 @@ func TestScanProbeRetriesHungGPUStageOnCPU(t *testing.T) {
 	}
 }
 
+// hardwareGPU simulates macOS or Windows with a discrete GPU.
 func hardwareGPU(t *testing.T) {
-	previous := detectDiscreteGPU
-	detectDiscreteGPU = func() (bool, []string) { return true, nil }
-	t.Cleanup(func() { detectDiscreteGPU = previous })
+	gpuMachine(t, true, nil)
+}
+
+func gpuMachine(t *testing.T, discrete bool, adapters []string) {
+	previous, platform := detectDiscreteGPU, gpuPlatform
+	detectDiscreteGPU = func() (bool, []string) { return discrete, adapters }
+	gpuPlatform = true
+	t.Cleanup(func() { detectDiscreteGPU, gpuPlatform = previous, platform })
 }
 
 func TestLayoutUsesCPUWithoutDiscreteGPU(t *testing.T) {
-	previous := detectDiscreteGPU
-	detectDiscreteGPU = func() (bool, []string) { return false, []string{"Intel(R) UHD Graphics"} }
-	t.Cleanup(func() { detectDiscreteGPU = previous })
+	gpuMachine(t, false, []string{"Intel(R) UHD Graphics"})
 	s := testServer(t)
 	directory := filepath.Join(s.Store.Root, "logs")
 	logs, err := diagnostics.New(directory, "no-discrete-gpu-test")

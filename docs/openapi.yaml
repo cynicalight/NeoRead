@@ -9376,7 +9376,8 @@
               "required": ["supported", "enabled", "notice"],
               "properties":
                 {
-                  "supported": { "type": "boolean", "description": "False on Windows without a discrete GPU." },
+                  "supported": { "type": "boolean", "description": "False on Linux and on Windows without a discrete GPU." },
+                  "reason": { "type": "string", "enum": ["platform", "no_discrete_gpu"], "description": "Why GPU acceleration is unsupported; absent when supported. Linux reports platform." },
                   "enabled": { "type": "boolean", "description": "Whether PDF layout parsing uses GPU acceleration." },
                   "notice": { "type": "boolean", "description": "GPU acceleration was turned off after a GPU failure recovered on CPU; not yet acknowledged." },
                 },

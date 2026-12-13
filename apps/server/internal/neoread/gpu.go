@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"time"
 )
 
@@ -66,12 +67,30 @@ func (w *gpuWatchdog) stop() {
 }
 
 type gpuStatus struct {
-	// Supported is false on Windows machines without a discrete GPU.
+	// Supported is false on Linux and on Windows without a discrete GPU.
 	Supported bool `json:"supported"`
-	Enabled   bool `json:"enabled"`
+	// Reason says why it is unsupported: "platform" or "no_discrete_gpu".
+	Reason  string `json:"reason,omitempty"`
+	Enabled bool   `json:"enabled"`
 	// Notice asks the renderer to tell the user GPU acceleration was turned
 	// off after a failed GPU parse recovered on CPU.
 	Notice bool `json:"notice"`
+}
+
+// WebGPU runs only on macOS and Windows; Linux builds parse on CPU.
+var gpuPlatform = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// gpuSupport reports whether this machine may use GPU acceleration, why not,
+// and the adapter names Windows detection saw.
+func gpuSupport() (supported bool, reason string, adapters []string) {
+	if !gpuPlatform {
+		return false, "platform", nil
+	}
+	found, adapters := detectDiscreteGPU()
+	if !found {
+		return false, "no_discrete_gpu", adapters
+	}
+	return true, "", adapters
 }
 
 // gpuAccelerationEnabled reads the user's switch; on unless turned off.
@@ -82,8 +101,8 @@ func (s *Server) gpuAccelerationEnabled() bool {
 }
 
 func (s *Server) readGPUStatus() (gpuStatus, error) {
-	supported, _ := detectDiscreteGPU()
-	status := gpuStatus{Supported: supported, Enabled: supported && s.gpuAccelerationEnabled()}
+	supported, reason, _ := gpuSupport()
+	status := gpuStatus{Supported: supported, Reason: reason, Enabled: supported && s.gpuAccelerationEnabled()}
 	var notice string
 	err := s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='layout.gpu_notice'").Scan(&notice)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -124,8 +143,12 @@ func (s *Server) updateGPU(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch v.Action {
 	case "enable", "disable":
-		if supported, _ := detectDiscreteGPU(); v.Action == "enable" && !supported {
-			fail(w, 409, "您没有独立显卡，不支持开启")
+		if supported, reason, _ := gpuSupport(); v.Action == "enable" && !supported {
+			message := "您没有独立显卡，不支持开启"
+			if reason == "platform" {
+				message = "当前系统不支持 GPU 加速"
+			}
+			fail(w, 409, message)
 			return
 		}
 		value := "on"

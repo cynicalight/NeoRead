@@ -133,6 +133,11 @@ func (s *Server) runCachedScanProbe(ctx context.Context, d Document, node, worke
 			} else if event.validScan() {
 				found = true
 				s.recordScan(runID, d.ID, event)
+			} else if event.Event == "gpu_fallback" && ortProvider != "cpu" && !fellBack {
+				// The worker switched to CPU itself; disable GPU if it finishes.
+				fellBack = true
+				s.diagnosticEvent(slog.LevelWarn, "pdf.parse.gpu_fallback", "runId", runID, "documentId", d.ID,
+					"reason", "session_error", "stage", lastStage, "page", 0)
 			}
 		}
 		if scanner.Err() != nil {

@@ -1219,9 +1219,7 @@ export function Settings({
               </div>
             </section>
             <OCRSettings open={open} />
-            <div id="settings-gpu" data-settings-block>
-              <GPUSettings open={open} />
-            </div>
+            <GPUSettings open={open} />
             <div id="settings-layout" data-settings-block>
               <LayoutSettings theme={theme} setTheme={setTheme} />
             </div>

@@ -14,9 +14,9 @@ export function resetONNXProviderFallbackForTest() {
 /**
  * Selects WebGPU + CPU on macOS/Windows when the installed onnxruntime-node
  * binary bundles the WebGPU provider (Metal on macOS, D3D12 on Windows). The
- * server passes NEOREAD_ORT_EP=cpu on Windows machines without a discrete
- * GPU, and after a WebGPU failure; an in-process session failure also falls
- * back to CPU.
+ * server passes NEOREAD_ORT_EP=cpu on Linux, on Windows machines without a
+ * discrete GPU, and when GPU acceleration is off; an in-process session
+ * failure also falls back to CPU.
  */
 export function preferredExecutionProviders(
   env: NodeJS.ProcessEnv = process.env,
@@ -36,7 +36,8 @@ export function preferredExecutionProviders(
 
 /**
  * Creates an ONNX session with WebGPU when available, falling back in-process
- * to CPU if adapter/provider initialization throws a JavaScript error. Native
+ * to CPU if adapter/provider initialization throws a JavaScript error, and
+ * reports the fallback so the server can turn GPU acceleration off. Native
  * crashes are caught one level up by the Go supervisor, which respawns the
  * worker with NEOREAD_ORT_EP=cpu.
  */
@@ -49,6 +50,8 @@ export async function createInferenceSession(
   ) => Promise<ort.InferenceSession> = (path, opts) =>
     ort.InferenceSession.create(path, opts),
   providers: ("webgpu" | "cpu")[] = preferredExecutionProviders(),
+  reportFallback: () => void = () =>
+    process.stdout.write(JSON.stringify({ event: "gpu_fallback" }) + "\n"),
 ): Promise<ort.InferenceSession> {
   try {
     return await create(modelPath, {
@@ -58,9 +61,11 @@ export async function createInferenceSession(
   } catch (error) {
     if (!providers.includes("webgpu")) throw error;
     cpuOnly = true;
-    return create(modelPath, {
+    const session = await create(modelPath, {
       ...options,
       executionProviders: ["cpu"],
     });
+    reportFallback();
+    return session;
   }
 }

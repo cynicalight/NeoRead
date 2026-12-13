@@ -7885,8 +7885,13 @@ export interface components {
             documentId?: string;
         };
         GPUStatus: {
-            /** @description False on Windows without a discrete GPU. */
+            /** @description False on Linux and on Windows without a discrete GPU. */
             supported: boolean;
+            /**
+             * @description Why GPU acceleration is unsupported; absent when supported. Linux reports platform.
+             * @enum {string}
+             */
+            reason?: "platform" | "no_discrete_gpu";
             /** @description Whether PDF layout parsing uses GPU acceleration. */
             enabled: boolean;
             /** @description GPU acceleration was turned off after a GPU failure recovered on CPU; not yet acknowledged. */

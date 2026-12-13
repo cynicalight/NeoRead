@@ -66,13 +66,14 @@ func (s *Server) layoutPanelConfidence() float64 {
 const maxLayoutSkippedPages = 3
 
 // layoutORTProvider picks the provider for a new parse: CPU when forced, on
-// Windows without a discrete GPU, or when the user turned GPU acceleration off.
+// Linux, on Windows without a discrete GPU, or when the user turned GPU
+// acceleration off.
 func (s *Server) layoutORTProvider() string {
 	if os.Getenv("NEOREAD_ORT_EP") == "cpu" {
 		return "cpu"
 	}
-	if found, adapters := detectDiscreteGPU(); !found {
-		if s.gpuAbsenceLogged.CompareAndSwap(false, true) {
+	if supported, reason, adapters := gpuSupport(); !supported {
+		if reason == "no_discrete_gpu" && s.gpuAbsenceLogged.CompareAndSwap(false, true) {
 			s.diagnosticEvent(slog.LevelInfo, "pdf.parse.no_discrete_gpu", "adapters", adapters)
 		}
 		return "cpu"
@@ -89,19 +90,25 @@ func layoutONNXStage(stage string) bool {
 
 // runLayoutWithIdleTimeout retries a run that failed or hung on the GPU once
 // on CPU; when CPU succeeds, GPU acceleration is turned off for later parses.
+// The worker may also fall back on its own when WebGPU session creation
+// throws; a successful parse after that turns GPU acceleration off too.
 func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration) error {
 	skip := []int{}
 	ortProvider := s.layoutORTProvider()
 	fellBack := ""
+	recovered := false
 	for {
 		runID := id()
-		crashed, fallbackCPU, err := s.runLayoutOnce(ctx, runID, d, work, from, to, p, idleTimeout, skip, ortProvider)
+		crashed, fallbackCPU, err := s.runLayoutOnce(ctx, runID, d, work, from, to, p, idleTimeout, skip, ortProvider, &recovered)
 		if fallbackCPU {
 			ortProvider, fellBack = "cpu", runID
 			continue
 		}
 		if crashed == 0 || len(skip) == maxLayoutSkippedPages {
-			if err == nil && fellBack != "" {
+			if err == nil && (fellBack != "" || recovered) {
+				if fellBack == "" {
+					fellBack = runID
+				}
 				s.disableGPUAfterFallback(fellBack, d.ID)
 			}
 			return err
@@ -113,7 +120,8 @@ func (s *Server) runLayoutWithIdleTimeout(ctx context.Context, d Document, work 
 // runLayoutOnce runs the parser process once. crashed is the page whose
 // rendering killed it, or zero for any other outcome; fallbackCPU reports a
 // GPU session/inference failure or timeout that should be retried on CPU.
-func (s *Server) runLayoutOnce(ctx context.Context, runID string, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration, skip []int, ortProvider string) (crashed int, fallbackCPU bool, result error) {
+// recovered is set when the worker itself switched from WebGPU to CPU.
+func (s *Server) runLayoutOnce(ctx context.Context, runID string, d Document, work string, from, to int, p *Processing, idleTimeout time.Duration, skip []int, ortProvider string, recovered *bool) (crashed int, fallbackCPU bool, result error) {
 	started := time.Now()
 	lastStage := "prepare"
 	lastPage := 0
@@ -213,6 +221,13 @@ func (s *Server) runLayoutOnce(ctx context.Context, runID string, d Document, wo
 				"rssBytes", event.RSSBytes, "heapUsedBytes", event.HeapUsedBytes,
 				"externalBytes", event.ExternalBytes, "freeMemoryBytes", event.FreeMemoryBytes,
 				"totalMemoryBytes", event.TotalMemoryBytes)
+			continue
+		case "gpu_fallback":
+			if ortProvider != "cpu" && !*recovered {
+				*recovered = true
+				s.diagnosticEvent(slog.LevelWarn, "pdf.parse.gpu_fallback", "runId", runID, "documentId", d.ID,
+					"reason", "session_error", "stage", lastStage, "page", lastPage)
+			}
 			continue
 		case "scan":
 			if event.validScan() {
