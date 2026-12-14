@@ -1,4 +1,9 @@
-import type { Document, LibraryMode, LibraryPreferences } from "@neoread/core";
+import type {
+  Document,
+  LibraryMode,
+  LibraryPreferences,
+  SmartCategory,
+} from "@neoread/core";
 import { tagKey } from "../library";
 import { categoryParent, inSmartCategory } from "../papers/model";
 import type { WorkbenchDraft } from "./WorkbenchComposer";
@@ -19,7 +24,12 @@ export function mentionAt(text: string, caret: number) {
 }
 
 type Trigger = NonNullable<ReturnType<typeof mentionAt>>;
-type Option = { label: string; kind: string; ids: string[] };
+type Option = {
+  label: string;
+  kind: string;
+  ids: string[];
+  smart?: SmartCategory;
+};
 
 export function mentionOptions(
   documents: Document[],
@@ -32,10 +42,16 @@ export function mentionOptions(
   const query = trigger.tags
     ? tagKey(trigger.query)
     : trigger.query.toLowerCase();
-  const group = (kind: string, label: string, key: string, id: string) => {
+  const group = (
+    kind: string,
+    label: string,
+    key: string,
+    id: string,
+    smart?: SmartCategory,
+  ) => {
     if (!key.includes(query)) return;
-    const name = kind + ":" + key;
-    const option = groups.get(name) ?? { label, kind, ids: [] };
+    const name = kind + ":" + (smart?.id ?? key);
+    const option = groups.get(name) ?? { label, kind, ids: [], smart };
     // One paper may belong to more than one child of the same category.
     if (option.ids.at(-1) !== id) option.ids.push(id);
     groups.set(name, option);
@@ -68,7 +84,7 @@ export function mentionOptions(
         smart.name.toLowerCase().includes(query) &&
         inSmartCategory(doc, smart)
       )
-        group("智能分类", smart.name, smart.name.toLowerCase(), doc.id);
+        group("智能分类", smart.name, smart.name.toLowerCase(), doc.id, smart);
     }
   }
   const categories = [...groups.values()].sort(

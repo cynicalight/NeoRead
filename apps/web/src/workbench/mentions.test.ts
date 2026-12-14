@@ -64,6 +64,22 @@ it("keeps the rest of a sentence when inserting a mention mid-paragraph", () => 
   );
 });
 
+it("keeps equally named smart categories separate by ID and shows their rules", () => {
+  const smartCategories = [
+    { id: "first", name: "Review", tags: ["NLP"] },
+    { id: "second", name: "Review", tags: ["RAG"] },
+    { id: "third", name: "review", tags: ["RAG", "NLP"] },
+  ];
+  const options = mentionOptions(
+    docs,
+    ["papers"],
+    { papers: { smartCategories } },
+    mentionAt("@review", 7)!,
+  );
+  expect(options.map((o) => o.ids)).toEqual([["a", "b"], ["a"], ["a"]]);
+  expect(options.map((o) => o.smart)).toEqual(smartCategories);
+});
+
 it("uses the subcategory preference of each selected library", () => {
   const book = paper({ id: "e", library: "books", folders: ["方法/检索"] });
   const trigger = mentionAt("@方法", 3)!;

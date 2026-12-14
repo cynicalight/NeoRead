@@ -133,10 +133,15 @@ export function useMentions(
         >
           {options.map((option, i) => {
             const disabled = !trigger || !addMention(draft, trigger, option);
+            const rule = option.smart && "#" + option.smart.tags.join(" #");
             return (
               <div
                 role="option"
-                key={option.kind + option.label + option.ids[0]}
+                key={
+                  option.smart
+                    ? "smart:" + option.smart.id
+                    : option.kind + option.label + option.ids[0]
+                }
                 id={id + "-" + i}
                 aria-selected={i === active}
                 aria-disabled={disabled}
@@ -146,7 +151,12 @@ export function useMentions(
                 onClick={() => choose(i)}
                 className="flex min-h-8 cursor-default items-center gap-2 rounded-md px-2 py-1 text-sm aria-selected:bg-accent aria-disabled:text-muted-foreground"
               >
-                <span className="truncate">{option.label}</span>
+                <span className="truncate" title={rule}>
+                  {option.label}
+                  {rule && (
+                    <span className="ml-2 text-xs text-muted-foreground">{rule}</span>
+                  )}
+                </span>
                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                   {t(option.kind)}{" "}
                   {option.ids.length > 1 && t("· {{total}} 份", { total: option.ids.length })}
