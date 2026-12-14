@@ -1056,6 +1056,22 @@ export function LiveWorkbench({
             retry={artifacts.refresh}
             selectedId={view.id}
             onSelect={(id) => setView({ kind: "artifacts", id })}
+            onDeleted={({ id, messageId }) => {
+              artifacts.update((items) => items.filter((item) => item.id !== id));
+              setView((current) =>
+                current.kind === "artifacts" && current.id === id
+                  ? { kind: "artifacts" }
+                  : current,
+              );
+              if (messageId) {
+                setReportApprovals((previous) => {
+                  const approval = previous[messageId];
+                  return approval && "snapshot" in approval && approval.snapshot.id === id
+                    ? { ...previous, [messageId]: undefined }
+                    : previous;
+                });
+              }
+            }}
             onOpenThread={(target) => void openThreadTarget(target)}
           />
         ) : current && session ? (
@@ -1477,7 +1493,7 @@ function WorkbenchTurnExtras({
       ? folderApproval.plan
       : message.workbenchFolderPlan;
   const saved =
-    !!draft?.published || items.some((item) => item.kind === "markdown");
+    (!artifacts && !!draft?.published) || items.some((item) => item.kind === "markdown");
   if (!draft && !folderPlan && !items.length) return null;
   return (
     <>

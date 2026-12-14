@@ -6685,6 +6685,14 @@
             }
           }
         },
+        "delete": {
+          "summary": "Delete one saved Markdown report without changing its source",
+          "responses": {
+            "204": {"description": "Report deleted"},
+            "404": {"$ref": "#/components/responses/WorkbenchError"},
+            "default": {"$ref": "#/components/responses/WorkbenchError"}
+          }
+        },
         "patch": {
           "summary": "Edit the body of a saved Markdown report without changing its origin",
           "requestBody": {
@@ -8029,6 +8037,9 @@
                 "type": "string"
               },
               "workspaceId": {
+                "type": "string"
+              },
+              "sessionTitle": {
                 "type": "string"
               },
               "workspaceName": {

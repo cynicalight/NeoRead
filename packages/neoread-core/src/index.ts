@@ -1229,6 +1229,7 @@ export interface WorkbenchArtifact {
   automationRunId?: string;
   workspaceId?: string;
   workspaceName?: string;
+  sessionTitle?: string;
   filename?: string;
   mediaType?: string;
   size?: number;

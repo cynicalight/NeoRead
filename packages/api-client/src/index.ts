@@ -989,6 +989,8 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(changes),
     }),
+  deleteWorkbenchReport: (id: string): Promise<void> =>
+    request<undefined>(artifactPath(id), { method: "DELETE" }),
   workbenchArtifactFile: async (id: string, signal?: AbortSignal) => {
     const response = await diagnosticFetch(`${artifactPath(id)}/file`, {
       headers: { Authorization: `Bearer ${sessionToken}` },

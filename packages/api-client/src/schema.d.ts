@@ -6198,7 +6198,29 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete one saved Markdown report without changing its source */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    artifact: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["WorkbenchError"];
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
         options?: never;
         head?: never;
         /** Edit the body of a saved Markdown report without changing its origin */
@@ -7416,6 +7438,7 @@ export interface components {
             automationId?: string;
             automationRunId?: string;
             workspaceId?: string;
+            sessionTitle?: string;
             workspaceName?: string;
             filename?: string;
             mediaType?: string;
