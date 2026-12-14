@@ -37,6 +37,21 @@ it("uses the S label, else the raw search blockId, as the citation key", () => {
     "c41151675761-182",
   ]);
 });
+it("does not turn attached file text into book excerpts or lose explicit quotes", () => {
+  const message = {
+    attachments: [
+      { id: "local-abc", label: "file", page: 0, caption: "memo.txt" },
+    ],
+    context: "File contents",
+  };
+  expect(referenceCards(message, [])).toEqual([]);
+  const references = [
+    { text: "Book quote", location: { type: "pdf" as const, page: 3 } },
+  ];
+  expect(
+    referenceCards({ ...message, references }, []).map((card) => card.text),
+  ).toEqual(["Book quote"]);
+});
 it("splits legacy context into compact entries without inventing historical locations", () => {
   const cards = referenceCards(
     { context: "First statement. ".repeat(50) + "\n\nA second paragraph." },
