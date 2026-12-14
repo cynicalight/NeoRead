@@ -28,7 +28,7 @@ export type ChatInput = {
   prompt: string;
   context: string;
   references: SourceReference[];
-  attachments: ImageAttachment[];
+  attachments: (ImageAttachment & { file?: File })[];
 };
 /**
  * Passages the current attempt of an unsaved answer has actually read. `keys`

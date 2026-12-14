@@ -53,6 +53,7 @@ vi.mock("@neoread/api", async (importOriginal) => {
       workbenchArtifact: vi.fn(),
       workbenchArtifactFile: vi.fn(),
       saveWorkbenchArtifact: vi.fn(),
+      deleteWorkbenchReport: vi.fn(),
       workbenchAutomations: vi.fn(async () => []),
       createWorkbenchAutomation: vi.fn(),
       workbenchAutomationRuns: vi.fn(async () => []),
@@ -74,7 +75,7 @@ vi.mock("../chat/MessageMarkdown", () => ({
   MessageMarkdown: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 
-function workbenchScenario(scenario: "create" | "report" | "sidebar" | "activity") {
+function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" | "activity") {
   vi.clearAllMocks();
   const previousReader = useReaderStore.getState();
   const sessionId = `global-ui-${scenario}`;
@@ -225,6 +226,23 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar" | "activity
       return report;
     });
   vi.mocked(api.workbenchArtifact).mockResolvedValue(report);
+  if (scenario === "resave") {
+    transcript.push({
+      id: "revised-report", documentId: "", sessionId, role: "assistant",
+      content: "请审阅报告。", workbenchReportDraft: revisedDraft, createdAt: "",
+    });
+    const other = { ...report, id: "other", title: "另一份报告", messageId: "global-answer" };
+    const list = vi.mocked(api.workbenchArtifacts).mockResolvedValue([other]);
+    let saves = 0;
+    vi.mocked(api.saveWorkbenchArtifact).mockReset().mockImplementation(async () => {
+      const saved = { ...report, id: `saved-${++saves}` };
+      list.mockResolvedValue([saved, other]);
+      return saved;
+    });
+    vi.mocked(api.deleteWorkbenchReport).mockReset()
+      .mockRejectedValueOnce(new Error("删除失败"))
+      .mockImplementation(async () => { list.mockResolvedValue([other]); });
+  }
   vi.mocked(api.updateChatSession).mockImplementation(
     async (_id, sessionId, patch) => updateCatalogSession(sessionId, (current) => ({
       ...current,
@@ -689,6 +707,43 @@ it("steers an active report revision and only saves the latest approved draft", 
   });
   expect(host.querySelector('[aria-label="产出预览"]')?.textContent).toContain(revisedDraft.content);
   expect(host.querySelector('[aria-label="产出预览"]')?.textContent).not.toContain("保存");
+});
+
+it("allows saving the same draft again only after its report is deleted without reloading", async () => {
+  const { button, click, approval, review, sessionId, mount } = workbenchScenario("resave");
+  await mount();
+  await click("查看工作区");
+  await click("确认保存");
+  expect(review("revised-report").textContent).toContain("已保存报告");
+  await click("产出");
+  await click("删除报告「工作区检查报告」");
+  await click("取消");
+  expect(api.deleteWorkbenchReport).not.toHaveBeenCalled();
+  await click("删除报告「工作区检查报告」");
+  await click("删除报告");
+  expect(document.querySelector('[role="alertdialog"] [role="alert"]')?.textContent).toContain("无法删除报告");
+  await click("取消");
+  await click("查看工作区");
+  expect(approval("revised-report")).toBeUndefined();
+  expect(review("revised-report").textContent).toContain("已保存报告");
+
+  await click("产出");
+  await click("删除报告「工作区检查报告」");
+  await click("删除报告");
+  expect(button("工作区检查报告")).toBeUndefined();
+  expect(button("另一份报告")).toBeDefined();
+  await click("查看工作区");
+  const saveAgain = approval("revised-report")!;
+  await act(async () => {
+    saveAgain.click();
+    saveAgain.click();
+  });
+  expect(api.saveWorkbenchArtifact).toHaveBeenCalledTimes(2);
+  expect(api.saveWorkbenchArtifact).toHaveBeenLastCalledWith(sessionId, "revised-report");
+  expect(review("revised-report").textContent).toContain("已保存报告");
+  await click("产出");
+  expect(button("工作区检查报告")).toBeDefined();
+  expect(button("另一份报告")).toBeDefined();
 });
 
 it("preserves workspace navigation and report provenance through archive and restore", async () => {

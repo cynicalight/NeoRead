@@ -8,26 +8,6 @@ import (
 	"slices"
 )
 
-func (s *Server) startWorkbenchChat(w http.ResponseWriter, r *http.Request, provider, prompt, userID, skillName string, search *bool, libraries, documentIDs []string) {
-	if err := s.validateWorkbenchScope(libraries, documentIDs); err != nil {
-		fail(w, 400, err.Error())
-		return
-	}
-	skill, ok := s.resolveRequestedSkill(w, r, skillName)
-	if !ok {
-		return
-	}
-	config, webSearch, ok := s.chatAdmission(w, r, provider, search, nil)
-	if !ok {
-		return
-	}
-	user := Message{ID: userID, Role: "user", Content: prompt, WebSearch: webSearch, Libraries: libraries, DocumentIDs: documentIDs}
-	if skill != nil {
-		user.Skill = skill.name
-	}
-	s.startSessionChat(w, r, Document{}, config, user, nil, "", skill)
-}
-
 func (s *Server) validateWorkbenchScope(libraries, documentIDs []string) error {
 	if libraries != nil && (len(libraries) == 0 || len(libraries) > 2) || documentIDs != nil && (len(documentIDs) == 0 || len(documentIDs) > 32) {
 		return errors.New("工作台资料范围无效")

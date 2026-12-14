@@ -90,6 +90,15 @@ export function useWorkbenchFeed<T>(
     data: feed?.key === key ? feed?.data : undefined,
     error: feed?.key === key ? feed?.error : undefined,
     refresh: useCallback(() => setRevision((value) => value + 1), []),
+    update: (change: (data: T) => T) => {
+      setFeed((current) =>
+        current?.key === key && current?.data !== undefined
+          ? { ...current, data: change(current.data) }
+          : current,
+      );
+      // Cancel older polls and reconcile with the committed server state.
+      setRevision((value) => value + 1);
+    },
   };
 }
 

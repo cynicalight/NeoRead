@@ -16,6 +16,7 @@ vi.mock("@neoread/api", async (importOriginal) => {
       ...original.api,
       workbenchArtifact: vi.fn(),
       updateWorkbenchArtifact: vi.fn(),
+      deleteWorkbenchReport: vi.fn(),
     },
   };
 });
@@ -35,6 +36,7 @@ const report = {
   chatRunId: "source-run",
   workspaceId: "research",
   workspaceName: "研究工作区",
+  sessionTitle: "论文整理",
   available: true,
   content: "初版报告正文",
   revision: "initial-revision",
@@ -89,6 +91,7 @@ async function openOutput(output: WorkbenchArtifactDetail) {
         retry={() => {}}
         selectedId={output.id}
         onSelect={() => {}}
+        onDeleted={() => {}}
         onOpenThread={onOpenThread}
       />,
     );
@@ -219,6 +222,41 @@ it("preserves a conflicting automation draft until a confirmed reload succeeds",
   expect(preview().textContent).toContain("基于最新版本编辑");
 });
 
+it("shows the two origin names separately from the automation badge and keeps missing sources visible", async () => {
+  const automated = { ...report, id: "auto", source: "automation" as const, title: "每日简报", sessionTitle: "每天阅读" };
+  const missing = { ...report, id: "old", title: "旧报告", sessionTitle: undefined, workspaceId: undefined, workspaceName: undefined };
+  await act(async () => root.render(
+    <WorkbenchArtifacts items={[report, automated, missing]} retry={vi.fn()} onSelect={vi.fn()} onDeleted={vi.fn()} onOpenThread={vi.fn()} />,
+  ));
+  expect(button(report.title, host)?.textContent).toContain("研究工作区 / 论文整理");
+  expect(button(report.title, host)?.textContent).not.toContain("自动任务");
+  expect(button(automated.title, host)?.textContent).toContain("研究工作区 / 每天阅读自动任务");
+  expect(button(automated.title, host)?.querySelector("time")?.dateTime).toBe(report.createdAt);
+  expect(button(missing.title, host)?.textContent).toContain("未关联工作区 / 来源对话不可用");
+});
+
+it("leaves the preview intact on cancel or failure, and reports only the confirmed deletion", async () => {
+  const onDeleted = vi.fn();
+  const remove = vi.mocked(api.deleteWorkbenchReport);
+  remove.mockRejectedValueOnce(new Error("storage")).mockResolvedValueOnce(undefined);
+  detail.mockResolvedValue(report);
+  await act(async () => root.render(
+    <WorkbenchArtifacts items={[report]} selectedId={report.id} retry={vi.fn()} onSelect={vi.fn()} onDeleted={onDeleted} onOpenThread={vi.fn()} />,
+  ));
+  await vi.waitFor(() => expect(preview().textContent).toContain(report.content));
+  await click("删除报告「研究报告」", host);
+  await click("取消", confirm());
+  expect(remove).not.toHaveBeenCalled();
+  await click("删除报告「研究报告」", host);
+  await click("删除报告", confirm());
+  expect(confirm().querySelector('[role="alert"]')?.textContent).toContain("无法删除报告");
+  expect(preview().textContent).toContain(report.content);
+  expect(onDeleted).not.toHaveBeenCalled();
+  await click("删除报告", confirm());
+  expect(remove.mock.calls).toEqual([[report.id], [report.id]]);
+  expect(onDeleted).toHaveBeenCalledExactlyOnceWith(report);
+});
+
 it("does not expose the report editor for a workspace file", async () => {
   await openOutput({
     ...report,
@@ -230,4 +268,5 @@ it("does not expose the report editor for a workspace file", async () => {
   });
   expect(button("保存文件副本", preview())).toBeDefined();
   expect(button("编辑报告", preview())).toBeUndefined();
+  expect(button("删除报告「研究报告」", host)).toBeUndefined();
 });

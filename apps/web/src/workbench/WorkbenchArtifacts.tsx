@@ -15,6 +15,7 @@ import {
   File,
   FileText,
   Pencil,
+  Trash2,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -30,6 +31,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@neoread/ui/components/alert-dialog";
+import { Badge } from "@neoread/ui/components/badge";
 import { Button } from "@neoread/ui/components/button";
 import {
   Dialog,
@@ -111,12 +113,47 @@ export function ArtifactLink({
   );
 }
 
+function reportWorkspace(item: WorkbenchArtifact) {
+  return (
+    item.workspaceName?.trim() ||
+    (item.workspaceId ? t("未命名工作区") : t("未关联工作区"))
+  );
+}
+
+function ReportSource({ item }: { item: WorkbenchArtifact }) {
+  const workspace = reportWorkspace(item);
+  const session = item.sessionTitle?.trim() || t("来源对话不可用");
+  return (
+    <>
+      <span
+        className="flex min-w-0 max-w-full items-center gap-1"
+        title={`${workspace} / ${session}`}
+      >
+        <span className="truncate">{workspace}</span>
+        {" / "}
+        <span className="truncate">{session}</span>
+      </span>
+      {(item.source === "automation" ||
+        item.automationId ||
+        item.automationRunId) && (
+        <Badge
+          variant="secondary"
+          className="h-4 rounded px-1 text-[10px] font-normal"
+        >
+          {t("自动任务")}
+        </Badge>
+      )}
+    </>
+  );
+}
+
 export function WorkbenchArtifacts({
   items,
   error,
   retry,
   selectedId,
   onSelect,
+  onDeleted,
   onOpenThread,
 }: {
   items?: WorkbenchArtifact[];
@@ -124,12 +161,16 @@ export function WorkbenchArtifacts({
   retry: () => void;
   selectedId?: string;
   onSelect: (id?: string) => void;
+  onDeleted: (item: WorkbenchArtifact) => void;
   onOpenThread: (target: WorkbenchThreadTarget) => void;
 }) {
   const [workspace, setWorkspace] = useState("all");
   const [source, setSource] = useState("all");
   const [kind, setKind] = useState<"all" | "markdown" | "file">("all");
   const [search, setSearch] = useState("");
+  const [removing, setRemoving] = useState<WorkbenchArtifact>();
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const selectedRow = useRef<HTMLButtonElement>(null);
   const summaryId = useId();
@@ -137,11 +178,7 @@ export function WorkbenchArtifacts({
   const workspaces = useMemo(() => {
     const names = new Map<string, string>();
     for (const item of items ?? []) {
-      names.set(
-        item.workspaceId ?? unassignedWorkspace,
-        item.workspaceName ??
-          (item.workspaceId ? t("未命名工作区") : t("未关联工作区")),
-      );
+      names.set(item.workspaceId ?? unassignedWorkspace, reportWorkspace(item));
     }
     return [...names];
   }, [items]);
@@ -156,6 +193,30 @@ export function WorkbenchArtifacts({
         item.title.toLowerCase().includes(query) ||
         item.filename?.toLowerCase().includes(query)),
   );
+  const deleteReport = async () => {
+    if (!removing || deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await api.deleteWorkbenchReport(removing.id);
+      onDeleted(removing);
+      setRemoving(undefined);
+      if (
+        workspace !== "all" &&
+        !items?.some(
+          (item) =>
+            item.id !== removing.id &&
+            (item.workspaceId ?? unassignedWorkspace) === workspace,
+        )
+      )
+        setWorkspace("all");
+      requestAnimationFrame(() => searchInput.current?.focus());
+    } catch {
+      setDeleteError(t("无法删除报告，请重试。"));
+    } finally {
+      setDeleting(false);
+    }
+  };
   const closePreview = () => {
     const row = selectedRow.current;
     onSelect();
@@ -240,10 +301,13 @@ export function WorkbenchArtifacts({
             {filtered?.map((item) => {
               const selected = selectedId === item.id;
               const descriptionId = `${summaryId}-${item.id}`;
-              const sourceLabel = artifactSourceLabel()[item.source];
-              const Icon = item.kind === "markdown" ? FileText : File;
+              const report = item.kind === "markdown";
+              const Icon = report ? FileText : File;
               return (
-                <li key={item.id}>
+                <li
+                  key={item.id}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center"
+                >
                   <Button
                     ref={selected ? selectedRow : undefined}
                     variant={selected ? "secondary" : "ghost"}
@@ -258,7 +322,7 @@ export function WorkbenchArtifacts({
                       className="text-muted-foreground"
                       aria-hidden="true"
                     />
-                    <span className="workbench-catalog-row-copy">
+                    <span className="workbench-catalog-row-copy grid-cols-1">
                       <span className="truncate" title={item.title}>
                         {item.title}
                       </span>
@@ -266,9 +330,15 @@ export function WorkbenchArtifacts({
                         className="workbench-catalog-row-summary"
                         id={descriptionId}
                       >
-                        {sourceLabel && <span>{sourceLabel}</span>}
-                        {item.workspaceName && (
-                          <span>{item.workspaceName}</span>
+                        {report ? (
+                          <ReportSource item={item} />
+                        ) : (
+                          <>
+                            <span>{artifactSourceLabel()[item.source]}</span>
+                            {item.workspaceName && (
+                              <span>{item.workspaceName}</span>
+                            )}
+                          </>
                         )}
                         <time dateTime={item.createdAt}>
                           {deliveryTime(item.createdAt)}
@@ -276,12 +346,63 @@ export function WorkbenchArtifacts({
                       </span>
                     </span>
                   </Button>
+                  {report && (
+                    <Button
+                      variant="destructive-ghost"
+                      size="icon-sm"
+                      aria-label={t("删除报告「{{title}}」", {
+                        title: item.title,
+                      })}
+                      title={t("删除报告")}
+                      onClick={() => setRemoving(item)}
+                    >
+                      <Trash2 />
+                    </Button>
+                  )}
                 </li>
               );
             })}
           </ul>
         </div>
       </div>
+      <AlertDialog
+        open={!!removing}
+        onOpenChange={(open) => {
+          if (!open && !deleting) {
+            setRemoving(undefined);
+            setDeleteError("");
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("删除报告？")}</AlertDialogTitle>
+            <AlertDialogDescription className="[overflow-wrap:anywhere]">
+              {t(
+                "将永久删除「{{title}}」。来源对话、工作区和自动任务会保留。",
+                {
+                  title: removing?.title ?? "",
+                },
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteError && <DeliveryError error={deleteError} />}
+          <AlertDialogFooter variant="action">
+            <AlertDialogCancel disabled={deleting}>
+              {t("取消")}
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleting}
+              onClick={(event) => {
+                event.preventDefault();
+                void deleteReport();
+              }}
+            >
+              {t("删除报告")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       {selectedId && (
         <ArtifactPreview
           key={selectedId}
