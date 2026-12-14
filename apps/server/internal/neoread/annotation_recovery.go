@@ -342,6 +342,13 @@ func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m 
 		if p.BlockID == part.BlockID && p.SourceHash == part.SourceHash {
 			return p, true
 		}
+		// A virtually joined paragraph is saved per member block; a mark
+		// on one member matches that member's own row identity (#400).
+		for _, unit := range p.units() {
+			if unit.BlockID == part.BlockID && unit.SourceHash == part.SourceHash {
+				return translationParagraph{BlockID: unit.BlockID, SourceHash: unit.SourceHash, Source: unit.Source}, true
+			}
+		}
 	}
 	// A layout can renumber blocks. Only exact source evidence on the original
 	// page/chapter may establish a replacement; fuzzy targets never pick a block.
