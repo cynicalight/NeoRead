@@ -978,3 +978,42 @@ it("shows each older stopped turn's output without overriding a saved answer", a
   expect(saved?.textContent).toContain("Actual saved answer");
   expect(host.textContent).not.toContain("Superseded partial answer");
 });
+
+it("keeps context details and the next-turn compression control behind the percentage", async () => {
+  session = new ChatSession("doc", {
+    messages: async () => [
+      {
+        id: "answer",
+        documentId: "doc",
+        role: "assistant",
+        content: "answer",
+        createdAt: "2026-12-14",
+        contextUsage: { tokens: 500, contextWindow: 2000 },
+      },
+    ],
+    stream: async () => {},
+  });
+  await session.load();
+  await act(async () =>
+    root.render(
+      <AssistantPanel
+        session={session}
+        empty={null}
+        extras={() => null}
+        references={() => null}
+        onRegenerate={() => {}}
+      />,
+    ),
+  );
+  const trigger = button("25%")!;
+  expect(trigger.querySelector("svg")).toBeTruthy();
+  expect(host.textContent).not.toContain("下次发送前压缩");
+  await act(async () => trigger.click());
+  const toggle = document.querySelector<HTMLButtonElement>(
+    'button[aria-pressed="false"]',
+  )!;
+  expect(toggle.textContent).toBe("下次发送前压缩");
+  await act(async () => toggle.click());
+  expect(toggle.textContent).toBe("取消压缩");
+  expect(session.getSnapshot().compactBeforeSend).toBe(true);
+});

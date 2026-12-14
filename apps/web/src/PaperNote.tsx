@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import {
   useEffect,
   useMemo,
@@ -21,13 +22,13 @@ import { getPaperNote } from "./paper-note-state";
 import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
 import { appendNoteMarkdown } from "./note-images";
 
-const statusLabels = {
-  loading: "读取中…",
-  "load-error": "读取失败",
-  dirty: "待保存",
-  saving: "保存中…",
-  saved: "已保存",
-};
+const statusLabels = () => ({
+  loading: t("读取中…"),
+  "load-error": t("读取失败"),
+  dirty: t("待保存"),
+  saving: t("保存中…"),
+  saved: t("已保存"),
+});
 
 export function PaperNote({
   documentId,
@@ -59,11 +60,14 @@ export function PaperNote({
     () =>
       registerTabCloseGuard(documentId, () =>
         note.getSnapshot().status === "saving"
-          ? { blocked: true, message: "论文笔记正在保存，请保存完成后再关闭。" }
+          ? {
+              blocked: true,
+              message: t("论文笔记正在保存，请保存完成后再关闭。"),
+            }
           : uploads.current
-            ? { message: "论文笔记中的图片仍在上传，关闭后可能丢失。" }
+            ? { message: t("论文笔记中的图片仍在上传，关闭后可能丢失。") }
             : note.hasPending()
-              ? { message: "论文笔记还有未保存的修改，关闭后可能丢失。" }
+              ? { message: t("论文笔记还有未保存的修改，关闭后可能丢失。") }
               : null,
       ),
     [documentId, note],
@@ -90,7 +94,10 @@ export function PaperNote({
       {error ? (
         <>
           <span role="alert">
-            {statusLabels[status]}：{error}
+            {t("{{status}}：{{error}}", {
+              status: statusLabels()[status],
+              error,
+            })}
           </span>
           <Button
             variant="link"
@@ -101,11 +108,11 @@ export function PaperNote({
               )
             }
           >
-            重试
+            {t("重试")}
           </Button>
         </>
       ) : (
-        statusLabels[status]
+        statusLabels()[status]
       )}
     </div>
   );
@@ -114,7 +121,7 @@ export function PaperNote({
       size="xs"
       variant="ghost"
       disabled={unavailable || !digest}
-      title={digest ? undefined : "所有批注都已摘录"}
+      title={digest ? undefined : t("所有批注都已摘录")}
       onClick={() => {
         note.edit(
           body.trimEnd() ? `${body.trimEnd()}\n\n${digest}\n` : `${digest}\n`,
@@ -123,7 +130,7 @@ export function PaperNote({
       }}
     >
       <ListPlus />
-      摘录批注
+      {t("摘录批注")}
     </Button>
   );
   return (
@@ -153,8 +160,8 @@ export function PaperNote({
                       ref={expandButton}
                       variant="ghost"
                       size="icon-xs"
-                      aria-label="展开论文笔记"
-                      title="展开编辑"
+                      aria-label={t("展开论文笔记")}
+                      title={t("展开编辑")}
                     />
                   }
                 >
@@ -163,8 +170,8 @@ export function PaperNote({
                 <Button
                   size="icon-sm"
                   className="rounded-full"
-                  aria-label="保存"
-                  title="保存"
+                  aria-label={t("保存")}
+                  title={t("保存")}
                   disabled={unavailable}
                   onClick={save}
                 >
@@ -178,7 +185,7 @@ export function PaperNote({
       </div>
       <DialogContent className="paper-note-dialog" finalFocus={expandButton}>
         <DialogHeader>
-          <DialogTitle>论文笔记</DialogTitle>
+          <DialogTitle>{t("论文笔记")}</DialogTitle>
         </DialogHeader>
         {expanded && active && (
           <PaperNoteRichEditor
@@ -195,8 +202,8 @@ export function PaperNote({
                 <Button
                   size="icon-sm"
                   className="rounded-full"
-                  aria-label="保存并收起"
-                  title="保存并收起"
+                  aria-label={t("保存并收起")}
+                  title={t("保存并收起")}
                   onClick={() => {
                     save();
                     setExpanded(false);

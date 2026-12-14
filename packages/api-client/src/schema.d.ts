@@ -2911,6 +2911,84 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/gpu": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read whether PDF layout parsing may and does use GPU acceleration, and whether an automatic switch to CPU awaits acknowledgement. */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description GPU acceleration status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GPUStatus"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** @description Turn GPU acceleration on or off, or acknowledge the automatic switch to CPU. Enabling without a discrete GPU on Windows returns 409. Turning it on or off also acknowledges the notice. */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["GPUAction"];
+                };
+            };
+            responses: {
+                /** @description Updated GPU acceleration status */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["GPUStatus"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings": {
         parameters: {
             query?: never;
@@ -6953,7 +7031,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm and apply the exact library folder plan saved on a Workbench assistant message */
+        /** Confirm and apply the exact library plan saved on a Workbench assistant message */
         post: {
             parameters: {
                 query?: never;
@@ -7291,7 +7369,7 @@ export interface components {
         ChatLibraries: ("books" | "papers")[];
         /** @description Documents selected for a document-free question, persisted in canonical order. */
         ChatDocumentIds: string[];
-        /** @description Canonical, user-reviewable folder changes from one completed Workbench turn. */
+        /** @description Canonical, user-reviewable library changes from one completed Workbench turn. Folder deletion and paper trash are each separate from all other actions. */
         WorkbenchFolderPlan: {
             /** @enum {string} */
             library: "books" | "papers";
@@ -7305,6 +7383,17 @@ export interface components {
                 /** @description Folder memberships verified at staging time. */
                 before: string[];
             }[];
+            deleteFolders?: {
+                path: string;
+                documentCount: number;
+            }[];
+            trashPapers?: {
+                documentId: string;
+                title: string;
+                createdAt: string;
+            }[];
+            /** @description Server-generated opaque fingerprint of a folder deletion preview. */
+            deletionSnapshot?: string;
             /** Format: date-time */
             appliedAt?: string;
         };
@@ -7802,6 +7891,23 @@ export interface components {
             action: "download" | "use-system" | "use-paddle" | "dismiss";
             /** @description Required for dismiss. */
             documentId?: string;
+        };
+        GPUStatus: {
+            /** @description False on Linux and on Windows without a discrete GPU. */
+            supported: boolean;
+            /**
+             * @description Why GPU acceleration is unsupported; absent when supported. Linux reports platform.
+             * @enum {string}
+             */
+            reason?: "platform" | "no_discrete_gpu";
+            /** @description Whether PDF layout parsing uses GPU acceleration. */
+            enabled: boolean;
+            /** @description GPU acceleration was turned off after a GPU failure recovered on CPU; not yet acknowledged. */
+            notice: boolean;
+        };
+        GPUAction: {
+            /** @enum {string} */
+            action: "enable" | "disable" | "dismiss";
         };
         Settings: {
             [key: string]: unknown;

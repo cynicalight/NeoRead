@@ -12,17 +12,19 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@neoread/ui/components/collapsible";
+import { t } from "../i18n";
 import { openExternalLink } from "../reading-links";
 import { LibraryResourceLinks } from "./LibraryResourceLinks";
 
-const states = {
-  running: "运行中",
-  completed: "完成",
-  failed: "失败",
-  cancelled: "已取消",
-  unavailable: "无法读取",
-  deferred: "待重试",
-} as const;
+const stateLabel = (status: ToolActivity["status"]) =>
+  ({
+    running: t("运行中"),
+    completed: t("完成"),
+    failed: t("失败"),
+    cancelled: t("已取消"),
+    unavailable: t("无法读取"),
+    deferred: t("待重试"),
+  })[status];
 
 function displayJSON(value: string) {
   try {
@@ -48,7 +50,8 @@ function requestedTarget(work: WorkToolTrace) {
       if (typeof args[key] === "string" && args[key].trim())
         return args[key] as string;
     }
-    if (Array.isArray(args.pages)) return `第 ${args.pages.join("、")} 页`;
+    if (Array.isArray(args.pages))
+      return t("第 {{pages}} 页", { pages: args.pages.join(t("、")) });
   } catch {
     // The request preview can end before the JSON does.
   }
@@ -79,7 +82,8 @@ function DiffLines({ lines }: { lines: string[] }) {
 function resultPreview(result: string): { text?: string; facts?: string[] } {
   try {
     const value: unknown = JSON.parse(result);
-    if (Array.isArray(value)) return { facts: [`${value.length} 项`] };
+    if (Array.isArray(value))
+      return { facts: [t("{{count}} 项", { count: value.length })] };
     if (typeof value === "string") return { text: value };
     if (!value || typeof value !== "object") return { text: result };
     for (const key of ["content", "excerpt", "text"]) {
@@ -90,10 +94,11 @@ function resultPreview(result: string): { text?: string; facts?: string[] } {
       facts: Object.entries(value)
         .slice(0, 3)
         .map(([key, field]) => {
-          if (Array.isArray(field)) return `${key} · ${field.length} 项`;
+          if (Array.isArray(field))
+            return `${key} · ${t("{{count}} 项", { count: field.length })}`;
           if (typeof field === "number") return `${key} · ${field}`;
           if (typeof field === "boolean")
-            return `${key} · ${field ? "是" : "否"}`;
+            return `${key} · ${field ? t("是") : t("否")}`;
           return key;
         }),
     };
@@ -220,17 +225,17 @@ export function WorkToolCard({
         </div>
       )}
       {previewRows.length > 0 && !tool.resources?.length && (
-        <ToolSection title={shell ? "输出" : "结果"} preview>
+        <ToolSection title={shell ? t("输出") : t("结果")} preview>
           {previewRows.join("\n")}
         </ToolSection>
       )}
       {diffRows.length > 0 && (
-        <ToolSection title="改动" preview>
+        <ToolSection title={t("改动")} preview>
           <DiffLines lines={diffRows} />
         </ToolSection>
       )}
       {!!result?.facts?.length && !tool.resources?.length && (
-        <ToolSection title="结果" preview>
+        <ToolSection title={t("结果")} preview>
           {result.facts.join(" · ")}
         </ToolSection>
       )}
@@ -256,25 +261,29 @@ export function WorkToolCard({
           </p>
         )}
         {work.output && (
-          <ToolSection title={running ? "实时输出" : "输出"}>
+          <ToolSection title={running ? t("实时输出") : t("输出")}>
             {work.output}
           </ToolSection>
         )}
         {work.diff && (
-          <ToolSection title="文件改动">
+          <ToolSection title={t("文件改动")}>
             <DiffLines lines={work.diff.split("\n")} />
           </ToolSection>
         )}
         {work.result && (
-          <ToolSection title="结果">{displayJSON(work.result)}</ToolSection>
+          <ToolSection title={t("结果")}>
+            {displayJSON(work.result)}
+          </ToolSection>
         )}
         {work.request && (
-          <ToolSection title="参数">
+          <ToolSection title={t("参数")}>
             {displayJSON(work.request)}
           </ToolSection>
         )}
         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-2.5 pb-1 pt-0.5 text-[11px] text-muted-foreground">
-          <span>{work.engine === "go" ? "NeoRead 工具" : "内置工具"}</span>
+          <span>
+            {work.engine === "go" ? t("NeoRead 工具") : t("内置工具")}
+          </span>
           {tool.url && /^https?:\/\//i.test(tool.url) && (
             <a
               className="text-current underline underline-offset-2"
@@ -286,7 +295,7 @@ export function WorkToolCard({
                 void openExternalLink(event.currentTarget.href);
               }}
             >
-              打开网页
+              {t("打开网页")}
             </a>
           )}
         </div>
@@ -295,8 +304,10 @@ export function WorkToolCard({
         className={`relative -mb-2 ml-2 flex w-fit max-w-[calc(100%_-_1rem)] flex-wrap items-center gap-x-1.5 bg-background px-1.5 text-[11px] leading-4 tabular-nums [&_svg]:size-3 ${failed ? "text-destructive" : "text-muted-foreground"}`}
       >
         <span aria-hidden="true">{statusIcon}</span>
-        <span>{states[tool.status]}</span>
-        {work.exitCode !== undefined && <span>· 退出码 {work.exitCode}</span>}
+        <span>{stateLabel(tool.status)}</span>
+        {work.exitCode !== undefined && (
+          <span>· {t("退出码 {{code}}", { code: work.exitCode })}</span>
+        )}
       </div>
     </Collapsible>
   );

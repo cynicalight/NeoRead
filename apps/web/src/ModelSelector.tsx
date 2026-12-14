@@ -26,19 +26,21 @@ import {
 import { useReaderStore } from "./store";
 import { ProviderIcon } from "./ProviderIdentity";
 import { toast } from "sonner";
+import { t } from "./i18n";
 
 export const efforts: ReasoningEffort[] = ["low", "medium", "high", "max"];
 // Base UI emits a scalar for a single-thumb pointer interaction, even when
 // the controlled value is a one-element array. Keyboard input can emit an array.
 const effortFromSlider = (value: number | readonly number[]) =>
   efforts[typeof value === "number" ? value : value[0]!]!;
-const effortLabels: Record<ReasoningEffort, string> = {
-  low: "低",
-  medium: "中",
-  high: "高",
-  max: "最高",
-};
-export const effortLabel = (value: ReasoningEffort) => effortLabels[value];
+// Effort levels stay in English in every language, as the model vendors name them.
+const effortLabels = (): Record<ReasoningEffort, string> => ({
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  max: "Max",
+});
+export const effortLabel = (value: ReasoningEffort) => effortLabels()[value];
 // Use the same GPT label before and after the SDK catalog arrives.
 export const modelDisplayName = (id: string, name = id) =>
   /^gpt-\d/i.test(id)
@@ -179,7 +181,7 @@ export function ModelSelector({
       const latest = await api.aiConfig();
       if (latest.primary !== provider) {
         setAIConfig(latest);
-        throw new Error("AI 连接已改变，请重新选择模型");
+        throw new Error(t("AI 连接已改变，请重新选择模型"));
       }
       setAIConfig(
         await api.saveAIConfig({
@@ -214,7 +216,7 @@ export function ModelSelector({
           (latest.models[provider] ?? "") !== configuredModel
         ) {
           setAIConfig(latest);
-          throw new Error("模型已改变，请重新选择思考强度");
+          throw new Error(t("模型已改变，请重新选择思考强度"));
         }
         setAIConfig(
           await api.saveAIConfig({
@@ -249,7 +251,7 @@ export function ModelSelector({
         disabled={disabled}
         onClick={onSettings}
       >
-        选择模型
+        {t("选择模型")}
       </Button>
     );
   return (
@@ -264,15 +266,15 @@ export function ModelSelector({
       <PopoverTrigger
         render={<Button variant="ghost" size="sm" />}
         className="model-select-trigger"
-        aria-label="选择模型和思考强度"
+        aria-label={t("选择模型和思考强度")}
         disabled={disabled}
       >
         <ProviderIcon provider={provider} size={20} />
         <span className="model-trigger-name">
-          {current?.name ?? (loading ? "加载模型…" : "选择模型")}
+          {current?.name ?? (loading ? t("加载模型…") : t("选择模型"))}
         </span>
         <span className="model-trigger-effort">
-          {fixedEffort ? "自动" : effortLabel(currentEffort)}
+          {fixedEffort ? t("自动") : effortLabel(currentEffort)}
         </span>
       </PopoverTrigger>
       <PopoverContent
@@ -284,14 +286,14 @@ export function ModelSelector({
         <div className="effort-heading">
           <Zap size={16} className="effort-symbol" aria-hidden="true" />
           <PopoverTitle className="effort-title" aria-live="polite">
-            {fixedEffort ? "自动" : effortLabel(effort)}
+            {fixedEffort ? t("自动") : effortLabel(effort)}
           </PopoverTitle>
           <Button
             variant="ghost"
             size="icon"
             className="effort-reset"
-            aria-label="恢复默认思考强度"
-            title="恢复默认思考强度（中）"
+            aria-label={t("恢复默认思考强度")}
+            title={t("恢复默认思考强度（Medium）")}
             disabled={
               disabled ||
               fixedEffort ||
@@ -312,14 +314,14 @@ export function ModelSelector({
           >
             <SelectTrigger
               className="effort-model-trigger shadow-none"
-              aria-label="选择模型"
+              aria-label={t("选择模型")}
               aria-busy={loading || saving}
             >
               {current && (
                 <ProviderIcon provider={provider} model={current} size={20} />
               )}
               <SelectValue>
-                {current?.name ?? (loading ? "加载模型…" : "选择模型")}
+                {current?.name ?? (loading ? t("加载模型…") : t("选择模型"))}
               </SelectValue>
             </SelectTrigger>
             <SelectContent
@@ -342,16 +344,16 @@ export function ModelSelector({
               ))}
               {loading && (
                 <div className="model-select-status" role="status">
-                  正在获取模型…
+                  {t("正在获取模型…")}
                 </div>
               )}
               {!loading && error && (
                 <div className="model-select-status" role="alert">
-                  {error}。关闭后重新打开可重试。
+                  {t("{{error}}。关闭后重新打开可重试。", { error })}
                 </div>
               )}
               {!loading && !error && options.length === 0 && (
-                <div className="model-select-status">暂无可用模型</div>
+                <div className="model-select-status">{t("暂无可用模型")}</div>
               )}
             </SelectContent>
           </Select>
@@ -370,7 +372,7 @@ export function ModelSelector({
                 "--effort-position": efforts.indexOf(effort) / 3,
               } as CSSProperties
             }
-            thumbLabel="思考强度"
+            thumbLabel={t("思考强度")}
             getAriaValueText={(_, value) => effortLabel(efforts[value]!)}
             onValueChange={(value, details) => {
               setAnimateEffort(details.reason !== "keyboard");

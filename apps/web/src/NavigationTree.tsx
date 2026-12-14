@@ -56,6 +56,7 @@ import {
 } from "./navigation-state";
 import { epubNavigationOrders } from "./epub-navigation-order";
 import { startNavigationStackDrag } from "./navigation-drag-image";
+import { t } from "./i18n";
 
 export function NavigationTree({
   documentId,
@@ -136,18 +137,20 @@ export function NavigationTree({
       annotations,
       controller.signal,
       false,
-    ).then(
-      (value) => {
-        if (!controller.signal.aborted && !ordersExact.current) {
-          setOrders(value);
-        }
-      },
-      (e) => {
-        if (!controller.signal.aborted) setError(e.message);
-      },
-    ).finally(() => {
-      if (!controller.signal.aborted) setOrdering(false);
-    });
+    )
+      .then(
+        (value) => {
+          if (!controller.signal.aborted && !ordersExact.current) {
+            setOrders(value);
+          }
+        },
+        (e) => {
+          if (!controller.signal.aborted) setError(e.message);
+        },
+      )
+      .finally(() => {
+        if (!controller.signal.aborted) setOrdering(false);
+      });
     return () => controller.abort();
   }, [documentId, type, outline, annotations, retry]);
   const tree = useMemo(
@@ -187,7 +190,13 @@ export function NavigationTree({
     parent = item?.parentId;
   }
   const followPaused =
-    !panelVisible || disabled || selecting || !!renaming || !!dragging || savePending || ordering;
+    !panelVisible ||
+    disabled ||
+    selecting ||
+    !!renaming ||
+    !!dragging ||
+    savePending ||
+    ordering;
   useEffect(() => {
     const scroll = viewport.current;
     if (followPaused || !followTarget || !scroll) return;
@@ -212,7 +221,8 @@ export function NavigationTree({
         event.target instanceof Element &&
         event.target.matches(".navigation-children") &&
         event.target.contains(followRow.current)
-      ) reveal();
+      )
+        reveal();
     }
     scroll.addEventListener("transitionend", afterExpand);
     return () => scroll.removeEventListener("transitionend", afterExpand);
@@ -313,10 +323,7 @@ export function NavigationTree({
       ordersExact.current = true;
       setOrders(exact);
       await save(
-        ids.reduce(
-          (next, id) => editNavigation(next, id, { parentId }),
-          state,
-        ),
+        ids.reduce((next, id) => editNavigation(next, id, { parentId }), state),
       );
     } catch (e) {
       if (!signal?.aborted && alive.current) setError((e as Error).message);
@@ -381,7 +388,7 @@ export function NavigationTree({
             n.id !== item.parentId && !moveNavigation(tree, [item.id], n.id),
         );
       if (previous) void move([item.id], previous.id);
-      else toast.info("没有符合原文顺序的上级目录");
+      else toast.info(t("没有符合原文顺序的上级目录"));
     },
   };
   const actions = useRef(latest);
@@ -389,7 +396,7 @@ export function NavigationTree({
   return (
     <nav
       className="navigation-tree"
-      aria-label="目录与书签"
+      aria-label={t("目录与书签")}
       aria-busy={resolving}
       onKeyDown={(event) => {
         if (event.key === "Escape" && selecting) {
@@ -411,7 +418,7 @@ export function NavigationTree({
                   setRetry((v) => v + 1);
                 }}
               >
-                重新加载
+                {t("重新加载")}
               </Button>
             </div>
           )}
@@ -440,7 +447,7 @@ export function NavigationTree({
           ))}
           {!tree.length && (
             <p className="p-3 text-xs text-muted-foreground">
-              {loaded ? "暂无目录" : "正在读取目录…"}
+              {loaded ? t("暂无目录") : t("正在读取目录…")}
             </p>
           )}
         </div>
@@ -449,13 +456,13 @@ export function NavigationTree({
         <div
           className="navigation-collapse-toolbar"
           role="group"
-          aria-label="目录展开与折叠"
+          aria-label={t("目录展开与折叠")}
         >
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={allCollapsed ? "全部展开" : "全部折叠"}
-            title={allCollapsed ? "全部展开" : "全部折叠"}
+            aria-label={allCollapsed ? t("全部展开") : t("全部折叠")}
+            title={allCollapsed ? t("全部展开") : t("全部折叠")}
             disabled={disabled || branches.length === 0}
             onClick={toggleAllCollapsed}
           >
@@ -470,15 +477,15 @@ export function NavigationTree({
       <div
         className={`navigation-selection-toolbar ${selecting ? "is-selecting" : ""}`}
         role="group"
-        aria-label="目录多选"
+        aria-label={t("目录多选")}
       >
         <Button
           variant="ghost"
           size="icon-sm"
           ref={selectionToggle}
           aria-expanded={selecting}
-          aria-label={selecting ? "退出多选" : "多选目录"}
-          title={selecting ? "退出多选" : "多选目录"}
+          aria-label={selecting ? t("退出多选") : t("多选目录")}
+          title={selecting ? t("退出多选") : t("多选目录")}
           aria-pressed={selecting}
           disabled={disabled}
           onClick={() => (selecting ? exitSelection() : setSelecting(true))}
@@ -503,13 +510,13 @@ export function NavigationTree({
                 )
               }
             >
-              {allSelected ? "取消全选" : "全选"}
+              {allSelected ? t("取消全选") : t("全选")}
             </Button>
             <Button
               variant="destructive-ghost"
               size="icon-sm"
-              aria-label="删除所选目录"
-              title="删除所选目录"
+              aria-label={t("删除所选目录")}
+              title={t("删除所选目录")}
               disabled={disabled || !chosen.length}
               onClick={() => void deleteSelected()}
             >
@@ -518,7 +525,7 @@ export function NavigationTree({
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label="取消多选"
+              aria-label={t("取消多选")}
               onClick={exitSelection}
             >
               <X className="size-4" />
@@ -625,7 +632,11 @@ const NavigationNode = memo(function NavigationNode(
           className={`navigation-row ${selecting ? (checked.has(item.id) ? "multi-selected" : "") : active === item.id ? "selected" : ""} ${dropTarget === item.id ? (moveError ? "drop-invalid" : "drop-valid") : ""} ${lifted && dragging?.includes(item.id) ? "drag-source" : ""}`}
           style={{ paddingLeft: 8 + Math.min(depth, 12) * 14 }}
           tabIndex={0}
-          aria-label={`${item.kind === "bookmark" ? "书签" : "目录"}：${item.label}`}
+          aria-label={
+            item.kind === "bookmark"
+              ? t("书签：{{label}}", { label: item.label })
+              : t("目录：{{label}}", { label: item.label })
+          }
           onKeyDown={(event) => {
             if (event.key === "F2" && !readOnly) {
               event.preventDefault();
@@ -661,7 +672,7 @@ const NavigationNode = memo(function NavigationNode(
             <Input
               ref={renameInput}
               className="navigation-rename"
-              aria-label="目录名称"
+              aria-label={t("目录名称")}
               autoFocus
               value={label}
               maxLength={500}
@@ -698,7 +709,7 @@ const NavigationNode = memo(function NavigationNode(
               }}
             >
               {item.kind === "bookmark" && (
-                <Bookmark className="size-3 shrink-0" aria-label="书签" />
+                <Bookmark className="size-3 shrink-0" aria-label={t("书签")} />
               )}
               <span className="navigation-label">{item.label}</span>
               {item.location.type === "pdf" && (
@@ -712,7 +723,11 @@ const NavigationNode = memo(function NavigationNode(
               disabled={disabled}
               render={<Button variant="ghost" size="icon-xs" />}
               className="navigation-toggle"
-              aria-label={`${item.collapsed ? "展开" : "折叠"} ${item.label}`}
+              aria-label={
+                item.collapsed
+                  ? t("展开 {{label}}", { label: item.label })
+                  : t("折叠 {{label}}", { label: item.label })
+              }
             >
               <ChevronRight className="navigation-chevron" />
             </CollapsibleTrigger>
@@ -726,7 +741,7 @@ const NavigationNode = memo(function NavigationNode(
               actions.current.setRenaming(item.id);
             }}
           >
-            重命名
+            {t("重命名")}
           </ContextMenuItem>
           <ContextMenuItem
             disabled={readOnly || item.label === item.originalLabel}
@@ -736,7 +751,7 @@ const NavigationNode = memo(function NavigationNode(
               })
             }
           >
-            恢复原名
+            {t("恢复原名")}
           </ContextMenuItem>
           {/* Outline entries cannot become bookmarks; one made earlier can go back. */}
           {(item.bookmarkId || item.kind === "bookmark") && (
@@ -748,7 +763,7 @@ const NavigationNode = memo(function NavigationNode(
                 })
               }
             >
-              {item.kind === "bookmark" ? "转为目录项" : "转为书签"}
+              {item.kind === "bookmark" ? t("转为目录项") : t("转为书签")}
             </ContextMenuItem>
           )}
           <ContextMenuItem
@@ -760,13 +775,13 @@ const NavigationNode = memo(function NavigationNode(
               )
             }
           >
-            提升一级
+            {t("提升一级")}
           </ContextMenuItem>
           <ContextMenuItem
             disabled={readOnly || tree[0]?.id === item.id}
             onClick={() => actions.current.moveIntoPrevious(item)}
           >
-            移入前一个可用目录
+            {t("移入前一个可用目录")}
           </ContextMenuItem>
           {bookmarkId && (
             <ContextMenuItem
@@ -774,7 +789,7 @@ const NavigationNode = memo(function NavigationNode(
               disabled={readOnly || deleting.has(bookmarkId)}
               onClick={() => actions.current.onDeleteBookmark(bookmarkId)}
             >
-              删除书签
+              {t("删除书签")}
             </ContextMenuItem>
           )}
         </ContextMenuContent>

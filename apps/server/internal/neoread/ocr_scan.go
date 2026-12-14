@@ -104,15 +104,19 @@ func (s *Server) runCachedScanProbe(ctx context.Context, d Document, node, worke
 			"outcome", outcome, "ortProvider", ortProvider, "errorCode", reason, "durationMs", time.Since(started).Milliseconds())
 	}()
 	found := false
+	fellBack := false
 	for {
 		lastStage := "bootstrap"
-		cmd := runtimeenv.CommandContext(child, node, worker, "--input", s.Store.File(d), "--scan-only", "--from-page", strconv.Itoa(from))
+		attempt, stop := context.WithCancelCause(child)
+		gpu := newGPUWatchdog(ortProvider, "none", func() { stop(errGPUStageTimeout) })
+		cmd := runtimeenv.CommandContext(attempt, node, worker, "--input", s.Store.File(d), "--scan-only", "--from-page", strconv.Itoa(from))
 		cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1", "NODE_USE_ENV_PROXY=1", "ORT_DISABLE_TELEMETRY=1",
 			"NEOREAD_ORT_EP="+ortProvider, "NEOREAD_OCR_ENGINE=none", "NEOREAD_OCR_MODEL_DIR=")
 		cmd.WaitDelay = 3 * time.Second
 		cmd.Dir = s.Store.Root
 		out, err := cmd.StdoutPipe()
 		if err != nil || cmd.Start() != nil {
+			stop(nil)
 			return
 		}
 		scanner := bufio.NewScanner(out)
@@ -123,19 +127,35 @@ func (s *Server) runCachedScanProbe(ctx context.Context, d Document, node, worke
 			}
 			if event.Event == "diagnostic" && event.valid() {
 				lastStage = event.Stage
+				if event.Status == "start" {
+					gpu.stage(event.Stage)
+				}
 			} else if event.validScan() {
 				found = true
 				s.recordScan(runID, d.ID, event)
+			} else if event.Event == "gpu_fallback" && ortProvider != "cpu" {
+				// The worker switched to CPU itself: stop the GPU stage limits,
+				// and disable GPU acceleration if the probe finishes.
+				gpu.stop()
+				gpu = nil
+				if !fellBack {
+					fellBack = true
+					s.diagnosticEvent(slog.LevelWarn, "pdf.parse.gpu_fallback", "runId", runID, "documentId", d.ID,
+						"reason", "session_error", "stage", lastStage, "page", 0)
+				}
 			}
 		}
 		if scanner.Err() != nil {
 			cancel()
 		}
 		waitErr := cmd.Wait()
+		gpu.stop()
+		timedOut := errors.Is(context.Cause(attempt), errGPUStageTimeout)
+		stop(nil)
 		if waitErr == nil && scanner.Err() == nil && ctx.Err() == nil {
 			break
 		}
-		if ctx.Err() != nil || child.Err() != nil || ortProvider == "cpu" || !layoutONNXStage(lastStage) {
+		if ctx.Err() != nil || child.Err() != nil || ortProvider == "cpu" || (!timedOut && !layoutONNXStage(lastStage, "none")) {
 			return
 		}
 		exitCode := -1
@@ -144,10 +164,16 @@ func (s *Server) runCachedScanProbe(ctx context.Context, d Document, node, worke
 			exitCode = cmd.ProcessState.ExitCode()
 			signal = layoutSignal(cmd.ProcessState)
 		}
-		s.layoutCPUOnly.Store(true)
-		ortProvider = "cpu"
+		reason := "crash"
+		if timedOut {
+			reason = "timeout"
+		}
+		ortProvider, fellBack = "cpu", true
 		s.diagnosticEvent(slog.LevelWarn, "pdf.parse.gpu_fallback", "runId", runID, "documentId", d.ID,
-			"stage", lastStage, "page", 0, "exitCode", exitCode, "exitCodeHex", layoutExitHex(exitCode), "signal", signal)
+			"reason", reason, "stage", lastStage, "page", 0, "exitCode", exitCode, "exitCodeHex", layoutExitHex(exitCode), "signal", signal)
+	}
+	if fellBack {
+		s.disableGPUAfterFallback(runID, d.ID)
 	}
 	if !found {
 		_, err := s.Store.DB.Exec(`INSERT INTO ocr_scan_notices(document_id,state)

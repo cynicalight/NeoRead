@@ -7,6 +7,7 @@ import {
   type PointerEvent,
   type ReactNode,
 } from "react";
+import { t } from "../i18n";
 
 const minWidth = 40;
 const keyStep = 16;
@@ -122,7 +123,7 @@ export function ResizableTable({ children }: { children: ReactNode }) {
             key={i}
             role="separator"
             aria-orientation="vertical"
-            aria-label={`调整第 ${i + 1} 列宽度`}
+            aria-label={t("调整第 {{column}} 列宽度", { column: i + 1 })}
             aria-valuenow={Math.round(widths?.[i] ?? 0) || undefined}
             tabIndex={0}
             className="table-column-handle"

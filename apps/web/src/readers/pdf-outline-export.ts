@@ -9,6 +9,7 @@ import {
 } from "pdf-lib";
 import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
 import type { TOCItem } from "@neoread/core";
+import { t } from "../i18n";
 
 /** Standard Outline navigation plus a bounded Reader type manifest. */
 export async function writePDFOutline(
@@ -27,14 +28,14 @@ export async function writePDFOutline(
     parent: PDFRef,
     depth = 0,
   ): Promise<{ refs: PDFRef[]; count: number }> {
-    if (depth > 64) throw new Error("目录层级过深，无法导出");
+    if (depth > 64) throw new Error(t("目录层级过深，无法导出"));
     const refs: PDFRef[] = [];
     let count = 0;
     const dictionaries: PDFDict[] = [];
     for (const item of nodes) {
-      if (entries.length >= 10000) throw new Error("目录条目过多，无法导出");
+      if (entries.length >= 10000) throw new Error(t("目录条目过多，无法导出"));
       if (item.location.type !== "pdf" || !pages[item.location.page - 1])
-        throw new Error("目录位置无效，无法导出");
+        throw new Error(t("目录位置无效，无法导出"));
       const l = item.location;
       const dest: (PDFObject | number | null)[] = [
         pages[l.page - 1].ref,
@@ -92,7 +93,7 @@ export async function writePDFOutline(
     context.trailerInfo.Info = context.register(info);
   }
   const manifest = JSON.stringify({ version: 1, entries });
-  if (manifest.length > 2_000_000) throw new Error("目录信息过大，无法导出");
+  if (manifest.length > 2_000_000) throw new Error(t("目录信息过大，无法导出"));
   (info as PDFDict).set(
     PDFName.of("ReaderNavigation"),
     PDFHexString.fromText(manifest),

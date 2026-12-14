@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import {
   useEffect,
   useLayoutEffect,
@@ -34,8 +35,8 @@ export function PaperNoteRichEditor({
   actions,
   besideTabs,
   toolbarPlacement = "top",
-  ariaLabel = "编辑论文笔记",
-  placeholder = "使用 Markdown 记录要点、疑问和启发…",
+  ariaLabel = t("编辑论文笔记"),
+  placeholder = t("使用 Markdown 记录要点、疑问和启发…"),
   autoFocus = false,
   className = "",
   diagnosticScope = "paper_note",
@@ -102,9 +103,11 @@ export function PaperNoteRichEditor({
       // A diagnostic transport failure must not prevent source-mode recovery.
     }
     setReason(
-      error instanceof Error && error.message.includes("源码")
-        ? error.message
-        : "编辑器加载失败，已保留在源码中编辑",
+      unsupported
+        ? t("笔记包含暂不支持的格式，已保留在源码中编辑")
+        : error instanceof Error && error.message.includes("源码")
+          ? error.message
+          : t("编辑器加载失败，已保留在源码中编辑"),
     );
     setLoading(false);
     setSource(true);
@@ -172,7 +175,7 @@ export function PaperNoteRichEditor({
         },
         (error: unknown) => {
           point.release();
-          toast.error("图片上传失败", {
+          toast.error(t("图片上传失败"), {
             description: error instanceof Error ? error.message : undefined,
           });
         },
@@ -291,12 +294,12 @@ export function PaperNoteRichEditor({
           }
         }}
       >
-        <TabsList aria-label={`${ariaLabel}模式`}>
+        <TabsList aria-label={t("{{label}}模式", { label: ariaLabel })}>
           <TabsTrigger value="rich" className="px-2.5 text-xs">
-            编辑
+            {t("编辑")}
           </TabsTrigger>
           <TabsTrigger value="source" className="px-2.5 text-xs">
-            源码
+            {t("源码")}
           </TabsTrigger>
         </TabsList>
       </Tabs>
@@ -314,7 +317,7 @@ export function PaperNoteRichEditor({
       )}
       {uploading && (
         <p className="paper-note-editor-message" role="status">
-          正在上传图片…
+          {t("正在上传图片…")}
         </p>
       )}
       {showSource && (

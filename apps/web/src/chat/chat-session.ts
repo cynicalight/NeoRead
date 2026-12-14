@@ -15,6 +15,7 @@ import {
   InstructionJournal,
   type InstructionPositions,
 } from "./instruction-positions";
+import { t } from "../i18n";
 export type ChatInput = {
   compactBeforeSend?: boolean;
   webSearch?: boolean;
@@ -99,7 +100,10 @@ function mergeInstructions(
 function mergeRun(previous: ChatRun | undefined, run: ChatRun) {
   if (previous?.id !== run.id) return run;
   const latest = previous.finishedAt && !run.finishedAt ? previous : run;
-  const instructions = mergeInstructions(previous.instructions, run.instructions);
+  const instructions = mergeInstructions(
+    previous.instructions,
+    run.instructions,
+  );
   return latest.instructions === instructions
     ? latest
     : { ...latest, instructions };
@@ -289,7 +293,7 @@ export class ChatSession {
             content: "",
             phase: "incomplete",
             run: last.chatRun,
-            notice: "上一轮回答未完成，可重新生成。",
+            notice: t("上一轮回答未完成，可重新生成。"),
             fallback: "",
             input: {
               userMessageId: last.id,
@@ -348,7 +352,10 @@ export class ChatSession {
       if (this.current(serial))
         this.publish({
           loaded: false,
-          loadError: error instanceof Error ? error.message : "暂时无法读取对话记录，请稍后重试。",
+          loadError:
+            error instanceof Error
+              ? error.message
+              : t("暂时无法读取对话记录，请稍后重试。"),
         });
     }
   }
@@ -403,8 +410,7 @@ export class ChatSession {
   }
   async send(input: ChatInput) {
     if (!this.alive || this.state.busy) return;
-    if (!this.state.loaded)
-      throw new Error("对话还没加载好，请重试。");
+    if (!this.state.loaded) throw new Error(t("对话还没加载好，请重试。"));
     const compact = this.state.compactBeforeSend;
     if (compact) this.publish({ compactBeforeSend: false });
     await this.generate({
@@ -423,8 +429,8 @@ export class ChatSession {
       run?.status !== "running" ||
       !this.io.steer
     )
-      throw new Error("当前回答无法接收补充指令。");
-    if (!text) throw new Error("请输入补充指令。");
+      throw new Error(t("当前回答无法接收补充指令。"));
+    if (!text) throw new Error(t("请输入补充指令。"));
     const serial = this.serial;
     const id = crypto.randomUUID().replaceAll("-", "");
     try {
@@ -441,7 +447,9 @@ export class ChatSession {
         this.flush();
     } catch (error) {
       // An accepted stream event is authoritative even when the POST response is lost.
-      if (!pending.run?.instructions?.some((instruction) => instruction.id === id))
+      if (
+        !pending.run?.instructions?.some((instruction) => instruction.id === id)
+      )
         throw error;
     }
   }
@@ -470,10 +478,11 @@ export class ChatSession {
     const controller = new AbortController();
     const pending: PendingAnswer = {
       key: replacing?.key ?? `request-${serial}`,
-      sentAt: replacing?.sentAt ?? resumeRun?.startedAt ?? new Date().toISOString(),
+      sentAt:
+        replacing?.sentAt ?? resumeRun?.startedAt ?? new Date().toISOString(),
       content: "",
       phase: "generating",
-      notice: continuing ? "正在从已保存的进度继续…" : "正在阅读上下文…",
+      notice: continuing ? t("正在从已保存的进度继续…") : t("正在阅读上下文…"),
       run: resumeRun,
       tools: continuing
         ? replacing?.tools?.filter((tool) =>
@@ -524,7 +533,8 @@ export class ChatSession {
         };
       }
       if (event.event === "run_instruction") {
-        if (this.receiveInstruction(pending, event.data) || placed) this.flush();
+        if (this.receiveInstruction(pending, event.data) || placed)
+          this.flush();
         return;
       }
       if (event.event === "fallback") pending.readSources = undefined;
@@ -628,8 +638,8 @@ export class ChatSession {
         pending.activity = undefined;
         pending.notice =
           event.data.status === "reading-image"
-            ? "正在阅读图片…"
-            : "正在阅读上下文…";
+            ? t("正在阅读图片…")
+            : t("正在阅读上下文…");
       }
       if (event.event === "fallback") {
         pending.activity = undefined;
@@ -651,14 +661,14 @@ export class ChatSession {
         // A failed or cancelled attempt no longer serves its read passages.
         pending.readSources = undefined;
         pending.notice = this.io.latestRun
-          ? "回答中断，正在检查可继续的进度…"
-          : `${event.data.error}（回答未完成）`;
+          ? t("回答中断，正在检查可继续的进度…")
+          : t("{{error}}（回答未完成）", { error: event.data.error });
       }
       if (event.event === "done") {
         pending.activity = undefined;
         streamState.terminal = true;
         pending.phase = "syncing";
-        pending.notice = "回答已保存，正在同步…";
+        pending.notice = t("回答已保存，正在同步…");
       }
       this.flush();
     };
@@ -681,7 +691,7 @@ export class ChatSession {
           t.status === "running" ? { ...t, status: "failed" } : t,
         );
         pending.phase = "unconfirmed";
-        pending.notice = "正在确认回答状态…";
+        pending.notice = t("正在确认回答状态…");
       }
     } catch (error) {
       if (!this.current(serial)) return;
@@ -698,10 +708,11 @@ export class ChatSession {
         pending.phase = pending.continuationRejected
           ? "incomplete"
           : "unconfirmed";
-        pending.error = error instanceof Error ? error.message : "回答连接中断";
+        pending.error =
+          error instanceof Error ? error.message : t("回答连接中断");
         pending.notice = pending.continuationRejected
           ? pending.error
-          : `${pending.error}；正在确认回答状态…`;
+          : t("{{error}}；正在确认回答状态…", { error: pending.error });
       }
     } finally {
       if (this.current(serial)) {
@@ -765,9 +776,10 @@ export class ChatSession {
             )
               return;
             pending.phase = "unconfirmed";
-            pending.error = error instanceof Error
-              ? `停止状态未确认：${error.message}`
-              : "停止状态未确认。";
+            pending.error =
+              error instanceof Error
+                ? t("停止状态未确认：{{message}}", { message: error.message })
+                : t("停止状态未确认。");
             pending.notice = pending.error;
             this.flush();
           },
@@ -917,7 +929,7 @@ export class ChatSession {
       const run = await this.io.latestRun?.(this.querySignal());
       if (!this.current(serial)) return;
       if (!this.acceptsRun(run, pending) || run.id !== originalRun.id)
-        throw new Error("回答状态已更新，请重新加载对话。");
+        throw new Error(t("回答状态已更新，请重新加载对话。"));
       if (run.status === "cancelled") {
         pending.run = mergeRun(pending.run, run);
         stopPendingAnswer(pending);
@@ -945,13 +957,14 @@ export class ChatSession {
       } else {
         pending.resumable = false;
         pending.reconnectable = false;
-        throw new Error("当前回答无法继续，请重新加载对话。");
+        throw new Error(t("当前回答无法继续，请重新加载对话。"));
       }
     } catch (error) {
       if (this.current(serial)) {
-        pending.notice = error instanceof Error
-          ? error.message
-          : "当前回答无法继续，请重新加载对话。";
+        pending.notice =
+          error instanceof Error
+            ? error.message
+            : t("当前回答无法继续，请重新加载对话。");
         this.flush();
       }
     } finally {
@@ -1024,20 +1037,26 @@ export class ChatSession {
         // Keep the failure cause visible next to the continue affordance.
         const reason = pending.error || pending.run?.error;
         pending.notice = pending.regenerationBlocked
-          ? "这轮问题已有后续记录，无法重新生成。"
+          ? t("这轮问题已有后续记录，无法重新生成。")
           : pending.continuationRejected
-            ? pending.error || "回答已中断，请重新生成。"
+            ? pending.error || t("回答已中断，请重新生成。")
             : pending.phase === "syncing"
-              ? "回答已保存，暂未读取到对应记录，请重试。"
+              ? t("回答已保存，暂未读取到对应记录，请重试。")
               : pending.runStatusUnconfirmed
-                ? "暂时无法确认回答状态，请恢复连接后重试。"
+                ? t("暂时无法确认回答状态，请恢复连接后重试。")
                 : pending.reconnectable
-                  ? "连接暂时断开，回答还在生成中，点击重连即可继续查看。"
+                  ? t("连接暂时断开，回答还在生成中，点击重连即可继续查看。")
                   : pending.resumable
-                    ? `${reason ? `${reason}。` : ""}回答已暂停，可从已保存的进度继续。`
+                    ? reason
+                      ? t("{{reason}}。回答已暂停，可从已保存的进度继续。", {
+                          reason,
+                        })
+                      : t("回答已暂停，可从已保存的进度继续。")
                     : pending.error
-                      ? `${pending.error}（回答未完成，可重新生成）`
-                      : "回答未完成，可重新生成。";
+                      ? t("{{error}}（回答未完成，可重新生成）", {
+                          error: pending.error,
+                        })
+                      : t("回答未完成，可重新生成。");
       }
       this.publish({ messages, messageKeys });
       return true;
@@ -1045,10 +1064,10 @@ export class ChatSession {
       if (!this.current(serial)) return false;
       if (pending.phase !== "cancelled")
         pending.notice = pending.continuationRejected
-          ? pending.error || "回答已中断，请重新生成。"
+          ? pending.error || t("回答已中断，请重新生成。")
           : pending.phase === "syncing"
-            ? "回答已保存，暂时无法读取，请稍后重试。"
-            : "暂时无法读取对话记录，请稍后重试。";
+            ? t("回答已保存，暂时无法读取，请稍后重试。")
+            : t("暂时无法读取对话记录，请稍后重试。");
       this.publish({ pending: { ...pending } });
       return false;
     }

@@ -54,14 +54,18 @@ it("falls back in-process to CPU when WebGPU session creation throws and stays o
     },
   );
 
+  const reported = vi.fn();
   const first = await createInferenceSession(
     "layout.onnx",
     { intraOpNumThreads: 2 },
     create,
     ["webgpu", "cpu"],
+    reported,
   );
   expect(first).toBe(fakeSession);
   expect(seen).toEqual([["webgpu", "cpu"], ["cpu"]]);
+  // The server learns of it and turns GPU acceleration off.
+  expect(reported).toHaveBeenCalledTimes(1);
 
   // Subsequent sessions in the same worker skip WebGPU directly.
   expect(

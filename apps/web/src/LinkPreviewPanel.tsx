@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import {
   useEffect,
   useLayoutEffect,
@@ -182,8 +183,8 @@ export function LinkPreviewPanel({
         <Button
           variant="ghost"
           size="icon-sm"
-          title="固定预览"
-          aria-label="固定预览"
+          title={t("固定预览")}
+          aria-label={t("固定预览")}
           onClick={pin}
         >
           <Pin />
@@ -192,8 +193,8 @@ export function LinkPreviewPanel({
       <Button
         variant="ghost"
         size="icon-sm"
-        title="跳转原文"
-        aria-label="跳转原文"
+        title={t("跳转原文")}
+        aria-label={t("跳转原文")}
         onClick={navigate}
       >
         <ArrowUpRight />
@@ -201,8 +202,8 @@ export function LinkPreviewPanel({
       <Button
         variant="ghost"
         size="icon-sm"
-        title="关闭预览"
-        aria-label="关闭预览"
+        title={t("关闭预览")}
+        aria-label={t("关闭预览")}
         onClick={close}
       >
         <X />
@@ -234,7 +235,7 @@ export function LinkPreviewPanel({
           }}
         >
           <DialogTitle className="sr-only">
-            第 {current.page} 页固定预览
+            {t("第 {{page}} 页固定预览", { page: current.page })}
           </DialogTitle>
           <PreviewImage
             preview={current}
@@ -245,8 +246,8 @@ export function LinkPreviewPanel({
               variant="ghost"
               size="sm"
               className="link-preview-drag"
-              aria-label="移动预览窗口"
-              title="拖动移动，方向键微调"
+              aria-label={t("移动预览窗口")}
+              title={t("拖动移动，方向键微调")}
               onPointerDown={(e) => start(e)}
               onPointerMove={move}
               onPointerUp={stop}
@@ -255,15 +256,15 @@ export function LinkPreviewPanel({
               onKeyDown={(e) => keyboardFrame(e, false)}
             >
               <Pin className="size-3.5" />
-              <span>第 {current.page} 页</span>
+              <span>{t("第 {{page}} 页", { page: current.page })}</span>
             </Button>
           </PreviewImage>
           <Button
             variant="ghost"
             size="icon-sm"
             className="link-preview-resize"
-            aria-label="调整预览窗口大小"
-            title="拖动调整大小，方向键微调"
+            aria-label={t("调整预览窗口大小")}
+            title={t("拖动调整大小，方向键微调")}
             onPointerDown={(e) => start(e, true)}
             onPointerMove={move}
             onPointerUp={stop}
@@ -306,12 +307,14 @@ export function LinkPreviewPanel({
         }}
       >
         <div className="link-preview-header">
-          <span className="link-preview-label">第 {current.page} 页</span>
+          <span className="link-preview-label">
+            {t("第 {{page}} 页", { page: current.page })}
+          </span>
           {actions}
         </div>
         <img
           src={current.image}
-          alt={`第 ${current.page} 页链接目标`}
+          alt={t("第 {{page}} 页链接目标", { page: current.page })}
           style={{ aspectRatio: current.ratio }}
         />
       </PopoverContent>
@@ -383,7 +386,7 @@ function PreviewImage({
   useEffect(() => {
     if (!preview.renderImage) return;
     const controller = new AbortController();
-    setStatus("正在加载高清预览…");
+    setStatus(t("正在加载高清预览…"));
     const timer = setTimeout(() => {
       void preview.renderImage!(Math.ceil(width * density), controller.signal)
         .then((source) => {
@@ -393,7 +396,7 @@ function PreviewImage({
         })
         .catch(() => {
           if (!controller.signal.aborted)
-            setStatus("高清预览暂时不可用，保留当前图片");
+            setStatus(t("高清预览暂时不可用，保留当前图片"));
         });
     }, 150);
     return () => {
@@ -424,7 +427,7 @@ function PreviewImage({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="缩小预览内容"
+            aria-label={t("缩小预览内容")}
             disabled={zoom <= 0.5}
             onClick={() => changeZoom(zoom - 0.25)}
           >
@@ -434,15 +437,15 @@ function PreviewImage({
             variant="ghost"
             size="sm"
             onClick={() => changeZoom(1)}
-            title="适应窗口"
+            title={t("适应窗口")}
           >
-            适应窗口
+            {t("适应窗口")}
           </Button>
           <span className="link-preview-scale">{Math.round(zoom * 100)}%</span>
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="放大预览内容"
+            aria-label={t("放大预览内容")}
             disabled={zoom >= 4}
             onClick={() => changeZoom(zoom + 0.25)}
           >
@@ -455,7 +458,7 @@ function PreviewImage({
         ref={viewport}
         className="link-preview-viewport"
         tabIndex={0}
-        aria-label="预览内容，可拖拽平移，按加减号缩放"
+        aria-label={t("预览内容，可拖拽平移，按加减号缩放")}
         onKeyDown={(e) => {
           if (e.key === "+" || e.key === "=") {
             e.preventDefault();
@@ -508,7 +511,7 @@ function PreviewImage({
         >
           <img
             src={image}
-            alt={`第 ${preview.page} 页链接目标`}
+            alt={t("第 {{page}} 页链接目标", { page: preview.page })}
             draggable={false}
             style={{ width, height }}
           />

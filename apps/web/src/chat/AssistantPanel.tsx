@@ -10,7 +10,13 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ArrowDown, BookOpen, CircleAlert, LoaderCircle } from "lucide-react";
+import {
+  ArrowDown,
+  BookOpen,
+  ChartPie,
+  CircleAlert,
+  LoaderCircle,
+} from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
 import type {
   ChatRun,
@@ -35,6 +41,13 @@ import {
 } from "./chat-session";
 import { AnswerActions } from "./AnswerActions";
 import { splitSteeredOutput } from "./instruction-positions";
+import { locale, t } from "../i18n";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  PopoverTitle,
+} from "@neoread/ui/components/popover";
 const MessageMarkdown = lazy(() =>
   import("./MessageMarkdown").then((module) => ({
     default: module.MessageMarkdown,
@@ -116,7 +129,11 @@ function UserMessageBubble({
   );
 }
 
-function InstructionBubble({ instruction }: { instruction: ChatRunInstruction }) {
+function InstructionBubble({
+  instruction,
+}: {
+  instruction: ChatRunInstruction;
+}) {
   return (
     <div className="chat-message user">
       <UserMessageBubble
@@ -233,14 +250,19 @@ export function AssistantPanel({
       <ScrollArea className="chat-scroll" viewportRef={scroll.viewportRef}>
         <div className="chat-messages" ref={scroll.contentRef}>
           {!state.loaded && (
-            <p className="chat-status">{state.loadError || "正在加载对话…"}</p>
+            <p className="chat-status">
+              {state.loadError || t("正在加载对话…")}
+            </p>
           )}
           {!state.messages.length && !pending && state.loaded && empty}
           {chatRows(state).map((row) => {
             const { key, message, pending: answer, run, stoppedOutput } = row;
-            const assistant = !message || answer || message.role === "assistant";
+            const assistant =
+              !message || answer || message.role === "assistant";
             const saved = message?.content ?? stoppedOutput?.content ?? "";
-            const fullContent = answer ? answer.content + (answer.draft ?? "") : saved;
+            const fullContent = answer
+              ? answer.content + (answer.draft ?? "")
+              : saved;
             const canRegenerate = answer === pending && regenerable;
             const notice = answer?.notice;
             const status =
@@ -267,7 +289,8 @@ export function AssistantPanel({
               message?.reasoning ??
               stoppedOutput?.reasoning ??
               "";
-            const allTools = answer?.tools ?? message?.tools ?? stoppedOutput?.tools;
+            const allTools =
+              answer?.tools ?? message?.tools ?? stoppedOutput?.tools;
             if (!libraryResourcesFromTurnOnly)
               resourceTools = withEarlierResources(resourceTools, allTools);
             const scopedTools = libraryResourcesFromTurnOnly
@@ -285,7 +308,10 @@ export function AssistantPanel({
                 (part) => part.kind === "reasoning" && part.text.trim(),
               )
             )
-              timeline = [{ kind: "reasoning", text: fullReasoning }, ...timeline];
+              timeline = [
+                { kind: "reasoning", text: fullReasoning },
+                ...timeline,
+              ];
             const positions = run && state.instructionPositions?.[run.id];
             const instructions =
               assistant && run?.instructions?.length
@@ -320,14 +346,13 @@ export function AssistantPanel({
                 (part) => part.kind === "reasoning" && !!part.text.trim(),
               ) &&
               !tools?.some((tool) => tool.status === "running");
-            const timestamp = message?.createdAt && !isSettled(run)
-              ? new Date(message.createdAt)
-              : undefined;
+            const timestamp =
+              message?.createdAt && !isSettled(run)
+                ? new Date(message.createdAt)
+                : undefined;
             const markdown = (text: string) => (
               <Suspense
-                fallback={
-                  <div style={{ whiteSpace: "pre-wrap" }}>{text}</div>
-                }
+                fallback={<div style={{ whiteSpace: "pre-wrap" }}>{text}</div>}
               >
                 <LibraryResourceScope tools={scopedTools}>
                   <MessageMarkdown
@@ -354,9 +379,11 @@ export function AssistantPanel({
                           incomplete:
                             !!stoppedOutput ||
                             (!!answer &&
-                              ["incomplete", "unconfirmed", "cancelled"].includes(
-                                answer.phase,
-                              )),
+                              [
+                                "incomplete",
+                                "unconfirmed",
+                                "cancelled",
+                              ].includes(answer.phase)),
                         }
                       : undefined
                   }
@@ -380,7 +407,7 @@ export function AssistantPanel({
                         )}
                       </TraceIcon>
                       <TraceTitle title={answer.notice}>
-                        {answer.notice || "正在等待回答…"}
+                        {answer.notice || t("正在等待回答…")}
                       </TraceTitle>
                     </TraceLine>
                   </Trace>
@@ -424,7 +451,9 @@ export function AssistantPanel({
                   <AnswerActions
                     content={fullContent}
                     timestamp={timestamp}
-                    onRegenerate={answer && canRegenerate ? onRegenerate : undefined}
+                    onRegenerate={
+                      answer && canRegenerate ? onRegenerate : undefined
+                    }
                     regenerateDisabled={state.busy || regenerateDisabled}
                     status={canRegenerate ? status : undefined}
                   />
@@ -470,7 +499,10 @@ export function AssistantPanel({
                 {messageRow}
                 {message?.role === "user" &&
                   message.appliedInstructions?.map((instruction) => (
-                    <InstructionBubble key={instruction.id} instruction={instruction} />
+                    <InstructionBubble
+                      key={instruction.id}
+                      instruction={instruction}
+                    />
                   ))}
               </Fragment>
             );
@@ -495,10 +527,10 @@ export function AssistantPanel({
             >
               {
                 {
-                  reload: "重新加载",
-                  sync: "恢复回答",
-                  continue: "继续",
-                  reconnect: "重新连接",
+                  reload: t("重新加载"),
+                  sync: t("恢复回答"),
+                  continue: t("继续"),
+                  reconnect: t("重新连接"),
                 }[retryAction]
               }
             </Button>
@@ -510,8 +542,8 @@ export function AssistantPanel({
           className="chat-follow"
           variant="outline"
           size="icon"
-          aria-label="回到底部"
-          title="回到底部"
+          aria-label={t("回到底部")}
+          title={t("回到底部")}
           onClick={scroll.bottom}
         >
           <ArrowDown aria-hidden="true" />
@@ -532,22 +564,50 @@ function ContextControl({
 }) {
   const { tokens, contextWindow, compacted } = usage;
   const percent = Math.round((tokens / contextWindow) * 100);
+  const label = t("上下文占用约 {{percent}}%", { percent });
+  const details = t("上轮结束时约 {{tokens}} / {{limit}} tokens", {
+    tokens: tokens.toLocaleString(locale()),
+    limit: contextWindow.toLocaleString(locale()),
+  });
   return (
-    <div className="flex flex-wrap items-center justify-end gap-1 text-xs text-muted-foreground">
-      <span title={`上轮结束时约 ${tokens.toLocaleString()} / ${contextWindow.toLocaleString()} tokens`}>
-        {compacted === true && "已压缩 · "}
-        {compacted === false && "无可压缩的历史 · "}
-        上下文约 {percent}%
-      </span>
-      <Button
-        size="xs"
-        variant={selected ? "secondary" : "ghost"}
-        aria-pressed={selected}
-        onClick={onToggle}
-        title="下次发送前让模型总结较早的对话，保留最近的内容和完整聊天记录。可能产生额外用量"
-      >
-        {selected ? "取消压缩" : "下次发送前压缩"}
-      </Button>
+    <div className="flex justify-end">
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button size="xs" variant={selected ? "secondary" : "ghost"} />
+          }
+          className="text-muted-foreground tabular-nums"
+          aria-label={
+            selected ? t("{{label}}，下次发送前压缩", { label }) : label
+          }
+          title={details}
+        >
+          <ChartPie aria-hidden="true" />
+          {percent}%
+        </PopoverTrigger>
+        <PopoverContent align="end" side="top" className="w-64">
+          <PopoverTitle>{label}</PopoverTitle>
+          <p className="text-xs text-muted-foreground">{details}</p>
+          {compacted !== undefined && (
+            <p className="text-xs">
+              {compacted ? t("上轮已压缩") : t("上轮没有可压缩的历史")}
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "压缩会总结较早的对话，保留最近的内容和完整聊天记录。可能产生额外用量。",
+            )}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-pressed={selected}
+            onClick={onToggle}
+          >
+            {selected ? t("取消压缩") : t("下次发送前压缩")}
+          </Button>
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }
