@@ -753,7 +753,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			}
 		case "checkpoint":
 			cp := &piCheckpoint{RunID: request.RunID, Binding: binding, Model: req.Model, Entries: e.Entries, CanContinue: e.CanContinue, Tools: in.Chat.toolSnapshot(), WebSources: in.Chat.webSourcesSnapshot(), WorkTimeline: in.Chat.workTimelineSnapshot()}
-			cp.Usage, cp.UsageIncomplete = in.Chat.usageState()
+			cp.captureUsage(in.Chat)
 			cp.captureWorkbenchArtifactDrafts(workDirectory, artifactDrafts)
 			cp.FolderPlan = in.Chat.folderPlan
 			if in.Chat.DocumentID != "" {

@@ -276,6 +276,37 @@ func TestPiCacheReadPresence(t *testing.T) {
 	}
 }
 
+func TestTurnUsageResumesLegacyCheckpoints(t *testing.T) {
+	fresh := piCheckpoint{CanContinue: true}
+	fresh.captureUsage(&chatInput{})
+	for _, tc := range []struct {
+		name, raw string
+		want      int64
+	}{
+		{"before tracking", `{"canContinue":true}`, 0},
+		{"recorded totals", `{"usage":{"inputTokens":100,"outputTokens":20,"totalTokens":120}}`, 240},
+		{"before first call", jsonText(fresh), 120},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var checkpoint piCheckpoint
+			if err := json.Unmarshal([]byte(tc.raw), &checkpoint); err != nil {
+				t.Fatal(err)
+			}
+			chat := &chatInput{}
+			checkpoint.restoreUsage(chat)
+			chat.turnUsageSink(nil)(UsageCall{Status: "complete", Models: []ModelTokens{{Tokens: &TokenCounts{InputTokens: 100, OutputTokens: 20, TotalTokens: 120}}}})
+			got := chat.usageSnapshot()
+			if tc.want == 0 {
+				if got != nil {
+					t.Fatalf("partial usage after resuming a legacy checkpoint: %+v", got)
+				}
+			} else if got == nil || got.TotalTokens != tc.want {
+				t.Fatalf("restored usage = %+v, want %d tokens", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTurnUsageHidesPartialTotals(t *testing.T) {
 	known := UsageCall{Status: "complete", Models: []ModelTokens{{Tokens: &TokenCounts{InputTokens: 100, OutputTokens: 20, TotalTokens: 120, CachedInputTokens: tokenCount(50)}}}}
 	unknown := UsageCall{Status: "complete", Models: []ModelTokens{{Model: "no-metrics"}}}
@@ -288,12 +319,13 @@ func TestTurnUsageHidesPartialTotals(t *testing.T) {
 			t.Fatalf("partial totals shown as a whole turn: %+v", got)
 		}
 		cp := piCheckpoint{}
-		cp.Usage, cp.UsageIncomplete = chat.usageState()
+		cp.captureUsage(chat)
 		var decoded piCheckpoint
 		if err := json.Unmarshal([]byte(jsonText(cp)), &decoded); err != nil {
 			t.Fatal(err)
 		}
-		resumed := &chatInput{usage: decoded.Usage, usageIncomplete: decoded.UsageIncomplete}
+		resumed := &chatInput{}
+		decoded.restoreUsage(resumed)
 		resumed.turnUsageSink(nil)(known)
 		if resumed.usageSnapshot() != nil {
 			t.Fatal("a continued turn lost its incomplete usage flag")
