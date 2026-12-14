@@ -72,16 +72,23 @@ func languageSamplePositions(count int) []int {
 // Script rules classify prose, not individual identifiers. Latin languages
 // require matching bibliographic metadata; Latin characters alone cannot tell
 // English from French. Unknown prose still contributes to the denominator.
+//
+// Scripts are compared in word-sized units: a Latin word counts once, like a
+// single Han character, so Chinese prose quoting an English title or name stays
+// Chinese. The returned weight remains the letter count.
 func proseLanguage(text, metadata string) (string, int) {
 	if strings.ContainsAny(text, "{}=\\") || strings.Contains(text, "http://") || strings.Contains(text, "https://") {
 		return "", 0
 	}
-	var letters, han, kana, hangul, latin int
+	var letters, han, kana, hangul, latin, latinWords int
+	inWord := false
 	for _, r := range text {
 		if !unicode.IsLetter(r) {
+			inWord = false
 			continue
 		}
 		letters++
+		latinLetter := false
 		switch {
 		case unicode.In(r, unicode.Han):
 			han++
@@ -91,23 +98,29 @@ func proseLanguage(text, metadata string) (string, int) {
 			hangul++
 		case unicode.In(r, unicode.Latin):
 			latin++
+			latinLetter = true
+			if !inWord {
+				latinWords++
+			}
 		}
+		inWord = latinLetter
 	}
 	if letters < 30 {
 		return "", 0
 	}
+	units := letters - latin + latinWords
 	switch {
-	case kana >= 3 && (han+kana)*2 >= letters:
+	case kana >= 3 && (han+kana)*2 >= units:
 		return "", letters
-	case hangul*2 >= letters:
+	case hangul*2 >= units:
 		return "", letters
-	case han*2 >= letters:
+	case han*2 >= units:
 		// Japanese publications can contain paragraphs written only in kanji.
 		if metadata == "ja" {
 			return "", letters
 		}
 		return "zh", letters
-	case latin*10 >= letters*9:
+	case latinWords*10 >= units*9:
 		// Latin script alone cannot tell English from French, so the decision
 		// needs English metadata; Chinese metadata on Latin prose is foreign.
 		if metadata == "en" {
@@ -145,8 +158,7 @@ func languageSample(texts []string, metadata, target string) (int, int) {
 func estimateLanguage(samples [][]string, metadata, target string) languageEstimate {
 	result := languageEstimate{}
 	family := languageFamily(metadata)
-	total, matching := 0, 0
-	consistent := true
+	total, matching, agreeing := 0, 0, 0
 	for _, sample := range samples {
 		match, count := languageSample(sample, family, target)
 		// Covers, image pages and copyright pages carry no body text; they
@@ -157,17 +169,19 @@ func estimateLanguage(samples [][]string, metadata, target string) languageEstim
 		result.Samples++
 		total += count
 		matching += match
-		// A predominantly foreign sampled chapter must keep the mode switch.
-		if match*10 < count*9 {
-			consistent = false
+		if match*10 >= count*8 {
+			agreeing++
 		}
 	}
 	if total > 0 {
 		result.Share = float64(matching) / float64(total)
 	}
-	// Two independent locations must agree unless the document has only one.
-	result.SameLanguage = consistent && result.Samples >= min(2, len(samples)) &&
-		total >= 300 && matching*10 >= total*9
+	// At least 80% of the sampled chapters with body text must each be at least
+	// 80% in the target language, so one chapter of quotations or citations does
+	// not keep the translation modes. Two locations are needed unless the
+	// document has only one.
+	result.SameLanguage = result.Samples >= min(2, len(samples)) &&
+		total >= 300 && agreeing*10 >= result.Samples*8
 	return result
 }
 
@@ -297,7 +311,7 @@ type cachedLanguageEstimate struct {
 
 func languageSignature(files []string, metadata, target string) string {
 	h := sha256.New()
-	fmt.Fprint(h, "language-sample-v2:", metadata, ":", target)
+	fmt.Fprint(h, "language-sample-v3:", metadata, ":", target)
 	for _, file := range files {
 		info, err := os.Stat(file)
 		if err != nil {
