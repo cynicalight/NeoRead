@@ -635,6 +635,9 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 		if len(batches) == 0 {
 			return nil
 		}
+		if err = s.snapshotBatchTranslations(p.DocumentID, batches); err != nil {
+			return err
+		}
 		config, waiting, err := s.translationAgentConfig(p, options)
 		if err != nil || waiting {
 			return err
@@ -709,6 +712,35 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 			}
 		}
 	}
+}
+
+// snapshotBatchTranslations preserves the last successful translation of
+// every row the coming batches are about to reset to running. A virtually
+// joined paragraph re-enters a batch while any member is pending, so a
+// completed member would otherwise lose its translation at the reset,
+// with no snapshot for the replacement protection or for a failed or
+// cancelled run to fall back to (#400). Rows that are not complete have
+// nothing to preserve, so the insert simply finds nothing for them.
+func (s *Server) snapshotBatchTranslations(documentID string, batches []translationBatch) error {
+	seen := map[string]bool{}
+	for _, batch := range batches {
+		for _, paragraph := range batch.Paragraphs {
+			for _, unit := range paragraph.units() {
+				key := unit.BlockID + ":" + unit.SourceHash
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				if _, err := s.Store.DB.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
+SELECT document_id,block_id,source_hash,body FROM translations
+WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete'
+ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, documentID, unit.BlockID, unit.SourceHash); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // Text batches never reset or count the image conversions: rows are matched by
