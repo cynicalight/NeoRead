@@ -1063,13 +1063,11 @@ export function LiveWorkbench({
                   ? { kind: "artifacts" }
                   : current,
               );
-              if (messageId) {
-                setReportApprovals((previous) => {
-                  const approval = previous[messageId];
-                  return approval && "snapshot" in approval && approval.snapshot.id === id
-                    ? { ...previous, [messageId]: undefined }
-                    : previous;
-                });
+              if (!messageId) return;
+              const approval = reportApprovals[messageId];
+              if (approval && "snapshot" in approval && approval.snapshot.id === id) {
+                approvalLocks.current.delete(messageId);
+                setReportApprovals((previous) => ({ ...previous, [messageId]: undefined }));
               }
             }}
             onOpenThread={(target) => void openThreadTarget(target)}
