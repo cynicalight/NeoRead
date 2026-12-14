@@ -292,9 +292,11 @@ func splitJoinedSentences(p translationParagraph, sentences []TranslationSentenc
 		}
 		needle := normalize(text)
 		start := -1
+		inOrder := false
 		if len(needle) > 0 {
-			if i := indexRunes(joinedText[searchFrom:], needle); i >= 0 {
+			if i := indexRunes(joinedText[min(searchFrom, len(joinedText)):], needle); i >= 0 {
 				start = searchFrom + i
+				inOrder = true
 			} else if i := indexRunes(joinedText, needle); i >= 0 {
 				start = i
 			}
@@ -314,8 +316,15 @@ func splitJoinedSentences(p translationParagraph, sentences []TranslationSentenc
 			}
 		}
 		out[owner.id] = append(out[owner.id], sentence)
-		if start+1 > searchFrom {
-			searchFrom = start + 1
+		// Move past the whole matched anchor, not just its first rune:
+		// a later sentence that also occurs inside this one (a quoted
+		// "Repeat." followed by a standalone Repeat.) would otherwise
+		// match the consumed text again and stay on this member,
+		// leaving the member it belongs to with an empty row.
+		if inOrder && start+len(needle) > searchFrom {
+			searchFrom = start + len(needle)
+		} else if start+1 > searchFrom {
+			searchFrom = min(start+1, len(joinedText))
 		}
 	}
 	return out

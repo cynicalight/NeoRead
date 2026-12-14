@@ -399,3 +399,29 @@ func TestTranslationSingleMemberRetranslationExpandsToGroup(t *testing.T) {
 		t.Fatalf("group was not retranslated and split as a whole: %+v / %+v", items[0].Sentences, items[1].Sentences)
 	}
 }
+
+// A later sentence that is a substring of an earlier one must not match
+// inside the already consumed earlier sentence: the search cursor has to
+// move past the whole matched anchor, or every sentence lands on the
+// first member and the later member's row is saved empty.
+func TestSplitJoinedSentencesLaterSentenceInsideEarlier(t *testing.T) {
+	m := layoutManifest{Pages: 1, Blocks: []PDFBlock{
+		splitBlock("p1-b1", 1, 0.08, 0.78, `He wrote "Repeat." before`),
+		splitBlock("p1-b2", 1, 0.52, 0.08, "leaving the office. Repeat."),
+	}}
+	joined := m.translationParagraphs()[0]
+	if !joined.joined() {
+		t.Fatalf("fixture blocks did not join: %+v", joined)
+	}
+	sentences := []TranslationSentence{
+		{Source: `He wrote "Repeat." before leaving the office.`, Target: "他写道。"},
+		{Source: "Repeat.", Target: "重复。"},
+	}
+	parts := splitJoinedSentences(joined, sentences)
+	if len(parts["p1-b1"]) != 1 || parts["p1-b1"][0].Target != "他写道。" {
+		t.Fatalf("first member rows wrong: %+v", parts["p1-b1"])
+	}
+	if len(parts["p1-b2"]) != 1 || parts["p1-b2"][0].Target != "重复。" {
+		t.Fatalf("second member rows wrong: %+v", parts["p1-b2"])
+	}
+}
