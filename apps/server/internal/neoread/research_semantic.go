@@ -77,8 +77,14 @@ func (s *Server) embedResearch(ctx context.Context, texts []string) ([]byte, err
 	cmd.Stdin = bytes.NewReader(raw)
 	cmd.WaitDelay = 3 * time.Second
 	out, err := cmd.Output()
-	if err != nil || len(out) != len(texts)*vectorSize {
-		return nil, errors.New("embedding worker failed")
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, generationError("embedding_process", "embedding worker failed")
+	}
+	if len(out) != len(texts)*vectorSize {
+		return nil, generationError("embedding_output", "unexpected embedding size")
 	}
 	return out, nil
 }

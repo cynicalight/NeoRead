@@ -1,8 +1,10 @@
 package neoread
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -102,5 +104,38 @@ func TestResearchMultilingual(t *testing.T) {
 	}
 	if top5 < len(queries) || count != len(docs) {
 		t.Fatal("semantic search or caching failed")
+	}
+}
+
+func TestResearchWorkerDiagnostics(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node unavailable")
+	}
+	s := testServer(t)
+	dir := t.TempDir()
+	t.Setenv("NEOREAD_NODE", node)
+	t.Setenv("NEOREAD_CORPUS_PROCESSOR", filepath.Join(dir, "corpus.mjs"))
+	for _, tc := range []struct {
+		code string
+		want ErrorKind
+	}{
+		{"process.stderr.write('private input'); process.exit(1)", "embedding_process"},
+		{"process.stdout.write('short')", "embedding_output"},
+		{"", ErrorTimeout},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "research-embed.mjs"), []byte(tc.code), 0600); err != nil {
+			t.Fatal(err)
+		}
+		ctx := t.Context()
+		if tc.want == ErrorTimeout {
+			expired, cancel := context.WithTimeout(ctx, 0)
+			defer cancel()
+			ctx = expired
+		}
+		_, err := s.embedResearch(ctx, []string{"query: example"})
+		if got := errorKind(err); got != tc.want {
+			t.Errorf("got %s, want %s", got, tc.want)
+		}
 	}
 }
