@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -132,6 +133,33 @@ func (s *Server) getResearch(w http.ResponseWriter, r *http.Request, version int
 	return p, false
 }
 
+func (s *Server) validateResearchSource(w http.ResponseWriter, r *http.Request, src *researchHit) (researchHit, bool) {
+	ctx := r.Context()
+	reason := "revision_read"
+	rev, err := s.researchRevision(ctx, src.DocumentID)
+	if err == nil && rev == src.Revision {
+		var hit researchHit
+		hit, err = s.researchPassage(ctx, src.DocumentID, rev, src.BlockID)
+		if err == nil {
+			return hit, true
+		}
+		reason = "passage_read"
+		var syntax *json.SyntaxError
+		var shape *json.UnmarshalTypeError
+		if errors.As(err, &syntax) || errors.As(err, &shape) {
+			reason = "passage_decode"
+		}
+	}
+	if err == nil || errors.Is(err, sql.ErrNoRows) {
+		s.diagnosticEvent(slog.LevelInfo, "research.source.validation", "requestId", requestID(ctx), "errorCode", "source_stale")
+		fail(w, http.StatusConflict, "原文已变更，请重新检索")
+	} else {
+		s.diagnosticEvent(slog.LevelError, "research.source.validation", "requestId", requestID(ctx), "errorCode", reason)
+		fail(w, http.StatusInternalServerError, "读取原文失败，请稍后重试")
+	}
+	return researchHit{}, false
+}
+
 func (s *Server) saveResearch(w http.ResponseWriter, r *http.Request) {
 	var p, old researchProject
 	if !decode(w, r, &p) {
@@ -197,10 +225,8 @@ func (s *Server) saveResearch(w http.ResponseWriter, r *http.Request) {
 					fail(w, 400, "出处不在项目范围内")
 					return
 				}
-				hit, err := s.researchPassage(r.Context(), src.DocumentID, src.Revision, src.BlockID)
-				rev, e := s.researchRevision(r.Context(), src.DocumentID)
-				if err != nil || e != nil || rev != src.Revision {
-					fail(w, 409, "原文已变更，请重新检索")
+				hit, ok := s.validateResearchSource(w, r, src)
+				if !ok {
 					return
 				}
 				next.Source = &hit

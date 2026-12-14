@@ -3,7 +3,10 @@ package neoread
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"testing"
+
+	"neoread.local/server/internal/diagnostics"
 )
 
 const projectsPath = "/api/workbench/research"
@@ -23,6 +26,49 @@ func researchRequest(t *testing.T, s *Server, method, path string, input any, st
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestResearchSourceValidationDiagnostics(t *testing.T) {
+	s, _ := epubRangeFixture(t, nil)
+	corpus, err := s.documentCorpus(t.Context(), "doc", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs, err := diagnostics.New(filepath.Join(s.Store.Root, "logs"), "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetDiagnostics(logs)
+	src := &researchHit{DocumentID: "doc", Revision: corpus.Revision, BlockID: "missing", Text: "PRIVATE_EXCERPT"}
+	p := researchProject{Name: "Reading", DocumentIDs: []string{"doc"}, Questions: []researchQuestion{},
+		Memories: []researchMemory{{ID: "m", Kind: "finding", Text: "note", Source: src}}}
+	check := func(status int, code string) {
+		t.Helper()
+		w := request(t, s, "POST", projectsPath, bytes.NewBufferString(jsonText(p)))
+		if w.Code != status {
+			t.Fatalf("wanted %d, got %d: %s", status, w.Code, w.Body)
+		}
+		events := exportedDiagnosticEvents(t, logs, s.Store.Root)["research.source.validation"]
+		for _, event := range events {
+			if event["requestId"] == w.Header().Get("X-NeoRead-Request-ID") && event["errorCode"] == code {
+				if bytes.Contains([]byte(jsonText(event)), []byte(src.Text)) {
+					t.Fatal("private excerpt in diagnostic")
+				}
+				return
+			}
+		}
+		t.Errorf("missing %q diagnostic: %v", code, events)
+	}
+	check(409, "source_stale")
+	src.BlockID = corpus.Passages[0].ID
+	if _, err := s.Store.DB.Exec("UPDATE document_corpora SET body='invalid'"); err != nil {
+		t.Fatal(err)
+	}
+	check(500, "passage_decode")
+	if _, err := s.Store.DB.Exec("ALTER TABLE document_corpora RENAME TO unavailable_corpora"); err != nil {
+		t.Fatal(err)
+	}
+	check(500, "revision_read")
 }
 
 func TestResearchProjectLifecycle(t *testing.T) {

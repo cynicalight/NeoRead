@@ -122,6 +122,7 @@
   "请检查项目记忆和出处": "Check project memory and sources",
   "出处不在项目范围内": "The source is outside this project",
   "原文已变更，请重新检索": "The source has changed. Search again.",
+  "读取原文失败，请稍后重试": "Could not read the source. Try again later.",
   "项目内容过多，请精简后保存": "Shorten the project content before saving",
   "创建项目失败": "Could not create the project",
   "保存研究项目失败": "Could not save the project",
