@@ -132,7 +132,6 @@ type Confirmation = {
   key: string;
 };
 const defaultWorkspaceKey = "";
-const newDraftKey = (key: string) => `new:${key}`;
 const unregisteredAutomationWorkspace = "__unregistered_workspace__";
 const newTask = {
   kind: "new",
@@ -195,7 +194,7 @@ export function LiveWorkbench({
   const paperIds = useReaderStore((s) => s.workbench?.paperIds);
   useLayoutEffect(() => {
     if (!paperIds?.length) return;
-    const key = newDraftKey(defaultWorkspaceKey);
+    const key = `new:${defaultWorkspaceKey}`;
     composerStore.setState(({ drafts }) => ({
       drafts: {
         ...drafts,
@@ -381,8 +380,9 @@ export function LiveWorkbench({
     });
   }
   const draftKey =
-    view.kind === "thread" ? view.id : newDraftKey(selectedWorkspace);
-  const draft = useStore(composerStore, (state) => state.drafts[draftKey]) ??
+    view.kind === "thread" ? view.id : `new:${selectedWorkspace}`;
+  const draft =
+    useStore(composerStore, (state) => state.drafts[draftKey]) ??
     (view.kind === "thread" ? sessionDraft(chat) : defaultDraft);
   const prompts = draft.documentIds.length
     ? [

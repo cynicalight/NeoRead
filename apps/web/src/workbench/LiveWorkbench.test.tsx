@@ -396,30 +396,6 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar" | "papers")
   return { host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
 }
 
-it("keeps the picked papers through a suggested prompt and waits for send", async () => {
-  const { host, click, mount, sessionId } = workbenchScenario("papers");
-  useReaderStore.setState({
-    documents: [paper({ id: "a", title: "First" }), paper({ id: "b", title: "Second" })],
-  });
-  useReaderStore.getState().openWorkbench(["b", "a"]);
-  await mount();
-  const chips = host.querySelectorAll('[aria-label="已指定文档"] button');
-  expect(Array.from(chips, (chip) => chip.textContent)).toEqual(["Second", "First"]);
-  await click("对比所选论文的方法和实验");
-  expect(api.createChatSession).not.toHaveBeenCalled();
-  expect(api.startChatRun).not.toHaveBeenCalled();
-  await click("发送");
-  expect(api.startChatRun).toHaveBeenCalledExactlyOnceWith(
-    "",
-    sessionId,
-    expect.objectContaining({
-      prompt: "对比所选论文的方法和实验",
-      libraries: ["papers"],
-      documentIds: ["b", "a"],
-    }),
-  );
-});
-
 it("registers a workspace independently and sends a global task in its group", async () => {
   const { host, button, click, clickMenuItem, activeDraftRow, send, openSettings, openAbout, sessionId, mount } = workbenchScenario("create");
   await mount();
@@ -1095,6 +1071,30 @@ it("keeps an unsent automation draft after a rejected save and opens the exact h
     else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
     vi.unstubAllGlobals();
   }
+});
+
+it("keeps the picked papers through a suggested prompt and waits for send", async () => {
+  const { host, click, mount, sessionId } = workbenchScenario("papers");
+  useReaderStore.setState({
+    documents: [paper({ id: "a", title: "First" }), paper({ id: "b", title: "Second" })],
+  });
+  useReaderStore.getState().openWorkbench(["b", "a"]);
+  await mount();
+  const chips = host.querySelectorAll('[aria-label="已指定文档"] button');
+  expect(Array.from(chips, (chip) => chip.textContent)).toEqual(["Second", "First"]);
+  await click("对比所选论文的方法和实验");
+  expect(api.createChatSession).not.toHaveBeenCalled();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  await click("发送");
+  expect(api.startChatRun).toHaveBeenCalledExactlyOnceWith(
+    "",
+    sessionId,
+    expect.objectContaining({
+      prompt: "对比所选论文的方法和实验",
+      libraries: ["papers"],
+      documentIds: ["b", "a"],
+    }),
+  );
 });
 
 it("restores unsent new-task and thread drafts after either workbench close", async () => {
