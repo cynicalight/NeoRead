@@ -177,6 +177,7 @@ func mergeParagraphGroup(group []translationParagraph) translationParagraph {
 		merged.Prompt = prompt
 	}
 	for _, p := range group {
+		merged.citations = append(merged.citations, p.citations...)
 		merged.members = append(merged.members, translationParagraphMember{BlockID: p.BlockID, SourceHash: p.SourceHash, Source: p.Source})
 	}
 	return merged
