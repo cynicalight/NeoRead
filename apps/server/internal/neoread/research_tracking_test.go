@@ -120,3 +120,33 @@ func TestResearchScanPassesStaleBatchAndRetries(t *testing.T) {
 	}
 	check(2)
 }
+
+func TestResearchDiscoveriesFilterBeforeLimit(t *testing.T) {
+	s, _ := epubRangeFixture(t, nil)
+	if _, err := s.Store.DB.Exec(`UPDATE documents SET library='papers',folders='["Vision"]' WHERE id='doc'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.documentCorpus(t.Context(), "doc", nil); err != nil {
+		t.Fatal(err)
+	}
+	project := func(n int) string {
+		p := researchProject{Name: "Vision", Folder: "Vision", DocumentIDs: []string{}, Memories: []researchMemory{}}
+		for i := range n {
+			p.Questions = append(p.Questions, researchQuestion{ID: fmt.Sprint(i), Text: "First paragraph"})
+		}
+		researchRequest(t, s, "POST", "", p, 201, &p)
+		for _, q := range p.Questions {
+			if _, err := s.Store.DB.Exec(`INSERT INTO research_reviews SELECT ?,?,?,?,document_id,revision,'{}',? FROM document_corpora WHERE document_id='doc'`, id(), p.ID, q.ID, questionHash(q), fmt.Sprint(n)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return p.ID
+	}
+	small := project(1)
+	project(50)
+	var items []researchDiscovery
+	researchRequest(t, s, "GET", "/discoveries?project="+small, nil, 200, &items)
+	if len(items) != 1 || items[0].ProjectID != small {
+		t.Fatalf("expected one project-specific entry, got %d", len(items))
+	}
+}

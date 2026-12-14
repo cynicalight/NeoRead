@@ -6549,7 +6549,10 @@ export interface paths {
         /** List pending research evidence */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Filter by project before returning the 50 newest candidates */
+                    project?: string;
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;

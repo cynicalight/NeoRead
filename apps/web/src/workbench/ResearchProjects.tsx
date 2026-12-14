@@ -102,7 +102,7 @@ function upsert<T extends { id: string }>(list: T[], item: T) {
     : [...list, item];
 }
 
-export function useResearchInbox(active: boolean) {
+export function useResearchInbox(active: boolean, project?: string) {
   const [items, replace] = useState<ResearchDiscovery[]>([]);
   const [failed, setFailed] = useState(false);
   const [epoch, setEpoch] = useState(0);
@@ -111,7 +111,7 @@ export function useResearchInbox(active: boolean) {
     const c = new AbortController();
     const read = async () => {
       try {
-        const data = await api.researchDiscoveries(c.signal);
+        const data = await api.researchDiscoveries(c.signal, project);
         if (!c.signal.aborted) {
           replace(data);
           setFailed(false);
@@ -126,8 +126,8 @@ export function useResearchInbox(active: boolean) {
       c.abort();
       window.clearInterval(timer);
     };
-  }, [active, epoch]);
-  return { items, failed, refresh: () => setEpoch((n) => n + 1) };
+  }, [active, epoch, project]);
+  return { active, items, failed, refresh: () => setEpoch((n) => n + 1) };
 }
 type Inbox = ReturnType<typeof useResearchInbox>;
 
@@ -136,7 +136,7 @@ export function ResearchProjects({
   initialId,
   fromChat,
   onWatch,
-  inbox,
+  inbox: globalInbox,
   documents,
   onAsk,
 }: {
@@ -160,6 +160,18 @@ export function ResearchProjects({
   const [busy, setBusy] = useState(false);
   const p =
     data?.projects.find((item) => item.id === selected) ?? data?.projects[0];
+  // Only request a separate project list if the global list may be truncated.
+  const full = globalInbox.items.length === 50 && !!p?.folder;
+  const scoped = useResearchInbox(globalInbox.active && full, p?.id);
+  const inbox = full
+    ? {
+        ...scoped,
+        refresh: () => {
+          scoped.refresh();
+          globalInbox.refresh();
+        },
+      }
+    : globalInbox;
   useEffect(() => {
     const c = new AbortController();
     api

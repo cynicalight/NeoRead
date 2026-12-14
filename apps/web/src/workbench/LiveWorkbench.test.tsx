@@ -403,7 +403,14 @@ it("keeps discoveries outside the scope until the reviewer decides", async () =>
   useReaderStore.setState({ documents: [paper({ id: "d", title: "VideoMAE" })] });
   const save = vi.spyOn(api, "saveResearch");
   const dismiss = vi.spyOn(api, "dismissDiscovery").mockResolvedValue(undefined);
-  vi.mocked(api.researchDiscoveries).mockResolvedValueOnce([{
+  // A full global inbox may contain only items from another project.
+  vi.mocked(api.researchDiscoveries)
+    .mockResolvedValueOnce(Array.from({ length: 50 }, () => ({
+      id: "other", projectId: "other", questionId: "q", checkedAt: "2026-10-01",
+      hit: { documentId: "d", revision: "r", blockId: "b", label: "p. 6",
+        text: "Other project", location: { type: "pdf" as const, page: 6 } },
+    })))
+    .mockResolvedValueOnce([{
     id: "item", projectId: "p", questionId: "q", checkedAt: "2026-10-01",
     hit: { documentId: "d", revision: "r", blockId: "b", label: "p. 6",
       text: "Short events", location: { type: "pdf", page: 6 } },
@@ -417,7 +424,9 @@ it("keeps discoveries outside the scope until the reviewer decides", async () =>
   try {
     await mount();
     await click("研究项目");
+    expect(api.researchDiscoveries).toHaveBeenCalledWith(expect.any(AbortSignal), "p");
     expect(host.textContent).toContain("Short events");
+    expect(host.textContent).not.toContain("Other project");
     expect([...host.querySelectorAll("button")].find(b => b.textContent === "Recall?")?.dataset.slot).toBe("button");
     await click("加入并记录");
     await click("取消");

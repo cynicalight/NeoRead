@@ -981,8 +981,11 @@ export const api = {
     request<{ ok: boolean }>(`/api/chat-workspaces/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
-  researchDiscoveries: (signal?: AbortSignal) =>
-    request<ResearchDiscovery[]>(`${researchPath}/discoveries`, { signal }),
+  researchDiscoveries: (signal?: AbortSignal, project?: string) =>
+    request<ResearchDiscovery[]>(
+      `${researchPath}/discoveries${project ? "?project=" + encodeURIComponent(project) : ""}`,
+      { signal },
+    ),
   dismissDiscovery: (id: string) =>
     request<void>(`${researchPath}/discoveries/${encodeURIComponent(id)}`, { method: "DELETE" }),
   installResearchModel: (signal: AbortSignal) =>

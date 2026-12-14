@@ -174,7 +174,7 @@ func (s *Server) matchResearch(ctx context.Context, key, rev string, q researchQ
 }
 
 func (s *Server) listDiscoveries(w http.ResponseWriter, r *http.Request) {
-	items, err := s.discoveries(r.Context())
+	items, err := s.discoveries(r.Context(), r.URL.Query().Get("project"))
 	if err != nil {
 		fail(w, 500, "读取新证据失败")
 		return
@@ -182,13 +182,13 @@ func (s *Server) listDiscoveries(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, items)
 }
 
-func (s *Server) discoveries(ctx context.Context) ([]researchDiscovery, error) {
+func (s *Server) discoveries(ctx context.Context, project string) ([]researchDiscovery, error) {
 	rows, err := s.Store.DB.QueryContext(ctx, `SELECT v.id,v.project_id,v.question_id,v.hit,v.checked_at,v.question_hash,q.value
  FROM research_reviews v JOIN documents d ON d.id=v.document_id
  JOIN document_corpora c ON c.document_id=d.id AND c.revision=v.revision
  JOIN research_projects p ON p.id=v.project_id JOIN json_each(p.body,'$.questions') q ON json_extract(q.value,'$.id')=v.question_id
- WHERE v.hit<>'' AND d.deleted_at='' AND d.library='papers' AND EXISTS(SELECT 1 FROM json_each(d.folders) WHERE value=json_extract(p.body,'$.folder') OR instr(value,json_extract(p.body,'$.folder')||'/')=1)
- ORDER BY v.checked_at DESC`)
+ WHERE (?='' OR v.project_id=?) AND v.hit<>'' AND d.deleted_at='' AND d.library='papers' AND EXISTS(SELECT 1 FROM json_each(d.folders) WHERE value=json_extract(p.body,'$.folder') OR instr(value,json_extract(p.body,'$.folder')||'/')=1)
+ ORDER BY v.checked_at DESC,v.id DESC`, project, project)
 	if err != nil {
 		return nil, err
 	}
