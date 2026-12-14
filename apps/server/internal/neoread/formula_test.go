@@ -26,6 +26,26 @@ func TestFormulaMarkdownRequiresFormulaOnlyResponse(t *testing.T) {
 		}
 	}
 }
+
+// Block matrices mark sub-blocks with rules and empty cells; dropping them
+// shrinks a 3x3 partition into a 2x2 matrix.
+func TestFormulaPromptKeepsBlockMatrixStructure(t *testing.T) {
+	for _, rule := range []string{"保留全部行、列、竖线", `\hline`, "不合并、不删除空白", `\rule{0pt}{…}`, `\hspace{…}`, "仅当图中有明显可见的空白块时", "没有空白块的普通矩阵不要添加", "结构以图片为准"} {
+		if !strings.Contains(formulaPrompt, rule) {
+			t.Fatalf("formula prompt misses %q", rule)
+		}
+	}
+}
+func TestFormulaMarkdownKeepsBlockMatrixStructure(t *testing.T) {
+	response := "$$\n\\mathbf{C}(\\mathbf{x}_k^{(-)}) = \\left[\\begin{array}{c|c|c}\n\\rule{0pt}{2em}\\hspace{2em} & \\mathbf{B}'^T & \\hspace{2em} \\\\ \\hline\n\\mathbf{B}' & \\mathbf{A}' & \\\\ \\hline\n\\rule{0pt}{4em} & &\n\\end{array}\\right]\n$$"
+	got, err := formulaMarkdown(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != response+"\n" {
+		t.Fatalf("block matrix changed:\n%s", got)
+	}
+}
 func TestFormulaMarkdownKeepsOneValidatedEquationNumber(t *testing.T) {
 	for response, want := range map[string]string{
 		`$$N_x + q_x = 0 \tag*{(7.1)}$$`:  "$$N_x + q_x = 0\n\\tag*{(7.1)}\n$$\n",
