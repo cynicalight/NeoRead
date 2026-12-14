@@ -416,3 +416,101 @@ func TestRecoveryCheckedFastPathAndBusyLocksDoNotWait(t *testing.T) {
 		}
 	}
 }
+
+// joinedRecoveryFixture builds a document whose two blocks form one
+// virtually joined paragraph (#400), with the joined member rows saved:
+// the crossing sentence lives whole in the first member's row.
+func joinedRecoveryFixture(t *testing.T) (*Server, layoutManifest) {
+	t.Helper()
+	s, p, m := translationFixture(t)
+	m.Blocks[0].Bounds = pdfPageBounds{X: 0.08, Y: 0.78, Width: 0.4, Height: 0.12}
+	m.Blocks[0].Text = "First sentence here. Second sentence begins in this block and"
+	m.Blocks[1].Bounds = pdfPageBounds{X: 0.52, Y: 0.08, Width: 0.4, Height: 0.12}
+	m.Blocks[1].Text = "continues into the next block. Third sentence follows."
+	data, _ := json.Marshal(m)
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	first := newTranslation(m.Blocks[0])
+	first.Status = "complete"
+	first.Sentences = []TranslationSentence{
+		{Source: "First sentence here.", Target: "第一句。"},
+		{Source: "Second sentence begins in this block and continues into the next block.", Target: "第二句。"},
+	}
+	if err := s.saveTranslation("doc", first); err != nil {
+		t.Fatal(err)
+	}
+	second := newTranslation(m.Blocks[1])
+	second.Status = "complete"
+	second.Sentences = []TranslationSentence{{Source: "Third sentence follows.", Target: "第三句。"}}
+	if err := s.saveTranslation("doc", second); err != nil {
+		t.Fatal(err)
+	}
+	p.Translating = &ProcessingStage{Status: "complete"}
+	p.TranslationsDone, p.TranslationsTotal = 2, 2
+	aggregateProcessing(&p)
+	if err := s.Store.saveProcessing(p); err != nil {
+		t.Fatal(err)
+	}
+	configureTranslationTest(t, s, "http://127.0.0.1:1")
+	return s, m
+}
+
+// An annotation made on the continuation fragment before the joined
+// retranslation must follow the crossing sentence into the first member's
+// row, not fall back to a fuzzy match on the next sentence.
+func TestRecoveryJoinedParagraphMovesAnnotationWithCrossingSentence(t *testing.T) {
+	s, m := joinedRecoveryFixture(t)
+	insertRecoveryMark(t, s, m.Blocks[1], "接续到下一块。", "continues into the next block.")
+	items := recoveryRequest(t, s)
+	if len(items) != 1 {
+		t.Fatalf("annotations: %+v", items)
+	}
+	mark := recoveredMark(t, items[0])
+	if mark.BlockID != m.Blocks[0].ID || !equalIndexes(mark.SentenceIndexes, []int{1}) {
+		t.Fatalf("annotation did not follow the crossing sentence: %+v", mark)
+	}
+	if mark.SourceText != "Second sentence begins in this block and continues into the next block." {
+		t.Fatalf("annotation source evidence wrong: %+v", mark)
+	}
+}
+
+// After a reparse renumbers the blocks, source evidence on the page must
+// resolve to the member row that actually holds the sentence, identified
+// by its own block ID and hash.
+func TestRecoveryJoinedParagraphRenumberedMemberUsesOwnIdentity(t *testing.T) {
+	s, m := joinedRecoveryFixture(t)
+	// Renumber both blocks in the manifest, as a reparse would.
+	renumbered := m
+	renumbered.Blocks = append([]PDFBlock{}, m.Blocks...)
+	renumbered.Blocks[0].ID = "p1-b7"
+	renumbered.Blocks[1].ID = "p1-b8"
+	data, _ := json.Marshal(renumbered)
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, sentences := range [][]TranslationSentence{
+		{{Source: "First sentence here.", Target: "第一句。"}, {Source: "Second sentence begins in this block and continues into the next block.", Target: "第二句。"}},
+		{{Source: "Third sentence follows.", Target: "第三句。"}},
+	} {
+		row := newTranslation(renumbered.Blocks[i])
+		row.Status = "complete"
+		row.Sentences = sentences
+		if err := s.saveTranslation("doc", row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := Annotation{ID: id(), DocumentID: "doc", Kind: "highlight", Quote: "第三句。", Note: "note", Color: "#e6b94c", CreatedAt: now()}
+	a.Location = json.RawMessage(jsonText(map[string]any{"type": "pdf", "page": 1, "translation": translationMark{translationMarkRange: translationMarkRange{BlockID: "p1-b2", SourceHash: "stale-hash", SentenceIndexes: []int{0}, SourceText: "Third sentence follows."}}}))
+	if _, err := s.Store.DB.Exec("INSERT INTO annotations VALUES(?,?,?)", a.ID, a.DocumentID, jsonText(a)); err != nil {
+		t.Fatal(err)
+	}
+	items := recoveryRequest(t, s)
+	if len(items) != 1 {
+		t.Fatalf("annotations: %+v", items)
+	}
+	mark := recoveredMark(t, items[0])
+	if mark.BlockID != "p1-b8" || mark.SourceHash != translationHash(renumbered.Blocks[1].Text) || !equalIndexes(mark.SentenceIndexes, []int{0}) {
+		t.Fatalf("annotation did not resolve to the renumbered member row: %+v", mark)
+	}
+}
