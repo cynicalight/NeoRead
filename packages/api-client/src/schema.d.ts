@@ -6081,6 +6081,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Running and unseen completed Workbench turns, newest first */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Active inbox entries */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchActivity"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/activity/{run}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Mark a completed Workbench turn as viewed without deleting its history */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    run: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description No unseen completion for this run */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/artifacts": {
         parameters: {
             query?: never;
@@ -7431,6 +7503,17 @@ export interface components {
             status: "queued" | "applied" | "not-applied";
             /** Format: date-time */
             createdAt?: string;
+        };
+        WorkbenchActivity: {
+            runId: string;
+            sessionId: string;
+            questionId: string;
+            title: string;
+            workspace: string;
+            directory: string;
+            /** Format: date-time */
+            startedAt: string;
+            completed: boolean;
         };
         WorkbenchArtifact: {
             id: string;
