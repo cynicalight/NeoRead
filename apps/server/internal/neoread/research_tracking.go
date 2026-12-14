@@ -206,7 +206,7 @@ func (s *Server) listDiscoveries(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) discoveries(ctx context.Context, project string) ([]researchDiscovery, error) {
-	rows, err := s.Store.DB.QueryContext(ctx, `SELECT v.id,v.project_id,v.question_id,v.hit,v.checked_at,v.question_hash,q.value
+	rows, err := s.Store.DB.QueryContext(ctx, `SELECT v.id,v.project_id,v.question_id,v.hit,v.checked_at,v.question_hash,q.value,d.id,d.type,c.fingerprint
  FROM research_reviews v JOIN documents d ON d.id=v.document_id
  JOIN document_corpora c ON c.document_id=d.id AND c.revision=v.revision
  JOIN research_projects p ON p.id=v.project_id JOIN json_each(p.body,'$.questions') q ON json_extract(q.value,'$.id')=v.question_id
@@ -217,11 +217,15 @@ func (s *Server) discoveries(ctx context.Context, project string) ([]researchDis
 	}
 	defer rows.Close()
 	out := []researchDiscovery{}
+	// The store has one connection. Read the fingerprint inputs in the join
+	// and check each document only once, even if several questions matched.
+	current := make(map[string]bool)
 	for rows.Next() {
 		var item researchDiscovery
+		var doc Document
 		var hit, question []byte
-		var hash string
-		if err = rows.Scan(&item.ID, &item.ProjectID, &item.QuestionID, &hit, &item.CheckedAt, &hash, &question); err != nil {
+		var hash, published string
+		if err = rows.Scan(&item.ID, &item.ProjectID, &item.QuestionID, &hit, &item.CheckedAt, &hash, &question, &doc.ID, &doc.Type, &published); err != nil {
 			return nil, err
 		}
 		var q researchQuestion
@@ -229,6 +233,13 @@ func (s *Server) discoveries(ctx context.Context, project string) ([]researchDis
 			return nil, err
 		}
 		if q.Paused || questionHash(q) != hash {
+			continue
+		}
+		if _, checked := current[doc.ID]; !checked {
+			fingerprint, err := s.corpusFingerprint(doc)
+			current[doc.ID] = err == nil && fingerprint == published
+		}
+		if !current[doc.ID] {
 			continue
 		}
 		if err = json.Unmarshal(hit, &item.Hit); err != nil {

@@ -157,4 +157,46 @@ func TestResearchDiscoveriesFilterBeforeLimit(t *testing.T) {
 	if len(items) != 1 || items[0].ProjectID != small {
 		t.Fatalf("expected one project-specific entry, got %d", len(items))
 	}
+	// The 50 newer reviews still point at the published revision, but the
+	// source changed on disk. They must not displace the older valid review.
+	db := s.Store.DB
+	if _, err := db.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,folders) VALUES('old','pdf','Old','',1,'2025','2025','papers','["Vision"]')`); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := s.Store.Document("old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.corpusFingerprint(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO document_corpora SELECT 'old',?,revision,body FROM document_corpora WHERE document_id='doc'`, current); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE research_reviews SET document_id='old' WHERE project_id=?", small); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE document_corpora SET fingerprint='stale' WHERE document_id='doc'"); err != nil {
+		t.Fatal(err)
+	}
+	researchRequest(t, s, "GET", "/discoveries", nil, 200, &items)
+	if len(items) != 1 || items[0].ProjectID != small {
+		t.Fatalf("stale reviews consumed the limit, got %d items", len(items))
+	}
+	original, err := s.Store.Document("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := s.corpusFingerprint(original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("UPDATE document_corpora SET fingerprint=? WHERE document_id='doc'", restored); err != nil {
+		t.Fatal(err)
+	}
+	researchRequest(t, s, "GET", "/discoveries", nil, 200, &items)
+	if len(items) != 50 {
+		t.Fatalf("lost reviews after index recovery: %d", len(items))
+	}
 }
