@@ -8,7 +8,7 @@ import (
 
 func TestResearchTrackScopeAndResumption(t *testing.T) {
 	s, _ := epubRangeFixture(t, nil)
-	if _, err := s.Store.DB.Exec(`UPDATE documents SET library='papers',folders='["Vision/Video"]' WHERE id='doc'`); err != nil {
+	if _, err := s.Store.DB.Exec(`UPDATE documents SET library='papers',folders='["vision/Video"]' WHERE id='doc'`); err != nil {
 		t.Fatal(err)
 	}
 	p := researchProject{Name: "Video", Folder: "Vision", Questions: []researchQuestion{{ID: "q", Text: "研究问题", Terms: "First paragraph"}}, DocumentIDs: []string{}, Memories: []researchMemory{}}
@@ -51,7 +51,7 @@ func TestResearchTrackScopeAndResumption(t *testing.T) {
 	p.Questions[0].Terms = "Third"
 	change()
 	check(1)
-	for _, f := range []string{"VisionX", "Vision"} {
+	for _, f := range []string{"VisionX", "VISION", "Vision"} {
 		folders, _ := json.Marshal([]string{f})
 		if _, err := s.Store.DB.Exec("UPDATE documents SET folders=?", string(folders)); err != nil {
 			t.Fatal(err)
@@ -68,6 +68,14 @@ func TestResearchTrackScopeAndResumption(t *testing.T) {
 	p.DocumentIDs = []string{}
 	change()
 	check(0)
+	p.Folder = "Études"
+	change()
+	if _, err := s.Store.DB.Exec(`UPDATE documents SET folders='["études/Video"]' WHERE id='doc'`); err != nil {
+		t.Fatal(err)
+	}
+	p.Questions[0].Terms = "First paragraph"
+	change()
+	check(1)
 	if _, err := s.Store.DB.Exec("UPDATE documents SET deleted_at='today'"); err != nil {
 		t.Fatal(err)
 	}

@@ -3,13 +3,36 @@ package neoread
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
+	"modernc.org/sqlite"
 )
+
+func init() {
+	// SQLite lower() is ASCII-only. Match the library's withinCategory
+	// before applying the scan or discovery limit, including non-ASCII names.
+	sqlite.MustRegisterDeterministicScalarFunction("neoread_within_category", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		path, _ := args[0].(string)
+		folder, _ := args[1].(string)
+		if folder == "" {
+			return int64(0), nil
+		}
+		lower := cases.Lower(language.Und)
+		path, folder = lower.String(path), lower.String(folder)
+		if path == folder || strings.HasPrefix(path, folder+"/") {
+			return int64(1), nil
+		}
+		return int64(0), nil
+	})
+}
 
 type researchDiscovery struct {
 	ID         string      `json:"id"`
@@ -69,11 +92,11 @@ func (s *Server) scanResearch(ctx context.Context, cursor *researchCursor) error
 			}
 			hash := questionHash(q)
 			rows, err := s.Store.DB.QueryContext(ctx, `SELECT d.id,c.revision,d.created_at FROM documents d JOIN document_corpora c ON c.document_id=d.id
- WHERE d.deleted_at='' AND d.library='papers' AND EXISTS(SELECT 1 FROM json_each(d.folders) WHERE value=? OR instr(value,?||'/')=1)
+ WHERE d.deleted_at='' AND d.library='papers' AND EXISTS(SELECT 1 FROM json_each(d.folders) WHERE neoread_within_category(value,?))
  AND d.id NOT IN (SELECT value FROM json_each(?))
  AND NOT EXISTS(SELECT 1 FROM research_reviews v WHERE v.project_id=? AND v.question_id=? AND v.document_id=d.id AND v.revision=c.revision AND v.question_hash=?)
  AND (?='' OR (d.created_at,d.id)<(?,?))
- ORDER BY d.created_at DESC,d.id DESC LIMIT ?`, p.Folder, p.Folder, string(ids), p.ID, q.ID, hash, after.doc, after.created, after.doc, remaining)
+ ORDER BY d.created_at DESC,d.id DESC LIMIT ?`, p.Folder, string(ids), p.ID, q.ID, hash, after.doc, after.created, after.doc, remaining)
 			after = researchCursor{}
 			if err != nil {
 				return err
@@ -187,7 +210,7 @@ func (s *Server) discoveries(ctx context.Context, project string) ([]researchDis
  FROM research_reviews v JOIN documents d ON d.id=v.document_id
  JOIN document_corpora c ON c.document_id=d.id AND c.revision=v.revision
  JOIN research_projects p ON p.id=v.project_id JOIN json_each(p.body,'$.questions') q ON json_extract(q.value,'$.id')=v.question_id
- WHERE (?='' OR v.project_id=?) AND v.hit<>'' AND d.deleted_at='' AND d.library='papers' AND EXISTS(SELECT 1 FROM json_each(d.folders) WHERE value=json_extract(p.body,'$.folder') OR instr(value,json_extract(p.body,'$.folder')||'/')=1)
+ WHERE (?='' OR v.project_id=?) AND v.hit<>'' AND d.deleted_at='' AND d.library='papers' AND EXISTS(SELECT 1 FROM json_each(d.folders) WHERE neoread_within_category(value,json_extract(p.body,'$.folder')))
  ORDER BY v.checked_at DESC,v.id DESC`, project, project)
 	if err != nil {
 		return nil, err
