@@ -65,6 +65,7 @@ import { FigureNoteMarker } from "./FigureNoteMarker";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
 
 import type { ReadingMode } from "./reading-mode";
+import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the anchor. */
 const pinHold = 800;
 /** Only what locates the chapter; offsets would refetch on every scroll. */
@@ -840,7 +841,7 @@ export function EPUBReadingView({
         stale={chapterStale}
         onRequest={async (retranslate = false) => {
           const location = anchor ?? position.current;
-          if (!location.href) throw new Error("正文仍在加载，请稍后再试");
+          if (!location.href) throw new Error(t("正文仍在加载，请稍后再试"));
           await api.translateEPUBChapter(doc.id, location, retranslate);
         }}
         onChange={refreshChapter}
@@ -850,12 +851,12 @@ export function EPUBReadingView({
         onValueChange={(value) => changeMode(value as ReadingMode)}
       >
         <TabsList>
-          <TabsTrigger value="source">原文</TabsTrigger>
+          <TabsTrigger value="source">{t("原文")}</TabsTrigger>
           <TabsTrigger value="parallel" data-tour="parallel-mode">
-            对照
+            {t("对照")}
           </TabsTrigger>
-          <TabsTrigger value="reflow">重排</TabsTrigger>
-          <TabsTrigger value="translation">译文</TabsTrigger>
+          <TabsTrigger value="reflow">{t("重排")}</TabsTrigger>
+          <TabsTrigger value="translation">{t("译文")}</TabsTrigger>
         </TabsList>
       </Tabs>
     </div>
@@ -1249,7 +1250,7 @@ export function EPUBReadingView({
                         .catch((e) => toast.error(e.message))
                     }
                   >
-                    重试翻译
+                    {t("重试翻译")}
                   </Button>
                 )}
               </div>
@@ -1257,8 +1258,8 @@ export function EPUBReadingView({
             {!blocks.length && (
               <p className="translation-warning">
                 {processing?.status === "complete"
-                  ? "这本书没有可翻译的正文"
-                  : "正在加载正文…"}
+                  ? t("这本书没有可翻译的正文")
+                  : t("正在加载正文…")}
               </p>
             )}
             {/* The pane is collapsed in source mode; skip its paragraphs. */}

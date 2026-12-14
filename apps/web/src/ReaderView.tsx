@@ -10,6 +10,7 @@ import type {
 } from "@neoread/core";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { t } from "./i18n";
 export function ReaderView({
   document: doc,
   active = true,
@@ -182,12 +183,12 @@ export function ReaderView({
       {loading && (
         <div className="neoread-loading">
           <Loader2 className="animate-spin" />
-          <p>正在打开…</p>
+          <p>{t("正在打开…")}</p>
         </div>
       )}
       {error && (
         <div className="neoread-loading">
-          <h3>这份文档暂时无法打开</h3>
+          <h3>{t("这份文档暂时无法打开")}</h3>
           <p className="max-w-md text-center text-sm text-muted-foreground">
             {error}
           </p>

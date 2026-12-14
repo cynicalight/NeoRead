@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { create } from "zustand";
 import {
   AlertDialog,
@@ -37,9 +38,9 @@ export function LargePaperDialog({
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>这份 PDF 页数较多</AlertDialogTitle>
+          <AlertDialogTitle>{t("这份 PDF 页数较多")}</AlertDialogTitle>
           <AlertDialogDescription>
-            这是一本书吗？如果是书，建议放到图书库。
+            {t("这是一本书吗？如果是书，建议放到图书库。")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
@@ -48,10 +49,10 @@ export function LargePaperDialog({
             disabled={busy}
             onClick={() => onChoose("books")}
           >
-            导入图书库
+            {t("导入图书库")}
           </AlertDialogAction>
           <AlertDialogAction disabled={busy} onClick={() => onChoose("papers")}>
-            仍导入论文库
+            {t("仍导入论文库")}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

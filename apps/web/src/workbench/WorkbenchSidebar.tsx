@@ -47,6 +47,7 @@ import {
   TooltipTrigger,
 } from "@neoread/ui/components/tooltip";
 import { SearchInput } from "../SearchInput";
+import { t, locale } from "../i18n";
 import { relativeTime } from "../papers/format";
 import {
   WorkbenchSessionMenuItems,
@@ -96,13 +97,16 @@ type WorkbenchSidebarProps = {
   footer: ReactNode;
 };
 
-const sessionFilters = {
-  hide: { label: "隐藏已归档", icon: ArchiveX },
-  all: { label: "全部对话（显示已归档）", icon: MessagesSquare },
-  archived: { label: "仅显示已归档", icon: Archive },
-} as const;
+export type SessionFilter = "hide" | "all" | "archived";
 
-export type SessionFilter = keyof typeof sessionFilters;
+const sessionFilters = (): Record<
+  SessionFilter,
+  { label: string; icon: typeof Archive }
+> => ({
+  hide: { label: t("隐藏已归档"), icon: ArchiveX },
+  all: { label: t("全部对话（显示已归档）"), icon: MessagesSquare },
+  archived: { label: t("仅显示已归档"), icon: Archive },
+});
 
 function isPinned(session: DocumentChatSession) {
   return !!session.pinned && !session.archived;
@@ -140,8 +144,8 @@ function SessionRow({
   forking,
 }: SessionRowProps) {
   const running = session.latestRun?.status === "running";
-  const archiveLabel = session.archived ? "取消归档" : "归档";
-  const pinLabel = session.pinned ? "取消置顶" : "置顶";
+  const archiveLabel = session.archived ? t("取消归档") : t("归档");
+  const pinLabel = session.pinned ? t("取消置顶") : t("置顶");
   const ArchiveIcon = session.archived ? ArchiveRestore : Archive;
   const PinIcon = session.pinned ? PinOff : Pin;
   const age = relativeTime(session.updatedAt, now);
@@ -163,11 +167,15 @@ function SessionRow({
               aria-label={session.title}
               aria-description={
                 [
-                  session.automation && "自动化任务会话",
+                  session.automation && t("自动化任务会话"),
                   session.archived
-                    ? "已归档，取消归档后可打开"
-                    : `${running ? "运行中 " : ""}${pinned ? "已置顶 " : ""}${age}`.trim(),
-                ].filter(Boolean).join("，") || undefined
+                    ? t("已归档，取消归档后可打开")
+                    : [running && t("运行中"), pinned && t("已置顶"), age]
+                        .filter(Boolean)
+                        .join(" "),
+                ]
+                  .filter(Boolean)
+                  .join(locale() === "en-US" ? ", " : "，") || undefined
               }
               aria-current={selected ? "page" : undefined}
               title={session.title}
@@ -183,12 +191,10 @@ function SessionRow({
               variant="secondary"
               className="h-4 shrink-0 rounded px-1 text-[10px] font-normal text-muted-foreground"
             >
-              自动化
+              {t("自动化")}
             </Badge>
           )}
-          {pinned && (
-            <Pin className="size-3 text-primary" aria-hidden="true" />
-          )}
+          {pinned && <Pin className="size-3 text-primary" aria-hidden="true" />}
           {!session.archived && running && (
             <LoaderCircle
               className="size-3.5 animate-spin motion-reduce:animate-none"
@@ -196,7 +202,10 @@ function SessionRow({
             />
           )}
           {age && (
-            <time className="workbench-session-age" dateTime={session.updatedAt}>
+            <time
+              className="workbench-session-age"
+              dateTime={session.updatedAt}
+            >
               {age}
             </time>
           )}
@@ -223,7 +232,9 @@ function SessionRow({
                       type="button"
                       variant="ghost"
                       size="icon-xs"
-                      aria-label={`会话操作：${session.title}`}
+                      aria-label={t("会话操作：{{title}}", {
+                        title: session.title,
+                      })}
                     />
                   }
                 />
@@ -231,9 +242,7 @@ function SessionRow({
             >
               <MoreHorizontal aria-hidden="true" />
             </TooltipTrigger>
-            <TooltipContent {...actionTooltip}>
-              更多操作
-            </TooltipContent>
+            <TooltipContent {...actionTooltip}>{t("更多操作")}</TooltipContent>
           </Tooltip>
           <DropdownMenuContent align="end" className="workbench-action-menu">
             <WorkbenchSessionMenuItems
@@ -253,16 +262,17 @@ function SessionRow({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                aria-label={`${archiveLabel}：${session.title}`}
+                aria-label={t("{{action}}：{{title}}", {
+                  action: archiveLabel,
+                  title: session.title,
+                })}
                 onClick={() => actions.onArchive(session)}
               />
             }
           >
             <ArchiveIcon aria-hidden="true" />
           </TooltipTrigger>
-          <TooltipContent {...actionTooltip}>
-            {archiveLabel}
-          </TooltipContent>
+          <TooltipContent {...actionTooltip}>{archiveLabel}</TooltipContent>
         </Tooltip>
         {!session.archived && (
           <Tooltip disableHoverablePopup>
@@ -272,16 +282,17 @@ function SessionRow({
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={`${pinLabel}：${session.title}`}
+                  aria-label={t("{{action}}：{{title}}", {
+                    action: pinLabel,
+                    title: session.title,
+                  })}
                   onClick={() => actions.onPin(session)}
                 />
               }
             >
               <PinIcon aria-hidden="true" />
             </TooltipTrigger>
-            <TooltipContent {...actionTooltip}>
-              {pinLabel}
-            </TooltipContent>
+            <TooltipContent {...actionTooltip}>{pinLabel}</TooltipContent>
           </Tooltip>
         )}
       </div>
@@ -355,16 +366,18 @@ export function WorkbenchSidebar({
       sessions.sort((a, b) => Number(isPinned(b)) - Number(isPinned(a)));
     const moveChoices =
       expanded && sessions.length
-        ? workspaceChoices.filter(({ directory }) => directory !== group.directory)
+        ? workspaceChoices.filter(
+            ({ directory }) => directory !== group.directory,
+          )
         : [];
     return [{ group, selected, expanded, sessions, moveChoices }];
   });
   const hasMatches = visibleGroups.some(({ sessions }) => sessions.length > 0);
   const emptyMessage =
     needle && !visibleGroups.length
-      ? "没有匹配的会话"
+      ? t("没有匹配的会话")
       : !needle && filter === "archived"
-        ? "没有已归档的会话"
+        ? t("没有已归档的会话")
         : undefined;
 
   function changeQuery(value: string) {
@@ -395,20 +408,23 @@ export function WorkbenchSidebar({
   }
 
   const sidebar = (
-    <aside className="library-sidebar workbench-sidebar" aria-labelledby={headingId}>
+    <aside
+      className="library-sidebar workbench-sidebar"
+      aria-labelledby={headingId}
+    >
       {children}
       <header className="workbench-workspace-header">
-        <h2 id={headingId}>工作区</h2>
+        <h2 id={headingId}>{t("工作区")}</h2>
         <div className="library-sidebar-actions">
           <Button
             ref={searchToggle}
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label="搜索会话"
+            aria-label={t("搜索会话")}
             aria-controls={searching ? searchId : undefined}
             aria-expanded={searching}
-            title="搜索会话"
+            title={t("搜索会话")}
             onClick={() => (searching ? closeSearch() : setSearching(true))}
           >
             <Search aria-hidden="true" />
@@ -420,8 +436,10 @@ export function WorkbenchSidebar({
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  aria-label="筛选会话"
-                  title={`筛选会话：${sessionFilters[filter].label}`}
+                  aria-label={t("筛选会话")}
+                  title={t("筛选会话：{{filter}}", {
+                    filter: sessionFilters()[filter].label,
+                  })}
                   data-filtered={filter !== "hide" || undefined}
                 />
               }
@@ -441,8 +459,8 @@ export function WorkbenchSidebar({
                   }
                 }}
               >
-                <DropdownMenuLabel>筛选会话</DropdownMenuLabel>
-                {Object.entries(sessionFilters).map(
+                <DropdownMenuLabel>{t("筛选会话")}</DropdownMenuLabel>
+                {Object.entries(sessionFilters()).map(
                   ([value, { label, icon: Icon }]) => (
                     <DropdownMenuRadioItem key={value} value={value}>
                       <Icon aria-hidden="true" />
@@ -457,8 +475,8 @@ export function WorkbenchSidebar({
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label="添加工作区"
-            title="添加工作区"
+            aria-label={t("添加工作区")}
+            title={t("添加工作区")}
             disabled={adding}
             onClick={onAddWorkspace}
           >
@@ -478,8 +496,8 @@ export function WorkbenchSidebar({
           id={searchId}
           icon
           ref={searchField}
-          aria-label="搜索工作区或会话"
-          placeholder="搜索工作区或会话"
+          aria-label={t("搜索工作区或会话")}
+          placeholder={t("搜索工作区或会话")}
           value={query}
           onChange={(event) => changeQuery(event.target.value)}
           onClear={() => changeQuery("")}
@@ -493,147 +511,174 @@ export function WorkbenchSidebar({
       )}
       <nav
         className="workbench-workspace-list"
-        aria-label="工作区会话"
+        aria-label={t("工作区会话")}
         aria-busy={loading}
       >
         <ul>
-          {visibleGroups.map(({ group, selected, expanded, sessions, moveChoices }) => {
-            const FolderIcon = expanded ? FolderOpen : Folder;
-            return (
-              <Collapsible
-                key={group.key}
-                render={<li className="workbench-workspace-group" />}
-                open={expanded}
-                onOpenChange={(open) => setGroupExpanded(group.key, open)}
-              >
-                <div className="workbench-workspace-group-header">
-                  <CollapsibleTrigger
-                    render={<Button type="button" variant="ghost" />}
-                    className="workbench-workspace-folder"
-                    aria-current={selected ? "location" : undefined}
-                    title={group.directory ?? group.name}
-                  >
-                    <FolderIcon
-                      aria-hidden="true"
-                      className={
-                        selected
-                          ? "workbench-folder-icon text-blue-600 dark:text-blue-400"
-                          : "workbench-folder-icon text-muted-foreground"
-                      }
-                    />
-                    <ChevronRight
-                      aria-hidden="true"
-                      className={`workbench-folder-chevron text-muted-foreground motion-safe:transition-transform ${expanded ? "rotate-90" : ""}`}
-                    />
-                    <span className="min-w-0 truncate">{group.name}</span>
-                  </CollapsibleTrigger>
-                  {group.id && (
-                    <DropdownMenu>
-                      <Tooltip disableHoverablePopup>
-                        <TooltipTrigger
-                          render={
-                            <DropdownMenuTrigger
-                              render={
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-xs"
-                                  className="workbench-workspace-more"
-                                  aria-label={`工作区操作：${group.name}`}
-                                />
-                              }
-                            />
-                          }
-                        >
-                          <MoreHorizontal aria-hidden="true" />
-                        </TooltipTrigger>
-                        <TooltipContent {...actionTooltip}>
-                          更多操作
-                        </TooltipContent>
-                      </Tooltip>
-                      <DropdownMenuContent align="end" className="workbench-action-menu">
-                        <DropdownMenuItem onClick={() => onRenameWorkspace(group)}>
-                          <Pencil />
-                          重命名工作区
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          disabled={!canArchiveWorkspaceSessions(group.sessions)}
-                          onClick={() => onArchiveWorkspace(group)}
-                        >
-                          <Archive />
-                          归档所有会话
-                        </DropdownMenuItem>
-                        {!group.isDefault && (
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onClick={() => onRemoveWorkspace(group)}
-                          >
-                            <FolderMinus />
-                            移除工作区
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  )}
-                  <Tooltip disableHoverablePopup>
-                    <TooltipTrigger
-                      render={
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-xs"
-                          aria-label={`在${group.name}新建会话`}
-                          className="workbench-workspace-new"
-                          onClick={() => startInGroup(group.key)}
-                        />
-                      }
-                    >
-                      <MessageCirclePlus aria-hidden="true" />
-                    </TooltipTrigger>
-                    <TooltipContent {...actionTooltip}>
-                      新建会话
-                    </TooltipContent>
-                  </Tooltip>
-                </div>
-                <CollapsibleContent
-                  render={<ul className="workbench-workspace-sessions" />}
+          {visibleGroups.map(
+            ({ group, selected, expanded, sessions, moveChoices }) => {
+              const FolderIcon = expanded ? FolderOpen : Folder;
+              return (
+                <Collapsible
+                  key={group.key}
+                  render={<li className="workbench-workspace-group" />}
+                  open={expanded}
+                  onOpenChange={(open) => setGroupExpanded(group.key, open)}
                 >
-                  {expanded && selected && draftActive && filter !== "archived" && (
-                    <li className="workbench-session-row" data-selected="true">
-                      <span
-                        className="workbench-session-open flex items-center"
-                        aria-current="page"
+                  <div className="workbench-workspace-group-header">
+                    <CollapsibleTrigger
+                      render={<Button type="button" variant="ghost" />}
+                      className="workbench-workspace-folder"
+                      aria-current={selected ? "location" : undefined}
+                      title={group.directory ?? group.name}
+                    >
+                      <FolderIcon
+                        aria-hidden="true"
+                        className={
+                          selected
+                            ? "workbench-folder-icon text-blue-600 dark:text-blue-400"
+                            : "workbench-folder-icon text-muted-foreground"
+                        }
+                      />
+                      <ChevronRight
+                        aria-hidden="true"
+                        className={`workbench-folder-chevron text-muted-foreground motion-safe:transition-transform ${expanded ? "rotate-90" : ""}`}
+                      />
+                      <span className="min-w-0 truncate">{group.name}</span>
+                    </CollapsibleTrigger>
+                    {group.id && (
+                      <DropdownMenu>
+                        <Tooltip disableHoverablePopup>
+                          <TooltipTrigger
+                            render={
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-xs"
+                                    className="workbench-workspace-more"
+                                    aria-label={t("工作区操作：{{name}}", {
+                                      name: group.name,
+                                    })}
+                                  />
+                                }
+                              />
+                            }
+                          >
+                            <MoreHorizontal aria-hidden="true" />
+                          </TooltipTrigger>
+                          <TooltipContent {...actionTooltip}>
+                            {t("更多操作")}
+                          </TooltipContent>
+                        </Tooltip>
+                        <DropdownMenuContent
+                          align="end"
+                          className="workbench-action-menu"
+                        >
+                          <DropdownMenuItem
+                            onClick={() => onRenameWorkspace(group)}
+                          >
+                            <Pencil />
+                            {t("重命名工作区")}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={
+                              !canArchiveWorkspaceSessions(group.sessions)
+                            }
+                            onClick={() => onArchiveWorkspace(group)}
+                          >
+                            <Archive />
+                            {t("归档所有会话")}
+                          </DropdownMenuItem>
+                          {!group.isDefault && (
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onClick={() => onRemoveWorkspace(group)}
+                            >
+                              <FolderMinus />
+                              {t("移除工作区")}
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                    <Tooltip disableHoverablePopup>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-xs"
+                            aria-label={t("在{{name}}新建会话", {
+                              name: group.name,
+                            })}
+                            className="workbench-workspace-new"
+                            onClick={() => startInGroup(group.key)}
+                          />
+                        }
                       >
-                        新会话
-                      </span>
-                    </li>
-                  )}
-                  {expanded && sessions.map((session) => (
-                    <SessionRow
-                      key={session.id}
-                      onOpen={onOpen}
-                      actions={sessionActions}
-                      busy={session.latestRun?.status === "running" || session.id === busySessionId}
-                      forking={forking}
-                      session={session}
-                      selected={session.id === activeSessionId}
-                      moveChoices={moveChoices}
-                      now={now}
-                    />
-                  ))}
-                </CollapsibleContent>
-              </Collapsible>
-            );
-          })}
+                        <MessageCirclePlus aria-hidden="true" />
+                      </TooltipTrigger>
+                      <TooltipContent {...actionTooltip}>
+                        {t("新建会话")}
+                      </TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <CollapsibleContent
+                    render={<ul className="workbench-workspace-sessions" />}
+                  >
+                    {expanded &&
+                      selected &&
+                      draftActive &&
+                      filter !== "archived" && (
+                        <li
+                          className="workbench-session-row"
+                          data-selected="true"
+                        >
+                          <span
+                            className="workbench-session-open flex items-center"
+                            aria-current="page"
+                          >
+                            {t("新会话")}
+                          </span>
+                        </li>
+                      )}
+                    {expanded &&
+                      sessions.map((session) => (
+                        <SessionRow
+                          key={session.id}
+                          onOpen={onOpen}
+                          actions={sessionActions}
+                          busy={
+                            session.latestRun?.status === "running" ||
+                            session.id === busySessionId
+                          }
+                          forking={forking}
+                          session={session}
+                          selected={session.id === activeSessionId}
+                          moveChoices={moveChoices}
+                          now={now}
+                        />
+                      ))}
+                  </CollapsibleContent>
+                </Collapsible>
+              );
+            },
+          )}
         </ul>
         {loading ? (
-          <p className="workbench-sidebar-message">正在加载会话…</p>
+          <p className="workbench-sidebar-message">{t("正在加载会话…")}</p>
         ) : emptyMessage && !hasMatches ? (
           <div className="workbench-sidebar-message">
             <p role="status">{emptyMessage}</p>
             {!needle && filter === "archived" && (
-              <Button variant="ghost" size="xs" onClick={() => setFilter("hide")}>
-                返回未归档会话
+              <Button
+                variant="ghost"
+                size="xs"
+                onClick={() => setFilter("hide")}
+              >
+                {t("返回未归档会话")}
               </Button>
             )}
           </div>

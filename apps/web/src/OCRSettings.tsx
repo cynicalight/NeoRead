@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useState } from "react";
 import { CircleCheck, Download, LoaderCircle, RotateCcw } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
@@ -35,14 +36,15 @@ export function OCRSettings({ open }: { open: boolean }) {
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <h3 id="ocr-label" className="text-sm font-medium">
-            文字识别
+            {t("文字识别")}
           </h3>
           <p
             id="ocr-description"
             className="text-xs leading-5 text-muted-foreground"
           >
-            为 PDF
-            中的扫描页识别文字，不修改原文件；已有可选中文字的页面不会重复识别。
+            {t(
+              "为 PDF 中的扫描页识别文字，不修改原文件；已有可选中文字的页面不会重复识别。",
+            )}
           </p>
         </div>
         {status?.systemAvailable && (
@@ -58,7 +60,7 @@ export function OCRSettings({ open }: { open: boolean }) {
               aria-describedby="ocr-description"
             >
               <TabsTrigger value="system" disabled={busy}>
-                系统
+                {t("系统")}
               </TabsTrigger>
               <TabsTrigger value="paddle" disabled={busy || !ready}>
                 PaddleOCR
@@ -69,27 +71,39 @@ export function OCRSettings({ open }: { open: boolean }) {
       </div>
       {!status ? (
         <p className="text-xs text-muted-foreground" role="status">
-          {error ? `文字识别状态暂时不可用：${error}` : "正在读取…"}
+          {error
+            ? t("文字识别状态暂时不可用：{{error}}", { error })
+            : t("正在读取…")}
         </p>
       ) : (
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-3 text-sm">
             <div className="min-w-0">
-              <span>PaddleOCR 模型</span>
+              <span>{t("PaddleOCR 模型")}</span>
               <span className="block text-xs text-muted-foreground">
                 {status.modelState === "ready"
                   ? status.engine === "paddle"
-                    ? "已安装，正在使用"
-                    : "已安装"
+                    ? t("已安装，正在使用")
+                    : t("已安装")
                   : status.modelState === "failed"
-                    ? "下载失败，请检查网络后重试"
+                    ? t("下载失败，请检查网络后重试")
                     : status.modelState === "downloading"
                       ? percent === null
-                        ? "正在下载…"
-                        : `正在下载 ${megabytes(status.downloadedBytes)} / ${megabytes(status.totalBytes)} MB`
+                        ? t("正在下载…")
+                        : t("正在下载 {{done}} / {{total}} MB", {
+                            done: megabytes(status.downloadedBytes),
+                            total: megabytes(status.totalBytes),
+                          })
                       : status.systemAvailable
-                        ? `可选，${modelSize(status)}。仅在点击下载时联网`
-                        : `本机没有系统文字识别，需下载模型（${modelSize(status)}）后才能识别扫描页`}
+                        ? t("可选，{{size}}。仅在点击下载时联网", {
+                            size: modelSize(status),
+                          })
+                        : t(
+                            "本机没有系统文字识别，需下载模型（{{size}}）后才能识别扫描页",
+                            {
+                              size: modelSize(status),
+                            },
+                          )}
               </span>
             </div>
             {status.modelState === "ready" ? (
@@ -111,22 +125,22 @@ export function OCRSettings({ open }: { open: boolean }) {
                 onClick={() => void run("download")}
               >
                 {status.modelState === "failed" ? <RotateCcw /> : <Download />}
-                {status.modelState === "failed" ? "重试" : "下载"}
+                {status.modelState === "failed" ? t("重试") : t("下载")}
               </Button>
             )}
           </div>
           {status.modelState === "downloading" && (
             <Progress
               value={percent}
-              aria-label="PaddleOCR 模型下载进度"
+              aria-label={t("PaddleOCR 模型下载进度")}
               getAriaValueText={(_, value) =>
-                value === null ? "正在下载" : `${Math.round(value)}%`
+                value === null ? t("正在下载") : `${Math.round(value)}%`
               }
             />
           )}
           {ready && (
             <p className="text-xs leading-5 text-muted-foreground">
-              切换后不影响已有文档，需要时可在文档菜单里点「重新识别」。
+              {t("切换后不影响已有文档，需要时可在文档菜单里点「重新识别」。")}
             </p>
           )}
         </div>

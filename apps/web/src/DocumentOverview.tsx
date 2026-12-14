@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useState } from "react";
 import { BookOpen, RefreshCw, Square, ArrowUpRight } from "lucide-react";
 import type {
@@ -16,17 +17,17 @@ import {
   DialogDescription,
 } from "@neoread/ui/components/dialog";
 
-const labels: Record<OverviewJob["status"], string> = {
-  missing: "尚未生成概要",
-  queued: "等待生成概要",
-  running: "正在生成概要",
-  waiting: "请先在设置中配置 AI",
-  complete: "概要已生成",
-  partial: "仅包含部分内容",
-  failed: "概要生成失败",
-  canceled: "概要生成已取消",
-  stale: "原文已更新，概要需要重新生成",
-};
+const labels = (): Record<OverviewJob["status"], string> => ({
+  missing: t("尚未生成概要"),
+  queued: t("等待生成概要"),
+  running: t("正在生成概要"),
+  waiting: t("请先在设置中配置 AI"),
+  complete: t("概要已生成"),
+  partial: t("仅包含部分内容"),
+  failed: t("概要生成失败"),
+  canceled: t("概要生成已取消"),
+  stale: t("原文已更新，概要需要重新生成"),
+});
 export function useOverviewJobs() {
   const [jobs, setJobs] = useState<OverviewJob[]>([]);
   useEffect(() => {
@@ -78,11 +79,11 @@ export function CoverOverview({
       data-leaving={!active}
       data-document-action
       onClick={onOpen}
-      title={job.error || labels[job.status]}
+      title={job.error || labels()[job.status]}
     >
       <span className="processing-step-heading" role="status">
         <BookOpen className="size-3.5" />
-        <span>{labels[job.status]}</span>
+        <span>{labels()[job.status]}</span>
         {job.totalPassages > 0 && (
           <small>
             {Math.floor((job.compiledPassages / job.totalPassages) * 100)}%
@@ -163,7 +164,7 @@ export function DocumentOverviewDialog({
       const current = await api.documentOverview(doc.id);
       if (current.stale || current.corpusRevision !== data.corpusRevision) {
         setData(current);
-        setError("原文已更新，请先重新生成概要。");
+        setError(t("原文已更新，请先重新生成概要。"));
         return;
       }
       await onNavigate(location);
@@ -200,13 +201,15 @@ export function DocumentOverviewDialog({
                         size="xs"
                         className="ml-1 max-w-full align-middle"
                         onClick={() => void navigate(source.location)}
-                        aria-label={`查看${title}的原文`}
+                        aria-label={t("查看{{title}}的原文", { title })}
                       >
                         <BookOpen className="size-3" />
                         <span className="truncate">
                           {source.location.type === "pdf"
-                            ? `第 ${source.location.page} 页`
-                            : source.label || "原文"}
+                            ? t("第 {{page}} 页", {
+                                page: source.location.page,
+                              })
+                            : source.label || t("原文")}
                         </span>
                       </Button>
                     )
@@ -228,7 +231,7 @@ export function DocumentOverviewDialog({
         <DialogHeader className="min-w-0 pr-8">
           <DialogTitle className="flex items-center gap-2">
             <BookOpen className="size-5" />
-            文档概要
+            {t("文档概要")}
           </DialogTitle>
           <DialogDescription className="truncate" title={doc?.title}>
             {doc?.title}
@@ -240,17 +243,20 @@ export function DocumentOverviewDialog({
           </p>
         )}
         {!data && !error && (
-          <p className="text-sm text-muted-foreground">正在读取概要…</p>
+          <p className="text-sm text-muted-foreground">{t("正在读取概要…")}</p>
         )}
         {data && (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p role="status" className="text-xs text-muted-foreground">
                 {data.stale
-                  ? "原文已更新，旧概要仅供参考"
-                  : labels[data.status]}
+                  ? t("原文已更新，旧概要仅供参考")
+                  : labels()[data.status]}
                 {data.totalPassages > 0 &&
-                  ` · 覆盖 ${data.compiledPassages}/${data.totalPassages} 段`}
+                  t(" · 覆盖 {{compiled}}/{{total}} 段", {
+                    compiled: data.compiledPassages,
+                    total: data.totalPassages,
+                  })}
               </p>
               {running ? (
                 <Button
@@ -260,7 +266,7 @@ export function DocumentOverviewDialog({
                   onClick={() => void cancel()}
                 >
                   <Square />
-                  取消
+                  {t("取消")}
                 </Button>
               ) : (
                 <Button
@@ -270,7 +276,7 @@ export function DocumentOverviewDialog({
                   onClick={() => void generate()}
                 >
                   <RefreshCw />
-                  {content ? "重新生成" : "生成概要"}
+                  {content ? t("重新生成") : t("生成概要")}
                 </Button>
               )}
             </div>
@@ -279,7 +285,7 @@ export function DocumentOverviewDialog({
             )}
             {data.coverage.missingRanges?.length > 0 && (
               <p className="text-xs text-muted-foreground">
-                文档尚未全部识别，当前概要不完整。
+                {t("文档尚未全部识别，当前概要不完整。")}
               </p>
             )}
             {content && (
@@ -287,11 +293,13 @@ export function DocumentOverviewDialog({
                 <p className="whitespace-pre-wrap text-sm leading-7">
                   {content.summary}
                 </p>
-                {points("主要内容", content.findings)}
-                {points("限制与适用条件", content.limitations)}
+                {points(t("主要内容"), content.findings)}
+                {points(t("限制与适用条件"), content.limitations)}
                 {content.terms.length > 0 && (
                   <section>
-                    <h3 className="mb-2 text-sm font-medium">原文术语</h3>
+                    <h3 className="mb-2 text-sm font-medium">
+                      {t("原文术语")}
+                    </h3>
                     <p className="text-sm leading-7 text-muted-foreground">
                       {content.terms.join(" · ")}
                     </p>
@@ -301,7 +309,7 @@ export function DocumentOverviewDialog({
             )}
             {data.sections.length > 1 && (
               <section className="space-y-3 border-t pt-4">
-                <h3 className="text-sm font-medium">分段提要</h3>
+                <h3 className="text-sm font-medium">{t("分段提要")}</h3>
                 {data.sections.map((section) => (
                   <details
                     key={section.key}
@@ -321,7 +329,7 @@ export function DocumentOverviewDialog({
                         onClick={() => void navigate(section.location)}
                       >
                         <ArrowUpRight />
-                        阅读原文
+                        {t("阅读原文")}
                       </Button>
                     )}
                   </details>

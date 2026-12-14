@@ -4,6 +4,7 @@ import * as pdfjs from "pdfjs-dist";
 import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { Button } from "@neoread/ui/components/button";
 import { reportDiagnostic } from "../diagnostics";
+import { t } from "../i18n";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
 
@@ -33,7 +34,7 @@ export default function WorkbenchPDFPreview({ blob }: { blob: Blob }) {
       })
       .catch(() => {
         if (current) {
-          setError("无法读取 PDF，可以导出文件。");
+          setError(t("无法读取 PDF，可以导出文件。"));
           reportDiagnostic({
             event: "workbench.artifact_pdf_load_failed",
             level: "warn",
@@ -71,7 +72,7 @@ export default function WorkbenchPDFPreview({ blob }: { blob: Blob }) {
       })
       .catch(() => {
         if (current) {
-          setError("无法渲染此页，可以导出 PDF。");
+          setError(t("无法渲染此页，可以导出 PDF。"));
           reportDiagnostic({
             event: "workbench.artifact_pdf_render_failed",
             level: "warn",
@@ -90,7 +91,7 @@ export default function WorkbenchPDFPreview({ blob }: { blob: Blob }) {
           <Button
             size="icon-xs"
             variant="outline"
-            aria-label="上一页"
+            aria-label={t("上一页")}
             disabled={page <= 1}
             onClick={() => {
               setError("");
@@ -105,7 +106,7 @@ export default function WorkbenchPDFPreview({ blob }: { blob: Blob }) {
           <Button
             size="icon-xs"
             variant="outline"
-            aria-label="下一页"
+            aria-label={t("下一页")}
             disabled={page >= document.numPages}
             onClick={() => {
               setError("");
@@ -121,12 +122,12 @@ export default function WorkbenchPDFPreview({ blob }: { blob: Blob }) {
           {error}
         </p>
       ) : (
-        renderedPage !== page && <p role="status">正在渲染 PDF…</p>
+        renderedPage !== page && <p role="status">{t("正在渲染 PDF…")}</p>
       )}
       <canvas
         ref={canvas}
         hidden={!!error || renderedPage !== page}
-        aria-label={`PDF 第 ${page} 页`}
+        aria-label={t("PDF 第 {{page}} 页", { page })}
         className="h-auto max-w-full rounded-md border"
       />
     </div>

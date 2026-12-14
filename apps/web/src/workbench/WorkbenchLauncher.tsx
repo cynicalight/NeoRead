@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { Button } from "@neoread/ui/components/button";
 import { cn } from "@neoread/ui/lib/utils";
@@ -29,7 +30,7 @@ function place(x: number, y: number, width: number, height: number): Point {
 export function WorkbenchLauncher({
   onOpen,
   status,
-  message = "双击打开工作台",
+  message = t("双击打开工作台"),
   className,
 }: {
   onOpen: () => void;
@@ -41,7 +42,9 @@ export function WorkbenchLauncher({
   const [position, setPosition] = useState<Point>();
   const [dragging, setDragging] = useState(false);
   const launcher = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ id: number; start: Point; rect: DOMRect } | null>(null);
+  const gesture = useRef<{ id: number; start: Point; rect: DOMRect } | null>(
+    null,
+  );
   const suppressPointerClick = useRef(false);
   const firstPointerClick = useRef(false);
   const timer = useRef(0);
@@ -49,8 +52,9 @@ export function WorkbenchLauncher({
     function onResize() {
       const rect = launcher.current?.getBoundingClientRect();
       if (!rect) return;
-      setPosition((current) =>
-        current && place(current.x, current.y, rect.width, rect.height),
+      setPosition(
+        (current) =>
+          current && place(current.x, current.y, rect.width, rect.height),
       );
     }
     window.addEventListener("resize", onResize);
@@ -74,7 +78,8 @@ export function WorkbenchLauncher({
       event.button !== 0 ||
       ("isPrimary" in event.nativeEvent && !event.isPrimary) ||
       gesture.current
-    ) return;
+    )
+      return;
     const rect = launcher.current?.getBoundingClientRect();
     if (!rect) return;
     suppressPointerClick.current = false;
@@ -125,7 +130,9 @@ export function WorkbenchLauncher({
           role="status"
           className={cn(
             "pointer-events-none absolute w-max max-w-[min(16rem,45vw)] rounded-xl bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg ring-1 ring-foreground/10",
-            position && position.x < window.innerWidth / 2 ? "left-0" : "right-0",
+            position && position.x < window.innerWidth / 2
+              ? "left-0"
+              : "right-0",
             position && position.y < 80 ? "top-full mt-2" : "bottom-full mb-2",
           )}
         >
@@ -141,8 +148,8 @@ export function WorkbenchLauncher({
             ? "cursor-grabbing"
             : "cursor-grab motion-safe:transition-transform motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95",
         )}
-        aria-label="工作台快捷入口"
-        title="拖动或按方向键移动，双击打开工作台"
+        aria-label={t("工作台快捷入口")}
+        title={t("拖动或按方向键移动，双击打开工作台")}
         onPointerDown={startDrag}
         onPointerMove={moveDrag}
         onPointerUp={(event) => {
@@ -181,7 +188,8 @@ export function WorkbenchLauncher({
           }
         }}
         onDoubleClick={() => {
-          if (!suppressPointerClick.current && firstPointerClick.current) open();
+          if (!suppressPointerClick.current && firstPointerClick.current)
+            open();
         }}
       >
         <WorkbenchMascot className="size-16" status={status} />

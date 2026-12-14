@@ -11,6 +11,7 @@ import {
   AlertDialogTitle,
 } from "@neoread/ui/components/alert-dialog";
 import { Button } from "@neoread/ui/components/button";
+import { t } from "../../i18n";
 import { useReaderStore } from "../../store";
 import {
   blockedRects,
@@ -119,7 +120,7 @@ function readState(
     sourceBlock: shown(q('[data-tour="source-block"]')),
     blockFocused: !!q('[data-tour="source-block"][data-demonstrated="true"]'),
     assistant: assistant?.dataset.open === "true",
-    shell: navigator.userAgent.includes("Windows") ? " PowerShell " : "终端",
+    shell: navigator.userAgent.includes("Windows") ? " PowerShell " : t("终端"),
     method,
     acknowledged,
   };
@@ -244,20 +245,18 @@ function measure(
 const round = (layout: Layout) =>
   JSON.stringify(layout, (_, v) => (typeof v === "number" ? Math.round(v) : v));
 
-const skipLabel = "跳过引导";
-
 async function openLink(url: string) {
   try {
     if (window.neoreadDesktop?.openExternal)
       await window.neoreadDesktop.openExternal(url);
     else {
       const opened = window.open(url, "_blank");
-      if (!opened) throw new Error("无法打开浏览器，请允许弹出窗口后重试。");
+      if (!opened) throw new Error(t("无法打开浏览器，请允许弹出窗口后重试。"));
       opened.opener = null;
     }
   } catch (error) {
     toast.error(
-      error instanceof Error ? error.message : "无法打开链接，请重试。",
+      error instanceof Error ? error.message : t("无法打开链接，请重试。"),
     );
   }
 }
@@ -565,7 +564,7 @@ export function GuidedTour({
           </p>
         </div>
         {view.options && (
-          <div className="tour-options" role="group" aria-label="连接方式">
+          <div className="tour-options" role="group" aria-label={t("连接方式")}>
             {view.options.map((option) => (
               <Button
                 key={option.value}
@@ -586,7 +585,7 @@ export function GuidedTour({
           <div
             className="tour-progress"
             role="progressbar"
-            aria-label="引导进度"
+            aria-label={t("引导进度")}
             aria-valuemin={0}
             aria-valuemax={steps.length}
             aria-valuenow={layout.step + 1}
@@ -610,16 +609,17 @@ export function GuidedTour({
         }}
         onClick={() => setConfirmSkip(true)}
       >
-        {skipLabel}
+        {t("跳过引导")}
       </Button>
       <AlertDialog open={confirmSkip} onOpenChange={setConfirmSkip}>
         {/* Above the tour layer, which sits above every other dialog. */}
         <AlertDialogContent className="tour-confirm">
           <AlertDialogHeader>
-            <AlertDialogTitle>不建议跳过新手引导哦！</AlertDialogTitle>
+            <AlertDialogTitle>{t("不建议跳过新手引导哦！")}</AlertDialogTitle>
             <AlertDialogDescription>
-              跟着引导连接
-              Agent、打开论文，大约一分钟。之后也可以在「指南」里重新开始。
+              {t(
+                "跟着引导连接 Agent、打开论文，大约一分钟。之后也可以在「指南」里重新开始。",
+              )}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -630,10 +630,10 @@ export function GuidedTour({
                 finish.current();
               }}
             >
-              我是老用户～
+              {t("我是老用户～")}
             </AlertDialogAction>
             <AlertDialogAction autoFocus onClick={() => setConfirmSkip(false)}>
-              好的，认真学习！
+              {t("好的，认真学习！")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -11,6 +11,7 @@ import { documentOrder, validHighlightColor } from "../annotations";
 import { useAnnotationUpdates } from "../useAnnotationUpdates";
 import { readPaperNote } from "../paper-note-state";
 import { ExpandToggle } from "../ExpandToggle";
+import { t } from "../i18n";
 
 const PAGE = 20;
 /** The kinds counted by `noteCount` and `highlightCount`. */
@@ -29,7 +30,7 @@ export function PaperNotes({ doc }: { doc: Document }) {
           <Button variant="ghost" size="xs" className="paper-notes-trigger" />
         }
       >
-        <span>笔记</span>
+        <span>{t("笔记")}</span>
         <ChevronRight className="paper-notes-chevron" />
       </CollapsibleTrigger>
       {/* The panel unmounts while closed, so nothing loads until it opens. */}
@@ -64,9 +65,9 @@ function PaperNotesList({ doc }: { doc: Document }) {
     };
   }, [doc.id]);
   if (!items || note === null)
-    return <p className="paper-notes-empty">加载中…</p>;
+    return <p className="paper-notes-empty">{t("加载中…")}</p>;
   if (!items.length && !note)
-    return <p className="paper-notes-empty">还没有笔记或标注</p>;
+    return <p className="paper-notes-empty">{t("还没有笔记或标注")}</p>;
   const longNote = note.length > 300 || note.split("\n").length > 6;
   return (
     <div className="paper-notes-list">
@@ -89,7 +90,9 @@ function PaperNotesList({ doc }: { doc: Document }) {
           {a.quote && <blockquote>{a.quote}</blockquote>}
           {a.note && <p>{a.note}</p>}
           {a.location.type === "pdf" && (
-            <span className="paper-note-page">第 {a.location.page} 页</span>
+            <span className="paper-note-page">
+              {t("第 {{page}} 页", { page: a.location.page })}
+            </span>
           )}
         </article>
       ))}
@@ -100,7 +103,7 @@ function PaperNotesList({ doc }: { doc: Document }) {
           className="w-full"
           onClick={() => setShown(shown + PAGE)}
         >
-          显示更多（剩余 {items.length - shown}）
+          {t("显示更多（剩余 {{count}}）", { count: items.length - shown })}
         </Button>
       )}
     </div>

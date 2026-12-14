@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -161,6 +162,106 @@ func expectScopedLibraryResourceIDs(t *testing.T, resources []LibraryResource, w
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Fatalf("resource documents = %v, want %v", got, want)
+	}
+}
+
+func TestLibrarySearchSharesPagesAcrossSelectedDocuments(t *testing.T) {
+	s := scopedLibraryFixture(t)
+	chat := &chatInput{server: s, SessionID: "session", DocumentIDs: []string{"abcd-paper", "doc"}}
+	type page struct {
+		Items      []searchHit
+		Resources  []LibraryResource
+		NextOffset int
+	}
+	search := func(args string) page {
+		t.Helper()
+		raw := callScopedLibraryTool(t, chat, "library_search", args)
+		p := decodeBody[page](t, raw)
+		if len(p.Items) != len(p.Resources) {
+			t.Fatalf("expected a source for every hit: %s", raw)
+		}
+		for i, hit := range p.Items {
+			ref := p.Resources[i]
+			if ref.DocumentID != hit.DocumentID || ref.BlockID != hit.BlockID || ref.Page != hit.Unit || ref.ContentHash == "" {
+				t.Fatalf("source does not match hit: %+v %+v", hit, ref)
+			}
+		}
+		return p
+	}
+	// Both papers have three matches. Each should get a place on the first page.
+	first := search(`{"query":"e","limit":2}`)
+	if first.NextOffset != 2 || len(first.Items) != 2 || first.Items[0].DocumentID == first.Items[1].DocumentID {
+		t.Fatalf("one document crowded out the other: %+v", first.Items)
+	}
+	// Following a source changes the library's recency order between tool calls.
+	if _, err := s.Store.DB.Exec("UPDATE documents SET last_opened_at='9999' WHERE id='doc'"); err != nil {
+		t.Fatal(err)
+	}
+	second := search(`{"query":"e","limit":3,"offset":2}`)
+	last := search(`{"query":"e","limit":3,"offset":5}`)
+	var got []string
+	for _, hit := range slices.Concat(first.Items, second.Items, last.Items) {
+		got = append(got, hit.DocumentID+"/"+hit.BlockID)
+	}
+	want := []string{"abcd-paper/p1-b2", "doc/p1-b2", "abcd-paper/p2-b1", "doc/p2-b1", "abcd-paper/p2-b2", "doc/p2-b2"}
+	if second.NextOffset != 5 || last.NextOffset != 0 || !slices.Equal(got, want) {
+		t.Fatalf("unexpected page sequence: %v", got)
+	}
+	single := search(`{"query":"e","document":"doc","limit":2}`)
+	if len(single.Items) != 2 || single.Items[1].DocumentID != "doc" || single.Items[1].BlockID != "p2-b1" {
+		t.Fatalf("explicit document filter lost reading order: %+v", single.Items)
+	}
+}
+
+func TestLibrarySearchKeepsSparseAndTranslatedEvidence(t *testing.T) {
+	s := scopedLibraryFixture(t)
+	m, err := s.readLayout("abcd-paper")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range m.Blocks {
+		m.Blocks[i].Text = "长事务会阻塞短事务。"
+	}
+	if err := os.WriteFile(filepath.Join(s.analysisDir("abcd-paper"), "manifest.json"), []byte(jsonText(m)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(s.analysisDir("abcd-book"), "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	chat := &chatInput{server: s, SessionID: "session", DocumentIDs: []string{"abcd-book", "abcd-paper", "doc"}}
+	raw := callScopedLibraryTool(t, chat, "library_search", `{"query":"长事务 阻塞","limit":2}`)
+	result := decodeBody[struct {
+		Items     []searchHit
+		Coverage  librarySearchCoverage
+		Resources []LibraryResource
+	}](t, raw)
+	if result.Coverage.Scanned != 3 || result.Coverage.Unparsed != 1 || len(result.Items) != 2 || len(result.Resources) != 2 ||
+		result.Items[1].DocumentID != "doc" || result.Items[1].Side != "translation" {
+		t.Fatalf("missing coverage or translated hit: %s", raw)
+	}
+	source := result.Resources[1]
+	body := jsonText(map[string]any{"blockId": source.BlockID, "page": source.Page, "contentHash": source.ContentHash})
+	res := request(t, s, "POST", "/api/documents/doc/library-passage", strings.NewReader(body))
+	if res.Code != 200 {
+		t.Fatalf("translated hit did not resolve to its original: %d %s", res.Code, res.Body.String())
+	}
+	raw = callScopedLibraryTool(t, chat, "library_search", `{"query":"长事务 阻塞","offset":2}`)
+	rest := decodeBody[struct{ Items []searchHit }](t, raw)
+	if len(rest.Items) != 2 || rest.Items[0].BlockID != "p1-b2" || rest.Items[1].BlockID != "p2-b1" {
+		t.Fatalf("remaining matches were lost or repeated: %s", raw)
+	}
+	raw = callScopedLibraryTool(t, chat, "library_search", `{"query":"长事务 阻塞","offset":3,"limit":1}`)
+	last := decodeBody[struct{ Items []searchHit }](t, raw)
+	if len(last.Items) != 1 || last.Items[0].BlockID != "p2-b1" {
+		t.Fatalf("failed to skip exhausted documents: %s", raw)
+	}
+	raw = callScopedLibraryTool(t, chat, "library_search", `{"query":"长事务 阻塞","offset":2147483647}`)
+	end := decodeBody[struct {
+		Items    []searchHit
+		Coverage librarySearchCoverage
+	}](t, raw)
+	if len(end.Items) != 0 || end.Coverage.Scanned != 3 || end.Coverage.Unparsed != 1 {
+		t.Fatalf("unexpected page beyond the last hit: %s", raw)
 	}
 }
 

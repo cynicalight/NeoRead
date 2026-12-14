@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { RefObject } from "react";
 import type { Annotation, SelectionAnchor } from "@neoread/core";
 import { Trash2, StickyNote, SquarePen, Sparkles } from "lucide-react";
@@ -10,13 +11,21 @@ import {
 import { SelectionToolbar } from "./SelectionToolbar";
 import { ColorSwatches } from "./ColorSwatches";
 
-export const annotationLabels = {
-  highlight: "高亮",
-  underline: "下划线",
-  note: "批注",
-  question: "问题",
-  bookmark: "书签",
-};
+export const annotationLabels = () => ({
+  highlight: t("高亮"),
+  underline: t("下划线"),
+  note: t("批注", { context: "kind" }),
+  question: t("问题", { context: "kind" }),
+  bookmark: t("书签", { context: "kind" }),
+});
+
+const deleteLabels = () => ({
+  highlight: t("删除高亮"),
+  underline: t("删除下划线"),
+  note: t("删除批注"),
+  question: t("删除问题"),
+  bookmark: t("删除书签"),
+});
 
 export function AnnotationToolbar({
   annotation,
@@ -43,28 +52,32 @@ export function AnnotationToolbar({
   const question = annotation.kind === "question";
   const actions = [
     {
-      label: question ? "编辑问题" : hasNote ? "编辑批注" : "添加批注",
+      label: question ? t("编辑问题") : hasNote ? t("编辑批注") : t("添加批注"),
       Icon: hasNote ? SquarePen : StickyNote,
       onClick: () => onNote(annotation),
     },
     question && onAnswer && !annotation.answerId
       ? {
-          label: "让 AI 回答",
+          label: t("让 AI 回答"),
           Icon: Sparkles,
           onClick: () => onAnswer(annotation),
         }
-      : { label: "问 AI", Icon: Sparkles, onClick: () => onAskAI(annotation) },
+      : {
+          label: t("问 AI"),
+          Icon: Sparkles,
+          onClick: () => onAskAI(annotation),
+        },
     {
-      label: `删除${annotationLabels[annotation.kind]}`,
+      label: deleteLabels()[annotation.kind],
       Icon: Trash2,
       onClick: () => onDelete(annotation.id),
     },
   ];
   return (
-    <SelectionToolbar anchor={anchor} pane={pane} label="批注操作">
+    <SelectionToolbar anchor={anchor} pane={pane} label={t("批注操作")}>
       {onColor && annotation.kind !== "bookmark" && (
         <ColorSwatches
-          action="标记"
+          action={t("标记")}
           current={annotation.color}
           disabled={deleting}
           onPick={(color) => onColor(annotation, color)}
