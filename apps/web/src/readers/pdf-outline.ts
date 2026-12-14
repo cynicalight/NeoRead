@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
 import type { PDFLocation, TOCItem } from "@neoread/core";
+import { t } from "../i18n";
 
 /** Read the file's navigation, preserving page coordinates for same-page ordering. */
 export async function readPDFOutline(
@@ -9,7 +10,7 @@ export async function readPDFOutline(
   if (!outline?.length)
     return Array.from({ length: pdf.numPages }, (_, i) => ({
       id: `page-${i + 1}`,
-      label: `第 ${i + 1} 页`,
+      label: t("第 {{page}} 页", { page: i + 1 }),
       location: { type: "pdf", page: i + 1 },
       children: [],
     }));
@@ -19,10 +20,10 @@ export async function readPDFOutline(
     prefix = "",
     depth = 0,
   ): Promise<TOCItem[]> => {
-    if (depth > 64) throw new Error("PDF 目录层级过深");
+    if (depth > 64) throw new Error(t("PDF 目录层级过深"));
     const result: TOCItem[] = [];
     for (let i = 0; i < items.length; i++) {
-      if (++total > 10000) throw new Error("PDF 目录条目过多");
+      if (++total > 10000) throw new Error(t("PDF 目录条目过多"));
       const item = items[i],
         path = `${prefix}${i}`;
       const children = await map(item.items, `${path}-`, depth + 1);

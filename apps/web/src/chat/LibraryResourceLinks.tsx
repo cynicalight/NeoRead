@@ -15,6 +15,7 @@ import {
 } from "@neoread/ui/components/collapsible";
 import { openLinkTarget } from "../store";
 import { LibraryCitationNavigation } from "./citations";
+import { t } from "../i18n";
 
 let resourceNavigation = 0;
 
@@ -40,8 +41,8 @@ async function navigateResource(resource: LibraryResourceRef) {
       location,
     });
     if (navigation !== resourceNavigation) return;
-    if (!opened) throw new Error("书库文档已不存在或打开已取消");
-    if (stale) toast.info("原文位置已失效，已打开文档");
+    if (!opened) throw new Error(t("书库文档已不存在或打开已取消"));
+    if (stale) toast.info(t("原文位置已失效，已打开文档"));
   } catch (error) {
     if (navigation === resourceNavigation)
       toast.error((error as Error).message);
@@ -132,10 +133,10 @@ function LibraryResourceLink({
   const label =
     resource.label ||
     (resource.kind === "document"
-      ? "打开全文"
+      ? t("打开全文")
       : resource.kind === "annotation"
-        ? "打开批注"
-        : "打开原文段落");
+        ? t("打开批注")
+        : t("打开原文段落"));
   return (
     <Button
       type="button"
@@ -149,7 +150,9 @@ function LibraryResourceLink({
         aria-hidden="true"
         className="shrink-0 text-blue-600 dark:text-blue-400"
       />
-      <span className="min-w-0 truncate">{inDocumentGroup ? label : title}</span>
+      <span className="min-w-0 truncate">
+        {inDocumentGroup ? label : title}
+      </span>
     </Button>
   );
 }
@@ -182,7 +185,7 @@ export function GroupedLibraryResourceLinks({
   return (
     <ReferencePreviewList
       items={groups}
-      unit="份资料"
+      unit="documents"
       renderItem={({ id, title, references }) => (
         <li className="min-w-0 pb-2 last:pb-0" key={id}>
           <h4
@@ -193,7 +196,7 @@ export function GroupedLibraryResourceLinks({
           </h4>
           <ReferencePreviewList
             items={references}
-            unit="条参考"
+            unit="references"
             renderItem={(resource) => (
               <li key={resource.id}>
                 <LibraryResourceLink resource={resource} inDocumentGroup />
@@ -212,7 +215,7 @@ function ReferencePreviewList<T>({
   renderItem,
 }: {
   items: T[];
-  unit: "份资料" | "条参考";
+  unit: "documents" | "references";
   renderItem: (item: T) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -237,10 +240,12 @@ function ReferencePreviewList<T>({
       >
         <ChevronDown aria-hidden="true" className={open ? "rotate-180" : ""} />
         {open
-          ? unit === "条参考"
-            ? "收起其余参考"
-            : "收起其余资料"
-          : `展开其余 ${remaining} ${unit}`}
+          ? unit === "references"
+            ? t("收起其余参考")
+            : t("收起其余资料")
+          : unit === "references"
+            ? t("展开其余 {{count}} 条参考", { count: remaining })
+            : t("展开其余 {{count}} 份资料", { count: remaining })}
       </CollapsibleTrigger>
       <CollapsibleContent>
         {open && (

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, RotateCcw } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import type { TokenCounts } from "@neoread/core";
+import { locale, t } from "../i18n";
 import { copyText } from "./clipboard";
 
 const messageTimeFormat = new Intl.DateTimeFormat("en", {
@@ -14,6 +15,9 @@ const userTimeFormat = new Intl.DateTimeFormat("zh-CN", {
   minute: "2-digit",
   hourCycle: "h23",
 });
+// Chinese keeps the 24-hour clock on questions; English uses one 12-hour style.
+const timeFormat = (userMessage: boolean) =>
+  userMessage && locale() === "zh-CN" ? userTimeFormat : messageTimeFormat;
 export const COPIED_HOLD_MS = 3000;
 
 /** Copy, optional regenerate and time row. Only answers hide after the copy confirmation. */
@@ -54,10 +58,17 @@ export function AnswerActions({
     message.addEventListener("pointerleave", reset);
     return () => message.removeEventListener("pointerleave", reset);
   }, [dismissed]);
-  const copyLabel = copied ? "已复制" : userMessage ? "复制消息" : "复制回答";
+  const copyLabel = copied
+    ? t("已复制")
+    : userMessage
+      ? t("复制消息")
+      : t("复制回答");
   const time = timestamp && !Number.isNaN(timestamp.getTime()) && (
-    <time dateTime={timestamp.toISOString()} title={timestamp.toLocaleString()}>
-      {(userMessage ? userTimeFormat : messageTimeFormat).format(timestamp)}
+    <time
+      dateTime={timestamp.toISOString()}
+      title={timestamp.toLocaleString(locale())}
+    >
+      {timeFormat(userMessage).format(timestamp)}
     </time>
   );
   return (
@@ -97,8 +108,8 @@ export function AnswerActions({
         <Button
           size="icon-xs"
           variant="ghost"
-          aria-label="重新生成"
-          title="重新生成"
+          aria-label={t("重新生成")}
+          title={t("重新生成")}
           disabled={regenerateDisabled}
           onClick={onRegenerate}
         >
@@ -110,8 +121,13 @@ export function AnswerActions({
           {status}
         </span>
       )}
-      {!userMessage && usage && <TurnUsage usage={usage} />}
-      {!userMessage && time}
+      {!userMessage && (time || usage) && (
+        <span className="tabular-nums">
+          {time}
+          {time && usage && " · "}
+          {usage && <TurnUsage usage={usage} />}
+        </span>
+      )}
     </div>
   );
 }
@@ -122,19 +138,22 @@ function TurnUsage({ usage }: { usage: TokenCounts }) {
     cachedInputTokens != null &&
     inputTokens > 0 &&
     cachedInputTokens <= inputTokens;
-  const count = (value: number) => value.toLocaleString("zh-CN");
+  const count = (value: number) => value.toLocaleString(locale());
   const detail = [
-    `输入 ${count(inputTokens)}`,
-    `输出 ${count(outputTokens)}`,
-    cache && `缓存读取 ${count(cachedInputTokens)}`,
+    t("输入 {{value}}", { value: count(inputTokens) }),
+    t("输出 {{value}}", { value: count(outputTokens) }),
+    cache && t("缓存读取 {{value}}", { value: count(cachedInputTokens) }),
   ]
     .filter(Boolean)
     .join(" · ");
   return (
-    <span className="text-xs text-muted-foreground tabular-nums" title={detail}>
+    <span title={detail}>
       {count(totalTokens)} tokens
       {cache &&
-        ` · 命中 ${Math.round((cachedInputTokens / inputTokens) * 100)}%`}
+        " · " +
+          t("命中 {{percent}}%", {
+            percent: Math.round((cachedInputTokens / inputTokens) * 100),
+          })}
     </span>
   );
 }

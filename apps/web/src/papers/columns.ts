@@ -1,9 +1,10 @@
 import type { PaperColumn, PaperLibraryPreferences } from "@neoread/core";
+import { t } from "../i18n";
 import { columnLabels, defaultColumns } from "./model";
 
 export type TableColumn = "title" | PaperColumn;
 export const tableColumnLabel = (column: TableColumn) =>
-  column === "title" ? "标题" : columnLabels[column];
+  column === "title" ? t("标题") : columnLabels[column];
 
 /** Keep hidden columns in the same order so showing them restores their place. */
 export function columnOrder(prefs: PaperLibraryPreferences): TableColumn[] {

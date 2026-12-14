@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { ReaderTheme } from "@neoread/core";
 import { Slider } from "@neoread/ui/components/slider";
 
@@ -13,19 +14,19 @@ export function LayoutSettings({
   return (
     <section className="space-y-3">
       <div>
-        <h3 className="text-sm font-medium">图片识别</h3>
+        <h3 className="text-sm font-medium">{t("图片识别")}</h3>
         <p className="text-xs leading-5 text-muted-foreground">
-          调低更容易识别出小图，但也可能误判
+          {t("调低更容易识别出小图，但也可能误判")}
         </p>
       </div>
       <div className="flex items-center justify-between gap-4 text-sm">
-        <span>小图识别灵敏度</span>
+        <span>{t("小图识别灵敏度")}</span>
         <span className="rounded bg-muted px-2 py-0.5 tabular-nums">
           {confidence.toFixed(2)}
         </span>
       </div>
       <Slider
-        thumbLabel="小图识别灵敏度"
+        thumbLabel={t("小图识别灵敏度")}
         thumbAlignment="center"
         min={0.2}
         max={0.5}

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
 import { reportDiagnostic } from "./diagnostics";
@@ -15,7 +16,7 @@ export function takePaperNoteSaveWarning() {
 const autosaveInterval = 5000;
 const notes = new Map<string, PaperNoteState>();
 const message = (error: unknown) =>
-  error instanceof Error ? error.message : "笔记保存失败";
+  error instanceof Error ? error.message : t("笔记保存失败");
 
 class PaperNoteState {
   private snapshot: NoteSnapshot = { body: "", status: "loading", error: "" };
@@ -184,7 +185,7 @@ class PaperNoteState {
         await change();
         if (this.discarded) return;
         await this.refresh().catch(() => {
-          toast.error("笔记刷新失败，请在笔记页重试");
+          toast.error(t("笔记刷新失败，请在笔记页重试"));
         });
       })
       .finally(() => {
@@ -225,7 +226,7 @@ class PaperNoteState {
       } catch {
         /* Diagnostic transport cannot prevent discarding the failed write. */
       }
-      toast.error("论文笔记保存失败，本次未保存的修改已丢弃");
+      toast.error(t("论文笔记保存失败，本次未保存的修改已丢弃"));
       throw error;
     }
   }

@@ -1,5 +1,6 @@
 // Guide demonstrations. Each scene scripts the pointer, then draws the
 // simplified interface for any moment of that script.
+import { currentLanguage, t } from "../i18n";
 import {
   center,
   script,
@@ -91,7 +92,7 @@ const providers = [
   { name: "API", mark: "API", tint: "#6366f1" },
 ];
 
-function settingsFrame(f: Frame, title = "设置") {
+function settingsFrame(f: Frame, title = t("设置")) {
   const { p, c } = f;
   p.text(title, D.x + 22, D.y + 25, { size: 14, weight: 600 });
   p.line(
@@ -121,8 +122,8 @@ type CardState = {
 function agentPanel(f: Frame, sdk: string, states: CardState[]) {
   const { p, c } = f;
   settingsFrame(f);
-  tabs(f, settingsTabs, ["Agent", "显示", "阅读", "论文库"], 0);
-  p.text("Agent 连接", D.x + 22, D.y + 99, { size: 12, weight: 600 });
+  tabs(f, settingsTabs, ["Agent", t("显示"), t("阅读"), t("论文库")], 0);
+  p.text(t("Agent 连接"), D.x + 22, D.y + 99, { size: 12, weight: 600 });
   button(f, refreshButton, "", "ghost", { icon: glyphs.refresh });
   p.text("Agent SDK", D.x + 22, D.y + 124, { size: 11.5 });
   select(f, sdkSelect, sdk);
@@ -202,8 +203,8 @@ const detect = scene({
             ? checking(f, "open", 1300)
             : checking(f, "recheck", 900),
         },
-        { badge: "未连接" },
-        { badge: "未配置", note: "点击卡片配置你的 API Key" },
+        { badge: t("未连接") },
+        { badge: t("未配置"), note: t("点击卡片配置你的 API Key") },
       ];
       agentPanel(f, f.after("pick") ? "Claude" : "ChatGPT", states);
       if (f.hover(refreshButton))
@@ -211,7 +212,7 @@ const detect = scene({
           f,
           center(refreshButton).x,
           refreshButton.y - 2,
-          "重新检测 Agent",
+          t("重新检测 Agent"),
         );
       if (f.between("sdk", "pick"))
         menu(f, sdkSelect.x, sdkSelect.y + 30, sdkSelect.w, sdkOptions, {
@@ -231,7 +232,11 @@ interface TerminalLine {
 /** A dark terminal window; the block cursor follows the last line. */
 function terminal(f: Frame, r: Rect, lines: TerminalLine[], focus: boolean) {
   const { p, c } = f;
-  p.text("终端", r.x, 36, { size: 11, weight: 600, color: c.mutedForeground });
+  p.text(t("终端"), r.x, 36, {
+    size: 11,
+    weight: 600,
+    color: c.mutedForeground,
+  });
   p.box(r, { fill: "#18181b", radius: 10, shadow: 14 });
   p.box({ x: r.x, y: r.y, w: r.w, h: 26 }, { fill: "#27272a", radius: 10 });
   p.box({ x: r.x, y: r.y + 16, w: r.w, h: 10 }, { fill: "#27272a", radius: 0 });
@@ -279,16 +284,16 @@ const login = scene({
     );
     p.text("Agent", 202, 147, { size: 15, weight: 600 });
     if (!f.after("authorize")) {
-      button(f, loginAction, "ChatGPT · 未连接", "outline");
+      button(f, loginAction, t("ChatGPT · 未连接"), "outline");
     } else {
       p.text(
-        f.after("connected") ? "ChatGPT 已连接" : "请在浏览器中完成授权",
+        f.after("connected") ? t("ChatGPT 已连接") : t("请在浏览器中完成授权"),
         202,
         183,
         { size: 12, color: c.mutedForeground },
       );
       if (!f.after("connected"))
-        button(f, { ...loginAction, y: 207 }, "取消", "outline");
+        button(f, { ...loginAction, y: 207 }, t("取消"), "outline");
     }
   },
 });
@@ -328,15 +333,15 @@ const apiScene = scene({
         agentPanel(f, "ChatGPT", [
           { checks: ["passed", "passed"] },
           { checks: ["passed", "passed"] },
-          { badge: "未连接" },
-          { badge: "未配置", note: "点击卡片配置你的 API Key" },
+          { badge: t("未连接") },
+          { badge: t("未配置"), note: t("点击卡片配置你的 API Key") },
         ]);
         return;
       }
       p.alpha(f.progress("api", 200, 120), () => {
         settingsFrame(f, "");
         glyphs.back(f, D.x + 24, D.y + 25, c.foreground);
-        p.text("API 配置", D.x + 34, D.y + 25, { size: 14, weight: 600 });
+        p.text(t("API 配置"), D.x + 34, D.y + 25, { size: 14, weight: 600 });
         const url = f.typed(apiURL, "url");
         input(f, urlInput, url, {
           placeholder: "https://api.deepseek.com",
@@ -347,10 +352,10 @@ const apiScene = scene({
           focus: f.between("keyFocus", "save"),
           secret: true,
         });
-        button(f, saveButton, "保存", "outline");
+        button(f, saveButton, t("保存"), "outline");
         if (!f.after("save", 300)) return;
         p.alpha(f.progress("save", 250, 300), () => {
-          p.text("模型", D.x + 22, D.y + 152, { size: 12, weight: 600 });
+          p.text(t("模型"), D.x + 22, D.y + 152, { size: 12, weight: 600 });
           apiModels.forEach((name, i) => {
             const y = D.y + 182 + i * 32;
             p.text(name, D.x + 22, y, { size: 11.5 });
@@ -424,16 +429,16 @@ const models = scene({
     library(f);
     dialog(f, D, 1, () => {
       settingsFrame(f);
-      tabs(f, settingsTabs, ["Agent", "显示", "阅读", "论文库"], 0);
-      p.text("Agent 连接", D.x + 22, D.y + 99, { size: 12, weight: 600 });
+      tabs(f, settingsTabs, ["Agent", t("显示"), t("阅读"), t("论文库")], 0);
+      p.text(t("Agent 连接"), D.x + 22, D.y + 99, { size: 12, weight: 600 });
       p.text("Agent SDK", D.x + 22, D.y + 124, { size: 11.5 });
       select(f, sdkSelect, "ChatGPT");
       const luna = f.after("luna");
       const low = f.after("low");
-      p.text("问答", D.x + 22, modelRows.chat, { size: 11.5 });
+      p.text(t("问答"), D.x + 22, modelRows.chat, { size: 11.5 });
       select(f, { ...translationModel, y: modelRows.chat - 13 }, "GPT-6.1-Sol");
       select(f, { ...translationEffort, y: modelRows.chat - 13 }, "Medium");
-      p.text("翻译", D.x + 22, modelRows.translation, { size: 11.5 });
+      p.text(t("翻译"), D.x + 22, modelRows.translation, { size: 11.5 });
       select(f, translationModel, luna ? "GPT-6-Luna" : "GPT-6.1-Sol", {
         open: f.between("models", "luna"),
       });
@@ -442,7 +447,9 @@ const models = scene({
       });
       paragraph(
         f,
-        "问答与翻译分别使用上方模型；未指定时，问答使用主力模型，翻译使用快速模型。",
+        t(
+          "问答与翻译分别使用上方模型；未指定时，问答使用主力模型，翻译使用快速模型。",
+        ),
         D.x + 22,
         D.y + 306,
         D.w - 44,
@@ -453,7 +460,7 @@ const models = scene({
           f,
           translationModel.x + 40,
           translationModel.y + 32,
-          "翻译选最快的模型就够了",
+          t("翻译选最快的模型就够了"),
           f.progress("tip", 250),
         );
       if (f.between("models", "luna"))
@@ -505,10 +512,10 @@ function importDialog(
 ) {
   const { p, c } = f;
   dialog(f, I, o.appear, () => {
-    p.text("导入论文", I.x + 18, I.y + 25, { size: 13.5, weight: 600 });
-    button(f, choosePDF, "选择 PDF 文件", "outline", { icon: glyphs.file });
+    p.text(t("导入论文"), I.x + 18, I.y + 25, { size: 13.5, weight: 600 });
+    button(f, choosePDF, t("选择 PDF 文件"), "outline", { icon: glyphs.file });
     input(f, refInput, value, {
-      placeholder: "arXiv 编号、DOI、链接或标题",
+      placeholder: t("arXiv 编号、DOI、链接或标题"),
       focus: o.focus,
     });
     if (o.busy) {
@@ -521,23 +528,23 @@ function importDialog(
           f.t,
           c.primaryForeground,
         );
-        p.text("下载中", importSubmit.x + 24, importSubmit.y + 14, {
+        p.text(t("下载中"), importSubmit.x + 24, importSubmit.y + 14, {
           size: 11,
           weight: 500,
           color: c.primaryForeground,
         });
       });
-    } else button(f, importSubmit, "导入", "primary");
-    p.text("导入到分类", I.x + 18, importFolder.y + 13, { size: 11.5 });
-    select(f, importFolder, "不放入分类");
+    } else button(f, importSubmit, t("导入"), "primary");
+    p.text(t("导入到分类"), I.x + 18, importFolder.y + 13, { size: 11.5 });
+    select(f, importFolder, t("不放入分类"));
     p.line(I.x + 18, I.y + 158, I.x + I.w - 18, I.y + 158, c.border);
-    p.text("从其他软件迁移", I.x + 18, I.y + 174, {
+    p.text(t("从其他软件迁移"), I.x + 18, I.y + 174, {
       size: 10.5,
       weight: 500,
       color: c.mutedForeground,
     });
-    button(f, migrationButton(0), "从 Zotero 导入", "outline");
-    button(f, migrationButton(1), "从 EndNote 导入", "outline");
+    button(f, migrationButton(0), t("从 Zotero 导入"), "outline");
+    button(f, migrationButton(1), t("从 EndNote 导入"), "outline");
   });
 }
 
@@ -674,7 +681,7 @@ const pdf = scene({
       ["#ff5f57", "#febc2e", "#28c840"].forEach((color, i) =>
         p.circle(finder.x + 13 + i * 12, finder.y + 13, 3.5, color),
       );
-      p.text("下载", finder.x + finder.w / 2, finder.y + 13, {
+      p.text(t("下载"), finder.x + finder.w / 2, finder.y + 13, {
         size: 10.5,
         weight: 600,
         align: "center",
@@ -693,7 +700,7 @@ const pdf = scene({
     if (f.after("drop", 300))
       toast(
         f,
-        "已导入 1 个文件",
+        t("已导入 1 个文件"),
         Math.min(
           f.progress("drop", 200, 300),
           1 - f.progress("drop", 300, 2300),
@@ -704,7 +711,7 @@ const pdf = scene({
 
 // Reading modes.
 const modeTabs = { x: 360, y: 8, w: 222, h: 28 };
-const modeLabels = ["原文", "对照", "重排", "译文"];
+const modeLabels = () => [t("原文"), t("对照"), t("重排"), t("译文")];
 const content: Rect = { x: 8, y: 44, w: 624, h: 348 };
 const source =
   "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks that include an encoder and a decoder. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely.";
@@ -720,7 +727,7 @@ function readingToolbar(f: Frame, active: number, o: { width?: number } = {}) {
     weight: 600,
     max: (o.width ?? 270) - 84,
   });
-  return tabs(f, modeTabs, modeLabels, active);
+  return tabs(f, modeTabs, modeLabels(), active);
 }
 
 function sourceText(f: Frame, x: number, width: number, top = 0) {
@@ -735,7 +742,7 @@ function sourceText(f: Frame, x: number, width: number, top = 0) {
 
 function translatedText(f: Frame, x: number, width: number) {
   const { p } = f;
-  p.text("摘要", x, content.y + 30, { size: 13, weight: 600 });
+  p.text(t("摘要"), x, content.y + 30, { size: 13, weight: 600 });
   paragraph(f, translation, x, content.y + 56, width, {
     size: 11.5,
     leading: 20,
@@ -810,7 +817,14 @@ const toolbarRect = {
   w: 184,
   h: 30,
 };
-const toolIcons = ["高亮", "下划线", "添加批注", "提问", "问 AI", "引用到对话"];
+const toolIcons = () => [
+  t("高亮"),
+  t("下划线"),
+  t("添加批注"),
+  t("提问"),
+  t("问 AI"),
+  t("引用到对话"),
+];
 const toolRect = (i: number) => ({
   x: toolbarRect.x + 6 + i * 29,
   y: toolbarRect.y + 3,
@@ -830,32 +844,37 @@ const sendRect = {
   w: 22,
   h: 22,
 };
-const question = "这个结论有什么前提？";
-const answers = [
-  "这句话说明 Transformer 只依靠注意力机制建模序列关系，不再使用循环或卷积结构。依据是摘要对新架构的描述。",
-  "前提是注意力足以捕捉长距离依赖；作者在两个机器翻译任务上的实验支持了这一点。",
+const question = () => t("这个结论有什么前提？");
+const answers = () => [
+  t(
+    "这句话说明 Transformer 只依靠注意力机制建模序列关系，不再使用循环或卷积结构。依据是摘要对新架构的描述。",
+  ),
+  t(
+    "前提是注意力足以捕捉长距离依赖；作者在两个机器翻译任务上的实验支持了这一点。",
+  ),
 ];
 const streamSpeed = 28;
 
-const assistantScript = script({ x: 300, y: 330 })
-  .wait(400)
-  .move(selectionStart, 650)
-  .mark("down")
-  .move(selectionEnd, 1000)
-  .mark("up")
-  .wait(350)
-  .move(askRect, 600)
-  .wait(450)
-  .click("ask")
-  .wait(answers[0].length * streamSpeed + 900)
-  .move(chatInput, 700)
-  .click("focus")
-  .type("question", question)
-  .wait(250)
-  .move(sendRect, 350)
-  .click("send")
-  .wait(answers[1].length * streamSpeed + 1400)
-  .build(1600);
+const assistantScript = () =>
+  script({ x: 300, y: 330 })
+    .wait(400)
+    .move(selectionStart, 650)
+    .mark("down")
+    .move(selectionEnd, 1000)
+    .mark("up")
+    .wait(350)
+    .move(askRect, 600)
+    .wait(450)
+    .click("ask")
+    .wait(answers()[0].length * streamSpeed + 900)
+    .move(chatInput, 700)
+    .click("focus")
+    .type("question", question())
+    .wait(250)
+    .move(sendRect, 350)
+    .click("send")
+    .wait(answers()[1].length * streamSpeed + 1400)
+    .build(1600);
 
 interface Message {
   text: string;
@@ -921,7 +940,7 @@ function selection(f: Frame, lines: string[]) {
 
 function selectionToolbar(f: Frame) {
   const { p, c } = f;
-  toolIcons.forEach((label, i) => {
+  toolIcons().forEach((label, i) => {
     const r = toolRect(i);
     if (f.hover(r)) p.box(r, { fill: c.accent, radius: 5 });
     const x = r.x + r.w / 2;
@@ -939,7 +958,7 @@ function selectionToolbar(f: Frame) {
     else if (i === 4) sparkle(f, x, y, 6, c.foreground);
     else p.text("“", x, y + 3, { size: 16, weight: 600, align: "center" });
   });
-  toolIcons.forEach((label, i) => {
+  toolIcons().forEach((label, i) => {
     const r = toolRect(i);
     if (f.hover(r)) tooltip(f, r.x + r.w / 2, r.y - 2, label);
   });
@@ -958,7 +977,7 @@ function assistantSide(f: Frame) {
   tabs(
     f,
     { x: side.x + 10, y: side.y + 10, w: 130, h: 26 },
-    ["Agent", "批注"],
+    ["Agent", t("批注")],
     0,
   );
 }
@@ -966,7 +985,7 @@ function assistantSide(f: Frame) {
 const sideHint = (f: Frame) =>
   paragraph(
     f,
-    "选中原文，可以翻译、解释，或引用多段文字一起讨论。",
+    t("选中原文，可以翻译、解释，或引用多段文字一起讨论。"),
     side.x + 16,
     side.y + 140,
     side.w - 32,
@@ -980,77 +999,79 @@ function composer(
   o: { focus: boolean; ready: boolean },
 ) {
   const { p, c } = f;
-  input(f, chatInput, value, { placeholder: "向 AI 提问", focus: o.focus });
+  input(f, chatInput, value, { placeholder: t("向 AI 提问"), focus: o.focus });
   const s = center(sendRect);
   p.circle(s.x, s.y, 11, o.ready ? c.primary : c.muted);
   glyphs.send(f, s.x, s.y, o.ready ? c.primaryForeground : c.mutedForeground);
 }
 
-const assistant = scene({
-  script: assistantScript,
-  draw(f) {
-    const { p, c } = f;
-    readerTop(f);
-    card(f, page);
-    const lines = wrap(f, pageText, textWidth, 11.5);
-    selection(f, lines);
-    p.text("Abstract", textX, page.y + 30, { size: 13, weight: 600 });
-    paragraph(f, pageText, textX, lineY(0), textWidth, {
-      size: 11.5,
-      leading: 20,
-    });
-    if (f.after("up") && !f.after("ask", 200))
-      p.alpha(
-        f.progress("up", 160) *
-          (f.after("ask") ? 1 - f.progress("ask", 200) : 1),
-        () => {
-          p.box(toolbarRect, {
-            fill: c.popover,
-            radius: 8,
-            shadow: 12,
-            stroke: c.border,
-          });
-          selectionToolbar(f);
-        },
-      );
-    assistantSide(f);
-    if (!f.after("ask")) sideHint(f);
-    else {
-      const width = side.w - 20;
-      const messages: Message[] = [
-        {
-          text: "请解释这段文字的含义。",
-          user: true,
-          quote: `${lines[0]} ${lines[1] ?? ""}`,
-        },
-        { text: streamed(f, answers[0], "ask") },
-      ];
-      if (f.after("send"))
-        messages.push(
-          { text: question, user: true },
-          { text: streamed(f, answers[1], "send") },
+const assistant = () =>
+  scene({
+    script: assistantScript(),
+    draw(f) {
+      const { p, c } = f;
+      readerTop(f);
+      card(f, page);
+      const lines = wrap(f, pageText, textWidth, 11.5);
+      selection(f, lines);
+      p.text("Abstract", textX, page.y + 30, { size: 13, weight: 600 });
+      paragraph(f, pageText, textX, lineY(0), textWidth, {
+        size: 11.5,
+        leading: 20,
+      });
+      if (f.after("up") && !f.after("ask", 200))
+        p.alpha(
+          f.progress("up", 160) *
+            (f.after("ask") ? 1 - f.progress("ask", 200) : 1),
+          () => {
+            p.box(toolbarRect, {
+              fill: c.popover,
+              radius: 8,
+              shadow: 12,
+              stroke: c.border,
+            });
+            selectionToolbar(f);
+          },
         );
-      const top = side.y + 46;
-      const bottom = chatInput.y - 12;
-      const total = messages.reduce(
-        (sum, m) => sum + messageHeight(f, m, width) + 10,
-        0,
-      );
-      // Keep the newest text in view, as the chat scrolls.
-      let y = top - Math.max(0, total - (bottom - top));
-      p.ctx.save();
-      p.ctx.beginPath();
-      p.ctx.rect(side.x, top - 4, side.w, bottom - top + 4);
-      p.ctx.clip();
-      for (const m of messages) y += message(f, m, side.x + 10, y, width) + 10;
-      p.ctx.restore();
-    }
-    composer(f, f.after("send") ? "" : f.typed(question, "question"), {
-      focus: f.between("focus", "send"),
-      ready: f.after("question") && !f.after("send"),
-    });
-  },
-});
+      assistantSide(f);
+      if (!f.after("ask")) sideHint(f);
+      else {
+        const width = side.w - 20;
+        const messages: Message[] = [
+          {
+            text: t("请解释这段文字的含义。"),
+            user: true,
+            quote: `${lines[0]} ${lines[1] ?? ""}`,
+          },
+          { text: streamed(f, answers()[0], "ask") },
+        ];
+        if (f.after("send"))
+          messages.push(
+            { text: question(), user: true },
+            { text: streamed(f, answers()[1], "send") },
+          );
+        const top = side.y + 46;
+        const bottom = chatInput.y - 12;
+        const total = messages.reduce(
+          (sum, m) => sum + messageHeight(f, m, width) + 10,
+          0,
+        );
+        // Keep the newest text in view, as the chat scrolls.
+        let y = top - Math.max(0, total - (bottom - top));
+        p.ctx.save();
+        p.ctx.beginPath();
+        p.ctx.rect(side.x, top - 4, side.w, bottom - top + 4);
+        p.ctx.clip();
+        for (const m of messages)
+          y += message(f, m, side.x + 10, y, width) + 10;
+        p.ctx.restore();
+      }
+      composer(f, f.after("send") ? "" : f.typed(question(), "question"), {
+        focus: f.between("focus", "send"),
+        ready: f.after("question") && !f.after("send"),
+      });
+    },
+  });
 
 // Agent activity, as the sidebar shows it while a model reads.
 function notice(f: Frame, text: string, y: number, appear = 1) {
@@ -1074,7 +1095,7 @@ function sourceCard(f: Frame, r: Rect, label: string, excerpt: string) {
     stroke: c.border,
     radius: 8,
   });
-  p.text(`引用原文 · ${label}`, r.x + 10, r.y + 14, {
+  p.text(t("引用原文 · {{label}}", { label }), r.x + 10, r.y + 14, {
     size: 9.5,
     weight: 500,
     color: c.mutedForeground,
@@ -1088,127 +1109,137 @@ const answerText = (f: Frame, text: string, y: number) =>
   paragraph(f, text, side.x + 14, y, side.w - 28, messageText);
 
 // The agent searches and reads the document on its own.
-const researchQuestion = "作者用了哪些正则化方法？";
-const researchSteps = [
-  "正在查看文档目录 · 定位相关章节",
-  "正在检索“regularization” · 查找相关原文",
-  "正在阅读 5.4 Regularization · 阅读章节原文",
+const researchQuestion = () => t("作者用了哪些正则化方法？");
+const researchSteps = () => [
+  t("正在查看文档目录 · 定位相关章节"),
+  t("正在检索“regularization” · 查找相关原文"),
+  t("正在阅读 5.4 Regularization · 阅读章节原文"),
 ];
-const researchAnswer =
-  "作者用了两种正则化：对每个子层的输出和嵌入求和施加残差 Dropout，比例为 0.1；训练时再使用 0.1 的标签平滑。";
+const researchAnswer = () =>
+  t(
+    "作者用了两种正则化：对每个子层的输出和嵌入求和施加残差 Dropout，比例为 0.1；训练时再使用 0.1 的标签平滑。",
+  );
 const regularization =
   "Residual Dropout. We apply dropout to the output of each sub-layer, before it is added to the sub-layer input and normalized. In addition, we apply dropout to the sums of the embeddings and the positional encodings. Label Smoothing. During training, we employed label smoothing of value 0.1.";
 const answerTop = side.y + 92;
 const researchCard = { x: side.x + 10, y: side.y + 200, w: side.w - 20, h: 46 };
 
-const researchScript = script({ x: 300, y: 330 })
-  .wait(400)
-  .move(chatInput, 700)
-  .click("focus")
-  .type("question", researchQuestion)
-  .wait(250)
-  .move(sendRect, 400)
-  .click("send")
-  .wait(300)
-  .mark("step0")
-  .wait(1200)
-  .mark("step1")
-  .wait(1200)
-  .mark("step2")
-  .wait(1200)
-  .mark("answer")
-  .wait(researchAnswer.length * streamSpeed + 700)
-  .mark("sources")
-  .wait(400)
-  .move(researchCard, 700)
-  .wait(300)
-  .click("jump")
-  .wait(2400)
-  .build(1400);
+const researchScript = () =>
+  script({ x: 300, y: 330 })
+    .wait(400)
+    .move(chatInput, 700)
+    .click("focus")
+    .type("question", researchQuestion())
+    .wait(250)
+    .move(sendRect, 400)
+    .click("send")
+    .wait(300)
+    .mark("step0")
+    .wait(1200)
+    .mark("step1")
+    .wait(1200)
+    .mark("step2")
+    .wait(1200)
+    .mark("answer")
+    .wait(researchAnswer().length * streamSpeed + 700)
+    .mark("sources")
+    .wait(400)
+    .move(researchCard, 700)
+    .wait(300)
+    .click("jump")
+    .wait(2400)
+    .build(1400);
 
-const research = scene({
-  script: researchScript,
-  draw(f) {
-    const { p, c } = f;
-    readerTop(f);
-    card(f, page);
-    const jumped = f.after("jump");
-    p.alpha(jumped ? f.progress("jump", 300) : 1, () => {
-      if (!jumped) {
-        p.text("Abstract", textX, page.y + 30, { size: 13, weight: 600 });
-        paragraph(f, pageText, textX, lineY(0), textWidth, {
+const research = () =>
+  scene({
+    script: researchScript(),
+    draw(f) {
+      const { p, c } = f;
+      readerTop(f);
+      card(f, page);
+      const jumped = f.after("jump");
+      p.alpha(jumped ? f.progress("jump", 300) : 1, () => {
+        if (!jumped) {
+          p.text("Abstract", textX, page.y + 30, { size: 13, weight: 600 });
+          paragraph(f, pageText, textX, lineY(0), textWidth, {
+            size: 11.5,
+            leading: 20,
+          });
+          return;
+        }
+        p.text("5.4 Regularization", textX, page.y + 30, {
+          size: 13,
+          weight: 600,
+        });
+        // The source block flashes after the jump.
+        const lines = wrap(f, regularization, textWidth, 11.5).length;
+        p.alpha(
+          f.since("jump") < 300
+            ? f.progress("jump", 300)
+            : 1 - f.progress("jump", 900, 1300),
+          () =>
+            p.box(
+              {
+                x: textX - 8,
+                y: lineY(0) - 14,
+                w: textWidth + 16,
+                h: lines * 20 + 8,
+              },
+              {
+                fill: c.dark
+                  ? "rgb(250 204 21 / 22%)"
+                  : "rgb(250 204 21 / 30%)",
+                radius: 6,
+              },
+            ),
+        );
+        paragraph(f, regularization, textX, lineY(0), textWidth, {
           size: 11.5,
           leading: 20,
         });
-        return;
-      }
-      p.text("5.4 Regularization", textX, page.y + 30, {
-        size: 13,
-        weight: 600,
       });
-      // The source block flashes after the jump.
-      const lines = wrap(f, regularization, textWidth, 11.5).length;
-      p.alpha(
-        f.since("jump") < 300
-          ? f.progress("jump", 300)
-          : 1 - f.progress("jump", 900, 1300),
-        () =>
-          p.box(
-            {
-              x: textX - 8,
-              y: lineY(0) - 14,
-              w: textWidth + 16,
-              h: lines * 20 + 8,
-            },
-            {
-              fill: c.dark ? "rgb(250 204 21 / 22%)" : "rgb(250 204 21 / 30%)",
-              radius: 6,
-            },
-          ),
-      );
-      paragraph(f, regularization, textX, lineY(0), textWidth, {
-        size: 11.5,
-        leading: 20,
-      });
-    });
-    assistantSide(f);
-    if (!f.after("send")) sideHint(f);
-    else {
-      message(
-        f,
-        { text: researchQuestion, user: true },
-        side.x + 10,
-        side.y + 46,
-        side.w - 20,
-      );
-      const text = f.after("answer")
-        ? streamed(f, researchAnswer, "answer")
-        : "";
-      const step = ["step2", "step1", "step0"].find((m) => f.after(m));
-      if (text) answerText(f, text, answerTop);
-      else if (step)
-        notice(
+      assistantSide(f);
+      if (!f.after("send")) sideHint(f);
+      else {
+        message(
           f,
-          researchSteps[Number(step.slice(4))],
-          answerTop,
-          f.progress(step, 200),
+          { text: researchQuestion(), user: true },
+          side.x + 10,
+          side.y + 46,
+          side.w - 20,
         );
-      if (f.after("sources"))
-        p.alpha(f.progress("sources", 250), () =>
-          sourceCard(
+        const text = f.after("answer")
+          ? streamed(f, researchAnswer(), "answer")
+          : "";
+        const step = ["step2", "step1", "step0"].find((m) => f.after(m));
+        if (text) answerText(f, text, answerTop);
+        else if (step)
+          notice(
             f,
-            researchCard,
-            "5.4 Regularization",
-            "We apply dropout to the output of each sub-layer…",
-          ),
-        );
-    }
-    composer(f, f.after("send") ? "" : f.typed(researchQuestion, "question"), {
-      focus: f.between("focus", "send"),
-      ready: f.after("question") && !f.after("send"),
-    });
-  },
-});
+            researchSteps()[Number(step.slice(4))],
+            answerTop,
+            f.progress(step, 200),
+          );
+        if (f.after("sources"))
+          p.alpha(f.progress("sources", 250), () =>
+            sourceCard(
+              f,
+              researchCard,
+              "5.4 Regularization",
+              "We apply dropout to the output of each sub-layer…",
+            ),
+          );
+      }
+      composer(
+        f,
+        f.after("send") ? "" : f.typed(researchQuestion(), "question"),
+        {
+          focus: f.between("focus", "send"),
+          ready: f.after("question") && !f.after("send"),
+        },
+      );
+    },
+  });
 
 // A PDF page, drawn in the given ink so reading themes can recolor it.
 interface Ink {
@@ -1280,125 +1311,135 @@ function pdfPage(f: Frame, r: Rect, ink: Ink) {
 }
 
 // The model looks at the page image, and its thinking folds away.
-const tableQuestion = "表 2 说明了什么？";
-const tableThinking =
-  "问题针对表 2 的数值，解析出的正文可能丢失表格结构，先查看第 8 页原图再核对。";
-const tableAnswer =
-  "表 2 显示 Transformer (big) 在英德和英法翻译上分别达到 28.4 和 41.8 BLEU，超过此前所有模型，训练成本却低一个数量级以上。";
+const tableQuestion = () => t("表 2 说明了什么？");
+const tableThinking = () =>
+  t(
+    "问题针对表 2 的数值，解析出的正文可能丢失表格结构，先查看第 8 页原图再核对。",
+  );
+const tableAnswer = () =>
+  t(
+    "表 2 显示 Transformer (big) 在英德和英法翻译上分别达到 28.4 和 41.8 BLEU，超过此前所有模型，训练成本却低一个数量级以上。",
+  );
 const paper: Rect = { x: page.x + 80, y: page.y + 10, w: 250, h: 328 };
 const thinkingToggle = { x: side.x + 10, y: side.y + 84, w: 96, h: 22 };
 
-const pagesScript = script({ x: 300, y: 330 })
-  .wait(400)
-  .move(chatInput, 700)
-  .click("focus")
-  .type("question", tableQuestion)
-  .wait(250)
-  .move(sendRect, 400)
-  .click("send")
-  .wait(300)
-  .mark("thinking")
-  .wait(1300)
-  .mark("viewing")
-  .wait(1900)
-  .mark("answer")
-  .wait(tableAnswer.length * streamSpeed + 800)
-  .move(thinkingToggle, 700)
-  .click("expand")
-  .wait(2600)
-  .build(1400);
+const pagesScript = () =>
+  script({ x: 300, y: 330 })
+    .wait(400)
+    .move(chatInput, 700)
+    .click("focus")
+    .type("question", tableQuestion())
+    .wait(250)
+    .move(sendRect, 400)
+    .click("send")
+    .wait(300)
+    .mark("thinking")
+    .wait(1300)
+    .mark("viewing")
+    .wait(1900)
+    .mark("answer")
+    .wait(tableAnswer().length * streamSpeed + 800)
+    .move(thinkingToggle, 700)
+    .click("expand")
+    .wait(2600)
+    .build(1400);
 
-const pages = scene({
-  script: pagesScript,
-  draw(f) {
-    const { p, c } = f;
-    readerTop(f);
-    card(f, page);
-    const table = pdfPage(f, paper, lightInk);
-    const text = f.after("answer") ? streamed(f, tableAnswer, "answer") : "";
-    if (f.after("viewing") && !text) {
-      // The page image is being read: outline it and sweep over the table.
-      const k = ((f.since("viewing") % 1400) / 1400) * 1.2;
-      p.alpha(f.progress("viewing", 250), () => {
-        p.box(
-          { x: paper.x - 4, y: paper.y - 4, w: paper.w + 8, h: paper.h + 8 },
-          { stroke: c.ring, radius: 6, line: 2 },
-        );
-        p.box(
-          {
-            x: table.x - 6,
-            y: table.y - 16 + Math.min(1, k) * (table.h + 4),
-            w: table.w + 12,
-            h: 18,
-          },
-          {
-            fill: c.dark ? "rgb(96 165 250 / 25%)" : "rgb(59 130 246 / 16%)",
-            radius: 3,
-          },
-        );
-      });
-    }
-    assistantSide(f);
-    if (!f.after("send")) sideHint(f);
-    else {
-      message(
-        f,
-        { text: tableQuestion, user: true },
-        side.x + 10,
-        side.y + 46,
-        side.w - 20,
-      );
-      let y = thinkingToggle.y + 34;
-      if (f.after("thinking")) {
-        const r = thinkingToggle;
-        const open = f.after("expand");
-        if (f.hover(r)) p.box(r, { fill: c.accent, radius: 6 });
-        if (open) p.chevron(r.x + 10, r.y + 11, 7, c.mutedForeground);
-        else chevronRight(f, r.x + 10, r.y + 11, c.mutedForeground);
-        p.text(text ? "思考过程" : "正在思考…", r.x + 22, r.y + 11, {
-          size: 10.5,
-          color: c.mutedForeground,
+const pages = () =>
+  scene({
+    script: pagesScript(),
+    draw(f) {
+      const { p, c } = f;
+      readerTop(f);
+      card(f, page);
+      const table = pdfPage(f, paper, lightInk);
+      const text = f.after("answer")
+        ? streamed(f, tableAnswer(), "answer")
+        : "";
+      if (f.after("viewing") && !text) {
+        // The page image is being read: outline it and sweep over the table.
+        const k = ((f.since("viewing") % 1400) / 1400) * 1.2;
+        p.alpha(f.progress("viewing", 250), () => {
+          p.box(
+            { x: paper.x - 4, y: paper.y - 4, w: paper.w + 8, h: paper.h + 8 },
+            { stroke: c.ring, radius: 6, line: 2 },
+          );
+          p.box(
+            {
+              x: table.x - 6,
+              y: table.y - 16 + Math.min(1, k) * (table.h + 4),
+              w: table.w + 12,
+              h: 18,
+            },
+            {
+              fill: c.dark ? "rgb(96 165 250 / 25%)" : "rgb(59 130 246 / 16%)",
+              radius: 3,
+            },
+          );
         });
-        if (open)
-          p.alpha(f.progress("expand", 220), () => {
-            const end = paragraph(
-              f,
-              tableThinking,
-              side.x + 22,
-              y - 4,
-              side.w - 40,
-              { size: 10, leading: 15, color: c.mutedForeground },
-            );
-            p.line(side.x + 14, y - 11, side.x + 14, end - 8, c.border, 2);
-            y = end + 6;
-          });
       }
-      if (text) answerText(f, text, y);
-      else if (f.after("viewing"))
-        notice(
+      assistantSide(f);
+      if (!f.after("send")) sideHint(f);
+      else {
+        message(
           f,
-          "正在查看第 8 页图像 · 核对图表、公式与版面",
-          y,
-          f.progress("viewing", 200),
+          { text: tableQuestion(), user: true },
+          side.x + 10,
+          side.y + 46,
+          side.w - 20,
         );
-    }
-    composer(f, f.after("send") ? "" : f.typed(tableQuestion, "question"), {
-      focus: f.between("focus", "send"),
-      ready: f.after("question") && !f.after("send"),
-    });
-  },
-});
+        let y = thinkingToggle.y + 34;
+        if (f.after("thinking")) {
+          const r = thinkingToggle;
+          const open = f.after("expand");
+          if (f.hover(r)) p.box(r, { fill: c.accent, radius: 6 });
+          if (open) p.chevron(r.x + 10, r.y + 11, 7, c.mutedForeground);
+          else chevronRight(f, r.x + 10, r.y + 11, c.mutedForeground);
+          p.text(text ? t("思考过程") : t("正在思考…"), r.x + 22, r.y + 11, {
+            size: 10.5,
+            color: c.mutedForeground,
+          });
+          if (open)
+            p.alpha(f.progress("expand", 220), () => {
+              const end = paragraph(
+                f,
+                tableThinking(),
+                side.x + 22,
+                y - 4,
+                side.w - 40,
+                { size: 10, leading: 15, color: c.mutedForeground },
+              );
+              p.line(side.x + 14, y - 11, side.x + 14, end - 8, c.border, 2);
+              y = end + 6;
+            });
+        }
+        if (text) answerText(f, text, y);
+        else if (f.after("viewing"))
+          notice(
+            f,
+            t("正在查看第 8 页图像 · 核对图表、公式与版面"),
+            y,
+            f.progress("viewing", 200),
+          );
+      }
+      composer(f, f.after("send") ? "" : f.typed(tableQuestion(), "question"), {
+        focus: f.between("focus", "send"),
+        ready: f.after("question") && !f.after("send"),
+      });
+    },
+  });
 
 // Document overview.
 const overviewButton = { x: 598, y: 11, w: 24, h: 22 };
 const O: Rect = { x: 110, y: 40, w: 420, h: 334 };
 const generateButton = { x: O.x + O.w - 112, y: O.y + 64, w: 92, h: 26 };
-const overviewSummary =
-  "论文提出完全基于注意力机制的 Transformer，用多头自注意力取代循环和卷积，在机器翻译上以更低的训练成本取得更好的结果。";
-const overviewFindings = [
-  "英德翻译 28.4 BLEU，英法翻译 41.8 BLEU",
-  "8 张 P100 训练 3.5 天，成本低于此前模型",
-  "同一架构可迁移到英语成分句法分析",
+const overviewSummary = () =>
+  t(
+    "论文提出完全基于注意力机制的 Transformer，用多头自注意力取代循环和卷积，在机器翻译上以更低的训练成本取得更好的结果。",
+  );
+const overviewFindings = () => [
+  t("英德翻译 28.4 BLEU，英法翻译 41.8 BLEU"),
+  t("8 张 P100 训练 3.5 天，成本低于此前模型"),
+  t("同一架构可迁移到英语成分句法分析"),
 ];
 
 const overviewScript = script({ x: 420, y: 300 })
@@ -1427,11 +1468,11 @@ const overview = scene({
         f,
         center(overviewButton).x - 14,
         overviewButton.y + 46,
-        "文档概要",
+        t("文档概要"),
       );
     dialog(f, O, f.progress("open", 220), () => {
       glyphs.book(f, O.x + 26, O.y + 25, c.foreground);
-      p.text("文档概要", O.x + 38, O.y + 25, { size: 14, weight: 600 });
+      p.text(t("文档概要"), O.x + 38, O.y + 25, { size: 14, weight: 600 });
       p.text("Attention Is All You Need", O.x + 20, O.y + 46, {
         size: 10.5,
         color: c.mutedForeground,
@@ -1439,10 +1480,10 @@ const overview = scene({
       const running = f.between("generate", "done");
       const done = f.after("done");
       const status = done
-        ? "概要已生成"
+        ? t("概要已生成")
         : running
-          ? "正在生成概要…"
-          : "尚未生成概要";
+          ? t("正在生成概要…")
+          : t("尚未生成概要");
       p.text(status, O.x + 20, generateButton.y + 13, {
         size: 10.5,
         color: c.mutedForeground,
@@ -1460,28 +1501,34 @@ const overview = scene({
           f.t,
           c.mutedForeground,
         );
-        p.text("取消", generateButton.x + 32, generateButton.y + 13, {
+        p.text(t("取消"), generateButton.x + 32, generateButton.y + 13, {
           size: 11.5,
           weight: 500,
         });
       } else
-        button(f, generateButton, done ? "重新生成" : "生成概要", "outline", {
-          icon: glyphs.refresh,
-        });
+        button(
+          f,
+          generateButton,
+          done ? t("重新生成") : t("生成概要"),
+          "outline",
+          {
+            icon: glyphs.refresh,
+          },
+        );
       if (!done) return;
       p.alpha(f.progress("done", 350), () => {
-        let y = paragraph(f, overviewSummary, O.x + 20, O.y + 114, O.w - 40, {
+        let y = paragraph(f, overviewSummary(), O.x + 20, O.y + 114, O.w - 40, {
           size: 11.5,
           leading: 20,
         });
-        p.text("主要内容", O.x + 20, y + 10, { size: 11.5, weight: 600 });
+        p.text(t("主要内容"), O.x + 20, y + 10, { size: 11.5, weight: 600 });
         y += 34;
-        overviewFindings.forEach((line, i) => {
+        overviewFindings().forEach((line, i) => {
           p.circle(O.x + 26, y + i * 20, 1.8, c.mutedForeground);
           p.text(line, O.x + 34, y + i * 20, { size: 11, max: O.w - 54 });
         });
-        y += overviewFindings.length * 20 + 6;
-        p.text("原文术语", O.x + 20, y, { size: 11.5, weight: 600 });
+        y += overviewFindings().length * 20 + 6;
+        p.text(t("原文术语"), O.x + 20, y, { size: 11.5, weight: 600 });
         p.text(
           "Transformer · Multi-Head Attention · Positional Encoding",
           O.x + 20,
@@ -1499,19 +1546,19 @@ const Z: Rect = { x: 96, y: 30, w: 448, h: 340 };
 const scanButton = { x: Z.x + 18, y: Z.y + 178, w: 96, h: 28 };
 const selectAll = { x: Z.x + Z.w - 18 - 84, y: Z.y + 84, w: 84, h: 24 };
 const importSelected = { x: Z.x + Z.w - 18 - 112, y: Z.y + 298, w: 112, h: 28 };
-const zoteroItems = [
-  { title: "Attention Is All You Need", meta: "语言模型 · 3 条批注" },
+const zoteroItems = () => [
+  { title: "Attention Is All You Need", meta: t("语言模型 · 3 条批注") },
   {
     title: "Denoising Diffusion Probabilistic Models",
-    meta: "生成模型 · 1 条笔记",
+    meta: t("生成模型 · 1 条笔记"),
   },
   {
     title: "Scaling Laws for Neural Language Models",
-    meta: "语言模型 · 标签 2",
+    meta: t("语言模型 · 标签 2"),
   },
   {
     title: "A Survey of Large Language Models",
-    meta: "语言模型",
+    meta: t("语言模型"),
     missing: true,
   },
 ];
@@ -1540,10 +1587,13 @@ const zoteroScript = script({ x: 480, y: 300 })
   .build(1400);
 
 function zoteroRows(f: Frame) {
-  const { p, c, t } = f;
-  const ready = zoteroItems.filter((item) => !item.missing).length;
+  const { p, c, t: time } = f;
+  const ready = zoteroItems().filter((item) => !item.missing).length;
   p.text(
-    `共 ${zoteroItems.length} 条记录 · ${ready} 条可导入`,
+    t("共 {{total}} 条记录 · {{ready}} 条可导入", {
+      total: zoteroItems().length,
+      ready,
+    }),
     Z.x + 20,
     Z.y + 96,
     {
@@ -1551,9 +1601,9 @@ function zoteroRows(f: Frame) {
       color: c.mutedForeground,
     },
   );
-  button(f, selectAll, "全选可导入", "ghost", { size: 10.5 });
+  button(f, selectAll, t("全选可导入"), "ghost", { size: 10.5 });
   const checked = f.after("selectAll");
-  zoteroItems.forEach((item, i) => {
+  zoteroItems().forEach((item, i) => {
     const y = Z.y + 114 + i * 44;
     const r = { x: Z.x + 18, y, w: Z.w - 36, h: 40 };
     p.box(r, { stroke: c.border, radius: 8 });
@@ -1569,7 +1619,7 @@ function zoteroRows(f: Frame) {
     });
     const right = r.x + r.w - 12;
     if (item.missing) {
-      p.text("无 PDF", right, y + 20, {
+      p.text(t("无 PDF"), right, y + 20, {
         size: 10.5,
         align: "right",
         color: c.mutedForeground,
@@ -1579,27 +1629,29 @@ function zoteroRows(f: Frame) {
     const since = f.after("import") ? f.since("import") - 300 - i * 450 : -1;
     if (since >= 450) {
       p.checkCircle(right - 48, y + 20, 11, c.success);
-      p.text("已导入", right, y + 20, { size: 10.5, align: "right" });
+      p.text(t("已导入"), right, y + 20, { size: 10.5, align: "right" });
     } else if (since >= 0) {
-      p.spinner(right - 48, y + 20, 4.5, t, c.mutedForeground);
-      p.text("导入中", right, y + 20, {
+      p.spinner(right - 48, y + 20, 4.5, time, c.mutedForeground);
+      p.text(t("导入中"), right, y + 20, {
         size: 10.5,
         align: "right",
         color: c.mutedForeground,
       });
     } else
-      p.text("可导入", right, y + 20, {
+      p.text(t("可导入"), right, y + 20, {
         size: 10.5,
         align: "right",
         color: c.mutedForeground,
       });
   });
-  button(f, { x: Z.x + 18, y: importSelected.y, w: 84, h: 28 }, "导出报告");
-  button(f, { x: Z.x + 110, y: importSelected.y, w: 84, h: 28 }, "重新扫描");
+  button(f, { x: Z.x + 18, y: importSelected.y, w: 84, h: 28 }, t("导出报告"));
+  button(f, { x: Z.x + 110, y: importSelected.y, w: 84, h: 28 }, t("重新扫描"));
   button(
     f,
     importSelected,
-    f.after("finished") ? "完成" : `导入选中 ${checked ? ready : 0} 条`,
+    f.after("finished")
+      ? t("完成")
+      : t("导入选中 {{count}} 条", { count: checked ? ready : 0 }),
     "primary",
   );
 }
@@ -1618,10 +1670,15 @@ const zotero = scene({
           : f.progress("open", 220),
       });
     dialog(f, Z, f.progress("zotero", 220, 120), () => {
-      p.text("从 Zotero 导入", Z.x + 20, Z.y + 25, { size: 14, weight: 600 });
+      p.text(t("从 Zotero 导入"), Z.x + 20, Z.y + 25, {
+        size: 14,
+        weight: 600,
+      });
       paragraph(
         f,
-        "复制本机 PDF、论文信息、分类、标签、笔记和可转换的批注。Zotero 原数据保持不变。",
+        t(
+          "复制本机 PDF、论文信息、分类、标签、笔记和可转换的批注。Zotero 原数据保持不变。",
+        ),
         Z.x + 20,
         Z.y + 50,
         Z.w - 40,
@@ -1631,7 +1688,7 @@ const zotero = scene({
         p.alpha(f.progress("scanned", 250), () => zoteroRows(f));
         return;
       }
-      p.text("Zotero 资料目录", Z.x + 20, Z.y + 102, {
+      p.text(t("Zotero 资料目录"), Z.x + 20, Z.y + 102, {
         size: 11.5,
         weight: 500,
       });
@@ -1643,10 +1700,10 @@ const zotero = scene({
       button(
         f,
         { x: Z.x + Z.w - 18 - 76, y: Z.y + 114, w: 76, h: 28 },
-        "选择…",
+        t("选择…"),
       );
       p.text(
-        "先下载所需附件，再完全退出 Zotero 后扫描。",
+        t("先下载所需附件，再完全退出 Zotero 后扫描。"),
         Z.x + 20,
         Z.y + 160,
         {
@@ -1664,13 +1721,13 @@ const zotero = scene({
             f.t,
             c.primaryForeground,
           );
-          p.text("扫描中", scanButton.x + 34, scanButton.y + 14, {
+          p.text(t("扫描中"), scanButton.x + 34, scanButton.y + 14, {
             size: 11,
             weight: 500,
             color: c.primaryForeground,
           });
         });
-      } else button(f, scanButton, "扫描资料库", "primary");
+      } else button(f, scanButton, t("扫描资料库"), "primary");
     });
   },
 });
@@ -1683,124 +1740,134 @@ const folderInput = { x: P.x + 14, y: P.y + 136, w: P.w - 28, h: 26 };
 const tagInput = { x: P.x + 14, y: P.y + 190, w: P.w - 28, h: 26 };
 const collectButton = { x: P.x + 14, y: P.y + P.h - 44, w: P.w - 28, h: 30 };
 
-const connectorScript = script({ x: 300, y: 300 })
-  .wait(400)
-  .move(extensionButton, 800)
-  .click("open")
-  .wait(500)
-  .move(folderInput, 600)
-  .click("folderFocus")
-  .type("folder", "语言模型")
-  .wait(300)
-  .move(collectButton, 600)
-  .click("save")
-  .wait(1300)
-  .mark("saved")
-  .wait(2200)
-  .build(1400);
+const connectorScript = () =>
+  script({ x: 300, y: 300 })
+    .wait(400)
+    .move(extensionButton, 800)
+    .click("open")
+    .wait(500)
+    .move(folderInput, 600)
+    .click("folderFocus")
+    .type("folder", t("语言模型"))
+    .wait(300)
+    .move(collectButton, 600)
+    .click("save")
+    .wait(1300)
+    .mark("saved")
+    .wait(2200)
+    .build(1400);
 
-const connector = scene({
-  script: connectorScript,
-  draw(f) {
-    const { p, c } = f;
-    const browser = { x: 8, y: 8, w: 624, h: 384 };
-    p.box(browser, { fill: c.background, radius: 10, shadow: 14 });
-    p.box({ ...browser, h: browserBar }, { fill: c.muted, radius: 10 });
-    p.box(
-      { x: browser.x, y: browser.y + browserBar - 10, w: browser.w, h: 10 },
-      { fill: c.muted, radius: 0 },
-    );
-    ["#ff5f57", "#febc2e", "#28c840"].forEach((color, i) =>
-      p.circle(24 + i * 14, 29, 4.5, color),
-    );
-    glyphs.back(f, 84, 29, c.mutedForeground);
-    p.box(
-      { x: 104, y: 18, w: 470, h: 22 },
-      { fill: c.background, stroke: c.border, radius: 11 },
-    );
-    p.text("arxiv.org/abs/1706.03762", 118, 29, {
-      size: 11,
-      color: c.mutedForeground,
-    });
-    button(f, extensionButton, "", "ghost", {
-      icon: (g, x, y) => providerMark(g, x - 9, y - 9, "R", "#2b2b2b"),
-    });
-    // The paper page.
-    const left = 40;
-    p.text("Computer Science > Computation and Language", left, 72, {
-      size: 10,
-      color: c.mutedForeground,
-    });
-    p.text("Attention Is All You Need", left, 102, { size: 19, weight: 600 });
-    p.text(
-      "Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, …",
-      left,
-      128,
-      {
-        size: 11,
-        color: c.mutedForeground,
-        max: 340,
-      },
-    );
-    p.text("Abstract", left, 162, { size: 12.5, weight: 600 });
-    paragraph(f, source, left, 186, 330, { size: 10.5, leading: 18 });
-    button(f, { x: left, y: 330, w: 84, h: 26 }, "View PDF", "outline");
-    if (!f.after("open")) return;
-    p.alpha(f.progress("open", 180), () => {
-      p.box(P, { fill: c.popover, radius: 10, shadow: 18, stroke: c.border });
-      p.text("NeoRead Connector", P.x + 14, P.y + 24, {
-        size: 13,
-        weight: 600,
-      });
-      p.text("保存当前页面的 PDF 论文。", P.x + 14, P.y + 46, {
-        size: 10.5,
-        color: c.mutedForeground,
-      });
-      const item = { x: P.x + 14, y: P.y + 60, w: P.w - 28, h: 46 };
-      p.box(item, { stroke: c.border, radius: 8 });
-      checkbox(f, item.x + 16, item.y + 23, true);
-      p.text("Attention Is All You Need", item.x + 32, item.y + 16, {
-        size: 11,
-        weight: 600,
-        max: item.w - 42,
-      });
-      p.text("已发现 PDF", item.x + 32, item.y + 32, {
-        size: 9.5,
-        color: c.mutedForeground,
-      });
-      p.text("分类", P.x + 14, folderInput.y - 10, { size: 10.5, weight: 500 });
-      input(f, folderInput, f.typed("语言模型", "folder"), {
-        placeholder: "可选",
-        focus: f.between("folderFocus", "save"),
-      });
-      p.text("标签", P.x + 14, tagInput.y - 10, { size: 10.5, weight: 500 });
-      input(f, tagInput, "", { placeholder: "用逗号分隔，可选" });
-      if (f.after("saved"))
-        p.alpha(f.progress("saved", 250), () => {
-          p.checkCircle(P.x + 20, P.y + 236, 11, c.success);
-          p.text("已收录 1 篇，失败 0 篇", P.x + 32, P.y + 236, {
-            size: 10.5,
-            weight: 500,
-          });
-        });
-      else
-        paragraph(
-          f,
-          "首次收录时，浏览器会请求网站访问权限。",
-          P.x + 14,
-          P.y + 236,
-          P.w - 28,
-          { size: 9.5, leading: 14, color: c.mutedForeground },
-        );
-      button(
-        f,
-        collectButton,
-        f.between("save", "saved") ? "正在处理…" : "收录 1 篇到 NeoRead",
-        "primary",
+const connector = () =>
+  scene({
+    script: connectorScript(),
+    draw(f) {
+      const { p, c } = f;
+      const browser = { x: 8, y: 8, w: 624, h: 384 };
+      p.box(browser, { fill: c.background, radius: 10, shadow: 14 });
+      p.box({ ...browser, h: browserBar }, { fill: c.muted, radius: 10 });
+      p.box(
+        { x: browser.x, y: browser.y + browserBar - 10, w: browser.w, h: 10 },
+        { fill: c.muted, radius: 0 },
       );
-    });
-  },
-});
+      ["#ff5f57", "#febc2e", "#28c840"].forEach((color, i) =>
+        p.circle(24 + i * 14, 29, 4.5, color),
+      );
+      glyphs.back(f, 84, 29, c.mutedForeground);
+      p.box(
+        { x: 104, y: 18, w: 470, h: 22 },
+        { fill: c.background, stroke: c.border, radius: 11 },
+      );
+      p.text("arxiv.org/abs/1706.03762", 118, 29, {
+        size: 11,
+        color: c.mutedForeground,
+      });
+      button(f, extensionButton, "", "ghost", {
+        icon: (g, x, y) => providerMark(g, x - 9, y - 9, "R", "#2b2b2b"),
+      });
+      // The paper page.
+      const left = 40;
+      p.text("Computer Science > Computation and Language", left, 72, {
+        size: 10,
+        color: c.mutedForeground,
+      });
+      p.text("Attention Is All You Need", left, 102, { size: 19, weight: 600 });
+      p.text(
+        "Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, …",
+        left,
+        128,
+        {
+          size: 11,
+          color: c.mutedForeground,
+          max: 340,
+        },
+      );
+      p.text("Abstract", left, 162, { size: 12.5, weight: 600 });
+      paragraph(f, source, left, 186, 330, { size: 10.5, leading: 18 });
+      button(f, { x: left, y: 330, w: 84, h: 26 }, "View PDF", "outline");
+      if (!f.after("open")) return;
+      p.alpha(f.progress("open", 180), () => {
+        p.box(P, { fill: c.popover, radius: 10, shadow: 18, stroke: c.border });
+        p.text("NeoRead Connector", P.x + 14, P.y + 24, {
+          size: 13,
+          weight: 600,
+        });
+        p.text(t("保存当前页面的 PDF 论文。"), P.x + 14, P.y + 46, {
+          size: 10.5,
+          color: c.mutedForeground,
+        });
+        const item = { x: P.x + 14, y: P.y + 60, w: P.w - 28, h: 46 };
+        p.box(item, { stroke: c.border, radius: 8 });
+        checkbox(f, item.x + 16, item.y + 23, true);
+        p.text("Attention Is All You Need", item.x + 32, item.y + 16, {
+          size: 11,
+          weight: 600,
+          max: item.w - 42,
+        });
+        p.text(t("已发现 PDF"), item.x + 32, item.y + 32, {
+          size: 9.5,
+          color: c.mutedForeground,
+        });
+        p.text(t("分类"), P.x + 14, folderInput.y - 10, {
+          size: 10.5,
+          weight: 500,
+        });
+        input(f, folderInput, f.typed(t("语言模型"), "folder"), {
+          placeholder: t("可选"),
+          focus: f.between("folderFocus", "save"),
+        });
+        p.text(t("标签"), P.x + 14, tagInput.y - 10, {
+          size: 10.5,
+          weight: 500,
+        });
+        input(f, tagInput, "", { placeholder: t("用逗号分隔，可选") });
+        if (f.after("saved"))
+          p.alpha(f.progress("saved", 250), () => {
+            p.checkCircle(P.x + 20, P.y + 236, 11, c.success);
+            p.text(t("已收录 1 篇，失败 0 篇"), P.x + 32, P.y + 236, {
+              size: 10.5,
+              weight: 500,
+            });
+          });
+        else
+          paragraph(
+            f,
+            t("首次收录时，浏览器会请求网站访问权限。"),
+            P.x + 14,
+            P.y + 236,
+            P.w - 28,
+            { size: 9.5, leading: 14, color: c.mutedForeground },
+          );
+        button(
+          f,
+          collectButton,
+          f.between("save", "saved")
+            ? t("正在处理…")
+            : t("收录 1 篇到 NeoRead"),
+          "primary",
+        );
+      });
+    },
+  });
 
 // Journal ranks.
 type Tone = "high" | "mid";
@@ -1809,41 +1876,44 @@ const toneColors: Record<Tone, { tint: string; light: string; dark: string }> =
     high: { tint: "rgb(178 84 216 / 24%)", light: "#762994", dark: "#e6afea" },
     mid: { tint: "rgb(141 106 210 / 22%)", light: "#60419c", dark: "#c5b3ed" },
   };
-const rankedPapers: { title: string; meta: string; ranks: [string, Tone][] }[] =
-  [
-    {
-      title: "Attention Is All You Need",
-      meta: "Vaswani et al. · NeurIPS 2017",
-      ranks: [["CCF A", "high"]],
-    },
-    {
-      title: "Highly accurate protein structure prediction with AlphaFold",
-      meta: "Jumper et al. · Nature 2021",
-      ranks: [
-        ["SCI Q1", "high"],
-        ["中科院 1区", "high"],
-        ["IF 50.5", "high"],
-      ],
-    },
-    {
-      title: "Deep Residual Learning for Image Recognition",
-      meta: "He et al. · CVPR 2016",
-      ranks: [["CCF A", "high"]],
-    },
-    {
-      title: "BERT: Pre-training of Deep Bidirectional Transformers",
-      meta: "Devlin et al. · NAACL 2019",
-      ranks: [["CCF B", "mid"]],
-    },
-    {
-      title: "Graph Neural Networks: A Review of Methods and Applications",
-      meta: "Zhou et al. · AI Open 2020",
-      ranks: [
-        ["SCI Q2", "mid"],
-        ["中科院 2区", "mid"],
-      ],
-    },
-  ];
+const rankedPapers = (): {
+  title: string;
+  meta: string;
+  ranks: [string, Tone][];
+}[] => [
+  {
+    title: "Attention Is All You Need",
+    meta: "Vaswani et al. · NeurIPS 2017",
+    ranks: [["CCF A", "high"]],
+  },
+  {
+    title: "Highly accurate protein structure prediction with AlphaFold",
+    meta: "Jumper et al. · Nature 2021",
+    ranks: [
+      ["SCI Q1", "high"],
+      [t("中科院 1区"), "high"],
+      ["IF 50.5", "high"],
+    ],
+  },
+  {
+    title: "Deep Residual Learning for Image Recognition",
+    meta: "He et al. · CVPR 2016",
+    ranks: [["CCF A", "high"]],
+  },
+  {
+    title: "BERT: Pre-training of Deep Bidirectional Transformers",
+    meta: "Devlin et al. · NAACL 2019",
+    ranks: [["CCF B", "mid"]],
+  },
+  {
+    title: "Graph Neural Networks: A Review of Methods and Applications",
+    meta: "Zhou et al. · AI Open 2020",
+    ranks: [
+      ["SCI Q2", "mid"],
+      [t("中科院 2区"), "mid"],
+    ],
+  },
+];
 
 function rankBadge(f: Frame, x: number, y: number, label: string, tone: Tone) {
   const { p, c } = f;
@@ -1885,7 +1955,7 @@ const ranks = scene({
     sidebar(f);
     card(f);
     libraryHeader(f);
-    rankedPapers.forEach((paper, i) => {
+    rankedPapers().forEach((paper, i) => {
       const y = main.y + 60 + i * 46;
       const r = { x: main.x + 16, y, w: main.w - 32, h: 40 };
       paperRow(f, y, "", paper.meta);
@@ -1910,14 +1980,14 @@ const ranks = scene({
     const appear = f.after("close") ? 1 - f.progress("close", 200) : 1;
     dialog(f, D, appear, () => {
       settingsFrame(f);
-      tabs(f, settingsTabs, ["Agent", "显示", "阅读", "论文库"], 3);
-      p.text("期刊指标", D.x + 22, D.y + 99, { size: 12, weight: 600 });
+      tabs(f, settingsTabs, ["Agent", t("显示"), t("阅读"), t("论文库")], 3);
+      p.text(t("期刊指标"), D.x + 22, D.y + 99, { size: 12, weight: 600 });
       checkbox(f, D.x + 28, D.y + 126, true);
-      p.text("在论文库显示 easyScholar 期刊指标", D.x + 42, D.y + 126, {
+      p.text(t("在论文库显示 easyScholar 期刊指标"), D.x + 42, D.y + 126, {
         size: 11.5,
       });
       p.text(
-        "填写 easyScholar 密钥后，可自动查询期刊分区和影响因子。",
+        t("填写 easyScholar 密钥后，可自动查询期刊分区和影响因子。"),
         D.x + 42,
         D.y + 145,
         {
@@ -1928,26 +1998,28 @@ const ranks = scene({
       const saved = f.after("save", 200);
       input(f, rankInput, saved ? "" : f.typed("a1b2c3d4e5f6", "key"), {
         placeholder: saved
-          ? "已保存密钥；输入新密钥可替换"
-          : "输入 easyScholar 密钥",
+          ? t("已保存密钥；输入新密钥可替换")
+          : t("输入 easyScholar 密钥"),
         focus: f.between("focus", "save"),
         secret: true,
       });
-      button(f, rankSave, "保存");
-      p.text("指标筛选", D.x + 42, D.y + 222, {
+      button(f, rankSave, t("保存"));
+      p.text(t("指标筛选"), D.x + 42, D.y + 222, {
         size: 10.5,
         color: c.mutedForeground,
       });
       select(
         f,
         { x: D.x + 100, y: D.y + 210, w: 170, h: 24 },
-        "只显示选中的指标",
+        t("只显示选中的指标"),
       );
-      ["CCF", "SCI 分区", "中科院分区", "影响因子"].forEach((label, i) => {
-        const x = D.x + 42 + i * 96;
-        checkbox(f, x + 6, D.y + 262, true);
-        p.text(label, x + 18, D.y + 262, { size: 10.5 });
-      });
+      ["CCF", t("SCI 分区"), t("中科院分区"), t("影响因子")].forEach(
+        (label, i) => {
+          const x = D.x + 42 + i * 96;
+          checkbox(f, x + 6, D.y + 262, true);
+          p.text(label, x + 18, D.y + 262, { size: 10.5 });
+        },
+      );
     });
   },
 });
@@ -1958,16 +2030,16 @@ const noteText =
 const notesX = 44;
 const notesWidth = 320;
 const noteLine = (i: number) => content.y + 62 + i * 22;
-const highlights = [
+const highlights = () => [
   {
     line: 1,
     tint: "rgb(250 204 21 / 34%)",
-    note: "反向传播一次反向遍历就得到全部偏导，代价与一次前向计算相当。",
+    note: t("反向传播一次反向遍历就得到全部偏导，代价与一次前向计算相当。"),
   },
   {
     line: 5,
     tint: "rgb(74 222 128 / 30%)",
-    note: "这就是梯度消失：靠近输入的层几乎学不动，第 5 章会给出原因。",
+    note: t("这就是梯度消失：靠近输入的层几乎学不动，第 5 章会给出原因。"),
   },
 ];
 
@@ -1996,7 +2068,7 @@ const hoverNote = scene({
       weight: 600,
     });
     const lines = wrap(f, noteText, notesWidth, 12);
-    highlights.forEach((h, i) => {
+    highlights().forEach((h, i) => {
       const text = lines[h.line];
       if (!text) return;
       const r = {
@@ -2041,12 +2113,12 @@ const hoverNote = scene({
 
 // Export an annotated copy of a PDF.
 const contextPoint = { x: 330, y: main.y + 80 };
-const contextItems = [
-  "复制阅读链接",
-  "打开论文主页",
-  "在访达中显示",
-  "导出…",
-  "移到图书库",
+const contextItems = () => [
+  t("复制阅读链接"),
+  t("打开论文主页"),
+  t("在访达中显示"),
+  t("导出…"),
+  t("移到图书库"),
 ];
 
 const exportScript = script({ x: 520, y: 340 })
@@ -2110,7 +2182,7 @@ function downloads(f: Frame, r: Rect) {
   ["#ff5f57", "#febc2e", "#28c840"].forEach((color, i) =>
     p.circle(r.x + 13 + i * 12, r.y + 13, 3.5, color),
   );
-  p.text("下载", r.x + r.w / 2, r.y + 13, {
+  p.text(t("下载"), r.x + r.w / 2, r.y + 13, {
     size: 10.5,
     weight: 600,
     align: "center",
@@ -2125,18 +2197,18 @@ const exportPdf = scene({
     const menuOpen = f.between("menu", "export");
     library(f, paperTitles.slice(0, 4), 0, menuOpen ? 0 : undefined);
     if (menuOpen)
-      menu(f, contextPoint.x, contextPoint.y, 176, contextItems, {
+      menu(f, contextPoint.x, contextPoint.y, 176, contextItems(), {
         appear: f.progress("menu", 150),
       });
     if (f.between("export", "exported"))
       toast(
         f,
-        "正在导出原文 PDF…",
+        t("正在导出原文 PDF…"),
         f.progress("export", 200, 100),
         "loading",
       );
     if (f.after("exported"))
-      toast(f, "已保存 1 个文件", 1 - f.progress("exported", 300, 2600));
+      toast(f, t("已保存 1 个文件"), 1 - f.progress("exported", 300, 2600));
     if (f.after("preview")) {
       const k = f.progress("preview", 400);
       f.p.alpha(k, () =>
@@ -2216,17 +2288,22 @@ const appearance = scene({
     if (!f.after("open")) return;
     p.alpha(f.progress("open", 180), () => {
       p.box(A, { fill: c.popover, radius: 10, shadow: 18, stroke: c.border });
-      p.text("阅读外观", A.x + 16, A.y + 20, { size: 12.5, weight: 600 });
-      tabs(f, themeTabs, ["浅色", "纸张", "石墨", "纯黑", "跟随系统"], theme);
+      p.text(t("阅读外观"), A.x + 16, A.y + 20, { size: 12.5, weight: 600 });
+      tabs(
+        f,
+        themeTabs,
+        [t("浅色"), t("纸张"), t("石墨"), t("纯黑"), t("跟随系统")],
+        theme,
+      );
       const rows: [string, string, number, number][] = [
-        ["Agent 字号", "14", A.y + 96, 0.5],
+        [t("Agent 字号"), "14", A.y + 96, 0.5],
         [
-          "原文缩放",
+          t("原文缩放"),
           `${Math.round(zoom * 100)}%`,
           zoomY,
           0.4 + (zoom - 1) * 0.64,
         ],
-        ["译文字号", "16", A.y + 196, 0.55],
+        [t("译文字号"), "16", A.y + 196, 0.55],
       ];
       for (const [label, value, y, v] of rows) {
         p.text(label, sliderX, y - 16, { size: 11 });
@@ -2301,19 +2378,21 @@ const cli = scene({
   draw(f) {
     const { p, c } = f;
     chrome(f);
-    p.text("NeoRead 设置 · Agent", cliPanel.x, 36, {
+    p.text(t("NeoRead 设置 · Agent"), cliPanel.x, 36, {
       size: 11,
       weight: 600,
       color: c.mutedForeground,
     });
     p.box(cliPanel, { fill: c.popover, radius: 12, shadow: 14 });
-    p.text("命令行工具", cliPanel.x + 16, cliPanel.y + 24, {
+    p.text(t("命令行工具"), cliPanel.x + 16, cliPanel.y + 24, {
       size: 12,
       weight: 600,
     });
     paragraph(
       f,
-      "在终端运行 neoread，让 Claude Code、Codex 等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。",
+      t(
+        "在终端运行 neoread，让 Claude Code、Codex 等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。",
+      ),
       cliPanel.x + 16,
       cliPanel.y + 50,
       cliPanel.w - 32,
@@ -2329,22 +2408,27 @@ const cli = scene({
         f.t,
         c.mutedForeground,
       );
-      p.text("安装 neoread 命令", installButton.x + 30, installButton.y + 14, {
-        size: 11.5,
-        weight: 500,
-      });
+      p.text(
+        t("安装 neoread 命令"),
+        installButton.x + 30,
+        installButton.y + 14,
+        {
+          size: 11.5,
+          weight: 500,
+        },
+      );
     } else
       button(
         f,
         installButton,
-        installed ? "卸载 neoread 命令" : "安装 neoread 命令",
+        installed ? t("卸载 neoread 命令") : t("安装 neoread 命令"),
         "outline",
         { icon: glyphs.terminal },
       );
     p.text(
       installed
-        ? "已安装：/usr/local/bin/neoread"
-        : "将安装到 /usr/local/bin，可能需要输入密码",
+        ? t("已安装：/usr/local/bin/neoread")
+        : t("将安装到 /usr/local/bin，可能需要输入密码"),
       cliPanel.x + 16,
       cliPanel.y + 178,
       { size: 10, color: c.mutedForeground, max: cliPanel.w - 32 },
@@ -2354,11 +2438,11 @@ const cli = scene({
 });
 
 // Reading interaction settings, in the same order as the real settings panel.
-const interactionLabels = [
-  "自动复制选中文字",
-  "悬停时对照原文和译文",
-  "原文重排显示",
-  "点击段落聚焦",
+const interactionLabels = () => [
+  t("自动复制选中文字"),
+  t("悬停时对照原文和译文"),
+  t("原文重排显示"),
+  t("点击段落聚焦"),
 ];
 const interactionY = (i: number) => D.y + 130 + i * 44;
 const interactionToggle = (i: number): Rect => ({
@@ -2372,9 +2456,9 @@ function readingSettings(f: Frame, active: number) {
   dialog(f, D, 1 - f.progress("close", 240), () => {
     const { p, c } = f;
     settingsFrame(f);
-    tabs(f, settingsTabs, ["Agent", "显示", "阅读", "论文库"], 2);
-    p.text("阅读交互", D.x + 22, D.y + 99, { size: 12, weight: 600 });
-    interactionLabels.forEach((label, i) => {
+    tabs(f, settingsTabs, ["Agent", t("显示"), t("阅读"), t("论文库")], 2);
+    p.text(t("阅读交互"), D.x + 22, D.y + 99, { size: 12, weight: 600 });
+    interactionLabels().forEach((label, i) => {
       const r = interactionToggle(i);
       const on = i === active ? f.progress("on", 220) : i === 1 ? 0 : 1;
       p.text(label, D.x + 22, interactionY(i), { size: 11.5 });
@@ -2478,7 +2562,7 @@ const blockFocus = scene({
     card(f, content);
     p.line(320, 64, 320, 344, c.border);
     p.text("Abstract", 42, 77, { size: 13, weight: 600 });
-    p.text("摘要", 338, 77, { size: 13, weight: 600 });
+    p.text(t("摘要"), 338, 77, { size: 13, weight: 600 });
     reflowPairs.forEach(([en, zh], i) => {
       const r = focusBlock(i);
       const focused =
@@ -2501,7 +2585,7 @@ const blockFocus = scene({
       f,
       320,
       355,
-      "不喜欢可在「设置 → 阅读」关闭",
+      t("不喜欢可在「设置 → 阅读」关闭"),
       f.progress("hint", 250),
     );
   },
@@ -2541,7 +2625,7 @@ const autoCopy = scene({
     readingSettings(f, 0);
     toast(
       f,
-      "已复制",
+      t("已复制"),
       f.progress("up", 200, 150) * (1 - f.progress("up", 250, 2300)),
     );
   },
@@ -2570,11 +2654,11 @@ const rankTable = scene({
     tabs(
       f,
       { x: 473, y: 24, w: 76, h: 26 },
-      ["列表", "表格"],
+      [t("列表"), t("表格")],
       f.after("table") ? 1 : 0,
     );
     if (!f.after("table")) {
-      rankedPapers
+      rankedPapers()
         .slice(0, 4)
         .forEach((paper, i) =>
           paperRow(f, main.y + 60 + i * 62, paper.title, paper.meta),
@@ -2587,9 +2671,9 @@ const rankTable = scene({
       { fill: c.muted, radius: 4 },
     );
     [
-      ["标题", left + 8],
-      ["年份", 468],
-      ["出处", 516],
+      [t("标题"), left + 8],
+      [t("年份"), 468],
+      [t("出处"), 516],
     ].forEach(([label, x]) =>
       p.text(String(label), Number(x), 81, {
         size: 10,
@@ -2609,7 +2693,7 @@ const rankTable = scene({
         venue: "Nature",
         ranks: [
           ["SCI Q1", "high"],
-          ["中科院 1区", "high"],
+          [t("中科院 1区"), "high"],
           ["IF 50.5", "high"],
         ],
       },
@@ -2625,7 +2709,7 @@ const rankTable = scene({
         venue: "AI Open",
         ranks: [
           ["SCI Q2", "mid"],
-          ["中科院 2区", "mid"],
+          [t("中科院 2区"), "mid"],
         ],
       },
     ] as const;
@@ -2648,28 +2732,41 @@ const rankTable = scene({
   },
 });
 
-export const scenes = {
-  reflow,
-  blockFocus,
-  autoCopy,
-  rankTable,
-  detect,
-  login,
-  api: apiScene,
-  models,
-  link,
-  pdf,
-  modes,
+const builders = {
+  reflow: () => reflow,
+  blockFocus: () => blockFocus,
+  autoCopy: () => autoCopy,
+  rankTable: () => rankTable,
+  detect: () => detect,
+  login: () => login,
+  api: () => apiScene,
+  models: () => models,
+  link: () => link,
+  pdf: () => pdf,
+  modes: () => modes,
   assistant,
   research,
   pages,
-  overview,
-  zotero,
+  overview: () => overview,
+  zotero: () => zotero,
   connector,
-  ranks,
-  hoverNote,
-  exportPdf,
-  appearance,
-  cli,
-} satisfies Record<string, Scene>;
-export type SceneId = keyof typeof scenes;
+  ranks: () => ranks,
+  hoverNote: () => hoverNote,
+  exportPdf: () => exportPdf,
+  appearance: () => appearance,
+  cli: () => cli,
+} satisfies Record<string, () => Scene>;
+export type SceneId = keyof typeof builders;
+
+// Scripts that type or stream text last as long as that text, so they are
+// built once per language.
+const built = new Map<string, Scene>();
+export function sceneFor(id: SceneId): Scene {
+  const key = `${currentLanguage()}:${id}`;
+  let scene = built.get(key);
+  if (!scene) {
+    scene = builders[id]();
+    built.set(key, scene);
+  }
+  return scene;
+}

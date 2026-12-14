@@ -48,6 +48,7 @@ import {
 import { LibraryResourceScope } from "../chat/LibraryResourceLinks";
 import { downloadBlob, downloadText } from "../download";
 import { SearchInput } from "../SearchInput";
+import { t } from "../i18n";
 import { WorkbenchSelect } from "./WorkbenchSelect";
 import {
   artifactSourceLabel,
@@ -67,15 +68,17 @@ const PaperNoteRichEditor = lazy(() =>
   })),
 );
 const WorkbenchPDFPreview = lazy(() => import("./WorkbenchPDFPreview"));
-const artifactKindLabel = { markdown: "报告", file: "文件" };
-const artifactSources = Object.entries(artifactSourceLabel).flatMap(([id, label]) =>
-  label ? [[id, label] as const] : [],
-);
-const artifactKinds = [
-  ["all", "全部"],
-  ["markdown", artifactKindLabel.markdown],
-  ["file", artifactKindLabel.file],
-] as const;
+const artifactKindLabel = () => ({ markdown: t("报告"), file: t("文件") });
+const artifactSources = () =>
+  Object.entries(artifactSourceLabel()).flatMap(([id, label]) =>
+    label ? [[id, label] as const] : [],
+  );
+const artifactKinds = () =>
+  [
+    ["all", t("全部")],
+    ["markdown", artifactKindLabel().markdown],
+    ["file", artifactKindLabel().file],
+  ] as const;
 const unassignedWorkspace = "unassigned";
 const loadArtifact = (id: string, signal: AbortSignal) =>
   api.workbenchArtifact(id, signal);
@@ -87,7 +90,7 @@ export function ArtifactLink({
   item: WorkbenchArtifact;
   onOpen: (id: string) => void;
 }) {
-  const sourceLabel = artifactSourceLabel[item.source];
+  const sourceLabel = artifactSourceLabel()[item.source];
   return (
     <Button
       variant="ghost"
@@ -100,7 +103,9 @@ export function ArtifactLink({
         {item.title}
       </span>
       {sourceLabel && (
-        <span className="shrink-0 text-xs text-muted-foreground">{sourceLabel}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">
+          {sourceLabel}
+        </span>
       )}
     </Button>
   );
@@ -123,7 +128,7 @@ export function WorkbenchArtifacts({
 }) {
   const [workspace, setWorkspace] = useState("all");
   const [source, setSource] = useState("all");
-  const [kind, setKind] = useState<(typeof artifactKinds)[number][0]>("all");
+  const [kind, setKind] = useState<"all" | "markdown" | "file">("all");
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const selectedRow = useRef<HTMLButtonElement>(null);
@@ -135,7 +140,7 @@ export function WorkbenchArtifacts({
       names.set(
         item.workspaceId ?? unassignedWorkspace,
         item.workspaceName ??
-          (item.workspaceId ? "未命名工作区" : "未关联工作区"),
+          (item.workspaceId ? t("未命名工作区") : t("未关联工作区")),
       );
     }
     return [...names];
@@ -161,20 +166,20 @@ export function WorkbenchArtifacts({
   return (
     <section
       className="workbench-island workbench-catalog-layout workbench-artifacts-page"
-      aria-label="产出中心"
+      aria-label={t("产出中心")}
     >
       <div className="workbench-catalog-list">
         <div className="workbench-catalog-content">
           <header className="workbench-catalog-heading">
-            <h1>产出</h1>
+            <h1>{t("产出")}</h1>
           </header>
           <div className="workbench-artifact-filters">
             <div
               className="workbench-catalog-filters"
               role="group"
-              aria-label="筛选产出类型"
+              aria-label={t("筛选产出类型")}
             >
-              {artifactKinds.map(([id, label]) => (
+              {artifactKinds().map(([id, label]) => (
                 <Button
                   key={id}
                   variant={id === kind ? "secondary" : "ghost"}
@@ -190,52 +195,52 @@ export function WorkbenchArtifacts({
             <div
               className="workbench-catalog-filters"
               role="group"
-              aria-label="筛选产出范围"
+              aria-label={t("筛选产出范围")}
             >
               <WorkbenchSelect
-                label="筛选工作区"
+                label={t("筛选工作区")}
                 size="sm"
                 value={workspace}
-                options={[["all", "全部工作区"], ...workspaces]}
+                options={[["all", t("全部工作区")], ...workspaces]}
                 onChange={setWorkspace}
               />
               <WorkbenchSelect
-                label="筛选来源"
+                label={t("筛选来源")}
                 size="sm"
                 value={source}
-                options={[["all", "全部来源"], ...artifactSources]}
+                options={[["all", t("全部来源")], ...artifactSources()]}
                 onChange={setSource}
               />
             </div>
           </div>
           <SearchInput
             ref={searchInput}
-            aria-label="搜索产出"
-            placeholder="搜索产出"
+            aria-label={t("搜索产出")}
+            placeholder={t("搜索产出")}
             icon
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             onClear={() => setSearch("")}
           />
           {error && <DeliveryError error={error} retry={retry} />}
-          {!items && !error && <p role="status">正在加载产出…</p>}
+          {!items && !error && <p role="status">{t("正在加载产出…")}</p>}
           {filtered?.length === 0 && (
             <div className="workbench-catalog-empty">
               <FileText aria-hidden="true" />
               <p role="status">
                 {!items?.length
-                  ? "暂无产出"
+                  ? t("暂无产出")
                   : query
-                    ? "没有找到匹配的产出"
-                    : "没有符合筛选条件的产出"}
+                    ? t("没有找到匹配的产出")
+                    : t("没有符合筛选条件的产出")}
               </p>
             </div>
           )}
-          <ul aria-label="产出列表" className="workbench-catalog-rows">
+          <ul aria-label={t("产出列表")} className="workbench-catalog-rows">
             {filtered?.map((item) => {
               const selected = selectedId === item.id;
               const descriptionId = `${summaryId}-${item.id}`;
-              const sourceLabel = artifactSourceLabel[item.source];
+              const sourceLabel = artifactSourceLabel()[item.source];
               const Icon = item.kind === "markdown" ? FileText : File;
               return (
                 <li key={item.id}>
@@ -249,7 +254,10 @@ export function WorkbenchArtifacts({
                     aria-controls={selected ? previewId : undefined}
                     onClick={() => onSelect(item.id)}
                   >
-                    <Icon className="text-muted-foreground" aria-hidden="true" />
+                    <Icon
+                      className="text-muted-foreground"
+                      aria-hidden="true"
+                    />
                     <span className="workbench-catalog-row-copy">
                       <span className="truncate" title={item.title}>
                         {item.title}
@@ -259,7 +267,9 @@ export function WorkbenchArtifacts({
                         id={descriptionId}
                       >
                         {sourceLabel && <span>{sourceLabel}</span>}
-                        {item.workspaceName && <span>{item.workspaceName}</span>}
+                        {item.workspaceName && (
+                          <span>{item.workspaceName}</span>
+                        )}
                         <time dateTime={item.createdAt}>
                           {deliveryTime(item.createdAt)}
                         </time>
@@ -301,7 +311,7 @@ export function DeliveryError({
       <span>{error}</span>
       {retry && (
         <Button variant="outline" size="xs" onClick={retry}>
-          重试
+          {t("重试")}
         </Button>
       )}
     </div>
@@ -328,23 +338,26 @@ function ArtifactPreview({
   const closeButton = useRef<HTMLButtonElement>(null);
   useEffect(() => closeButton.current?.focus(), []);
   const detail = updatedDetail ?? feed.data;
-  const sourceLabel = detail && artifactSourceLabel[detail.source];
-  const heading = detail?.title ?? title ?? "产出预览";
+  const sourceLabel = detail && artifactSourceLabel()[detail.source];
+  const heading = detail?.title ?? title ?? t("产出预览");
   const file = detail?.kind === "file";
   const tooLarge = (detail?.size ?? 0) > 16 * 1024 * 1024;
-  const filename = detail?.filename || (file ? "产出文件" : `${heading}.md`);
+  const filename = detail?.filename || (file ? t("产出文件") : `${heading}.md`);
   const act = async (kind: "copy" | "download") => {
     if (!detail || operation) return;
     setOperation(kind);
     setActionError("");
     try {
-      if (kind === "copy") setUpdatedDetail(await api.copyWorkbenchArtifact(id));
+      if (kind === "copy")
+        setUpdatedDetail(await api.copyWorkbenchArtifact(id));
       else if (file)
         downloadBlob(await api.workbenchArtifactFile(id), filename);
       else if (detail.content !== undefined)
         downloadText(detail.content, filename, "text/markdown;charset=utf-8");
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : "无法完成产出操作。");
+      setActionError(
+        error instanceof Error ? error.message : t("无法完成产出操作。"),
+      );
       feed.refresh();
     } finally {
       setOperation(undefined);
@@ -354,7 +367,7 @@ function ArtifactPreview({
     <article
       id={previewId}
       className="workbench-catalog-detail"
-      aria-label="产出预览"
+      aria-label={t("产出预览")}
     >
       <header className="workbench-catalog-detail-bar">
         <h2 className="truncate font-semibold" title={heading}>
@@ -364,7 +377,7 @@ function ArtifactPreview({
           <TooltipProvider delay={500} closeDelay={0} timeout={0}>
             {detail && (
               <ArtifactAction
-                label="来源对话"
+                label={t("来源对话")}
                 icon={ArrowUpRight}
                 onClick={() =>
                   onOpenThread({
@@ -390,7 +403,7 @@ function ArtifactPreview({
               )}
             {file && detail.available && !detail.savedCopy && !tooLarge && (
               <ArtifactAction
-                label="保存文件副本"
+                label={t("保存文件副本")}
                 icon={Copy}
                 disabled={!!operation}
                 onClick={() => void act("copy")}
@@ -398,7 +411,7 @@ function ArtifactPreview({
             )}
             {detail?.available && (
               <ArtifactAction
-                label="导出"
+                label={t("导出")}
                 icon={Download}
                 disabled={!!operation}
                 onClick={() => void act("download")}
@@ -406,7 +419,7 @@ function ArtifactPreview({
             )}
             <ArtifactAction
               ref={closeButton}
-              label="关闭产出预览"
+              label={t("关闭产出预览")}
               icon={X}
               onClick={onClose}
             />
@@ -418,16 +431,18 @@ function ArtifactPreview({
           feed.error ? (
             <DeliveryError error={feed.error} retry={feed.refresh} />
           ) : (
-            <p role="status">正在读取产出…</p>
+            <p role="status">{t("正在读取产出…")}</p>
           )
         ) : (
           <div className="workbench-artifact-body">
             <div className="workbench-catalog-row-summary">
-              <span>{artifactKindLabel[detail.kind]}</span>
+              <span>{artifactKindLabel()[detail.kind]}</span>
               {sourceLabel && <span>{sourceLabel}</span>}
               {detail.workspaceName && <span>{detail.workspaceName}</span>}
-              <time dateTime={detail.createdAt}>{deliveryTime(detail.createdAt)}</time>
-              {detail.savedCopy && <span>已保存副本</span>}
+              <time dateTime={detail.createdAt}>
+                {deliveryTime(detail.createdAt)}
+              </time>
+              {detail.savedCopy && <span>{t("已保存副本")}</span>}
             </div>
             {file && detail.filename && detail.filename !== detail.title && (
               <p className="text-xs text-muted-foreground">{detail.filename}</p>
@@ -435,22 +450,21 @@ function ArtifactPreview({
             {actionError && <DeliveryError error={actionError} />}
             {detail.changed && (
               <p role="status" className="text-muted-foreground">
-                原文件已变更。
                 {detail.savedCopy
-                  ? "下方显示已保存的副本。"
-                  : "不会将当前文件作为原产出显示。"}
+                  ? t("原文件已变更。下方显示已保存的副本。")
+                  : t("原文件已变更。不会将当前文件作为原产出显示。")}
               </p>
             )}
             {!detail.available ? (
               !detail.changed && (
                 <p role="status" className="text-muted-foreground">
-                  {file ? "原文件已移除或不可访问。" : "报告内容不可用。"}
+                  {file ? t("原文件已移除或不可访问。") : t("报告内容不可用。")}
                 </p>
               )
             ) : file ? (
               tooLarge ? (
                 <p className="text-muted-foreground">
-                  文件超过 16 MiB，不能预览或保存副本，仍可导出。
+                  {t("文件超过 16 MiB，不能预览或保存副本，仍可导出。")}
                 </p>
               ) : (
                 <ArtifactFile
@@ -463,7 +477,7 @@ function ArtifactPreview({
               )
             ) : detail.content !== undefined ? (
               <LibraryResourceScope resources={detail.resources}>
-                <Suspense fallback={<p role="status">正在加载报告…</p>}>
+                <Suspense fallback={<p role="status">{t("正在加载报告…")}</p>}>
                   <MessageMarkdown content={detail.content} />
                 </Suspense>
               </LibraryResourceScope>
@@ -524,7 +538,7 @@ function ArtifactReportEditor({
       if (error instanceof RequestError && error.status === 409) {
         setConflict(true);
       } else {
-        setError(error instanceof Error ? error.message : "无法保存报告。");
+        setError(error instanceof Error ? error.message : t("无法保存报告。"));
       }
     } finally {
       setOperation(undefined);
@@ -541,7 +555,7 @@ function ArtifactReportEditor({
         !latest.revision ||
         latest.content === undefined
       ) {
-        setError("暂时无法读取可编辑的报告，当前修改仍保留。");
+        setError(t("暂时无法读取可编辑的报告，当前修改仍保留。"));
         return;
       }
       onUpdate(latest);
@@ -552,7 +566,9 @@ function ArtifactReportEditor({
       });
       setConflict(false);
     } catch (error) {
-      setError(error instanceof Error ? error.message : "无法重新载入报告。");
+      setError(
+        error instanceof Error ? error.message : t("无法重新载入报告。"),
+      );
     } finally {
       setOperation(undefined);
     }
@@ -562,7 +578,7 @@ function ArtifactReportEditor({
     <>
       <ArtifactAction
         ref={action}
-        label="编辑报告"
+        label={t("编辑报告")}
         icon={Pencil}
         onClick={open}
         disabled={disabled}
@@ -583,19 +599,19 @@ function ArtifactReportEditor({
           className="h-[min(46rem,calc(100dvh-2rem))] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-4xl"
         >
           <DialogHeader>
-            <DialogTitle>编辑报告</DialogTitle>
+            <DialogTitle>{t("编辑报告")}</DialogTitle>
             <DialogDescription className="truncate" title={title}>
               {title}
             </DialogDescription>
           </DialogHeader>
           <div className="grid min-h-0 min-w-0" inert={!!operation}>
             {draft && (
-              <Suspense fallback={<p role="status">正在加载编辑器…</p>}>
+              <Suspense fallback={<p role="status">{t("正在加载编辑器…")}</p>}>
                 <PaperNoteRichEditor
                   body={draft.content}
                   disabled={false}
-                  ariaLabel="编辑报告正文"
-                  placeholder="使用 Markdown 编辑报告…"
+                  ariaLabel={t("编辑报告正文")}
+                  placeholder={t("使用 Markdown 编辑报告…")}
                   diagnosticScope="workbench_report"
                   onChange={(content) =>
                     setDraft((current) => current && { ...current, content })
@@ -607,10 +623,16 @@ function ArtifactReportEditor({
           <div className="grid gap-3">
             {conflict && (
               <p role="alert" className="text-destructive">
-                保存失败：报告版本已变更。请先复制要保留的修改，再重新载入最新版本。
+                {t(
+                  "保存失败：报告版本已变更。请先复制要保留的修改，再重新载入最新版本。",
+                )}
               </p>
             )}
-            {error && <p role="alert" className="text-destructive">{error}</p>}
+            {error && (
+              <p role="alert" className="text-destructive">
+                {error}
+              </p>
+            )}
             <DialogFooter>
               <Button
                 ref={cancelButton}
@@ -620,18 +642,20 @@ function ArtifactReportEditor({
                   dirty ? setConfirmation("discard") : setDraft(undefined)
                 }
               >
-                取消
+                {t("取消")}
               </Button>
               {conflict ? (
                 <Button
                   disabled={!!operation}
                   onClick={() => setConfirmation("reload")}
                 >
-                  {operation === "reload" ? "正在载入…" : "重新载入最新版本"}
+                  {operation === "reload"
+                    ? t("正在载入…")
+                    : t("重新载入最新版本")}
                 </Button>
               ) : (
                 <Button disabled={!canSave} onClick={() => void save()}>
-                  {operation === "save" ? "正在保存…" : "保存"}
+                  {operation === "save" ? t("正在保存…") : t("保存")}
                 </Button>
               )}
             </DialogFooter>
@@ -645,16 +669,18 @@ function ArtifactReportEditor({
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>
-                  {confirmation === "reload" ? "重新载入最新版本？" : "放弃修改？"}
+                  {confirmation === "reload"
+                    ? t("重新载入最新版本？")
+                    : t("放弃修改？")}
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   {confirmation === "reload"
-                    ? "最新版本载入后，未保存的修改将被替换。"
-                    : "未保存的修改将被丢弃，已保存的报告不会变化。"}
+                    ? t("最新版本载入后，未保存的修改将被替换。")
+                    : t("未保存的修改将被丢弃，已保存的报告不会变化。")}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel>继续编辑</AlertDialogCancel>
+                <AlertDialogCancel>{t("继续编辑")}</AlertDialogCancel>
                 <AlertDialogAction
                   onClick={() => {
                     setConfirmation(undefined);
@@ -662,7 +688,7 @@ function ArtifactReportEditor({
                     else setDraft(undefined);
                   }}
                 >
-                  {confirmation === "reload" ? "重新载入" : "放弃修改"}
+                  {confirmation === "reload" ? t("重新载入") : t("放弃修改")}
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
@@ -771,14 +797,16 @@ function ArtifactFile({
           setFile({
             text:
               blob.size > limit
-                ? `${text}\n\n…（预览已截断，可导出完整文件）`
+                ? `${text}\n\n${t("…（预览已截断，可导出完整文件）")}`
                 : text,
           });
         }
       })
       .catch((error: unknown) => {
         if (!controller.signal.aborted)
-          setError(error instanceof Error ? error.message : "无法读取文件。");
+          setError(
+            error instanceof Error ? error.message : t("无法读取文件。"),
+          );
       });
     return () => {
       controller.abort();
@@ -787,7 +815,9 @@ function ArtifactFile({
   }, [id, type, kind, attempt]);
   if (!kind)
     return (
-      <p className="text-muted-foreground">此格式不支持预览，可以导出文件。</p>
+      <p className="text-muted-foreground">
+        {t("此格式不支持预览，可以导出文件。")}
+      </p>
     );
   if (error)
     return (
@@ -801,19 +831,19 @@ function ArtifactFile({
         }}
       />
     );
-  if (!file) return <p role="status">正在读取文件…</p>;
+  if (!file) return <p role="status">{t("正在读取文件…")}</p>;
   if (file.url)
     return (
       <img
         src={file.url}
         alt={filename}
         className="max-h-[65vh] max-w-full object-contain"
-        onError={() => setError("无法预览图片，可以导出文件。")}
+        onError={() => setError(t("无法预览图片，可以导出文件。"))}
       />
     );
   if (file.blob)
     return (
-      <Suspense fallback={<p role="status">正在加载 PDF…</p>}>
+      <Suspense fallback={<p role="status">{t("正在加载 PDF…")}</p>}>
         <WorkbenchPDFPreview blob={file.blob} />
       </Suspense>
     );

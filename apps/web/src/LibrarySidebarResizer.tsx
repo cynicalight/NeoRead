@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import { Button } from "@neoread/ui/components/button";
 import { useReaderStore } from "./store";
 import { dragHorizontally, resizeStep } from "./papers/resize";
+import { t } from "./i18n";
 
 const limits = { min: 208, max: 420 };
 const clamp = (width: number) =>
@@ -38,7 +39,7 @@ export function LibrarySidebarResizer() {
       ref={handle}
       variant="ghost"
       role="separator"
-      aria-label="调整书库侧栏宽度"
+      aria-label={t("调整书库侧栏宽度")}
       aria-orientation="vertical"
       aria-valuemin={limits.min}
       aria-valuemax={limits.max}

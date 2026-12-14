@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import type {
   AIConfig,
   WorkbenchAutomationInput,
@@ -10,22 +11,23 @@ export type AutomationWorkspace = {
   isDefault: boolean;
 };
 
-export const ruleKinds = {
-  once: "仅一次",
-  daily: "每天",
-  weekly: "每周",
-  monthly: "每月",
-  "paper-import": "导入论文时",
-} satisfies Record<WorkbenchAutomationRule["kind"], string>;
+export const ruleKinds = () =>
+  ({
+    once: t("仅一次"),
+    daily: t("每天"),
+    weekly: t("每周"),
+    monthly: t("每月"),
+    "paper-import": t("导入论文时"),
+  }) satisfies Record<WorkbenchAutomationRule["kind"], string>;
 
-export const weekdays = [
-  "周一",
-  "周二",
-  "周三",
-  "周四",
-  "周五",
-  "周六",
-  "周日",
+export const weekdays = () => [
+  t("周一"),
+  t("周二"),
+  t("周三"),
+  t("周四"),
+  t("周五"),
+  t("周六"),
+  t("周日"),
 ];
 
 const localTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;

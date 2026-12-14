@@ -71,13 +71,20 @@ it("shows the turn total and distinguishes zero cache hits from missing metrics"
       root.render(
         <AnswerActions
           content="answer"
+          timestamp={new Date(2026, 11, 14, 12, 30)}
           usage={{ ...usage, cachedInputTokens }}
         />,
       ),
     );
-    expect(row().textContent).toContain("150 tokens");
-    if (cachedInputTokens === null)
-      expect(row().textContent).not.toContain("命中");
-    else expect(row().textContent).toContain(`命中 ${cachedInputTokens}%`);
+    const time = row().querySelector("time")!;
+    expect(row().textContent).toBe(
+      time.textContent +
+        " · 150 tokens" +
+        (cachedInputTokens === null ? "" : ` · 命中 ${cachedInputTokens}%`),
+    );
   }
+  await act(async () =>
+    root.render(<AnswerActions content="answer" usage={usage} />),
+  );
+  expect(row().textContent).toBe("150 tokens · 命中 25%");
 });

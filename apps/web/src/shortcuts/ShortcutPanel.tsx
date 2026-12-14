@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button } from "@neoread/ui/components/button";
+import { t } from "../i18n";
 import {
   bindingError,
   bindingFromEvent,
@@ -27,7 +28,7 @@ export function ShortcutPanel() {
       setEditing(null);
       setError("");
     } catch {
-      setError("保存失败，请重试。");
+      setError(t("保存失败，请重试。"));
     } finally {
       setSaving(false);
     }
@@ -36,19 +37,19 @@ export function ShortcutPanel() {
     action.name.includes(query.trim()),
   );
   return (
-    <section className="space-y-4 min-w-0" aria-label="快捷键设置">
-      <h2 className="text-base font-medium">快捷键</h2>
+    <section className="space-y-4 min-w-0" aria-label={t("快捷键设置")}>
+      <h2 className="text-base font-medium">{t("快捷键")}</h2>
       <p className="text-sm text-muted-foreground">
-        点击快捷键后按下新的按键即可修改，按 Esc 取消。
+        {t("点击快捷键后按下新的按键即可修改，按 Esc 取消。")}
       </p>
       <p className="text-sm text-muted-foreground">
-        F1 默认打开设置中的首选书库，F2 打开另一个书库。
+        {t("F1 默认打开设置中的首选书库，F2 打开另一个书库。")}
       </p>
       <div className="flex items-center gap-2">
         <SearchInput
           wrapperClassName="flex-1"
-          aria-label="搜索快捷键"
-          placeholder="搜索快捷键名称…"
+          aria-label={t("搜索快捷键")}
+          placeholder={t("搜索快捷键名称…")}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -67,7 +68,7 @@ export function ShortcutPanel() {
           disabled={saving}
           onClick={() => void save(defaults())}
         >
-          恢复默认
+          {t("恢复默认")}
         </Button>
       </div>
       <div className="divide-y">
@@ -80,7 +81,7 @@ export function ShortcutPanel() {
             <Button
               variant="outline"
               disabled={saving}
-              aria-label={`修改${action.name}快捷键`}
+              aria-label={t("修改{{name}}快捷键", { name: action.name })}
               aria-pressed={editing === action.id}
               onClick={() => {
                 setEditing(action.id);
@@ -107,7 +108,10 @@ export function ShortcutPanel() {
                 const binding = bindingFromEvent(event);
                 if (!binding) {
                   setError(
-                    `请使用 ${isMac() ? "Cmd" : "Ctrl"} 加字母、数字、逗号或方括号，或使用 F1、F2，可搭配 Shift。`,
+                    t(
+                      "请使用 {{modifier}} 加字母、数字、逗号或方括号，或使用 F1、F2，可搭配 Shift。",
+                      { modifier: isMac() ? "Cmd" : "Ctrl" },
+                    ),
                   );
                   return;
                 }
@@ -120,14 +124,14 @@ export function ShortcutPanel() {
               }}
             >
               {editing === action.id
-                ? "请按下新快捷键…"
+                ? t("请按下新快捷键…")
                 : label(bindings[action.id])}
             </Button>
           </div>
         ))}
         {!filtered.length && (
           <p className="py-6 text-sm text-muted-foreground">
-            没有找到匹配的快捷键
+            {t("没有找到匹配的快捷键")}
           </p>
         )}
       </div>

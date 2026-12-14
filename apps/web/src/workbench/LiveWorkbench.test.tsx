@@ -1220,7 +1220,9 @@ it("restores unsent new-task and thread drafts after either workbench close", as
   }
 });
 
-it("only applies the reviewed Workbench folder plan on confirmation and restores its saved status", async () => {
+it.each(["folders", "paper trash"] as const)("only applies the reviewed Workbench plan on confirmation and restores its saved status (%s)", async (operation) => {
+  const movingToTrash = operation === "paper trash";
+  const approveLabel = movingToTrash ? "确认移入回收站" : "确认应用";
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class {
@@ -1246,8 +1248,9 @@ it("only applies the reviewed Workbench folder plan on confirmation and restores
   };
   const plan: WorkbenchFolderPlan = {
     library: "papers",
-    create: ["生成模型/扩散"],
-    assignments: [
+    create: movingToTrash ? [] : ["生成模型/扩散"],
+    ...(movingToTrash && { trashPapers: [{ documentId: "diffusion-id", title: "Diffusion Models", createdAt: when }] }),
+    assignments: movingToTrash ? [] : [
       { documentId: "diffusion-id", title: "Diffusion Models", before: ["待整理", "生成模型"], from: "待整理", to: "生成模型/扩散" },
       { documentId: "score-id", title: "Score Matching", before: [], to: "生成模型/扩散" },
     ],
@@ -1263,7 +1266,8 @@ it("only applies the reviewed Workbench folder plan on confirmation and restores
   const filedPaper = paper({ id: "diffusion-id", folders: ["生成模型", "生成模型/扩散"] });
   useReaderStore.setState({
     documents: [],
-    libraryPreferences: { mode: "books", primaryMode: "books", papers: { categories: ["待整理"] } },
+    trash: [],
+    libraryPreferences: { mode: movingToTrash ? "papers" : "books", primaryMode: movingToTrash ? "papers" : "books", papers: { categories: ["待整理"] } },
     aiConfig: config,
     aiModelSaving: false,
   });
@@ -1277,7 +1281,9 @@ it("only applies the reviewed Workbench folder plan on confirmation and restores
     { ...answer, id: "folder-text-only", workbenchFolderPlan: undefined, content: "确认应用文件夹变更" },
     answer,
   ]);
-  const documents = vi.spyOn(api, "documents").mockResolvedValue([filedPaper]);
+  const documents = vi.spyOn(api, "documents").mockResolvedValue(movingToTrash ? [] : [filedPaper]);
+  const trashedPaper = { ...filedPaper, deletedAt: when };
+  const trash = vi.spyOn(api, "trash").mockResolvedValue([trashedPaper]);
   // The test target is ES2022, before Promise.withResolvers.
   let finishApply!: (response: Response) => void;
   const pendingApply = new Promise<Response>((resolve) => { finishApply = resolve; });
@@ -1308,22 +1314,27 @@ it("only applies the reviewed Workbench folder plan on confirmation and restores
     await render("original");
     await click(thread.title);
     expect(review().textContent).toContain("论文库");
-    expect(review().textContent).toContain("新建文件夹生成模型/扩散");
-    const [moved, filed] = review().querySelectorAll('[aria-label="文档归类"] > li');
-    expect(moved?.textContent).toContain("Diffusion Models");
-    expect(moved?.textContent).toContain("移出：待整理");
-    expect(moved?.textContent).toContain("归入：生成模型/扩散");
-    expect([...moved!.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["待整理", "生成模型"]);
-    expect(filed?.textContent).toContain("Score Matching");
-    expect(filed?.textContent).toContain("原有归类：未分类");
-    expect(filed?.textContent).toContain("归入：生成模型/扩散");
-    expect([...host.querySelectorAll("button")].filter((el) => el.textContent.trim() === "确认应用")).toHaveLength(1);
+    if (movingToTrash) {
+      expect(review().textContent).toContain("将论文移入回收站");
+      expect(review().textContent).toContain("Diffusion Models");
+    } else {
+      expect(review().textContent).toContain("新建文件夹生成模型/扩散");
+      const [moved, filed] = review().querySelectorAll('[aria-label="文档归类"] > li');
+      expect(moved?.textContent).toContain("Diffusion Models");
+      expect(moved?.textContent).toContain("移出：待整理");
+      expect(moved?.textContent).toContain("归入：生成模型/扩散");
+      expect([...moved!.querySelectorAll("li")].map((item) => item.textContent)).toEqual(["待整理", "生成模型"]);
+      expect(filed?.textContent).toContain("Score Matching");
+      expect(filed?.textContent).toContain("原有归类：未分类");
+      expect(filed?.textContent).toContain("归入：生成模型/扩散");
+    }
+    expect([...host.querySelectorAll("button")].filter((el) => el.textContent.trim() === approveLabel)).toHaveLength(1);
     expect(apply).not.toHaveBeenCalled();
     await act(async () => composerStore.setState({ preparing: true }));
-    expect(button("确认应用")).toBeUndefined();
+    expect(button(approveLabel)).toBeUndefined();
     await act(async () => composerStore.setState({ preparing: false }));
 
-    await click("确认应用");
+    await click(approveLabel);
     expect(apply).toHaveBeenCalledExactlyOnceWith(
       "/api/chat-sessions/folder-review-session/messages/folder-review-answer/folder-plan/apply",
       expect.objectContaining({ method: "POST" }),
@@ -1332,37 +1343,40 @@ it("only applies the reviewed Workbench folder plan on confirmation and restores
     expect(review().querySelector('[role="alert"]')?.textContent).toBe("当前归类与计划不一致。");
     expect(documents).not.toHaveBeenCalled();
 
-    const confirm = button("确认应用")!;
+    const confirm = button(approveLabel)!;
     await act(async () => {
       confirm.click();
       confirm.click();
     });
-    expect(button("确认应用")).toBeUndefined();
+    expect(button(approveLabel)).toBeUndefined();
     expect(review().textContent).toContain("正在应用…");
     expect(apply).toHaveBeenCalledTimes(2);
     expect(documents).not.toHaveBeenCalled();
+    expect(useReaderStore.getState().trash).toEqual([]);
 
     const applied = { ...plan, appliedAt: when };
     answer = { ...answer, workbenchFolderPlan: applied };
     await act(async () => finishApply(Response.json(applied)));
     expect(review().textContent).toContain("已应用");
     expect(review().querySelector('[role="alert"]')).toBeNull();
-    expect(button("确认应用")).toBeUndefined();
-    expect(useReaderStore.getState().documents).toEqual([filedPaper]);
+    expect(button(approveLabel)).toBeUndefined();
+    expect(useReaderStore.getState().documents).toEqual(movingToTrash ? [] : [filedPaper]);
+    expect(useReaderStore.getState().trash).toEqual(movingToTrash ? [trashedPaper] : []);
     expect(useReaderStore.getState().libraryPreferences).toMatchObject({
-      mode: "books",
-      papers: { categories: ["待整理", "生成模型/扩散"] },
+      mode: movingToTrash ? "papers" : "books",
+      papers: { categories: ["待整理", ...plan.create] },
     });
 
     await render("reopened");
     await click(thread.title);
     expect(review().textContent).toContain("已应用");
-    expect(button("确认应用")).toBeUndefined();
+    expect(button(approveLabel)).toBeUndefined();
     expect(apply).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());
     host.remove();
     documents.mockRestore();
+    trash.mockRestore();
     useReaderStore.setState(previousReader);
     Element.prototype.getAnimations = previousAnimations;
     vi.unstubAllGlobals();
