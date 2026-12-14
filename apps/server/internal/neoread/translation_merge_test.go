@@ -215,3 +215,30 @@ func TestTranslationJoinedParagraphEndToEnd(t *testing.T) {
 		t.Fatalf("sentences not split back onto members: %+v / %+v", items[0].Sentences, items[1].Sentences)
 	}
 }
+
+func TestJoinTranslationParagraphsTrimmedScopeKeepsBlockers(t *testing.T) {
+	// A figure between the fragments is outside a two-block scope, but it
+	// must still block the join: trimming may not manufacture adjacency.
+	full := layoutManifest{Pages: 1, Blocks: []PDFBlock{
+		splitBlock("p1-b1", 1, 0.08, 0.78, "First sentence here. Second sentence begins in this block and"),
+		{ID: "p1-b9", Page: 1, Label: "image"},
+		splitBlock("p1-b2", 1, 0.52, 0.08, "continues into the next block. Third sentence follows."),
+	}}
+	scoped := selectTranslationBlocks(full, []string{"p1-b1", "p1-b2"})
+	paragraphs := scoped.translationParagraphs()
+	if len(paragraphs) != 2 || paragraphs[0].joined() || paragraphs[1].joined() {
+		t.Fatalf("figure outside the scope must still block the join: %+v", paragraphs)
+	}
+	// The same pair, truly adjacent in the full manifest, still joins when
+	// an unrelated block elsewhere is trimmed away.
+	adjacent := layoutManifest{Pages: 1, Blocks: []PDFBlock{
+		splitBlock("p1-b1", 1, 0.08, 0.78, "First sentence here. Second sentence begins in this block and"),
+		splitBlock("p1-b2", 1, 0.52, 0.08, "continues into the next block. Third sentence follows."),
+		splitBlock("p1-b3", 1, 0.52, 0.3, "A separate paragraph."),
+	}}
+	scoped = selectTranslationBlocks(adjacent, []string{"p1-b1", "p1-b2"})
+	paragraphs = scoped.translationParagraphs()
+	if len(paragraphs) != 1 || !paragraphs[0].joined() {
+		t.Fatalf("adjacent pair must still join inside a scope: %+v", paragraphs)
+	}
+}
