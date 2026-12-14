@@ -388,7 +388,18 @@ func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m 
 	var found translationParagraph
 	count := 0
 	for _, p := range paragraphs {
-		if candidates[p.BlockID] && (p.SourceHash == part.SourceHash || (source != "" && strings.Contains(recoveryNormalize(p.Source), source))) {
+		matched := false
+		// Saved rows are per member block: a renumbered member matches by
+		// its own identity and source, never by a joined paragraph's first
+		// member and combined hash (#400).
+		for _, unit := range p.units() {
+			if candidates[unit.BlockID] && (unit.SourceHash == part.SourceHash || (source != "" && strings.Contains(recoveryNormalize(unit.Source), source))) {
+				found = translationParagraph{BlockID: unit.BlockID, SourceHash: unit.SourceHash, Source: unit.Source}
+				count++
+				matched = true
+			}
+		}
+		if !matched && p.joined() && candidates[p.BlockID] && source != "" && strings.Contains(recoveryNormalize(p.Source), source) {
 			found = p
 			count++
 		}
@@ -411,52 +422,9 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 		parts[0].Quote = a.Quote
 	}
 	out := []translationMarkRange{}
-	for _, part := range parts {
-		p, found := recoveryBlock(part, loc, m)
-		if !found {
-			if input, ok := m.(layoutManifest); ok {
-				page := recoverySourcePage(part, loc)
-				for _, incomplete := range input.IncompletePages {
-					if incomplete == page {
-						return a, true, false
-					}
-				}
-			}
-			if input, ok := m.(layoutManifest); ok && len(input.ParsedPages) > 0 {
-				page := recoverySourcePage(part, loc)
-				parsed := false
-				for _, p := range input.ParsedPages {
-					if p == page {
-						parsed = true
-					}
-				}
-				if !parsed {
-					return a, true, false
-				}
-			}
-			continue
-		}
-		var current *TranslationBlock
-		for i := range translations {
-			if translations[i].BlockID == p.BlockID && translations[i].SourceHash == p.SourceHash {
-				current = &translations[i]
-				break
-			}
-		}
-		if current == nil || current.Status != "complete" || len(current.Sentences) == 0 {
-			return a, true, false
-		}
-		indexes := recoverySentenceIndexes(*current, part.SourceText)
-		// Source-side navigation quotes in historical translated marks can recover
-		// the sentence even though their old sentence ordinals cannot be trusted.
-		if len(indexes) == 0 {
-			var q string
-			_ = json.Unmarshal(loc["quote"], &q)
-			indexes = recoverySentenceIndexes(*current, q)
-		}
-		if len(indexes) == 0 {
-			indexes = []int{bestRecoverySentence(ctx, part.Quote, current.Sentences)}
-		}
+	// emit records one recovered part against the row that now owns its
+	// sentences, rebuilding its source evidence and navigation geometry.
+	emit := func(part translationMarkRange, p translationParagraph, current *TranslationBlock, indexes []int) {
 		source, target := "", ""
 		for _, i := range indexes {
 			source += recoverySentenceSource(current.Sentences[i])
@@ -497,6 +465,75 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 		}
 		out = append(out, part)
 	}
+	findRow := func(blockID, sourceHash string) *TranslationBlock {
+		for i := range translations {
+			if translations[i].BlockID == blockID && translations[i].SourceHash == sourceHash {
+				return &translations[i]
+			}
+		}
+		return nil
+	}
+	paragraphs := m.translationParagraphs()
+	for _, part := range parts {
+		p, found := recoveryBlock(part, loc, m)
+		if !found {
+			if input, ok := m.(layoutManifest); ok {
+				page := recoverySourcePage(part, loc)
+				for _, incomplete := range input.IncompletePages {
+					if incomplete == page {
+						return a, true, false
+					}
+				}
+			}
+			if input, ok := m.(layoutManifest); ok && len(input.ParsedPages) > 0 {
+				page := recoverySourcePage(part, loc)
+				parsed := false
+				for _, p := range input.ParsedPages {
+					if p == page {
+						parsed = true
+					}
+				}
+				if !parsed {
+					return a, true, false
+				}
+			}
+			continue
+		}
+		// A part on one member of a virtually joined paragraph is matched
+		// against the whole group's rows: a joined retranslation may have
+		// moved its sentence into another member (#400).
+		if group := joinedGroupContaining(paragraphs, p); group != nil {
+			segments, state := recoveryGroupSegments(ctx, part, loc, *group, translations)
+			switch state {
+			case recoveryGroupReady:
+				for _, seg := range segments {
+					emit(seg.part, seg.p, seg.row, seg.indexes)
+				}
+				continue
+			case recoveryGroupIncomplete:
+				return a, true, false
+			}
+			// recoveryGroupUnavailable: the caller supplied only some of
+			// the group's rows (save-time reconciliation passes one), so
+			// judge the part by its own row below, as before.
+		}
+		current := findRow(p.BlockID, p.SourceHash)
+		if current == nil || current.Status != "complete" || len(current.Sentences) == 0 {
+			return a, true, false
+		}
+		indexes := recoverySentenceIndexes(*current, part.SourceText)
+		// Source-side navigation quotes in historical translated marks can recover
+		// the sentence even though their old sentence ordinals cannot be trusted.
+		if len(indexes) == 0 {
+			var q string
+			_ = json.Unmarshal(loc["quote"], &q)
+			indexes = recoverySentenceIndexes(*current, q)
+		}
+		if len(indexes) == 0 {
+			indexes = []int{bestRecoverySentence(ctx, part.Quote, current.Sentences)}
+		}
+		emit(part, p, current, indexes)
+	}
 	if len(out) == 0 {
 		return a, false, true
 	}
@@ -506,6 +543,107 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 	a.Location = json.RawMessage(jsonText(loc))
 	return a, true, true
 }
+
+// joinedGroupContaining returns the virtually joined paragraph p belongs
+// to: p itself when it is the joined paragraph, or the joined paragraph
+// one of whose members p stands for. Nil for ordinary paragraphs.
+func joinedGroupContaining(paragraphs []translationParagraph, p translationParagraph) *translationParagraph {
+	if p.joined() {
+		return &p
+	}
+	for i := range paragraphs {
+		if !paragraphs[i].joined() {
+			continue
+		}
+		for _, u := range paragraphs[i].units() {
+			if u.BlockID == p.BlockID && u.SourceHash == p.SourceHash {
+				return &paragraphs[i]
+			}
+		}
+	}
+	return nil
+}
+
+const (
+	recoveryGroupReady = iota
+	recoveryGroupIncomplete
+	recoveryGroupUnavailable
+)
+
+// recoverySegment is one run of a recovered part's sentences inside a
+// single member row of a joined paragraph.
+type recoverySegment struct {
+	part    translationMarkRange
+	p       translationParagraph
+	row     *TranslationBlock
+	indexes []int
+}
+
+// recoveryGroupSegments matches a mark part against the combined sentences
+// of a joined paragraph's member rows, so a sentence that moved into
+// another member when the group was retranslated still carries its
+// annotation (#400). The state reports whether the group could be judged
+// at all: a member row the caller never supplied makes the group
+// unavailable, while a supplied but unfinished row makes it incomplete.
+func recoveryGroupSegments(ctx context.Context, part translationMarkRange, loc map[string]json.RawMessage, group translationParagraph, translations []TranslationBlock) ([]recoverySegment, int) {
+	units := group.units()
+	rows := make([]*TranslationBlock, len(units))
+	for i, u := range units {
+		for j := range translations {
+			if translations[j].BlockID == u.BlockID && translations[j].SourceHash == u.SourceHash {
+				rows[i] = &translations[j]
+				break
+			}
+		}
+		if rows[i] == nil {
+			return nil, recoveryGroupUnavailable
+		}
+	}
+	combined := TranslationBlock{}
+	owners := []int{}
+	offsets := make([]int, len(units))
+	for i, row := range rows {
+		if row.Status != "complete" {
+			return nil, recoveryGroupIncomplete
+		}
+		offsets[i] = len(combined.Sentences)
+		for range row.Sentences {
+			owners = append(owners, i)
+		}
+		combined.Sentences = append(combined.Sentences, row.Sentences...)
+	}
+	if len(combined.Sentences) == 0 {
+		return nil, recoveryGroupIncomplete
+	}
+	indexes := recoverySentenceIndexes(combined, part.SourceText)
+	if len(indexes) == 0 {
+		var q string
+		_ = json.Unmarshal(loc["quote"], &q)
+		indexes = recoverySentenceIndexes(combined, q)
+	}
+	if len(indexes) == 0 {
+		indexes = []int{bestRecoverySentence(ctx, part.Quote, combined.Sentences)}
+	}
+	segments := []recoverySegment{}
+	for start := 0; start < len(indexes); {
+		owner := owners[indexes[start]]
+		end := start
+		local := []int{}
+		for end < len(indexes) && owners[indexes[end]] == owner {
+			local = append(local, indexes[end]-offsets[owner])
+			end++
+		}
+		segments = append(segments, recoverySegment{
+			part:    part,
+			p:       translationParagraph{BlockID: units[owner].BlockID, SourceHash: units[owner].SourceHash, Source: units[owner].Source},
+			row:     rows[owner],
+			indexes: local,
+		})
+		start = end
+	}
+	return segments, recoveryGroupReady
+}
+
 func equalIndexes(a, b []int) bool {
 	if len(a) != len(b) {
 		return false
