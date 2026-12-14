@@ -311,6 +311,18 @@ func recoveryNormalize(s string) string { return strings.Join(strings.Fields(s),
 
 // Source text, not old sentence ordinals, determines the new sentence window.
 func recoverySentenceIndexes(t TranslationBlock, source string) []int {
+	occurrences := recoverySentenceOccurrences(t, source)
+	if len(occurrences) == 0 {
+		return nil
+	}
+	return occurrences[0]
+}
+
+// recoverySentenceOccurrences returns the sentence window of every
+// occurrence of source in the block's sentences, in order. Identical
+// windows from overlapping matches are reported once: they are the same
+// attribution, not competing evidence.
+func recoverySentenceOccurrences(t TranslationBlock, source string) [][]int {
 	source = recoveryNormalize(source)
 	if source == "" {
 		return nil
@@ -321,17 +333,25 @@ func recoverySentenceIndexes(t TranslationBlock, source string) []int {
 		full += recoveryNormalize(recoverySentenceSource(sentence))
 		ends = append(ends, len(full))
 	}
-	start := strings.Index(full, source)
-	if start < 0 {
-		return nil
-	}
-	out := []int{}
-	previous := 0
-	for i, end := range ends {
-		if previous < start+len(source) && end > start {
-			out = append(out, i)
+	out := [][]int{}
+	for from := 0; from < len(full); {
+		i := strings.Index(full[from:], source)
+		if i < 0 {
+			break
 		}
-		previous = end
+		start := from + i
+		window := []int{}
+		previous := 0
+		for j, end := range ends {
+			if previous < start+len(source) && end > start {
+				window = append(window, j)
+			}
+			previous = end
+		}
+		if len(window) > 0 && (len(out) == 0 || !equalIndexes(out[len(out)-1], window)) {
+			out = append(out, window)
+		}
+		from = start + 1
 	}
 	return out
 }
@@ -503,12 +523,24 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 		// against the whole group's rows: a joined retranslation may have
 		// moved its sentence into another member (#400).
 		if group := joinedGroupContaining(paragraphs, p); group != nil {
-			segments, state := recoveryGroupSegments(ctx, part, loc, *group, translations)
+			segments, state := recoveryGroupSegments(ctx, part, loc, p, *group, translations)
 			switch state {
 			case recoveryGroupReady:
 				for _, seg := range segments {
 					emit(seg.part, seg.p, seg.row, seg.indexes)
 				}
+				continue
+			case recoveryGroupAmbiguous:
+				// The source evidence occurs in more than one member
+				// and none of them is the member the mark belongs
+				// to, so it cannot say where the sentence went.
+				// Keep the original attribution rather than guessing
+				// the first occurrence; only a renumbered member
+				// identity resolved above is refreshed.
+				if !p.joined() {
+					part.BlockID, part.SourceHash = p.BlockID, p.SourceHash
+				}
+				out = append(out, part)
 				continue
 			case recoveryGroupIncomplete:
 				return a, true, false
@@ -568,6 +600,7 @@ const (
 	recoveryGroupReady = iota
 	recoveryGroupIncomplete
 	recoveryGroupUnavailable
+	recoveryGroupAmbiguous
 )
 
 // recoverySegment is one run of a recovered part's sentences inside a
@@ -582,10 +615,15 @@ type recoverySegment struct {
 // recoveryGroupSegments matches a mark part against the combined sentences
 // of a joined paragraph's member rows, so a sentence that moved into
 // another member when the group was retranslated still carries its
-// annotation (#400). The state reports whether the group could be judged
+// annotation (#400). original is the paragraph the part resolved to: the
+// member it was made on, or the joined paragraph itself when no single
+// member owns it. The state reports whether the group could be judged
 // at all: a member row the caller never supplied makes the group
-// unavailable, while a supplied but unfinished row makes it incomplete.
-func recoveryGroupSegments(ctx context.Context, part translationMarkRange, loc map[string]json.RawMessage, group translationParagraph, translations []TranslationBlock) ([]recoverySegment, int) {
+// unavailable, a supplied but unfinished row makes it incomplete, and
+// source evidence duplicated across members without a match on the
+// original member makes it ambiguous, so the caller keeps the original
+// attribution instead of migrating the mark on a guess.
+func recoveryGroupSegments(ctx context.Context, part translationMarkRange, loc map[string]json.RawMessage, original, group translationParagraph, translations []TranslationBlock) ([]recoverySegment, int) {
 	units := group.units()
 	rows := make([]*TranslationBlock, len(units))
 	for i, u := range units {
@@ -615,11 +653,120 @@ func recoveryGroupSegments(ctx context.Context, part translationMarkRange, loc m
 	if len(combined.Sentences) == 0 {
 		return nil, recoveryGroupIncomplete
 	}
-	indexes := recoverySentenceIndexes(combined, part.SourceText)
+	// The member the mark belongs to, when one does: the paragraph it
+	// resolved to, or its own saved identity. A joined paragraph's
+	// combined hash matches no member, so it owns no member here.
+	owner := -1
+	for _, identity := range []translationParagraph{original, {BlockID: part.BlockID, SourceHash: part.SourceHash}} {
+		for i, u := range units {
+			if u.BlockID == identity.BlockID && u.SourceHash == identity.SourceHash {
+				owner = i
+			}
+		}
+		if owner >= 0 {
+			break
+		}
+	}
+	// The mark's own sentence indexes, in combined numbering, while they
+	// still address sentences of its member.
+	own := []int{}
+	if owner >= 0 && len(part.SentenceIndexes) > 0 {
+		valid := true
+		for i, index := range part.SentenceIndexes {
+			if index < 0 || index >= len(rows[owner].Sentences) || i > 0 && index <= part.SentenceIndexes[i-1] {
+				valid = false
+			}
+		}
+		if valid {
+			for _, index := range part.SentenceIndexes {
+				own = append(own, offsets[owner]+index)
+			}
+		}
+	}
+	// choose picks the occurrence the evidence supports. A match on the
+	// original member wins over the same source elsewhere in the group:
+	// duplicated source text is not evidence that the sentence moved.
+	// Without an original-member match, only a single occurrence in the
+	// whole group may carry the mark into another member; duplicated
+	// cross-member evidence is ambiguous and must not migrate it.
+	choose := func(evidence string, occurrences [][]int) ([]int, bool) {
+		if len(own) > 0 {
+			source := ""
+			for _, index := range own {
+				source += recoverySentenceSource(combined.Sentences[index])
+			}
+			if strings.Contains(recoveryNormalize(source), recoveryNormalize(evidence)) {
+				return own, false
+			}
+		}
+		if owner >= 0 {
+			mine := [][]int{}
+			for _, window := range occurrences {
+				inside := true
+				for _, index := range window {
+					if owners[index] != owner {
+						inside = false
+					}
+				}
+				if inside {
+					mine = append(mine, window)
+				}
+			}
+			if len(mine) == 1 {
+				return mine[0], false
+			}
+			if len(mine) > 1 {
+				overlapping := [][]int{}
+				for _, window := range mine {
+					hit := false
+					for _, index := range window {
+						for _, ownIndex := range own {
+							hit = hit || index == ownIndex
+						}
+					}
+					if hit {
+						overlapping = append(overlapping, window)
+					}
+				}
+				if len(overlapping) == 1 {
+					return overlapping[0], false
+				}
+				return nil, true
+			}
+		}
+		if len(occurrences) == 1 {
+			return occurrences[0], false
+		}
+		return nil, true
+	}
+	var q string
+	_ = json.Unmarshal(loc["quote"], &q)
+	indexes := []int(nil)
+	for _, evidence := range []string{part.SourceText, q} {
+		occurrences := recoverySentenceOccurrences(combined, evidence)
+		if len(occurrences) == 0 {
+			continue
+		}
+		var ambiguous bool
+		indexes, ambiguous = choose(evidence, occurrences)
+		if ambiguous {
+			return nil, recoveryGroupAmbiguous
+		}
+		break
+	}
 	if len(indexes) == 0 {
-		var q string
-		_ = json.Unmarshal(loc["quote"], &q)
-		indexes = recoverySentenceIndexes(combined, q)
+		// No exact source evidence left. A quote still sitting in the
+		// mark's own sentences keeps it there; only then does the fuzzy
+		// target match get to move it.
+		if len(own) > 0 && part.Quote != "" {
+			target := ""
+			for _, index := range own {
+				target += combined.Sentences[index].Target
+			}
+			if strings.Contains(target, part.Quote) {
+				indexes = own
+			}
+		}
 	}
 	if len(indexes) == 0 {
 		indexes = []int{bestRecoverySentence(ctx, part.Quote, combined.Sentences)}

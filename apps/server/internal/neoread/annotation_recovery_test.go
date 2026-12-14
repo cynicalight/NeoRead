@@ -514,3 +514,81 @@ func TestRecoveryJoinedParagraphRenumberedMemberUsesOwnIdentity(t *testing.T) {
 		t.Fatalf("annotation did not resolve to the renumbered member row: %+v", mark)
 	}
 }
+
+// rewriteJoinedRecovery replaces the fixture manifest and member rows so a
+// test can shape its own joined group.
+func rewriteJoinedRecovery(t *testing.T, s *Server, m layoutManifest, blocks []PDFBlock, rows [][]TranslationSentence) layoutManifest {
+	t.Helper()
+	m.Blocks = blocks
+	data, _ := json.Marshal(m)
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for i, sentences := range rows {
+		row := newTranslation(blocks[i])
+		row.Status = "complete"
+		row.Sentences = sentences
+		if err := s.saveTranslation("doc", row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m
+}
+
+// The same source sentence in both members must not pull an annotation
+// off the member it was made on: its block, hash and sentence index are
+// still valid and the translation is unchanged, so the first occurrence
+// in the combined group is not evidence of a move.
+func TestRecoveryJoinedParagraphDuplicateSourceKeepsOriginalMember(t *testing.T) {
+	s, m := joinedRecoveryFixture(t)
+	blocks := []PDFBlock{
+		splitBlock("p1-b1", 1, 0.08, 0.78, "Repeated sentence. The crossing begins and"),
+		splitBlock("p1-b2", 1, 0.52, 0.08, "continues here. Repeated sentence."),
+	}
+	m = rewriteJoinedRecovery(t, s, m, blocks, [][]TranslationSentence{
+		{{Source: "Repeated sentence.", Target: "第一处重复。"}, {Source: "The crossing begins and continues here.", Target: "跨块句。"}},
+		{{Source: "Repeated sentence.", Target: "第二处重复。"}},
+	})
+	insertRecoveryMark(t, s, m.Blocks[1], "第二处重复。", "Repeated sentence.")
+	items := recoveryRequest(t, s)
+	if len(items) != 1 {
+		t.Fatalf("annotations: %+v", items)
+	}
+	mark := recoveredMark(t, items[0])
+	if mark.BlockID != m.Blocks[1].ID || mark.SourceHash != translationHash(m.Blocks[1].Text) || !equalIndexes(mark.SentenceIndexes, []int{0}) {
+		t.Fatalf("annotation moved off its original member: %+v", mark)
+	}
+	if mark.SourceText != "Repeated sentence." {
+		t.Fatalf("annotation source evidence wrong: %+v", mark)
+	}
+}
+
+// When the annotated sentence has left its original member and the same
+// source now occurs in two other members, the evidence cannot say which
+// one owns it; recovery must keep the original attribution instead of
+// guessing the first occurrence.
+func TestRecoveryJoinedParagraphAmbiguousDuplicateDoesNotMigrate(t *testing.T) {
+	s, m := joinedRecoveryFixture(t)
+	blocks := []PDFBlock{
+		splitBlock("p1-b1", 1, 0.08, 0.78, "Opening begins in this block and"),
+		splitBlock("p1-b2", 1, 0.52, 0.08, "continues here. Repeated sentence. Then it carries on and"),
+		splitBlock("p1-b3", 1, 0.52, 0.3, "finishes here. Repeated sentence."),
+	}
+	m = rewriteJoinedRecovery(t, s, m, blocks, [][]TranslationSentence{
+		{{Source: "Opening begins in this block and continues here.", Target: "开头句。"}},
+		{{Source: "Repeated sentence.", Target: "重复句。"}, {Source: "Then it carries on and finishes here.", Target: "后续句。"}},
+		{{Source: "Repeated sentence.", Target: "重复句。"}},
+	})
+	insertRecoveryMark(t, s, m.Blocks[0], "重复句。", "Repeated sentence.")
+	items := recoveryRequest(t, s)
+	if len(items) != 1 {
+		t.Fatalf("annotations: %+v", items)
+	}
+	mark := recoveredMark(t, items[0])
+	if mark.BlockID != m.Blocks[0].ID || mark.SourceHash != translationHash(m.Blocks[0].Text) || !equalIndexes(mark.SentenceIndexes, []int{0}) {
+		t.Fatalf("ambiguous duplicate migrated the annotation: %+v", mark)
+	}
+	if mark.SourceText != "Repeated sentence." {
+		t.Fatalf("annotation source evidence rewritten on a guess: %+v", mark)
+	}
+}
