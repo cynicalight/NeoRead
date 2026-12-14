@@ -53,6 +53,9 @@ type translationParagraph struct {
 	// What the model reads instead of Source, when set: the PDF paragraph with
 	// layout sub- and superscripts marked as _{…} and ^{…}.
 	Prompt string `json:"-"`
+	// members lists the original blocks of a virtually joined paragraph
+	// (issue #400); empty for an ordinary one-block paragraph.
+	members []translationParagraphMember
 }
 
 func (p translationParagraph) MarshalJSON() ([]byte, error) {
