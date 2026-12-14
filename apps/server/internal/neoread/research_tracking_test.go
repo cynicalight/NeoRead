@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 )
 
@@ -12,9 +13,10 @@ func TestResearchTrackScopeAndResumption(t *testing.T) {
 	}
 	p := researchProject{Name: "Video", Folder: "Vision", Questions: []researchQuestion{{ID: "q", Text: "研究问题", Terms: "First paragraph"}}, DocumentIDs: []string{}, Memories: []researchMemory{}}
 	researchRequest(t, s, "POST", "", p, 201, &p)
+	var cursor researchCursor
 	check := func(n int) string {
 		t.Helper()
-		if err := s.scanResearch(t.Context()); err != nil {
+		if err := s.scanResearch(t.Context(), &cursor); err != nil {
 			t.Fatal(err)
 		}
 		var items []researchDiscovery
@@ -70,4 +72,51 @@ func TestResearchTrackScopeAndResumption(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0)
+}
+
+func TestResearchScanPassesStaleBatchAndRetries(t *testing.T) {
+	s, _ := epubRangeFixture(t, nil)
+	db := s.Store.DB
+	if _, err := db.Exec(`UPDATE documents SET library='papers',folders='["Vision"]',created_at='2026' WHERE id='doc'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.documentCorpus(t.Context(), "doc", nil); err != nil {
+		t.Fatal(err)
+	}
+	p := researchProject{Name: "Video", Folder: "Vision", Questions: []researchQuestion{{ID: "q", Text: "First paragraph"}}, DocumentIDs: []string{}, Memories: []researchMemory{}}
+	researchRequest(t, s, "POST", "", p, 201, &p)
+	for i := range 12 {
+		key := fmt.Sprintf("stale-%02d", i)
+		if _, err := db.Exec(`INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,folders) VALUES(?,'pdf','Stale','',1,'2027','2027','papers','["Vision"]')`, key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`INSERT INTO document_corpora SELECT ?,'stale',revision,body FROM document_corpora WHERE document_id='doc'`, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var cursor researchCursor
+	check := func(n int) {
+		if err := s.scanResearch(t.Context(), &cursor); err != nil {
+			t.Fatal(err)
+		}
+		var items []researchDiscovery
+		researchRequest(t, s, "GET", "/discoveries", nil, 200, &items)
+		if len(items) != n {
+			t.Fatalf("got %d discoveries, want %d", len(items), n)
+		}
+	}
+	check(0)
+	check(1)
+	doc, err := s.Store.Document("stale-00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fingerprint, err := s.corpusFingerprint(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE document_corpora SET fingerprint=? WHERE document_id=?", fingerprint, doc.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(2)
 }

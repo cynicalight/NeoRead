@@ -19,7 +19,13 @@ type researchDiscovery struct {
 	CheckedAt  string      `json:"checkedAt"`
 }
 
+// Only the worker owns this cursor. The review records, not the cursor, are durable.
+type researchCursor struct {
+	project, question, created, doc string
+}
+
 func (s *Server) researchWorker(ctx context.Context) {
+	var cursor researchCursor
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	for {
@@ -27,7 +33,7 @@ func (s *Server) researchWorker(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			if err := s.scanResearch(ctx); err != nil && ctx.Err() == nil {
+			if err := s.scanResearch(ctx, &cursor); err != nil && ctx.Err() == nil {
 				s.diagnosticEvent(slog.LevelWarn, "research.scan.failed", "errorCode", errorKind(err))
 			}
 			timer.Reset(30 * time.Second)
@@ -37,7 +43,9 @@ func (s *Server) researchWorker(ctx context.Context) {
 
 // Reconcile at most a few published documents per tick. A late classification,
 // a moved document and a restart use the same path as a fresh import.
-func (s *Server) scanResearch(ctx context.Context) error {
+func (s *Server) scanResearch(ctx context.Context, cursor *researchCursor) error {
+	after := *cursor
+	*cursor = researchCursor{}
 	var enabled int
 	if err := s.Store.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM research_projects WHERE json_extract(body,'$.folder') IS NOT NULL)").Scan(&enabled); err != nil || enabled == 0 {
 		return err
@@ -56,19 +64,25 @@ func (s *Server) scanResearch(ctx context.Context) error {
 			if q.Paused {
 				continue
 			}
+			if after.project != "" && (after.project != p.ID || after.question != q.ID) {
+				continue
+			}
 			hash := questionHash(q)
-			rows, err := s.Store.DB.QueryContext(ctx, `SELECT d.id,c.revision FROM documents d JOIN document_corpora c ON c.document_id=d.id
+			rows, err := s.Store.DB.QueryContext(ctx, `SELECT d.id,c.revision,d.created_at FROM documents d JOIN document_corpora c ON c.document_id=d.id
  WHERE d.deleted_at='' AND d.library='papers' AND EXISTS(SELECT 1 FROM json_each(d.folders) WHERE value=? OR instr(value,?||'/')=1)
  AND d.id NOT IN (SELECT value FROM json_each(?))
  AND NOT EXISTS(SELECT 1 FROM research_reviews v WHERE v.project_id=? AND v.question_id=? AND v.document_id=d.id AND v.revision=c.revision AND v.question_hash=?)
- ORDER BY d.created_at DESC LIMIT ?`, p.Folder, p.Folder, string(ids), p.ID, q.ID, hash, remaining)
+ AND (?='' OR (d.created_at,d.id)<(?,?))
+ ORDER BY d.created_at DESC,d.id DESC LIMIT ?`, p.Folder, p.Folder, string(ids), p.ID, q.ID, hash, after.doc, after.created, after.doc, remaining)
+			after = researchCursor{}
 			if err != nil {
 				return err
 			}
-			var docs [][2]string
+			type candidate struct{ id, revision, created string }
+			var docs []candidate
 			for rows.Next() {
-				var doc [2]string
-				if err = rows.Scan(&doc[0], &doc[1]); err != nil {
+				var doc candidate
+				if err = rows.Scan(&doc.id, &doc.revision, &doc.created); err != nil {
 					rows.Close()
 					return err
 				}
@@ -79,7 +93,7 @@ func (s *Server) scanResearch(ctx context.Context) error {
 				return err
 			}
 			for _, doc := range docs {
-				key, rev := doc[0], doc[1]
+				key, rev := doc.id, doc.revision
 				current, e := s.researchRevision(ctx, key)
 				if errors.Is(e, sql.ErrNoRows) || e == nil && current != rev {
 					continue
@@ -103,10 +117,14 @@ func (s *Server) scanResearch(ctx context.Context) error {
 				if err != nil {
 					return err
 				}
-				remaining--
-				if remaining == 0 {
-					return nil
-				}
+			}
+			// Charge skipped corpora against the same I/O budget. Resume past
+			// them next tick and revisit them when the scan wraps around.
+			remaining -= len(docs)
+			if remaining == 0 {
+				last := docs[len(docs)-1]
+				*cursor = researchCursor{p.ID, q.ID, last.created, last.id}
+				return nil
 			}
 		}
 	}
