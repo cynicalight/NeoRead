@@ -24,23 +24,24 @@ export function useMentions(
   const id = useId();
   const input = useRef<HTMLTextAreaElement>(null);
   const restore = useRef<number | null>(null);
-  const [cursor, setCursor] = useState<{ text: string; caret: number }>();
+  const [cursor, setCursor] = useState<{
+    text: string;
+    caret: number;
+    mention: NonNullable<ReturnType<typeof mentionAt>>;
+    open: boolean;
+  }>();
   const [index, setIndex] = useState(0);
   const prefs = useReaderStore((s) => s.libraryPreferences);
-  const trigger = useMemo(
-    () =>
-      !busy && cursor?.text === draft.prompt
-        ? mentionAt(cursor.text, cursor.caret)
-        : undefined,
-    [busy, cursor, draft.prompt],
-  );
+  const trigger = !busy && cursor?.open && cursor.text === draft.prompt
+    ? cursor.mention
+    : undefined;
   const options = useMemo(
     () =>
       trigger ? mentionOptions(documents, draft.libraries, prefs, trigger) : [],
     [documents, draft.libraries, prefs, trigger],
   );
   const active = Math.min(index, options.length - 1);
-  const close = () => setCursor(undefined);
+  const close = () => setCursor((old) => old?.open ? { ...old, open: false } : old);
   useLayoutEffect(() => {
     if (restore.current === null) return;
     input.current?.focus();
@@ -59,7 +60,7 @@ export function useMentions(
     const next = addMention(draft, trigger, options[i]);
     if (!next) return;
     restore.current = trigger.start;
-    close();
+    setCursor(undefined);
     onChange(next);
   }
 
@@ -98,7 +99,18 @@ export function useMentions(
       "aria-autocomplete": "list" as const,
       onChange: ({ currentTarget }: React.ChangeEvent<HTMLTextAreaElement>) => {
         const { value, selectionStart } = currentTarget;
-        setCursor({ text: value, caret: selectionStart });
+        let mention = mentionAt(value, selectionStart);
+        // A correction inside a previously typed mention leaves part of the
+        // query to the right of the caret. Never consume the original suffix.
+        if (mention && cursor?.text === draft.prompt && cursor.mention.start === mention.start) {
+          const suffix = cursor.text.slice(cursor.mention.end);
+          const end = value.length - suffix.length;
+          if (end > selectionStart && value.endsWith(suffix)) {
+            const full = mentionAt(value, end);
+            if (full?.start === mention.start) mention = full;
+          }
+        }
+        setCursor(mention ? { text: value, caret: selectionStart, mention, open: true } : undefined);
         setIndex(0);
         onChange({ ...draft, prompt: value });
       },

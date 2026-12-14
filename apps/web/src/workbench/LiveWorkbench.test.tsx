@@ -460,6 +460,32 @@ it("registers a workspace independently and sends a global task in its group", a
   expect(button("确认保存")).toBeUndefined();
 });
 
+it.each(["@", "#"])("removes the complete corrected %s query but keeps the following sentence", async (prefix) => {
+  const { composerInput, typeMessage, enter, mount } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ id: "a", title: "检索实验", tags: ["检索实验"] })] });
+  await mount();
+  const input = composerInput();
+  input.focus();
+  await typeMessage("总结 的结果");
+  const edit = async (query: string, caret: number) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!
+        .set!.call(input, "总结 " + prefix + query + "的结果");
+      input.setSelectionRange(caret, caret);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  await edit("检索试验", 8);
+  await act(async () => {
+    input.setSelectionRange(7, 7);
+    input.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }));
+  });
+  await edit("检索验", 6);
+  await edit("检索实验", 7);
+  await enter();
+  expect(input.value).toBe("总结 的结果");
+});
+
 it("closes mention suggestions when the caret leaves the query", async () => {
   const { composerInput, typeMessage, mount } = workbenchScenario("create");
   await mount();
