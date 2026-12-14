@@ -163,7 +163,7 @@ export const settingsDestinations: SettingsDestination[] = [
     get title() {
       return t("阅读交互");
     },
-    keywords: "重排 reflow 复制 copy 悬停 hover 点击聚焦 focus",
+    keywords: "阅读模式 图标 icon 重排 reflow 复制 copy 悬停 hover 点击聚焦 focus",
   },
   {
     id: "settings-ocr",

@@ -461,6 +461,8 @@ export interface ReaderTheme {
   textReflow?: boolean;
   /** Show only reflowed source text in PDF original mode. */
   sourceReflow?: boolean;
+  /** The reading mode switch shows icons without labels; on unless false. */
+  readingModeIconsOnly?: boolean;
   /** Translation panes show formula images instead of their conversion. */
   formulaOriginal?: boolean;
   /** Translation panes show table images instead of their conversion; on unless false. */
@@ -541,6 +543,7 @@ export const defaultTheme: ReaderTheme = {
   linkTranslationAnnotations: true,
   textReflow: false,
   sourceReflow: false,
+  readingModeIconsOnly: true,
   formulaOriginal: false,
   tableOriginal: true,
   blockFocus: true,

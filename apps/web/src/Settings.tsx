@@ -1172,6 +1172,16 @@ export function Settings({
             >
               <h3 className="text-sm font-medium">{t("阅读交互")}</h3>
               <div className="flex items-center justify-between gap-4 text-sm">
+                <span>{t("阅读模式仅显示图标")}</span>
+                <Switch
+                  aria-label={t("阅读模式仅显示图标")}
+                  checked={theme.readingModeIconsOnly !== false}
+                  onCheckedChange={(checked) =>
+                    setTheme({ readingModeIconsOnly: checked })
+                  }
+                />
+              </div>
+              <div className="flex items-center justify-between gap-4 text-sm">
                 <span>{t("自动复制选中文字")}</span>
                 <Switch
                   aria-label={t("自动复制选中文字")}

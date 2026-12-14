@@ -37,7 +37,6 @@ import type {
 import { defaultTheme, isPDFPageDecoration } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
-import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import {
   Tooltip,
   TooltipContent,
@@ -92,7 +91,8 @@ import { originalAssets, paragraphTools } from "./paragraph-tools";
 import type { BlockTool } from "../BlockActions";
 import { useStableHandlers } from "./useStableHandlers";
 
-import type { ReadingMode } from "./reading-mode";
+import { availableReadingModes, type ReadingMode } from "./reading-mode";
+import { ReadingModeTabs } from "./ReadingModeTabs";
 import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
@@ -1349,23 +1349,12 @@ export function PDFReadingView({
           showTranslation={!sourceOnly && !nativeLanguage}
         />
       )}
-      <Tabs
+      <ReadingModeTabs
         value={readingMode}
-        onValueChange={(value) => changeMode(value as ReadingMode)}
-      >
-        <TabsList>
-          <TabsTrigger value="source">{t("原文")}</TabsTrigger>
-          {!nativeLanguage && (
-            <TabsTrigger value="parallel" data-tour="parallel-mode">
-              {t("对照")}
-            </TabsTrigger>
-          )}
-          <TabsTrigger value="reflow">{t("重排")}</TabsTrigger>
-          {!nativeLanguage && (
-            <TabsTrigger value="translation">{t("译文")}</TabsTrigger>
-          )}
-        </TabsList>
-      </Tabs>
+        modes={availableReadingModes("pdf", nativeLanguage)}
+        iconOnly={theme.readingModeIconsOnly !== false}
+        onChange={changeMode}
+      />
     </div>
   );
   // Rows are memoized; their handlers must keep one identity across renders.
