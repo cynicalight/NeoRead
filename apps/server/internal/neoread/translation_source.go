@@ -52,7 +52,8 @@ func (m layoutManifest) translationParagraphs() []translationParagraph {
 			out = append(out, p)
 		}
 	}
-	return out
+	// Virtually join paragraphs the layout split at a column break (#400).
+	return joinTranslationParagraphs(m.Blocks, out)
 }
 
 // translationItems lists every work unit, text rows and image conversions:
