@@ -265,6 +265,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/workbench/artifacts", s.saveWorkbenchArtifact)
 	mux.HandleFunc("GET /api/workbench/artifacts/{artifact}", s.getWorkbenchArtifact)
 	mux.HandleFunc("PATCH /api/workbench/artifacts/{artifact}", s.updateWorkbenchArtifact)
+	mux.HandleFunc("DELETE /api/workbench/artifacts/{artifact}", s.deleteWorkbenchReport)
 	mux.HandleFunc("GET /api/workbench/artifacts/{artifact}/file", s.downloadWorkbenchArtifact)
 	mux.HandleFunc("POST /api/workbench/artifacts/{artifact}/copy", s.copyWorkbenchArtifact)
 	mux.HandleFunc("GET /api/workbench/automations", s.listWorkbenchAutomations)

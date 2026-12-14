@@ -195,6 +195,66 @@ func TestWorkbenchReportEditPreservesDraftAndRejectsStaleWrites(t *testing.T) {
 	}
 }
 
+func TestWorkbenchReportDeleteAndSource(t *testing.T) {
+	s := testServer(t)
+	workspace := registerWorkspaceTest(t, s, t.TempDir())
+	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, workspace.ID)
+	chat := &chatInput{SessionID: session.ID, WorkDirectory: workspace.Directory,
+		artifactDrafts: []workbenchArtifactDraft{{title: "分析报告", content: "保留正文", publish: true}}}
+	if err := s.Store.saveChatAnswer(t.Context(), chat, "已生成报告", ""); err != nil {
+		t.Fatal(err)
+	}
+	list := func() []workbenchArtifact {
+		t.Helper()
+		return decodeBody[[]workbenchArtifact](t, workspaceRequest(t, s, "GET", workbenchArtifactTestPath, "", 200))
+	}
+	kept := list()[0]
+	chat.artifactDrafts = nil
+	chat.AutomationID, chat.AutomationRunID = "task", "scheduled-run"
+	if err := s.Store.saveChatAnswer(t.Context(), chat, "自动报告", ""); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := s.Store.DB.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Older reports have no session title snapshot. Resolve the original IDs
+	// even if the conversation has moved and both names have changed.
+	exec(`UPDATE workbench_artifacts SET metadata=json_remove(metadata,'$.sessionTitle') WHERE id<>?`, kept.ID)
+	other := registerWorkspaceTest(t, s, t.TempDir())
+	workspaceRequest(t, s, "PATCH", workspaceGlobalChatsPath+"/"+session.ID, jsonText(map[string]string{"workspaceId": other.ID, "title": "新对话名"}), 200)
+	exec(`INSERT OR REPLACE INTO chat_workspace_names(workspace_id,name) VALUES(?, '原项目')`, workspace.ID)
+	var target string
+	for _, item := range list() {
+		if item.WorkspaceName != "原项目" || item.SessionTitle != "新对话名" {
+			t.Fatalf("wrong report origin: %+v", item)
+		}
+		if item.Source == "automation" {
+			target = workbenchArtifactTestPath + "/" + item.ID
+		}
+	}
+	historyURL := workspaceGlobalChatsPath + "/" + session.ID + "/messages"
+	history := workspaceRequest(t, s, "GET", historyURL, "", 200)
+	exec(`CREATE TRIGGER reject_delete BEFORE DELETE ON workbench_artifacts BEGIN SELECT RAISE(ABORT, 'delete failure'); END`)
+	workspaceRequest(t, s, "DELETE", target, "", 500)
+	workspaceRequest(t, s, "GET", target, "", 200)
+	exec("DROP TRIGGER reject_delete")
+	workspaceRequest(t, s, "DELETE", target, "", 204)
+	workspaceRequest(t, s, "GET", target, "", 404)
+	workspaceRequest(t, s, "DELETE", target, "", 404)
+	if items := list(); len(items) != 1 || items[0].ID != kept.ID {
+		t.Fatalf("wrong report removed: %+v", items)
+	}
+	if got := workspaceRequest(t, s, "GET", historyURL, "", 200); string(got) != string(history) {
+		t.Fatal("deleting a report changed the conversation")
+	}
+	exec("DELETE FROM chat_sessions WHERE id=?", session.ID)
+	if got := list()[0]; got.SessionTitle == "" || got.SessionTitle != session.Title {
+		t.Fatalf("lost saved title after source removal: %+v", got)
+	}
+}
 func TestWorkbenchAgentReportRollsBackWithAnswer(t *testing.T) {
 	s := testServer(t)
 	session := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")
@@ -287,6 +347,7 @@ func TestWorkbenchArtifactFilesKeepImmutableCopy(t *testing.T) {
 		t.Fatalf("copy unavailable: %+v", copied)
 	}
 	for _, url := range []string{htmlURL, urls["changed.txt"]} {
+		workspaceRequest(t, s, "DELETE", url, "", 404)
 		detail := decodeBody[workbenchArtifactDetail](t, workspaceRequest(t, s, "GET", url, "", 200))
 		if detail.Revision != "" {
 			t.Fatal("file detail exposed an edit revision")
