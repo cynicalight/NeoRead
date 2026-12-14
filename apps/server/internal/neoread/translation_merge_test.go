@@ -293,3 +293,109 @@ func TestTranslationJoinedGroupFailureKeepsCompletedMember(t *testing.T) {
 	}
 	t.Fatal("completed member row missing")
 }
+
+func TestExpandJoinedMembers(t *testing.T) {
+	m := layoutManifest{Pages: 1, Blocks: []PDFBlock{
+		splitBlock("p1-b1", 1, 0.08, 0.78, "First sentence here. Second sentence begins in this block and"),
+		splitBlock("p1-b2", 1, 0.52, 0.08, "continues into the next block. Third sentence follows."),
+		splitBlock("p1-b3", 1, 0.52, 0.3, "A separate paragraph."),
+	}}
+	if got := expandJoinedMembers(m, []string{"p1-b2"}); len(got) != 2 || got[0] != "p1-b1" || got[1] != "p1-b2" {
+		t.Fatalf("member request not expanded to the group: %v", got)
+	}
+	if got := expandJoinedMembers(m, []string{"p1-b3"}); len(got) != 1 || got[0] != "p1-b3" {
+		t.Fatalf("separate paragraph changed: %v", got)
+	}
+	if got := expandJoinedMembers(m, []string{"p1-b2", "p1-b3"}); len(got) != 3 {
+		t.Fatalf("mixed scope wrong: %v", got)
+	}
+}
+
+// Retranslating one member of a joined paragraph must retranslate the
+// whole virtual paragraph: the provider receives the joined source and
+// both member rows are rewritten by the split, so the crossing sentence
+// keeps its second half.
+func TestTranslationSingleMemberRetranslationExpandsToGroup(t *testing.T) {
+	s, p, m := translationFixture(t)
+	m.Blocks[0].Bounds = pdfPageBounds{X: 0.08, Y: 0.78, Width: 0.4, Height: 0.12}
+	m.Blocks[0].Text = "First sentence here. Second sentence begins in this block and"
+	m.Blocks[1].Bounds = pdfPageBounds{X: 0.52, Y: 0.08, Width: 0.4, Height: 0.12}
+	m.Blocks[1].Text = "continues into the next block. Third sentence follows."
+	data, _ := json.Marshal(m)
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	reply := func(targets ...string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var out strings.Builder
+			for _, paragraph := range readTranslationInput(t, r).Batch.Paragraphs {
+				row, _ := json.Marshal(map[string]any{"blockId": paragraph.BlockID, "sentences": []TranslationSentence{
+					{Source: "First sentence here.", Target: targets[0]},
+					{Source: "Second sentence begins in this block and continues into the next block.", Target: targets[1]},
+					{Source: "Third sentence follows.", Target: targets[2]},
+				}})
+				out.Write(row)
+				out.WriteByte('\n')
+			}
+			writeAPIReply(w, out.String())
+		}
+	}
+	provider := httptest.NewServer(reply("第一句。", "第二句。", "第三句。"))
+	configureTranslationTest(t, s, provider.URL)
+	if err := s.processTranslation(context.Background(), &p); err != nil {
+		t.Fatal(err)
+	}
+	provider.Close()
+
+	// Queue only the first member, as the single-paragraph action does.
+	stored, err := s.Store.processing("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.translations("doc", m)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("first translation incomplete: %v %+v", err, items)
+	}
+	if err := s.queueTranslationBlock(stored, items[0]); err != nil {
+		t.Fatal(err)
+	}
+	var requested []translationParagraph
+	provider2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		batch := readTranslationInput(t, r).Batch
+		requested = append(requested, batch.Paragraphs...)
+		var out strings.Builder
+		for _, paragraph := range batch.Paragraphs {
+			row, _ := json.Marshal(map[string]any{"blockId": paragraph.BlockID, "sentences": []TranslationSentence{
+				{Source: "First sentence here.", Target: "第一句改。"},
+				{Source: "Second sentence begins in this block and continues into the next block.", Target: "第二句改。"},
+				{Source: "Third sentence follows.", Target: "第三句改。"},
+			}})
+			out.Write(row)
+			out.WriteByte('\n')
+		}
+		writeAPIReply(w, out.String())
+	}))
+	defer provider2.Close()
+	configureTranslationTest(t, s, provider2.URL)
+	stored, err = s.Store.processing("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.processTranslation(context.Background(), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if len(requested) != 1 || !strings.Contains(requested[0].Source, "block and continues") {
+		t.Fatalf("provider did not receive the joined paragraph: %+v", requested)
+	}
+	items, err = s.translations("doc", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 2 || items[0].Status != "complete" || items[1].Status != "complete" {
+		t.Fatalf("member rows not completed: %+v", items)
+	}
+	if len(items[0].Sentences) != 2 || items[0].Sentences[1].Target != "第二句改。" ||
+		len(items[1].Sentences) != 1 || items[1].Sentences[0].Target != "第三句改。" {
+		t.Fatalf("group was not retranslated and split as a whole: %+v / %+v", items[0].Sentences, items[1].Sentences)
+	}
+}

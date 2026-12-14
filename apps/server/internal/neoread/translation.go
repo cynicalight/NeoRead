@@ -400,19 +400,35 @@ func (s *Server) requestTranslation(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, "请先暂停或完成当前章节翻译，再重新翻译单个段落")
 			return
 		}
-		selected := selectTranslationBlocks(m, []string{req.BlockID})
+		// A block inside a virtually joined paragraph retranslates as the
+		// whole group: the crossing sentence lives in the first member's
+		// row, so the fragment alone must never replace it (#400).
+		selected := selectTranslationBlocks(m, expandJoinedMembers(m, []string{req.BlockID}))
 		items, readErr := s.translations(d.ID, selected)
 		if readErr != nil {
 			fail(w, 500, "无法读取译文")
 			return
 		}
-		if len(items) == 0 {
-			fail(w, 404, "没有可翻译的段落")
-			return
+		queued := false
+		for _, item := range items {
+			if item.Conversion != "" {
+				continue // Only the text row is redone, like a single block.
+			}
+			if err = s.queueTranslationBlock(p, item); err != nil {
+				s.diagnosticEvent(slog.LevelError, "translation.block_queue_failed", "documentId", d.ID, "blockId", req.BlockID, "errorCode", ErrorSave)
+				fail(w, 500, "无法保存翻译任务")
+				return
+			}
+			queued = true
+			// queueTranslationBlock persists the whole processing record;
+			// re-read it so the next member extends the same block list.
+			if p, err = s.Store.processing(d.ID); err != nil {
+				fail(w, 500, "无法保存翻译任务")
+				return
+			}
 		}
-		if err = s.queueTranslationBlock(p, items[0]); err != nil {
-			s.diagnosticEvent(slog.LevelError, "translation.block_queue_failed", "documentId", d.ID, "blockId", req.BlockID, "errorCode", ErrorSave)
-			fail(w, 500, "无法保存翻译任务")
+		if !queued {
+			fail(w, 404, "没有可翻译的段落")
 			return
 		}
 		s.diagnosticEvent(slog.LevelInfo, "translation.block_queued", "documentId", d.ID, "blockId", req.BlockID)
