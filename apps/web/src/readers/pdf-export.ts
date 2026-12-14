@@ -6,6 +6,7 @@ import type {
   PDFPageProxy,
   PDFDocumentProxy,
 } from "pdfjs-dist/types/src/display/api";
+import { t } from "../i18n";
 
 // Writes NeoRead's PDF annotations into a copy of the original as standard PDF
 // annotations through PDF.js's incremental save, followed by an optional
@@ -73,8 +74,9 @@ export function lineBoxes(rects: Rect[]): Rect[] {
 export function commentText(annotation: Annotation, answer?: string) {
   const note = annotation.note.trim();
   if (annotation.kind !== "question") return note;
-  const parts = [`问题：${note}`];
-  if (answer?.trim()) parts.push(`回答：${answer.trim()}`);
+  const parts = [t("问题：{{note}}", { note })];
+  if (answer?.trim())
+    parts.push(t("回答：{{answer}}", { answer: answer.trim() }));
   return parts.join("\n\n");
 }
 

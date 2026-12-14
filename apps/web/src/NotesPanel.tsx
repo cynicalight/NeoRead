@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { AnnotationQuote } from "./AnnotationQuote";
 import { useEffect, useRef, useState } from "react";
 import { registerTabCloseGuard } from "./document-tab-guards";
@@ -14,13 +15,13 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  locationLabel,
   type Annotation,
   type Document,
   type ImageAttachment,
   type Message,
   type TOCItem,
 } from "@neoread/core";
+import { locationText } from "./location-label";
 import { bookmarkPlace } from "./navigation-model";
 import { useDocumentNavigation } from "./navigation-state";
 import { blockImageURL } from "@neoread/api";
@@ -54,12 +55,12 @@ import { SearchInput } from "./SearchInput";
 export { documentOrder };
 
 export type NotesFilter = "highlight" | "note" | "question" | "bookmark";
-const filterLabels: Record<NotesFilter, string> = {
-  highlight: "划线",
-  note: "批注",
-  question: "问题",
-  bookmark: "书签",
-};
+const filterLabels = (): Record<NotesFilter, string> => ({
+  highlight: t("划线"),
+  note: t("批注"),
+  question: t("问题"),
+  bookmark: t("书签"),
+});
 
 export const matchesFilter = (a: Annotation, filter: NotesFilter) =>
   filter === "highlight"
@@ -135,9 +136,9 @@ function NoteCard({
     () =>
       registerTabCloseGuard(a.documentId, () =>
         closeState.current.saving
-          ? { blocked: true, message: "批注正在保存，请保存完成后再关闭。" }
+          ? { blocked: true, message: t("批注正在保存，请保存完成后再关闭。") }
           : closeState.current.editing && closeState.current.changed
-            ? { message: "正在编辑的批注尚未保存，关闭后会丢失。" }
+            ? { message: t("正在编辑的批注尚未保存，关闭后会丢失。") }
             : null,
       ),
     [a.documentId],
@@ -150,7 +151,7 @@ function NoteCard({
           <Button
             size="icon-xs"
             variant="ghost"
-            aria-label={question ? "编辑问题" : "编辑批注"}
+            aria-label={question ? t("编辑问题") : t("编辑批注")}
             onClick={() => {
               setDraft(a.note);
               setEditing(true);
@@ -162,7 +163,7 @@ function NoteCard({
         <CopyButton
           onCopy={() =>
             copyText(
-              [a.quote || place || locationLabel(a.location), a.note]
+              [a.quote || place || locationText(a.location), a.note]
                 .map((part) => part.trim())
                 .filter(Boolean)
                 .join("\n\n"),
@@ -172,7 +173,7 @@ function NoteCard({
         <Button
           size="icon-xs"
           variant="destructive-ghost"
-          aria-label="删除记录"
+          aria-label={t("删除记录")}
           disabled={deleting}
           onClick={onDelete}
         >
@@ -183,7 +184,7 @@ function NoteCard({
         <Button
           variant="ghost"
           className="note-figure"
-          aria-label={`跳到${imageLabel(image)}`}
+          aria-label={t("跳到{{label}}", { label: imageLabel(image) })}
           onClick={onGo}
         >
           <img
@@ -207,19 +208,19 @@ function NoteCard({
         >
           {a.kind === "bookmark" && place ? (
             <span className="flex min-w-0 items-center gap-1.5">
-              <Bookmark className="size-3.5 shrink-0" aria-label="书签" />
+              <Bookmark className="size-3.5 shrink-0" aria-label={t("书签")} />
               <span className="truncate">{place}</span>
             </span>
           ) : (
             <AnnotationQuote
-              quote={a.quote || locationLabel(a.location)}
+              quote={a.quote || locationText(a.location)}
               location={a.location}
             />
           )}
         </Button>
       )}
       {a.location.type === "epub" && a.location.unresolved && (
-        <p className="note-card-status">定位异常</p>
+        <p className="note-card-status">{t("定位异常")}</p>
       )}
       {editing ? (
         <div
@@ -232,8 +233,8 @@ function NoteCard({
             documentId={a.documentId}
             body={draft}
             disabled={saving}
-            ariaLabel={question ? "问题" : "批注"}
-            placeholder={question ? "想弄清楚什么？" : "批注内容…"}
+            ariaLabel={question ? t("问题") : t("批注")}
+            placeholder={question ? t("想弄清楚什么？") : t("批注内容…")}
             autoFocus
             className="annotation-markdown-editor"
             diagnosticScope="annotation_note"
@@ -244,8 +245,8 @@ function NoteCard({
               <Button
                 size="icon-sm"
                 className="rounded-full"
-                aria-label="保存"
-                title="保存"
+                aria-label={t("保存")}
+                title={t("保存")}
                 disabled={saving || uploading || (question && !draft.trim())}
                 onClick={() => {
                   setSaving(true);
@@ -279,12 +280,12 @@ function NoteCard({
             >
               <Sparkles className="size-3" />
               <span>
-                {answer ? plain(answer.content).slice(0, 180) : "查看回答"}
+                {answer ? plain(answer.content).slice(0, 180) : t("查看回答")}
               </span>
             </Button>
           ) : a.resolved ? (
             <Button size="xs" variant="ghost" onClick={() => onResolve(false)}>
-              重新打开
+              {t("重新打开")}
             </Button>
           ) : (
             <>
@@ -299,10 +300,10 @@ function NoteCard({
                 ) : (
                   <Sparkles />
                 )}
-                让 AI 回答
+                {t("让 AI 回答")}
               </Button>
               <Button size="xs" variant="ghost" onClick={() => onResolve(true)}>
-                标为已解决
+                {t("标为已解决")}
               </Button>
             </>
           )}
@@ -363,7 +364,7 @@ export function NotesPanel({
     ? color
     : "";
   const counts = Object.fromEntries(
-    (Object.keys(filterLabels) as NotesFilter[]).map((key) => [
+    (Object.keys(filterLabels()) as NotesFilter[]).map((key) => [
       key,
       annotations.filter((a) => matchesFilter(a, key)).length,
     ]),
@@ -388,10 +389,10 @@ export function NotesPanel({
           value={filter}
           onValueChange={(value) => setFilter(value as NotesFilter)}
         >
-          <TabsList aria-label="筛选记录" className="notes-filter">
-            {(Object.keys(filterLabels) as NotesFilter[]).map((key) => (
+          <TabsList aria-label={t("筛选记录")} className="notes-filter">
+            {(Object.keys(filterLabels()) as NotesFilter[]).map((key) => (
               <TabsTrigger key={key} value={key} className="px-2 text-xs">
-                {filterLabels[key]}
+                {filterLabels()[key]}
                 {counts[key] > 0 && (
                   <small className="text-muted-foreground">{counts[key]}</small>
                 )}
@@ -401,8 +402,8 @@ export function NotesPanel({
         </Tabs>
         <SearchInput
           icon
-          aria-label="搜索批注内容"
-          placeholder="搜索批注内容"
+          aria-label={t("搜索批注内容")}
+          placeholder={t("搜索批注内容")}
           value={search}
           onChange={(event) => setSearch(event.target.value)}
           onClear={() => setSearch("")}
@@ -413,7 +414,7 @@ export function NotesPanel({
           {facets.colors.length > 0 && (
             <div className="notes-facets">
               <ToggleGroup
-                aria-label="按颜色筛选"
+                aria-label={t("按颜色筛选")}
                 size="sm"
                 spacing={0}
                 value={activeColor ? [activeColor] : []}
@@ -423,7 +424,9 @@ export function NotesPanel({
                   <ToggleGroupItem
                     key={c}
                     value={c}
-                    aria-label={`只看${colorLabel(c, palette)}`}
+                    aria-label={t("只看{{color}}", {
+                      color: colorLabel(c, palette),
+                    })}
                     title={colorLabel(c, palette)}
                     className="size-7 min-w-7 px-0"
                   >
@@ -442,7 +445,7 @@ export function NotesPanel({
               onClick={() => setOpenOnly(!openOnly)}
             >
               <CircleHelp />
-              只看待回答（{open}）
+              {t("只看待回答（{{count}}）", { count: open })}
             </Button>
           )}
           {!visible.length && (
@@ -450,15 +453,15 @@ export function NotesPanel({
               <StickyNote />
               <p>
                 {query
-                  ? "没有匹配的记录"
+                  ? t("没有匹配的记录")
                   : filter === "question" && openOnly && open === 0
-                    ? "暂无待回答的问题"
+                    ? t("暂无待回答的问题")
                     : annotations.length
-                      ? "没有这类记录"
-                      : "暂无批注"}
+                      ? t("没有这类记录")
+                      : t("暂无批注")}
               </p>
               {!annotations.length && (
-                <small>选中文字添加高亮、批注或问题。</small>
+                <small>{t("选中文字添加高亮、批注或问题。")}</small>
               )}
             </div>
           )}
@@ -486,11 +489,11 @@ export function NotesPanel({
         </div>
       </ScrollArea>
       <div className="notes-footer">
-        <span>{annotations.length} 条记录</span>
+        <span>{t("{{count}} 条记录", { count: annotations.length })}</span>
 
         <Button size="sm" variant="ghost" onClick={onExport}>
           <Download />
-          导出
+          {t("导出")}
         </Button>
       </div>
     </div>

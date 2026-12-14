@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import {
   useId,
   useLayoutEffect,
@@ -127,7 +128,7 @@ export function useMentions(
           id={id}
           side="top"
           align="start"
-          aria-label="选择提及的资料"
+          aria-label={t("选择提及的资料")}
           onMouseDown={(e) => e.preventDefault()}
         >
           {options.map((option, i) => {
@@ -147,16 +148,16 @@ export function useMentions(
               >
                 <span className="truncate">{option.label}</span>
                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                  {option.kind}{" "}
-                  {option.ids.length > 1 && `· ${option.ids.length} 份`}
-                  {disabled && ` · 最多选 ${workbenchDocumentLimit} 份`}
+                  {t(option.kind)}{" "}
+                  {option.ids.length > 1 && t("· {{total}} 份", { total: option.ids.length })}
+                  {disabled && " · " + t("最多选 {{limit}} 份", { limit: workbenchDocumentLimit })}
                 </span>
               </div>
             );
           })}
           {!options.length && (
             <p className="p-2 text-xs text-muted-foreground">
-              没有匹配的资料，按 Esc 继续输入
+              {t("没有匹配的资料，按 Esc 继续输入")}
             </p>
           )}
         </PopoverListbox>

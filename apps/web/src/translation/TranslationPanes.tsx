@@ -15,6 +15,7 @@ import {
 } from "@neoread/ui/components/resizable";
 import { useReaderStore } from "../store";
 import { readerLayout, updateReaderLayout } from "../neoread-layout";
+import { t } from "../i18n";
 
 export function TranslationPanes({
   mode,
@@ -92,7 +93,7 @@ export function TranslationPanes({
       className="translation-divider"
       disabled={!parallel}
       hidden={!parallel}
-      aria-label={stacked ? "调整原文和译文高度" : "调整原文和译文宽度"}
+      aria-label={stacked ? t("调整原文和译文高度") : t("调整原文和译文宽度")}
     />,
     <ResizablePanel
       key="translation"
@@ -161,8 +162,8 @@ export function TranslationPanes({
           <Button
             variant="outline"
             size="icon-xs"
-            aria-label="交换原文和译文"
-            title="交换原文和译文"
+            aria-label={t("交换原文和译文")}
+            title={t("交换原文和译文")}
             onClick={onSwap}
           >
             {stacked ? <ArrowUpDown /> : <ArrowLeftRight />}
@@ -170,8 +171,8 @@ export function TranslationPanes({
           <Button
             variant="outline"
             size="icon-xs"
-            aria-label={stacked ? "左右排列" : "上下排列"}
-            title={stacked ? "左右排列" : "上下排列"}
+            aria-label={stacked ? t("左右排列") : t("上下排列")}
+            title={stacked ? t("左右排列") : t("上下排列")}
             onClick={() => updateReaderLayout({ stacked: !stacked })}
           >
             {stacked ? <Columns2 /> : <Rows2 />}

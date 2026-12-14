@@ -78,7 +78,7 @@ type Server struct {
 	// rejection can tell whether the user changed a connection meanwhile.
 	processingWakes        atomic.Uint64
 	bookLayout             bookLayoutState
-	layoutCPUOnly          atomic.Bool
+	gpuAbsenceLogged       atomic.Bool
 	ocrDownload            ocrDownload
 	ocrProbes              ocrProbes
 	processingControlMu    sync.Mutex
@@ -312,6 +312,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/preferences/{key}", s.savePreferences)
 	mux.HandleFunc("GET /api/ocr", s.getOCR)
 	mux.HandleFunc("POST /api/ocr", s.updateOCR)
+	mux.HandleFunc("GET /api/gpu", s.getGPU)
+	mux.HandleFunc("POST /api/gpu", s.updateGPU)
 	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("startup") == "1" && len(s.startupSettings) > 0 {
 			respond(w, 200, s.startupSettings)

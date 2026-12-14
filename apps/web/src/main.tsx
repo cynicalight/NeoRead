@@ -11,6 +11,8 @@ import { installTeXCopy } from "./chat/tex-text";
 import { migrateReaderPreferences } from "./legacy-preferences";
 import { initialDesktopTheme } from "./appearance";
 import { useReaderStore } from "./store";
+import { setLanguage, storedLanguage } from "./i18n";
+import { LanguageBoundary } from "./i18n/LanguageBoundary";
 migrateReaderPreferences();
 if (window.neoreadDesktop?.startupAppearance) {
   useReaderStore
@@ -39,6 +41,8 @@ if (token) {
 configureAPI(token);
 const removeDiagnostics = installDiagnostics(token);
 if (import.meta.hot) import.meta.hot.dispose(removeDiagnostics);
+const language = storedLanguage();
+await setLanguage(language);
 const root = ReactDOM.createRoot(document.getElementById("root")!);
 if (
   window.neoreadDesktop &&
@@ -94,8 +98,10 @@ if (
   const removeCloseFlush = installCloseFlush();
   if (import.meta.hot) import.meta.hot.dispose(removeCloseFlush);
   root.render(
-    <ErrorBoundary fallback={<AppCrash />}>
-      <App />
-    </ErrorBoundary>,
+    <LanguageBoundary initial={language}>
+      <ErrorBoundary fallback={<AppCrash />}>
+        <App />
+      </ErrorBoundary>
+    </LanguageBoundary>,
   );
 }

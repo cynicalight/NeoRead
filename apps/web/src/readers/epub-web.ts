@@ -43,6 +43,7 @@ import {
 } from "./epub-web-location";
 import { EPUBBlockOverlay, epubBlockRect } from "./epub-block-focus";
 import "./epub-web.css";
+import { t } from "../i18n";
 
 let sequence = 0;
 const focusRule = "background-color: #3b82f666; color: inherit";
@@ -106,7 +107,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   ) {
     container.classList.add("epub-web-reader");
     container.tabIndex = 0;
-    container.setAttribute("aria-label", "EPUB 正文");
+    container.setAttribute("aria-label", t("EPUB 正文"));
     document.head.append(this.style);
     this.blockOverlay = new EPUBBlockOverlay(
       container,
@@ -255,7 +256,10 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       const node = document.createElement("section");
       node.className = "epub-web-chapter";
       node.dataset.chapter = info.href;
-      node.setAttribute("aria-label", info.title || `第 ${info.index + 1} 章`);
+      node.setAttribute(
+        "aria-label",
+        info.title || t("第 {{number}} 章", { number: info.index + 1 }),
+      );
       node.style.height = `${this.estimate(info)}px`;
       node.setAttribute("aria-busy", "true");
       this.container.append(node);
@@ -266,7 +270,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
         loaded: false,
       };
     });
-    if (!this.chapters.length) throw new Error("这本 EPUB 没有可阅读的章节");
+    if (!this.chapters.length) throw new Error(t("这本 EPUB 没有可阅读的章节"));
     const initial =
       doc.progress?.type === "epub"
         ? doc.progress
@@ -636,7 +640,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     this.cancelBlockFocus();
     if (location.type !== "epub" || this.disposed) return;
     const chapter = this.chapter(location.href);
-    if (!chapter) throw new Error("该章节不属于当前书籍");
+    if (!chapter) throw new Error(t("该章节不属于当前书籍"));
     const revision = ++this.navigation;
     this.clearSelection();
     this.restoring = true;
@@ -706,8 +710,10 @@ export class EPUBReaderAdapter implements ReaderAdapter {
         !slices.length &&
         (location.unresolved || location.blockId || location.quote)
       )
-        throw new Error("未能唯一定位这段原文，笔记已保留。请使用书内搜索。");
-      if (fragment && !target) throw new Error("未能定位此目录条目");
+        throw new Error(
+          t("未能唯一定位这段原文，笔记已保留。请使用书内搜索。"),
+        );
+      if (fragment && !target) throw new Error(t("未能定位此目录条目"));
       const fragmentNode =
         target &&
         (target.closest<HTMLElement>("[data-epub-block]") ??
@@ -994,7 +1000,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
         return;
       }
       if (!this.chapter(href)) {
-        toast.error("此链接未指向可阅读的章节");
+        toast.error(t("此链接未指向可阅读的章节"));
         return;
       }
       this.events.internalLink?.(this.location);
@@ -1090,7 +1096,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     const key = [...new Set(unresolved)].sort().join(",");
     if (key && key !== this.unresolved)
       toast.error(
-        `${new Set(unresolved).size} 条批注暂时无法定位，已保留在笔记中。`,
+        t("{{count}} 条批注暂时无法定位，已保留在笔记中。", {
+          count: new Set(unresolved).size,
+        }),
       );
     this.unresolved = key;
   }

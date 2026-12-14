@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -165,7 +166,7 @@ export function TagBoards({
       );
       choose(board);
       setEditor(null);
-      toast.success("看板已保存");
+      toast.success(t("看板已保存"));
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -184,7 +185,7 @@ export function TagBoards({
       setBoards((current) => current.filter((b) => b.id !== removing.id));
       if (activeId === removing.id) reset();
       setRemoving(null);
-      toast.success("看板已删除");
+      toast.success(t("看板已删除"));
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -194,9 +195,11 @@ export function TagBoards({
   };
   const tagSelect = (value: string[], onChange: (tags: string[]) => void) => (
     <Select multiple value={value} onValueChange={onChange}>
-      <SelectTrigger aria-label="选择看板标签">
+      <SelectTrigger aria-label={t("选择看板标签")}>
         <SelectValue>
-          {value.length ? `已选 ${value.length} 个标签` : "选择标签"}
+          {value.length
+            ? t("已选 {{count}} 个标签", { count: value.length })
+            : t("选择标签")}
         </SelectValue>
       </SelectTrigger>
       <SelectContent>
@@ -208,7 +211,7 @@ export function TagBoards({
           ))
         ) : (
           <p className="p-3 text-sm text-muted-foreground">
-            暂无标签，请先在文档信息中添加。
+            {t("暂无标签，请先在文档信息中添加。")}
           </p>
         )}
       </SelectContent>
@@ -224,14 +227,14 @@ export function TagBoards({
         if (v) onChange(v as TagBoard["match"]);
       }}
     >
-      <SelectTrigger aria-label="标签匹配方式">
+      <SelectTrigger aria-label={t("标签匹配方式")}>
         <SelectValue>
-          {value === "all" ? "包含全部标签" : "包含任一标签"}
+          {value === "all" ? t("包含全部标签") : t("包含任一标签")}
         </SelectValue>
       </SelectTrigger>
       <SelectContent>
-        <SelectItem value="all">包含全部标签</SelectItem>
-        <SelectItem value="any">包含任一标签</SelectItem>
+        <SelectItem value="all">{t("包含全部标签")}</SelectItem>
+        <SelectItem value="any">{t("包含任一标签")}</SelectItem>
       </SelectContent>
     </Select>
   );
@@ -241,19 +244,19 @@ export function TagBoards({
         <div className="flex items-center gap-3 text-sm" role="alert">
           <span>{error}</span>
           <Button variant="outline" size="sm" onClick={() => void load()}>
-            重新加载看板
+            {t("重新加载看板")}
           </Button>
         </div>
       )}
       {loading ? (
         <p className="text-sm text-muted-foreground" role="status">
-          正在加载看板…
+          {t("正在加载看板…")}
         </p>
       ) : (
         !active &&
         !error && (
-          <section aria-label="已保存的看板">
-            <h2 className="text-base font-medium mb-4">已保存的看板</h2>
+          <section aria-label={t("已保存的看板")}>
+            <h2 className="text-base font-medium mb-4">{t("已保存的看板")}</h2>
             {boards.length ? (
               <div className="tag-board-grid">
                 {boards.map((board) => {
@@ -285,7 +288,9 @@ export function TagBoards({
                             <Button
                               variant="ghost"
                               size="icon-xs"
-                              aria-label={`编辑看板 ${board.name}`}
+                              aria-label={t("编辑看板 {{name}}", {
+                                name: board.name,
+                              })}
                               onClick={() =>
                                 setEditor({
                                   ...board,
@@ -298,7 +303,9 @@ export function TagBoards({
                             <Button
                               variant="destructive-ghost"
                               size="icon-xs"
-                              aria-label={`删除看板 ${board.name}`}
+                              aria-label={t("删除看板 {{name}}", {
+                                name: board.name,
+                              })}
                               onClick={() => setRemoving(board)}
                             >
                               <Trash2 />
@@ -314,9 +321,9 @@ export function TagBoards({
                         </div>
                         <p className="text-xs text-muted-foreground">
                           {board.match === "all"
-                            ? "包含全部标签"
-                            : "包含任一标签"}{" "}
-                          · {matches.length} 份文档
+                            ? t("包含全部标签")
+                            : t("包含任一标签")}{" "}
+                          · {t("{{count}} 份文档", { count: matches.length })}
                         </p>
                         <ul className="tag-board-preview">
                           {matches.slice(0, 3).map((d) => (
@@ -324,7 +331,7 @@ export function TagBoards({
                               {d.title}
                             </li>
                           ))}
-                          {!matches.length && <li>暂无匹配文档</li>}
+                          {!matches.length && <li>{t("暂无匹配文档")}</li>}
                         </ul>
                       </ContextMenuTrigger>
                       <ContextMenuContent>
@@ -337,7 +344,7 @@ export function TagBoards({
                           }
                         >
                           <Pencil />
-                          编辑看板
+                          {t("编辑看板")}
                         </ContextMenuItem>
                         <ContextMenuSeparator />
                         <ContextMenuItem
@@ -345,7 +352,7 @@ export function TagBoards({
                           onClick={() => setRemoving(board)}
                         >
                           <Trash2 />
-                          删除看板
+                          {t("删除看板")}
                         </ContextMenuItem>
                       </ContextMenuContent>
                     </ContextMenu>
@@ -354,19 +361,23 @@ export function TagBoards({
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">
-                暂无看板。选择下方标签组合后保存。
+                {t("暂无看板。选择下方标签组合后保存。")}
               </p>
             )}
           </section>
         )
       )}
-      <section aria-label={active ? `看板 ${active.name}` : "标签筛选"}>
+      <section
+        aria-label={
+          active ? t("看板 {{name}}", { name: active.name }) : t("标签筛选")
+        }
+      >
         <div className="tag-board-heading">
           {active && (
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label="返回全部看板"
+              aria-label={t("返回全部看板")}
               onClick={reset}
             >
               <ArrowLeft />
@@ -376,7 +387,7 @@ export function TagBoards({
             className="min-w-0 truncate text-base font-medium"
             title={active?.name}
           >
-            {active?.name ?? "标签筛选"}
+            {active?.name ?? t("标签筛选")}
           </h2>
           {active && (
             <>
@@ -386,12 +397,12 @@ export function TagBoards({
                 onClick={() => setEditor({ ...active, tags, match })}
               >
                 <Pencil />
-                {changed ? "保存更改" : "编辑看板"}
+                {changed ? t("保存更改") : t("编辑看板")}
               </Button>
               <Button
                 variant="destructive-ghost"
                 size="icon-sm"
-                aria-label="删除当前看板"
+                aria-label={t("删除当前看板")}
                 onClick={() => setRemoving(active)}
               >
                 <Trash2 />
@@ -409,27 +420,27 @@ export function TagBoards({
             onClick={() => setEditor({ name: "", tags, match })}
           >
             <Save />
-            保存为看板
+            {t("保存为看板")}
           </Button>
           {(tags.length > 0 || active) && (
             <Button
               variant="destructive-ghost"
               size="icon-sm"
-              aria-label="清除筛选"
-              title="清除筛选"
+              aria-label={t("清除筛选")}
+              title={t("清除筛选")}
               onClick={reset}
             >
               <Trash2 />
             </Button>
           )}
           <span className="text-xs text-muted-foreground" role="status">
-            {filtered.length} 份文档
+            {t("{{count}} 份文档", { count: filtered.length })}
           </span>
           <div className="ml-auto flex gap-1">
             <Button
               variant={view === "grid" ? "secondary" : "ghost"}
               size="icon-sm"
-              aria-label="网格视图"
+              aria-label={t("网格视图")}
               onClick={() => setView("grid")}
             >
               <LayoutGrid />
@@ -437,7 +448,7 @@ export function TagBoards({
             <Button
               variant={view === "list" ? "secondary" : "ghost"}
               size="icon-sm"
-              aria-label="列表视图"
+              aria-label={t("列表视图")}
               onClick={() => setView("list")}
             >
               <List />
@@ -455,7 +466,7 @@ export function TagBoards({
         )}
         {!tags.length ? (
           <p className="py-8 text-center text-sm text-muted-foreground">
-            选择标签查看匹配文档
+            {t("选择标签查看匹配文档")}
           </p>
         ) : filtered.length ? (
           <LibraryDocuments
@@ -474,7 +485,7 @@ export function TagBoards({
           />
         ) : (
           <p className="py-12 text-center text-sm text-muted-foreground">
-            没有符合当前标签组合的文档
+            {t("没有符合当前标签组合的文档")}
           </p>
         )}
       </section>
@@ -487,24 +498,24 @@ export function TagBoards({
         <DialogContent showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>
-              {editor?.id ? "编辑标签看板" : "保存标签看板"}
+              {editor?.id ? t("编辑标签看板") : t("保存标签看板")}
             </DialogTitle>
             <DialogDescription>
-              文档列表会按所选标签自动更新。
+              {t("文档列表会按所选标签自动更新。")}
             </DialogDescription>
           </DialogHeader>
           {editor && (
             <fieldset disabled={busy} className="space-y-4 min-w-0">
               <div className="space-y-2">
                 <label htmlFor="board-name" className="text-sm font-medium">
-                  看板名称
+                  {t("看板名称")}
                 </label>
                 <Input
                   id="board-name"
                   autoFocus
                   value={editor.name}
                   maxLength={80}
-                  placeholder="例如：Web 安全"
+                  placeholder={t("例如：Web 安全")}
                   onChange={(e) =>
                     setEditor({ ...editor, name: e.target.value })
                   }
@@ -526,7 +537,9 @@ export function TagBoards({
                 ))}
               </div>
               <p className="text-sm text-muted-foreground">
-                匹配 {matchTagBoard(documents, editor).length} 份文档
+                {t("匹配 {{count}} 份文档", {
+                  count: matchTagBoard(documents, editor).length,
+                })}
               </p>
               <DialogFooter variant="action">
                 <Button
@@ -538,7 +551,7 @@ export function TagBoards({
                   }
                   onClick={() => void save()}
                 >
-                  {busy ? "保存中…" : "保存"}
+                  {busy ? t("保存中…") : t("保存")}
                 </Button>
               </DialogFooter>
             </fieldset>
@@ -553,9 +566,11 @@ export function TagBoards({
       >
         <AlertDialogContent showCloseButton={!busy}>
           <AlertDialogHeader>
-            <AlertDialogTitle>删除看板“{removing?.name}”？</AlertDialogTitle>
+            <AlertDialogTitle>
+              {t("删除看板“{{name}}”？", { name: removing?.name })}
+            </AlertDialogTitle>
             <AlertDialogDescription>
-              只删除这个标签组合，文档和标签都会保留。
+              {t("只删除这个标签组合，文档和标签都会保留。")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter variant="action">
@@ -564,7 +579,7 @@ export function TagBoards({
               disabled={busy}
               onClick={() => void remove()}
             >
-              {busy ? "删除中…" : "删除看板"}
+              {busy ? t("删除中…") : t("删除看板")}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

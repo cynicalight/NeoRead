@@ -24,6 +24,7 @@ import { paperCategories } from "./model";
 import { usePaperUI } from "./state";
 import { useReaderStore } from "../store";
 import { ZoteroImportDialog } from "./ZoteroImportDialog";
+import { t } from "../i18n";
 
 export function ImportPaperDialog({
   open,
@@ -64,10 +65,13 @@ export function ImportPaperDialog({
     setBusy(true);
     try {
       const doc = await importReference(ref, folder);
-      if (doc.library === "papers") toast.success(`已导入《${doc.title}》`);
+      if (doc.library === "papers")
+        toast.success(t("已导入《{{title}}》", { title: doc.title }));
       else
         toast.info(
-          `这篇论文已在${libraryModes[doc.library].label}中，可在那里移动`,
+          t("这篇论文已在{{library}}中，可在那里移动", {
+            library: libraryModes[doc.library].label,
+          }),
         );
       setRef("");
       onOpenChange(false);
@@ -92,9 +96,9 @@ export function ImportPaperDialog({
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
       <DialogContent data-tour="import-dialog" className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>导入论文</DialogTitle>
+          <DialogTitle>{t("导入论文")}</DialogTitle>
           <DialogDescription className="sr-only">
-            选择 PDF、输入论文链接，或从 Zotero、EndNote 迁移
+            {t("选择 PDF、输入论文链接，或从 Zotero、EndNote 迁移")}
           </DialogDescription>
         </DialogHeader>
         <section className="grid gap-3">
@@ -107,7 +111,7 @@ export function ImportPaperDialog({
             }}
           >
             <FileUp />
-            选择 PDF 文件
+            {t("选择 PDF 文件")}
           </Button>
           <form
             className="flex gap-2"
@@ -118,21 +122,21 @@ export function ImportPaperDialog({
           >
             <Input
               autoFocus
-              aria-label="论文标识或链接"
-              title="arXiv 编号、DOI、论文页面或 PDF 链接、完整标题"
-              placeholder="arXiv 编号、DOI、链接或标题，如 2401.01234"
+              aria-label={t("论文标识或链接")}
+              title={t("arXiv 编号、DOI、论文页面或 PDF 链接、完整标题")}
+              placeholder={t("arXiv 编号、DOI、链接或标题，如 2401.01234")}
               value={ref}
               disabled={busy}
               onChange={(e) => setRef(e.target.value)}
             />
             <Button type="submit" disabled={!ref.trim() || busy}>
               {busy && <Loader2 className="animate-spin" />}
-              {busy ? "下载中" : "导入"}
+              {busy ? t("下载中") : t("导入")}
             </Button>
           </form>
           <div className="flex items-center justify-between gap-3">
             <span className="text-sm" id="import-paper-folder-label">
-              导入到分类
+              {t("导入到分类")}
             </span>
             <Select
               value={folder || "none"}
@@ -147,14 +151,14 @@ export function ImportPaperDialog({
               >
                 <SelectValue>
                   {smart
-                    ? `${smart.name}（智能标签）`
+                    ? t("{{name}}（智能标签）", { name: smart.name })
                     : folder
                       ? folder.slice(7).replaceAll("/", " / ")
-                      : "不放入分类"}
+                      : t("不放入分类")}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="none">不放入分类</SelectItem>
+                <SelectItem value="none">{t("不放入分类")}</SelectItem>
                 {categories.map((name) => (
                   <SelectItem key={name} value={`folder:${name}`}>
                     {name.replaceAll("/", " / ")}
@@ -165,7 +169,7 @@ export function ImportPaperDialog({
                     key={`smart:${item.id}`}
                     value={`smart:${item.id}`}
                   >
-                    {item.name}（智能标签）
+                    {t("{{name}}（智能标签）", { name: item.name })}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -175,7 +179,7 @@ export function ImportPaperDialog({
         <Separator />
         <section className="grid gap-2">
           <h3 className="text-xs font-medium text-muted-foreground">
-            从其他软件迁移
+            {t("从其他软件迁移")}
           </h3>
           <div className="grid grid-cols-2 gap-2">
             <Button
@@ -183,14 +187,14 @@ export function ImportPaperDialog({
               disabled={busy}
               onClick={() => setMigration("zotero")}
             >
-              从 Zotero 导入
+              {t("从 Zotero 导入")}
             </Button>
             <Button
               variant="outline"
               disabled={busy}
               onClick={() => setMigration("endnote")}
             >
-              从 EndNote 导入
+              {t("从 EndNote 导入")}
             </Button>
           </div>
         </section>

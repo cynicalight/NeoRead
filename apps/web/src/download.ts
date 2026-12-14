@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 /** Save a file through the browser download flow (a save dialog in Electron). */
 export function downloadBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -25,7 +26,7 @@ export async function saveExportBlob(
   const bytes = new Uint8Array(await blob.arrayBuffer());
   signal.throwIfAborted();
   if (!(await save(name, bytes)))
-    throw new DOMException("已取消导出", "AbortError");
+    throw new DOMException(t("已取消导出"), "AbortError");
   signal.throwIfAborted();
 }
 

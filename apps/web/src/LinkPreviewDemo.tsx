@@ -1,7 +1,12 @@
+import { t } from "./i18n";
 import { useEffect, useRef, useState } from "react";
 import * as pdfjs from "pdfjs-dist";
 import workerURL from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { defaultTheme, type LinkPreview, type ReaderTheme } from "@neoread/core";
+import {
+  defaultTheme,
+  type LinkPreview,
+  type ReaderTheme,
+} from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { LinkPreviewPanel } from "./LinkPreviewPanel";
 import { PDFLinkPreview } from "./readers/pdf-link-preview";
@@ -70,16 +75,16 @@ export default function LinkPreviewDemo() {
       className="app flex-col items-start gap-6 overflow-auto p-8"
     >
       <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-medium">链接预览</h1>
+        <h1 className="text-lg font-medium">{t("链接预览")}</h1>
         <Button
           variant="outline"
           size="sm"
           onClick={() => setDark((old) => !old)}
         >
-          {dark ? "浅色" : "深色"}
+          {dark ? t("浅色") : t("深色")}
         </Button>
         <label className="text-sm">
-          选择 PDF{" "}
+          {t("选择 PDF")}{" "}
           <input
             className="ml-2 max-w-64"
             type="file"
@@ -89,11 +94,12 @@ export default function LinkPreviewDemo() {
         </label>
       </div>
       <p className="text-sm text-muted-foreground">
-        悬停下方链接，点击图钉固定预览。拖动标题栏移动窗口，拖动右下角调整大小；用底部加减按钮或
-        ⌘/Ctrl + 滚轮缩放，拖动内容查看细节。
+        {t(
+          "悬停下方链接，点击图钉固定预览。拖动标题栏移动窗口，拖动右下角调整大小；用底部加减按钮或 ⌘/Ctrl + 滚轮缩放，拖动内容查看细节。",
+        )}
       </p>
       <label className="text-sm">
-        页码{" "}
+        {t("页码")}{" "}
         <input
           className="mx-2 w-20 rounded border px-2 py-1"
           type="number"
@@ -139,12 +145,13 @@ export default function LinkPreviewDemo() {
                 );
             }}
           >
-            {right ? "右栏预览" : "整宽预览"}
+            {right ? t("右栏预览") : t("整宽预览")}
           </a>
         ))}
       </div>
       <p className="text-sm text-muted-foreground" role="status">
-        {message || (ready ? (file?.name ?? "内置示例 PDF") : "正在加载 PDF…")}
+        {message ||
+          (ready ? (file?.name ?? t("内置示例 PDF")) : t("正在加载 PDF…"))}
       </p>
       <LinkPreviewPanel
         key={file?.name ?? "sample"}
@@ -152,7 +159,9 @@ export default function LinkPreviewDemo() {
         onDismiss={() => setPreview(null)}
         onNavigate={(target) =>
           setMessage(
-            `跳转目标：第 ${target.type === "pdf" ? target.page : ""} 页`,
+            t("跳转目标：第 {{page}} 页", {
+              page: target.type === "pdf" ? target.page : "",
+            }),
           )
         }
         renderKey={String(dark)}
