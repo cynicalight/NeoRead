@@ -538,3 +538,8 @@ it("isolates the outcome of overlapping answer appends to the same note", async 
   expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, "original\n\nA\n\nB");
   expect(hasPendingPaperNotes()).toBe(false);
 });
+
+it.each(["    ", "\t"])("keeps first-line code indentation %j", (indent) => {
+  const block = indent + "one\n" + indent + "two";
+  expect(answerNote({ documentId: "doc", content: " \r\n\n" + block + "\n  \n" }, [])).toBe(block);
+});

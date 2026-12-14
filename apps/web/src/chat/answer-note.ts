@@ -37,7 +37,10 @@ export function answerNote(
       `[${ref.id} · ${title}${ref.page ? ` · ${t("第 {{page}} 页", { page: ref.page })}` : ""}](${href})`,
     );
   }
-  const body = message.content.trim();
+  // Only strip blank lines. Leading spaces and tabs can start a code block.
+  const body = message.content
+    .replace(/^(?:[ \t]*\r?\n)+/, "")
+    .replace(/\r?\n[ \t\r\n]*$/, "");
   if (!links.size) return body;
   const tree = fromMarkdown(body);
   remarkChatCitations({ sourceIds: [...links.keys()] })(tree);
