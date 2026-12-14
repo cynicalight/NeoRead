@@ -1,10 +1,4 @@
-import {
-  createContext,
-  use,
-  useEffect,
-  useState,
-  type RefObject,
-} from "react";
+import { createContext, use, useEffect, useState, type RefObject } from "react";
 import { api, type WorkbenchActivity } from "@neoread/api";
 import type { Message } from "@neoread/core";
 import { toast } from "sonner";
@@ -36,78 +30,100 @@ export function useActivityFeed(enabled: boolean) {
 
 export const ActivityContext = createContext<ActivityFeed | null>(null);
 
-// Opening the launcher or selecting a tab is not a read receipt. Wait for the
-// saved answer to this exact turn to intersect the foreground conversation.
+// Navigation picks a scroll destination, not which answers can be read.
+// Watch each saved, unseen answer in the foreground conversation independently.
 export function useViewedTask(
   host: RefObject<HTMLDivElement | null>,
   sessionId: string | undefined,
   messages: Message[],
-  target: WorkbenchThreadTarget | undefined,
 ) {
   const activity = use(ActivityContext);
   const items = activity?.data;
   const refresh = activity?.refresh;
   useEffect(() => {
     if (!sessionId || !items?.length || !host.current) return;
-    const index = target
-      ? messages.findIndex(
-          (message) =>
-            message.id === target.messageId ||
-            (target.chatRunId && message.chatRun?.id === target.chatRunId),
-        )
-      : messages.length - 1;
-    if (index < 0) return;
-    const question =
-      messages[index]?.role === "user" ? messages[index] : messages[index - 1];
-    const answer =
-      messages[index]?.role === "assistant"
-        ? messages[index]
-        : messages[index + 1];
-    const run = question?.chatRun;
-    if (
-      !run ||
-      run.status !== "completed" ||
-      answer?.role !== "assistant" ||
-      !items.some(
-        (item) =>
-          item.completed &&
-          item.sessionId === sessionId &&
-          item.runId === run.id,
-      )
-    )
-      return;
-    const row = host.current.querySelector(
-      `[data-message-id="${CSS.escape(answer.id)}"]`,
-    );
-    if (!row) return;
-    let disposed = false;
-    const observer = new IntersectionObserver(([entry]) => {
+    const unseen = new Set<string>();
+    for (const item of items) {
+      if (item.completed && item.sessionId === sessionId)
+        unseen.add(item.runId);
+    }
+    if (!unseen.size) return;
+
+    const answers = new Map<string, string>();
+    for (const [index, question] of messages.entries()) {
+      const answer = messages[index + 1];
+      const run = question.chatRun;
       if (
-        disposed ||
-        !entry?.isIntersecting ||
-        document.hidden ||
-        !document.hasFocus()
-      )
-        return;
-      observer.disconnect();
-      disposed = true;
-      void api.dismissWorkbenchActivity(run.id).then(refresh, () => {
-        toast.error(t("无法保存任务查看状态"));
+        question.role === "user" &&
+        run?.status === "completed" &&
+        unseen.has(run.id) &&
+        answer?.role === "assistant"
+      ) {
+        answers.set(answer.id, run.id);
+      }
+    }
+    if (!answers.size) return;
+    const rows = new Map<Element, string>();
+    for (const row of host.current.querySelectorAll<HTMLElement>(
+      "[data-message-id]",
+    )) {
+      const runId = answers.get(row.dataset.messageId ?? "");
+      if (runId) rows.set(row, runId);
+    }
+    if (!rows.size) return;
+
+    // Opening a long transcript can expose its first answer for one frame
+    // before the reader scrolls to the latest turn or a requested jump.
+    const visible = new Set<Element>();
+    let timer: number | undefined;
+    const acknowledge = () => {
+      if (document.hidden || !document.hasFocus()) return;
+      const receipts = [];
+      for (const row of visible) {
+        const runId = rows.get(row);
+        if (!runId) continue;
+        observer.unobserve(row);
+        rows.delete(row);
+        receipts.push(api.dismissWorkbenchActivity(runId));
+      }
+      visible.clear();
+      void Promise.allSettled(receipts).then((results) => {
+        if (results.some((result) => result.status === "rejected"))
+          toast.error(t("无法保存任务查看状态"));
+        if (results.some((result) => result.status === "fulfilled")) refresh?.();
       });
-    });
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (document.hidden || !document.hasFocus()) return;
+        for (const entry of entries) {
+          if (!rows.has(entry.target)) continue;
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.001)
+            visible.add(entry.target);
+          else visible.delete(entry.target);
+        }
+        window.clearTimeout(timer);
+        if (visible.size) timer = window.setTimeout(acknowledge, 250);
+      },
+      { threshold: 0.001 },
+    );
     const observe = () => {
+      window.clearTimeout(timer);
+      visible.clear();
       observer.disconnect();
-      if (!disposed && !document.hidden && document.hasFocus())
-        observer.observe(row);
+      if (!document.hidden && document.hasFocus()) {
+        for (const row of rows.keys()) observer.observe(row);
+      }
     };
     observe();
     window.addEventListener("focus", observe);
     document.addEventListener("visibilitychange", observe);
     return () => {
-      disposed = true;
+      window.clearTimeout(timer);
+      rows.clear();
       observer.disconnect();
       window.removeEventListener("focus", observe);
       document.removeEventListener("visibilitychange", observe);
     };
-  }, [host, sessionId, messages, target, items, refresh]);
+  }, [host, sessionId, messages, items, refresh]);
 }

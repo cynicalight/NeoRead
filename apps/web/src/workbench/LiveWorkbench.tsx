@@ -318,12 +318,6 @@ export function LiveWorkbench({
   const activity = use(ActivityContext);
   const requestedTask = activity?.target;
   const refreshActivity = activity?.refresh;
-  useViewedTask(
-    threadHost,
-    active && !requestedTask && chat.loaded && !loadError ? session?.sessionId : undefined,
-    chat.messages,
-    threadTarget,
-  );
   const targetMessageId =
     threadTarget?.messageId ??
     (threadTarget?.chatRunId
@@ -350,6 +344,11 @@ export function LiveWorkbench({
       message.classList.remove("workbench-turn-highlight");
     };
   }, [active, chat.loaded, chat.messages, targetMessageId, threadTarget]);
+  useViewedTask(
+    threadHost,
+    active && !requestedTask && chat.loaded && !loadError ? session?.sessionId : undefined,
+    chat.messages,
+  );
   const recent = useMemo(
     () =>
       sessions
