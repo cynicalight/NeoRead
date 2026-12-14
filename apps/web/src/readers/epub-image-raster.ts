@@ -1,4 +1,5 @@
 import { api, publicationURL } from "@neoread/api";
+import { t } from "../i18n";
 
 // Vision models downscale beyond about 2k pixels; small figures are drawn at
 // least twice their size so thin lines and labels stay legible.
@@ -53,13 +54,16 @@ export function svgSize(svg: Element) {
 
 export async function rasterizeSVG(url: string): Promise<Blob> {
   const response = await fetch(url);
-  if (!response.ok) throw new Error(`读取矢量图失败 (${response.status})`);
+  if (!response.ok)
+    throw new Error(
+      t("读取矢量图失败 ({{status}})", { status: response.status }),
+    );
   const svg = new DOMParser().parseFromString(
     await response.text(),
     "image/svg+xml",
   ).documentElement;
   const size = svg.localName === "svg" ? svgSize(svg) : undefined;
-  if (!size) throw new Error("无法确定矢量图尺寸");
+  if (!size) throw new Error(t("无法确定矢量图尺寸"));
   const long = Math.max(size.width, size.height);
   const scale = Math.min(MAX_SIDE, Math.max(MIN_SIDE, long * 2)) / long;
   const width = Math.max(1, Math.round(size.width * scale));
@@ -83,7 +87,7 @@ export async function rasterizeSVG(url: string): Promise<Blob> {
     canvas.width = width;
     canvas.height = height;
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("无法绘制矢量图");
+    if (!context) throw new Error(t("无法绘制矢量图"));
     // Book figures assume a white page; transparency would turn dark.
     context.fillStyle = "#fff";
     context.fillRect(0, 0, width, height);
@@ -91,7 +95,7 @@ export async function rasterizeSVG(url: string): Promise<Blob> {
     // The renderer's TypeScript lib predates Promise.withResolvers.
     return await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob(
-        (blob) => (blob ? resolve(blob) : reject(new Error("无法生成图片"))),
+        (blob) => (blob ? resolve(blob) : reject(new Error(t("无法生成图片")))),
         "image/png",
       ),
     );

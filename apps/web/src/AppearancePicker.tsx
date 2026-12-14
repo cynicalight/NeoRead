@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { ReaderTheme } from "@neoread/core";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import {
@@ -58,13 +59,13 @@ export function AppearancePicker({
         }
       >
         {layout === "settings" && (
-          <h3 className="shrink-0 text-sm font-medium">界面主题</h3>
+          <h3 className="shrink-0 text-sm font-medium">{t("界面主题")}</h3>
         )}
         <div className={layout === "settings" ? "min-w-0" : undefined}>
           <Choices<AppearanceChoice>
-            label="配色"
+            label={t("配色")}
             value={choice}
-            options={appearanceChoices}
+            options={appearanceChoices()}
             onChange={(value) => setTheme(chooseAppearance(value))}
           />
         </div>
@@ -76,25 +77,29 @@ export function AppearancePicker({
           }
         >
           <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
-            <span className="text-sm text-muted-foreground">系统浅色时</span>
+            <span className="text-sm text-muted-foreground">
+              {t("系统浅色时")}
+            </span>
             <Choices
-              label="系统浅色时的配色"
+              label={t("系统浅色时的配色")}
               value={theme.systemLightMode ?? "light"}
               options={[
-                ["light", "浅色"],
-                ["sepia", "纸张"],
+                ["light", t("浅色")],
+                ["sepia", t("纸张")],
               ]}
               onChange={(systemLightMode) => setTheme({ systemLightMode })}
             />
           </div>
           <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-3">
-            <span className="text-sm text-muted-foreground">系统深色时</span>
+            <span className="text-sm text-muted-foreground">
+              {t("系统深色时")}
+            </span>
             <Choices
-              label="系统深色时的配色"
+              label={t("系统深色时的配色")}
               value={theme.systemDarkContrast ?? "soft"}
               options={[
-                ["soft", "石墨"],
-                ["high", "纯黑"],
+                ["soft", t("石墨")],
+                ["high", t("纯黑")],
               ]}
               onChange={(systemDarkContrast) =>
                 setTheme({ systemDarkContrast })

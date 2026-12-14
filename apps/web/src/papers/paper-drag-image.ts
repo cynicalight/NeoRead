@@ -1,9 +1,11 @@
+import { t } from "../i18n";
+
 /** Use a small independent surface: native snapshots of a row can include its composited ancestors. */
 export function setPaperDragImage(
   transfer: DataTransfer,
   title: string,
   count: number,
-  unit = "篇论文",
+  unit = t("篇论文"),
 ) {
   const preview = document.createElement("div");
   preview.className = "paper-drag-preview";

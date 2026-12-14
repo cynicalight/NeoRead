@@ -41,6 +41,7 @@ import { useConversationCitations, remarkChatCitations } from "./citations";
 import { isNoteImagePath } from "@neoread/api";
 import { NoteImage } from "../NoteImage";
 import { ResizableTable } from "./ResizableTable";
+import { t } from "../i18n";
 
 const Code = lazy(() => import("./CodeBlock"));
 const MathFormula = lazy(() => import("./MathFormula"));
@@ -67,7 +68,9 @@ function MarkdownImage({ src, alt, title }: ComponentProps<"img">) {
   return useContext(NoteImages) && typeof src === "string" ? (
     <NoteImage src={src} alt={alt} title={title} />
   ) : (
-    <span className="markdown-image">[图片：{alt || "未加载"}]</span>
+    <span className="markdown-image">
+      {t("[图片：{{alt}}]", { alt: alt || t("未加载") })}
+    </span>
   );
 }
 // Converted PDF tables let readers adjust column widths.
@@ -114,10 +117,14 @@ function MarkdownLink({
               className="chat-source-jump"
               aria-label={
                 multiple
-                  ? `查看 ${sourceIds.length} 处${sourceIds.some((id) => id.startsWith("R")) ? "" : "原文"}引用`
+                  ? sourceIds.some((id) => id.startsWith("R"))
+                    ? t("查看 {{count}} 处引用", { count: sourceIds.length })
+                    : t("查看 {{count}} 处原文引用", {
+                        count: sourceIds.length,
+                      })
                   : /^R[1-9][0-9]*$/.test(sourceIds[0])
-                    ? `打开书库资源 ${sourceIds[0]}`
-                    : `跳转到原文段落 ${sourceIds[0]}`
+                    ? t("打开书库资源 {{id}}", { id: sourceIds[0] })
+                    : t("跳转到原文段落 {{id}}", { id: sourceIds[0] })
               }
               onClick={() =>
                 multiple
@@ -137,7 +144,7 @@ function MarkdownLink({
           <span
             className="chat-source-preview-list"
             role="list"
-            aria-label="原文引用"
+            aria-label={t("原文引用")}
           >
             {sourceIds.map((sourceId) => {
               const preview = evidence.previews?.[sourceId];
@@ -148,8 +155,8 @@ function MarkdownLink({
                     className="chat-source-preview-card"
                     aria-label={
                       sourceId.startsWith("R")
-                        ? `打开书库资源 ${sourceId}`
-                        : `跳转到原文段落 ${sourceId}`
+                        ? t("打开书库资源 {{id}}", { id: sourceId })
+                        : t("跳转到原文段落 {{id}}", { id: sourceId })
                     }
                     onClick={() => {
                       setPreviewOpen(false);
@@ -162,7 +169,9 @@ function MarkdownLink({
                       </span>
                     )}
                     <span className="chat-source-preview-location">
-                      跳转到{preview?.label ?? `原文段落 ${sourceId}`}
+                      {preview?.label
+                        ? t("跳转到{{label}}", { label: preview.label })
+                        : t("跳转到原文段落 {{id}}", { id: sourceId })}
                     </span>
                   </Button>
                 </span>
@@ -218,7 +227,7 @@ function MarkdownLink({
       </a>
       {!navigate && (
         <CopyButton
-          label={`复制链接 ${href}`}
+          label={t("复制链接 {{url}}", { url: href })}
           iconClassName="size-3"
           onCopy={() => copyText(href)}
         />

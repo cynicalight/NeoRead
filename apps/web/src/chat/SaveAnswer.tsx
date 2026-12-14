@@ -12,6 +12,7 @@ import {
 } from "@neoread/ui/components/popover";
 import { useReaderStore } from "../store";
 import { getPaperNote } from "../paper-note-state";
+import { t } from "../i18n";
 import { answerNote } from "./answer-note";
 
 export function SaveAnswer({
@@ -56,8 +57,8 @@ export function SaveAnswer({
             size="icon-xs"
             variant="ghost"
             disabled={saving}
-            aria-label="保存到论文笔记"
-            title="保存到论文笔记"
+            aria-label={t("保存到论文笔记")}
+            title={t("保存到论文笔记")}
           />
         }
       >
@@ -69,13 +70,13 @@ export function SaveAnswer({
         initialFocus={search}
         className="w-72 max-w-[calc(100vw-2rem)]"
       >
-        <PopoverTitle>追加到论文笔记</PopoverTitle>
+        <PopoverTitle>{t("追加到论文笔记")}</PopoverTitle>
         <Input
           ref={search}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索论文标题"
-          aria-label="搜索论文标题"
+          placeholder={t("搜索论文标题")}
+          aria-label={t("搜索论文标题")}
         />
         <div className="max-h-60 overflow-y-auto">
           {papers?.length ? (
@@ -95,12 +96,12 @@ export function SaveAnswer({
                     );
                     setOpen(false);
                     setQuery("");
-                    toast.success("已追加到论文笔记");
+                    toast.success(t("已追加到论文笔记"));
                   } catch (error) {
                     toast.error(
                       error instanceof Error
                         ? error.message
-                        : "笔记保存失败，请重试",
+                        : t("笔记保存失败，请重试"),
                     );
                   } finally {
                     setSaving(false);
@@ -110,13 +111,17 @@ export function SaveAnswer({
                 <span className="truncate">{paper.title}</span>
                 {related.has(paper.id) && (
                   <span className="ml-auto text-xs text-muted-foreground">
-                    {message.documentId === paper.id ? "当前论文" : "来源"}
+                    {message.documentId === paper.id
+                      ? t("当前论文")
+                      : t("来源")}
                   </span>
                 )}
               </Button>
             ))
           ) : (
-            <p className="p-2 text-sm text-muted-foreground">没有匹配的论文</p>
+            <p className="p-2 text-sm text-muted-foreground">
+              {t("没有匹配的论文")}
+            </p>
           )}
         </div>
       </PopoverContent>

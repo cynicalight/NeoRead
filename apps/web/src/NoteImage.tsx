@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { isNoteImagePath } from "@neoread/api";
 import { ImagePreview } from "./ImagePreview";
 import { acquireNoteImage, type NoteImageRequest } from "./note-images";
+import { t } from "./i18n";
 
 type Loaded = { path: string; url?: string; failed?: boolean };
 function useNoteImageURL(path: string | undefined) {
@@ -41,7 +42,7 @@ function NoteImagePreview({ path, alt }: NoteImageRequest) {
   if (!url && !failed) return null;
   return (
     <ImagePreview
-      title={alt || "笔记图片"}
+      title={alt || t("笔记图片")}
       alt={alt}
       src={url ?? ""}
       onClose={() => setPreview(null)}
@@ -74,15 +75,17 @@ export function NoteImage({
   if (!managed || !url)
     return (
       <span className="markdown-image">
-        [{failed ? "图片加载失败" : "图片"}：{alt || "未加载"}]
+        {failed
+          ? t("[图片加载失败：{{alt}}]", { alt: alt || t("未加载") })
+          : t("[图片：{{alt}}]", { alt: alt || t("未加载") })}
       </span>
     );
   return (
     <button
       type="button"
       className="note-image"
-      title={title || "查看大图"}
-      aria-label={alt ? `查看大图：${alt}` : "查看大图"}
+      title={title || t("查看大图")}
+      aria-label={alt ? t("查看大图：{{alt}}", { alt }) : t("查看大图")}
       onClick={() => openNoteImagePreview({ path: src!, alt })}
     >
       <img src={url} alt={alt} draggable={false} />

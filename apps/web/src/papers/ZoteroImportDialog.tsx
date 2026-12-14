@@ -22,13 +22,22 @@ import {
 } from "@neoread/ui/components/dialog";
 import { refreshLibrary } from "../store";
 import { downloadText } from "../download";
+import { t } from "../i18n";
 
 type Outcome = ZoteroImportResult | { status: "failed"; error: string };
 const statusLabels = {
-  imported: "已导入",
-  merged: "已合并到现有文件",
-  exists: "已迁移，跳过",
-  failed: "导入失败",
+  get imported() {
+    return t("已导入");
+  },
+  get merged() {
+    return t("已合并到现有文件");
+  },
+  get exists() {
+    return t("已迁移，跳过");
+  },
+  get failed() {
+    return t("导入失败");
+  },
 };
 
 export function ZoteroImportDialog({
@@ -165,7 +174,7 @@ export function ZoteroImportDialog({
     try {
       await refreshLibrary();
     } catch {
-      setError("导入结果已保存，但书库刷新失败，请重新打开书库。");
+      setError(t("导入结果已保存，但书库刷新失败，请重新打开书库。"));
     }
     setPhase("finished");
   };
@@ -214,15 +223,23 @@ export function ZoteroImportDialog({
     >
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>从 {sourceName} 导入</DialogTitle>
+          <DialogTitle>
+            {t("从 {{source}} 导入", { source: sourceName })}
+          </DialogTitle>
           <DialogDescription>
             {endnote
-              ? "复制本机 PDF、论文信息、标签和笔记，将支持的 PDF 标记转换为 NeoRead 批注并清除副本中的对应标记。EndNote 源数据保持不变。"
-              : "复制本机 PDF、论文信息、分类、标签、笔记和可转换的批注。Zotero 原数据保持不变。"}
+              ? t(
+                  "复制本机 PDF、论文信息、标签和笔记，将支持的 PDF 标记转换为 NeoRead 批注并清除副本中的对应标记。EndNote 源数据保持不变。",
+                )
+              : t(
+                  "复制本机 PDF、论文信息、分类、标签、笔记和可转换的批注。Zotero 原数据保持不变。",
+                )}
           </DialogDescription>
           {!endnote && (
             <p className="text-muted-foreground text-xs">
-              导入相同 PDF 时，保留正文较长的笔记；长度相同则保留现有笔记。
+              {t(
+                "导入相同 PDF 时，保留正文较长的笔记；长度相同则保留现有笔记。",
+              )}
             </p>
           )}
         </DialogHeader>
@@ -245,7 +262,7 @@ export function ZoteroImportDialog({
                   htmlFor="zotero-directory"
                   className="text-sm font-medium"
                 >
-                  Zotero 资料目录
+                  {t("Zotero 资料目录")}
                 </label>
                 <div className="flex gap-2">
                   <Input
@@ -253,14 +270,14 @@ export function ZoteroImportDialog({
                     value={directory}
                     disabled={busy}
                     onChange={(event) => setDirectory(event.target.value)}
-                    placeholder="包含 zotero.sqlite 和 storage 的目录"
+                    placeholder={t("包含 zotero.sqlite 和 storage 的目录")}
                   />
                   {window.neoreadDesktop?.chooseZoteroDirectory && (
                     <Button
                       type="button"
                       variant="outline"
                       disabled={busy}
-                      aria-label="选择 Zotero 资料目录"
+                      aria-label={t("选择 Zotero 资料目录")}
                       onClick={() => void chooseDirectory(false)}
                     >
                       <FolderOpen />
@@ -268,24 +285,24 @@ export function ZoteroImportDialog({
                   )}
                 </div>
                 <p className="text-muted-foreground text-xs">
-                  可在 Zotero「设置 → 高级 →
-                  资料目录」查看。先下载所需附件，再完全退出 Zotero
-                  后扫描（macOS 按 ⌘Q，关闭窗口不等于退出）。
+                  {t(
+                    "可在 Zotero「设置 → 高级 → 资料目录」查看。先下载所需附件，再完全退出 Zotero 后扫描（macOS 按 ⌘Q，关闭窗口不等于退出）。",
+                  )}
                 </p>
               </div>
               <details className="text-sm">
                 <summary className="cursor-pointer text-muted-foreground">
-                  使用链接附件
+                  {t("使用链接附件")}
                 </summary>
                 <div className="mt-3 grid gap-2">
                   <label htmlFor="zotero-linked-base">
-                    链接附件基目录（可选）
+                    {t("链接附件基目录（可选）")}
                   </label>
                   <div className="flex gap-2">
                     <Input
                       id="zotero-linked-base"
                       value={linkedBase}
-                      placeholder="留空自动识别，或手动指定目录"
+                      placeholder={t("留空自动识别，或手动指定目录")}
                       disabled={busy}
                       onChange={(event) => setLinkedBase(event.target.value)}
                     />
@@ -294,7 +311,7 @@ export function ZoteroImportDialog({
                         type="button"
                         variant="outline"
                         disabled={busy}
-                        aria-label="选择链接附件基目录"
+                        aria-label={t("选择链接附件基目录")}
                         onClick={() => void chooseDirectory(true)}
                       >
                         <FolderOpen />
@@ -304,19 +321,27 @@ export function ZoteroImportDialog({
                 </div>
               </details>
               <p className="text-muted-foreground text-xs">
-                富文本笔记转为纯文本。手绘、图片和无法定位的批注保留文本与原始位置；图片本身不迁移。仅有元数据、独立笔记和独立附件暂不导入。
+                {t(
+                  "富文本笔记转为纯文本。手绘、图片和无法定位的批注保留文本与原始位置；图片本身不迁移。仅有元数据、独立笔记和独立附件暂不导入。",
+                )}
               </p>
               <Button type="submit" disabled={busy || !directory.trim()}>
                 {busy && <Loader2 className="animate-spin" />}
-                {busy ? "扫描中" : "扫描资料库"}
+                {busy ? t("扫描中") : t("扫描资料库")}
               </Button>
             </form>
           )
         ) : (
           <div className="grid min-w-0 gap-3">
             <p className="text-sm">
-              共 {scan.entries.length} 条附件或论文记录，可导入 {ready.length}{" "}
-              条，需处理 {scan.entries.length - ready.length} 条。
+              {t(
+                "共 {{total}} 条附件或论文记录，可导入 {{ready}} 条，需处理 {{rest}} 条。",
+                {
+                  total: scan.entries.length,
+                  ready: ready.length,
+                  rest: scan.entries.length - ready.length,
+                },
+              )}
             </p>
             {scan.warnings.map((warning) => (
               <p key={warning} className="text-muted-foreground text-xs">
@@ -324,8 +349,9 @@ export function ZoteroImportDialog({
               </p>
             ))}
             <p className="text-muted-foreground text-xs">
-              同一论文的多个 PDF 分别导入。超过 100 页且大于 100 MB
-              时需确认是否是论文。
+              {t(
+                "同一论文的多个 PDF 分别导入。超过 100 页且大于 100 MB 时需确认是否是论文。",
+              )}
             </p>
             <div className="grid gap-1.5">
               <label className="flex items-center gap-2 text-sm">
@@ -337,38 +363,45 @@ export function ZoteroImportDialog({
                   }
                   aria-describedby="batch-import-translation-help"
                 />
-                自动翻译本次导入的所有论文
+                {t("自动翻译本次导入的所有论文")}
               </label>
               <p
                 id="batch-import-translation-help"
                 className="text-muted-foreground pl-6 text-xs"
               >
                 {autoTranslate
-                  ? "新增论文解析后将全部排队翻译，不受全局页数上限限制，会消耗模型额度。"
-                  : "只导入并解析原文，需要时可手动翻译。"}
+                  ? t(
+                      "新增论文解析后将全部排队翻译，不受全局页数上限限制，会消耗模型额度。",
+                    )
+                  : t("只导入并解析原文，需要时可手动翻译。")}
               </p>
             </div>
             {phase === "running" && (
               <div role="status" className="grid gap-2">
                 <p className="truncate text-sm">
-                  {stopping ? "正在完成当前附件…" : current}（{completed}/
-                  {total}）
+                  {t("{{current}}（{{completed}}/{{total}}）", {
+                    current: stopping ? t("正在完成当前附件…") : current,
+                    completed,
+                    total,
+                  })}
                 </p>
                 <Progress value={total ? (completed / total) * 100 : 0} />
               </div>
             )}
             {phase === "finished" && (
               <p role="status" className="text-sm">
-                新增 {counts.imported}，合并 {counts.merged}，已迁移{" "}
-                {counts.exists}，失败 {counts.failed}。
-                {stopping && "已停止后续导入。"}
+                {t(
+                  "新增 {{imported}}，合并 {{merged}}，已迁移 {{exists}}，失败 {{failed}}。",
+                  counts,
+                )}
+                {stopping && t("已停止后续导入。")}
               </p>
             )}
             <div className="flex items-center gap-3">
               <Input
                 className="rounded-full px-3"
-                aria-label={`筛选 ${sourceName} 记录`}
-                placeholder="筛选标题或分类"
+                aria-label={t("筛选 {{source}} 记录", { source: sourceName })}
+                placeholder={t("筛选标题或分类")}
                 value={query}
                 disabled={busy}
                 onChange={(event) => {
@@ -390,13 +423,15 @@ export function ZoteroImportDialog({
                     )
                   }
                 >
-                  {selected.size === ready.length ? "取消全选" : "全选可导入"}
+                  {selected.size === ready.length
+                    ? t("取消全选")
+                    : t("全选可导入")}
                 </Button>
               )}
             </div>
             <ul
               className="grid max-h-72 gap-1 overflow-y-auto rounded-md border p-2"
-              aria-label={`${sourceName} 迁移记录`}
+              aria-label={t("{{source}} 迁移记录", { source: sourceName })}
             >
               {visible.slice(0, visibleCount).map((entry) => {
                 const result = outcomes[entry.id];
@@ -407,7 +442,10 @@ export function ZoteroImportDialog({
                 return (
                   <li key={entry.id} className="flex min-w-0 gap-3 rounded p-2">
                     <Checkbox
-                      aria-label={`导入 ${entry.title}（${entry.filename || entry.id}）`}
+                      aria-label={t("导入 {{title}}（{{file}}）", {
+                        title: entry.title,
+                        file: entry.filename || entry.id,
+                      })}
                       disabled={phase !== "preview" || !!entry.issue}
                       checked={selected.has(entry.id)}
                       onCheckedChange={(checked) =>
@@ -427,17 +465,22 @@ export function ZoteroImportDialog({
                         className="text-muted-foreground truncate text-xs"
                         title={entry.filename}
                       >
-                        {entry.filename || "无 PDF"}
+                        {entry.filename || t("无 PDF")}
                         {entry.collections.length > 0 &&
-                          ` · ${entry.collections.join("、")}`}
+                          ` · ${entry.collections.join(t("、"))}`}
                       </p>
                       <p className="text-muted-foreground text-xs">
                         {result
                           ? statusLabels[result.status]
                           : entry.issue ||
                             (endnote
-                              ? `${entry.notes} 条笔记 · 导入时识别 PDF 批注`
-                              : `${entry.notes} 条笔记 · ${entry.annotations} 条批注`)}
+                              ? t("{{notes}} 条笔记 · 导入时识别 PDF 批注", {
+                                  notes: entry.notes,
+                                })
+                              : t("{{notes}} 条笔记 · {{annotations}} 条批注", {
+                                  notes: entry.notes,
+                                  annotations: entry.annotations,
+                                }))}
                       </p>
                       {result?.status === "failed" && (
                         <p className="text-destructive text-xs">
@@ -447,7 +490,7 @@ export function ZoteroImportDialog({
                       {warnings.length > 0 && (
                         <details className="mt-1 text-xs text-muted-foreground">
                           <summary className="cursor-pointer">
-                            {warnings.length} 项说明
+                            {t("{{count}} 项说明", { count: warnings.length })}
                           </summary>
                           <ul className="mt-1 grid gap-1">
                             {warnings.map((warning, index) => (
@@ -462,7 +505,7 @@ export function ZoteroImportDialog({
               })}
               {!visible.length && (
                 <li className="p-3 text-sm text-muted-foreground">
-                  没有符合条件的记录。
+                  {t("没有符合条件的记录。")}
                 </li>
               )}
               {visible.length > visibleCount && (
@@ -472,7 +515,9 @@ export function ZoteroImportDialog({
                     className="w-full"
                     onClick={() => setVisibleCount((value) => value + 100)}
                   >
-                    显示更多（剩余 {visible.length - visibleCount}）
+                    {t("显示更多（剩余 {{count}}）", {
+                      count: visible.length - visibleCount,
+                    })}
                   </Button>
                 </li>
               )}
@@ -481,7 +526,7 @@ export function ZoteroImportDialog({
               {phase !== "running" && (
                 <Button variant="outline" onClick={exportReport}>
                   <Download />
-                  导出报告
+                  {t("导出报告")}
                 </Button>
               )}
               {phase === "running" ? (
@@ -493,7 +538,7 @@ export function ZoteroImportDialog({
                     setStopping(true);
                   }}
                 >
-                  停止后续导入
+                  {t("停止后续导入")}
                 </Button>
               ) : (
                 <Button
@@ -505,7 +550,7 @@ export function ZoteroImportDialog({
                     setQuery("");
                   }}
                 >
-                  重新扫描
+                  {t("重新扫描")}
                 </Button>
               )}
               {phase === "preview" && (
@@ -513,11 +558,11 @@ export function ZoteroImportDialog({
                   disabled={selected.size === 0}
                   onClick={() => void startImport()}
                 >
-                  导入选中 {selected.size} 条
+                  {t("导入选中 {{count}} 条", { count: selected.size })}
                 </Button>
               )}
               {phase === "finished" && (
-                <Button onClick={() => onOpenChange(false)}>完成</Button>
+                <Button onClick={() => onOpenChange(false)}>{t("完成")}</Button>
               )}
             </div>
           </div>

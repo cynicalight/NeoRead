@@ -13,6 +13,7 @@ import { api } from "@neoread/api";
 import { readingSession } from "./reading-session";
 import { forgetProgress } from "./progress";
 import { trayTransition } from "./tray-transition";
+import { t } from "./i18n";
 let openRevision = 0;
 type ClosedTabGroup = {
   tabs: { id: string; index: number }[];
@@ -379,7 +380,7 @@ export async function openLibraryDocument(
     if (revision !== openRevision) return false;
     const job = jobs.find((job) => job.documentId === doc.id);
     if (!job || job.phase === "learning" || job.incomplete)
-      throw new Error("论文飞速解析中，请稍等");
+      throw new Error(t("论文飞速解析中，请稍等"));
   }
   const state = useReaderStore.getState();
   if (target && libraryMode(state.libraryPreferences) !== doc.library)
@@ -421,12 +422,12 @@ export async function openWhenParsed(id: string, onWaiting: () => void) {
     if (job && job.phase !== "learning") {
       if (job.incomplete)
         throw new Error(
-          job.warning || job.detail || "论文正文不完整，无法打开",
+          job.warning || job.detail || t("论文正文不完整，无法打开"),
         );
       break;
     }
     if (job && ["failed", "waiting", "paused"].includes(job.status))
-      throw new Error(job.detail || "论文解析没有完成，无法打开");
+      throw new Error(job.detail || t("论文解析没有完成，无法打开"));
     if (!waiting) {
       waiting = true;
       onWaiting();

@@ -34,7 +34,7 @@ func TestWorkbenchFolderToolsRequireApproval(t *testing.T) {
 		body := string(raw)
 		switch calls.Add(1) {
 		case 1:
-			if !strings.Contains(body, `"name":"library_folders"`) || !strings.Contains(body, `"name":"library_plan_folder_changes"`) {
+			if !strings.Contains(body, `"name":"library_folders"`) || !strings.Contains(body, `"name":"library_plan_folder_changes"`) || !strings.Contains(body, `"name":"library_plan_deletions"`) {
 				t.Error("folder tools were not offered to the interactive Workbench")
 			}
 			writeToolReply(w, libraryFoldersToolName, `{"library":"papers"}`)
@@ -118,4 +118,14 @@ func TestLibraryFolderToolsEnforceRunScope(t *testing.T) {
 	chat := &chatInput{server: s, SessionID: "books", Libraries: []string{"books"}}
 	call(chat, libraryFolderPlanToolName, plan, "library_outside_scope")
 	call(chat, libraryFoldersToolName, `{"library":"papers"}`, "library_outside_scope")
+	const deletion = `{"library":"papers","deleteFolders":["biology"]}`
+	call(&chatInput{server: s, SessionID: "document", DocumentID: "doc"}, libraryDeletionPlanToolName, deletion, "tool_not_allowed")
+	call(&chatInput{server: s, SessionID: "automation", AutomationID: "job"}, libraryDeletionPlanToolName, deletion, "tool_not_allowed")
+	call(chat, libraryDeletionPlanToolName, deletion, "library_outside_scope")
+	manual := &chatInput{server: s, SessionID: "global"}
+	wire, err := manual.callLibraryTool(t.Context(), libraryDeletionPlanToolName,
+		json.RawMessage(`{"library":"papers","deleteFolders":["biology"],"trashPaperIds":["doc"]}`), id())
+	if err != nil || !strings.Contains(string(wire), `"reasonCode":"invalid_deletion_plan"`) || manual.folderPlan != nil {
+		t.Fatalf("mixed deletion action returned %s (%v)", wire, err)
+	}
 }

@@ -25,14 +25,18 @@ import {
 } from "./ModelSelector";
 import { useReaderStore } from "./store";
 import { ProviderIcon } from "./ProviderIdentity";
+import { t } from "./i18n";
 
 const AUTO = "__auto__";
-const tasks: [ModelTask, string][] = [
-  ["chat", "问答"],
-  ["translation", "翻译"],
+const tasks = (): [ModelTask, string][] => [
+  ["chat", t("问答")],
+  ["translation", t("翻译")],
 ];
 // Only the API agent sends images to a separately chosen model.
-const apiTasks: [ModelTask, string][] = [...tasks, ["vision", "图片"]];
+const apiTasks = (): [ModelTask, string][] => [
+  ...tasks(),
+  ["vision", t("图片")],
+];
 const fields = {
   chat: { models: "models", efforts: "efforts" },
   translation: { models: "translationModels", efforts: "translationEfforts" },
@@ -114,7 +118,7 @@ export function TaskModels({
       const latest = await api.aiConfig();
       if (latest.primary !== provider) {
         setAIConfig(latest);
-        throw new Error("AI 连接已改变，请重新选择模型");
+        throw new Error(t("AI 连接已改变，请重新选择模型"));
       }
       setAIConfig(await api.saveAIConfig(change(latest)));
     } catch (error) {
@@ -138,7 +142,7 @@ export function TaskModels({
   ) =>
     save((latest) => {
       if ((latest[fields[task].models]?.[provider] ?? "") !== model)
-        throw new Error("模型已改变，请重新选择思考强度");
+        throw new Error(t("模型已改变，请重新选择思考强度"));
       const key = fields[task].efforts;
       return {
         ...latest,
@@ -159,7 +163,7 @@ export function TaskModels({
     usableModels(provider, models, "vision").length === 0;
   return (
     <div className="flex flex-col gap-2">
-      {(provider === "api" ? apiTasks : tasks).map(([task, label]) => {
+      {(provider === "api" ? apiTasks() : tasks()).map(([task, label]) => {
         const { model, effort } = taskChoice(config, task);
         const usable = usableModels(provider, models, task);
         const recommended = selectedAgentModel(usable, "", task);
@@ -173,7 +177,7 @@ export function TaskModels({
           provider === "api" && !loading && !error && usable.length === 0;
         const defaultLabel =
           recommended?.name ??
-          (!empty ? "默认模型" : untested ? "等待检测" : "无可用模型");
+          (!empty ? t("默认模型") : untested ? t("等待检测") : t("无可用模型"));
         const effortInfo = (current ?? recommended)?.effortInfo;
         const fixedEffort =
           effortInfo?.mode === "fixed" || effortInfo?.mode === "unknown";
@@ -187,7 +191,7 @@ export function TaskModels({
           <div key={task}>
             <div className="flex items-center gap-2">
               <span
-                className="w-10 shrink-0 text-sm"
+                className="w-20 shrink-0 text-sm"
                 id={`${task}-model-label`}
               >
                 {label}
@@ -208,7 +212,7 @@ export function TaskModels({
               >
                 <SelectTrigger
                   className="min-w-0 flex-1"
-                  aria-label={`${label}模型`}
+                  aria-label={t("{{label}}模型", { label })}
                   aria-busy={loading || saving}
                 >
                   {(current ?? recommended) && (
@@ -220,9 +224,9 @@ export function TaskModels({
                   )}
                   <SelectValue>
                     {current
-                      ? `${current.name}${unavailable ? "（未通过检测）" : ""}`
+                      ? `${current.name}${unavailable ? t("（未通过检测）") : ""}`
                       : loading
-                        ? "加载模型…"
+                        ? t("加载模型…")
                         : defaultLabel}
                   </SelectValue>
                 </SelectTrigger>
@@ -262,9 +266,12 @@ export function TaskModels({
                   value && void chooseEffort(task, model, value)
                 }
               >
-                <SelectTrigger className="w-28" aria-label={`${label}思考强度`}>
+                <SelectTrigger
+                  className="w-28"
+                  aria-label={t("{{label}}思考强度", { label })}
+                >
                   <SelectValue>
-                    {fixedEffort ? "固定／自动" : effortLabel(effort)}
+                    {fixedEffort ? t("固定／自动") : effortLabel(effort)}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
@@ -281,7 +288,9 @@ export function TaskModels({
       })}
       {noVision && (
         <p className="text-xs text-muted-foreground" role="status">
-          此 API Key 没有通过图片理解检测的模型，公式识别与图片提问不可用。
+          {t(
+            "此 API Key 没有通过图片理解检测的模型，公式识别与图片提问不可用。",
+          )}
         </p>
       )}
     </div>

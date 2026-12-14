@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { t } from "./i18n";
 import {
   BookOpen,
   FileDown,
@@ -68,7 +69,7 @@ export function DocumentBatchBar({
 }) {
   const none = !docs.length;
   return (
-    <div className={className} role="toolbar" aria-label="批量操作">
+    <div className={className} role="toolbar" aria-label={t("批量操作")}>
       {leading}
       <label className="flex items-center gap-2 text-sm">
         <Checkbox
@@ -76,7 +77,7 @@ export function DocumentBatchBar({
           indeterminate={docs.length > 0 && !allChecked}
           onCheckedChange={onToggleAll}
         />
-        全选
+        {t("全选")}
       </label>
       <span className="text-sm text-muted-foreground" role="status">
         {countLabel}
@@ -89,7 +90,7 @@ export function DocumentBatchBar({
           onClick={() => void reparseDocuments(docs)}
         >
           <RefreshCw />
-          重新解析
+          {t("重新解析")}
         </Button>
         {onOpen && (
           <Button
@@ -99,7 +100,7 @@ export function DocumentBatchBar({
             onClick={() => onOpen(docs)}
           >
             <BookOpen />
-            打开
+            {t("打开")}
           </Button>
         )}
         <Button
@@ -109,14 +110,14 @@ export function DocumentBatchBar({
           onClick={() => onExport(docs)}
         >
           <FileDown />
-          导出
+          {t("导出")}
         </Button>
         <DropdownMenu>
           <DropdownMenuTrigger
             render={<Button size="sm" variant="ghost" disabled={none} />}
           >
             <FolderPlus />
-            分类
+            {t("分类")}
           </DropdownMenuTrigger>
           <DropdownMenuContent className="max-h-80 w-48">
             {flattenCategories(categoryTree(categories)).map((node) => (
@@ -135,7 +136,7 @@ export function DocumentBatchBar({
             {categories.length > 0 && <DropdownMenuSeparator />}
             <DropdownMenuItem onClick={() => onNewCategory(docs)}>
               <FolderPlus />
-              新建分类并放入…
+              {t("新建分类并放入…")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -147,13 +148,13 @@ export function DocumentBatchBar({
             onClick={() => void removeFromCategory(docs, category)}
           >
             <FolderMinus />
-            移出当前分类
+            {t("移出当前分类")}
           </Button>
         )}
         <Button
           size="icon-sm"
-          aria-label="星标"
-          title="星标"
+          aria-label={t("星标")}
+          title={t("星标")}
           variant="ghost"
           disabled={none}
           onClick={() => void setStarred(docs, !docs.every((d) => d.favorite))}
@@ -163,8 +164,8 @@ export function DocumentBatchBar({
         {onExportCitations && (
           <Button
             size="icon-sm"
-            aria-label="导出引用"
-            title="导出引用"
+            aria-label={t("导出引用")}
+            title={t("导出引用")}
             variant="ghost"
             disabled={none}
             onClick={() => onExportCitations(docs)}
@@ -177,8 +178,8 @@ export function DocumentBatchBar({
             render={
               <Button
                 size="icon-sm"
-                aria-label="标签"
-                title="标签"
+                aria-label={t("标签")}
+                title={t("标签")}
                 variant="ghost"
                 disabled={none}
               />
@@ -199,14 +200,14 @@ export function DocumentBatchBar({
             {tags.length > 0 && <DropdownMenuSeparator />}
             <DropdownMenuItem onClick={() => onNewTag(docs)}>
               <Tag />
-              新标签…
+              {t("新标签…")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <Button
           size="icon-sm"
-          aria-label="移到回收站"
-          title="移到回收站"
+          aria-label={t("移到回收站")}
+          title={t("移到回收站")}
           variant="destructive-ghost"
           disabled={none}
           onClick={() => onTrash(docs)}

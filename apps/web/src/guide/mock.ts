@@ -1,5 +1,6 @@
 // Simplified NeoRead interface pieces drawn on the guide canvas. Positions are
 // in the scene's logical 640 × 400 space.
+import { t } from "../i18n";
 import { ease, type Frame, type Rect } from "./canvas";
 
 export const sidebarWidth = 150;
@@ -204,13 +205,13 @@ export function toast(
   appear: number,
   state: "loading" | "success" = "success",
 ) {
-  const { p, c, t } = f;
+  const { p, c, t: time } = f;
   const w = p.measure(label, 11.5, 500) + 52;
   const r = { x: 640 - w - 18, y: 400 - 48 - 16, w, h: 44 };
   p.alpha(appear, () => {
     p.box(r, { fill: c.popover, radius: 8, shadow: 14, stroke: c.border });
     if (state === "loading")
-      p.spinner(r.x + 20, r.y + 22, 5, t, c.mutedForeground);
+      p.spinner(r.x + 20, r.y + 22, 5, time, c.mutedForeground);
     else p.checkCircle(r.x + 20, r.y + 22, 12, c.success);
     p.text(label, r.x + 36, r.y + 22, { size: 11.5, weight: 500 });
   });
@@ -245,24 +246,24 @@ export const sidebarRects = {
 };
 
 /** The paper library sidebar, with the guide entry above About. */
-export function sidebar(f: Frame, o: { mode?: "论文库" | "图书库" } = {}) {
+export function sidebar(f: Frame) {
   const { p, c } = f;
   chrome(f);
-  p.text(o.mode ?? "论文库", 16, 48, { size: 13.5, weight: 600 });
+  p.text(t("论文库"), 16, 48, { size: 13.5, weight: 600 });
   p.chevron(
-    16 + p.measure(o.mode ?? "论文库", 13.5, 600) + 9,
+    16 + p.measure(t("论文库"), 13.5, 600) + 9,
     48,
     6,
     c.mutedForeground,
   );
-  button(f, { x: 12, y: 66, w: 126, h: 24 }, "快速查找", "outline", {
+  button(f, { x: 12, y: 66, w: 126, h: 24 }, t("快速查找"), "outline", {
     align: "left",
     size: 11,
     icon: glyphs.search,
   });
   const nav: [string, number, keyof typeof glyphs][] = [
-    ["全部论文", 104, "library"],
-    ["收藏", 128, "star"],
+    [t("全部论文"), 104, "library"],
+    [t("收藏"), 128, "star"],
   ];
   nav.forEach(([label, y, icon], i) =>
     button(f, { x: 10, y, w: 130, h: 22 }, label, "nav", {
@@ -271,18 +272,18 @@ export function sidebar(f: Frame, o: { mode?: "论文库" | "图书库" } = {}) 
       size: 11,
     }),
   );
-  p.text("分类", 20, 166, { size: 10, color: c.mutedForeground });
-  ["机器学习", "语言模型"].forEach((label, i) =>
+  p.text(t("分类"), 20, 166, { size: 10, color: c.mutedForeground });
+  [t("机器学习"), t("语言模型")].forEach((label, i) =>
     p.text(label, 20, 186 + i * 22, { size: 11, color: c.mutedForeground }),
   );
   const r = sidebarRects;
-  button(f, r.importButton, "导入论文", "pill", {
+  button(f, r.importButton, t("导入论文"), "pill", {
     icon: glyphs.plus,
     size: 11,
   });
-  button(f, r.settings, "设置", "nav", { icon: glyphs.gear, size: 11 });
-  button(f, r.guide, "指南", "nav", { icon: glyphs.book, size: 11 });
-  button(f, r.about, "关于", "nav", { icon: glyphs.info, size: 11 });
+  button(f, r.settings, t("设置"), "nav", { icon: glyphs.gear, size: 11 });
+  button(f, r.guide, t("指南"), "nav", { icon: glyphs.book, size: 11 });
+  button(f, r.about, t("关于"), "nav", { icon: glyphs.info, size: 11 });
 }
 
 export const paperTitles = [
@@ -318,7 +319,7 @@ export function paperRow(
   p.line(r.x + 8, y + 40, r.x + r.w - 8, y + 40, c.border);
 }
 
-export function libraryHeader(f: Frame, title = "全部论文") {
+export function libraryHeader(f: Frame, title = t("全部论文")) {
   const { p, c } = f;
   p.text(title, main.x + 22, main.y + 26, { size: 14, weight: 600 });
   p.line(main.x, main.y + 48, main.x + main.w, main.y + 48, c.border);
@@ -356,7 +357,7 @@ export function input(
   value: string,
   o: { placeholder?: string; focus?: boolean; secret?: boolean } = {},
 ) {
-  const { p, c, t } = f;
+  const { p, c, t: time } = f;
   p.box(r, {
     fill: c.background,
     stroke: o.focus ? c.ring : c.input,
@@ -378,7 +379,7 @@ export function input(
       color: c.mutedForeground,
       max: r.w - 18,
     });
-  if (o.focus && Math.floor(t / 500) % 2 === 0) {
+  if (o.focus && Math.floor(time / 500) % 2 === 0) {
     const x = r.x + 9 + Math.min(p.measure(shown, 11.5), r.w - 18) + 1;
     p.line(x, y - 6, x, y + 6, c.foreground, 1);
   }
@@ -591,12 +592,12 @@ export function checks(
   y: number,
   states: [CheckState, CheckState],
 ) {
-  const { p, c, t } = f;
-  ["文本推理", "图片理解"].forEach((label, i) => {
+  const { p, c, t: time } = f;
+  [t("文本推理"), t("图片理解")].forEach((label, i) => {
     const state = states[i];
     const cx = x + i * 74 + 6;
     if (state === "idle") return;
-    if (state === "pending") p.spinner(cx, y, 4.5, t, c.mutedForeground);
+    if (state === "pending") p.spinner(cx, y, 4.5, time, c.mutedForeground);
     else if (state === "passed") p.checkCircle(cx, y, 10, c.success);
     else p.warning(cx, y, 10, c.warning);
     p.text(label, cx + 10, y, { size: 10.5, color: c.mutedForeground });

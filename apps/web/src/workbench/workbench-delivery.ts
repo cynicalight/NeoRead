@@ -1,3 +1,4 @@
+import { t, locale } from "../i18n";
 import { useEffect, useState } from "react";
 import { api } from "@neoread/api";
 import type { WorkbenchArtifact, WorkbenchAutomationRun } from "@neoread/core";
@@ -8,32 +9,40 @@ export type WorkbenchThreadTarget = {
   chatRunId?: string;
 };
 
-export const artifactSourceLabel = {
-  manual: null,
-  agent: "Agent 生成",
-  automation: "自动化任务",
-} satisfies Record<WorkbenchArtifact["source"], string | null>;
+export const artifactSourceLabel = () =>
+  ({
+    manual: null,
+    agent: t("Agent 生成"),
+    automation: t("自动化任务"),
+  }) satisfies Record<WorkbenchArtifact["source"], string | null>;
 
-export const automationRunStatus = {
-  queued: "等待运行",
-  running: "运行中",
-  completed: "已完成",
-  failed: "失败",
-  interrupted: "已中断",
-} satisfies Record<WorkbenchAutomationRun["status"], string>;
+export const automationRunStatus = () =>
+  ({
+    queued: t("等待运行"),
+    running: t("运行中"),
+    completed: t("已完成"),
+    failed: t("失败"),
+    interrupted: t("已中断"),
+  }) satisfies Record<WorkbenchAutomationRun["status"], string>;
 
-export const automationRunTrigger = {
-  schedule: "按计划",
-  manual: "手动运行",
-  "paper-import": "导入论文",
-} satisfies Record<WorkbenchAutomationRun["trigger"], string>;
+export const automationRunTrigger = () =>
+  ({
+    schedule: t("按计划"),
+    manual: t("手动运行"),
+    "paper-import": t("导入论文"),
+  }) satisfies Record<WorkbenchAutomationRun["trigger"], string>;
 
-const dateTime = new Intl.DateTimeFormat("zh-CN", {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
 export function deliveryTime(value?: string) {
-  return value ? dateTime.format(new Date(value)) : "—";
+  return value
+    ? new Intl.DateTimeFormat(locale(), {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(value))
+    : "—";
+}
+
+export function joinList(items: string[]) {
+  return items.join(locale() === "en-US" ? ", " : "、");
 }
 
 type Feed<T> = { key: string; data?: T; error?: string };
@@ -61,7 +70,10 @@ export function useWorkbenchFeed<T>(
           setFeed((previous) => ({
             key,
             data: previous?.key === key ? previous.data : undefined,
-            error: error instanceof Error ? error.message : "无法读取工作台数据。",
+            error:
+              error instanceof Error
+                ? error.message
+                : t("无法读取工作台数据。"),
           }));
       } finally {
         if (poll && !lifetime.signal.aborted)
@@ -89,11 +101,19 @@ const loadSessionRuns = (sessionId: string, signal: AbortSignal) =>
   api.workbenchAutomationRunsForSession(sessionId, signal);
 
 export function useWorkbenchArtifacts(active: boolean) {
-  return useWorkbenchFeed(active ? "artifacts" : undefined, loadArtifacts, true);
+  return useWorkbenchFeed(
+    active ? "artifacts" : undefined,
+    loadArtifacts,
+    true,
+  );
 }
 
 export function useWorkbenchAutomationCatalog(active: boolean) {
-  return useWorkbenchFeed(active ? "automations" : undefined, loadAutomations, true);
+  return useWorkbenchFeed(
+    active ? "automations" : undefined,
+    loadAutomations,
+    true,
+  );
 }
 
 export function useWorkbenchSessionRuns(sessionId?: string) {

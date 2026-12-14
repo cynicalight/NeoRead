@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { Check, CheckSquare } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 
@@ -16,8 +17,8 @@ export function LibraryBatchButton({
       size="icon-lg"
       variant={active ? "default" : "outline"}
       className="library-batch-fab"
-      aria-label={active ? "完成" : "批量"}
-      title={active ? "完成" : "批量"}
+      aria-label={active ? t("完成") : t("批量")}
+      title={active ? t("完成") : t("批量")}
       aria-pressed={active}
       disabled={disabled}
       onClick={onToggle}

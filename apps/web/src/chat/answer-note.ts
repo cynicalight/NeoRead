@@ -5,6 +5,7 @@ import {
 } from "@neoread/core";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { visit } from "unist-util-visit";
+import { t } from "../i18n";
 import { remarkChatCitations } from "./citations";
 
 // Keep the original Markdown (including code, equations and web links) intact.
@@ -19,7 +20,10 @@ export function answerNote(
     if (!key || !message.documentId) continue;
     const page = ref.location?.type === "pdf" ? ref.location.page : undefined;
     const href = neoreadLink({ id: message.documentId, page });
-    links.set(key, `[${key} · ${page ? `第 ${page} 页` : "原文"}](${href})`);
+    links.set(
+      key,
+      `[${key} · ${page ? t("第 {{page}} 页", { page }) : t("原文")}](${href})`,
+    );
   }
   for (const ref of resources) {
     const href = neoreadLink({
@@ -27,10 +31,10 @@ export function answerNote(
       page: ref.page,
       annotation: ref.annotationId,
     });
-    const title = ref.title.replace(/[\[\]\\\r\n]/g, " ").trim() || "原文";
+    const title = ref.title.replace(/[\[\]\\\r\n]/g, " ").trim() || t("原文");
     links.set(
       ref.id,
-      `[${ref.id} · ${title}${ref.page ? ` · 第 ${ref.page} 页` : ""}](${href})`,
+      `[${ref.id} · ${title}${ref.page ? ` · ${t("第 {{page}} 页", { page: ref.page })}` : ""}](${href})`,
     );
   }
   const body = message.content.trim();
@@ -48,6 +52,6 @@ export function answerNote(
     }
   });
   return cited.size
-    ? `${body}\n\n**引用来源**\n\n- ${[...cited].join("\n- ")}`
+    ? `${body}\n\n**${t("引用来源")}**\n\n- ${[...cited].join("\n- ")}`
     : body;
 }
