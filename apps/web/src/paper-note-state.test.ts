@@ -529,6 +529,26 @@ it("preserves edits when saving an already appended answer fails", async () => {
   expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, draft);
 });
 
+it("waits for queued duplicate answers before merging papers", async () => {
+  const master = await note();
+  const duplicate = getPaperNote(`note-${++id}`);
+  const read = deferred();
+  const write = deferred();
+  vi.mocked(api.documentNote).mockReturnValueOnce(read.promise);
+  vi.mocked(api.saveDocumentNote).mockReturnValueOnce(write.promise);
+  const answer = duplicate.append("answer");
+  const merging = mergePaperNotes(master.entry.id, [duplicate.id]);
+  await vi.advanceTimersByTimeAsync(0);
+  read.resolve("original");
+  await vi.advanceTimersByTimeAsync(0);
+  const premature = vi.mocked(api.mergeDocuments).mock.calls.length;
+  write.resolve("original\n\nanswer");
+  await Promise.all([answer, merging]);
+  master.release();
+  expect(premature).toBe(0);
+  expect(api.mergeDocuments).toHaveBeenCalledOnce();
+});
+
 it("isolates the outcome of overlapping answer appends to the same note", async () => {
   const first = deferred();
   const entry = getPaperNote(`note-${++id}`);

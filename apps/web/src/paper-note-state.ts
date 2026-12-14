@@ -16,7 +16,7 @@ export function takePaperNoteSaveWarning() {
 const autosaveInterval = 5000;
 const notes = new Map<string, PaperNoteState>();
 // An answer can be queued before the destination note has loaded a draft.
-const pendingAppends = new Set<Promise<void>>();
+const pendingAppends = new Map<Promise<void>, string>();
 const message = (error: unknown) =>
   error instanceof Error ? error.message : t("笔记保存失败");
 
@@ -108,7 +108,7 @@ class PaperNoteState {
     const release = this.subscribe(() => {});
     const operation = this.appendTail.then(() => this.appendToDraft(text));
     this.appendTail = operation.catch(() => {});
-    pendingAppends.add(operation);
+    pendingAppends.set(operation, this.id);
     return operation.finally(() => {
       pendingAppends.delete(operation);
       release();
@@ -301,15 +301,21 @@ export async function flushPaperNote(id: string): Promise<string> {
   const note = notes.get(id);
   return note ? note.flush() : (await api.documentNote(id)).body;
 }
-export async function flushPaperNotes() {
+export async function flushPaperNotes(ids?: ReadonlySet<string>) {
   // Another document may become dirty while the current batch is saving.
-  while (hasPendingPaperNotes()) {
-    const results = await Promise.allSettled([
-      ...pendingAppends,
-      ...[...notes.values()]
-        .filter((note) => note.hasPending())
-        .map((note) => note.flush()),
-    ]);
+  while (true) {
+    const writes: Promise<unknown>[] = [];
+    const appending = new Set(pendingAppends.values());
+    for (const [append, id] of pendingAppends) {
+      if (!ids || ids.has(id)) writes.push(append);
+    }
+    // Let an append claim the draft before starting a separate autosave.
+    for (const note of notes.values()) {
+      if (ids && !ids.has(note.id)) continue;
+      if (!appending.has(note.id) && note.hasPending()) writes.push(note.flush());
+    }
+    if (!writes.length) return;
+    const results = await Promise.allSettled(writes);
     const failed = results.find((result) => result.status === "rejected");
     if (failed?.status === "rejected") throw failed.reason;
   }
@@ -324,7 +330,7 @@ export async function mergePaperNotes(master: string, from: string[]) {
   const release = entry.subscribe(() => {});
   try {
     await entry.load();
-    await Promise.all([master, ...from].map((id) => notes.get(id)?.flush()));
+    await flushPaperNotes(new Set([master, ...from]));
     await entry.merge(from);
   } finally {
     release();
