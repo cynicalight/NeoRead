@@ -516,6 +516,19 @@ it("waits for a new note to load and save when closing during an append", async 
   expect(hasPendingPaperNotes()).toBe(false);
 });
 
+it("preserves edits when saving an already appended answer fails", async () => {
+  const { entry, release } = await note();
+  const draft = "edited first paragraph\n\nanswer";
+  entry.edit(draft);
+  vi.mocked(api.saveDocumentNote).mockRejectedValueOnce(new Error("offline"));
+  await expect(entry.append("answer")).rejects.toThrow("offline");
+  const retained = entry.getSnapshot().body;
+  await entry.append("answer");
+  release();
+  expect(retained).toBe(draft);
+  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, draft);
+});
+
 it("isolates the outcome of overlapping answer appends to the same note", async () => {
   const first = deferred();
   const entry = getPaperNote(`note-${++id}`);

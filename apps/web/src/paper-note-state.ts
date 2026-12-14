@@ -123,9 +123,10 @@ class PaperNoteState {
       // Match the server's Unicode code point limit before changing the draft.
       if ([...next].length > 100000)
         throw new Error(t("笔记最多 100000 个字符"));
-      this.appending = true;
       this.edit(next);
     }
+    // A duplicate answer may still be flushing edits above it.
+    if (this.pending) this.appending = true;
     await this.flush();
     if (this.discarded) throw new Error(t("论文已移除"));
   }
