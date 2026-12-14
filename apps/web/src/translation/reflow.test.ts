@@ -352,3 +352,13 @@ it("finds a text-layer quote across paragraphs by its ends, then word by word", 
   expect(marked("dk th")).toBe("");
   host.remove();
 });
+
+it("shows nothing for a block whose text a previous sentence consumed", () => {
+  // The server saves a complete row with no sentences for a member block
+  // whose whole text belongs to a sentence starting in the previous block
+  // (#400). Falling back to the untranslated split would print the text a
+  // second time, after the previous paragraph's full sentence.
+  const consumed = translated([]);
+  expect(reflowSourceParts("attention.", consumed)).toEqual([]);
+  expect(reflowBlockText("attention.", consumed)).toBe("");
+});
