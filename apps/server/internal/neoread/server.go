@@ -365,17 +365,11 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		// Confidence saved under the old key predates the 0.25 default.
+		// Figure confidence is tuned in the processor and no longer a setting.
 		delete(v, "layoutPanelConfidence")
+		delete(v, "figurePanelConfidence")
 		// Documents always open in tabs; the old switch is no longer read.
 		delete(v, "documentTabs")
-		if value, exists := v["figurePanelConfidence"]; exists {
-			n, ok := value.(float64)
-			if !ok || n < minLayoutPanelConfidence || n > maxLayoutPanelConfidence {
-				fail(w, 400, "子图置信度须在 0.2—0.5 之间")
-				return
-			}
-		}
 		if value, exists := v["formulaConcurrency"]; exists {
 			n, ok := value.(float64)
 			if !ok || n < minFormulaConcurrency || n > maxFormulaConcurrency || n != float64(int(n)) {

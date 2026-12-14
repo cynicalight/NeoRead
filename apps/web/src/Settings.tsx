@@ -12,7 +12,6 @@ import { WebSearchSettings } from "./WebSearchSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SettingsTarget } from "./settings-destinations";
 import { OCRSettings } from "./OCRSettings";
-import { LayoutSettings } from "./LayoutSettings";
 import { GPUSettings } from "./GPUSettings";
 import { FormulaSettings } from "./FormulaSettings";
 import {
@@ -1220,9 +1219,6 @@ export function Settings({
             </section>
             <OCRSettings open={open} />
             <GPUSettings open={open} />
-            <div id="settings-layout" data-settings-block>
-              <LayoutSettings theme={theme} setTheme={setTheme} />
-            </div>
             <div id="settings-formula" data-settings-block>
               <FormulaSettings theme={theme} setTheme={setTheme} />
             </div>

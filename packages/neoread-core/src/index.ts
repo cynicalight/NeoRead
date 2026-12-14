@@ -411,8 +411,6 @@ export interface ReaderTheme {
   autoTranslatePDF?: boolean;
   /** 0 means manual only; otherwise auto translate papers up to this many pages. */
   autoTranslateMaxPages?: number;
-  /** Minimum layout score for figure panels, 0.2–0.5; lower finds more subfigures. */
-  figurePanelConfidence?: number;
   /** Concurrent formula and table image conversions, 1–5. */
   formulaConcurrency?: number;
   /** Concurrent text translation batches, 1–5. */

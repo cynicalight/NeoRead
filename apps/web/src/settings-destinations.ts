@@ -182,14 +182,6 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "gpu 显卡 加速 acceleration webgpu cpu 解析",
   },
   {
-    id: "settings-layout",
-    tab: "reading",
-    get title() {
-      return t("图片识别");
-    },
-    keywords: "layout 版面 解析 子图 置信度 图片",
-  },
-  {
     id: "settings-formula",
     tab: "reading",
     get title() {
