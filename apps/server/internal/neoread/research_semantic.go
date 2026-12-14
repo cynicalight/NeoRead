@@ -50,9 +50,29 @@ func (s *Server) installResearchModel(w http.ResponseWriter, r *http.Request) {
 		defer cancel()
 		var n atomic.Int64
 		file, status, reason := installOCRModel(ctx, http.DefaultClient, s.researchModelDir(), researchAssets, &n)
-		s.diagnosticEvent(slog.LevelInfo, "research.model.download", "requestId", requestID(ctx), "artifact", file, "status", status, "errorCode", reason, "bytes", n.Load())
+		level, outcome := slog.LevelInfo, "complete"
 		if reason != "" {
-			fail(w, 502, "下载或校验模型失败，仍可使用关键词检索")
+			switch ctx.Err() {
+			case context.Canceled:
+				outcome, reason = "cancelled", string(ErrorCanceled)
+			case context.DeadlineExceeded:
+				level, outcome, reason = slog.LevelError, "failed", string(ErrorTimeout)
+			default:
+				level, outcome = slog.LevelError, "failed"
+			}
+		}
+		s.diagnosticEvent(level, "research.model.download", "requestId", requestID(ctx), "artifact", file,
+			"outcome", outcome, "upstreamStatus", status, "errorCode", reason, "bytes", n.Load())
+		switch reason {
+		case "":
+		case string(ErrorCanceled):
+			w.WriteHeader(499) // Client closed the download.
+			return
+		case string(ErrorTimeout):
+			fail(w, http.StatusGatewayTimeout, "模型下载超时，仍可使用关键词检索")
+			return
+		default:
+			fail(w, http.StatusBadGateway, "下载或校验模型失败，仍可使用关键词检索")
 			return
 		}
 	}

@@ -3,13 +3,61 @@ package neoread
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	"neoread.local/server/internal/diagnostics"
 )
+
+func TestResearchDownloadDiagnostics(t *testing.T) {
+	original := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = original })
+	http.DefaultTransport = webRoundTrip(func(r *http.Request) (*http.Response, error) {
+		return nil, errors.New("offline")
+	})
+	for _, tc := range []struct {
+		reason, level, outcome string
+		status                 int
+	}{
+		{"canceled", "info", "cancelled", 499},
+		{"timeout", "error", "failed", http.StatusGatewayTimeout},
+		{"network", "error", "failed", http.StatusBadGateway},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			s := testServer(t)
+			logs, err := diagnostics.New(filepath.Join(s.Store.Root, "logs"), "download")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.SetDiagnostics(logs)
+			ctx := t.Context()
+			switch tc.reason {
+			case "canceled":
+				c, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = c
+			case "timeout":
+				c, cancel := context.WithTimeout(ctx, 0)
+				defer cancel()
+				ctx = c
+			}
+			w := httptest.NewRecorder()
+			s.installResearchModel(w, httptest.NewRequestWithContext(ctx, "POST", "/api/workbench/research/model", nil))
+			events := exportedDiagnosticEvents(t, logs, s.Store.Root)["research.model.download"]
+			if w.Code != tc.status || len(events) != 1 || events[0]["errorCode"] != tc.reason ||
+				events[0]["level"] != tc.level || events[0]["outcome"] != tc.outcome {
+				t.Fatalf("status %d, download events %v", w.Code, events)
+			}
+		})
+	}
+}
 
 func TestResearchFusion(t *testing.T) {
 	a, b, c := researchKey{"a", "1", "1"}, researchKey{"b", "2", "1"}, researchKey{"c", "1", "1"}

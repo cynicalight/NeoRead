@@ -110,6 +110,7 @@
   "任务可访问当前选中的 {{total}} 份资料。保存后独立运行，暂停问题或删除项目不会取消任务，请在「自动化任务」中单独管理。": "The task can access the selected sources ({{total}}). Once saved, it runs independently. Pausing a question or deleting the project will not cancel it. Manage it in Automations.",
   "本地模型正在使用，请稍后重试": "The local model is busy. Try again later.",
   "下载或校验模型失败，仍可使用关键词检索": "The model could not be downloaded or verified. Keyword search is still available.",
+  "模型下载超时，仍可使用关键词检索": "The model download timed out. Keyword search is still available.",
   "读取研究项目失败": "Could not load research projects",
   "读取原文版本失败": "Could not read source versions",
   "研究项目已删除": "This project has been deleted",
