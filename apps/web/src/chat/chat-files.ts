@@ -1,6 +1,8 @@
 import type { ClipboardEvent, DragEvent } from "react";
 import { toast } from "sonner";
 import type { ImageAttachment } from "@neoread/core";
+import { diagnosticError } from "../../../../packages/neoread-core/src/diagnostics";
+import { reportDiagnostic } from "../diagnostics";
 import { t } from "../i18n";
 
 export type ChatFile = ImageAttachment & { file: File };
@@ -127,8 +129,14 @@ export async function prepareChatFiles(files: ChatFile[], context = "") {
   const prepared: ChatFile[] = [];
   for (const item of files) {
     const { file } = item;
+    const phase =
+      item.label === "image"
+        ? "image_decode"
+        : extension(file) === "pdf"
+          ? "pdf_extract"
+          : "utf8_decode";
     try {
-      if (item.label === "image") {
+      if (phase === "image_decode") {
         const bitmap = await createImageBitmap(file);
         const pixels = bitmap.width * bitmap.height;
         bitmap.close();
@@ -137,7 +145,7 @@ export async function prepareChatFiles(files: ChatFile[], context = "") {
         prepared.push(item);
       } else {
         const text =
-          extension(file) === "pdf"
+          phase === "pdf_extract"
             ? await pdfText(file)
             : new TextDecoder("utf-8", { fatal: true }).decode(
                 await file.arrayBuffer(),
@@ -153,7 +161,18 @@ export async function prepareChatFiles(files: ChatFile[], context = "") {
         prepared.push({ ...item, file: body });
       }
     } catch (error) {
-      if (error instanceof AttachmentLimitError) throw error;
+      const limited = error instanceof AttachmentLimitError;
+      const reason = limited
+        ? phase === "image_decode"
+          ? "pixel_limit"
+          : "context_limit"
+        : "unreadable";
+      reportDiagnostic({
+        level: limited ? "warn" : "error",
+        event: "chat.files.prepare_failed",
+        detail: `phase=${phase} reason=${reason} type=${diagnosticError(error).detail}`,
+      });
+      if (limited) throw error;
       throw new Error(
         t("无法读取附件：{{name}}。请检查图片、UTF-8 编码或 PDF 文字层。", {
           name: file.name,
