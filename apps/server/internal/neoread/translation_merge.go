@@ -153,6 +153,52 @@ func joinTranslationParagraphs(blocks []PDFBlock, paragraphs []translationParagr
 	return out
 }
 
+// expandJoinedMembers returns ids extended with every member of a joined
+// paragraph that contains one of them. A scoped run that kept only the
+// requested block could not rebuild the virtual paragraph, so a single
+// block retranslation would replace the whole crossing sentence with a
+// translation of the physical fragment alone (#400). The expansion runs
+// on the full input, before any scope trimming.
+func expandJoinedMembers(m translationInput, ids []string) []string {
+	layout, ok := m.(layoutManifest)
+	if !ok {
+		return ids
+	}
+	want := map[string]bool{}
+	for _, id := range ids {
+		want[id] = true
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(id string) {
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, p := range layout.translationParagraphs() {
+		units := p.units()
+		hit := false
+		for _, u := range units {
+			if want[u.BlockID] {
+				hit = true
+			}
+		}
+		if !hit {
+			continue
+		}
+		for _, u := range units {
+			add(u.BlockID)
+		}
+	}
+	// IDs no paragraph claims (a conversion-only block, a stale ID) keep
+	// their place after the paragraph members.
+	for _, id := range ids {
+		add(id)
+	}
+	return out
+}
+
 func lookupBlock(blocks []PDFBlock, index map[string]int, id string) (PDFBlock, bool) {
 	i, ok := index[id]
 	if !ok {

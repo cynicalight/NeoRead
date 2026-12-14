@@ -121,7 +121,7 @@ func (s *Server) processTranslation(ctx context.Context, p *Processing) error {
 		m, runErr = s.readTranslationSource(work.DocumentID)
 		source = m
 		if runErr == nil && len(work.TranslationBlocks) > 0 {
-			m = selectTranslationBlocks(m, work.TranslationBlocks)
+			m = selectTranslationBlocks(m, expandJoinedMembers(m, work.TranslationBlocks))
 		}
 	}
 	if runErr == nil {
