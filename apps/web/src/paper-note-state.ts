@@ -26,6 +26,7 @@ class PaperNoteState {
   private saved: string | undefined;
   private pending = false;
   private appending = false;
+  private appendTail = Promise.resolve();
   private uncertain = false;
   private timer?: ReturnType<typeof setTimeout>;
   private loading?: Promise<void>;
@@ -103,30 +104,30 @@ class PaperNoteState {
     else this.clearTimer();
   };
   append(text: string) {
-    const operation = this.appendToDraft(text);
+    // Keep this draft alive even if the editor closes while the append is queued.
+    const release = this.subscribe(() => {});
+    const operation = this.appendTail.then(() => this.appendToDraft(text));
+    this.appendTail = operation.catch(() => {});
     pendingAppends.add(operation);
-    return operation.finally(() => pendingAppends.delete(operation));
+    return operation.finally(() => {
+      pendingAppends.delete(operation);
+      release();
+    });
   }
   private async appendToDraft(text: string) {
-    // Hold the shared draft across load and save even with the editor closed.
-    const release = this.subscribe(() => {});
-    try {
-      await this.load();
-      if (this.discarded) throw new Error("论文已移除");
-      const { body } = this.snapshot;
-      if (body !== text && !body.endsWith(`\n\n${text}`)) {
-        const next = body ? `${body}\n\n${text}` : text;
-        // Match the server's Unicode code point limit before changing the draft.
-        if ([...next].length > 100000)
-          throw new Error("笔记最多 100000 个字符");
-        this.appending = true;
-        this.edit(next);
-      }
-      await this.flush();
-      if (this.discarded) throw new Error("论文已移除");
-    } finally {
-      release();
+    await this.load();
+    if (this.discarded) throw new Error(t("论文已移除"));
+    const { body } = this.snapshot;
+    if (body !== text && !body.endsWith(`\n\n${text}`)) {
+      const next = body ? `${body}\n\n${text}` : text;
+      // Match the server's Unicode code point limit before changing the draft.
+      if ([...next].length > 100000)
+        throw new Error(t("笔记最多 100000 个字符"));
+      this.appending = true;
+      this.edit(next);
     }
+    await this.flush();
+    if (this.discarded) throw new Error(t("论文已移除"));
   }
   flush = (): Promise<string> => {
     if (this.discarded) return Promise.resolve(this.snapshot.body);

@@ -515,3 +515,26 @@ it("waits for a new note to load and save when closing during an append", async 
   );
   expect(hasPendingPaperNotes()).toBe(false);
 });
+
+it("isolates the outcome of overlapping answer appends to the same note", async () => {
+  const first = deferred();
+  const entry = getPaperNote(`note-${++id}`);
+  vi.mocked(api.documentNote).mockResolvedValueOnce({ body: "original", updatedAt: "" });
+  vi.mocked(api.saveDocumentNote)
+    .mockReturnValueOnce(first.promise)
+    .mockRejectedValueOnce(new Error("offline"));
+  const a = entry.append("A");
+  await vi.advanceTimersByTimeAsync(0);
+  const b = getPaperNote(entry.id).append("B");
+  const settled = Promise.allSettled([a, b]);
+  await vi.advanceTimersByTimeAsync(0);
+  first.resolve("original\n\nA");
+  expect((await settled).map((result) => result.status)).toEqual([
+    "fulfilled",
+    "rejected",
+  ]);
+  expect(entry.getSnapshot().body).toBe("original\n\nA\n\nB");
+  await entry.append("B");
+  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, "original\n\nA\n\nB");
+  expect(hasPendingPaperNotes()).toBe(false);
+});
