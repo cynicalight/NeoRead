@@ -6,12 +6,12 @@ import (
 
 func TestDocumentContextSources(t *testing.T) {
 	for _, tc := range []struct {
-		reported, manual, want int
-		source                 string
+		reported, want int
+		source         string
 	}{
-		{872000, 0, 872000, "pi_models"}, {872000, 32768, 32768, "manual_cap+pi_models"}, {16384, 65536, 16384, "pi_models"}, {0, 32768, 32768, "manual"}, {0, 0, 65536, "fallback_estimate"},
+		{872000, 872000, "pi_models"}, {16384, 16384, "pi_models"}, {0, 65536, "fallback_estimate"},
 	} {
-		n, source := resolveDocumentContext(tc.reported, tc.manual, "pi_models")
+		n, source := resolveDocumentContext(tc.reported, "pi_models")
 		if n != tc.want || source != tc.source {
 			t.Fatal(tc, n, source)
 		}

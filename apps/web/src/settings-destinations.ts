@@ -150,14 +150,6 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "语言 language 翻译 translation 首语言 primary",
   },
   {
-    id: "settings-document-context",
-    tab: "reading",
-    get title() {
-      return t("对话阅读长度");
-    },
-    keywords: "context token 上下文",
-  },
-  {
     id: "settings-reading-interaction",
     tab: "reading",
     get title() {

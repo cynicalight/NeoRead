@@ -420,8 +420,6 @@ export interface ReaderTheme {
   /** Contrast used for PDF text and paper while the dark reading appearance is active. */
   pdfDarkContrast?: "high" | "soft";
   autoGenerateOverview?: boolean;
-  /** Estimated total document-agent context; output and history reserve is included. */
-  documentContextTokens?: number;
   appearance?: Appearance;
   /** Following the system: the palette used while the system is light. */
   systemLightMode?: "light" | "sepia";
@@ -524,7 +522,6 @@ export const defaultTheme: ReaderTheme = {
   pdfDarkImageMode: "adaptive",
   pdfDarkContrast: "soft",
   autoGenerateOverview: false,
-  documentContextTokens: 0,
   appearance: "system",
   mode: "light",
   fontSize: 1.15,

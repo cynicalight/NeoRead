@@ -80,11 +80,10 @@ func TestOverviewGeneratePersistAndReuse(t *testing.T) {
 }
 func TestOverviewResumeChaptersAndSourceBoundaries(t *testing.T) {
 	s, a := originalDocumentFixture(t)
-	_, _ = s.Store.DB.Exec(`INSERT INTO settings VALUES('neoread','{"documentContextTokens":8192}')`)
 	c := a.corpus
 	c.Passages = nil
 	for i := 0; i < 6; i++ {
-		c.Passages = append(c.Passages, documentPassage{ID: fmt.Sprint(i), Section: fmt.Sprint(i), Label: fmt.Sprintf("Chapter %d", i), Text: strings.Repeat("original evidence ", 350), Location: json.RawMessage(`{"type":"epub","href":"a.xhtml"}`)})
+		c.Passages = append(c.Passages, documentPassage{ID: fmt.Sprint(i), Section: fmt.Sprint(i), Label: fmt.Sprintf("Chapter %d", i), Text: strings.Repeat("original evidence ", 2800), Location: json.RawMessage(`{"type":"epub","href":"a.xhtml"}`)})
 	}
 	c.Revision = "large-corpus"
 	_, _ = s.Store.DB.Exec("UPDATE document_corpora SET revision=?,body=? WHERE document_id='doc'", c.Revision, jsonText(c))
@@ -163,10 +162,8 @@ func TestOverviewHTTPJobsAndSettings(t *testing.T) {
 	if err != nil || o.Status != "canceled" {
 		t.Fatal(o, err)
 	}
-	for _, body := range []string{`{"documentContextTokens":1}`, `{"documentContextTokens":8192.5}`, `{"autoGenerateOverview":"true"}`} {
-		if w = request(t, s, "PUT", "/api/settings", strings.NewReader(body)); w.Code != 400 {
-			t.Fatal("invalid settings accepted", w.Code)
-		}
+	if w = request(t, s, "PUT", "/api/settings", strings.NewReader(`{"autoGenerateOverview":"true"}`)); w.Code != 400 {
+		t.Fatal("invalid settings accepted", w.Code)
 	}
 }
 
@@ -174,11 +171,10 @@ func TestOverviewRegenerationPreservesPublishedUntilSuccess(t *testing.T) {
 	for _, stop := range []string{"failure", "cancel"} {
 		t.Run(stop, func(t *testing.T) {
 			s, a := originalDocumentFixture(t)
-			_, _ = s.Store.DB.Exec(`INSERT INTO settings VALUES('neoread','{"documentContextTokens":8192}')`)
 			c := a.corpus
 			c.Passages = nil
 			for i := 0; i < 6; i++ {
-				c.Passages = append(c.Passages, documentPassage{ID: fmt.Sprint(i), Section: fmt.Sprint(i), Label: fmt.Sprint(i), Text: strings.Repeat("original evidence ", 350), Location: json.RawMessage(`{"type":"epub","href":"a.xhtml"}`)})
+				c.Passages = append(c.Passages, documentPassage{ID: fmt.Sprint(i), Section: fmt.Sprint(i), Label: fmt.Sprint(i), Text: strings.Repeat("original evidence ", 2800), Location: json.RawMessage(`{"type":"epub","href":"a.xhtml"}`)})
 			}
 			c.Revision = "regeneration-corpus"
 			_, _ = s.Store.DB.Exec("UPDATE document_corpora SET revision=?,body=? WHERE document_id='doc'", c.Revision, jsonText(c))

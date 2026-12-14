@@ -332,13 +332,6 @@ func (s *Server) Handler() http.Handler {
 		if !decode(w, r, &v) {
 			return
 		}
-		if value, exists := v["documentContextTokens"]; exists {
-			n, ok := value.(float64)
-			if !ok || (n != 0 && n < 8192) || n > 1048576 || n != float64(int(n)) {
-				fail(w, 400, "文档上下文上限须为 0（自动）或 8192—1048576 的整数")
-				return
-			}
-		}
 		if value, exists := v["autoGenerateOverview"]; exists {
 			if _, ok := value.(bool); !ok {
 				fail(w, 400, "自动概要设置必须为布尔值")
@@ -368,6 +361,8 @@ func (s *Server) Handler() http.Handler {
 		// Figure confidence is tuned in the processor and no longer a setting.
 		delete(v, "layoutPanelConfidence")
 		delete(v, "figurePanelConfidence")
+		// The document context follows the model's window; the manual cap is gone.
+		delete(v, "documentContextTokens")
 		// Documents always open in tabs; the old switch is no longer read.
 		delete(v, "documentTabs")
 		if value, exists := v["formulaConcurrency"]; exists {
