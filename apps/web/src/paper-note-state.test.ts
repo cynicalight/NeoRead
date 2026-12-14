@@ -479,6 +479,19 @@ it("saves a cited answer after pending edits and retries without duplicating it"
   release();
 });
 
+it("ignores source IDs in chat math without rewriting the answer", () => {
+  const content = String.raw`$[R1]$ and \([R1]\)
+
+$$
+[R1]
+$$
+
+\[[R1]\]`;
+  const refs = [{ id: "R1", documentId: "only-in-math", title: "A", kind: "document" as const }];
+  expect(answerNote({ documentId: "doc", content }, refs)).toBe(content);
+  expect(answerNote({ documentId: "doc", content: content + "\n\n[R1]" }, refs)).toContain("neoread://open?id=only-in-math");
+});
+
 it("rejects an oversized append before it can change the draft", async () => {
   const { entry, release } = await note();
   entry.edit("😀".repeat(99998));

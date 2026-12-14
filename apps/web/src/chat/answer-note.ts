@@ -4,9 +4,13 @@ import {
   type Message,
 } from "@neoread/core";
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { unified } from "unified";
 import { visit } from "unist-util-visit";
 import { t } from "../i18n";
 import { remarkChatCitations } from "./citations";
+import { chatMarkdownPlugins } from "./markdown-plugins";
+
+const syntax = unified().use(chatMarkdownPlugins).freeze().data();
 
 // Keep the original Markdown (including code, equations and web links) intact.
 // Use the chat renderer’s citation rules to append only sources the answer cites.
@@ -42,7 +46,10 @@ export function answerNote(
     .replace(/^(?:[ \t]*\r?\n)+/, "")
     .replace(/\r?\n[ \t\r\n]*$/, "");
   if (!links.size) return body;
-  const tree = fromMarkdown(body);
+  const tree = fromMarkdown(body, {
+    extensions: syntax.micromarkExtensions,
+    mdastExtensions: syntax.fromMarkdownExtensions,
+  });
   remarkChatCitations({ sourceIds: [...links.keys()] })(tree);
   const cited = new Set<string>();
   visit(tree, "link", (node) => {

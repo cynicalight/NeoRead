@@ -24,9 +24,6 @@ import {
 import type { Components } from "react-markdown";
 import type { Root } from "mdast";
 import { visit } from "unist-util-visit";
-import remarkCjkFriendly from "remark-cjk-friendly";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
 import { ErrorBoundary } from "../ErrorBoundary";
 import remend from "remend";
 import { marked } from "marked";
@@ -36,7 +33,7 @@ import {
   remarkReadingCitations,
 } from "../reading-links";
 import "./markdown.css";
-import { remarkLatex } from "./remark-latex";
+import { chatMarkdownPlugins as plugins } from "./markdown-plugins";
 import { useConversationCitations, remarkChatCitations } from "./citations";
 import { isNoteImagePath } from "@neoread/api";
 import { NoteImage } from "../NoteImage";
@@ -45,7 +42,6 @@ import { t } from "../i18n";
 
 const Code = lazy(() => import("./CodeBlock"));
 const MathFormula = lazy(() => import("./MathFormula"));
-const plugins = [remarkCjkFriendly, remarkGfm, remarkMath, remarkLatex];
 // Source-mode annotations can contain unsupported HTML. Keep it visible as
 // escaped text without enabling raw HTML rendering or changing stored Markdown.
 function remarkLiteralHtml() {
