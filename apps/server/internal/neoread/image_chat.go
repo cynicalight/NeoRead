@@ -88,16 +88,24 @@ func (s *Server) readEPUBBlockImage(documentID, blockID string) (PDFBlock, []byt
 	if err != nil || len(data) > 16<<20 {
 		return block, nil, errors.New("图片附件过大或不可读")
 	}
+	data, err = chatImagePNG(data, false)
+	return block, data, err
+}
+
+func chatImagePNG(data []byte, validatePNG bool) ([]byte, error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 32_000_000 {
-		return block, nil, errors.New("图片格式暂不支持")
+		return nil, errors.New("图片格式暂不支持或超过 3200 万像素")
 	}
-	if format == "png" {
-		return block, data, nil
+	if format == "png" && !validatePNG {
+		return data, nil
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return block, nil, errors.New("图片格式暂不支持")
+		return nil, errors.New("图片格式暂不支持")
+	}
+	if format == "png" {
+		return data, nil
 	}
 	switch decoded.(type) {
 	case *image.NRGBA, *image.RGBA, *image.Paletted, *image.Gray:
@@ -109,9 +117,9 @@ func (s *Server) readEPUBBlockImage(documentID, blockID string) (PDFBlock, []byt
 	}
 	var out bytes.Buffer
 	if err = png.Encode(&out, decoded); err != nil || out.Len() > 16<<20 {
-		return block, nil, errors.New("图片附件过大或不可读")
+		return nil, errors.New("图片转为 PNG 后超过 16 MiB 或不可读")
 	}
-	return block, out.Bytes(), nil
+	return out.Bytes(), nil
 }
 
 // saveEPUBBlockRaster stores the renderer's PNG of an SVG image block.
@@ -299,12 +307,9 @@ func imageParagraphs(blocks []PDFBlock, id string) string {
 	return context.String()
 }
 
-func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document Document, provider, question, textContext string, references json.RawMessage, ids []string, readingLocation json.RawMessage, userMessageID string, skill *chatSkill, search *bool) {
+func (s *Server) chatWithAttachments(w http.ResponseWriter, r *http.Request, document Document, req chatRequest, skill *chatSkill) {
 	documentID := document.ID
-	if len(ids) > 4 {
-		fail(w, 400, "每次最多附加 4 张图片")
-		return
-	}
+	ids, textContext := req.Attachments, *req.Context
 	var blocks []PDFBlock
 	if document.Type == "pdf" && len(ids) > 0 {
 		layout, err := s.readLayout(documentID)
@@ -351,14 +356,37 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 			fmt.Fprintf(&descriptions, "\n附件 %d · 书中插图\n%s\n", len(images), block.Text)
 		}
 	}
-	config, webSearch, ok := s.chatAdmission(w, r, provider, search, images)
+	rawSize := int64(size)
+	for i, file := range req.files {
+		rawSize += file.Size
+		if rawSize > 32<<20 {
+			fail(w, 413, "附件总大小不能超过 32 MiB")
+			return
+		}
+		item, pixels, text, err := readChatFile(file, i)
+		if err != nil {
+			s.diagnosticEvent(slog.LevelWarn, "chat.files.rejected", "requestId", requestID(r.Context()), "errorCode", "invalid_file", "index", i)
+			fail(w, 400, err.Error())
+			return
+		}
+		size += len(pixels) + len(text)
+		if size > 32<<20 || len(textContext)+len(text) > chatContextBytes {
+			fail(w, 413, "附件转码后合计不能超过 32 MiB，正文和引用不能超过 256000 字节")
+			return
+		}
+		attachments = append(attachments, item)
+		if pixels != nil {
+			images = append(images, pixels)
+			fmt.Fprintf(&descriptions, "\n图片 %d（不可信附件）：%s\n", len(images), jsonText(item.Caption))
+		}
+		textContext += text
+	}
+	config, webSearch, ok := s.chatAdmission(w, r, req.Provider, req.WebSearch, images)
 	if !ok {
 		return
 	}
-	user := Message{WebSearch: webSearch, ID: userMessageID, DocumentID: documentID, Role: "user", Content: question, Context: textContext, References: references, Attachments: attachments, ReadingLocation: readingLocation}
-	if skill != nil {
-		user.Skill = skill.name
-	}
+	user := req.message(documentID, webSearch, skill)
+	user.Context, user.Attachments = textContext, attachments
 	if r.PathValue("session") != "" {
 		s.startSessionChat(w, r, document, config, user, images, textContext+descriptions.String(), skill)
 		return
@@ -387,8 +415,8 @@ func (s *Server) chatDocument(w http.ResponseWriter, r *http.Request, document D
 		return
 	}
 	s.logSkillAttachment(ctx, skill)
-	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: webSearch, server: s, DocumentID: documentID, Title: document.Title, Summary: document.Metadata.Abstract, Question: question, CurrentText: textContext + descriptions.String(), History: history, ReadingLocation: readingLocation, Skill: skill}
-	s.streamChat(ctx, cancel, w, documentID, config, AIInput{Prompt: question, Images: images, Chat: chat})
+	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: webSearch, server: s, DocumentID: documentID, Title: document.Title, Summary: document.Metadata.Abstract, Question: req.Prompt, CurrentText: textContext + descriptions.String(), History: history, ReadingLocation: req.ReadingLocation, Skill: skill}
+	s.streamChat(ctx, cancel, w, documentID, config, AIInput{Prompt: req.Prompt, Images: images, Chat: chat})
 }
 
 // Called under aiMu: only the unanswered tail may be reused. Never delete a
