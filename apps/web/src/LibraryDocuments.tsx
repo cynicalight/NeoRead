@@ -36,6 +36,7 @@ import { useReaderStore } from "./store";
 import { displayTitleTranslation } from "./library";
 import { DOCUMENT_DRAG_TYPE } from "./LibrarySidebar";
 import { setPaperDragImage } from "./papers/paper-drag-image";
+import { t } from "./i18n";
 
 function BookTitleTranslation({ doc }: { doc: Document }) {
   const translated = displayTitleTranslation(doc);
@@ -154,8 +155,8 @@ export function LibraryDocuments({
     <Button
       variant={selecting ? "secondary" : "ghost"}
       size="icon-sm"
-      aria-label={selecting ? "完成" : "批量"}
-      title={selecting ? "完成" : "批量"}
+      aria-label={selecting ? t("完成") : t("批量")}
+      title={selecting ? t("完成") : t("批量")}
       aria-pressed={selecting}
       onClick={() => changeEditing(!selecting)}
     >
@@ -167,7 +168,7 @@ export function LibraryDocuments({
     floating ? createPortal(bar, batchContainer) : bar;
   return (
     <section
-      aria-label="文档列表"
+      aria-label={t("文档列表")}
       onKeyDown={(e) => {
         if (
           (e.target as Element).closest(
@@ -205,7 +206,7 @@ export function LibraryDocuments({
                 all ? new Set() : new Set(documents.map((d) => d.id)),
               )
             }
-            countLabel={`已选 ${selected.size} 份`}
+            countLabel={t("已选 {{count}} 份", { count: selected.size })}
             categories={categories}
             tags={tags}
             category={category}
@@ -251,7 +252,7 @@ export function LibraryDocuments({
                   e.dataTransfer,
                   doc.title,
                   ids.length,
-                  "本书",
+                  t("本书"),
                 );
               }}
               onDragEnd={() => {
@@ -314,7 +315,7 @@ export function LibraryDocuments({
                 <div className="book-select" data-document-action>
                   <Checkbox
                     checked={selected.has(doc.id)}
-                    aria-label={`选择 ${doc.title}`}
+                    aria-label={t("选择 {{title}}", { title: doc.title })}
                     onCheckedChange={() => toggle(doc.id)}
                   />
                 </div>
@@ -325,8 +326,8 @@ export function LibraryDocuments({
                   title={doc.title}
                   aria-label={
                     onActivate
-                      ? `查看 ${doc.title} 的详情`
-                      : `打开 ${doc.title}`
+                      ? t("查看 {{title}} 的详情", { title: doc.title })
+                      : t("打开 {{title}}", { title: doc.title })
                   }
                   className={`book-cover cover-${i % 4}`}
                   onClick={onActivate ? undefined : () => openDocument(doc)}
@@ -396,7 +397,7 @@ export function LibraryDocuments({
                           .catch((e) => toast.error(e.message))
                       }
                     >
-                      分析文档
+                      {t("分析文档")}
                     </Button>
                   ))
                 )}
@@ -415,7 +416,7 @@ export function LibraryDocuments({
                   size="icon-xs"
                   variant="ghost"
                   data-document-action
-                  aria-label={doc.favorite ? "取消收藏" : "收藏文档"}
+                  aria-label={doc.favorite ? t("取消收藏") : t("收藏文档")}
                   onClick={() => void favorite(doc)}
                 >
                   <Star
@@ -434,8 +435,10 @@ export function LibraryDocuments({
               </div>
               <p className="book-status">
                 {doc.percentage > 0
-                  ? `已读 ${Math.round(doc.percentage * 100)}%`
-                  : "还未开始阅读"}
+                  ? t("已读 {{percent}}%", {
+                      percent: Math.round(doc.percentage * 100),
+                    })
+                  : t("还未开始阅读")}
                 <span>{(doc.size / 1024 / 1024).toFixed(1)} MB</span>
               </p>
             </ContextMenuTrigger>
@@ -454,7 +457,7 @@ export function LibraryDocuments({
               {selecting && selected.has(doc.id) && selected.size > 1 && (
                 <ContextMenuItem variant="destructive" onClick={removeSelected}>
                   <Trash2 />
-                  将所选 {selected.size} 份移到回收站
+                  {t("将所选 {{count}} 份移到回收站", { count: selected.size })}
                 </ContextMenuItem>
               )}
             </ContextMenuContent>
@@ -471,7 +474,7 @@ export function LibraryDocuments({
       {tagging && (
         <CategoryDialog
           kind="tag"
-          itemLabel="本图书"
+          itemLabel={t("本图书")}
           count={tagging.length}
           suggestions={tags.filter((tag) =>
             documents.some(

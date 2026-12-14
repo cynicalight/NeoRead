@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { api, type OCRAction, type OCRStatus } from "@neoread/api";
 import type { Document } from "@neoread/core";
 import { toast } from "sonner";
@@ -45,19 +46,24 @@ export function openOCRSettings() {
 export const megabytes = (bytes: number) => (bytes / 1_000_000).toFixed(2);
 
 export const modelSize = (status: OCRStatus) =>
-  status.totalBytes > 0 ? `${megabytes(status.totalBytes)} MB` : "约 90 MB";
+  status.totalBytes > 0 ? `${megabytes(status.totalBytes)} MB` : t("约 90 MB");
 
 function scanDescription(status: OCRStatus) {
   if (status.engine === "system")
     return status.modelState === "downloading"
-      ? "当前使用系统文字识别，PaddleOCR 模型正在下载。"
-      : "当前使用系统文字识别，也可下载 PaddleOCR 模型。";
-  if (status.engine === "paddle") return "当前使用 PaddleOCR 文字识别。";
+      ? t("当前使用系统文字识别，PaddleOCR 模型正在下载。")
+      : t("当前使用系统文字识别，也可下载 PaddleOCR 模型。");
+  if (status.engine === "paddle") return t("当前使用 PaddleOCR 文字识别。");
   if (status.modelState === "downloading")
-    return "文字识别模型正在下载，完成后可重新解析。";
+    return t("文字识别模型正在下载，完成后可重新解析。");
   if (status.modelState === "failed")
-    return "文字识别模型下载失败，可在设置中重试。";
-  return `这些页面没有可选中的文字。下载文字识别模型（${modelSize(status)}）后可以识别。`;
+    return t("文字识别模型下载失败，可在设置中重试。");
+  return t(
+    "这些页面没有可选中的文字。下载文字识别模型（{{size}}）后可以识别。",
+    {
+      size: modelSize(status),
+    },
+  );
 }
 
 async function dismiss(docs: ScanDocument[]) {
@@ -82,16 +88,19 @@ function showScanToast(status: OCRStatus) {
   const docs = toastDocs;
   const subject =
     docs.length === 1
-      ? `《${docs[0].title}》`
-      : `《${docs[0].title}》等 ${docs.length} 份文档`;
+      ? t("《{{title}}》", { title: docs[0].title })
+      : t("《{{title}}》等 {{count}} 份文档", {
+          title: docs[0].title,
+          count: docs.length,
+        });
   // A fixed title stays on one line; the documents go in the description.
-  toast.info("发现扫描页", {
+  toast.info(t("发现扫描页"), {
     id: scanToastId,
-    description: `${subject}中有扫描页。\n${scanDescription(status)}`,
+    description: `${t("{{subject}}中有扫描页。", { subject })}\n${scanDescription(status)}`,
     duration: Infinity,
     closeButton: true,
     action: {
-      label: "文字识别设置",
+      label: t("文字识别设置"),
       onClick: () => {
         openOCRSettings();
         toastDocs = [];
@@ -137,32 +146,35 @@ function offerReparse() {
 function reportModel(status: OCRStatus, previous: OCRStatus | null) {
   if (previous?.modelState !== "downloading") return;
   if (status.modelState === "failed")
-    toast.error("文字识别模型下载失败", {
+    toast.error(t("文字识别模型下载失败"), {
       id: modelToastId,
       duration: Infinity,
       closeButton: true,
-      action: { label: "重试", onClick: () => void runOCRAction("download") },
+      action: {
+        label: t("重试"),
+        onClick: () => void runOCRAction("download"),
+      },
     });
   else if (status.modelState === "ready") {
     const reparse = scanned.size
-      ? { label: "重新解析…", onClick: offerReparse }
+      ? { label: t("重新解析…"), onClick: offerReparse }
       : undefined;
     if (status.engine === "paddle")
-      toast.success("文字识别模型已就绪", {
+      toast.success(t("文字识别模型已就绪"), {
         id: modelToastId,
-        description: "之后解析的扫描页会使用 PaddleOCR。",
+        description: t("之后解析的扫描页会使用 PaddleOCR。"),
         duration: Infinity,
         closeButton: true,
         action: reparse,
       });
     else
-      toast.success("PaddleOCR 模型已下载", {
+      toast.success(t("PaddleOCR 模型已下载"), {
         id: modelToastId,
-        description: "当前仍使用系统文字识别，可以随时切换。",
+        description: t("当前仍使用系统文字识别，可以随时切换。"),
         duration: Infinity,
         closeButton: true,
         action: {
-          label: "改用 PaddleOCR",
+          label: t("改用 PaddleOCR"),
           onClick: () => void runOCRAction("use-paddle"),
         },
       });
@@ -227,15 +239,15 @@ export async function runOCRAction(action: OCRUserAction) {
     const previous = useOCRStore.getState().status;
     apply(await api.updateOCR({ action }));
     if (action === "use-paddle" || action === "use-system") {
-      const name = action === "use-paddle" ? "PaddleOCR" : "系统文字识别";
+      const name = action === "use-paddle" ? "PaddleOCR" : t("系统文字识别");
       if (previous?.engine === useOCRStore.getState().status?.engine) return;
-      toast.success(`已改用${name}`, {
+      toast.success(t("已改用{{name}}", { name }), {
         id: modelToastId,
         description: scanned.size
-          ? "已解析的扫描文档需重新解析后才会使用新引擎。"
-          : "之后解析的扫描页会使用新引擎。",
+          ? t("已解析的扫描文档需重新解析后才会使用新引擎。")
+          : t("之后解析的扫描页会使用新引擎。"),
         action: scanned.size
-          ? { label: "重新解析…", onClick: offerReparse }
+          ? { label: t("重新解析…"), onClick: offerReparse }
           : undefined,
       });
     }

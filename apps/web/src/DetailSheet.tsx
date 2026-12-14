@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import {
   useCallback,
   useEffect,
@@ -130,7 +131,7 @@ export function DetailSheet({
         <div
           role="separator"
           aria-orientation="vertical"
-          aria-label={`调整${label}宽度`}
+          aria-label={t("调整{{label}}宽度", { label })}
           aria-valuemin={detailWidthRange.min}
           aria-valuemax={detailWidthRange.max}
           aria-valuenow={current}

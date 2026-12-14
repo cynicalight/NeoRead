@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import { t } from "../i18n";
 export async function copyText(text: string, successMessage?: string) {
   try {
     if (window.neoreadDesktop?.writeClipboardText)
@@ -8,7 +9,7 @@ export async function copyText(text: string, successMessage?: string) {
       toast.success(successMessage, { id: "neoread-clipboard" });
     return true;
   } catch {
-    toast.error("复制失败，请选择文字后复制。", { id: "neoread-clipboard" });
+    toast.error(t("复制失败，请选择文字后复制。"), { id: "neoread-clipboard" });
     return false;
   }
 }
@@ -48,7 +49,7 @@ export async function copyImage(
     ]);
     return true;
   } catch {
-    toast.error("复制图片失败", { id: "neoread-clipboard" });
+    toast.error(t("复制图片失败"), { id: "neoread-clipboard" });
     return false;
   }
 }

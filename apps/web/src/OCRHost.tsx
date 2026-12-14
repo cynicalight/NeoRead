@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useState } from "react";
 import {
   AlertDialog,
@@ -35,9 +36,9 @@ export function OCRHost() {
     >
       <AlertDialogContent showCloseButton>
         <AlertDialogHeader>
-          <AlertDialogTitle>重新识别扫描页？</AlertDialogTitle>
+          <AlertDialogTitle>{t("重新识别扫描页？")}</AlertDialogTitle>
           <AlertDialogDescription>
-            将在后台重新识别所选文档的扫描页文字，完成前保留现有内容。
+            {t("将在后台重新识别所选文档的扫描页文字，完成前保留现有内容。")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <ul className="max-h-48 space-y-2 overflow-y-auto text-sm">
@@ -65,7 +66,7 @@ export function OCRHost() {
             disabled={chosen.length === 0}
             onClick={() => confirmReparse(chosen.map((doc) => doc.id))}
           >
-            重新识别
+            {t("重新识别")}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

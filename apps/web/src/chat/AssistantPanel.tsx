@@ -35,6 +35,7 @@ import {
 } from "./chat-session";
 import { AnswerActions } from "./AnswerActions";
 import { splitSteeredOutput } from "./instruction-positions";
+import { t } from "../i18n";
 const MessageMarkdown = lazy(() =>
   import("./MessageMarkdown").then((module) => ({
     default: module.MessageMarkdown,
@@ -116,7 +117,11 @@ function UserMessageBubble({
   );
 }
 
-function InstructionBubble({ instruction }: { instruction: ChatRunInstruction }) {
+function InstructionBubble({
+  instruction,
+}: {
+  instruction: ChatRunInstruction;
+}) {
   return (
     <div className="chat-message user">
       <UserMessageBubble
@@ -232,14 +237,19 @@ export function AssistantPanel({
       <ScrollArea className="chat-scroll" viewportRef={scroll.viewportRef}>
         <div className="chat-messages" ref={scroll.contentRef}>
           {!state.loaded && (
-            <p className="chat-status">{state.loadError || "正在加载对话…"}</p>
+            <p className="chat-status">
+              {state.loadError || t("正在加载对话…")}
+            </p>
           )}
           {!state.messages.length && !pending && state.loaded && empty}
           {chatRows(state).map((row) => {
             const { key, message, pending: answer, run, stoppedOutput } = row;
-            const assistant = !message || answer || message.role === "assistant";
+            const assistant =
+              !message || answer || message.role === "assistant";
             const saved = message?.content ?? stoppedOutput?.content ?? "";
-            const fullContent = answer ? answer.content + (answer.draft ?? "") : saved;
+            const fullContent = answer
+              ? answer.content + (answer.draft ?? "")
+              : saved;
             const canRegenerate = answer === pending && regenerable;
             const notice = answer?.notice;
             const status =
@@ -266,7 +276,8 @@ export function AssistantPanel({
               message?.reasoning ??
               stoppedOutput?.reasoning ??
               "";
-            const allTools = answer?.tools ?? message?.tools ?? stoppedOutput?.tools;
+            const allTools =
+              answer?.tools ?? message?.tools ?? stoppedOutput?.tools;
             if (!libraryResourcesFromTurnOnly)
               resourceTools = withEarlierResources(resourceTools, allTools);
             const scopedTools = libraryResourcesFromTurnOnly
@@ -284,7 +295,10 @@ export function AssistantPanel({
                 (part) => part.kind === "reasoning" && part.text.trim(),
               )
             )
-              timeline = [{ kind: "reasoning", text: fullReasoning }, ...timeline];
+              timeline = [
+                { kind: "reasoning", text: fullReasoning },
+                ...timeline,
+              ];
             const positions = run && state.instructionPositions?.[run.id];
             const instructions =
               assistant && run?.instructions?.length
@@ -319,14 +333,13 @@ export function AssistantPanel({
                 (part) => part.kind === "reasoning" && !!part.text.trim(),
               ) &&
               !tools?.some((tool) => tool.status === "running");
-            const timestamp = message?.createdAt && !isSettled(run)
-              ? new Date(message.createdAt)
-              : undefined;
+            const timestamp =
+              message?.createdAt && !isSettled(run)
+                ? new Date(message.createdAt)
+                : undefined;
             const markdown = (text: string) => (
               <Suspense
-                fallback={
-                  <div style={{ whiteSpace: "pre-wrap" }}>{text}</div>
-                }
+                fallback={<div style={{ whiteSpace: "pre-wrap" }}>{text}</div>}
               >
                 <LibraryResourceScope tools={scopedTools}>
                   <MessageMarkdown
@@ -353,9 +366,11 @@ export function AssistantPanel({
                           incomplete:
                             !!stoppedOutput ||
                             (!!answer &&
-                              ["incomplete", "unconfirmed", "cancelled"].includes(
-                                answer.phase,
-                              )),
+                              [
+                                "incomplete",
+                                "unconfirmed",
+                                "cancelled",
+                              ].includes(answer.phase)),
                         }
                       : undefined
                   }
@@ -379,7 +394,7 @@ export function AssistantPanel({
                         )}
                       </TraceIcon>
                       <TraceTitle title={answer.notice}>
-                        {answer.notice || "正在等待回答…"}
+                        {answer.notice || t("正在等待回答…")}
                       </TraceTitle>
                     </TraceLine>
                   </Trace>
@@ -423,7 +438,9 @@ export function AssistantPanel({
                   <AnswerActions
                     content={fullContent}
                     timestamp={timestamp}
-                    onRegenerate={answer && canRegenerate ? onRegenerate : undefined}
+                    onRegenerate={
+                      answer && canRegenerate ? onRegenerate : undefined
+                    }
                     regenerateDisabled={state.busy || regenerateDisabled}
                     status={canRegenerate ? status : undefined}
                   />
@@ -469,7 +486,10 @@ export function AssistantPanel({
                 {messageRow}
                 {message?.role === "user" &&
                   message.appliedInstructions?.map((instruction) => (
-                    <InstructionBubble key={instruction.id} instruction={instruction} />
+                    <InstructionBubble
+                      key={instruction.id}
+                      instruction={instruction}
+                    />
                   ))}
               </Fragment>
             );
@@ -487,10 +507,10 @@ export function AssistantPanel({
             >
               {
                 {
-                  reload: "重新加载",
-                  sync: "恢复回答",
-                  continue: "继续",
-                  reconnect: "重新连接",
+                  reload: t("重新加载"),
+                  sync: t("恢复回答"),
+                  continue: t("继续"),
+                  reconnect: t("重新连接"),
                 }[retryAction]
               }
             </Button>
@@ -502,8 +522,8 @@ export function AssistantPanel({
           className="chat-follow"
           variant="outline"
           size="icon"
-          aria-label="回到底部"
-          title="回到底部"
+          aria-label={t("回到底部")}
+          title={t("回到底部")}
           onClick={scroll.bottom}
         >
           <ArrowDown aria-hidden="true" />

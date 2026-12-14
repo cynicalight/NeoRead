@@ -6,6 +6,7 @@ import {
   type ReaderTheme,
 } from "@neoread/core";
 import { pdfObjectColors, type PDFDarkRegion } from "./pdf-dark-mode";
+import { t } from "../i18n";
 
 /** PDF.js writes internal targets as `#<escaped name or JSON array>` or `#page=N`. */
 export function parseDestinationHash(hash: string): {
@@ -173,10 +174,10 @@ export class PDFLinkPreview {
     signal: AbortSignal,
   ) {
     signal.throwIfAborted();
-    if (this.disposed || this.pdf() !== pdf) throw new Error("文档已关闭");
+    if (this.disposed || this.pdf() !== pdf) throw new Error(t("文档已关闭"));
     const proxy = await pdf.getPage(page);
     signal.throwIfAborted();
-    if (this.disposed || this.pdf() !== pdf) throw new Error("文档已关闭");
+    if (this.disposed || this.pdf() !== pdf) throw new Error(t("文档已关闭"));
     const base = proxy.getViewport({ scale: 1 });
     const cropWidth = base.width * bounds.width;
     const cropHeight = base.height * bounds.height;
@@ -215,7 +216,7 @@ export class PDFLinkPreview {
     try {
       await task.promise;
       signal.throwIfAborted();
-      if (cancelled || this.disposed) throw new Error("预览渲染已取消");
+      if (cancelled || this.disposed) throw new Error(t("预览渲染已取消"));
       return canvas.toDataURL("image/png");
     } finally {
       signal.removeEventListener("abort", cancel);

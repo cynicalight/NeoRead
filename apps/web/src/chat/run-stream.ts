@@ -1,5 +1,6 @@
 import type { ChatRun } from "@neoread/core";
 import { ChatStreamError, type ChatStreamEvent } from "@neoread/api";
+import { t } from "../i18n";
 
 type RunWatcher = (
   run: ChatRun,
@@ -43,7 +44,7 @@ export async function watchRunWithReconnect(
         if (position < accepted.length) {
           if (accepted[position++] !== signature)
             throw new ChatStreamError(
-              "回答状态已更新，请重新加载对话。",
+              t("回答状态已更新，请重新加载对话。"),
               "protocol",
             );
           return;
@@ -54,7 +55,7 @@ export async function watchRunWithReconnect(
         emit(event);
       });
       if (terminal) return;
-      throw new ChatStreamError("连接中断", "unconfirmed");
+      throw new ChatStreamError(t("连接中断"), "unconfirmed");
     } catch (error) {
       signal.throwIfAborted();
       if (
@@ -66,7 +67,7 @@ export async function watchRunWithReconnect(
       while (reconnects < 3) {
         emit({
           event: "activity",
-          data: { phase: "reading", message: "连接中断，正在重新连接…" },
+          data: { phase: "reading", message: t("连接中断，正在重新连接…") },
         });
         await waitForReconnect(1000 * 2 ** reconnects++, signal);
         let current: ChatRun | undefined;
@@ -85,7 +86,7 @@ export async function watchRunWithReconnect(
           current.userMessageId !== run.userMessageId
         )
           throw new ChatStreamError(
-            "回答状态已更新，请重新加载对话。",
+            t("回答状态已更新，请重新加载对话。"),
             "protocol",
           );
         run = current;

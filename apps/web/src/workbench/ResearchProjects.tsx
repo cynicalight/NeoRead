@@ -1,3 +1,4 @@
+import { locale, t } from "../i18n";
 import { useEffect, useState, useRef } from "react";
 import {
   BookOpen,
@@ -61,13 +62,13 @@ export function researchDraft(
     (d) => !d.deletedAt && p.documentIds.includes(d.id),
   );
   if (!sources.length || sources.length !== p.documentIds.length)
-    throw Error("请先检查项目资料，移除已不可用的文档");
+    throw Error(t("请先检查项目资料，移除已不可用的文档"));
   const context = p.memories.flatMap((m) => {
     const h = m.source;
     if (h && !available(p, docs, revisions, h)) return [];
     const title = h && sources.find((d) => d.id === h.documentId)?.title;
     return [
-      `- ${labels[m.kind]} · ${m.text}${h ? `（《${title}》${h.label}）` : ""}`,
+      `- ${t(labels[m.kind])} · ${m.text}${h ? `（《${title}》${h.label}）` : ""}`,
     ];
   });
   return {
@@ -75,10 +76,12 @@ export function researchDraft(
     documentIds: p.documentIds,
     prompt: [
       question,
-      `研究项目 · ${p.name}`,
+      t("研究项目 · {{name}}", { name: p.name }),
       p.criteria,
       ...context,
-      "请只依据所选资料作答，引用原文并标明出处。区分已有判断、假设和新证据。",
+      t(
+        "请只依据所选资料作答，引用原文并标明出处。区分已有判断、假设和新证据。",
+      ),
     ]
       .filter(Boolean)
       .join("\n"),
@@ -168,7 +171,7 @@ export function ResearchProjects({
         }
       })
       .catch((e: Error) => {
-        if (!c.signal.aborted) setError(e.message);
+        if (!c.signal.aborted) setError(t(e.message));
       });
     return () => c.abort();
   }, [reload]);
@@ -190,19 +193,19 @@ export function ResearchProjects({
       inbox.refresh();
       refresh((i) => i + 1);
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(t((e as Error).message));
     } finally {
       setBusy(false);
     }
   }
   return (
-    <section className="workbench-island" aria-label="研究项目">
+    <section className="workbench-island" aria-label={t("研究项目")}>
       <header className="workbench-header border-b">
-        <h2 className="shrink-0 text-sm font-medium">研究项目</h2>
+        <h2 className="shrink-0 text-sm font-medium">{t("研究项目")}</h2>
         <div className="flex min-w-0 items-center gap-2">
           {data && p && (
             <WorkbenchSelect
-              label="切换项目"
+              label={t("切换项目")}
               size="sm"
               value={p.id}
               options={data.projects.map(
@@ -220,7 +223,7 @@ export function ResearchProjects({
               refresh((i) => i + 1);
             }}
           >
-            刷新
+            {t("刷新")}
           </Button>
           <Button
             size="sm"
@@ -228,7 +231,7 @@ export function ResearchProjects({
             onClick={() => setEdit({ mode: "project", value: empty })}
           >
             <Plus />
-            新建项目
+            {t("新建项目")}
           </Button>
         </div>
       </header>
@@ -243,7 +246,7 @@ export function ResearchProjects({
                   variant="ghost"
                   onClick={() => setQuestion(undefined)}
                 >
-                  取消
+                  {t("取消")}
                 </Button>
                 <Button
                   size="sm"
@@ -259,7 +262,7 @@ export function ResearchProjects({
                     })
                   }
                 >
-                  添加到当前项目
+                  {t("添加到当前项目")}
                 </Button>
               </div>
             </section>
@@ -267,13 +270,13 @@ export function ResearchProjects({
           {error ? (
             <p role="alert">{error}</p>
           ) : !data ? (
-            <p role="status">正在读取项目…</p>
+            <p role="status">{t("正在读取项目…")}</p>
           ) : !p ? (
             <div className="grid justify-items-center gap-3 py-24 text-center">
               <BookOpen className="size-7 text-muted-foreground" />
-              <h3 className="font-medium">想持续研究什么问题？</h3>
+              <h3 className="font-medium">{t("想持续研究什么问题？")}</h3>
               <p className="text-muted-foreground">
-                新建项目，选好要读的文章，再记录问题和证据。
+                {t("新建项目，选好要读的文章，再记录问题和证据。")}
               </p>
             </div>
           ) : (
@@ -298,7 +301,8 @@ export function ResearchProjects({
                 setData((current) => {
                   if (current !== data) return current;
                   const revisions = { ...current.revisions };
-                  for (const hit of hits) revisions[hit.documentId] = hit.revision;
+                  for (const hit of hits)
+                    revisions[hit.documentId] = hit.revision;
                   return { ...current, revisions };
                 });
               }}
@@ -415,7 +419,7 @@ function Project({
         onNewRevisions(value.hits);
       setResults(value);
     } catch (e) {
-      if (!c.signal.aborted) toast.error((e as Error).message);
+      if (!c.signal.aborted) toast.error(t((e as Error).message));
     } finally {
       if (!c.signal.aborted) setSearching(false);
     }
@@ -424,7 +428,7 @@ function Project({
     try {
       onAsk(p, researchDraft(p, documents, revisions, question), revisions);
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(t((e as Error).message));
     }
   }
   function link(h: ResearchHit) {
@@ -438,16 +442,16 @@ function Project({
         onClick={() =>
           void openLinkTarget({ id: h.documentId, location: h.location })
             .then((open) => {
-              if (!open) toast.error("原文已不可用");
+              if (!open) toast.error(t("原文已不可用"));
             })
             .catch((e) => toast.error(e.message))
         }
       >
         <BookOpen />
         <span className="truncate">
-          {title(h.documentId) || "资料不可用"} · {h.label || "原文"}
+          {title(h.documentId) || t("资料不可用")} · {h.label || t("原文")}
         </span>
-        {ok ? <ChevronRight /> : "待复核"}
+        {ok ? <ChevronRight /> : t("待复核")}
       </Button>
     );
   }
@@ -464,12 +468,12 @@ function Project({
             disabled={busy}
             onClick={configure}
           >
-            管理资料 · {p.documentIds.length}
+            {t("管理资料")} · {p.documentIds.length}
           </Button>
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="删除项目"
+            aria-label={t("删除项目")}
             disabled={busy}
             onClick={() => edit({ mode: "delete", value: p })}
           >
@@ -483,13 +487,13 @@ function Project({
         )}
         {p.documentIds.some((id) => !title(id)) && (
           <p role="alert" className="mt-2 text-destructive">
-            部分资料已移除，请在管理资料中更新范围
+            {t("部分资料已移除，请在管理资料中更新范围")}
           </p>
         )}
       </div>
       <section>
         <div className="flex items-center justify-between">
-          <h3 className="font-medium">关注的问题</h3>
+          <h3 className="font-medium">{t("关注的问题")}</h3>
           <Button
             variant="ghost"
             size="sm"
@@ -502,40 +506,43 @@ function Project({
             }
           >
             <Plus />
-            添加问题
+            {t("添加问题")}
           </Button>
         </div>
         {p.questions.length === 0 && (
           <p className="text-muted-foreground">
-            写下要验证的判断，或从阅读批注中选择问题。
+            {t("写下要验证的判断，或从阅读批注中选择问题。")}
           </p>
         )}
         {p.folder && (
           <p className="mb-1 text-xs text-muted-foreground">
-            监听「{p.folder}」及其子分类 · 只检查本地原文
+            {t("监听「{{folder}}」及其子分类 · 只检查本地原文", {
+              folder: p.folder,
+            })}
           </p>
         )}
         {inbox.failed && p.folder && (
-          <p role="alert">读取待核对证据失败，请刷新</p>
+          <p role="alert">{t("读取待核对证据失败，请刷新")}</p>
         )}
         {p.questions.map((q) => (
           <div
             key={q.id}
             className="flex flex-wrap items-center gap-1 border-b py-2 last:border-b-0"
           >
-            <button
-              className="min-w-40 flex-1 text-left wrap-anywhere hover:underline"
+            <Button
+              variant="link"
+              className="h-auto min-w-40 flex-1 justify-start px-0 text-left wrap-anywhere whitespace-normal font-normal"
               disabled={busy}
               onClick={() => edit({ mode: "question", value: q })}
             >
-              {q.paused && "已暂停 · "}
+              {q.paused && t("已暂停") + " · "}
               {q.text}
-            </button>
+            </Button>
             <Button
               variant="ghost"
               size="icon-sm"
               disabled={busy}
-              aria-label={q.paused ? "继续关注" : "暂停关注"}
+              aria-label={q.paused ? t("继续关注") : t("暂停关注")}
               onClick={() =>
                 void save({
                   ...p,
@@ -553,7 +560,7 @@ function Project({
                 void search((q.terms || q.text).replace(/[,，]/g, " "))
               }
             >
-              查原文
+              {t("查原文")}
             </Button>
             <Button
               variant="outline"
@@ -561,7 +568,7 @@ function Project({
               disabled={!p.documentIds.length || busy}
               onClick={() => ask(q.text)}
             >
-              新会话提问
+              {t("新会话提问")}
             </Button>
             <Button
               variant="ghost"
@@ -569,11 +576,11 @@ function Project({
               disabled={busy || q.paused}
               onClick={() => setWatch(q.terms ?? "")}
             >
-              追踪新文献
+              {t("追踪新文献")}
             </Button>
             {p.folder && !q.paused && (
               <div className="w-full text-xs text-muted-foreground">
-                跟踪词 · {q.terms || q.text}
+                {t("跟踪词")} · {q.terms || q.text}
               </div>
             )}
             {p.folder &&
@@ -592,7 +599,8 @@ function Project({
                   >
                     <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                       <span>
-                        待核对 · {new Date(checkedAt).toLocaleDateString()}
+                        {t("待核对")} ·{" "}
+                        {new Date(checkedAt).toLocaleDateString(locale())}
                       </span>
                       <Button
                         size="xs"
@@ -604,7 +612,7 @@ function Project({
                             .catch((e) => toast.error(e.message))
                         }
                       >
-                        忽略
+                        {t("忽略")}
                       </Button>
                     </div>
                     <p className="max-h-32 overflow-auto whitespace-pre-wrap text-sm wrap-anywhere">
@@ -624,7 +632,7 @@ function Project({
                       >
                         <BookOpen />
                         <span className="truncate">
-                          {title(hit.documentId) || "查看原文"} · {hit.label}
+                          {title(hit.documentId) || t("查看原文")} · {hit.label}
                         </span>
                       </Button>
                       <Button
@@ -644,7 +652,7 @@ function Project({
                           })
                         }
                       >
-                        加入并记录
+                        {t("加入并记录")}
                       </Button>
                     </div>
                   </article>
@@ -667,8 +675,8 @@ function Project({
           }}
         >
           <Input
-            aria-label="检索项目原文"
-            placeholder="在项目资料中查找原文"
+            aria-label={t("检索项目原文")}
+            placeholder={t("在项目资料中查找原文")}
             value={query}
             maxLength={500}
             onChange={(e) => {
@@ -684,7 +692,7 @@ function Project({
             disabled={!p.documentIds.length || !query.trim() || searching}
           >
             <Search />
-            {searching ? "检索中" : "检索"}
+            {searching ? t("检索中") : t("检索")}
           </Button>
         </form>
         <SemanticSearch
@@ -695,14 +703,17 @@ function Project({
           <div className="mt-3 space-y-3" aria-live="polite">
             <p className="text-xs text-muted-foreground">
               {results.hits.length
-                ? `找到 ${results.hits.length} 段原文`
-                : "未找到相关段落"}
-              {results.semantic === "ready" && " · 已合并关键词和语义结果"}
+                ? t("找到 {{total}} 段原文", { total: results.hits.length })
+                : t("未找到相关段落")}
+              {results.semantic === "ready" &&
+                " · " + t("已合并关键词和语义结果")}
               {results.semantic === "unavailable" &&
-                " · 本地模型忙或不可用，当前仅显示关键词结果"}
+                " · " + t("本地模型忙或不可用，当前仅显示关键词结果")}
               {results.semantic === "partial" &&
-                " · 正在分批建索引，可再次检索以补充更多段落"}
-              {results.waiting > 0 && ` · ${results.waiting} 份资料暂不可检索`}
+                " · " + t("正在分批建索引，可再次检索以补充更多段落")}
+              {results.waiting > 0 &&
+                " · " +
+                  t("{{total}} 份资料暂不可检索", { total: results.waiting })}
             </p>
             {results.hits.map((h) => (
               <article
@@ -730,7 +741,7 @@ function Project({
                       })
                     }
                   >
-                    记录证据
+                    {t("记录证据")}
                   </Button>
                 </div>
               </article>
@@ -740,7 +751,7 @@ function Project({
       </section>
       <section>
         <div className="flex items-center justify-between">
-          <h3 className="font-medium">项目记忆</h3>
+          <h3 className="font-medium">{t("项目记忆")}</h3>
           <Button
             variant="ghost"
             size="sm"
@@ -753,19 +764,19 @@ function Project({
             }
           >
             <Plus />
-            添加记忆
+            {t("添加记忆")}
           </Button>
         </div>
         {!p.memories.length && (
           <p className="text-muted-foreground">
-            可以记录研究约定、假设，或从原文保存证据。
+            {t("可以记录研究约定、假设，或从原文保存证据。")}
           </p>
         )}
         {p.memories.map((m) => (
           <article key={m.id} className="border-b py-3 last:border-b-0">
             <div className="flex items-start gap-3">
               <span className="shrink-0 rounded bg-muted px-1.5 py-1 text-xs">
-                {labels[m.kind]}
+                {t(labels[m.kind])}
               </span>
               <p className="flex-1 whitespace-pre-wrap wrap-anywhere">
                 {m.text}
@@ -780,14 +791,14 @@ function Project({
                 }
                 onClick={() =>
                   ask(
-                    `请核对这个判断是否仍然成立，找出支持和反驳它的原文。逐条对照实验条件、样本和指标，指出哪些差异使证据不可比。证据不足时请说明缺口。最后给出一条可供我确认的修订建议，不要修改任何数据。\n待核对的判断 · ${m.text}`,
+                    `${t("请核对这个判断是否仍然成立，找出支持和反驳它的原文。逐条对照实验条件、样本和指标，指出哪些差异使证据不可比。证据不足时请说明缺口。最后给出一条可供我确认的修订建议，不要修改任何数据。")}\n${t("待核对的判断")} · ${m.text}`,
                   )
                 }
               >
-                查找反例
+                {t("查找反例")}
               </Button>
               <Button
-                aria-label="编辑记忆"
+                aria-label={t("编辑记忆")}
                 variant="ghost"
                 size="icon-sm"
                 disabled={busy}
@@ -799,7 +810,7 @@ function Project({
             {!!m.history?.length && (
               <details className="mt-2 text-xs text-muted-foreground">
                 <summary className="cursor-pointer">
-                  修订记录 · {m.history.length}
+                  {t("修订记录")} · {m.history.length}
                 </summary>
                 {m.history
                   .slice()
@@ -808,7 +819,7 @@ function Project({
                     <div key={i} className="mt-2 border-l pl-3 wrap-anywhere">
                       <p>
                         {new Date(v.replacedAt).toLocaleString()} ·{" "}
-                        {labels[v.kind]}
+                        {t(labels[v.kind])}
                       </p>
                       <p className="my-1">{v.text}</p>
                       {v.source && (
@@ -817,7 +828,11 @@ function Project({
                           {link(v.source)}
                         </>
                       )}
-                      {v.reason && <p>修订原因 · {v.reason}</p>}
+                      {v.reason && (
+                        <p>
+                          {t("修订原因")} · {v.reason}
+                        </p>
+                      )}
                     </div>
                   ))}
               </details>
@@ -825,9 +840,9 @@ function Project({
             {m.source && (
               <details className="mt-1 text-xs text-muted-foreground">
                 <summary className="cursor-pointer">
-                  查看摘录
+                  {t("查看摘录")}
                   {!available(p, documents, revisions, m.source) &&
-                    " · 待复核，提问时不引用"}
+                    " · " + t("待复核，提问时不引用")}
                 </summary>
                 <blockquote className="mt-2 whitespace-pre-wrap wrap-anywhere">
                   {m.source.text}
@@ -867,32 +882,38 @@ function WatchDialog({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>每周追踪新文献</DialogTitle>
+          <DialogTitle>{t("每周追踪新文献")}</DialogTitle>
         </DialogHeader>
         <Input
           autoFocus
-          aria-label="公开检索词"
-          placeholder="填写可公开的检索词"
+          aria-label={t("公开检索词")}
+          placeholder={t("填写可公开的检索词")}
           value={keywords}
           maxLength={250}
           onChange={(e) => setKeywords(e.target.value)}
         />
         <div className="space-y-2 text-sm text-muted-foreground">
           <p>
-            只把检索词写入任务指令。任务运行时会使用配置的模型和联网搜索，可能产生费用。
+            {t(
+              "只把检索词写入任务指令。任务运行时会使用配置的模型和联网搜索，可能产生费用。",
+            )}
           </p>
           <p>
-            任务可访问当前选中的 {p.documentIds.length}{" "}
-            份资料。保存后独立运行，暂停问题或删除项目不会取消任务，请在「自动化任务」中单独管理。
+            {t(
+              "任务可访问当前选中的 {{total}} 份资料。保存后独立运行，暂停问题或删除项目不会取消任务，请在「自动化任务」中单独管理。",
+              { total: p.documentIds.length },
+            )}
           </p>
-          {!enabled && <p role="status">请先在设置里配置模型和联网搜索。</p>}
+          {!enabled && (
+            <p role="status">{t("请先在设置里配置模型和联网搜索。")}</p>
+          )}
           {!p.documentIds.length && (
-            <p role="status">请先选择项目资料，避免访问整个书库。</p>
+            <p role="status">{t("请先选择项目资料，避免访问整个书库。")}</p>
           )}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={close}>
-            取消
+            {t("取消")}
           </Button>
           <Button
             disabled={!enabled || !keywords.trim() || !p.documentIds.length}
@@ -900,11 +921,11 @@ function WatchDialog({
               try {
                 onWatch(createResearchWatch(p, documents, keywords, config));
               } catch (e) {
-                toast.error((e as Error).message);
+                toast.error(t((e as Error).message));
               }
             }}
           >
-            检查任务草稿
+            {t("检查任务草稿")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -934,7 +955,7 @@ function SemanticSearch({
       await api.installResearchModel(c.signal);
       if (!c.signal.aborted) onInstalled();
     } catch (e) {
-      if (!c.signal.aborted) toast.error((e as Error).message);
+      if (!c.signal.aborted) toast.error(t((e as Error).message));
     } finally {
       setDownload(undefined);
     }
@@ -947,7 +968,7 @@ function SemanticSearch({
           disabled={busy || (!modelReady && !p.semantic)}
           onCheckedChange={(semantic) => void save({ ...p, semantic })}
         />
-        本地语义检索
+        {t("本地语义检索")}
       </label>
       {!modelReady && (
         <Button
@@ -956,10 +977,10 @@ function SemanticSearch({
           disabled={busy}
           onClick={() => (download ? download.abort() : void install())}
         >
-          {download ? "正在下载 · 取消" : "下载多语种模型（135 MB）"}
+          {download ? t("正在下载 · 取消") : t("下载多语种模型（135 MB）")}
         </Button>
       )}
-      {p.semantic && <span>仅在本机处理，首次检索会分批建立索引</span>}
+      {p.semantic && <span>{t("仅在本机处理，首次检索会分批建立索引")}</span>}
     </div>
   );
 }

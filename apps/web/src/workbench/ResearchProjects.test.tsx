@@ -2,6 +2,7 @@
 import { it, expect } from "vitest";
 import type { ResearchProject, ResearchHit } from "@neoread/core";
 import { paper } from "../papers/fixtures";
+import { setLanguage } from "../i18n";
 import { researchDraft } from "./ResearchProjects";
 
 const doc = paper({ id: "one", title: "VideoMAE", library: "papers" });
@@ -48,4 +49,17 @@ it("never starts a project task with the whole library by accident", () => {
   expect(() =>
     researchDraft({ ...p, documentIds: [] }, [doc], {}, "Compare"),
   ).toThrow();
+});
+
+it("uses the chosen language for project prompts without translating the user's notes", async () => {
+  await setLanguage("en");
+  try {
+    const { prompt } = researchDraft(p, [doc], { one: "r1" }, "Compare");
+    expect(prompt).toContain("Research project · Long video");
+    expect(prompt).toContain("Hypothesis · Maybe");
+    expect(prompt).toContain("Verified · Recall improved");
+    expect(prompt).toContain("Answer only from the selected sources");
+  } finally {
+    await setLanguage("zh");
+  }
 });

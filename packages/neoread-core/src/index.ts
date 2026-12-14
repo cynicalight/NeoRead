@@ -889,6 +889,8 @@ export interface WorkbenchFolderPlan {
     from?: string;
     before: string[];
   }[];
+  deleteFolders?: { path: string; documentCount: number }[];
+  trashPapers?: { documentId: string; title: string; createdAt: string }[];
   appliedAt?: string;
 }
 

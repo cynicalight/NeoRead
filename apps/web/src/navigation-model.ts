@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type {
   Annotation,
   DocumentLocation,
@@ -29,7 +30,7 @@ export function flattenTOC<T extends TOCItem>(items: T[]): T[] {
 export function epubTOC(links: EPUBChapterLink[], prefix = ""): TOCItem[] {
   return links.map((link, i) => ({
     id: `${prefix}${i}`,
-    label: link.title || `第 ${i + 1} 章`,
+    label: link.title || t("第 {{n}} 章", { n: i + 1 }),
     location: { type: "epub", href: link.href },
     children: epubTOC(link.children ?? [], `${prefix}${i}-`),
   }));
@@ -43,7 +44,8 @@ export function bookmarkPlace(
   outline: TOCItem[],
   state: DocumentNavigation,
 ): string {
-  if (location.type === "pdf") return `第 ${location.page} 页`;
+  if (location.type === "pdf")
+    return t("第 {{page}} 页", { page: location.page });
   const chapter = location.href.split("#")[0];
   const entry = flattenTOC(outline).find(
     (item) =>
@@ -51,7 +53,9 @@ export function bookmarkPlace(
       item.location.href.split("#")[0] === chapter,
   );
   if (entry) return state.entries[entry.id]?.label ?? entry.label;
-  return location.order ? `第 ${location.order.chapter + 1} 章` : "书签";
+  return location.order
+    ? t("第 {{n}} 章", { n: location.order.chapter + 1 })
+    : t("书签");
 }
 /** A bookmark the reader turned into an outline entry no longer lists as a bookmark. */
 export const isOutlineBookmark = (
@@ -238,7 +242,9 @@ export function buildNavigation(
     if (nodes.some((n) => n.id === id)) continue;
     const originalLabel =
       a.note.trim() ||
-      (a.location.type === "pdf" ? `第 ${a.location.page} 页书签` : "书签");
+      (a.location.type === "pdf"
+        ? t("第 {{page}} 页书签", { page: a.location.page })
+        : t("书签"));
     const fallback = nodes.find(
       (n) =>
         n.location.type === "epub" &&
@@ -321,21 +327,18 @@ export function moveNavigation(
 ): string | null {
   const nodes = flattenTOC(tree).map((n) => ({ ...n }));
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  if (
-    ids.some((id) => id.startsWith("page-")) ||
-    parentId?.startsWith("page-")
-  )
-    return "页码占位条目不支持层级编辑";
+  if (ids.some((id) => id.startsWith("page-")) || parentId?.startsWith("page-"))
+    return t("页码占位条目不支持层级编辑");
   if (
     !ids.length ||
     ids.some((id) => !byId.has(id) || id === parentId) ||
     (parentId && !byId.has(parentId))
   )
-    return "无法移动到这个目录";
+    return t("无法移动到这个目录");
   for (const id of ids) byId.get(id)!.parentId = parentId;
   return validParents(nodes)
     ? null
-    : "此移动会打乱原文顺序或产生循环，无法放入该目录";
+    : t("此移动会打乱原文顺序或产生循环，无法放入该目录");
 }
 /** Selected entries whose ancestors are not selected, in tree order. */
 export function topmostNavigation(

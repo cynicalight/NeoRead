@@ -11,14 +11,18 @@ import { notesMarkdown, type ChatExportSession } from "./notes-export";
 import { reportDiagnostic } from "./diagnostics";
 import { annotatedPDFBlob } from "./annotated-pdf-export";
 import { originalEPUBBlob } from "./original-epub-export";
+import { t } from "./i18n";
 
-export const annotationExportKinds = {
-  note: "批注",
-  underline: "划线",
-  highlight: "高亮",
-  question: "问题",
-} as const;
-export type AnnotationExportKind = keyof typeof annotationExportKinds;
+export const annotationExportKinds = () =>
+  ({
+    note: t("批注"),
+    underline: t("划线"),
+    highlight: t("高亮"),
+    question: t("问题"),
+  }) as const;
+export type AnnotationExportKind = keyof ReturnType<
+  typeof annotationExportKinds
+>;
 export type ExportFormat = "markdown" | "pdf";
 /** An original is exported as itself (PDF or EPUB) or as Markdown. */
 export type OriginalFormat = ExportFormat | "epub";
@@ -99,9 +103,9 @@ export function originalMarkdown(
     if (!block.text.trim() && !block.image) continue;
     if ("page" in block && block.page !== page) {
       page = block.page;
-      out.push(`## 第 ${page} 页`);
+      out.push(t("## 第 {{page}} 页", { page }));
     }
-    if (block.image) out.push("> [图片]");
+    if (block.image) out.push(t("> [图片]"));
     if (block.text.trim()) {
       const heading = ["doc_title", "paragraph_title"].includes(block.label)
         ? "### "
@@ -110,7 +114,7 @@ export function originalMarkdown(
     }
     count++;
   }
-  if (!count) throw new Error("正文尚未解析，暂时无法导出 Markdown");
+  if (!count) throw new Error(t("正文尚未解析，暂时无法导出 Markdown"));
   return out.join("\n\n") + "\n";
 }
 
@@ -189,7 +193,9 @@ export async function exportOriginal(
   signal.throwIfAborted();
   if (format !== "markdown") {
     if (format !== doc.type)
-      throw new Error(`原件不是 ${format.toUpperCase()}`);
+      throw new Error(
+        t("原件不是 {{format}}", { format: format.toUpperCase() }),
+      );
     const blob =
       doc.type === "pdf"
         ? await annotatedPDFBlob(doc, signal, annotations)
@@ -197,7 +203,7 @@ export async function exportOriginal(
     signal.throwIfAborted();
     await saveExportBlob(
       blob,
-      `${fileTitle(doc.title)}-原文.${format}`,
+      `${fileTitle(doc.title)}-${t("原文")}.${format}`,
       signal,
     );
     return "download" as const;
@@ -209,7 +215,7 @@ export async function exportOriginal(
   signal.throwIfAborted();
   return exportMarkdownFile(
     originalMarkdown(doc, blocks),
-    `${fileTitle(doc.title)}-原文`,
+    `${fileTitle(doc.title)}-${t("原文")}`,
     format,
     signal,
   );

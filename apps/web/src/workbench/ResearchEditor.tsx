@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useMemo, useState, useRef } from "react";
 import { api } from "@neoread/api";
 import type {
@@ -76,7 +77,7 @@ function AnnotationQuestions({
         ))
       ) : (
         <p className="text-xs text-muted-foreground">
-          项目资料中没有未解决的问题
+          {t("项目资料中没有未解决的问题")}
         </p>
       )}
     </div>
@@ -87,7 +88,7 @@ function AnnotationQuestions({
       disabled={busy}
       onClick={() => void load()}
     >
-      从问题批注选择
+      {t("从问题批注选择")}
     </Button>
   );
 }
@@ -144,14 +145,14 @@ export function ResearchEditor({
   }
   const title =
     item.mode === "delete"
-      ? "删除研究项目"
+      ? t("删除研究项目")
       : item.mode === "project"
         ? item.value.id
-          ? "项目设置"
-          : "新建研究项目"
+          ? t("项目设置")
+          : t("新建研究项目")
         : item.mode === "question"
-          ? "研究问题"
-          : "项目记忆";
+          ? t("研究问题")
+          : t("项目记忆");
   const disabled =
     item.mode === "project"
       ? !item.value.name.trim()
@@ -172,14 +173,16 @@ export function ResearchEditor({
         </DialogHeader>
         {item.mode === "delete" ? (
           <p className="text-sm wrap-anywhere">
-            删除「{item.value.name}」及其研究问题和记忆？书库里的原文会保留。
+            {t("删除「{{name}}」及其研究问题和记忆？书库里的原文会保留。", {
+              name: item.value.name,
+            })}
           </p>
         ) : item.mode === "project" ? (
           <>
             <Input
               autoFocus
-              placeholder="项目名称"
-              aria-label="项目名称"
+              placeholder={t("项目名称")}
+              aria-label={t("项目名称")}
               maxLength={120}
               value={item.value.name}
               onChange={(e) =>
@@ -187,8 +190,8 @@ export function ResearchEditor({
               }
             />
             <Textarea
-              placeholder="研究目标、比较条件或排除标准"
-              aria-label="研究目标"
+              placeholder={t("研究目标、比较条件或排除标准")}
+              aria-label={t("研究目标")}
               value={item.value.criteria}
               onChange={(e) =>
                 set({
@@ -198,18 +201,18 @@ export function ResearchEditor({
               }
             />
             <div className="flex items-center justify-between gap-2 text-sm">
-              追踪新资料
+              {t("追踪新资料")}
               <WorkbenchSelect
-                label="监听分类"
+                label={t("监听分类")}
                 value={item.value.folder || ""}
                 options={[
-                  ["", "不监听"],
+                  ["", t("不监听")],
                   ...folders.map((f) => [f, f] as const),
                   ...(item.value.folder && !folders.includes(item.value.folder)
                     ? [
                         [
                           item.value.folder,
-                          item.value.folder + "（分类不存在）",
+                          item.value.folder + t("（分类不存在）"),
                         ] as const,
                       ]
                     : []),
@@ -221,13 +224,17 @@ export function ResearchEditor({
             </div>
             {item.value.folder && (
               <p className="text-xs text-muted-foreground">
-                先检查分类内已有的论文，之后自动检查新增论文。确认后才会加入项目。
+                {t(
+                  "先检查分类内已有的论文，之后自动检查新增论文。确认后才会加入项目。",
+                )}
               </p>
             )}
-            <div className="text-sm">项目资料 · {chosen.length} / 32</div>
+            <div className="text-sm">
+              {t("项目资料")} · {chosen.length} / 32
+            </div>
             <Input
-              aria-label="搜索资料"
-              placeholder="搜索标题、作者或标签"
+              aria-label={t("搜索资料")}
+              placeholder={t("搜索标题、作者或标签")}
               value={query}
               onChange={(e) => filter(e.target.value)}
             />
@@ -254,7 +261,7 @@ export function ResearchEditor({
                   />
                   <span className="truncate">
                     {documents.find((d) => d.id === id)?.title ||
-                      "已移除的资料"}
+                      t("已移除的资料")}
                   </span>
                 </label>
               ))}
@@ -275,15 +282,17 @@ export function ResearchEditor({
               )}
             {item.mode === "memory" && item.includeDocument && (
               <p className="text-sm">
-                保存后将《
-                {documents.find((d) => d.id === item.includeDocument)?.title}
-                》加入项目。
+                {t("保存后将《{{title}}》加入项目。", {
+                  title:
+                    documents.find((d) => d.id === item.includeDocument)
+                      ?.title ?? "",
+                })}
               </p>
             )}
             {item.mode === "question" && (
               <Input
-                aria-label="跟踪词"
-                placeholder="跟踪词，用逗号分隔，留空匹配问题原句"
+                aria-label={t("跟踪词")}
+                placeholder={t("跟踪词，用逗号分隔，留空匹配问题原句")}
                 maxLength={120}
                 value={item.value.terms || ""}
                 onChange={(e) =>
@@ -299,12 +308,16 @@ export function ResearchEditor({
               !existing &&
               memories.length > 0 && (
                 <WorkbenchSelect
-                  label="保存方式"
+                  label={t("保存方式")}
                   value={item.value.id}
                   options={[
-                    [edit.value.id, "存成新证据"],
+                    [edit.value.id, t("存成新证据")],
                     ...memories.map(
-                      (m) => [m.id, "修订 · " + m.text.slice(0, 35)] as const,
+                      (m) =>
+                        [
+                          m.id,
+                          t("修订") + " · " + m.text.slice(0, 35),
+                        ] as const,
                     ),
                   ]}
                   onChange={(id) =>
@@ -322,8 +335,8 @@ export function ResearchEditor({
             {item.mode === "memory" &&
               memories.some((m) => m.id === item.value.id) && (
                 <Input
-                  aria-label="修订原因"
-                  placeholder="修订原因（选填）"
+                  aria-label={t("修订原因")}
+                  placeholder={t("修订原因（选填）")}
                   value={item.value.reason || ""}
                   onChange={(e) =>
                     set({
@@ -340,10 +353,10 @@ export function ResearchEditor({
                 </blockquote>
               ) : (
                 <WorkbenchSelect
-                  label="记忆类型"
+                  label={t("记忆类型")}
                   options={[
-                    ["rule", "研究约定"],
-                    ["hypothesis", "假设"],
+                    ["rule", t("研究约定")],
+                    ["hypothesis", t("假设")],
                   ]}
                   value={item.value.kind}
                   onChange={(kind) =>
@@ -352,7 +365,7 @@ export function ResearchEditor({
                 />
               ))}
             {item.mode === "question" && item.value.text.length > 500 && (
-              <p role="alert">请把问题精简到 500 字以内</p>
+              <p role="alert">{t("请把问题精简到 500 字以内")}</p>
             )}
             <Textarea
               autoFocus
@@ -360,8 +373,8 @@ export function ResearchEditor({
               maxLength={item.mode === "question" ? 500 : 4000}
               placeholder={
                 item.mode === "question"
-                  ? "想持续跟进什么问题？"
-                  : "写下自己的判断和适用条件"
+                  ? t("想持续跟进什么问题？")
+                  : t("写下自己的判断和适用条件")
               }
               value={item.value.text}
               onChange={(e) =>
@@ -388,11 +401,11 @@ export function ResearchEditor({
               disabled={busy}
               onClick={() => (confirm ? remove?.() : confirmRemoval(true))}
             >
-              {confirm ? "确认删除" : "删除"}
+              {confirm ? t("确认删除") : t("删除")}
             </Button>
           )}
           <Button variant="outline" disabled={busy} onClick={close}>
-            取消
+            {t("取消")}
           </Button>
           <Button
             disabled={busy || disabled}
@@ -400,10 +413,10 @@ export function ResearchEditor({
             onClick={() => submit(item)}
           >
             {item.mode === "delete"
-              ? "确认删除"
+              ? t("确认删除")
               : item.mode === "memory" && item.value.id !== edit.value.id
-                ? "确认修订"
-                : "保存"}
+                ? t("确认修订")
+                : t("保存")}
           </Button>
         </DialogFooter>
       </DialogContent>
