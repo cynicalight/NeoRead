@@ -1,12 +1,15 @@
 package neoread
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // textFixture is a parsed two-page paper with a page number, a figure and one
@@ -265,4 +268,44 @@ func TestLibrarySearchReusesTextAndTracksSourceChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	search("ABC", 0)
+}
+
+func TestLibrarySearchCancelsWhileWaitingForTranslations(t *testing.T) {
+	s := textFixture(t)
+	d, err := s.Store.Document("doc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := s.Store.DB
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	waiting := db.Stats().WaitCount
+	result := make(chan error, 1)
+	coverage := &librarySearchCoverage{}
+	go func() {
+		_, err := s.searchLibrary(ctx, []Document{d}, searchTerms("Oze"), 0, 10, coverage)
+		result <- err
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for db.Stats().WaitCount == waiting {
+		if time.Now().After(deadline) {
+			t.Fatal("translation query never waited for the connection")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) || coverage.Failed != 0 {
+			t.Fatalf("canceled PDF search: %v, coverage: %+v", err, coverage)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("search did not return before releasing the connection")
+	}
 }

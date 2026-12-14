@@ -267,6 +267,9 @@ func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []str
 			return nil, err
 		}
 		text, err := s.searchText(ctx, d)
+		if canceled := ctx.Err(); canceled != nil {
+			return nil, canceled
+		}
 		if coverage != nil {
 			coverage.Scanned++
 			if err != nil {

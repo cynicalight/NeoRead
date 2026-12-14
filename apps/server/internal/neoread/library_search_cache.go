@@ -100,6 +100,10 @@ func (s *Server) searchText(ctx context.Context, d Document) (documentText, erro
 		return s.readDocumentText(d, true)
 	}
 	key, translated, err := s.searchTextKey(ctx, d.ID)
+	// A canceled translation query must not start another, uncancellable read.
+	if canceled := ctx.Err(); canceled != nil {
+		return documentText{}, canceled
+	}
 	if err != nil {
 		return s.readDocumentText(d, true)
 	}
