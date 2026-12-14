@@ -122,6 +122,11 @@ it("waits for note writes and reports discarded notes without blocking close", a
   await expect(close()).rejects.toThrow("read failed");
   pending.value = true;
   vi.mocked(flushPaperNotes)
+    .mockRejectedValueOnce(new Error("write failed"))
+    .mockImplementationOnce(async () => { pending.value = false; });
+  await expect(close()).resolves.toBeUndefined();
+  pending.value = true;
+  vi.mocked(flushPaperNotes)
     .mockRejectedValueOnce(new Error("offline"))
     .mockRejectedValueOnce(new Error("still offline"));
   await expect(close()).rejects.toThrow("still offline");

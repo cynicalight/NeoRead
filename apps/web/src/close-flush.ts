@@ -37,8 +37,8 @@ export function installCloseFlush() {
       (result) => result.status === "rejected",
     );
     if (failed?.status === "rejected") throw failed.reason;
-    // A failed first read leaves no draft for a second flush to retry.
-    let noteFailure = results[1];
+    // Retry a retained draft. A failed initial read leaves nothing to retry.
+    let noteFailure = hasPendingPaperNotes() ? undefined : results[1];
     // Editing can continue while progress/settings requests are in flight.
     try {
       await flushPaperNotes();
@@ -48,7 +48,7 @@ export function installCloseFlush() {
       noteFailure = { status: "rejected", reason: error };
     }
     if (takePaperNoteSaveWarning()) return { noteSaveDiscarded: true };
-    if (noteFailure.status === "rejected") throw noteFailure.reason;
+    if (noteFailure?.status === "rejected") throw noteFailure.reason;
   });
   return () => {
     window.removeEventListener("pagehide", flush);
