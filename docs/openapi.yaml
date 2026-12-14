@@ -6572,6 +6572,24 @@
                 },
             },
         },
+      "/api/workbench/activity": {
+        "get": {
+          "summary": "Running and unseen completed Workbench turns, newest first",
+          "responses": {
+            "200": {
+              "description": "Active inbox entries",
+              "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/WorkbenchActivity" } } } }
+            }
+          }
+        }
+      },
+      "/api/workbench/activity/{run}": {
+        "delete": {
+          "summary": "Mark a completed Workbench turn as viewed without deleting its history",
+          "parameters": [{ "in": "path", "name": "run", "required": true, "schema": { "type": "string" } }],
+          "responses": { "204": { "description": "No unseen completion for this run" } }
+        }
+      },
       "/api/workbench/artifacts": {
         "get": {
           "summary": "List local output metadata without loading payloads",
@@ -7978,6 +7996,20 @@
                 "type": "string",
                 "format": "date-time"
               }
+            }
+          },
+          "WorkbenchActivity": {
+            "type": "object",
+            "required": ["runId", "sessionId", "questionId", "title", "workspace", "directory", "startedAt", "completed"],
+            "properties": {
+              "runId": { "type": "string" },
+              "sessionId": { "type": "string" },
+              "questionId": { "type": "string" },
+              "title": { "type": "string" },
+              "workspace": { "type": "string" },
+              "directory": { "type": "string" },
+              "startedAt": { "type": "string", "format": "date-time" },
+              "completed": { "type": "boolean" }
             }
           },
           "WorkbenchArtifact": {

@@ -2,7 +2,9 @@ import {
   lazy,
   Suspense,
   useCallback,
+  use,
   useEffect,
+  useEffectEvent,
   useId,
   useMemo,
   useRef,
@@ -102,6 +104,7 @@ import {
   type WorkbenchThreadTarget,
 } from "./workbench-delivery";
 import { t } from "../i18n";
+import { ActivityContext, useViewedTask } from "./workbench-activity";
 import "./workbench.css";
 
 const MessageMarkdown = lazy(() =>
@@ -312,6 +315,15 @@ export function LiveWorkbench({
     }
   }, [active, session, current?.latestRun?.id, current?.latestRun?.status]);
   const threadTarget = view.kind === "thread" ? view.target : undefined;
+  const activity = use(ActivityContext);
+  const requestedTask = activity?.target;
+  const refreshActivity = activity?.refresh;
+  useViewedTask(
+    threadHost,
+    active && !requestedTask && chat.loaded && !loadError ? session?.sessionId : undefined,
+    chat.messages,
+    threadTarget,
+  );
   const targetMessageId =
     threadTarget?.messageId ??
     (threadTarget?.chatRunId
@@ -371,6 +383,9 @@ export function LiveWorkbench({
   const busy =
     preparing || chat.busy || current?.latestRun?.status === "running";
   const pendingRunId = chat.pending?.run?.id;
+  useEffect(() => {
+    if (pendingRunId) refreshActivity?.();
+  }, [pendingRunId, chat.busy, refreshActivity]);
   const scheduledRun =
     !!pendingRunId &&
     sessionRuns.data?.some((run) => run.chatRunId === pendingRunId);
@@ -868,6 +883,13 @@ export function LiveWorkbench({
       toast.error(errorMessage(error));
     }
   };
+  const followTask = useEffectEvent((target: WorkbenchThreadTarget) => {
+    activity?.setTarget(undefined);
+    void openThreadTarget(target);
+  });
+  useEffect(() => {
+    if (active && requestedTask) followTask(requestedTask);
+  }, [active, requestedTask]);
   const books = documents.filter((d) => d.library === "books").length;
   const confirmLabel =
     confirmation?.kind === "archive" ? t("归档所有会话") : t("移除工作区");

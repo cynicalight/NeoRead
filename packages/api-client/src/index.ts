@@ -66,6 +66,7 @@ import type {
 } from "@neoread/core";
 let sessionToken = "";
 export type CustomPrompt = { id: string; description: string; prompt: string };
+export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];
 export type SkillSummary = components["schemas"]["SkillSummary"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
 export function configureAPI(token: string) {
@@ -973,6 +974,12 @@ export const api = {
     ),
   removeChatWorkspace: (id: string) =>
     request<{ ok: boolean }>(`/api/chat-workspaces/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  workbenchActivity: (signal?: AbortSignal) =>
+    request<WorkbenchActivity[]>("/api/workbench/activity", { signal }),
+  dismissWorkbenchActivity: (runId: string) =>
+    request<undefined>(`/api/workbench/activity/${encodeURIComponent(runId)}`, {
       method: "DELETE",
     }),
   workbenchArtifacts: (signal?: AbortSignal) =>

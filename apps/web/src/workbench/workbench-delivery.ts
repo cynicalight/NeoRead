@@ -1,5 +1,5 @@
 import { t, locale } from "../i18n";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "@neoread/api";
 import type { WorkbenchArtifact, WorkbenchAutomationRun } from "@neoread/core";
 
@@ -89,7 +89,7 @@ export function useWorkbenchFeed<T>(
   return {
     data: feed?.key === key ? feed?.data : undefined,
     error: feed?.key === key ? feed?.error : undefined,
-    refresh: () => setRevision((value) => value + 1),
+    refresh: useCallback(() => setRevision((value) => value + 1), []),
   };
 }
 

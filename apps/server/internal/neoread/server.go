@@ -261,6 +261,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/chat-workspaces/{workspace}", s.renameChatWorkspace)
 	mux.HandleFunc("POST /api/chat-workspaces/{workspace}/archive-sessions", s.archiveChatWorkspaceSessions)
 	mux.HandleFunc("DELETE /api/chat-workspaces/{workspace}", s.removeChatWorkspace)
+	mux.HandleFunc("GET /api/workbench/activity", s.listWorkbenchActivity)
+	mux.HandleFunc("DELETE /api/workbench/activity/{run}", s.dismissWorkbenchActivity)
 	mux.HandleFunc("GET /api/workbench/artifacts", s.listWorkbenchArtifacts)
 	mux.HandleFunc("POST /api/workbench/artifacts", s.saveWorkbenchArtifact)
 	mux.HandleFunc("GET /api/workbench/artifacts/{artifact}", s.getWorkbenchArtifact)
