@@ -242,3 +242,54 @@ func TestJoinTranslationParagraphsTrimmedScopeKeepsBlockers(t *testing.T) {
 		t.Fatalf("adjacent pair must still join inside a scope: %+v", paragraphs)
 	}
 }
+
+// A joined group re-enters a batch while one member is still pending. The
+// completed member's translation must survive a failed re-run through the
+// replacement snapshot, instead of being lost when the group is reset to
+// running.
+func TestTranslationJoinedGroupFailureKeepsCompletedMember(t *testing.T) {
+	s, p, m := translationFixture(t)
+	m.Blocks[0].Bounds = pdfPageBounds{X: 0.08, Y: 0.78, Width: 0.4, Height: 0.12}
+	m.Blocks[0].Text = "First sentence here. Second sentence begins in this block and"
+	m.Blocks[1].Bounds = pdfPageBounds{X: 0.52, Y: 0.08, Width: 0.4, Height: 0.12}
+	m.Blocks[1].Text = "continues into the next block. Third sentence follows."
+	data, _ := json.Marshal(m)
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	first := newTranslation(m.Blocks[0])
+	first.Status = "complete"
+	first.Sentences = []TranslationSentence{
+		{Source: "First sentence here.", Target: "第一句。"},
+		{Source: "Second sentence begins in this block and continues into the next block.", Target: "第二句。"},
+	}
+	if err := s.saveTranslation("doc", first); err != nil {
+		t.Fatal(err)
+	}
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeAPIReply(w, "这不是 JSONL 输出")
+	}))
+	defer provider.Close()
+	configureTranslationTest(t, s, provider.URL)
+	if err := s.processTranslation(context.Background(), &p); err != nil {
+		t.Fatal(err)
+	}
+	var body string
+	if err := s.Store.DB.QueryRow("SELECT body FROM translation_previous WHERE document_id='doc' AND block_id=? AND source_hash=?", first.BlockID, first.SourceHash).Scan(&body); err != nil {
+		t.Fatalf("completed member lost its replacement snapshot: %v", err)
+	}
+	items, err := s.visibleTranslations("doc", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.BlockID != first.BlockID {
+			continue
+		}
+		if len(item.Sentences) != 2 || item.Sentences[1].Target != "第二句。" {
+			t.Fatalf("completed member's translation was lost: %+v", item)
+		}
+		return
+	}
+	t.Fatal("completed member row missing")
+}
