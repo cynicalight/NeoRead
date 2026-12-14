@@ -297,3 +297,51 @@ it.each([false, true])("matches PDF ligatures with ligature anchors=%s, preservi
     sourceOffset += source.replace(/\s/g, "").length;
   }
 });
+
+it("highlights a sentence saved whole in the first of two split blocks", async () => {
+  // The layout split this sentence across two column blocks; its
+  // translation row lives in the first block alone (#400), so matching
+  // must extend into the following block's text.
+  const left: PDFBlock = {
+    id: "left",
+    page: 1,
+    label: "text",
+    text: "The model relies on",
+    bounds: { x: 0.05, y: 0.6, width: 0.4, height: 0.2 },
+  };
+  const right: PDFBlock = {
+    id: "right",
+    page: 1,
+    label: "text",
+    text: "attention mechanisms.",
+    bounds: { x: 0.55, y: 0.05, width: 0.4, height: 0.2 },
+  };
+  page.innerHTML =
+    '<div class="textLayer"><span>The model relies on</span><span>attention mechanisms.</span></div>';
+  const spans = page.querySelectorAll("span");
+  spans[0].getBoundingClientRect = () => new DOMRect(50, 600, 400, 20);
+  spans[1].getBoundingClientRect = () => new DOMRect(550, 50, 400, 20);
+  const nav2 = new PDFReadingNavigation(
+    host,
+    { getPageView: () => ({ div: page }) } as unknown as PDFViewer,
+    async () =>
+      ({
+        getViewport: () => ({ width: 1000, height: 1000, transform: [] }),
+        getTextContent: async () => ({ items: [], styles: {} }),
+      }) as unknown as PDFPageProxy,
+    () => [left, right],
+    { location: vi.fn(), selection: vi.fn() },
+  );
+  await nav2.focusPassages([
+    {
+      blockId: "left",
+      sources: ["The model relies on attention mechanisms."],
+      sourceOffset: 0,
+    },
+  ]);
+  const normalize = (s: string) => s.replace(/[\s\u00ad]/g, "");
+  const marked = markedText().map(normalize).join("");
+  expect(marked).toContain("Themodelrelieson");
+  expect(marked).toContain("attentionmechanisms.");
+  nav2.destroy();
+});
