@@ -1,6 +1,7 @@
 import type { PDFBlock, ReaderTheme, TranslationBlock } from "@neoread/core";
 import { Languages, RotateCcw, Sigma, Table2 } from "lucide-react";
 import type { ReactNode } from "react";
+import { t } from "../i18n";
 
 /** Blocks shown as their original instead of a translation. */
 export const preservedLabels = [
@@ -59,7 +60,7 @@ export function paragraphTools(
     )
       tools.push({
         action: "convert",
-        label: status === "failed" ? "重试公式" : "识别公式",
+        label: status === "failed" ? t("重试公式") : t("识别公式"),
         icon: <Sigma />,
       });
     return tools;
@@ -71,12 +72,12 @@ export function paragraphTools(
   if (conversion && !conversion.markdown && !tableOriginal) {
     const converting = block.caption?.trim() ? conversion.status : status;
     if (converting === "failed")
-      tools.push({ action: "convert", label: "重试表格", icon: <Table2 /> });
+      tools.push({ action: "convert", label: t("重试表格"), icon: <Table2 /> });
     else if (
       (converting !== "pending" && converting !== "running") ||
       (paused && converting === "pending")
     )
-      tools.push({ action: "convert", label: "识别表格", icon: <Table2 /> });
+      tools.push({ action: "convert", label: t("识别表格"), icon: <Table2 /> });
   }
   const asset =
     !!block.image ||
@@ -86,10 +87,14 @@ export function paragraphTools(
   if (status === "complete" || status === "failed")
     tools.push({
       action: "translate",
-      label: "重新翻译此段",
+      label: t("重新翻译此段"),
       icon: <RotateCcw />,
     });
   else if (status === "idle" || halted)
-    tools.push({ action: "translate", label: "翻译此段", icon: <Languages /> });
+    tools.push({
+      action: "translate",
+      label: t("翻译此段"),
+      icon: <Languages />,
+    });
   return tools;
 }

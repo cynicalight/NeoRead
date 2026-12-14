@@ -9,6 +9,7 @@ import {
   type SimulationLinkDatum,
   type SimulationNodeDatum,
 } from "d3-force";
+import { t } from "../i18n";
 import { conferenceVenue } from "./conferences";
 import { creatorName, paperCreators } from "./format";
 
@@ -54,7 +55,7 @@ export function buildPaperGraph(
   const nodes: PaperGraphNode[] = papers.map((document) => ({
     id: paperId(document.id),
     kind: "paper",
-    label: document.title || "未命名论文",
+    label: document.title || t("未命名论文"),
     document,
   }));
   const edges: PaperGraphEdge[] = [];

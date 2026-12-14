@@ -14,6 +14,7 @@ import type { PaperGraphNode, PaperGraphRelation } from "./graph";
 import "./paper-graph.css";
 import { reducedMotion, subscribeMotion } from "../motion";
 import { displayTitleTranslation } from "../library";
+import { t } from "../i18n";
 
 function labelWidth(label: string) {
   let width = 0;
@@ -22,10 +23,18 @@ function labelWidth(label: string) {
 }
 
 const labels: Record<PaperGraphRelation | "paper", string> = {
-  paper: "论文",
-  author: "作者",
-  venue: "出处",
-  manual: "手动关联",
+  get paper() {
+    return t("论文");
+  },
+  get author() {
+    return t("作者");
+  },
+  get venue() {
+    return t("出处");
+  },
+  get manual() {
+    return t("手动关联");
+  },
 };
 
 export function PaperGraph({
@@ -199,7 +208,12 @@ export function PaperGraph({
         for (const paper of graph.adjacency.get(id)!) {
           if (paper === currentNode.id) continue;
           const descriptions = related.get(paper) ?? new Set<string>();
-          descriptions.add(`${labels[node.kind]} · ${node.label}`);
+          descriptions.add(
+            t("{{kind}} · {{label}}", {
+              kind: labels[node.kind],
+              label: node.label,
+            }),
+          );
           related.set(paper, descriptions);
         }
     }
@@ -404,7 +418,7 @@ export function PaperGraph({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="搜索图谱"
+            aria-label={t("搜索图谱")}
             aria-expanded={exploring || !!currentNode}
             onClick={() => {
               if (exploring || currentNode) {
@@ -418,18 +432,18 @@ export function PaperGraph({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="缩小图谱"
+            aria-label={t("缩小图谱")}
             onClick={() => zoom(1 / 1.25)}
           >
             <Minus aria-hidden="true" />
           </Button>
-          <output ref={zoomOutput} aria-label="图谱缩放">
+          <output ref={zoomOutput} aria-label={t("图谱缩放")}>
             100%
           </output>
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="放大图谱"
+            aria-label={t("放大图谱")}
             onClick={() => zoom(1.25)}
           >
             <Plus aria-hidden="true" />
@@ -437,7 +451,7 @@ export function PaperGraph({
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="复位图谱"
+            aria-label={t("复位图谱")}
             onClick={reset}
           >
             <Maximize aria-hidden="true" />
@@ -582,8 +596,21 @@ export function PaperGraph({
                       "--node-size": `${nodeSize(node)}px`,
                     } as CSSProperties
                   }
-                  title={translated ? `${node.label}\n${translated}` : node.label}
-                  aria-label={`${labels[node.kind]}：${node.label}${translated ? `，译名：${translated}` : ""}`}
+                  title={
+                    translated ? `${node.label}\n${translated}` : node.label
+                  }
+                  aria-label={
+                    translated
+                      ? t("{{kind}}：{{label}}，译名：{{translated}}", {
+                          kind: labels[node.kind],
+                          label: node.label,
+                          translated,
+                        })
+                      : t("{{kind}}：{{label}}", {
+                          kind: labels[node.kind],
+                          label: node.label,
+                        })
+                  }
                   data-bilingual={!!translated || undefined}
                   aria-pressed={current === node.id}
                   data-labelled={visibleLabels.get(node.id)}
@@ -658,16 +685,16 @@ export function PaperGraph({
             })}
           </div>
           {!graph.nodes.length && (
-            <p className="paper-graph-empty">当前筛选中没有论文</p>
+            <p className="paper-graph-empty">{t("当前筛选中没有论文")}</p>
           )}
         </div>
-        <aside className="paper-graph-inspector" aria-label="图谱文字视图">
-          <label htmlFor={inputId}>搜索图谱</label>
+        <aside className="paper-graph-inspector" aria-label={t("图谱文字视图")}>
+          <label htmlFor={inputId}>{t("搜索图谱")}</label>
           <Input
             id={inputId}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="论文、作者或出处"
+            placeholder={t("论文、作者或出处")}
           />
           {currentNode && (
             <div className="paper-graph-current">
@@ -682,7 +709,7 @@ export function PaperGraph({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="清除图谱聚焦"
+                aria-label={t("清除图谱聚焦")}
                 onClick={() => {
                   setHub("");
                   setQuery("");
@@ -696,7 +723,11 @@ export function PaperGraph({
             </div>
           )}
           <h3>
-            {terms.length ? "搜索结果" : currentNode ? "相关论文" : "全部论文"}{" "}
+            {terms.length
+              ? t("搜索结果")
+              : currentNode
+                ? t("相关论文")
+                : t("全部论文")}{" "}
             <span>{list.length}</span>
           </h3>
           <ul className="paper-graph-results" role="list">
@@ -718,7 +749,7 @@ export function PaperGraph({
                   )}
                   <small>
                     {related.has(node.id) && !terms.length
-                      ? [...related.get(node.id)!].join("；")
+                      ? [...related.get(node.id)!].join(t("；"))
                       : labels[node.kind]}
                   </small>
                 </Button>
@@ -726,7 +757,7 @@ export function PaperGraph({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-label={`打开论文：${node.label}`}
+                    aria-label={t("打开论文：{{title}}", { title: node.label })}
                     onClick={() => onOpen(node.document!)}
                   >
                     <ExternalLink aria-hidden="true" />
@@ -738,10 +769,10 @@ export function PaperGraph({
           {!list.length && (
             <p className="paper-graph-no-results">
               {terms.length
-                ? "未找到匹配节点"
+                ? t("未找到匹配节点")
                 : currentNode
-                  ? "没有当前已启用类型的关联"
-                  : "暂无论文"}
+                  ? t("没有当前已启用类型的关联")
+                  : t("暂无论文")}
             </p>
           )}
           {currentNode?.document && (
@@ -750,17 +781,21 @@ export function PaperGraph({
               size="sm"
               onClick={() => onOpen(currentNode.document!)}
             >
-              打开选中论文
+              {t("打开选中论文")}
             </Button>
           )}
         </aside>
       </div>
       <div className="paper-graph-caption">
         <span id={hintId}>
-          {graph.nodes.filter((node) => node.kind === "paper").length} 篇论文 ·{" "}
-          {graph.edges.length} 条关系
+          {t("{{papers}} 篇论文 · {{relations}} 条关系", {
+            papers: graph.nodes.filter((node) => node.kind === "paper").length,
+            relations: graph.edges.length,
+          })}
           <span className="sr-only">
-            。拖动节点调整关系，拖动空白平移，滚轮缩放，方向键移动聚焦节点
+            {t(
+              "。拖动节点调整关系，拖动空白平移，滚轮缩放，方向键移动聚焦节点",
+            )}
           </span>
         </span>
         <span className="paper-graph-legend">
@@ -769,12 +804,12 @@ export function PaperGraph({
             data-kind="paper"
             aria-hidden="true"
           />
-          论文 · 关联越多越大
+          {t("论文 · 关联越多越大")}
         </span>
         <div
           className="paper-graph-legend-toggles"
           role="group"
-          aria-label="图谱关系类型"
+          aria-label={t("图谱关系类型")}
         >
           {(["author", "venue", "manual"] as const).map((kind) => (
             <Button
@@ -784,7 +819,11 @@ export function PaperGraph({
               size="xs"
               className="paper-graph-legend-toggle"
               aria-pressed={filters[kind]}
-              title={`${filters[kind] ? "隐藏" : "显示"}${labels[kind]}关系`}
+              title={
+                filters[kind]
+                  ? t("隐藏{{kind}}关系", { kind: labels[kind] })
+                  : t("显示{{kind}}关系", { kind: labels[kind] })
+              }
               onClick={() =>
                 setFilters((previous) => ({
                   ...previous,

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { readPDFOutline } from "./readers/pdf-outline";
 import { buildNavigation } from "./navigation-model";
 import type { Document } from "@neoread/core";
@@ -33,7 +34,7 @@ export async function annotatedPDFBlob(
     const response = await fetch(publicationURL(doc.id, "original.pdf"), {
       signal,
     });
-    if (!response.ok) throw new Error("原文读取失败，请重试");
+    if (!response.ok) throw new Error(t("原文读取失败，请重试"));
     return response.blob();
   }
   const [messages, blocks] = await Promise.all([

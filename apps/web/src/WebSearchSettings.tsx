@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useId, useRef, useState } from "react";
 import type { WebSearchConfig } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
@@ -75,7 +76,7 @@ export function WebSearchSettings({
           hasKey: !!next.key || next.hasKey,
         };
         setError("");
-      } else setError("联网设置保存失败，请重试。");
+      } else setError(t("联网设置保存失败，请重试。"));
       setPending((n) => n - 1);
       return ok;
     });
@@ -123,12 +124,12 @@ export function WebSearchSettings({
   return (
     <section aria-labelledby={`${id}-title`} aria-busy={pending > 0}>
       <h3 id={`${id}-title`} className="mb-3 text-sm font-medium">
-        联网搜索
+        {t("联网搜索")}
       </h3>
       <div className="space-y-3">
         <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2">
           <label id={`${id}-provider`} className="text-sm">
-            搜索 API
+            {t("搜索 API")}
           </label>
           <Tabs
             value={provider || "off"}
@@ -140,7 +141,7 @@ export function WebSearchSettings({
           >
             <TabsList aria-labelledby={`${id}-provider`} className="w-full">
               <TabsTrigger value="off" disabled={disabled}>
-                关闭
+                {t("关闭")}
               </TabsTrigger>
               <TabsTrigger value="deepseek" disabled={disabled}>
                 DeepSeek
@@ -153,7 +154,7 @@ export function WebSearchSettings({
           {provider === "deepseek" && (
             <>
               <label htmlFor={`${id}-url`} className="text-sm">
-                API 地址
+                {t("API 地址")}
               </label>
               <Input
                 id={`${id}-url`}
@@ -188,10 +189,10 @@ export function WebSearchSettings({
                 autoComplete="off"
                 placeholder={
                   value?.hasKey && !addressChanged
-                    ? "已保存，留空保持不变"
+                    ? t("已保存，留空保持不变")
                     : provider === "keenable"
-                      ? "可选，用于提高限额"
-                      : "填写此搜索服务的 API Key"
+                      ? t("可选，用于提高限额")
+                      : t("填写此搜索服务的 API Key")
                 }
               />
             </>
@@ -200,12 +201,14 @@ export function WebSearchSettings({
         {provider && (
           <p className="text-xs leading-5 text-muted-foreground">
             {provider === "keenable"
-              ? "Keenable 无需 API Key 即可搜索和读取网页，Key 仅用于提高限额。"
+              ? t(
+                  "Keenable 无需 API Key 即可搜索和读取网页，Key 仅用于提高限额。",
+                )
               : needsNewKey
-                ? "地址已更改，填写此服务的 API Key 后自动保存。"
+                ? t("地址已更改，填写此服务的 API Key 后自动保存。")
                 : !value?.hasKey && !key
-                  ? "填写搜索 API Key 后自动启用。"
-                  : "联网搜索与聊天模型分开配置，互不影响。"}
+                  ? t("填写搜索 API Key 后自动启用。")
+                  : t("联网搜索与聊天模型分开配置，互不影响。")}
           </p>
         )}
         {value?.hasKey && (
@@ -234,7 +237,7 @@ export function WebSearchSettings({
                 });
               }}
             >
-              移除 API Key
+              {t("移除 API Key")}
             </Button>
           </div>
         )}

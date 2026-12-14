@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "@neoread/api";
+import { t } from "./i18n";
 
 export interface LocalQuota {
   remaining?: number;
@@ -33,7 +34,7 @@ export function useLocalQuota(open: boolean, nonce: number) {
     for (const provider of providers)
       api.agentQuota(provider, controller.signal).then(
         (next) => settle(provider, next),
-        () => settle(provider, { error: "额度查询失败，请重试" }),
+        () => settle(provider, { error: t("额度查询失败，请重试") }),
       );
     return () => controller.abort();
   }, [open, nonce]);

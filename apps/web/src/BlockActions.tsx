@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useSyncExternalStore, type ReactNode } from "react";
 import { Expand, MessageSquarePlus, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
@@ -106,16 +107,16 @@ export function BlockActions<Block extends { image?: string }>({
       ))}
       {shared &&
         block.image &&
-        action("note", "批注此图", <MessageSquarePlus />)}
+        action("note", t("批注此图"), <MessageSquarePlus />)}
+      {shared && noted && action("removeNote", t("删除批注"), <Trash2 />)}
       {shared &&
-        noted &&
-        action("removeNote", "删除批注", <Trash2 />)}
-      {shared && block.image && action("preview", "放大查看原图", <Expand />)}
+        block.image &&
+        action("preview", t("放大查看原图"), <Expand />)}
       {shared && (
         <CopyButton
           data-block-action="copy"
           variant="secondary"
-          label={block.image ? "复制图片" : "复制此段"}
+          label={block.image ? t("复制图片") : t("复制此段")}
           onCopy={(event) => {
             event.stopPropagation();
             // The host copies asynchronously and reports failures itself.
@@ -127,7 +128,7 @@ export function BlockActions<Block extends { image?: string }>({
       {shared &&
         action(
           "explain",
-          block.image ? "AI 解释此图" : "询问 AI 此段",
+          block.image ? t("AI 解释此图") : t("询问 AI 此段"),
           <Sparkles />,
         )}
     </div>

@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { $inputRule, $node, $prose, $remark, $view } from "@milkdown/kit/utils";
 import { InputRule } from "@milkdown/kit/prose/inputrules";
 import {
@@ -123,8 +124,8 @@ export function paperNoteMath(onEdit?: (request: MathEditRequest) => void) {
       renderMath(node, dom);
       dom.tabIndex = 0;
       dom.setAttribute("role", "button");
-      dom.setAttribute("aria-label", "编辑公式");
-      dom.title = "点击编辑公式";
+      dom.setAttribute("aria-label", t("编辑公式"));
+      dom.title = t("点击编辑公式");
       const open = () => {
         if (!onEdit || destroyed) return;
         let expected = node.attrs.value;

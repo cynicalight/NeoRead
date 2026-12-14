@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@neoread/ui/components/button";
 import { RadioGroup, RadioGroupItem } from "@neoread/ui/components/radio-group";
 import { Input } from "@neoread/ui/components/input";
+import { t } from "../i18n";
 
 type Candidate = { path: string; name: string };
 export function EndNoteSourcePicker({
@@ -31,7 +32,7 @@ export function EndNoteSourcePicker({
     cancel.current = stop;
     if (!desktop?.findEndNoteLibraries) {
       setPhase("manual");
-      setMessage("请填写 EndNote 文献库在本机的位置。");
+      setMessage(t("请填写 EndNote 文献库在本机的位置。"));
       return stop;
     }
     const manual = (message: string) => {
@@ -41,7 +42,7 @@ export function EndNoteSourcePicker({
       setPhase("manual");
     };
     timer = setTimeout(
-      () => manual("未找到 EndNote 文献库，请手动选择或填写位置。"),
+      () => manual(t("未找到 EndNote 文献库，请手动选择或填写位置。")),
       10_000,
     );
     void desktop.findEndNoteLibraries(id).then(
@@ -55,11 +56,11 @@ export function EndNoteSourcePicker({
           );
           setPhase("found");
         } else {
-          setMessage("未找到 EndNote 文献库，请手动选择或填写位置。");
+          setMessage(t("未找到 EndNote 文献库，请手动选择或填写位置。"));
           setPhase("manual");
         }
       },
-      () => manual("无法自动搜索，请手动选择或填写 EndNote 文献库位置。"),
+      () => manual(t("无法自动搜索，请手动选择或填写 EndNote 文献库位置。")),
     );
     return stop;
   }, []);
@@ -84,13 +85,13 @@ export function EndNoteSourcePicker({
         <>
           <div role="status" className="flex items-center gap-2 text-sm">
             <progress
-              aria-label="正在搜索 EndNote 文献库"
+              aria-label={t("正在搜索 EndNote 文献库")}
               className="h-2 w-16"
             />
-            正在搜索 EndNote 文献库，最多 10 秒…
+            {t("正在搜索 EndNote 文献库，最多 10 秒…")}
           </div>
           <Button variant="outline" onClick={manual}>
-            手动选择位置
+            {t("手动选择位置")}
           </Button>
         </>
       ) : (
@@ -109,11 +110,13 @@ export function EndNoteSourcePicker({
           {phase === "found" ? (
             <>
               <p className="text-sm">
-                找到 {candidates.length} 个 EndNote 文献库，请确认要使用的库。
+                {t("找到 {{count}} 个 EndNote 文献库，请确认要使用的库。", {
+                  count: candidates.length,
+                })}
               </p>
               <RadioGroup
                 className="max-h-52 overflow-y-auto"
-                aria-label="EndNote 文献库"
+                aria-label={t("EndNote 文献库")}
                 value={path}
                 onValueChange={(value) => setPath(String(value))}
                 disabled={busy}
@@ -144,20 +147,20 @@ export function EndNoteSourcePicker({
                 disabled={busy}
                 onClick={manual}
               >
-                选择其他位置
+                {t("选择其他位置")}
               </Button>
             </>
           ) : (
             <>
               <label htmlFor="endnote-path" className="text-sm font-medium">
-                EndNote 文献库位置
+                {t("EndNote 文献库位置")}
               </label>
               <Input
                 id="endnote-path"
                 value={path}
                 disabled={busy}
                 onChange={(e) => setPath(e.target.value)}
-                placeholder=".enl 文件、.enlp 文件包或所在目录"
+                placeholder={t(".enl 文件、.enlp 文件包或所在目录")}
               />
               {window.neoreadDesktop?.chooseEndNoteLibrary && (
                 <div className="flex gap-2">
@@ -167,7 +170,7 @@ export function EndNoteSourcePicker({
                     disabled={busy}
                     onClick={() => void choose(false)}
                   >
-                    选择文献库
+                    {t("选择文献库")}
                   </Button>
                   <Button
                     type="button"
@@ -175,18 +178,19 @@ export function EndNoteSourcePicker({
                     disabled={busy}
                     onClick={() => void choose(true)}
                   >
-                    选择目录
+                    {t("选择目录")}
                   </Button>
                 </div>
               )}
             </>
           )}
           <p className="text-xs text-muted-foreground">
-            先在 EndNote 中保存修改并完全退出，再确认文献库。扫描不会修改
-            EndNote 数据。
+            {t(
+              "先在 EndNote 中保存修改并完全退出，再确认文献库。扫描不会修改 EndNote 数据。",
+            )}
           </p>
           <Button type="submit" disabled={busy || !path.trim()}>
-            {busy ? "扫描中…" : "使用这个文献库"}
+            {busy ? t("扫描中…") : t("使用这个文献库")}
           </Button>
         </form>
       )}

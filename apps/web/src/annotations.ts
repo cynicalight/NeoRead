@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type {
   Annotation,
   DocumentLocation,
@@ -65,14 +66,41 @@ export function documentOrder(a: Annotation, b: Annotation) {
 
 /** Default highlight colors; the first is the color of older marks. */
 export const highlightColors: HighlightColor[] = [
-  { value: "#e6b94c", label: "黄色" },
-  { value: "#6cc58c", label: "绿色" },
-  { value: "#5b9fe8", label: "蓝色" },
-  { value: "#e8746b", label: "红色" },
+  {
+    value: "#e6b94c",
+    get label() {
+      return t("黄色");
+    },
+  },
+  {
+    value: "#6cc58c",
+    get label() {
+      return t("绿色");
+    },
+  },
+  {
+    value: "#5b9fe8",
+    get label() {
+      return t("蓝色");
+    },
+  },
+  {
+    value: "#e8746b",
+    get label() {
+      return t("红色");
+    },
+  },
 ];
 export const MAX_HIGHLIGHT_COLORS = 8;
 /** Colors marks may carry from earlier palettes, so they keep their names. */
-const retiredColors: HighlightColor[] = [{ value: "#a985e0", label: "紫色" }];
+const retiredColors: HighlightColor[] = [
+  {
+    value: "#a985e0",
+    get label() {
+      return t("紫色");
+    },
+  },
+];
 
 /** The user's palette, or the defaults when it is unset or empty. */
 export const highlightPalette = (
@@ -85,7 +113,7 @@ export const colorLabel = (
 ) =>
   [...palette, ...highlightColors, ...retiredColors].find(
     (c) => c.value.toLowerCase() === color.toLowerCase(),
-  )?.label || "其他颜色";
+  )?.label || t("其他颜色");
 
 export const validHighlightColor = (value: string) =>
   /^#[0-9a-f]{6}$/i.test(value);

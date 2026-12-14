@@ -17,6 +17,7 @@ import {
   visibleColumns,
   type TableColumn,
 } from "./columns";
+import { t } from "../i18n";
 
 /** Drag and keyboard reordering for the paper table headers. */
 export function usePaperColumns(prefs: PaperLibraryPreferences) {
@@ -83,8 +84,8 @@ export function usePaperColumns(prefs: PaperLibraryPreferences) {
       variant="ghost"
       size="xs"
       className="paper-table-sort cursor-grab"
-      aria-label={`移动${tableColumnLabel(column)}列`}
-      title="拖动排序；Tab 聚焦列名后按 ← / → 移动"
+      aria-label={t("移动{{column}}列", { column: tableColumnLabel(column) })}
+      title={t("拖动排序；Tab 聚焦列名后按 ← / → 移动")}
       draggable
       onClick={(event) => {
         event.stopPropagation();

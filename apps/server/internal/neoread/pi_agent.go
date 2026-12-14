@@ -655,9 +655,10 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 	}
 	if useLibrary && workbench && !automation {
-		plan := libraryFolderPlanTool
-		request.Tools = append(request.Tools, map[string]any{"name": plan.Name, "description": plan.Description, "schema": plan.Schema})
-		request.System += libraryFolderPlanInstructions
+		for _, plan := range []documentToolDefinition{libraryFolderPlanTool, libraryDeletionPlanTool} {
+			request.Tools = append(request.Tools, map[string]any{"name": plan.Name, "description": plan.Description, "schema": plan.Schema})
+		}
+		request.System += libraryFolderPlanInstructions + "\n书库删除只可用 library_plan_deletions 拟定。删除分类和把论文移入回收站是独立的操作；提交方案后只说明待用户确认，不要绕过确认。"
 		d := workbenchArtifactTool
 		request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		request.System += "\n当用户委托调研、对比或要求交付报告时，核查资料后用 present_artifact 的 markdown 参数提交可独立阅读的完整报告，写明结论、依据、引用和必要的局限。正式交付时设 publish=true，NeoRead 会在本轮成功完成后将报告保存到「产出」，不需要再询问用户确认；用户要求先出草稿、等待审阅或不要保存时，不设 publish。收到修改意见时，以对话里已有的报告为基础按意见修改，提交修订后的完整 Markdown，而不只是列出改动；不要把修订描述成覆盖了已保存的产出。随后简短说明已提交的内容，不重复粘贴报告，不要在运行完成前声称已保存。普通问答不用此工具。用户明确要求呈现已有工作区文件时可用 path。"

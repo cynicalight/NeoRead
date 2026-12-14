@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -34,8 +35,8 @@ export function MigrationConfirmation() {
     if (!window.neoreadMigration) {
       setPreviewResult(
         confirmed
-          ? "预览：已确认迁移，未操作数据。"
-          : "预览：已跳过迁移，将继续启动。",
+          ? t("预览：已确认迁移，未操作数据。")
+          : t("预览：已跳过迁移，将继续启动。"),
       );
       return;
     }
@@ -53,20 +54,20 @@ export function MigrationConfirmation() {
         <AlertDialogContent showCloseButton={!pending}>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {resume ? "继续迁移 Reader 数据？" : "迁移 Reader 数据？"}
+              {resume ? t("继续迁移 Reader 数据？") : t("迁移 Reader 数据？")}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              请先退出旧版 Reader。
+              {t("请先退出旧版 Reader。")}
               {resume
-                ? "上次迁移还未完成，确认后将继续把数据复制到 NeoRead。"
-                : "发现旧版 Reader 的书库和配置，确认后会复制到 NeoRead。"}
+                ? t("上次迁移还未完成，确认后将继续把数据复制到 NeoRead。")
+                : t("发现旧版 Reader 的书库和配置，确认后会复制到 NeoRead。")}
               <br />
-              原有数据会完整保留。你也可以先跳过，之后再在设置中迁移。
+              {t("原有数据会完整保留。你也可以先跳过，之后再在设置中迁移。")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter variant="action">
             <AlertDialogAction disabled={pending} onClick={() => decide(true)}>
-              {resume ? "继续迁移" : "迁移并启动"}
+              {resume ? t("继续迁移") : t("迁移并启动")}
             </AlertDialogAction>
           </AlertDialogFooter>
           {previewResult && (

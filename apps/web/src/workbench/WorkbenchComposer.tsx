@@ -15,6 +15,7 @@ import {
   ToggleGroupItem,
 } from "@neoread/ui/components/toggle-group";
 import { LibraryIcon, libraryModes } from "../LibraryModeSwitcher";
+import { t } from "../i18n";
 import { ModelSelector } from "../ModelSelector";
 import { WorkspacePermissionPicker } from "../chat/WorkspacePermissionPicker";
 import { pickedStyle } from "../picked";
@@ -43,11 +44,12 @@ export function WorkbenchScopePicker({
       value={value}
       onValueChange={(next) => {
         const libraries = next.filter(
-          (library): library is LibraryMode => library === "books" || library === "papers",
+          (library): library is LibraryMode =>
+            library === "books" || library === "papers",
         );
         if (libraries.length) onChange(libraries);
       }}
-      aria-label="资料库范围"
+      aria-label={t("资料库范围")}
     >
       {(["books", "papers"] as const).map((library) => (
         <ToggleGroupItem
@@ -110,7 +112,8 @@ export function WorkbenchComposer({
         !chooserOpen ||
         document.deletedAt ||
         !draft.libraries.includes(document.library)
-      ) continue;
+      )
+        continue;
       if (terms.length) {
         const text =
           `${document.title} ${document.author} ${document.tags.join(" ")}`.toLocaleLowerCase();
@@ -138,13 +141,14 @@ export function WorkbenchComposer({
   };
   const hasPrompt = !!draft.prompt.trim();
   const sendable = canSend && !busy && hasPrompt;
-  const enterAction = hasPrompt && (busy ? onSendInstruction : sendable ? onSend : undefined);
+  const enterAction =
+    hasPrompt && (busy ? onSendInstruction : sendable ? onSend : undefined);
 
   return (
     <div className="chat-compose workbench-compose">
       {selectedIds.size > 0 && (
         <ul
-          aria-label="已指定文档"
+          aria-label={t("已指定文档")}
           className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto"
         >
           {Array.from(selectedIds, (id) => {
@@ -153,7 +157,7 @@ export function WorkbenchComposer({
               document &&
               !document.deletedAt &&
               draft.libraries.includes(document.library);
-            const title = document?.title || "已移除文档";
+            const title = document?.title || t("已移除文档");
             return (
               <li key={id} className="min-w-0 max-w-full">
                 <Button
@@ -161,14 +165,14 @@ export function WorkbenchComposer({
                   variant="secondary"
                   size="xs"
                   className="max-w-full rounded-full"
-                  aria-label={`移除《${title}》`}
+                  aria-label={t("移除《{{title}}》", { title })}
                   disabled={busy}
                   onClick={() => toggleDocument(id)}
                 >
                   {available && <LibraryIcon library={document.library} />}
                   <span className="truncate">
                     {title}
-                    {document && !available && "（不可用）"}
+                    {document && !available && t("（不可用）")}
                   </span>
                   <X />
                 </Button>
@@ -180,7 +184,7 @@ export function WorkbenchComposer({
       <Textarea
         rows={2}
         value={draft.prompt}
-        aria-label="输入消息"
+        aria-label={t("输入消息")}
         placeholder={placeholder}
         onChange={(event) => onChange({ ...draft, prompt: event.target.value })}
         onCompositionEnd={(event) => {
@@ -230,8 +234,8 @@ export function WorkbenchComposer({
                   variant="ghost"
                   size="icon-sm"
                   className="rounded-full"
-                  aria-label="指定文档"
-                  title="指定书或论文（可选）"
+                  aria-label={t("指定文档")}
+                  title={t("指定书或论文（可选）")}
                   disabled={busy}
                 />
               }
@@ -245,12 +249,12 @@ export function WorkbenchComposer({
               className="w-72 max-w-[calc(100vw-2rem)]"
             >
               <PopoverTitle>
-                指定文档（最多 {workbenchDocumentLimit} 份）
+                {t("指定文档（最多 {{limit}} 份）", { limit: workbenchDocumentLimit })}
               </PopoverTitle>
               <Input
                 ref={search}
-                aria-label="搜索文档"
-                placeholder="搜索标题、作者或标签"
+                aria-label={t("搜索文档")}
+                placeholder={t("搜索标题、作者或标签")}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
               />
@@ -258,7 +262,7 @@ export function WorkbenchComposer({
                 <div
                   className="grid max-h-52 gap-0.5 overflow-y-auto"
                   role="group"
-                  aria-label="可选文档"
+                  aria-label={t("可选文档")}
                 >
                   {matches.map((document) => (
                     <Button
@@ -289,7 +293,9 @@ export function WorkbenchComposer({
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground" role="status">
-                  {terms.length ? "没有匹配的文档" : "所选资料库中没有文档"}
+                  {terms.length
+                    ? t("没有匹配的文档")
+                    : t("所选资料库中没有文档")}
                 </p>
               )}
             </PopoverContent>
@@ -302,7 +308,7 @@ export function WorkbenchComposer({
               type="button"
               size="icon-sm"
               className="shrink-0 rounded-full"
-              aria-label="停止生成"
+              aria-label={t("停止生成")}
               onClick={onCancel}
             >
               <Square />
@@ -312,7 +318,7 @@ export function WorkbenchComposer({
               type="button"
               size="icon-sm"
               className="shrink-0 rounded-full"
-              aria-label="发送"
+              aria-label={t("发送")}
               disabled={!sendable}
               onClick={onSend}
             >

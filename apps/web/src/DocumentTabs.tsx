@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { reducedMotion } from "./motion";
 import { useEffect, useRef, useState } from "react";
 import { Plus, RotateCcw, X, Check, ChevronDown } from "lucide-react";
@@ -127,7 +128,9 @@ export function DocumentTabs({
       void refreshLibrary().catch((e) => toast.error(e.message));
     } catch (error) {
       toast.error(
-        `阅读进度保存失败，暂未关闭标签页：${(error as Error).message}`,
+        t("阅读进度保存失败，暂未关闭标签页：{{message}}", {
+          message: (error as Error).message,
+        }),
       );
     } finally {
       pendingClose.current = false;
@@ -250,9 +253,7 @@ export function DocumentTabs({
     update();
     element.addEventListener("scroll", update, { passive: true });
     const observer =
-      typeof ResizeObserver === "undefined"
-        ? null
-        : new ResizeObserver(update);
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(update);
     observer?.observe(element);
     for (const child of element.children) observer?.observe(child);
     return () => {
@@ -299,15 +300,15 @@ export function DocumentTabs({
         <TabsList
           variant="line"
           className="document-tabs-list"
-          aria-label="标签页"
+          aria-label={t("标签页")}
         >
           <TabsTrigger
             id="reader-library-tab"
             value="library"
             aria-controls="reader-library-panel"
             className="document-library-tab"
-            aria-label={`返回${library.short}`}
-            title={`返回${library.short}`}
+            aria-label={t("返回{{name}}", { name: library.short })}
+            title={t("返回{{name}}", { name: library.short })}
           >
             <LibraryIcon library={mode} className="size-3.5" />
           </TabsTrigger>
@@ -363,7 +364,9 @@ export function DocumentTabs({
                     className="document-tab-close"
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={`关闭标签页：${doc.title}`}
+                    aria-label={t("关闭标签页：{{title}}", {
+                      title: doc.title,
+                    })}
                     disabled={closing}
                     onClick={(event) => {
                       if (event.detail)
@@ -379,7 +382,7 @@ export function DocumentTabs({
                     disabled={closing}
                     onClick={() => requestClose([doc.id])}
                   >
-                    关闭标签页
+                    {t("关闭标签页")}
                   </ContextMenuItem>
                   <ContextMenuItem
                     disabled={closing || tabs.length < 2}
@@ -387,31 +390,31 @@ export function DocumentTabs({
                       requestClose(tabIds.filter((id) => id !== doc.id))
                     }
                   >
-                    关闭其他标签页
+                    {t("关闭其他标签页")}
                   </ContextMenuItem>
                   <ContextMenuItem
                     disabled={closing || index === tabs.length - 1}
                     onClick={() => requestClose(tabIds.slice(index + 1))}
                   >
-                    关闭右侧标签页
+                    {t("关闭右侧标签页")}
                   </ContextMenuItem>
                   <ContextMenuSeparator />
                   {window.neoreadDesktop?.showDocumentFile && (
                     <ContextMenuItem onClick={() => revealFile(doc)}>
                       {window.neoreadDesktop.platform === "darwin"
-                        ? "在 Finder 中显示"
-                        : "在文件夹中显示"}
+                        ? t("在 Finder 中显示")
+                        : t("在文件夹中显示")}
                     </ContextMenuItem>
                   )}
                   <ContextMenuItem onClick={() => setExporting(doc)}>
-                    导出…
+                    {t("导出…")}
                   </ContextMenuItem>
                   <ContextMenuSeparator />
                   <ContextMenuItem
                     disabled={closing || !closedTabGroups.length}
                     onClick={reopen}
                   >
-                    重新打开关闭的标签页
+                    {t("重新打开关闭的标签页")}
                   </ContextMenuItem>
                 </ContextMenuContent>
               </ContextMenu>
@@ -425,18 +428,18 @@ export function DocumentTabs({
                   value="workbench"
                   id="reader-workbench-tab"
                   aria-controls="reader-workbench-panel"
-                  aria-label="工作台"
-                  title="工作台"
+                  aria-label={t("工作台")}
+                  title={t("工作台")}
                   className="document-tab-trigger"
                 >
                   <WorkbenchMascot size={16} />
-                  <span>工作台</span>
+                  <span>{t("工作台")}</span>
                 </TabsTrigger>
                 <Button
                   className="document-tab-close"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label="关闭工作台"
+                  aria-label={t("关闭工作台")}
                   onClick={dismissWorkbench}
                 >
                   <X className="size-3" />
@@ -447,8 +450,8 @@ export function DocumentTabs({
               <Button
                 variant="ghost"
                 size="icon-sm"
-                aria-label="打开其他文档"
-                title="打开其他文档"
+                aria-label={t("打开其他文档")}
+                title={t("打开其他文档")}
                 onClick={onNew}
               >
                 <Plus />
@@ -459,8 +462,10 @@ export function DocumentTabs({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label="标签页列表"
-                      title={`已打开 ${tabs.length} 份文档`}
+                      aria-label={t("标签页列表")}
+                      title={t("已打开 {{count}} 份文档", {
+                        count: tabs.length,
+                      })}
                     />
                   }
                 >
@@ -483,7 +488,9 @@ export function DocumentTabs({
                         library={doc.library}
                         className="size-3.5 text-muted-foreground"
                       />
-                      <span className="min-w-0 flex-1 truncate">{doc.title}</span>
+                      <span className="min-w-0 flex-1 truncate">
+                        {doc.title}
+                      </span>
                       {activeReader?.id === doc.id && (
                         <Check className="size-3.5" />
                       )}
@@ -495,7 +502,7 @@ export function DocumentTabs({
                       aria-current={workbenchActive ? "page" : undefined}
                     >
                       <WorkbenchMascot size={16} />
-                      <span className="flex-1">工作台</span>
+                      <span className="flex-1">{t("工作台")}</span>
                       {workbenchActive && <Check className="size-3.5" />}
                     </DropdownMenuItem>
                   )}
@@ -505,7 +512,7 @@ export function DocumentTabs({
                     onClick={reopen}
                   >
                     <RotateCcw className="size-3.5" />
-                    重新打开关闭的标签页
+                    {t("重新打开关闭的标签页")}
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     variant="destructive"
@@ -513,7 +520,7 @@ export function DocumentTabs({
                     onClick={() => requestClose(tabIds)}
                   >
                     <X className="size-3.5" />
-                    关闭所有标签页
+                    {t("关闭所有标签页")}
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -521,10 +528,7 @@ export function DocumentTabs({
           </div>
         </TabsList>
         {/* The active reader portals its controls here. */}
-        <div
-          id="document-tabbar-actions"
-          className="document-tabbar-actions"
-        />
+        <div id="document-tabbar-actions" className="document-tabbar-actions" />
       </Tabs>
       <AlertDialog
         open={!!confirming}
@@ -537,20 +541,22 @@ export function DocumentTabs({
           <AlertDialogHeader>
             <AlertDialogTitle>
               {warning?.blocked
-                ? "暂时无法关闭标签页"
+                ? t("暂时无法关闭标签页")
                 : targets.length > 1
-                  ? `关闭这 ${targets.length} 个标签页？`
-                  : "关闭这个标签页？"}
+                  ? t("关闭这 {{count}} 个标签页？", { count: targets.length })
+                  : t("关闭这个标签页？")}
             </AlertDialogTitle>
             <AlertDialogDescription>
               <span className="mb-2 block">
                 {targets
                   .slice(0, 3)
-                  .map((doc) => `《${doc.title}》`)
-                  .join("、")}
-                {targets.length > 3 ? `等 ${targets.length} 份文档` : ""}
+                  .map((doc) => t("《{{title}}》", { title: doc.title }))
+                  .join(t("、"))}
+                {targets.length > 3
+                  ? t("等 {{count}} 份文档", { count: targets.length })
+                  : ""}
               </span>
-              {warning?.message ?? "阅读记录和对话不会丢失。"}
+              {warning?.message ?? t("阅读记录和对话不会丢失。")}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {!warning?.blocked && (
@@ -562,7 +568,7 @@ export function DocumentTabs({
                   if (confirming) void finishClose(confirming, true);
                 }}
               >
-                关闭标签页
+                {t("关闭标签页")}
               </AlertDialogAction>
             </AlertDialogFooter>
           )}

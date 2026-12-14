@@ -1,5 +1,10 @@
 import { useId, useRef, useState, type RefObject } from "react";
-import { api, RequestError, type SkillDraft, type SkillSummary } from "@neoread/api";
+import {
+  api,
+  RequestError,
+  type SkillDraft,
+  type SkillSummary,
+} from "@neoread/api";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,6 +24,7 @@ import {
 } from "@neoread/ui/components/dialog";
 import { Input } from "@neoread/ui/components/input";
 import { Textarea } from "@neoread/ui/components/textarea";
+import { t } from "../i18n";
 
 export function CreateSkillDialog({
   draft,
@@ -38,7 +44,8 @@ export function CreateSkillDialog({
   const [error, setError] = useState("");
   const savingRef = useRef(false);
   const validName = /^[a-z0-9-]{1,64}$/.test(fields.name);
-  const valid = validName && !!fields.description.trim() && !!fields.body.trim();
+  const valid =
+    validName && !!fields.description.trim() && !!fields.body.trim();
   const save = async (overwrite: boolean) => {
     if (savingRef.current || !valid) return;
     savingRef.current = true;
@@ -51,7 +58,9 @@ export function CreateSkillDialog({
         !overwrite && failure instanceof RequestError && failure.status === 409;
       setConflict(exists);
       if (!exists)
-        setError(failure instanceof Error ? failure.message : "无法保存技能。");
+        setError(
+          failure instanceof Error ? failure.message : t("无法保存技能。"),
+        );
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -71,7 +80,7 @@ export function CreateSkillDialog({
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl"
       >
         <DialogHeader>
-          <DialogTitle>创建技能</DialogTitle>
+          <DialogTitle>{t("创建技能")}</DialogTitle>
         </DialogHeader>
         <form
           className="grid gap-3"
@@ -81,7 +90,7 @@ export function CreateSkillDialog({
           }}
         >
           <label className="grid gap-1.5 text-sm">
-            名称
+            {t("名称")}
             <Input
               value={fields.name}
               maxLength={64}
@@ -95,11 +104,14 @@ export function CreateSkillDialog({
               }}
             />
           </label>
-          <p id={`${id}-name-hint`} className="-mt-2 text-xs text-muted-foreground">
-            最多 64 个小写字母、数字或连字符
+          <p
+            id={`${id}-name-hint`}
+            className="-mt-2 text-xs text-muted-foreground"
+          >
+            {t("最多 64 个小写字母、数字或连字符")}
           </p>
           <label className="grid gap-1.5 text-sm">
-            描述
+            {t("描述")}
             <Input
               value={fields.description}
               disabled={saving}
@@ -110,7 +122,7 @@ export function CreateSkillDialog({
             />
           </label>
           <label className="grid gap-1.5 text-sm">
-            正文
+            {t("正文")}
             <Textarea
               value={fields.body}
               disabled={saving}
@@ -128,7 +140,7 @@ export function CreateSkillDialog({
           )}
           <DialogFooter variant="action">
             <Button type="submit" disabled={!valid || saving}>
-              保存技能
+              {t("保存技能")}
             </Button>
           </DialogFooter>
         </form>
@@ -140,14 +152,19 @@ export function CreateSkillDialog({
         >
           <AlertDialogContent size="sm" showCloseButton={!saving}>
             <AlertDialogHeader>
-              <AlertDialogTitle>覆盖技能？</AlertDialogTitle>
+              <AlertDialogTitle>{t("覆盖技能？")}</AlertDialogTitle>
               <AlertDialogDescription>
-                技能「{fields.name}」已存在。覆盖后将替换原有内容。
+                {t("技能「{{name}}」已存在。覆盖后将替换原有内容。", {
+                  name: fields.name,
+                })}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter variant="action">
-              <AlertDialogAction disabled={saving} onClick={() => void save(true)}>
-                覆盖
+              <AlertDialogAction
+                disabled={saving}
+                onClick={() => void save(true)}
+              >
+                {t("覆盖")}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

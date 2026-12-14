@@ -23,15 +23,21 @@ import {
   type CitationStyle,
 } from "./citation";
 import { usePaperUI } from "./state";
+import { t } from "../i18n";
 
 const quick: CitationStyle[] = ["gb7714", "apa", "bibtex"];
 
 export async function copyCitations(docs: Document[], style: CitationStyle) {
   try {
     const text = await formatCitations(docs, style);
-    await copyText(text, `已复制 ${citationStyles[style].label} 引用`);
+    await copyText(
+      text,
+      t("已复制 {{style}} 引用", { style: citationStyles[style].label }),
+    );
   } catch (e) {
-    toast.error(`无法生成引用：${(e as Error).message}`);
+    toast.error(
+      t("无法生成引用：{{message}}", { message: (e as Error).message }),
+    );
   }
 }
 
@@ -56,17 +62,17 @@ export function CitationMenuItems({
       {quick.map((style) => (
         <Item key={style} onClick={() => void copyCitations(docs, style)}>
           <Copy />
-          复制 {citationStyles[style].label}
+          {t("复制 {{style}}", { style: citationStyles[style].label })}
         </Item>
       ))}
       {docs.length === 1 && (
         <Item
           onClick={() =>
-            void copyText(titleAndLink(docs[0]), "已复制标题和链接")
+            void copyText(titleAndLink(docs[0]), t("已复制标题和链接"))
           }
         >
           <Link />
-          复制标题和链接
+          {t("复制标题和链接")}
         </Item>
       )}
       <Separator />
@@ -74,12 +80,14 @@ export function CitationMenuItems({
         onClick={() =>
           exportCitations(
             docs,
-            docs.length === 1 ? docs[0].title : `${docs.length} 篇论文`,
+            docs.length === 1
+              ? docs[0].title
+              : t("{{count}} 篇论文", { count: docs.length }),
           )
         }
       >
         <Download />
-        导出引用…
+        {t("导出引用…")}
       </Item>
     </>
   );
@@ -87,7 +95,7 @@ export function CitationMenuItems({
   if (kind === "dropdown")
     return (
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger>引用</DropdownMenuSubTrigger>
+        <DropdownMenuSubTrigger>{t("引用")}</DropdownMenuSubTrigger>
         <DropdownMenuSubContent className="w-48">
           {items}
         </DropdownMenuSubContent>
@@ -95,7 +103,7 @@ export function CitationMenuItems({
     );
   return (
     <ContextMenuSub>
-      <ContextMenuSubTrigger>引用</ContextMenuSubTrigger>
+      <ContextMenuSubTrigger>{t("引用")}</ContextMenuSubTrigger>
       <ContextMenuSubContent className="w-48">{items}</ContextMenuSubContent>
     </ContextMenuSub>
   );
