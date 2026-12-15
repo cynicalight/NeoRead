@@ -27,10 +27,14 @@ const seatbelt = `(version 1)
 (allow file-write* (subpath (param "TMP")))
 (if (string=? (param "WRITE") "yes") (allow file-write* (subpath (param "WORK"))))
 (allow network-outbound (remote ip "*:*"))
-(allow network-outbound (remote unix-socket (path "/private/var/run/mDNSResponder")))
+; Darwin's resolver uses both the DNS configuration service and DNS-SD.
+; Match the socket as a pathname, including the /var alias on older macOS.
+(allow network-outbound (literal "/private/var/run/mDNSResponder") (literal "/var/run/mDNSResponder"))
 (allow mach-lookup
   (global-name "com.apple.system.opendirectoryd.libinfo")
   (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+  (global-name "com.apple.dnssd.service")
   (global-name "com.apple.trustd.agent")
   (global-name "com.apple.trustd"))
 (allow file-read* (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf")

@@ -4,6 +4,8 @@ package workspaceshell
 
 import (
 	"errors"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,6 +64,35 @@ printf '%s' '第二行'`
 	}
 	if _, err := root.Stat("marker"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("executed partial script", err)
+	}
+}
+
+// DNS needs local IPC on macOS, but that exception must not allow a shell
+// to reach unrelated host services. Use an existing socket, not a missing one.
+func TestNativeResolverIsolation(t *testing.T) {
+	native(t)
+	root, library := fixture(t)
+	dir, err := os.MkdirTemp("", "ipc-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "s")
+	listener, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	command := fmt.Sprintf(`python3 -c 'import socket,sys
+try:
+    socket.socket(socket.AF_UNIX).connect(sys.argv[1])
+except (PermissionError,FileNotFoundError):
+    print("isolated")
+else:
+    raise AssertionError("host socket accessible")' %q`, path)
+	result, err := (Policy{}).Run(t.Context(), root, library, command, 10*time.Second)
+	if err != nil || result.ExitCode != 0 || strings.TrimSpace(result.Output) != "isolated" {
+		t.Fatalf("host IPC: %+v %v", result, err)
 	}
 }
 
