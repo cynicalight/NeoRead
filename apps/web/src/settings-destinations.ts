@@ -131,7 +131,7 @@ export const settingsDestinations: SettingsDestination[] = [
     get title() {
       return t("批注浮窗");
     },
-    keywords: "annotation 右键 选中 浮窗 透明度",
+    keywords: "annotation 右键 选中 浮窗 透明度 划词 工具 tools 提问",
   },
   {
     id: "settings-table-columns",
@@ -150,20 +150,12 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "语言 language 翻译 translation 首语言 primary",
   },
   {
-    id: "settings-document-context",
-    tab: "reading",
-    get title() {
-      return t("对话阅读长度");
-    },
-    keywords: "context token 上下文",
-  },
-  {
     id: "settings-reading-interaction",
     tab: "reading",
     get title() {
       return t("阅读交互");
     },
-    keywords: "重排 reflow 复制 copy 悬停 hover 点击聚焦 focus",
+    keywords: "阅读模式 图标 icon 重排 reflow 复制 copy 悬停 hover 点击聚焦 focus",
   },
   {
     id: "settings-ocr",
@@ -180,14 +172,6 @@ export const settingsDestinations: SettingsDestination[] = [
       return t("GPU 加速");
     },
     keywords: "gpu 显卡 加速 acceleration webgpu cpu 解析",
-  },
-  {
-    id: "settings-layout",
-    tab: "reading",
-    get title() {
-      return t("图片识别");
-    },
-    keywords: "layout 版面 解析 子图 置信度 图片",
   },
   {
     id: "settings-formula",

@@ -1,5 +1,18 @@
 import { t } from "../i18n";
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import {
+  use,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
+import {
+  Popover,
+  PopoverTrigger,
+  PopoverContent,
+} from "@neoread/ui/components/popover";
+import { ActivityContext } from "./workbench-activity";
+import { WorkbenchTaskList } from "./WorkbenchActivity";
 import { Button } from "@neoread/ui/components/button";
 import { cn } from "@neoread/ui/lib/utils";
 import { WorkbenchMascot, type WorkbenchMascotStatus } from "./WorkbenchMascot";
@@ -39,6 +52,18 @@ export function WorkbenchLauncher({
   className?: string;
 }) {
   const [hint, setHint] = useState(false);
+  const activity = use(ActivityContext);
+  const running = activity?.data?.some((item) => !item.completed);
+  const unseen = activity?.data?.some((item) => item.completed);
+  const face = status ?? (running ? "thinking" : unseen ? "notify" : "idle");
+  const description = [
+    running && t("正在运行"),
+    unseen && t("已完成未查看"),
+    t("拖动或按方向键移动，双击打开工作台"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const [panel, setPanel] = useState(false);
   const [position, setPosition] = useState<Point>();
   const [dragging, setDragging] = useState(false);
   const launcher = useRef<HTMLDivElement>(null);
@@ -66,6 +91,7 @@ export function WorkbenchLauncher({
   const hideHint = () => {
     window.clearTimeout(timer.current);
     setHint(false);
+    setPanel(false);
   };
   const open = () => {
     firstPointerClick.current = false;
@@ -125,75 +151,110 @@ export function WorkbenchLauncher({
         }
       }
     >
-      {hint && (
-        <div
-          role="status"
-          className={cn(
-            "pointer-events-none absolute w-max max-w-[min(16rem,45vw)] rounded-xl bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg ring-1 ring-foreground/10",
-            position && position.x < window.innerWidth / 2
-              ? "left-0"
-              : "right-0",
-            position && position.y < 80 ? "top-full mt-2" : "bottom-full mb-2",
-          )}
-        >
-          {message}
-        </div>
-      )}
-      <Button
-        type="button"
-        variant="ghost"
-        className={cn(
-          "size-16 touch-none select-none rounded-2xl p-0 hover:bg-transparent [-webkit-app-region:no-drag]",
-          dragging
-            ? "cursor-grabbing"
-            : "cursor-grab motion-safe:transition-transform motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95",
-        )}
-        aria-label={t("工作台快捷入口")}
-        title={t("拖动或按方向键移动，双击打开工作台")}
-        onPointerDown={startDrag}
-        onPointerMove={moveDrag}
-        onPointerUp={(event) => {
-          moveDrag(event);
-          stopDrag(event);
-        }}
-        onPointerCancel={stopDrag}
-        onLostPointerCapture={stopDrag}
-        onKeyDown={(event) => {
-          const direction = moveKeys[event.key];
-          if (!direction || event.altKey || event.ctrlKey || event.metaKey)
-            return;
-          const rect = launcher.current?.getBoundingClientRect();
-          if (!rect) return;
-          event.preventDefault();
-          hideHint();
-          setPosition(
-            place(
-              rect.left + direction[0],
-              rect.top + direction[1],
-              rect.width,
-              rect.height,
-            ),
-          );
-        }}
-        onClick={(event) => {
-          if (!event.detail)
-            open(); // Keyboard or assistive technology.
-          else if (!suppressPointerClick.current && event.detail === 1) {
-            firstPointerClick.current = true;
-            window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(
-              () => setHint((visible) => !visible),
-              220,
-            );
-          }
-        }}
-        onDoubleClick={() => {
-          if (!suppressPointerClick.current && firstPointerClick.current)
-            open();
+      <Popover
+        open={(panel || hint) && !dragging}
+        onOpenChange={(next, details) => {
+          if (details.reason === "trigger-press" || dragging) return;
+          if (next) setPanel(true);
+          else hideHint();
         }}
       >
-        <WorkbenchMascot className="size-16" status={status} />
-      </Button>
+        <PopoverTrigger
+          openOnHover
+          delay={180}
+          closeDelay={220}
+          render={
+            <Button
+              type="button"
+              variant="ghost"
+              className={cn(
+                "size-16 touch-none select-none rounded-2xl p-0 hover:bg-transparent [-webkit-app-region:no-drag]",
+                dragging
+                  ? "cursor-grabbing"
+                  : "cursor-grab motion-safe:transition-transform motion-safe:hover:-translate-y-0.5 motion-safe:active:scale-95",
+              )}
+              aria-label={t("工作台快捷入口")}
+              aria-description={description}
+              onFocus={(event) => {
+                if (event.currentTarget.matches(":focus-visible"))
+                  setPanel(true);
+              }}
+              onPointerDown={startDrag}
+              onPointerMove={moveDrag}
+              onPointerUp={(event) => {
+                moveDrag(event);
+                stopDrag(event);
+              }}
+              onPointerCancel={stopDrag}
+              onLostPointerCapture={stopDrag}
+              onKeyDown={(event) => {
+                const direction = moveKeys[event.key];
+                if (
+                  !direction ||
+                  event.altKey ||
+                  event.ctrlKey ||
+                  event.metaKey
+                )
+                  return;
+                const rect = launcher.current?.getBoundingClientRect();
+                if (!rect) return;
+                event.preventDefault();
+                hideHint();
+                setPosition(
+                  place(
+                    rect.left + direction[0],
+                    rect.top + direction[1],
+                    rect.width,
+                    rect.height,
+                  ),
+                );
+              }}
+              onClick={(event) => {
+                if (!event.detail)
+                  open(); // Keyboard or assistive technology.
+                else if (!suppressPointerClick.current && event.detail === 1) {
+                  firstPointerClick.current = true;
+                  window.clearTimeout(timer.current);
+                  timer.current = window.setTimeout(
+                    () => setHint((visible) => !visible),
+                    220,
+                  );
+                }
+              }}
+              onDoubleClick={() => {
+                if (!suppressPointerClick.current && firstPointerClick.current)
+                  open();
+              }}
+            >
+              <WorkbenchMascot className="size-16" status={face} />
+              {unseen && face === "thinking" && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1 right-1 size-2.5 rounded-full bg-primary ring-2 ring-background"
+                />
+              )}
+            </Button>
+          }
+        />
+        <PopoverContent
+          side="top"
+          align="end"
+          initialFocus={false}
+          finalFocus={false}
+          aria-label={t("任务列表")}
+          className="w-80 max-w-[calc(100vw-1rem)] max-h-[min(24rem,var(--available-height))] overflow-y-auto p-1.5"
+        >
+          <WorkbenchTaskList onOpen={open} />
+          {hint && (
+            <p
+              role="status"
+              className="border-t px-2 pt-2 pb-1 text-xs text-muted-foreground"
+            >
+              {message}
+            </p>
+          )}
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }

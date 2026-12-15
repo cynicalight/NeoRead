@@ -8,6 +8,14 @@ import { useReaderStore } from "../store";
 // server caches its answer; the revision here only avoids refetching on every
 // translation progress tick.
 export function useDocumentLanguage(doc: Document, processing?: Processing) {
+  return useDocumentLanguageState(doc, processing) === true;
+}
+
+/** Undefined until the server answers for the current revision. */
+export function useDocumentLanguageState(
+  doc: Document,
+  processing?: Processing,
+): boolean | undefined {
   const language = useReaderStore(
     (state) => state.theme.primaryLanguage ?? "zh",
   );
@@ -37,5 +45,5 @@ export function useDocumentLanguage(doc: Document, processing?: Processing) {
       controller.abort();
     };
   }, [doc.id, language, revision]);
-  return result?.revision === revision && result.same;
+  return result?.revision === revision ? result.same : undefined;
 }

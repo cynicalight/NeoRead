@@ -171,7 +171,7 @@ func OpenStore(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	if _, err = db.Exec(workbenchArtifactSchema + ";\n" + workbenchAutomationSchema); err != nil {
+	if _, err = db.Exec(workbenchArtifactSchema + ";\n" + workbenchAutomationSchema + ";\n" + workbenchActivitySchema); err != nil {
 		db.Close()
 		return nil, err
 	}

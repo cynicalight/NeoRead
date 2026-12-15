@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"regexp"
 	"strings"
@@ -41,22 +42,38 @@ func apiProvider(c APIConnection) Provider {
 
 var chatMessageIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
-func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		WebSearch         *bool           `json:"webSearch"`
-		CompactBeforeSend bool            `json:"compactBeforeSend"`
-		UserMessageID     string          `json:"userMessageId"`
-		Provider          string          `json:"provider"`
-		Prompt            string          `json:"prompt"`
-		Skill             string          `json:"skill"`
-		Context           *string         `json:"context"`
-		ReadingLocation   json.RawMessage `json:"readingLocation"`
-		References        json.RawMessage `json:"references"`
-		Attachments       []string        `json:"attachments"`
-		Libraries         []string        `json:"libraries"`
-		DocumentIDs       []string        `json:"documentIds"`
+type chatRequest struct {
+	CompactBeforeSend bool            `json:"compactBeforeSend"`
+	WebSearch         *bool           `json:"webSearch"`
+	UserMessageID     string          `json:"userMessageId"`
+	Provider          string          `json:"provider"`
+	Prompt            string          `json:"prompt"`
+	Skill             string          `json:"skill"`
+	Context           *string         `json:"context"`
+	ReadingLocation   json.RawMessage `json:"readingLocation"`
+	References        json.RawMessage `json:"references"`
+	Attachments       []string        `json:"attachments"`
+	Libraries         []string        `json:"libraries"`
+	DocumentIDs       []string        `json:"documentIds"`
+	files             []*multipart.FileHeader
+}
+
+func (req chatRequest) message(documentID string, search bool, skill *chatSkill) Message {
+	user := Message{compactBeforeSend: req.CompactBeforeSend, ID: req.UserMessageID, DocumentID: documentID, Role: "user", Content: req.Prompt, WebSearch: search, Context: *req.Context, References: req.References, ReadingLocation: req.ReadingLocation, Libraries: req.Libraries, DocumentIDs: req.DocumentIDs}
+	if skill != nil {
+		user.Skill = skill.name
 	}
-	if !decode(w, r, &req) {
+	return user
+}
+
+func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
+	var req chatRequest
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
+	if !decodeChatRequest(w, r, &req) {
 		return
 	}
 	if req.Context == nil {
@@ -76,44 +93,58 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "问题或上下文长度无效")
 		return
 	}
+	if len(req.files)+len(req.Attachments) > 4 {
+		fail(w, 400, "每次最多添加 4 个附件")
+		return
+	}
+	retry := len(req.Attachments) > 0 && strings.HasPrefix(req.Attachments[len(req.Attachments)-1], "local-")
+	var d Document
 	if r.PathValue("id") == "" {
-		if *req.Context != "" || len(req.Attachments) != 0 || !sameChatJSON(req.ReadingLocation, nil) || !sameChatJSON(req.References, nil) {
+		if *req.Context != "" || (!retry && len(req.Attachments) != 0) || !sameChatJSON(req.ReadingLocation, nil) || !sameChatJSON(req.References, nil) {
 			fail(w, 400, "工作台任务不接受阅读位置、摘录或阅读器附件")
 			return
 		}
-		s.startWorkbenchChat(w, r, req.Provider, req.Prompt, req.UserMessageID, req.Skill, req.WebSearch, req.Libraries, req.DocumentIDs, req.CompactBeforeSend)
-		return
-	}
-	if req.Libraries != nil || req.DocumentIDs != nil {
-		fail(w, 400, "书库范围仅用于工作台任务")
-		return
+		if err := s.validateWorkbenchScope(req.Libraries, req.DocumentIDs); err != nil {
+			fail(w, 400, err.Error())
+			return
+		}
+	} else {
+		if req.Libraries != nil || req.DocumentIDs != nil {
+			fail(w, 400, "书库范围仅用于工作台任务")
+			return
+		}
+		var err error
+		d, err = s.Store.Document(r.PathValue("id"))
+		if err != nil {
+			fail(w, 404, "文档不存在")
+			return
+		}
+		if len(req.ReadingLocation) > 0 && (len(req.ReadingLocation) > 16384 || !validLocation(req.ReadingLocation, d.Type)) {
+			fail(w, 400, "阅读位置无效")
+			return
+		}
+		ctx, finish, err := s.beginDocumentTask(r.Context(), d.ID)
+		if err != nil {
+			fail(w, 409, "文档正在删除")
+			return
+		}
+		defer finish()
+		r = r.WithContext(ctx)
+		if r.PathValue("session") == "" {
+			var defaultID string
+			if s.Store.DB.QueryRow("SELECT id FROM chat_sessions WHERE document_id=? ORDER BY rowid LIMIT 1", d.ID).Scan(&defaultID) == nil {
+				r.SetPathValue("session", defaultID)
+				r.SetPathValue("legacy", "true")
+			}
+		}
 	}
 	skill, ok := s.resolveRequestedSkill(w, r, req.Skill)
 	if !ok {
 		return
 	}
-	d, err := s.Store.Document(r.PathValue("id"))
-	if err != nil {
-		fail(w, 404, "文档不存在")
+	if retry {
+		s.retryFileChat(w, r, d, req, skill)
 		return
 	}
-	if len(req.ReadingLocation) > 0 && (len(req.ReadingLocation) > 16384 || !validLocation(req.ReadingLocation, d.Type)) {
-		fail(w, 400, "阅读位置无效")
-		return
-	}
-	ctx, finish, err := s.beginDocumentTask(r.Context(), d.ID)
-	if err != nil {
-		fail(w, 409, "文档正在删除")
-		return
-	}
-	defer finish()
-	r = r.WithContext(ctx)
-	if r.PathValue("session") == "" {
-		var defaultID string
-		if s.Store.DB.QueryRow("SELECT id FROM chat_sessions WHERE document_id=? ORDER BY rowid LIMIT 1", d.ID).Scan(&defaultID) == nil {
-			r.SetPathValue("session", defaultID)
-			r.SetPathValue("legacy", "true")
-		}
-	}
-	s.chatDocument(w, r, d, req.Provider, req.Prompt, *req.Context, req.References, req.Attachments, req.ReadingLocation, req.UserMessageID, skill, req.WebSearch, req.CompactBeforeSend)
+	s.chatWithAttachments(w, r, d, req, skill)
 }

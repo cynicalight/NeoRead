@@ -411,8 +411,6 @@ export interface ReaderTheme {
   autoTranslatePDF?: boolean;
   /** 0 means manual only; otherwise auto translate papers up to this many pages. */
   autoTranslateMaxPages?: number;
-  /** Minimum layout score for figure panels, 0.2–0.5; lower finds more subfigures. */
-  figurePanelConfidence?: number;
   /** Concurrent formula and table image conversions, 1–5. */
   formulaConcurrency?: number;
   /** Concurrent text translation batches, 1–5. */
@@ -422,8 +420,6 @@ export interface ReaderTheme {
   /** Contrast used for PDF text and paper while the dark reading appearance is active. */
   pdfDarkContrast?: "high" | "soft";
   autoGenerateOverview?: boolean;
-  /** Estimated total document-agent context; output and history reserve is included. */
-  documentContextTokens?: number;
   appearance?: Appearance;
   /** Following the system: the palette used while the system is light. */
   systemLightMode?: "light" | "sepia";
@@ -463,6 +459,8 @@ export interface ReaderTheme {
   textReflow?: boolean;
   /** Show only reflowed source text in PDF original mode. */
   sourceReflow?: boolean;
+  /** The reading mode switch shows icons without labels; on unless false. */
+  readingModeIconsOnly?: boolean;
   /** Translation panes show formula images instead of their conversion. */
   formulaOriginal?: boolean;
   /** Translation panes show table images instead of their conversion; on unless false. */
@@ -492,7 +490,20 @@ export interface ReaderTheme {
   >;
   /** The text selection toolbar opens on right click instead of on selecting. */
   selectionToolbarOnContextMenu?: boolean;
+  /** Tools left out of the text selection toolbar; tools added later show by default. */
+  hiddenSelectionTools?: SelectionTool[];
 }
+/** The text selection toolbar's tools, in toolbar order. */
+export const selectionTools = [
+  "highlight",
+  "underline",
+  "note",
+  "question",
+  "askAI",
+  "quote",
+  "translate",
+] as const;
+export type SelectionTool = (typeof selectionTools)[number];
 export function validBrandColor(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -524,7 +535,6 @@ export const defaultTheme: ReaderTheme = {
   pdfDarkImageMode: "adaptive",
   pdfDarkContrast: "soft",
   autoGenerateOverview: false,
-  documentContextTokens: 0,
   appearance: "system",
   mode: "light",
   fontSize: 1.15,
@@ -543,6 +553,7 @@ export const defaultTheme: ReaderTheme = {
   linkTranslationAnnotations: true,
   textReflow: false,
   sourceReflow: false,
+  readingModeIconsOnly: true,
   formulaOriginal: false,
   tableOriginal: true,
   blockFocus: true,
@@ -1231,6 +1242,7 @@ export interface WorkbenchArtifact {
   automationRunId?: string;
   workspaceId?: string;
   workspaceName?: string;
+  sessionTitle?: string;
   filename?: string;
   mediaType?: string;
   size?: number;

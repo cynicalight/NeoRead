@@ -47,10 +47,6 @@
 .workbench-mascot[data-status="thinking"] .workbench-mascot-dot {
   animation-duration: 0.9s;
 }
-.workbench-mascot[data-status="thinking"] .workbench-mascot-eyes {
-  transform: scaleY(0.75);
-  animation: none;
-}
 
 /* 有结果等你看：最大的圆点放大跳动，其他圆点变淡 */
 .workbench-mascot[data-status="notify"] .workbench-mascot-dot {

@@ -249,8 +249,8 @@ it("merges a grid of panels and a tall neighbour into one figure without a capti
   const r = decodeRegions(
     [
       // 2×2 grid at the left, one tall panel spanning both rows on the right.
-      3, 0.9, 10, 10, 30, 30, 0, 3, 0.9, 32, 10, 52, 30, 1, 3, 0.9, 10, 32,
-      30, 52, 2, 3, 0.9, 32, 32, 52, 52, 3, 14, 0.9, 55, 10, 90, 52, 4,
+      3, 0.9, 10, 10, 30, 30, 0, 3, 0.9, 32, 10, 52, 30, 1, 3, 0.9, 10, 32, 30,
+      52, 2, 3, 0.9, 32, 32, 52, 52, 3, 14, 0.9, 55, 10, 90, 52, 4,
     ],
     100,
     100,
@@ -295,9 +295,8 @@ it("merges irregular figure and table blocks with no text between them", () => {
 it("keeps a weak numbered caption with its legend lines and drops weak panel letters", () => {
   const r = decodeRegions(
     [
-      3, 0.9, 10, 10, 90, 85, 0, 7, 0.3, 50, 12, 52, 14, 1, 7, 0.32, 10, 88,
-      90, 89.5, 2, 7, 0.23, 10, 89.6, 90, 92, 3, 24, 0.79, 10, 92.2, 90, 93.5,
-      4,
+      3, 0.9, 10, 10, 90, 85, 0, 7, 0.3, 50, 12, 52, 14, 1, 7, 0.32, 10, 88, 90,
+      89.5, 2, 7, 0.23, 10, 89.6, 90, 92, 3, 24, 0.79, 10, 92.2, 90, 93.5, 4,
     ],
     100,
     100,
@@ -939,4 +938,52 @@ describe("reference lists", () => {
       ["reference_content", "[4] Delta."],
     ]);
   });
+});
+it("keeps inline scripts in a line where scripts outnumber prose spans", () => {
+  // Span geometry from a TeX-typeset PDF line: every script glyph is its own
+  // PDF.js item, so script spans outnumber the prose runs.
+  const spans = (
+    [
+      ["becomes ˆ", 0.14706, 0.06361, 0.08667, 0.01509],
+      ["x", 0.22314, 0.06361, 0.0116, 0.01509],
+      ["(", 0.23474, 0.05938, 0.00538, 0.01006],
+      ["−", 0.24012, 0.05882, 0.01076, 0.01006],
+      [")", 0.25089, 0.05938, 0.00538, 0.01006],
+      ["k", 0.23474, 0.0709, 0.0072, 0.01006],
+      ["and", 0.26346, 0.06361, 0.03083, 0.01509],
+      ["C", 0.30065, 0.06361, 0.01588, 0.01509],
+      ["(", 0.31652, 0.06361, 0.00744, 0.01509],
+      ["x", 0.32396, 0.06361, 0.0116, 0.01509],
+      ["(+)", 0.33556, 0.05938, 0.02153, 0.01006],
+      ["k", 0.33556, 0.0709, 0.0072, 0.01006],
+      ["−", 0.34311, 0.07034, 0.01076, 0.01006],
+      ["1", 0.35387, 0.0709, 0.00692, 0.01006],
+      [") becomes", 0.3616, 0.06361, 0.08351, 0.01509],
+      ["C", 0.4515, 0.06361, 0.01588, 0.01509],
+      ["(", 0.46737, 0.06361, 0.00744, 0.01509],
+      ["x", 0.47481, 0.06361, 0.0116, 0.01509],
+      ["(", 0.48641, 0.05938, 0.00538, 0.01006],
+      ["−", 0.49179, 0.05882, 0.01076, 0.01006],
+      [")", 0.50256, 0.05938, 0.00538, 0.01006],
+      ["k", 0.48641, 0.0709, 0.0072, 0.01006],
+      ["), as shown below:", 0.50875, 0.06361, 0.15375, 0.01509],
+    ] as const
+  ).map(([text, x, y, width, height]) => ({
+    text,
+    bounds: { x, y, width, height },
+  }));
+  const { blocks } = readingRegions(
+    [
+      {
+        label: "text",
+        confidence: 1,
+        order: 0,
+        bounds: { x: 0.14, y: 0.055, width: 0.53, height: 0.03 },
+      },
+    ],
+    spans,
+  );
+  expect(blocks[0]?.mathText).toBe(
+    "becomes ˆ x^{(−)}_{k} and C ( x^{(+)}_{k−1} ) becomes C ( x^{(−)}_{k} ), as shown below:",
+  );
 });

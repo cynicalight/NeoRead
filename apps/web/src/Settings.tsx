@@ -12,7 +12,6 @@ import { WebSearchSettings } from "./WebSearchSettings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SettingsTarget } from "./settings-destinations";
 import { OCRSettings } from "./OCRSettings";
-import { LayoutSettings } from "./LayoutSettings";
 import { GPUSettings } from "./GPUSettings";
 import { FormulaSettings } from "./FormulaSettings";
 import {
@@ -86,6 +85,7 @@ import {
 } from "./store";
 import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
 import { Checkbox } from "@neoread/ui/components/checkbox";
+import { SelectionToolsSetting } from "./SelectionToolsSetting";
 import { toast } from "sonner";
 import { savePaperPreferences } from "./papers/actions";
 import {
@@ -1056,6 +1056,7 @@ export function Settings({
                   }
                 />
               </div>
+              <SelectionToolsSetting theme={theme} setTheme={setTheme} />
               <div className="flex items-center justify-between gap-3 text-sm">
                 <span id="always-annotation-cards-label">
                   {t("始终显示批注浮窗")}
@@ -1132,46 +1133,22 @@ export function Settings({
                 />
               </div>
             </section>
-            <section id="settings-document-context" data-settings-block>
-              <div className="flex items-center justify-between gap-3">
-                <h3
-                  id="document-context-label"
-                  className="min-w-0 text-sm font-medium"
-                >
-                  {t("对话阅读长度")}
-                </h3>
-                <Input
-                  aria-labelledby="document-context-label"
-                  className="w-48 shrink-0"
-                  type="number"
-                  min={8192}
-                  max={1048576}
-                  step={1024}
-                  defaultValue={theme.documentContextTokens || ""}
-                  placeholder={t("自动")}
-                  key={theme.documentContextTokens}
-                  onBlur={(e) => {
-                    const n = Number(e.currentTarget.value);
-                    if (
-                      Number.isInteger(n) &&
-                      (n === 0 || n >= 8192) &&
-                      n <= 1048576
-                    )
-                      setTheme({ documentContextTokens: n });
-                    else
-                      e.currentTarget.value = String(
-                        theme.documentContextTokens || "",
-                      );
-                  }}
-                />
-              </div>
-            </section>
             <section
               id="settings-reading-interaction"
               className="space-y-4"
               data-settings-block
             >
               <h3 className="text-sm font-medium">{t("阅读交互")}</h3>
+              <div className="flex items-center justify-between gap-4 text-sm">
+                <span>{t("阅读模式仅显示图标")}</span>
+                <Switch
+                  aria-label={t("阅读模式仅显示图标")}
+                  checked={theme.readingModeIconsOnly !== false}
+                  onCheckedChange={(checked) =>
+                    setTheme({ readingModeIconsOnly: checked })
+                  }
+                />
+              </div>
               <div className="flex items-center justify-between gap-4 text-sm">
                 <span>{t("自动复制选中文字")}</span>
                 <Switch
@@ -1220,9 +1197,6 @@ export function Settings({
             </section>
             <OCRSettings open={open} />
             <GPUSettings open={open} />
-            <div id="settings-layout" data-settings-block>
-              <LayoutSettings theme={theme} setTheme={setTheme} />
-            </div>
             <div id="settings-formula" data-settings-block>
               <FormulaSettings theme={theme} setTheme={setTheme} />
             </div>
