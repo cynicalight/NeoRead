@@ -20,47 +20,78 @@ import (
 
 var errContainer = errors.New("无法创建离线 Windows 低权限 AppContainer 或进程作业；仍可使用工作区文件工具")
 
-// Derive a unique package SID without registering a profile or creating an
-// account. Only the disposable tree gets an ACE and a low integrity label.
-func prepareContainer(tmp string) (*windows.SID, error) {
-	derive := windows.NewLazySystemDLL("userenv.dll").NewProc("DeriveAppContainerSidFromAppContainerName")
-	if err := derive.Find(); err != nil {
-		return nil, fmt.Errorf("resolve SID API: %w", err)
+var (
+	userenv       = windows.NewLazySystemDLL("userenv.dll")
+	createProfile = userenv.NewProc("CreateAppContainerProfile")
+	deleteProfile = userenv.NewProc("DeleteAppContainerProfile")
+)
+
+type containerProfile struct {
+	name *uint16
+	sid  *windows.SID
+}
+
+func (p *containerProfile) close() error {
+	defer windows.FreeSid(p.sid)
+	hr, _, _ := deleteProfile.Call(uintptr(unsafe.Pointer(p.name)))
+	if hr != 0 {
+		return fmt.Errorf("delete AppContainer profile: HRESULT %#x", hr)
+	}
+	return nil
+}
+
+// A derived SID alone doesn't register the AppContainer used by CreateProcess.
+// The profile is per invocation, not an OS account; never reuse an existing SID.
+func prepareContainer(tmp string) (*containerProfile, error) {
+	if createProfile.Find() != nil || deleteProfile.Find() != nil {
+		return nil, errContainer
 	}
 	name, _ := windows.UTF16PtrFromString("NeoRead.Shell." + rand.Text())
-	var sid *windows.SID
-	hr, _, _ := derive.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&sid)))
-	if hr != 0 || sid == nil {
-		return nil, fmt.Errorf("derive SID: HRESULT %#x", hr)
+	p := &containerProfile{name: name}
+	hr, _, _ := createProfile.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)),
+		uintptr(unsafe.Pointer(name)), 0, 0, uintptr(unsafe.Pointer(&p.sid)))
+	if hr != 0 {
+		return nil, fmt.Errorf("create AppContainer profile: HRESULT %#x", hr)
 	}
-	defer windows.FreeSid(sid)
+	if err := grantTemporaryTree(tmp, p.sid); err != nil {
+		return nil, errors.Join(err, p.close())
+	}
+	return p, nil
+}
+
+func grantTemporaryTree(tmp string, sid *windows.SID) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return nil, fmt.Errorf("token user: %w", err)
+		return fmt.Errorf("token user: %w", err)
 	}
 	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + user.User.Sid.String() + ")(A;OICI;0x1301bf;;;" + sid.String() + ")S:(ML;OICI;NW;;;LW)")
 	if err != nil {
-		return nil, fmt.Errorf("temporary directory security descriptor: %w", err)
+		return fmt.Errorf("temporary directory security descriptor: %w", err)
 	}
 	dacl, _, err := sd.DACL()
 	if err != nil {
-		return nil, fmt.Errorf("temporary directory DACL: %w", err)
+		return fmt.Errorf("temporary directory DACL: %w", err)
 	}
 	sacl, _, err := sd.SACL()
 	if err != nil {
-		return nil, fmt.Errorf("temporary directory SACL: %w", err)
+		return fmt.Errorf("temporary directory SACL: %w", err)
 	}
 	if err := windows.SetNamedSecurityInfo(tmp, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION|windows.LABEL_SECURITY_INFORMATION, nil, nil, dacl, sacl); err != nil {
-		return nil, fmt.Errorf("apply temporary directory permissions: %w", err)
+		return fmt.Errorf("apply temporary directory permissions: %w", err)
 	}
-	return sid.Copy()
+	return nil
 }
 
-func execute(ctx context.Context, root *os.Root, workspace, tmp, command string, output *capture) (int, error) {
-	sid, err := prepareContainer(tmp)
+func execute(ctx context.Context, root *os.Root, workspace, tmp, command string, output *capture) (code int, err error) {
+	profile, err := prepareContainer(tmp)
 	if err != nil {
 		return -1, errContainer
 	}
+	defer func() {
+		if profile.close() != nil {
+			code, err = -1, errors.New("无法清理临时 AppContainer，请检查系统权限")
+		}
+	}()
 	dir := filepath.Join(tmp, "work")
 	if os.Mkdir(dir, 0700) != nil {
 		return -1, errContainer
@@ -74,7 +105,7 @@ func execute(ctx context.Context, root *os.Root, workspace, tmp, command string,
 	if err != nil {
 		return -1, err
 	}
-	code, err := runContainer(ctx, sid, dir, tmp, command, output)
+	code, err = runContainer(ctx, profile.sid, dir, tmp, command, output)
 	if err != nil {
 		return -1, errContainer
 	}

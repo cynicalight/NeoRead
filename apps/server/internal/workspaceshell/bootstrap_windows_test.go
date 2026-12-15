@@ -10,16 +10,21 @@ import (
 func TestNativeAppContainerBootstrap(t *testing.T) {
 	native(t)
 	tmp := t.TempDir()
-	sid, err := prepareContainer(tmp)
+	profile, err := prepareContainer(tmp)
 	if err != nil {
 		t.Fatalf("prepare LPAC: %v", err)
 	}
+	defer func() {
+		if err := profile.close(); err != nil {
+			t.Error(err)
+		}
+	}()
 	dir := filepath.Join(tmp, "work")
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 	var output capture
-	status, err := runContainer(t.Context(), sid, dir, tmp, `echo isolated>proof`, &output)
+	status, err := runContainer(t.Context(), profile.sid, dir, tmp, `echo isolated>proof`, &output)
 	if err != nil || status != 0 {
 		t.Fatalf("LPAC bootstrap: exit=%d err=%v output=%q", status, err, output.data)
 	}
