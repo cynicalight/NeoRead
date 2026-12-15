@@ -2347,8 +2347,17 @@
                                       "maxItems": 10,
                                       "description": "Replaces the tags; trimmed and de-duplicated without regard to case",
                                     },
+                                  "card":
+                                    {
+                                      "oneOf":
+                                        [
+                                          { "$ref": "#/components/schemas/AnnotationCard" },
+                                          { "type": "null" },
+                                        ],
+                                      "description": "Replaces the whole note card; null clears it. Send without the undo session: card moves are not undoable edits.",
+                                    },
                                 },
-                              "description": "At least one of note, answerId, resolved, color or tags",
+                              "description": "At least one of note, answerId, resolved, color, tags or card",
                             },
                         },
                     },
@@ -9044,6 +9053,7 @@
                       "description": "A question closed without an answer",
                     },
                   "tags": { "type": "array", "items": { "type": "string" } },
+                  "card": { "$ref": "#/components/schemas/AnnotationCard" },
                 },
               "required":
                 [
@@ -9056,6 +9066,70 @@
                   "color",
                   "createdAt",
                 ],
+            },
+          "AnnotationCard":
+            {
+              "type": "object",
+              "description": "Where an always-shown note card sits. Every field is optional; without one the card opens at its default place.",
+              "properties":
+                {
+                  "w":
+                    {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 10000,
+                      "description": "Resized width in card units (CSS px at 100% PDF zoom), shared by every view; given with h",
+                    },
+                  "h": { "type": "number", "exclusiveMinimum": 0, "maximum": 10000 },
+                  "page":
+                    {
+                      "type": "object",
+                      "description": "Original PDF page: the card's top-left from the annotation end, in card units",
+                      "required": ["x", "y"],
+                      "properties":
+                        {
+                          "x": { "type": "number" },
+                          "y": { "type": "number" },
+                        },
+                    },
+                  "text":
+                    {
+                      "type": "object",
+                      "description": "Reflowed, translated and EPUB text: the card's top-left relative to one paragraph box",
+                      "required": ["blockId", "side", "u", "v"],
+                      "properties":
+                        {
+                          "blockId": { "type": "string", "minLength": 1, "maxLength": 256 },
+                          "side": { "enum": ["source", "translation"] },
+                          "u":
+                            {
+                              "type": "number",
+                              "minimum": -1000,
+                              "maximum": 1000,
+                              "description": "Fraction of the box width from its left edge; unclamped",
+                            },
+                          "v":
+                            {
+                              "type": "number",
+                              "minimum": -1000,
+                              "maximum": 1000,
+                              "description": "Fraction of the box height from its top edge; unclamped",
+                            },
+                          "order":
+                            {
+                              "type": "object",
+                              "description": "Finds a nearby paragraph when blockId is gone: EPUB chapter, or PDF page, and the block's index",
+                              "required": ["block"],
+                              "properties":
+                                {
+                                  "chapter": { "type": "integer", "minimum": 0 },
+                                  "page": { "type": "integer", "minimum": 0 },
+                                  "block": { "type": "integer", "minimum": 0 },
+                                },
+                            },
+                        },
+                    },
+                },
             },
           "SavedAnnotation":
             {
