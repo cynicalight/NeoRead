@@ -12,6 +12,7 @@ import { reportDiagnostic } from "./diagnostics";
 import { annotatedPDFBlob } from "./annotated-pdf-export";
 import { originalEPUBBlob } from "./original-epub-export";
 import { t } from "./i18n";
+import { randomUUID } from "@neoread/core";
 
 export const annotationExportKinds = () =>
   ({
@@ -133,7 +134,7 @@ export async function exportMarkdownFile(
     );
     return "download";
   }
-  const requestId = crypto.randomUUID();
+  const requestId = randomUUID();
   const started = performance.now();
   const report = (result: string) =>
     reportDiagnostic({

@@ -102,6 +102,7 @@ import {
 } from "./papers/model";
 import { useBookUI, usePaperUI } from "./papers/state";
 import { exportCitations } from "./papers/CitationMenu";
+import { randomUUID } from "@neoread/core";
 
 /** Drag payload for documents moved onto sidebar targets. */
 export const DOCUMENT_DRAG_TYPE = "application/x-neoread-papers";
@@ -702,7 +703,7 @@ export function LibrarySidebar({
   const newSmart = () =>
     usePaperUI
       .getState()
-      .setSmartEditing({ id: crypto.randomUUID(), name: "", tags: [] });
+      .setSmartEditing({ id: randomUUID(), name: "", tags: [] });
   const smartRow = (item: SmartCategory, isPinned = false) => {
     const key = `smart:${item.id}` as const;
     return (

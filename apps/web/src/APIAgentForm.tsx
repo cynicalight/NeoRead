@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from "@neoread/ui/components/select";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
+import { randomUUID } from "@neoread/core";
 const protocols = {
   openai: "OpenAI Chat Completions",
   responses: "OpenAI Responses",
@@ -172,7 +173,7 @@ export function APIProfilesForm({
         profile={profile}
         disabled={disabled}
         onSave={async (edited) => {
-          const id = profile.id || `profile-${crypto.randomUUID()}`;
+          const id = profile.id || `profile-${randomUUID()}`;
           const next = { ...edited, id };
           const saved = await onSave(
             (latest) => {

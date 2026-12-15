@@ -1,4 +1,5 @@
 export { zoomCommand } from "./zoom-shortcut";
+export { randomUUID } from "./random-uuid";
 export { documentTabCommand } from "./document-tab-shortcut";
 export { installPDFMathFontText } from "./pdf-math-fonts";
 export {

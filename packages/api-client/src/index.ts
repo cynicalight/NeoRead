@@ -64,6 +64,7 @@ import type {
   JournalRankConfig,
   JournalRankResult,
 } from "@neoread/core";
+import { randomUUID } from "@neoread/core";
 let sessionToken = "";
 export type CustomPrompt = { id: string; description: string; prompt: string };
 export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];
@@ -207,7 +208,7 @@ async function saveDocumentNote(id: string, body: string) {
 let annotationQueue = Promise.resolve();
 let annotationSession = "";
 function annotationRequest<T>(path: string, init: RequestInit): Promise<T> {
-  annotationSession ||= crypto.randomUUID();
+  annotationSession ||= randomUUID();
   const operation = annotationQueue.then(() =>
     request<T>(path, {
       ...init,
