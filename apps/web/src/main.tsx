@@ -2,6 +2,7 @@ import ReactDOM from "react-dom/client";
 import { configureAPI } from "@neoread/api";
 import { App } from "./App";
 import { installCloseFlush } from "./close-flush";
+import { installInternalDragGuard } from "./external-file-drop";
 import { AppCrash, ErrorBoundary } from "./ErrorBoundary";
 import "./style.css";
 import { installDiagnostics } from "./diagnostics";
@@ -97,6 +98,8 @@ if (
 } else {
   const removeCloseFlush = installCloseFlush();
   if (import.meta.hot) import.meta.hot.dispose(removeCloseFlush);
+  const removeDragGuard = installInternalDragGuard();
+  if (import.meta.hot) import.meta.hot.dispose(removeDragGuard);
   root.render(
     <LanguageBoundary initial={language}>
       <ErrorBoundary fallback={<AppCrash />}>
