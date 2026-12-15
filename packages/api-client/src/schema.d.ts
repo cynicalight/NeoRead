@@ -2732,6 +2732,7 @@ export interface paths {
                         /** @enum {unknown} */
                         provider: "codex" | "claude" | "kimi" | "api";
                         attachments?: string[];
+                        compactBeforeSend?: boolean;
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
                         prompt: string;
@@ -5819,6 +5820,7 @@ export interface paths {
                         /** @enum {unknown} */
                         provider: "codex" | "claude" | "kimi" | "api";
                         attachments?: string[];
+                        compactBeforeSend?: boolean;
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
                         prompt: string;
@@ -7205,6 +7207,7 @@ export interface paths {
                         context: "";
                         references?: unknown[];
                         attachments?: string[];
+                        compactBeforeSend?: boolean;
                         /** @description Stable client-generated user message ID. Reuse only to regenerate the same unanswered last question with unchanged prompt, skill and library scope. */
                         userMessageId?: string;
                         /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
@@ -7925,6 +7928,11 @@ export interface components {
             };
             workbenchFolderPlan?: components["schemas"]["WorkbenchFolderPlan"];
             libraries?: components["schemas"]["ChatLibraries"];
+            contextUsage?: {
+                tokens: number;
+                contextWindow: number;
+                compacted?: boolean;
+            };
             documentIds?: components["schemas"]["ChatDocumentIds"];
             chatRun?: components["schemas"]["ChatRun"];
             /** @description Applied instructions inherited by this forked user message. Does not identify a runnable attempt. */

@@ -63,10 +63,11 @@ lines.once("line", (line) => {
   } else if (type === "catalog") {
     send({type: "complete", models: [{id: "fixture", name: "Fixture"}]});
   } else {
-    send({type: "draft", text: "测试回答"});
+    const text = process.env.NEOREAD_PI_FIXTURE === "check-compact" && input.compactBeforeSend ? "compact-requested" : "测试回答";
+    send({type: "draft", text});
     if (process.env.NEOREAD_PI_FIXTURE === "cancel") return;
     send({type: "usage", model: input.model.id, usage: {input: 20, output: 10}});
-    send({type: "complete", text: "测试回答", entries: [{type: "session"}]});
+    send({type: "complete", text, entries: [{type: "session"}]});
   }
   lines.close();
   process.stdin.destroy();
@@ -370,5 +371,38 @@ func TestPiLoginNetworkFailureDoesNotReturnAnEarlierUpstreamResponse(t *testing.
 	}
 	if terminal["upstreamStatus"] != nil || terminal["upstreamErrorBody"] != nil {
 		t.Fatal("an earlier response survived the failed retry")
+	}
+}
+
+func TestChatWithFileForwardsCompaction(t *testing.T) {
+	for _, collection := range []string{"/api/chat-sessions", "/api/documents/doc/chat-sessions"} {
+		t.Run(collection, func(t *testing.T) {
+			s := textFixture(t)
+			fakePiConnection(t, s, "codex", "check-compact")
+			created := request(t, s, "POST", collection, strings.NewReader(`{"provider":"codex"}`))
+			var session ChatSession
+			if created.Code != 201 || json.Unmarshal(created.Body.Bytes(), &session) != nil {
+				t.Fatal(created.Body.String())
+			}
+			path := collection + "/" + session.ID
+			posted := postChatFiles(t, s, path, `{"provider":"codex","prompt":"explain","context":"","compactBeforeSend":true}`, chatUpload{"notes.md", []byte("source")})
+			var run ChatRun
+			if posted.Code != 202 || json.Unmarshal(posted.Body.Bytes(), &run) != nil {
+				t.Fatal(posted.Code, posted.Body.String())
+			}
+			out := request(t, s, "GET", path+"/runs/"+run.ID+"/events", nil)
+			if !strings.Contains(out.Body.String(), "compact-requested") || !strings.Contains(out.Body.String(), "event: done") {
+				t.Fatal(out.Body.String())
+			}
+		})
+	}
+}
+
+func TestSessionlessChatForwardsCompaction(t *testing.T) {
+	s := textFixture(t)
+	fakePiConnection(t, s, "codex", "check-compact")
+	out := request(t, s, "POST", "/api/documents/doc/chat", strings.NewReader(`{"provider":"codex","prompt":"explain","context":"","compactBeforeSend":true}`))
+	if !strings.Contains(out.Body.String(), "compact-requested") || !strings.Contains(out.Body.String(), "event: done") {
+		t.Fatal(out.Body.String())
 	}
 }

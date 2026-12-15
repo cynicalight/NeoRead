@@ -43,22 +43,23 @@ func apiProvider(c APIConnection) Provider {
 var chatMessageIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 type chatRequest struct {
-	WebSearch       *bool           `json:"webSearch"`
-	UserMessageID   string          `json:"userMessageId"`
-	Provider        string          `json:"provider"`
-	Prompt          string          `json:"prompt"`
-	Skill           string          `json:"skill"`
-	Context         *string         `json:"context"`
-	ReadingLocation json.RawMessage `json:"readingLocation"`
-	References      json.RawMessage `json:"references"`
-	Attachments     []string        `json:"attachments"`
-	Libraries       []string        `json:"libraries"`
-	DocumentIDs     []string        `json:"documentIds"`
-	files           []*multipart.FileHeader
+	CompactBeforeSend bool            `json:"compactBeforeSend"`
+	WebSearch         *bool           `json:"webSearch"`
+	UserMessageID     string          `json:"userMessageId"`
+	Provider          string          `json:"provider"`
+	Prompt            string          `json:"prompt"`
+	Skill             string          `json:"skill"`
+	Context           *string         `json:"context"`
+	ReadingLocation   json.RawMessage `json:"readingLocation"`
+	References        json.RawMessage `json:"references"`
+	Attachments       []string        `json:"attachments"`
+	Libraries         []string        `json:"libraries"`
+	DocumentIDs       []string        `json:"documentIds"`
+	files             []*multipart.FileHeader
 }
 
 func (req chatRequest) message(documentID string, search bool, skill *chatSkill) Message {
-	user := Message{ID: req.UserMessageID, DocumentID: documentID, Role: "user", Content: req.Prompt, WebSearch: search, Context: *req.Context, References: req.References, ReadingLocation: req.ReadingLocation, Libraries: req.Libraries, DocumentIDs: req.DocumentIDs}
+	user := Message{compactBeforeSend: req.CompactBeforeSend, ID: req.UserMessageID, DocumentID: documentID, Role: "user", Content: req.Prompt, WebSearch: search, Context: *req.Context, References: req.References, ReadingLocation: req.ReadingLocation, Libraries: req.Libraries, DocumentIDs: req.DocumentIDs}
 	if skill != nil {
 		user.Skill = skill.name
 	}

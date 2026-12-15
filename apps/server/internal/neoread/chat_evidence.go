@@ -18,6 +18,9 @@ func (s *Server) saveDocumentAgentAnswer(ctx context.Context, a *documentAgent, 
 	if len(reasoning) > 0 {
 		message.Reasoning = visibleReasoning(reasoning[0])
 	}
+	if a.chat != nil {
+		message.ContextUsage = a.chat.contextUsage
+	}
 	body, e := json.Marshal(message)
 	if e != nil {
 		return e

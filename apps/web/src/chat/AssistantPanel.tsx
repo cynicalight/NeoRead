@@ -10,7 +10,13 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ArrowDown, BookOpen, CircleAlert, LoaderCircle } from "lucide-react";
+import {
+  ArrowDown,
+  BookOpen,
+  ChartPie,
+  CircleAlert,
+  LoaderCircle,
+} from "lucide-react";
 import { ProviderGlyph } from "../ProviderIdentity";
 import type {
   ChatRun,
@@ -36,7 +42,13 @@ import {
 import { AnswerActions } from "./AnswerActions";
 import { StatusAction } from "../StatusAction";
 import { splitSteeredOutput } from "./instruction-positions";
-import { t } from "../i18n";
+import { locale, t } from "../i18n";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  PopoverTitle,
+} from "@neoread/ui/components/popover";
 const MessageMarkdown = lazy(() =>
   import("./MessageMarkdown").then((module) => ({
     default: module.MessageMarkdown,
@@ -231,6 +243,7 @@ export function AssistantPanel({
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
   const regenerable = retryAction === "regenerate";
+  const usage = state.messages.at(-1)?.contextUsage;
   const retryLabel =
     retryAction && retryAction !== "regenerate"
       ? {
@@ -525,6 +538,13 @@ export function AssistantPanel({
               </Fragment>
             );
           })}
+          {!state.busy && !retryAction && usage && (
+            <ContextControl
+              usage={usage}
+              selected={!!state.compactBeforeSend}
+              onToggle={() => session.toggleCompaction()}
+            />
+          )}
           {retryLabel && !noticeRetry && (
             <Button
               variant="ghost"
@@ -549,6 +569,65 @@ export function AssistantPanel({
           <ArrowDown aria-hidden="true" />
         </Button>
       )}
+    </div>
+  );
+}
+
+function ContextControl({
+  usage,
+  selected,
+  onToggle,
+}: {
+  usage: NonNullable<Message["contextUsage"]>;
+  selected: boolean;
+  onToggle: () => void;
+}) {
+  const { tokens, contextWindow, compacted } = usage;
+  const percent = Math.round((tokens / contextWindow) * 100);
+  const label = t("上下文占用约 {{percent}}%", { percent });
+  const details = t("上轮结束时约 {{tokens}} / {{limit}} tokens", {
+    tokens: tokens.toLocaleString(locale()),
+    limit: contextWindow.toLocaleString(locale()),
+  });
+  return (
+    <div className="flex justify-end">
+      <Popover>
+        <PopoverTrigger
+          render={
+            <Button size="xs" variant={selected ? "secondary" : "ghost"} />
+          }
+          className="text-muted-foreground tabular-nums"
+          aria-label={
+            selected ? t("{{label}}，下次发送前压缩", { label }) : label
+          }
+          title={details}
+        >
+          <ChartPie aria-hidden="true" />
+          {percent}%
+        </PopoverTrigger>
+        <PopoverContent align="end" side="top" className="w-64">
+          <PopoverTitle>{label}</PopoverTitle>
+          <p className="text-xs text-muted-foreground">{details}</p>
+          {compacted !== undefined && (
+            <p className="text-xs">
+              {compacted ? t("上轮已压缩") : t("上轮没有可压缩的历史")}
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "压缩会总结较早的对话，保留最近的内容和完整聊天记录。可能产生额外用量。",
+            )}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-pressed={selected}
+            onClick={onToggle}
+          >
+            {selected ? t("取消压缩") : t("下次发送前压缩")}
+          </Button>
+        </PopoverContent>
+      </Popover>
     </div>
   );
 }

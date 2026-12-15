@@ -54,6 +54,12 @@ type Annotation struct {
 	// Tags are the reader's own labels for filtering annotations.
 	Tags []string `json:"tags,omitempty"`
 }
+type chatContextUsage struct {
+	Tokens        int   `json:"tokens"`
+	ContextWindow int   `json:"contextWindow"`
+	Compacted     *bool `json:"compacted,omitempty"`
+}
+
 type Message struct {
 	WebSearch       bool               `json:"webSearch,omitempty"`
 	Skill           string             `json:"skill,omitempty"`
@@ -72,6 +78,8 @@ type Message struct {
 	Content         string             `json:"content"`
 	CreatedAt       string             `json:"createdAt"`
 
+	compactBeforeSend    bool
+	ContextUsage         *chatContextUsage     `json:"contextUsage,omitempty"`
 	Libraries            []string              `json:"libraries,omitempty"`
 	DocumentIDs          []string              `json:"documentIds,omitempty"`
 	WorkbenchReportDraft *workbenchReportDraft `json:"workbenchReportDraft,omitempty"`

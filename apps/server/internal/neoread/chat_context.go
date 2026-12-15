@@ -48,6 +48,8 @@ type chatInput struct {
 	toolEvent              func(ToolActivity) error
 	timeline               workTimeline
 	libraryResourceIDs     libraryResourceIDs
+	compactBeforeSend      bool
+	contextUsage           *chatContextUsage
 	piConversation         *documentConversation
 	piProvider             string
 	AutomationID           string

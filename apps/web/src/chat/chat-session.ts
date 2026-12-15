@@ -17,6 +17,7 @@ import {
 } from "./instruction-positions";
 import { t } from "../i18n";
 export type ChatInput = {
+  compactBeforeSend?: boolean;
   webSearch?: boolean;
   skill?: string;
   libraries?: LibraryMode[];
@@ -136,6 +137,7 @@ function appendWorkText(
   }
 }
 export type ChatSnapshot = {
+  compactBeforeSend?: boolean;
   messages: Message[];
   messageKeys: Record<string, string>;
   pending?: PendingAnswer;
@@ -403,11 +405,17 @@ export class ChatSession {
   private current(serial: number) {
     return this.alive && serial === this.serial;
   }
+  toggleCompaction() {
+    if (!this.state.busy) this.publish({ compactBeforeSend: !this.state.compactBeforeSend });
+  }
   async send(input: ChatInput) {
     if (!this.alive || this.state.busy) return;
     if (!this.state.loaded) throw new Error(t("对话还没加载好，请重试。"));
+    const compact = this.state.compactBeforeSend;
+    if (compact) this.publish({ compactBeforeSend: false });
     await this.generate({
       ...structuredClone(input),
+      ...(compact && { compactBeforeSend: true }),
       userMessageId: crypto.randomUUID().replaceAll("-", ""),
     });
   }

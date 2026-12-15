@@ -64,6 +64,20 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 describe("chat request lifecycle", () => {
+  it("only requests manual compaction for the next send in this session", async () => {
+    const stream = vi.fn<ChatTransport["stream"]>(async (_, __, ___, emit) => {
+      emit({ event: "error", data: { error: "offline" } });
+    });
+    const session = new ChatSession("doc", { messages: async () => [], stream });
+    await session.load();
+    session.toggleCompaction();
+    await session.send(input);
+    expect(stream.mock.calls[0][1].compactBeforeSend).toBe(true);
+    expect(session.getSnapshot().compactBeforeSend).toBe(false);
+    await session.send(input);
+    expect(stream.mock.calls[1][1].compactBeforeSend).toBeUndefined();
+  });
+
   it("regenerates a failed question with the current provider and replaces all partial output", async () => {
     let history: Message[] = [];
     const requests: ChatInput[] = [];

@@ -2890,6 +2890,7 @@
                                           "pattern": "^p[1-9][0-9]*-b[1-9][0-9]*$",
                                         },
                                     },
+                                  "compactBeforeSend": { "type": "boolean" },
                                   "userMessageId":
                                     {
                                       "type": "string",
@@ -6301,6 +6302,7 @@
                                           "pattern": "^(p[1-9][0-9]*-b[1-9][0-9]*|e-[0-9a-f]{32}|local-[0-9a-f]{64})$",
                                         },
                                     },
+                                  "compactBeforeSend": { "type": "boolean" },
                                   "userMessageId":
                                     {
                                       "type": "string",
@@ -7541,6 +7543,7 @@
                       "type": "array", "maxItems": 4,
                       "items": { "type": "string", "pattern": "^local-[0-9a-f]{64}$" }
                     },
+                    "compactBeforeSend": { "type": "boolean" },
                     "userMessageId": {
                       "type": "string",
                       "pattern": "^[a-f0-9]{32}$",
@@ -9263,6 +9266,15 @@
                   },
                   "libraries": {
                     "$ref": "#/components/schemas/ChatLibraries"
+                  },
+                  "contextUsage": {
+                    "type": "object",
+                    "required": ["tokens", "contextWindow"],
+                    "properties": {
+                      "tokens": { "type": "integer", "minimum": 0 },
+                      "contextWindow": { "type": "integer", "minimum": 1 },
+                      "compacted": { "type": "boolean" }
+                    }
                   },
                   "documentIds": {
                     "$ref": "#/components/schemas/ChatDocumentIds"
