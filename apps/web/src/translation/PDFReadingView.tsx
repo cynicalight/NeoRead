@@ -97,6 +97,8 @@ import { useStableHandlers } from "./useStableHandlers";
 
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
+import { FoldedParagraph, ReadingLevels } from "./ReadingLevels";
+import { useReadingLevels } from "./useReadingLevels";
 import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
@@ -417,6 +419,35 @@ export function PDFReadingView({
     }
     return ids;
   }, [annotations, byId]);
+  const canFold =
+    doc.library === "papers" && readingMode === "reflow" && reflow;
+  const levels = useReadingLevels(
+    doc.id,
+    layoutRevision,
+    blocks,
+    canFold,
+    pane,
+  );
+  const sourceMarks = useMemo(() => {
+    const ids = new Set<string>();
+    if (!levels.paragraphs.size) return ids;
+    for (const { location } of annotations) {
+      if (location.type !== "pdf") continue;
+      for (const anchor of location.sourceAnchors ?? [])
+        ids.add(anchor.blockId);
+      for (const part of location.sentenceLink?.parts ?? [])
+        ids.add(part.blockId);
+      if (location.rects?.length) {
+        for (const b of blocks)
+          if (
+            b.page === location.page &&
+            location.rects.some((r) => overlap(r, b.bounds) > 0)
+          )
+            ids.add(b.id);
+      }
+    }
+    return ids;
+  }, [annotations, blocks, levels.paragraphs]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),
     [annotations, blocks],
@@ -1455,6 +1486,9 @@ export function PDFReadingView({
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
       {(mode === "translation" || reflow) && (
         <div className="pdf-reading-controls">
+          {canFold && visibleBlocks.length > 0 && (
+            <ReadingLevels levels={levels} />
+          )}
           <div className="pdf-page-navigation">{pageNavigation}</div>
         </div>
       )}
@@ -1675,6 +1709,13 @@ export function PDFReadingView({
                   block={block}
                   translation={byId.get(block.id)}
                   reflow={reflow}
+                  detail={levels.detail}
+                  paragraph={
+                    levels.detail === "full" || sourceMarks.has(block.id)
+                      ? undefined
+                      : levels.paragraphs.get(block.id)
+                  }
+                  ai={levels.saved.get(block.id)}
                   showTranslation={!sourceOnly && !nativeLanguage}
                   focused={focusedBlock === block.id}
                   searchHit={searchHits.has(block.id)}
@@ -1766,6 +1807,9 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   block,
   translation,
   reflow,
+  detail,
+  paragraph,
+  ai,
   showTranslation,
   focused,
   searchHit,
@@ -1783,6 +1827,9 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   block: PDFBlock;
   translation?: TranslationBlock;
   reflow: boolean;
+  detail: ComponentProps<typeof FoldedParagraph>["detail"];
+  paragraph?: ComponentProps<typeof FoldedParagraph>["paragraph"];
+  ai?: ComponentProps<typeof FoldedParagraph>["ai"];
   showTranslation: boolean;
   focused: boolean;
   searchHit: boolean;
@@ -1838,7 +1885,24 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       )}
     </>
   );
-  if (reflow)
+  if (reflow) {
+    const content = showsOriginal(block) ? (
+      <div data-translation-block={showTranslation ? block.id : undefined}>
+        {text}
+      </div>
+    ) : (
+      <TranslationText
+        {...text.props}
+        source={
+          <ReflowSource
+            block={block}
+            translation={translation}
+            onCitation={events.citation}
+          />
+        }
+        markTranslation
+      />
+    );
     return (
       <section
         data-reflow-block={block.id}
@@ -1848,29 +1912,25 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
         className={annotated ? "translation-annotated" : ""}
       >
         <div className="translation-body">
-          {showsOriginal(block) ? (
-            <div
-              data-translation-block={showTranslation ? block.id : undefined}
+          {paragraph && !searchHit && !annotated ? (
+            <FoldedParagraph
+              key={detail}
+              detail={detail}
+              paragraph={paragraph}
+              onCitation={events.citation}
+              translation={showTranslation ? translation : undefined}
+              ai={ai?.source === block.text ? ai : undefined}
             >
-              {text}
-            </div>
+              {content}
+            </FoldedParagraph>
           ) : (
-            <TranslationText
-              {...text.props}
-              source={
-                <ReflowSource
-                  block={block}
-                  translation={translation}
-                  onCitation={events.citation}
-                />
-              }
-              markTranslation
-            />
+            content
           )}
         </div>
         {indicator}
       </section>
     );
+  }
   return (
     <section
       data-translation-block={block.id}

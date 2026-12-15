@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { api, type ReadingLevel } from "@neoread/api";
 import { copyText } from "../chat/clipboard";
 import { blockActionsHold } from "../BlockActions";
 import { useReaderStore } from "../store";
@@ -41,6 +42,7 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("@neoread/api", () => ({
   api: {
+    readingLevels: vi.fn(async () => []),
     assistance: vi.fn(async () => undefined),
     translationStream: vi.fn(
       async (
@@ -2669,4 +2671,163 @@ it("keeps only the original and reflow for a first-language document", async () 
   ).toEqual(["原文", "重排"]);
   expect(host.textContent).not.toContain("翻译");
   expect(host.textContent).not.toContain("对照");
+});
+
+const levelExample: ReadingLevel = {
+  blockId: "p1-b1",
+  source: "First sentence. Second sentence.",
+  role: "result",
+  topic: "核心发现",
+  takeaway: "这是要点。",
+  reason: "这是依据。",
+  evidence: ["Second sentence."],
+};
+async function renderFoldablePaper(searchResults: SearchResult[] = []) {
+  const bounds = { x: 0.1, y: 0.25, width: 0.7, height: 0.2 };
+  await act(async () =>
+    root.render(
+      <ControlledPDFReadingView
+        document={{ id: "doc", type: "pdf", library: "papers" } as Document}
+        theme={defaultTheme}
+        annotations={[]}
+        blocks={[
+          {
+            id: "p1-b1",
+            page: 1,
+            label: "text",
+            text: levelExample.source,
+            bounds,
+          },
+          {
+            id: "p1-b2",
+            page: 1,
+            label: "text",
+            text: "A second paragraph. Some other text.",
+            bounds: { ...bounds, y: 0.65 },
+          },
+        ]}
+        searchResults={searchResults}
+        events={events}
+        onReady={(a) => {
+          fixture.ready = a;
+        }}
+      />,
+    ),
+  );
+  await act(async () => fixture.setReadingMode!("reflow"));
+}
+it("keeps a single paragraph open in a folded paper, and uses original evidence and translations", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  const row = () =>
+    host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
+  expect(row().textContent).toContain("First sentence.");
+  await click("简述");
+  expect(row().textContent).not.toContain("First sentence.");
+  expect(row().textContent).toContain("Second sentence.");
+  expect(row().textContent).toContain("第二句。");
+  await click("关键句");
+  expect(row().textContent).toContain(levelExample.reason);
+  await click("要点");
+  expect(row().textContent).toContain(levelExample.takeaway);
+  expect(row().textContent).not.toContain(levelExample.reason);
+  await click("主题");
+  expect(row().textContent).toContain(levelExample.topic);
+  await click("看原句");
+  expect(row().textContent).toContain("Second sentence.");
+  await act(async () =>
+    row().querySelector<HTMLElement>(".level-takeaway")!.click(),
+  );
+  expect(row().querySelector("[data-reflow-source]")?.textContent).toContain(
+    "First sentence.",
+  );
+  expect(host.querySelectorAll(".level-paragraph[data-open]")).toHaveLength(1);
+  await click("收起此段");
+  expect(row().textContent).toContain(levelExample.topic);
+  await click("全文");
+  expect(row().textContent).toContain("第一句。");
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.readingLevels).mock.calls[0]).toHaveLength(3);
+  expect(api.translate).not.toHaveBeenCalled();
+});
+it("ignores stale AI rows and keeps search matches visible without generation", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    { ...levelExample, source: "Changed source." },
+  ]);
+  await renderFoldablePaper();
+  await click("要点");
+  expect(host.textContent).not.toContain(levelExample.takeaway);
+  const matches = await fixture.ready!.search("First");
+  await renderFoldablePaper(matches);
+  expect(
+    host.querySelector('[data-reflow-block="p1-b1"] [data-reflow-source]')
+      ?.textContent,
+  ).toContain("First sentence.");
+  expect(
+    host.querySelector('[data-reflow-block="p1-b2"] .level-paragraph'),
+  ).not.toBeNull();
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+});
+it("only sends missing paragraphs on explicit generation", async () => {
+  vi.mocked(api.readingLevels)
+    .mockResolvedValueOnce([levelExample])
+    .mockResolvedValueOnce([
+      {
+        ...levelExample,
+        blockId: "p1-b2",
+        source: "A second paragraph. Some other text.",
+        takeaway: "新要点。",
+        evidence: ["Some other text."],
+      },
+    ]);
+  await renderFoldablePaper();
+  await click("要点");
+  await click("AI 提炼");
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+  const start = Array.from(document.querySelectorAll("button")).find(
+    (b) => b.textContent === "继续提炼",
+  );
+  expect(start).toBeTruthy();
+  await act(async () => start!.click());
+  expect(api.readingLevels).toHaveBeenLastCalledWith(
+    "doc",
+    "zh",
+    expect.any(AbortSignal),
+    [
+      {
+        blockId: "p1-b2",
+        sentences: ["A second paragraph. ", "Some other text."],
+      },
+    ],
+  );
+  expect(host.textContent).toContain("新要点。");
+  await click("关键句");
+  expect(api.readingLevels).toHaveBeenCalledTimes(2);
+});
+it("keeps generation progress when reading in full and can stop without losing earlier results", async () => {
+  vi.mocked(api.readingLevels)
+    .mockResolvedValueOnce([levelExample])
+    .mockImplementationOnce(
+      (_doc, _lang, signal) =>
+        new Promise((_, reject) => {
+          signal!.addEventListener("abort", () => reject(new Error("stopped")));
+        }),
+    );
+  const action = (label: string) =>
+    Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === label,
+    )!;
+  await renderFoldablePaper();
+  await click("要点");
+  await click("AI 提炼");
+  await act(async () => action("继续提炼").click());
+  await click("全文");
+  expect(host.textContent).toContain("1/2");
+  expect(host.querySelector(".level-paragraph")).toBeNull();
+  await click("AI 提炼");
+  await act(async () => action("停止提炼").click());
+  expect(vi.mocked(api.readingLevels).mock.calls[1][2]?.aborted).toBe(true);
+  await click("要点");
+  expect(host.textContent).toContain(levelExample.takeaway);
+  expect(api.readingLevels).toHaveBeenCalledTimes(2);
 });
