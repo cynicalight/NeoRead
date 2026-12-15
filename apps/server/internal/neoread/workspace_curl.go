@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -146,7 +145,7 @@ func downloadWorkspaceFile(ctx context.Context, root *os.Root, raw string) (any,
 			return nil, failure
 		}
 		var status bytes.Buffer
-		cmd := exec.CommandContext(ctx, curl, args...)
+		cmd := runtimeenv.CommandContext(ctx, curl, args...)
 		cmd.Env = []string{}
 		cmd.Stdout, cmd.Stderr = &body, &downloadWriter{&status, webURLMaxLength + 8}
 		if err := cmd.Run(); err != nil {
@@ -166,7 +165,7 @@ func downloadWorkspaceFile(ctx context.Context, root *os.Root, raw string) (any,
 		}
 		var head [1024]byte
 		n, err := file.ReadAt(head[:], 0)
-		if n == 0 || err != nil && err != io.EOF {
+		if n == 0 || err != nil && !errors.Is(err, io.EOF) {
 			return nil, errors.New("下载文件为空或不可读")
 		}
 		ext := ".bin"
