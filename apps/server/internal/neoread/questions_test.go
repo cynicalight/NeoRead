@@ -114,7 +114,7 @@ func TestNoteCreatedWithChatAnswerLinksItInOneWrite(t *testing.T) {
 	s := testServer(t)
 	d := organizationDoc(t, s)
 	note := func(answer string) *httptest.ResponseRecorder {
-		return request(t, s, "POST", "/api/documents/"+d.ID+"/annotations", strings.NewReader(`{"kind":"note","location":{"type":"pdf","page":1},"quote":"q","note":"**问：** Why?","color":"#e6b94c","answerId":"`+answer+`"}`))
+		return request(t, s, "POST", "/api/documents/"+d.ID+"/annotations", strings.NewReader(`{"kind":"note","location":{"type":"pdf","page":1},"quote":"q","note":"**Q**: Why?","color":"#e6b94c","answerId":"`+answer+`"}`))
 	}
 	if w := note("missing"); w.Code != 400 {
 		t.Fatalf("unknown answer accepted: %d", w.Code)
@@ -131,7 +131,7 @@ func TestNoteCreatedWithChatAnswerLinksItInOneWrite(t *testing.T) {
 	if w := note(question); w.Code != 400 {
 		t.Fatalf("question accepted as answer: %d", w.Code)
 	}
-	w := undoRequest(t, s, "session", "POST", "/api/documents/"+d.ID+"/annotations", map[string]any{"kind": "note", "location": map[string]any{"type": "pdf", "page": 1}, "quote": "q", "note": "**问：** Why?", "color": "#e6b94c", "answerId": answer})
+	w := undoRequest(t, s, "session", "POST", "/api/documents/"+d.ID+"/annotations", map[string]any{"kind": "note", "location": map[string]any{"type": "pdf", "page": 1}, "quote": "q", "note": "**Q**: Why?", "color": "#e6b94c", "answerId": answer})
 	if w.Code != 201 {
 		t.Fatal(w.Body.String())
 	}
@@ -139,6 +139,20 @@ func TestNoteCreatedWithChatAnswerLinksItInOneWrite(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &a)
 	if a.AnswerID != answer || a.Kind != "note" {
 		t.Fatalf("note: %+v", a)
+	}
+	// Saving the same answer again, as from another window, returns that note.
+	again := undoRequest(t, s, "other", "POST", "/api/documents/"+d.ID+"/annotations", map[string]any{"kind": "note", "location": map[string]any{"type": "pdf", "page": 1}, "quote": "q", "note": "**Q**: Why?", "color": "#e6b94c", "answerId": answer})
+	var same Annotation
+	_ = json.Unmarshal(again.Body.Bytes(), &same)
+	if again.Code != 200 || same.ID != a.ID {
+		t.Fatalf("duplicate note: %d %s", again.Code, again.Body.String())
+	}
+	if w := request(t, s, "GET", "/api/documents/"+d.ID+"/annotations", nil); strings.Count(w.Body.String(), answer) != 1 {
+		t.Fatalf("notes for one answer: %s", w.Body.String())
+	}
+	// Only notes link an answer on creation.
+	if w := request(t, s, "POST", "/api/documents/"+d.ID+"/annotations", strings.NewReader(`{"kind":"highlight","location":{"type":"pdf","page":1},"quote":"q","color":"#e6b94c","answerId":"`+answer+`"}`)); w.Code != 400 {
+		t.Fatalf("highlight linked an answer: %d", w.Code)
 	}
 	// One undo removes the note together with its answer link.
 	if w = undoRequest(t, s, "session", "POST", "/api/documents/"+d.ID+"/annotations/undo", nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"undone":true`) {
