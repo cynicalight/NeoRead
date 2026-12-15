@@ -25,6 +25,9 @@
   --accent: oklch(0.955 0 0);
   --accent-foreground: oklch(0.205 0 0);
   --destructive: oklch(0.577 0.245 27.325);
+  /* Check marks and checked boxes; green in every theme and brand color. */
+  --picked: oklch(0.596 0.145 163.225);
+  --picked-foreground: oklch(1 0 0);
   --border: oklch(0.925 0 0);
   --input: oklch(0.9 0 0);
   --ring: oklch(0.708 0 0);
@@ -53,6 +56,7 @@
   --input: #4d494d;
   --ring: #777477;
   --destructive: #f87171;
+  --picked: oklch(0.696 0.17 162.48);
 }
 /* Pure black keeps the neutral dark palette, without paper texture. */
 .dark[data-dark-contrast="high"] {
@@ -168,6 +172,8 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-picked: var(--picked);
+  --color-picked-foreground: var(--picked-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -5193,7 +5199,7 @@ textarea.citation-preview {
   position: absolute;
   top: 0.45em;
   left: -1.4em;
-  accent-color: var(--primary);
+  accent-color: var(--picked);
   cursor: pointer;
 }
 .paper-note-rich .ProseMirror-selectednode {
