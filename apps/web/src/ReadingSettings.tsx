@@ -4,9 +4,7 @@ import { Switch } from "@neoread/ui/components/switch";
 import { FormulaSettings } from "./FormulaSettings";
 import { GPUSettings } from "./GPUSettings";
 import { HighlightColorsEditor } from "./HighlightColorsEditor";
-import { choosePrimaryLanguage } from "./neoread-settings";
 import { OCRSettings } from "./OCRSettings";
-import { PrimaryLanguagePicker } from "./PrimaryLanguagePicker";
 import { SelectionToolsSetting } from "./SelectionToolsSetting";
 import { useReaderStore } from "./store";
 
@@ -88,18 +86,6 @@ export function ReadingSettings({ open }: { open: boolean }) {
       </section>
       <section id="settings-highlight-colors" data-settings-block>
         <HighlightColorsEditor />
-      </section>
-      <section id="settings-primary-language" data-settings-block>
-        <h3 className="text-sm font-medium">{t("首语言")}</h3>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {t("与首语言相同的文档不会翻译，也只保留原文和重排。")}
-        </p>
-        <div className="mt-3">
-          <PrimaryLanguagePicker
-            value={theme.primaryLanguage === "en" ? "en" : "zh"}
-            onChange={choosePrimaryLanguage}
-          />
-        </div>
       </section>
       <section
         id="settings-reading-interaction"

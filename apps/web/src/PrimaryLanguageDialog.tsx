@@ -39,7 +39,7 @@ export function PrimaryLanguageDialog({
                 首语言应该选择你的母语，
               </strong>
               与首语言相同的文档不会翻译，也只保留原文和重排。之后可在设置 →
-              阅读中更改。
+              显示中更改。
             </span>
             <span lang="en">
               <strong className="font-semibold text-foreground">
@@ -47,7 +47,7 @@ export function PrimaryLanguageDialog({
               </strong>{" "}
               Documents already in it are not translated and keep only the
               original and reflow views. You can change this later in Settings →
-              Reading.
+              Display.
             </span>
           </DialogDescription>
         </DialogHeader>

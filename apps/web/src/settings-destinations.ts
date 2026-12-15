@@ -102,36 +102,30 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "prompt 自定义",
   },
   {
-    id: "settings-primary-mode",
-    tab: "display",
-    get title() {
-      return t("主要模式");
-    },
-    keywords: "主库 论文库 图书库 默认 library",
-  },
-  {
     id: "settings-appearance",
     tab: "display",
     get title() {
       return t("外观");
     },
-    keywords: "主题 theme 深浅色 配色 颜色 字号 字体 brand",
+    keywords: "主题 theme 深浅色 配色 颜色 主题色 brand 动态效果 animation motion",
   },
   {
-    id: "settings-display-toggles",
+    id: "settings-primary-language",
     tab: "display",
     get title() {
-      return t("双语标题");
+      return t("首语言");
     },
-    keywords: "标题 译名 作者 动态效果 animation motion",
+    keywords:
+      "语言 language 界面语言 interface 翻译 translation 首语言 primary 中文 english",
   },
   {
-    id: "settings-table-columns",
+    id: "settings-library-display",
     tab: "display",
     get title() {
-      return t("表格显示列");
+      return t("书库", { context: "settings" });
     },
-    keywords: "列 column 表格 table",
+    keywords:
+      "library 主要模式 主库 论文库 图书库 默认 双语标题 标题 译名 作者 author 表格 table 列 column",
   },
   {
     id: "settings-annotation",
@@ -141,14 +135,6 @@ export const settingsDestinations: SettingsDestination[] = [
     },
     keywords:
       "annotation selection 右键 选中 浮窗 批注 透明度 划词 工具 tools 提问 复制 copy",
-  },
-  {
-    id: "settings-primary-language",
-    tab: "reading",
-    get title() {
-      return t("首语言");
-    },
-    keywords: "语言 language 翻译 translation 首语言 primary",
   },
   {
     id: "settings-reading-interaction",

@@ -21,7 +21,10 @@ import {
   tableColumnLabel,
   visibleColumns,
 } from "./papers/columns";
+import { choosePrimaryLanguage } from "./neoread-settings";
+import { PrimaryLanguagePicker } from "./PrimaryLanguagePicker";
 import {
+  libraryMode,
   primaryLibraryMode,
   updateLibraryPreferences,
   useReaderStore,
@@ -38,8 +41,8 @@ function BrandColorSetting({
     useResolvedTheme(theme),
   );
   return (
-    <div className="mt-3 flex items-center justify-between gap-3">
-      <label htmlFor="brand-color" className="text-sm font-medium">
+    <div className="flex items-center justify-between gap-3">
+      <label htmlFor="brand-color" className="text-sm">
         {t("主题色")}
       </label>
       <div className="flex items-center gap-2">
@@ -93,14 +96,57 @@ export function DisplaySettings() {
     useReaderStore((s) => s.libraryPreferences.papers) || {};
   return (
     <>
-      <section id="settings-primary-mode" data-settings-block>
-        <div className="flex items-center justify-between gap-3">
-          <h3
-            id="primary-library-label"
-            className="shrink-0 text-sm font-medium"
-          >
+      <section
+        id="settings-appearance"
+        className="space-y-4"
+        data-settings-block
+      >
+        <h3 className="text-sm font-medium">{t("外观")}</h3>
+        <AppearancePicker theme={theme} setTheme={setTheme} layout="settings" />
+        <BrandColorSetting theme={theme} setTheme={setTheme} />
+        <div className="flex items-center justify-between gap-3 text-sm">
+          <span id="motion-label">{t("动态效果")}</span>
+          <Switch
+            id="motion-enabled"
+            aria-labelledby="motion-label"
+            checked={theme.reducedMotion !== true}
+            onCheckedChange={(enabled) => setTheme({ reducedMotion: !enabled })}
+          />
+        </div>
+      </section>
+      <section
+        id="settings-primary-language"
+        className="space-y-4"
+        data-settings-block
+      >
+        <h3 className="text-sm font-medium">{t("语言")}</h3>
+        <div className="space-y-3">
+          <div className="text-sm">
+            <span>{t("首语言")}</span>
+            <p className="text-xs text-muted-foreground">
+              {t(
+                "界面也使用首语言显示。与首语言相同的文档不会翻译，也只保留原文和重排。",
+              )}
+            </p>
+          </div>
+          <PrimaryLanguagePicker
+            value={theme.primaryLanguage === "en" ? "en" : "zh"}
+            onChange={choosePrimaryLanguage}
+          />
+        </div>
+      </section>
+      <section
+        id="settings-library-display"
+        className="space-y-4"
+        data-settings-block
+      >
+        <h3 className="text-sm font-medium">
+          {t("书库", { context: "settings" })}
+        </h3>
+        <div className="flex items-center justify-between gap-3 text-sm">
+          <span id="primary-library-label" className="shrink-0">
             {t("主要模式")}
-          </h3>
+          </span>
           <Tabs
             className="min-w-0"
             value={primaryLibraryMode(libraryPreferences)}
@@ -123,16 +169,6 @@ export function DisplaySettings() {
             </TabsList>
           </Tabs>
         </div>
-      </section>
-      <section id="settings-appearance" data-settings-block>
-        <AppearancePicker theme={theme} setTheme={setTheme} layout="settings" />
-        <BrandColorSetting theme={theme} setTheme={setTheme} />
-      </section>
-      <section
-        id="settings-display-toggles"
-        className="space-y-3"
-        data-settings-block
-      >
         <div className="flex items-center justify-between gap-3 text-sm">
           <div>
             <label id="bilingual-titles-label" htmlFor="bilingual-titles">
@@ -170,42 +206,31 @@ export function DisplaySettings() {
             }
           />
         </div>
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span id="motion-label">{t("动态效果")}</span>
-          <Switch
-            id="motion-enabled"
-            aria-labelledby="motion-label"
-            checked={theme.reducedMotion !== true}
-            onCheckedChange={(enabled) => setTheme({ reducedMotion: !enabled })}
-          />
-        </div>
-      </section>
-      <section id="settings-table-columns" data-settings-block>
-        <fieldset>
-          <legend className="mb-1 text-sm font-medium">
-            {t("表格显示列")}
-          </legend>
-          <div className="grid grid-cols-4 gap-x-4 gap-y-3">
-            {columnOrder(paperPreferences).map((column) => (
-              <label
-                key={column}
-                htmlFor={`paper-column-${column}`}
-                className="flex min-w-0 items-center gap-2 text-sm"
-              >
-                <Checkbox
-                  id={`paper-column-${column}`}
-                  checked={visibleColumns(paperPreferences).includes(column)}
-                  onCheckedChange={(checked) =>
-                    void savePaperPreferences((prefs) =>
-                      showColumn(prefs, column, checked),
-                    )
-                  }
-                />
-                <span className="truncate">{tableColumnLabel(column)}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        {libraryMode(libraryPreferences) === "papers" && (
+          <fieldset>
+            <legend className="mb-2 text-sm">{t("表格显示列")}</legend>
+            <div className="grid grid-cols-4 gap-x-4 gap-y-3">
+              {columnOrder(paperPreferences).map((column) => (
+                <label
+                  key={column}
+                  htmlFor={`paper-column-${column}`}
+                  className="flex min-w-0 items-center gap-2 text-sm"
+                >
+                  <Checkbox
+                    id={`paper-column-${column}`}
+                    checked={visibleColumns(paperPreferences).includes(column)}
+                    onCheckedChange={(checked) =>
+                      void savePaperPreferences((prefs) =>
+                        showColumn(prefs, column, checked),
+                      )
+                    }
+                  />
+                  <span className="truncate">{tableColumnLabel(column)}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
       </section>
     </>
   );
