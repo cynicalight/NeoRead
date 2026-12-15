@@ -18,6 +18,7 @@ import {
   Square,
   TriangleAlert,
   Languages,
+  Columns2,
 } from "lucide-react";
 import type { ReadingLevel, ReadingLevelParagraph } from "@neoread/api";
 import type { PDFBlock, TranslationBlock, SearchResult } from "@neoread/core";
@@ -112,6 +113,9 @@ export function PaperLevelsView({
   pane,
   toolbar,
   jump,
+  comparing,
+  toggleCompare,
+  onCompare,
   blocks,
   translations,
   sourceMarks,
@@ -126,6 +130,9 @@ export function PaperLevelsView({
   nativeLanguage: boolean;
   pane: Pane;
   toolbar: HTMLDivElement | null;
+  comparing: boolean;
+  toggleCompare: () => void;
+  onCompare: (id: string) => void;
   jump?: { detail: Detail; side: Side; blockId: string };
   blocks: PDFBlock[];
   translations: Map<string, TranslationBlock>;
@@ -169,6 +176,8 @@ export function PaperLevelsView({
             levels={levels}
             change={change}
             target={target}
+            comparing={comparing}
+            toggleCompare={toggleCompare}
             toggleLanguage={
               canSwitch
                 ? () => transition(pane, () => setOriginal(!original))
@@ -221,6 +230,9 @@ export function PaperLevelsView({
               data-level-row={p ? "" : undefined}
               data-block-kind={block.image ? "image" : "text"}
               data-search-hit={hit || undefined}
+              onPointerEnter={comparing ? () => onCompare(id) : undefined}
+              onFocus={comparing ? () => onCompare(id) : undefined}
+              onClickCapture={comparing ? () => onCompare(id) : undefined}
               className={marked ? "translation-annotated" : ""}
             >
               <div className="translation-body">
@@ -254,7 +266,11 @@ function ReadingLevels({
   target,
   change,
   toggleLanguage,
+  comparing,
+  toggleCompare,
 }: {
+  comparing: boolean;
+  toggleCompare: () => void;
   levels: ReturnType<typeof useReadingLevels>;
   target: boolean;
   change: (detail: Detail) => void;
@@ -269,26 +285,39 @@ function ReadingLevels({
     point: t("要点"),
     topic: t("主题"),
   };
+  const compareLabel = comparing ? t("关闭原文对照") : t("对照原文");
   const count = paragraphs.size - remaining;
   const generating = busy === "generating";
   const drag = useRef<number | null>(null);
   return (
     <div className="reading-levels">
-      {toggleLanguage ? (
+      <div className="level-tools">
         <Button
-          size="sm"
+          className="level-compare"
           variant="ghost"
-          className="level-language"
-          aria-label={target ? t("切换到原文") : t("切换到译文")}
-          title={target ? t("切换到原文") : t("切换到译文")}
-          onClick={toggleLanguage}
+          size="sm"
+          title={compareLabel}
+          aria-label={compareLabel}
+          aria-pressed={comparing}
+          onClick={toggleCompare}
         >
-          <Languages />
-          {target ? t("译文") : t("原文")}
+          <Columns2 />
+          <span>{t("对照原文")}</span>
         </Button>
-      ) : (
-        <span />
-      )}
+        {toggleLanguage && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="level-language"
+            aria-label={target ? t("切换到原文") : t("切换到译文")}
+            title={target ? t("切换到原文") : t("切换到译文")}
+            onClick={toggleLanguage}
+          >
+            <Languages />
+            {target ? t("译文") : t("原文")}
+          </Button>
+        )}
+      </div>
       <div
         className="level-track"
         onPointerDown={(event) => {

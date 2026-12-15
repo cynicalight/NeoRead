@@ -2912,3 +2912,30 @@ it("keeps folded marks on their own text and returns to the annotated layer from
     levelExample.takeaway,
   );
 });
+
+it("shows the original PDF beside the active layer and follows the paragraph without remounting", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  await click("要点");
+  const mounts = fixture.mounts;
+  await click("对照原文");
+  expect(
+    host.querySelector(".translation-panes")?.getAttribute("data-mode"),
+  ).toBe("parallel");
+  expect(host.querySelector(".translation-source")?.hasAttribute("inert")).toBe(
+    false,
+  );
+  const row = host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
+  await act(async () =>
+    row.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })),
+  );
+  expect(adapter.hoverBlock).toHaveBeenCalledWith("p1-b1");
+  await click("关闭原文对照");
+  expect(
+    host.querySelector(".translation-panes")?.getAttribute("data-mode"),
+  ).toBe("translation");
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "point",
+  );
+  expect(fixture.mounts).toBe(mounts);
+});

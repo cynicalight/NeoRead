@@ -152,6 +152,13 @@ export function PDFReadingView({
   useEffect(() => {
     if (!layered) setLevelJump(undefined);
   }, [layered]);
+  const [comparePDF, setComparePDF] = useState(false);
+  const comparing = layered && comparePDF;
+  const [compareZoom, setCompareZoom] = useState<ReaderTheme["zoom"]>("width");
+  const pdfTheme = useMemo(
+    () => (comparing ? { ...theme, zoom: compareZoom } : theme),
+    [theme, comparing, compareZoom],
+  );
   const [levelToolbar, setLevelToolbar] = useState<HTMLDivElement | null>(null);
   const reflow = theme.textReflow === true || layered;
   const sourceOnly = reflow && readingMode === "source";
@@ -480,6 +487,61 @@ export function PDFReadingView({
     Array.from(
       pane.current?.querySelectorAll<HTMLElement>(blockSelector) ?? [],
     ).find((n) => nodeBlockId(n) === id);
+  // The folded article remains the reading surface. Highlight the actual PDF
+  // block, scrolling the original only when that paragraph is out of view.
+  const linkedRow = useRef<HTMLElement | undefined>(undefined);
+  const compareBlock = useCallback(
+    (id: string) => {
+      if (!comparing || !engine) return;
+      const block = blocks.find((b) => b.id === id);
+      if (!block) return;
+      if (
+        linkedRow.current?.dataset.reflowBlock !== id ||
+        !linkedRow.current?.isConnected
+      ) {
+        linkedRow.current?.removeAttribute("data-compared");
+        linkedRow.current = targetNode(id);
+        linkedRow.current?.setAttribute("data-compared", "");
+      }
+      engine.hoverBlock?.(id);
+      if (
+        !engine.isNear?.({
+          type: "pdf",
+          page: block.page,
+          y: block.bounds.y + block.bounds.height / 2,
+        })
+      ) {
+        control.current.following("source");
+        void engine.followBlock?.({ blockId: id, fraction: 0.5 });
+      }
+    },
+    [comparing, engine, blocks],
+  );
+
+  useEffect(() => {
+    if (!layered || !engine || !active) return;
+    let cancelled = false;
+    void layoutSettled().then(() => {
+      if (cancelled) return;
+      const anchor = reading.current;
+      if (anchor) followTranslation(anchor);
+      else if (visibleBlocks[0]) compareBlock(visibleBlocks[0].id);
+    });
+    return () => {
+      cancelled = true;
+      linkedRow.current?.removeAttribute("data-compared");
+      linkedRow.current = undefined;
+      engine.hoverBlock?.(null);
+    };
+  }, [
+    layered,
+    comparing,
+    engine,
+    active,
+    compareBlock,
+    visibleBlocks,
+    swapped,
+  ]);
   const followTranslation = (
     anchor: PDFReadingAnchor,
     sentenceIndex?: number,
@@ -488,6 +550,7 @@ export function PDFReadingView({
     const node = targetNode(anchor.blockId),
       host = pane.current;
     if (!node || !host) return;
+    compareBlock(anchor.blockId);
     control.current.following("translation");
     const target =
       sentenceIndex === undefined
@@ -1311,6 +1374,7 @@ export function PDFReadingView({
       scrollFrame.current = 0;
       if (operation !== explicitFocus.current.operation) return;
       publishReading(anchor);
+      if (comparing) compareBlock(anchor.blockId);
       if (mode === "parallel" && !reflow && syncEnabledRef.current) {
         control.current.following("source");
         void engine?.followBlock?.(anchor);
@@ -1575,7 +1639,7 @@ export function PDFReadingView({
         </div>
       )}
       <TranslationPanes
-        mode={paneMode}
+        mode={comparing ? "parallel" : paneMode}
         swapped={swapped}
         onSwap={() => updateReaderLayout({ swapped: !swapped })}
         sourceWidth={sourceWidth}
@@ -1587,7 +1651,7 @@ export function PDFReadingView({
           <div
             ref={settled.source}
             className="translation-source"
-            inert={mode === "translation" || reflow}
+            inert={!comparing && (mode === "translation" || reflow)}
             onWheelCapture={() => input("source")}
             onPointerDownCapture={() => input("source")}
             onKeyDownCapture={() => input("source")}
@@ -1595,7 +1659,7 @@ export function PDFReadingView({
             <ReaderView
               active={active}
               document={doc}
-              theme={theme}
+              theme={pdfTheme}
               annotations={annotations.filter(
                 (a) =>
                   a.location.type !== "pdf" ||
@@ -1606,6 +1670,7 @@ export function PDFReadingView({
               events={{
                 ...events,
                 selection: sourceSelection,
+                zoom: comparing ? (zoom) => setCompareZoom(zoom) : events.zoom,
                 blockFocus: (block) => {
                   if (state.current.theme.blockFocus !== false)
                     void focusBlock(block, "source");
@@ -1802,6 +1867,12 @@ export function PDFReadingView({
                   pane={pane}
                   toolbar={levelToolbar}
                   jump={levelJump}
+                  comparing={comparing}
+                  toggleCompare={() => {
+                    setCompareZoom("width");
+                    setComparePDF(!comparing);
+                  }}
+                  onCompare={compareBlock}
                   blocks={visibleBlocks}
                   translations={byId}
                   sourceMarks={sourceMarks}

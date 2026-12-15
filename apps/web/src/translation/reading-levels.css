@@ -12,6 +12,31 @@
   padding: 11px 18px;
   font-family: var(--font-ui);
 }
+.pdf-reading[data-reading-mode="levels"] .neoread-block-counterpart {
+  border-color: rgb(87 104 206 / 30%);
+  background: rgb(118 132 251 / 16%);
+  box-shadow: 0 0 0 3px rgb(118 132 251 / 5%);
+}
+.level-paper [data-compared]::after {
+  content: "";
+  position: absolute;
+  top: 0.2em;
+  bottom: 0.2em;
+  left: -6px;
+  width: 2px;
+  background: #818cf8;
+  border-radius: 2px;
+}
+.level-tools {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+.reading-levels .level-compare[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.reading-levels .level-compare,
 .reading-levels .level-language,
 .reading-levels .level-ai {
   justify-self: start;
@@ -79,6 +104,11 @@
 }
 .level-density i:last-child:not(:only-child) {
   width: 70%;
+}
+@container (max-width: 800px) {
+  .level-compare span {
+    display: none;
+  }
 }
 @container (max-width: 620px) {
   .reading-levels {
