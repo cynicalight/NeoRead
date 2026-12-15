@@ -66,6 +66,7 @@ import type {
 } from "@neoread/core";
 let sessionToken = "";
 export type CustomPrompt = { id: string; description: string; prompt: string };
+export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];
 export type SkillSummary = components["schemas"]["SkillSummary"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
 export function configureAPI(token: string) {
@@ -975,6 +976,12 @@ export const api = {
     request<{ ok: boolean }>(`/api/chat-workspaces/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
+  workbenchActivity: (signal?: AbortSignal) =>
+    request<WorkbenchActivity[]>("/api/workbench/activity", { signal }),
+  dismissWorkbenchActivity: (runId: string) =>
+    request<undefined>(`/api/workbench/activity/${encodeURIComponent(runId)}`, {
+      method: "DELETE",
+    }),
   workbenchArtifacts: (signal?: AbortSignal) =>
     request<WorkbenchArtifact[]>(workbenchArtifactsPath, { signal }),
   workbenchArtifact: (id: string, signal?: AbortSignal) =>
@@ -989,6 +996,8 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(changes),
     }),
+  deleteWorkbenchReport: (id: string): Promise<void> =>
+    request<undefined>(artifactPath(id), { method: "DELETE" }),
   workbenchArtifactFile: async (id: string, signal?: AbortSignal) => {
     const response = await diagnosticFetch(`${artifactPath(id)}/file`, {
       headers: { Authorization: `Bearer ${sessionToken}` },
@@ -1070,14 +1079,24 @@ export const api = {
       webSearch?: boolean;
       references?: SourceReference[];
       attachments?: string[];
+      files?: File[];
       readingLocation?: DocumentLocation;
     },
-  ) =>
-    request<ChatRun>(`${chatSessionPath(id, sessionId)}/chat`, {
+  ) => {
+    const { files, ...question } = input;
+    const json = JSON.stringify(question);
+    let body: string | FormData = json;
+    if (files?.length) {
+      body = new FormData();
+      body.append("input", json);
+      for (const file of files) body.append("files", file);
+    }
+    return request<ChatRun>(`${chatSessionPath(id, sessionId)}/chat`, {
       method: "POST",
-      body: JSON.stringify(input),
+      body,
       signal: AbortSignal.timeout(30_000),
-    }),
+    });
+  },
   continueChatRun: (
     id: string,
     sessionId: string,

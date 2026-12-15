@@ -35,10 +35,28 @@ export function WorkbenchMascot({
       </g>
       <g className="workbench-mascot-body">
         <path d="M37.18 43.12A23 23 0 0 1 82.82 43.12A20 20 0 1 1 86.01 82.97A17 17 0 0 1 60 87.96A17 17 0 0 1 33.99 82.97A20 20 0 1 1 37.18 43.12Z" />
-        <g className="workbench-mascot-eyes">
-          <path d="M37.5 60C37.5 54.5 54.5 54.5 54.5 60C54.5 62.6 51.6 63.8 49.2 62.7C47.4 61.9 44.6 61.9 42.8 62.7C40.4 63.8 37.5 62.6 37.5 60Z" />
-          <path d="M65.5 60C65.5 54.5 82.5 54.5 82.5 60C82.5 62.6 79.6 63.8 77.2 62.7C75.4 61.9 72.6 61.9 70.8 62.7C68.4 63.8 65.5 62.6 65.5 60Z" />
-        </g>
+        {status === "thinking" ? (
+          <path
+            d="M38 53l14 5m30-5-14 5M47 62v3m26-3v3M56 72h8"
+            fill="none"
+            stroke="white"
+            strokeWidth="5"
+            strokeLinecap="round"
+          />
+        ) : status === "notify" ? (
+          <path
+            d="M37 60q8-15 16 0m14 0q8-15 16 0M51 68q9 13 18 0"
+            fill="none"
+            stroke="white"
+            strokeWidth="5"
+            strokeLinecap="round"
+          />
+        ) : (
+          <g className="workbench-mascot-eyes">
+            <path d="M37.5 60C37.5 54.5 54.5 54.5 54.5 60C54.5 62.6 51.6 63.8 49.2 62.7C47.4 61.9 44.6 61.9 42.8 62.7C40.4 63.8 37.5 62.6 37.5 60Z" />
+            <path d="M65.5 60C65.5 54.5 82.5 54.5 82.5 60C82.5 62.6 79.6 63.8 77.2 62.7C75.4 61.9 72.6 61.9 70.8 62.7C68.4 63.8 65.5 62.6 65.5 60Z" />
+          </g>
+        )}
         <path
           className="workbench-mascot-shut"
           d="M38.5 59Q46 63.5 53.5 59M66.5 59Q74 63.5 81.5 59"
