@@ -117,6 +117,19 @@ it("waits for note writes and reports discarded notes without blocking close", a
   calls.length = 0;
   vi.mocked(takePaperNoteSaveWarning).mockReturnValueOnce(true);
   await expect(close()).resolves.toEqual({ noteSaveDiscarded: true });
+  // A failed initial GET leaves no dirty draft for the second flush to retry.
+  vi.mocked(flushPaperNotes).mockRejectedValueOnce(new Error("read failed"));
+  await expect(close()).rejects.toThrow("read failed");
+  pending.value = true;
+  vi.mocked(flushPaperNotes)
+    .mockRejectedValueOnce(new Error("write failed"))
+    .mockImplementationOnce(async () => { pending.value = false; });
+  await expect(close()).resolves.toBeUndefined();
+  pending.value = true;
+  vi.mocked(flushPaperNotes)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockRejectedValueOnce(new Error("still offline"));
+  await expect(close()).rejects.toThrow("still offline");
   expect(calls).toContain("settings");
   uninstall();
 });

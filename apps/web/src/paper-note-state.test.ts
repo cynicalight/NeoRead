@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { answerNote, endsWithAnswer } from "./chat/answer-note";
 import { toast } from "sonner";
 import { reportDiagnostic } from "./diagnostics";
 import { api } from "@neoread/api";
@@ -438,4 +439,187 @@ it("refreshes an open note after import and holds autosave during import", async
   expect(await note.flush()).toBe("long imported note from Zotero");
   expect(api.saveDocumentNote).not.toHaveBeenCalled();
   release();
+});
+
+it("saves a cited answer after pending edits and retries without duplicating it", async () => {
+  const { entry, release } = await note();
+  entry.edit("未保存的草稿");
+  const content = "见 [S1] [R2] [R2]、`[R3]` 和 [网页](https://example.org)";
+  const answer = answerNote(
+    {
+      content,
+      documentId: "doc",
+      references: [
+        { sourceId: "S1", text: "原文", location: { type: "pdf", page: 3 } },
+      ],
+    },
+    [
+      {
+        id: "R2",
+        documentId: "other",
+        title: "论文 B",
+        kind: "annotation",
+        annotationId: "mark",
+      },
+      { id: "R3", documentId: "unused", title: "未引用", kind: "document" },
+    ],
+  );
+  expect(answer).toContain(content);
+  expect(answer).toContain("neoread://open?id=doc&page=3");
+  expect(
+    answer.match(/neoread:\/\/open\?id=other&annotation=mark/g),
+  ).toHaveLength(1);
+  expect(answer).not.toContain("unused");
+  vi.mocked(api.saveDocumentNote).mockRejectedValueOnce(new Error("offline"));
+  await expect(entry.append(answer)).rejects.toThrow("offline");
+  const draft = entry.getSnapshot().body;
+  expect(draft).toBe("未保存的草稿\n\n" + answer);
+  await entry.append(answer);
+  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, draft);
+  release();
+});
+
+it("ignores source IDs in chat math without rewriting the answer", () => {
+  const content = String.raw`$[R1]$ and \([R1]\)
+
+$$
+[R1]
+$$
+
+\[[R1]\]`;
+  const refs = [{ id: "R1", documentId: "only-in-math", title: "A", kind: "document" as const }];
+  expect(answerNote({ documentId: "doc", content }, refs)).toBe(content);
+  expect(answerNote({ documentId: "doc", content: content + "\n\n[R1]" }, refs)).toContain("neoread://open?id=only-in-math");
+});
+
+it("rejects an oversized append before it can change the draft", async () => {
+  const { entry, release } = await note();
+  entry.edit("😀".repeat(99998));
+  await expect(entry.append("x")).rejects.toThrow("100000");
+  expect(entry.getSnapshot().body.length).toBe(99998 * 2);
+  expect(api.saveDocumentNote).not.toHaveBeenCalled();
+  await entry.flush();
+  release();
+});
+
+it("waits for a new note to load and save when closing during an append", async () => {
+  const read = deferred();
+  const write = deferred();
+  vi.mocked(api.documentNote).mockReturnValueOnce(read.promise);
+  vi.mocked(api.saveDocumentNote).mockReturnValueOnce(write.promise);
+  const entry = getPaperNote(`note-${++id}`);
+  const append = entry.append("answer");
+  const pendingAtClose = hasPendingPaperNotes();
+  const closed = vi.fn();
+  const closing = flushPaperNotes().then(closed);
+  await vi.advanceTimersByTimeAsync(0);
+  const closedBeforeRead = closed.mock.calls.length;
+  read.resolve("original");
+  await vi.advanceTimersByTimeAsync(0);
+  const closedBeforeWrite = closed.mock.calls.length;
+  write.resolve("original\n\nanswer");
+  await Promise.all([closing, append]);
+  expect(pendingAtClose).toBe(true);
+  expect([closedBeforeRead, closedBeforeWrite]).toEqual([0, 0]);
+  expect(closed).toHaveBeenCalledOnce();
+  expect(api.saveDocumentNote).toHaveBeenCalledExactlyOnceWith(
+    entry.id,
+    "original\n\nanswer",
+  );
+  expect(hasPendingPaperNotes()).toBe(false);
+});
+
+it.each([
+  "edited first paragraph\n\nanswer",
+  "edited first paragraph\r\n\r\nanswer\r\n  \r\n",
+  "answer\n",
+])("preserves the draft %j when retrying an answer", async (draft) => {
+  const { entry, release } = await note();
+  entry.edit(draft);
+  vi.mocked(api.saveDocumentNote).mockRejectedValueOnce(new Error("offline"));
+  await expect(entry.append("answer")).rejects.toThrow("offline");
+  const retained = entry.getSnapshot().body;
+  await entry.append("answer");
+  release();
+  expect(retained).toBe(draft);
+  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, draft);
+});
+
+it("compares Markdown formatting without losing meaningful changes", () => {
+  expect(endsWithAnswer("Notes\n\n**Conclusion**", "__Conclusion__")).toBe(true);
+  expect(endsWithAnswer("Notes\n\n`Conclusion`", "__Conclusion__")).toBe(false);
+  expect(endsWithAnswer("[S1](doc-a)", "[S1](doc-b)")).toBe(false);
+});
+
+it.each([
+  ["* Notes\n* Last", "- First\n- Last"],
+  ["* Notes\n* First\n* Last", "- First"],
+  ["1. Notes\n2. Last", "- Last"],
+  ["* Notes\n* [x] Last", "- [ ] Last"],
+  ["* Notes\n  * Last", "- Last"],
+])("does not drop a distinct list answer after %j", (draft, answer) => {
+  expect(endsWithAnswer(draft, answer)).toBe(false);
+});
+
+it.each([
+  "Value $x_2$",
+  "Changed $x_1$",
+  "Value `$x_1$`",
+  "Value [$x_1$](neoread://open?id=other)",
+  "Value $x_1$\n\nMore notes",
+])("appends a math answer when the draft ends in %j", async (draft) => {
+  const { entry, release } = await note();
+  entry.edit(draft);
+  const answer = "Value \\(x_1\\)";
+  await entry.append(answer);
+  release();
+  expect(entry.getSnapshot().body).toBe(draft + "\n\n" + answer);
+});
+
+it("waits for queued duplicate answers before merging papers", async () => {
+  const master = await note();
+  const duplicate = getPaperNote(`note-${++id}`);
+  const read = deferred();
+  const write = deferred();
+  vi.mocked(api.documentNote).mockReturnValueOnce(read.promise);
+  vi.mocked(api.saveDocumentNote).mockReturnValueOnce(write.promise);
+  const answer = duplicate.append("answer");
+  const merging = mergePaperNotes(master.entry.id, [duplicate.id]);
+  await vi.advanceTimersByTimeAsync(0);
+  read.resolve("original");
+  await vi.advanceTimersByTimeAsync(0);
+  const premature = vi.mocked(api.mergeDocuments).mock.calls.length;
+  write.resolve("original\n\nanswer");
+  await Promise.all([answer, merging]);
+  master.release();
+  expect(premature).toBe(0);
+  expect(api.mergeDocuments).toHaveBeenCalledOnce();
+});
+
+it("isolates the outcome of overlapping answer appends to the same note", async () => {
+  const first = deferred();
+  const entry = getPaperNote(`note-${++id}`);
+  vi.mocked(api.documentNote).mockResolvedValueOnce({ body: "original", updatedAt: "" });
+  vi.mocked(api.saveDocumentNote)
+    .mockReturnValueOnce(first.promise)
+    .mockRejectedValueOnce(new Error("offline"));
+  const a = entry.append("A");
+  await vi.advanceTimersByTimeAsync(0);
+  const b = getPaperNote(entry.id).append("B");
+  const settled = Promise.allSettled([a, b]);
+  await vi.advanceTimersByTimeAsync(0);
+  first.resolve("original\n\nA");
+  expect((await settled).map((result) => result.status)).toEqual([
+    "fulfilled",
+    "rejected",
+  ]);
+  expect(entry.getSnapshot().body).toBe("original\n\nA\n\nB");
+  await entry.append("B");
+  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, "original\n\nA\n\nB");
+  expect(hasPendingPaperNotes()).toBe(false);
+});
+
+it.each(["    ", "\t"])("keeps first-line code indentation %j", (indent) => {
+  const block = indent + "one\n" + indent + "two";
+  expect(answerNote({ documentId: "doc", content: " \r\n\n" + block + "\n  \n" }, [])).toBe(block);
 });

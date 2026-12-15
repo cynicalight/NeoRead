@@ -6,6 +6,8 @@ import { closeHistory } from "@milkdown/kit/prose/history";
 import { Slice, DOMParser, DOMSerializer } from "@milkdown/kit/prose/model";
 import { createPaperNoteEditor } from "./paper-note-milkdown";
 import { api } from "@neoread/api";
+import { answerNote } from "./chat/answer-note";
+import { getPaperNote } from "./paper-note-state";
 import type { NoteInsertionPoint } from "./note-images";
 
 const editors: Awaited<ReturnType<typeof createPaperNoteEditor>>[] = [];
@@ -35,6 +37,70 @@ afterEach(async () => {
   for (const editor of editors.splice(0)) await editor.destroy();
   document.body.replaceChildren();
   vi.restoreAllMocks();
+});
+
+it("keeps chat LaTeX through an unrelated edit and reopen, leaving code literal", async () => {
+  const { view, change, host } = await create(
+    "Notes\n\nInline \\(x_1\\)\n\n\\[\\frac{a}{b}\\]\n\n`\\(code\\)`",
+  );
+  expect(host.querySelectorAll("[data-note-math]")).toHaveLength(2);
+  view.dispatch(view.state.tr.insertText("New ", 1));
+  const reopened = await create(change.mock.calls[0][0]);
+  expect(reopened.host.querySelector("code")?.textContent).toBe("\\(code\\)");
+  expect(reopened.view.state.doc.toJSON()).toEqual(view.state.doc.toJSON());
+});
+
+it.each([
+  ["plain text", "Notes", "Conclusion"],
+  ["strong text", "Notes", "__Conclusion__"],
+  ["inline math", "Notes", "Value \\(x_1\\)"],
+  ["standalone list", "Notes", "- Conclusion"],
+  ["merged list", "- Notes", "- Conclusion"],
+  ["merged list with math", "- Notes", "- Value \\(x_1\\)"],
+  ["merged ordered list", "4. Notes", "1. First\n2. Second\n\nSummary"],
+  [
+    "citation",
+    "Notes",
+    answerNote(
+      {
+        documentId: "doc",
+        content: "Conclusion [S1]",
+        references: [
+          { sourceId: "S1", text: "Source", location: { type: "pdf", page: 3 } },
+        ],
+      },
+      [],
+    ),
+  ],
+  [
+    "math and sources",
+    "Notes",
+    "Inline \\(x_1\\) [S1]\n\n\\[\\frac{a}{b}\\]\n\n**Sources**\n\n- [S1](neoread://open?id=doc&page=3)",
+  ],
+])("preserves the edited draft when retrying %s", async (name, body, answer) => {
+  vi.spyOn(api, "documentNote").mockResolvedValueOnce({ body });
+  const save = vi
+    .spyOn(api, "saveDocumentNote")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockImplementation(async (_, body) => ({ body }));
+  const entry = getPaperNote("retry-" + name);
+  const release = entry.subscribe(() => {});
+  try {
+    await expect(entry.append(answer)).rejects.toThrow("offline");
+    const { view, change } = await create(entry.getSnapshot().body);
+    const start = TextSelection.atStart(view.state.doc).from;
+    view.dispatch(view.state.tr.insertText("New ", start));
+    const edited = change.mock.calls[0][0];
+    expect(edited).toContain("New Notes");
+    if (answer.includes("\\(")) expect(edited).toContain("$x_1$");
+    entry.edit(edited);
+    await entry.append(answer);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenLastCalledWith(entry.id, edited);
+    expect(entry.getSnapshot().body).toBe(edited);
+  } finally {
+    release();
+  }
 });
 
 it("roundtrips formulas, structural Markdown and reader links through the real parser and serializer", async () => {

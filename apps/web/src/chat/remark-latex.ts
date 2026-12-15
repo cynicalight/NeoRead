@@ -1,4 +1,5 @@
 import type { Plugin } from "unified";
+import type { Root } from "mdast";
 import type { Extension, State, Tokenizer } from "micromark-util-types";
 import type {
   Extension as MarkdownExtension,
@@ -145,7 +146,7 @@ const markdown: MarkdownExtension = {
   exit: { readerLatex: exitLatex, readerLatexFlow: exitLatex },
 };
 
-export const remarkLatex: Plugin = function () {
+export const remarkLatex: Plugin<[], Root> = function () {
   const data = this.data();
   (data.micromarkExtensions ??= []).push(syntax);
   (data.fromMarkdownExtensions ??= []).push(markdown);

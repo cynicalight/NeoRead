@@ -11,6 +11,7 @@ import {
 import { Fragment, type Node, type NodeType } from "@milkdown/kit/prose/model";
 import katex from "katex";
 import remarkMath from "remark-math";
+import { remarkLatex } from "./chat/remark-latex";
 import "katex/dist/katex.min.css";
 
 export interface MathEditRequest {
@@ -287,6 +288,7 @@ export function paperNoteMath(onEdit?: (request: MathEditRequest) => void) {
   );
   return [
     $remark("paperNoteMath", () => remarkMath),
+    $remark("paperNoteLatex", () => remarkLatex),
     inlineMath,
     blockMath,
     ...views,
