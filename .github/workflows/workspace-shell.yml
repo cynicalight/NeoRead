@@ -1,0 +1,51 @@
+name: Workspace shell
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'apps/server/internal/workspaceshell/**'
+      - 'apps/server/internal/neoread/workspace_*.go'
+      - 'apps/server/internal/neoread/pi_agent.go'
+      - 'apps/desktop/builder.config.cjs'
+      - '.github/workflows/workspace-shell.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        os: [macos-15, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    env:
+      NEOREAD_TEST_SANDBOX: '1'
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: apps/server/go.mod
+          cache-dependency-path: apps/server/go.sum
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          /usr/bin/bwrap --version
+      - name: Exercise the native backend (no skips or host-shell fallback)
+        working-directory: apps/server
+        run: go test -p 1 -parallel 1 -count=1 -v ./internal/workspaceshell
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - run: pnpm --filter @neoread/agent... install --frozen-lockfile --ignore-scripts
+      - name: Exercise the Pi bridge without a paid provider
+        working-directory: apps/server
+        run: go test -p 1 -parallel 1 -count=1 ./internal/neoread -run '^(TestWorkspaceShellBridge|TestReadOnlyWorkAdvertisesOnlyScopedFileTools)$'
+      - name: Build the release sidecar with the native adapter linked in
+        run: node scripts/build-server.mjs

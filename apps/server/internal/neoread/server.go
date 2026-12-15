@@ -36,6 +36,7 @@ type Server struct {
 	chatReservations       map[string]bool
 	chatMu                 sync.Mutex
 	workspaceWriteMu       sync.Mutex
+	runningShells          map[*os.Root]bool
 	chatRuns               map[string]*chatRun
 	Diagnostics            *diagnostics.Store
 	connectorMu            sync.Mutex

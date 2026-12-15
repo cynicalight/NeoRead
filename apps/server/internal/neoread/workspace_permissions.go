@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"neoread.local/server/internal/workspaceshell"
 )
 
 const (
@@ -177,7 +179,7 @@ func readWorkspaceText(root *os.Root, path string, offset int64) (string, bool, 
 	if err != nil || !info.Mode().IsRegular() {
 		return "", false, failure
 	}
-	file, err := root.Open(path)
+	file, err := workspaceshell.OpenRegular(root, path)
 	if err != nil {
 		return "", false, failure
 	}
@@ -240,22 +242,36 @@ func replaceWorkspaceText(root *os.Root, path, content string) error {
 
 func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name string, args json.RawMessage, callID string) ([]any, error) {
 	activity := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: name, Status: "running", Work: c.hostToolTrace(args)}
+	if name == workspaceShellName {
+		activity.Title = "运行离线沙箱命令"
+	}
 	if err := c.recordTool(activity); err != nil {
 		return nil, err
 	}
-	writing := name == "workspace_write" || name == "workspace_edit"
-	if writing {
+	var result any
+	var err error
+	if name == workspaceShellName {
+		result, err = c.runWorkspaceShell(ctx, root, permission, args)
+	} else if _, err = workspaceshell.CheckRoot(root, c.server.Store.Root); err != nil {
+		err = errors.New("工作区目录已变化、不可用或与受保护目录重叠")
+	} else if name == "workspace_write" || name == "workspace_edit" {
 		c.server.workspaceWriteMu.Lock()
-	}
-	result, err := runScopedWorkspaceTool(ctx, root, permission, name, args)
-	if writing {
+		if c.server.shellBusy(root) {
+			err = errors.New("工作区正在执行命令，请稍后再写入")
+		} else {
+			result, err = runScopedWorkspaceTool(ctx, root, permission, name, args)
+		}
 		c.server.workspaceWriteMu.Unlock()
+	} else {
+		result, err = runScopedWorkspaceTool(ctx, root, permission, name, args)
 	}
 	activity.Status = "completed"
 	if err != nil {
 		activity.Status = "failed"
 		activity.Detail = err.Error()
-		result = map[string]string{"error": "workspace_tool_failed", "message": err.Error()}
+		if result == nil {
+			result = map[string]string{"error": "workspace_tool_failed", "message": err.Error()}
+		}
 	}
 	if ctx.Err() != nil {
 		activity.Status = "cancelled"

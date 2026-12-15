@@ -60,6 +60,9 @@ func TestWorkPermissionFileBoundary(t *testing.T) {
 		if err := os.Link(outside, filepath.Join(directory, "local.txt")); err != nil {
 			t.Skipf("cannot create a hard link: %v", err)
 		}
+		if _, err := run(workReadOnly, "workspace_read", `{"path":"local.txt"}`); err == nil {
+			t.Fatal("read exposed a shared inode")
+		}
 		if _, err := run(workWorkspaceWrite, "workspace_write", `{"path":"local.txt","content":"local"}`); err != nil {
 			t.Fatal(err)
 		}
@@ -125,7 +128,7 @@ func TestReadOnlyWorkAdvertisesOnlyScopedFileTools(t *testing.T) {
 		if !present["workspace_read"] || !present["library_read"] {
 			t.Error("read-only Work omitted reading tools")
 		}
-		for _, name := range []string{"workspace_write", "workspace_edit", "bash", "powershell", "codemode", "library_import", "library_import_paper"} {
+		for _, name := range []string{"workspace_write", "workspace_edit", "workspace_shell", "bash", "powershell", "codemode", "library_import", "library_import_paper"} {
 			if present[name] {
 				t.Errorf("read-only Work exposed %s", name)
 			}
