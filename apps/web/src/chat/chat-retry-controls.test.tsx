@@ -842,7 +842,10 @@ it("replays old Workbench output around multiple plain user supplements", async 
   expect(rows[5]).toBe(firstAnswer);
   expect(firstAnswer?.textContent).toContain("继续推进");
   expect(firstAnswer?.textContent).not.toContain("补充后的思考");
-  expect(firstAnswer?.querySelector("time")).toBeNull();
+  // The answer shows its finish time as "3:37 PM", without date or duration.
+  const time = firstAnswer?.querySelector("time");
+  expect(time?.dateTime).toBe(finishedAt);
+  expect(time?.textContent).toBe("3:37 PM");
   expect(host.textContent).not.toContain("Δ");
 });
 
@@ -1041,4 +1044,73 @@ it("adds no empty answer row for a settled turn without output", async () => {
     "later",
     "later-answer",
   ]);
+});
+
+it("shows old and new answers' times beside copy in one format", async () => {
+  const startedAt = new Date(2026, 11, 7, 15, 29, 58).toISOString();
+  const finishedAt = new Date(2026, 11, 7, 15, 42, 7).toISOString();
+  const oldAnswerAt = new Date(2026, 11, 6, 9, 5, 0).toISOString();
+  const message = (
+    id: string,
+    role: Message["role"],
+    content: string,
+    createdAt: string,
+    extra: Partial<Message> = {},
+  ): Message => ({
+    id,
+    sessionId: "session",
+    documentId: "",
+    role,
+    content,
+    createdAt,
+    ...extra,
+  });
+  session = new ChatSession("", {
+    messages: async () => [
+      // Saved before answers recorded their run.
+      message("old", "user", "Old question", oldAnswerAt),
+      message("old-answer", "assistant", "Old answer", oldAnswerAt),
+      message("new", "user", "New question", startedAt, {
+        chatRun: {
+          id: "run",
+          sessionId: "session",
+          documentId: "",
+          userMessageId: "new",
+          provider: "api",
+          status: "completed",
+          startedAt,
+          finishedAt,
+        },
+      }),
+      message("new-answer", "assistant", "New answer", finishedAt),
+    ],
+    stream: vi.fn(),
+  }, "session");
+  await act(async () => {
+    await session.load();
+    root.render(
+      <AssistantPanel
+        session={session}
+        empty={null}
+        extras={() => null}
+        references={() => null}
+        onRegenerate={() => {}}
+      />,
+    );
+  });
+  const time = (id: string) => {
+    const actions = host.querySelector(
+      `[data-message-id="${id}"] .chat-message-actions`,
+    );
+    const copy = actions?.querySelector(".chat-copy-button");
+    const stamp = actions?.querySelector("time");
+    // The time sits after the copy button.
+    expect(
+      copy && stamp && copy.compareDocumentPosition(stamp) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    return stamp?.textContent;
+  };
+  expect(time("old-answer")).toBe("9:05 AM");
+  expect(time("new-answer")).toBe("3:42 PM");
+  expect(host.textContent).not.toMatch(/Δ|2026-12-0/);
 });

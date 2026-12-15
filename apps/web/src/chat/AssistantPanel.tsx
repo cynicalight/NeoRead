@@ -349,11 +349,12 @@ export function AssistantPanel({
               !waiting &&
               !answer.activity &&
               !canRegenerate;
-            // Settled turns show no time: neither in the actions nor below them.
-            const timestamp =
-              message?.createdAt && !isSettled(run)
-                ? new Date(message.createdAt)
-                : undefined;
+            // Every answer shows when it finished beside its copy button: a
+            // settled run's finish time, otherwise the saved answer's time.
+            const finishedAt = isSettled(run)
+              ? run.finishedAt
+              : message?.createdAt;
+            const timestamp = finishedAt ? new Date(finishedAt) : undefined;
             const markdown = (text: string) => (
               <Suspense
                 fallback={<div style={{ whiteSpace: "pre-wrap" }}>{text}</div>}
