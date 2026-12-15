@@ -7869,8 +7869,10 @@ export interface components {
                 v: number;
                 /** @description Finds a nearby paragraph when blockId is gone: EPUB chapter, or PDF page, and the block's index */
                 order?: {
-                    chapter?: number;
-                    page?: number;
+                    chapter: number;
+                    block: number;
+                } | {
+                    page: number;
                     block: number;
                 };
             };

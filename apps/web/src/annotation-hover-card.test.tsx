@@ -35,7 +35,7 @@ const render = async (
         annotations={notes}
         editor={editor}
         onEdit={edit}
-        onLayout={move}
+        onCard={move}
         {...options}
       />,
     ),
@@ -276,7 +276,7 @@ it("pins always-shown PDF cards to the live note end inside the reader", async (
     calls++ ? new DOMRect(309, 330, 288, 100) : new DOMRect(269, 310, 288, 100);
   await dragCard(card);
   expect(card.className).toContain("data-open:animate-none");
-  expect(move).toHaveBeenCalledExactlyOnceWith("a", { x: 50, y: 15 });
+  expect(move).toHaveBeenCalledExactlyOnceWith("a", { page: { x: 50, y: 15 } });
 });
 
 it("resizes from an edge and keeps the box in card units", async () => {
@@ -299,8 +299,7 @@ it("resizes from an edge and keeps the box in card units", async () => {
   await dragCard(card, card.querySelector('[data-resize="se"]')!);
   // 40 × 20 screen px at 200% is 20 × 10 card units.
   expect(move).toHaveBeenCalledExactlyOnceWith("a", {
-    x: 25.5,
-    y: -10,
+    page: { x: 25.5, y: -10 },
     w: 164,
     h: 60,
   });
@@ -323,6 +322,7 @@ const reflowAt = (id: string) => {
           element,
           start: at(new DOMRect(100, 300, 50, 16)),
           topRight: at(new DOMRect(500, 300, 0, 0)),
+          pane,
           container: pane,
         }
       : undefined,
@@ -349,16 +349,133 @@ it("opens reflowed cards at their default place and stores only a resize", async
   expect(card.dataset.align).toBe("end");
   expect(card.style.width).toBe("144px");
   card.getBoundingClientRect = () => new DOMRect(356, 245, 144, 50);
+  // No paragraph in view: a drag stores nothing.
   await dragCard(card);
   expect(move).not.toHaveBeenCalled();
   await dragCard(card, card.querySelector('[data-resize="se"]')!);
-  // The PDF page's position stays; only the box changes.
+  // Only the box is stored; the card keeps its default place.
+  expect(move).toHaveBeenCalledExactlyOnceWith("a", { w: 184, h: 70 });
+});
+
+/**
+ * Two reflowed PDF paragraphs in a pane at (0, 0, 800, 600): p1-b1 with
+ * source 100–200 and translation 210–260, p1-b2 with source 300–400. Each
+ * spans x 100–500.
+ */
+const paragraphs = (pane: HTMLElement) => {
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 800, 600);
+  const rects: [string, DOMRect][] = [];
+  const section = (id: string, source: number, translation?: number) => {
+    const block = document.createElement("section");
+    block.dataset.reflowBlock = id;
+    const body = document.createElement("div");
+    body.className = "translation-body";
+    const text = document.createElement("div");
+    text.className = "reflow-source";
+    body.append(text);
+    const sourceRect = new DOMRect(100, source, 400, 100);
+    text.getBoundingClientRect = () => sourceRect;
+    let bottom = source + 100;
+    if (translation !== undefined) {
+      const sentences = document.createElement("div");
+      sentences.className = "translation-sentences";
+      sentences.dataset.translationBlock = id;
+      sentences.getBoundingClientRect = () =>
+        new DOMRect(100, translation, 400, 50);
+      body.append(sentences);
+      bottom = translation + 50;
+    }
+    block.append(body);
+    block.getBoundingClientRect = () =>
+      new DOMRect(100, source, 400, bottom - source);
+    rects.push([id, sourceRect]);
+    pane.append(block);
+  };
+  section("p1-b1", 100, 210);
+  section("p1-b2", 300);
+  return rects;
+};
+
+it("stores a dragged reflowed card relative to the nearest visible paragraph", async () => {
+  const pane = reflowAt("a");
+  paragraphs(pane);
+  await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  // Dropped right of p1-b1's translation, hanging past its right edge.
+  let calls = 0;
+  card.getBoundingClientRect = () =>
+    calls++ ? new DOMRect(540, 220, 120, 40) : new DOMRect(500, 200, 120, 40);
+  await dragCard(card);
   expect(move).toHaveBeenCalledExactlyOnceWith("a", {
-    x: 30,
-    y: 5,
-    w: 184,
-    h: 70,
+    text: {
+      blockId: "p1-b1",
+      side: "translation",
+      u: 1.1,
+      v: 0.2,
+      order: { page: 1, block: 1 },
+    },
   });
+});
+
+it("places a stored reflowed card at its paragraph and keeps the other geometry", async () => {
+  const pane = reflowAt("a");
+  paragraphs(pane);
+  const stored = {
+    ...annotations[0]!,
+    card: {
+      page: { x: 4, y: 8 },
+      text: { blockId: "p1-b2", side: "source" as const, u: -0.25, v: 1.5 },
+    },
+  };
+  await render(null, [stored], null, { alwaysShow: true });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  // Top-left at (100 - 0.25 × 400, 300 + 1.5 × 100), below that point.
+  expect(card.dataset.side).toBe("bottom");
+  expect(card.dataset.align).toBe("start");
+  const transform = card.parentElement!.style.transform;
+  expect(transform).toMatch(/translate\(0px, 450px\)/);
+  // A resize from the bottom-right keeps the paragraph position.
+  card.getBoundingClientRect = () => new DOMRect(0, 450, 100, 40);
+  await dragCard(card, card.querySelector('[data-resize="se"]')!);
+  expect(move).toHaveBeenCalledExactlyOnceWith("a", {
+    page: { x: 4, y: 8 },
+    w: 140,
+    h: 60,
+    text: {
+      blockId: "p1-b2",
+      side: "source",
+      u: -0.25,
+      v: 1.5,
+      order: { page: 1, block: 2 },
+    },
+  });
+});
+
+it("prefers the annotation's card to legacy layouts and ignores a malformed one", async () => {
+  pinAt("a", 1);
+  await render(
+    null,
+    [{ ...annotations[0]!, card: { page: { x: 12, y: 3 }, w: 90, h: 40 } }],
+    null,
+    { alwaysShow: true, layouts: { a: { x: 30, y: 5, w: 144, h: 50 } } },
+  );
+  let card = document.querySelector<HTMLElement>("[data-annotation-preview]")!;
+  expect(card.dataset.side).toBe("right");
+  expect(card.style.width).toBe("90px");
+  // A malformed stored card falls back to the legacy layout.
+  await render(
+    null,
+    [{ ...annotations[0]!, card: { page: { x: "1" }, w: -1 } as never }],
+    null,
+    { alwaysShow: true, layouts: { a: { x: 30, y: 5, w: 144, h: 50 } } },
+  );
+  card = document.querySelector<HTMLElement>("[data-annotation-preview]")!;
+  expect(card.dataset.side).toBe("right");
+  expect(card.style.width).toBe("144px");
 });
 
 it("falls back to the default place and size for malformed stored layouts", async () => {
@@ -446,8 +563,7 @@ it("captures the resize handle immediately and stops resizing after an outside r
     ),
   );
   expect(move).toHaveBeenCalledExactlyOnceWith("a", {
-    x: 3,
-    y: 0,
+    page: { x: 3, y: 0 },
     w: 142,
     h: 60,
   });
@@ -892,14 +1008,19 @@ it("moves a new card with the pointer on its first drag", async () => {
     "[data-annotation-preview]",
   )!;
   card.setPointerCapture = () => {};
-  // The positioner places the card with `translate(x, y)`.
+  // The positioner places the card with `translate(x, y)`; a drag only adds
+  // the card's own `translate`, without rendering or repositioning.
   const place = () => {
     const [x = NaN, y = NaN] = (
       card.parentElement!.style.transform.match(/-?[\d.]+/g) ?? []
     ).map(Number);
-    return { x, y };
+    const [dx = 0, dy = 0] = (
+      card.style.translate.match(/-?[\d.]+/g) ?? []
+    ).map(Number);
+    return { x: x + dx, y: y + dy };
   };
   const start = place();
+  const positioned = card.parentElement!.style.transform;
   await act(async () =>
     card.dispatchEvent(
       new MouseEvent("pointerdown", {
@@ -925,7 +1046,10 @@ it("moves a new card with the pointer on its first drag", async () => {
     });
     const { x, y } = place();
     expect([x - start.x, y - start.y]).toEqual([dx, dy]);
+    expect(card.parentElement!.style.transform).toBe(positioned);
   }
   await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
   expect(move).toHaveBeenCalledOnce();
+  // The stored place takes over from the drag offset.
+  expect(card.style.translate).toBe("");
 });

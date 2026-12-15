@@ -9117,15 +9117,28 @@
                             },
                           "order":
                             {
-                              "type": "object",
                               "description": "Finds a nearby paragraph when blockId is gone: EPUB chapter, or PDF page, and the block's index",
-                              "required": ["block"],
-                              "properties":
-                                {
-                                  "chapter": { "type": "integer", "minimum": 0 },
-                                  "page": { "type": "integer", "minimum": 0 },
-                                  "block": { "type": "integer", "minimum": 0 },
-                                },
+                              "oneOf":
+                                [
+                                  {
+                                    "type": "object",
+                                    "required": ["chapter", "block"],
+                                    "properties":
+                                      {
+                                        "chapter": { "type": "integer", "minimum": 0 },
+                                        "block": { "type": "integer", "minimum": 0 },
+                                      },
+                                  },
+                                  {
+                                    "type": "object",
+                                    "required": ["page", "block"],
+                                    "properties":
+                                      {
+                                        "page": { "type": "integer", "minimum": 0 },
+                                        "block": { "type": "integer", "minimum": 0 },
+                                      },
+                                  },
+                                ],
                             },
                         },
                     },
