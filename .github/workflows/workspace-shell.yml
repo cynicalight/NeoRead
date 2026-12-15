@@ -33,8 +33,15 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y bubblewrap
+          sudo apt-get install -y bubblewrap apparmor-profiles
           /usr/bin/bwrap --version
+          # Ubuntu 24.04 mediates user namespaces (LP #2069526). Use the
+          # distribution's restricted bwrap profile only on the hosted VM.
+          # Do not disable AppArmor, change sysctls or run the tests as root.
+          profile=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          if [ -f "$profile" ]; then
+            sudo apparmor_parser -a "$profile"
+          fi
       - name: Exercise the native backend (no skips or host-shell fallback)
         working-directory: apps/server
         run: go test -p 1 -parallel 1 -count=1 -v ./internal/workspaceshell

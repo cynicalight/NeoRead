@@ -3,15 +3,12 @@ package workspaceshell
 import (
 	"context"
 	"encoding/binary"
-	"errors"
 	"os"
 	"os/exec"
 	"runtime"
 
 	"golang.org/x/sys/unix"
 )
-
-var errBubblewrap = errors.New("离线命令需要 /usr/bin/bwrap（bubblewrap）和可用的非特权用户命名空间；仍可使用工作区文件工具")
 
 func sandboxCommand(ctx context.Context, workspace, _ string, command string) (*exec.Cmd, error) {
 	const bwrap = "/usr/bin/bwrap"

@@ -9,8 +9,11 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"runtime"
 	"syscall"
 )
+
+var errBubblewrap = errors.New("离线命令需要系统 bubblewrap 和允许其创建隔离命名空间的系统策略（包括 AppArmor）；仍可使用工作区文件工具")
 
 // OpenRegular checks the opened inode, not just a name inspected before open.
 func OpenRegular(root *os.Root, name string) (*os.File, error) {
@@ -60,7 +63,11 @@ func execute(ctx context.Context, root *os.Root, workspace, tmp, command string,
 	for _, f := range cmd.ExtraFiles {
 		defer f.Close()
 	}
-	return runUnix(cmd, output)
+	code, err := runUnix(cmd, output)
+	if runtime.GOOS == "linux" && errors.Is(err, ErrUnavailable) {
+		return -1, errBubblewrap
+	}
+	return code, err
 }
 
 func runUnix(cmd *exec.Cmd, output *capture) (int, error) {
