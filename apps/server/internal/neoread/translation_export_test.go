@@ -63,6 +63,36 @@ func TestTranslationExportUsesSavedResultsAndMarksGaps(t *testing.T) {
 	}
 }
 
+// A joined paragraph whose crossing sentence consumes the second member's
+// whole text saves that member complete with no sentences (#400). The export
+// must count it as done and write nothing for it, not an untranslated gap.
+func TestTranslationExportTreatsConsumedJoinedMemberAsComplete(t *testing.T) {
+	first := PDFBlock{ID: "p1-b1", Page: 1, Label: "text", Text: "The model relies on"}
+	second := PDFBlock{ID: "p1-b2", Page: 1, Label: "text", Text: "attention."}
+	m := layoutManifest{Pages: 1, Blocks: []PDFBlock{first, second}}
+	items := []TranslationBlock{
+		{BlockID: first.ID, Status: "complete", Sentences: []TranslationSentence{{Source: "The model relies on attention.", Target: "该模型依赖于注意力机制。"}}},
+		{BlockID: second.ID, Status: "complete", Sentences: []TranslationSentence{}},
+	}
+	var assets exportSourceAssets
+	out, err := translationExportMarkdown("论文", m, items, &assets, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "已完成 2 / 2") {
+		t.Fatalf("consumed member not counted as complete:\n%s", out)
+	}
+	if strings.Contains(out, "此段尚未翻译") {
+		t.Fatalf("consumed member exported as untranslated:\n%s", out)
+	}
+	if !strings.Contains(out, "该模型依赖于注意力机制。") {
+		t.Fatalf("joined translation missing:\n%s", out)
+	}
+	if strings.Contains(out, "attention.") {
+		t.Fatalf("consumed source fragment repeated:\n%s", out)
+	}
+}
+
 func TestTranslationExportRejectsEmptyStaleAndUnauthorized(t *testing.T) {
 	s, _, m := translationFixture(t)
 	if w := request(t, s, "GET", "/api/documents/doc/translations/export", nil); w.Code != 409 {

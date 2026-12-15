@@ -44,6 +44,15 @@ func exportMarkdownLabel(text string) string {
 	return strings.NewReplacer("\\", "\\\\", "`", "\\`", "*", "\\*", "_", "\\_", "[", "\\[", "]", "\\]", "<", "&lt;", ">", "&gt;", "#", "\\#", "!", "\\!").Replace(text)
 }
 
+// consumedJoinedMember reports whether a saved row is a joined paragraph's
+// member whose whole text a crossing sentence consumed (#400): complete,
+// with no sentences of its own and no conversion result. That sentence's
+// translation is saved with the member it starts in, so the row counts as
+// done and exports nothing of its own.
+func consumedJoinedMember(t TranslationBlock) bool {
+	return t.Status == "complete" && len(t.Sentences) == 0 && t.FormulaMarkdown == "" && t.Conversion == "" && t.Table == nil
+}
+
 // marks is nil when annotations are not requested.
 func translationExportMarkdown(title string, source translationInput, items []TranslationBlock, assets *exportSourceAssets, marks *translationExportMarks) (string, error) {
 	translations := map[string]TranslationBlock{}
@@ -51,7 +60,7 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 	for _, item := range items {
 		translations[item.BlockID] = item
 		// A converted table counts on its own, whatever its caption's status.
-		if item.Status == "complete" && (item.FormulaMarkdown != "" || len(item.Sentences) > 0) || item.Table != nil && item.Table.Markdown != "" {
+		if item.Status == "complete" && (item.FormulaMarkdown != "" || len(item.Sentences) > 0) || consumedJoinedMember(item) || item.Table != nil && item.Table.Markdown != "" {
 			complete++
 		}
 	}
@@ -90,6 +99,12 @@ func translationExportMarkdown(title string, source translationInput, items []Tr
 		}
 		text := b.Text
 		if requested {
+			if consumedJoinedMember(t) {
+				// The translation is written with the member the crossing
+				// sentence starts in; nothing belongs here, and the source
+				// fragment must not be repeated as if untranslated.
+				return
+			}
 			if t.Status != "complete" || len(t.Sentences) == 0 {
 				status := "此段尚未翻译"
 				if isFormula(b) {
