@@ -443,7 +443,7 @@ export interface ReaderTheme {
   /** Last reading mode for each PDF or EPUB, restored when reopened. */
   documentReadingModes?: Record<
     string,
-    "source" | "parallel" | "reflow" | "translation"
+    "source" | "parallel" | "reflow" | "translation" | "levels"
   >;
   /** Translated text size in rem; smaller than the source by default. */
   translationFontSize?: number;

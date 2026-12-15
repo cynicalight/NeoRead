@@ -188,6 +188,7 @@ function ControlledPDFReadingView({
     () => ({
       ...props.theme,
       textReflow:
+        readingMode === "levels" ||
         readingMode === "reflow" ||
         (readingMode === "source" && props.theme.sourceReflow === true),
     }),
@@ -2682,7 +2683,10 @@ const levelExample: ReadingLevel = {
   reason: "这是依据。",
   evidence: ["Second sentence."],
 };
-async function renderFoldablePaper(searchResults: SearchResult[] = []) {
+async function renderFoldablePaper(
+  searchResults: SearchResult[] = [],
+  mode: ReadingMode = "levels",
+) {
   const bounds = { x: 0.1, y: 0.25, width: 0.7, height: 0.2 };
   await act(async () =>
     root.render(
@@ -2714,17 +2718,17 @@ async function renderFoldablePaper(searchResults: SearchResult[] = []) {
       />,
     ),
   );
-  await act(async () => fixture.setReadingMode!("reflow"));
+  await act(async () => fixture.setReadingMode!(mode));
 }
 it("keeps a single paragraph open in a folded paper, and uses original evidence and translations", async () => {
   vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
   await renderFoldablePaper();
   const row = () =>
     host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
-  expect(row().textContent).toContain("First sentence.");
+  expect(row().textContent).toContain(levelExample.takeaway);
   await click("简述");
   expect(row().textContent).not.toContain("First sentence.");
-  expect(row().textContent).toContain("Second sentence.");
+  expect(row().textContent).not.toContain("Second sentence.");
   expect(row().textContent).toContain("第二句。");
   await click("关键句");
   expect(row().textContent).toContain(levelExample.reason);
@@ -2738,14 +2742,21 @@ it("keeps a single paragraph open in a folded paper, and uses original evidence 
   await act(async () =>
     row().querySelector<HTMLElement>(".level-takeaway")!.click(),
   );
-  expect(row().querySelector("[data-reflow-source]")?.textContent).toContain(
-    "First sentence.",
-  );
+  expect(row().querySelector("[data-reflow-source]")).toBeNull();
+  expect(row().textContent).toContain("第一句。");
+  expect(row().textContent).not.toContain("Second sentence.");
   expect(host.querySelectorAll(".level-paragraph[data-open]")).toHaveLength(1);
   await click("收起此段");
   expect(row().textContent).toContain(levelExample.topic);
   await click("全文");
   expect(row().textContent).toContain("第一句。");
+  await click("切换到原文");
+  expect(row().textContent).toContain("First sentence.");
+  expect(row().textContent).not.toContain("第一句。");
+  await click("关键句");
+  expect(row().textContent).not.toContain(levelExample.takeaway);
+  await click("切换到译文");
+  expect(row().textContent).toContain(levelExample.takeaway);
   expect(api.readingLevels).toHaveBeenCalledTimes(1);
   expect(vi.mocked(api.readingLevels).mock.calls[0]).toHaveLength(3);
   expect(api.translate).not.toHaveBeenCalled();
@@ -2763,9 +2774,13 @@ it("ignores stale AI rows and keeps search matches visible without generation", 
     host.querySelector('[data-reflow-block="p1-b1"] [data-reflow-source]')
       ?.textContent,
   ).toContain("First sentence.");
-  expect(
-    host.querySelector('[data-reflow-block="p1-b2"] .level-paragraph'),
-  ).not.toBeNull();
+  const other = host.querySelector('[data-reflow-block="p1-b2"]')!;
+  expect(other.textContent).toContain("暂无对应译文，查看原文");
+  expect(other.textContent).not.toContain("A second paragraph.");
+  await click("暂无对应译文，查看原文");
+  expect(other.textContent).toContain("A second paragraph.");
+  await click("收起原文");
+  expect(other.textContent).not.toContain("A second paragraph.");
   expect(api.readingLevels).toHaveBeenCalledTimes(1);
 });
 it("only sends missing paragraphs on explicit generation", async () => {
@@ -2830,4 +2845,22 @@ it("keeps generation progress when reading in full and can stop without losing e
   await click("要点");
   expect(host.textContent).toContain(levelExample.takeaway);
   expect(api.readingLevels).toHaveBeenCalledTimes(2);
+});
+
+it("leaves reflow bilingual and mounts levels only on its own tab", async () => {
+  await renderFoldablePaper([], "reflow");
+  const row = () => host.querySelector('[data-reflow-block="p1-b1"]')!;
+  expect(host.querySelector(".reading-levels")).toBeNull();
+  expect(row().textContent).toContain("First sentence.");
+  expect(row().textContent).toContain("第一句。");
+  expect(api.readingLevels).not.toHaveBeenCalled();
+  const count = fixture.mounts;
+  await click("分层");
+  expect(host.querySelector(".level-paper")).not.toBeNull();
+  expect(row().textContent).not.toContain("First sentence.");
+  await click("重排");
+  expect(host.querySelector(".level-paper")).toBeNull();
+  expect(row().textContent).toContain("First sentence.");
+  expect(row().textContent).toContain("第一句。");
+  expect(fixture.mounts).toBe(count);
 });

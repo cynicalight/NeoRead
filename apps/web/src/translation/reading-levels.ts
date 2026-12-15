@@ -83,7 +83,7 @@ export function levelBatches(
 // quantitative findings and explicit contributions, keeping ties in reading order.
 const stop =
   /^(?:about|after|also|and|are|been|between|both|but|can|each|for|from|has|have|here|however|into|its|more|most|one|only|our|over|section|see|such|that|the|their|these|they|this|than|then|thus|use|used|using|was|were|when|where|which|while|will|with|work|我们|这些|可以|通过|一个|进行|以及|本文|基于|其中|因此|使用|方法|能够|结果)$/i;
-const words =
+export const words =
   typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
     ? new Intl.Segmenter(undefined, { granularity: "word" })
     : undefined;
@@ -91,11 +91,13 @@ export function localExtract(sentences: string[]) {
   const frequency = new Map<string, number>();
   const terms = sentences.map((sentence) => {
     const tokens = new Map<string, string>();
-    for (const token of words?.segment(sentence) ?? []) {
+    for (const token of words?.segment(sentence.replace(/\$[^$]*\$/g, " ")) ??
+      []) {
       const word = token.segment;
       if (
         !token.isWordLike ||
         word.length < 2 ||
+        word.includes("_") ||
         /^[A-Za-z][a-z]$/.test(word) ||
         !/\p{L}/u.test(word) ||
         stop.test(word)

@@ -9,67 +9,45 @@ import {
 import { api, type ReadingLevel } from "@neoread/api";
 import { toast } from "sonner";
 import type { PDFBlock } from "@neoread/core";
-import { currentLanguage, t } from "../i18n";
+import { t } from "../i18n";
+import { prepareLevelChange } from "./level-motion";
 import { levelBatches, levelParagraphs, type Detail } from "./reading-levels";
 
 export function useReadingLevels(
   documentId: string,
   revision: string | undefined,
   blocks: PDFBlock[],
-  enabled: boolean,
+  lang: "zh" | "en",
   pane: RefObject<HTMLDivElement | null>,
 ) {
-  const lang = currentLanguage();
   const scope = documentId + "|" + revision + "|" + lang;
-  const [detail, setDetail] = useState<Detail>("full");
+  const [detail, setDetail] = useState<Detail>("key");
   const [saved, setSaved] = useState(new Map<string, ReadingLevel>());
   const [busy, setBusy] = useState<"loading" | "generating">();
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
-  const prepared = enabled && (detail !== "full" || busy === "generating");
-  const paragraphs = useMemo(
-    () => levelParagraphs(prepared ? blocks : []),
-    [prepared, blocks],
-  );
+  const paragraphs = useMemo(() => levelParagraphs(blocks), [blocks]);
   const batches = useMemo(
-    () => (prepared ? levelBatches(blocks, paragraphs, saved) : []),
-    [prepared, blocks, paragraphs, saved],
+    () => levelBatches(blocks, paragraphs, saved),
+    [blocks, paragraphs, saved],
   );
   const remaining = batches.reduce((total, b) => total + b.length, 0);
-  // Keep the paragraph under the reading position fixed across a level change
-  // or a batch finishing above it. The PDF engine and outer sections stay mounted.
-  const pinned = useRef<{ node: HTMLElement; top: number } | null>(null);
+  const restore = useRef<(() => void) | undefined>(undefined);
   function pin() {
-    const host = pane.current;
-    if (!host || !host.scrollTop) return;
-    const y = host.getBoundingClientRect().top + host.clientHeight / 2;
-    const node = Array.from(
-      host.querySelectorAll<HTMLElement>("[data-reflow-block]"),
-    ).find((n) => n.getBoundingClientRect().bottom > y);
-    if (node) pinned.current = { node, top: node.getBoundingClientRect().top };
+    if (pane.current)
+      restore.current = prepareLevelChange(pane.current, undefined, false);
   }
   useLayoutEffect(() => {
-    const anchor = pinned.current;
-    if (anchor && pane.current?.contains(anchor.node)) {
-      const host = pane.current;
-      const rect = anchor.node.getBoundingClientRect();
-      const target = Math.max(
-        anchor.top,
-        host.getBoundingClientRect().top +
-          Math.min(24, host.clientHeight / 2) -
-          rect.height,
-      );
-      host.scrollTop += rect.top - target;
-    }
-    pinned.current = null;
-  }, [detail, saved]);
+    restore.current?.();
+    restore.current = undefined;
+  }, [saved]);
   useEffect(() => {
     setSaved(new Map());
     setError("");
     setBusy(undefined);
     return () => request.current?.abort();
   }, [scope]);
-  const available = enabled && blocks.length > 0;
+  const available = paragraphs.size > 0;
   useEffect(() => {
     if (!available) return;
     const controller = new AbortController();
@@ -96,11 +74,6 @@ export function useReadingLevels(
     };
   }, [scope, available]);
 
-  function change(next: Detail) {
-    if (next === detail) return;
-    pin();
-    setDetail(next);
-  }
   async function generate() {
     if (busy || !remaining) return;
     const controller = new AbortController();
@@ -134,7 +107,7 @@ export function useReadingLevels(
   }
   return {
     detail,
-    change,
+    change: setDetail,
     paragraphs,
     saved,
     remaining,

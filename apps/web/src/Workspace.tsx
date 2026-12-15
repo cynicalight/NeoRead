@@ -233,12 +233,14 @@ export function Workspace({
     storedReadingMode,
     doc.type,
     nativeLanguage,
+    doc.library === "papers",
   );
   const sourceReflow =
     doc.type === "pdf" &&
     readingMode === "source" &&
     documentTheme.sourceReflow === true;
-  const reflow = readingMode === "reflow" || sourceReflow;
+  const reflow =
+    readingMode === "reflow" || readingMode === "levels" || sourceReflow;
   const theme = useMemo(
     () => ({ ...documentTheme, textReflow: reflow }),
     [documentTheme, reflow],

@@ -1,4 +1,13 @@
-import { useMemo, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+  type ReactNode,
+} from "react";
+import { createPortal, flushSync } from "react-dom";
 import {
   Check,
   ChevronDown,
@@ -8,9 +17,10 @@ import {
   Sparkles,
   Square,
   TriangleAlert,
+  Languages,
 } from "lucide-react";
 import type { ReadingLevel, ReadingLevelParagraph } from "@neoread/api";
-import type { TranslationBlock } from "@neoread/core";
+import type { PDFBlock, TranslationBlock, SearchResult } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
   Popover,
@@ -24,15 +34,222 @@ import {
   ToggleGroupItem,
 } from "@neoread/ui/components/toggle-group";
 import { sourceText } from "./TranslationText";
-import { t } from "../i18n";
+
+import { currentLanguage, t } from "../i18n";
 import { localExtract, quoteTranslation, type Detail } from "./reading-levels";
-import type { useReadingLevels } from "./useReadingLevels";
+import { useReadingLevels } from "./useReadingLevels";
+import { prepareLevelChange, stopLevelMotion } from "./level-motion";
 import "./reading-levels.css";
 
-export function ReadingLevels({
+const steps: Detail[] = ["full", "brief", "key", "point", "topic"];
+type Side = "source" | "target";
+type Pane = RefObject<HTMLDivElement | null>;
+
+function transition(pane: Pane, update: () => void, focus?: HTMLElement) {
+  const play = pane.current && prepareLevelChange(pane.current, focus);
+  flushSync(update);
+  play?.();
+}
+
+// Keep stable PDF anchors for navigation, but only typeset paragraphs near
+// the viewport. Remember the outgoing row height so scrolling stays put.
+function useNearbyRows(pane: Pane, blocks: PDFBlock[]) {
+  const [near, setNear] = useState<Set<string> | null>(() =>
+    typeof IntersectionObserver === "undefined" ? null : new Set(),
+  );
+  const heights = useRef(new Map<string, number>());
+  const restore = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    restore.current?.();
+    restore.current = undefined;
+  }, [near]);
+  useEffect(() => {
+    const host = pane.current;
+    if (!host || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting && entry.target.firstElementChild)
+            heights.current.set(
+              (entry.target as HTMLElement).dataset.reflowBlock!,
+              entry.boundingClientRect.height,
+            );
+        }
+        restore.current = prepareLevelChange(host, undefined, false);
+        setNear((previous) => {
+          const next = new Set(previous);
+          for (const entry of entries) {
+            const id = (entry.target as HTMLElement).dataset.reflowBlock!;
+            if (
+              entry.isIntersecting ||
+              entry.target.querySelector("[data-open],[data-quotes],:focus")
+            )
+              next.add(id);
+            else next.delete(id);
+          }
+          return next;
+        });
+      },
+      { root: host, rootMargin: "100% 0px" },
+    );
+    for (const el of host.querySelectorAll("[data-level-row]"))
+      observer.observe(el);
+    return () => {
+      observer.disconnect();
+      stopLevelMotion(host);
+    };
+  }, [blocks, pane]);
+  return { near, heights };
+}
+
+/** This article has its own layout and controls. The PDF adapter continues to
+ * navigate the same section ids, including in a one-paragraph expansion. */
+export function PaperLevelsView({
+  documentId,
+  revision,
+  primary = currentLanguage(),
+  nativeLanguage,
+  pane,
+  toolbar,
+  blocks,
+  translations,
+  sourceMarks,
+  targetMarks,
+  searchResults,
+  onCitation,
+  renderBlock,
+}: {
+  documentId: string;
+  revision?: string;
+  primary?: "zh" | "en";
+  nativeLanguage: boolean;
+  pane: Pane;
+  toolbar: HTMLDivElement | null;
+  blocks: PDFBlock[];
+  translations: Map<string, TranslationBlock>;
+  sourceMarks: Set<string>;
+  targetMarks: Set<string>;
+  searchResults: SearchResult[];
+  onCitation: (blockId: string, label: string) => void;
+  renderBlock: (block: PDFBlock, side: Side) => ReactNode;
+}) {
+  const levels = useReadingLevels(documentId, revision, blocks, primary, pane);
+  const { near, heights } = useNearbyRows(pane, blocks);
+  const [original, setOriginal] = useState(false);
+  const translated = useMemo(
+    () =>
+      Array.from(translations.values()).some(
+        (tr) =>
+          tr.status === "complete" && tr.sentences.some((s) => s.target.trim()),
+      ),
+    [translations],
+  );
+  const canSwitch = !nativeLanguage && (translated || levels.saved.size > 0);
+  const target = canSwitch && !original;
+  const matches = useMemo(
+    () => new Map(searchResults.map((r) => [r.blockId, r.side])),
+    [searchResults],
+  );
+  const change = (next: Detail) => {
+    if (levels.detail !== next) transition(pane, () => levels.change(next));
+  };
+  return (
+    <>
+      {toolbar &&
+        createPortal(
+          <ReadingLevels
+            levels={levels}
+            change={change}
+            target={target}
+            toggleLanguage={
+              canSwitch
+                ? () => transition(pane, () => setOriginal(!original))
+                : undefined
+            }
+          />,
+          toolbar,
+        )}
+      <article
+        className="level-paper"
+        data-detail={levels.detail}
+        data-side={target ? "target" : "source"}
+      >
+        {blocks.map((block) => {
+          const id = block.id;
+          const tr = translations.get(id);
+          const hit = matches.has(id);
+          const translatedBlock =
+            tr?.status === "complete" &&
+            tr.sentences.some((s) => s.target.trim());
+          const side =
+            translatedBlock &&
+            (hit ? matches.get(id) === "translation" : target)
+              ? "target"
+              : "source";
+          const marked =
+            side === "target" ? targetMarks.has(id) : sourceMarks.has(id);
+          const p = levels.paragraphs.get(id);
+          if (p && near && !near.has(id) && !hit && !marked)
+            return (
+              <section
+                key={id}
+                data-reflow-block={id}
+                data-label={block.label}
+                data-block-kind="text"
+                data-level-row=""
+                style={{ height: heights.current.get(id) ?? "5em" }}
+              />
+            );
+          const saved =
+            !original || nativeLanguage ? levels.saved.get(id) : undefined;
+          const ai = saved?.source === block.text ? saved : undefined;
+          const missing = target && !translatedBlock && !hit && !marked && !!p;
+          const full = renderBlock(block, side);
+          return (
+            <section
+              key={id}
+              data-reflow-block={id}
+              data-label={block.label}
+              data-level-row={p ? "" : undefined}
+              data-block-kind={block.image ? "image" : "text"}
+              data-search-hit={hit || undefined}
+              className={marked ? "translation-annotated" : ""}
+            >
+              <div className="translation-body">
+                {p && !hit && !marked ? (
+                  <FoldedParagraph
+                    pane={pane}
+                    paragraph={p}
+                    detail={levels.detail}
+                    ai={ai}
+                    missing={missing}
+                    translation={side === "target" ? tr : undefined}
+                    onCitation={onCitation}
+                  >
+                    {full}
+                  </FoldedParagraph>
+                ) : (
+                  full
+                )}
+              </div>
+            </section>
+          );
+        })}
+      </article>
+    </>
+  );
+}
+
+function ReadingLevels({
   levels,
+  target,
+  change,
+  toggleLanguage,
 }: {
   levels: ReturnType<typeof useReadingLevels>;
+  target: boolean;
+  change: (detail: Detail) => void;
+  toggleLanguage?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const { detail, paragraphs, remaining, busy, error } = levels;
@@ -45,30 +262,90 @@ export function ReadingLevels({
   };
   const count = paragraphs.size - remaining;
   const generating = busy === "generating";
+  const drag = useRef<number | null>(null);
   return (
     <div className="reading-levels">
-      <ToggleGroup
-        aria-label={t("分层阅读")}
-        value={[detail]}
-        spacing={0}
-        size="sm"
-        onValueChange={(values) => {
-          const next = values[0] as Detail | undefined;
-          if (next) levels.change(next);
+      {toggleLanguage ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="level-language"
+          aria-label={target ? t("切换到原文") : t("切换到译文")}
+          title={target ? t("切换到原文") : t("切换到译文")}
+          onClick={toggleLanguage}
+        >
+          <Languages />
+          {target ? t("译文") : t("原文")}
+        </Button>
+      ) : (
+        <span />
+      )}
+      <div
+        className="level-track"
+        onPointerDown={(event) => {
+          if (event.isPrimary && event.button === 0)
+            drag.current = event.clientX;
+        }}
+        onPointerMove={(event) => {
+          const el = event.currentTarget;
+          if (
+            drag.current === null ||
+            !event.isPrimary ||
+            !event.buttons ||
+            (Math.abs(event.clientX - drag.current) < 5 &&
+              !el.hasPointerCapture(event.pointerId))
+          )
+            return;
+          el.setPointerCapture(event.pointerId);
+          const rect = el.getBoundingClientRect();
+          change(
+            steps[
+              Math.max(
+                0,
+                Math.min(
+                  4,
+                  Math.floor((5 * (event.clientX - rect.left)) / rect.width),
+                ),
+              )
+            ],
+          );
+        }}
+        onPointerUp={() => {
+          drag.current = null;
+        }}
+        onPointerCancel={() => {
+          drag.current = null;
         }}
       >
-        {(Object.keys(labels) as Detail[]).map((value, i) => (
-          <ToggleGroupItem key={value} value={value} title={labels[value]}>
-            <span className="level-density" aria-hidden>
-              {[0, 1, 2, 3, 4].slice(i).map((n) => (
-                <i key={n} />
-              ))}
-            </span>
-            {labels[value]}
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-      {(paragraphs.size > 0 || generating) && (
+        <span
+          aria-hidden
+          className="level-thumb"
+          style={{
+            transform: "translateX(" + steps.indexOf(detail) * 100 + "%)",
+          }}
+        />
+        <ToggleGroup
+          aria-label={t("分层阅读")}
+          value={[detail]}
+          spacing={0}
+          size="sm"
+          onValueChange={(values) => {
+            if (values[0]) change(values[0] as Detail);
+          }}
+        >
+          {steps.map((value, i) => (
+            <ToggleGroupItem key={value} value={value} title={labels[value]}>
+              <span className="level-density" aria-hidden>
+                {steps.slice(i).map((n) => (
+                  <i key={n} />
+                ))}
+              </span>
+              {labels[value]}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+      </div>
+      {(generating || (paragraphs.size > 0 && (target || !toggleLanguage))) && (
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger
             render={
@@ -144,28 +421,44 @@ export function ReadingLevels({
   );
 }
 
-export function FoldedParagraph({
+function FoldedParagraph({
   paragraph,
   detail,
   ai,
   translation,
   onCitation,
   children,
+  pane,
+  missing,
 }: {
   paragraph: ReadingLevelParagraph;
+  missing: boolean;
   detail: Detail;
   ai?: ReadingLevel;
   translation?: TranslationBlock;
   onCitation: (blockId: string, label: string) => void;
   children: ReactNode;
+  pane: Pane;
 }) {
   const [view, setView] = useState<"closed" | "quotes" | "full">("closed");
+  const stateKey = detail + String(!!translation) + String(missing);
+  const [openedAt, setOpenedAt] = useState(stateKey);
+  if (openedAt !== stateKey && view !== "closed") setView("closed");
   const { evidence, topic, takeaway } = useMemo(
     () => ai ?? localExtract(paragraph.sentences),
     [ai, paragraph],
   );
-  const renderQuote = (value: string) =>
+  const render = (value: string) =>
     sourceText(value, paragraph.blockId, onCitation);
+  const point = ai
+    ? takeaway
+    : translation
+      ? (quoteTranslation(takeaway, translation) ?? "")
+      : takeaway;
+  const subject = useMemo(
+    () => (!ai && translation && point ? localExtract([point]).topic : topic),
+    [ai, translation, point, topic],
+  );
   const expanded = view === "full";
   const brief = detail === "brief";
   const roles = {
@@ -176,109 +469,144 @@ export function FoldedParagraph({
     limitation: t("局限"),
     other: "",
   };
+
   const label = expanded ? t("收起此段") : t("展开此段");
-  const quotes = (
-    <div className="level-quotes">
-      {evidence.map((quote, index) => {
-        const target = quoteTranslation(quote, translation);
-        return (
-          <div key={index}>
-            <div className="reflow-source">{renderQuote(quote)}</div>
-            {target && (
-              <div className="level-target">{renderQuote(target)}</div>
-            )}
-          </div>
-        );
-      })}
-    </div>
+  const sourceLabel =
+    ai && !brief
+      ? ["AI", roles[ai.role]].filter(Boolean).join(" · ")
+      : brief
+        ? t("原句摘录")
+        : t("本地摘录");
+  const open = (el: HTMLElement, next: typeof view) =>
+    transition(
+      pane,
+      () => {
+        setOpenedAt(stateKey);
+        setView(next);
+      },
+      el.closest("section")!,
+    );
+  // A broken alignment must never inject a source sentence into the translation.
+  // The evidence action always exposes the exact source, even for missing pairs.
+  const excerpts = useMemo(
+    () =>
+      translation
+        ? evidence
+            .map((q) => quoteTranslation(q, translation))
+            .filter((q): q is string => !!q)
+        : evidence,
+    [evidence, translation],
   );
+  if (detail === "full" && !missing)
+    return <div data-level-text>{children}</div>;
+  const absent = missing
+    ? !ai || brief || detail === "full" || expanded
+    : brief
+      ? !excerpts.length
+      : !point;
+  if (absent)
+    return (
+      <div className="level-missing" data-open={expanded || undefined}>
+        <Button
+          variant="ghost"
+          size="xs"
+          aria-expanded={expanded}
+          onClick={(e) => open(e.currentTarget, expanded ? "closed" : "full")}
+        >
+          {expanded ? <ChevronDown /> : <ChevronRight />}
+          {expanded ? t("收起原文") : t("暂无对应译文，查看原文")}
+        </Button>
+        {expanded &&
+          (missing
+            ? children
+            : evidence.map((q, i) => <div key={i}>{render(q)}</div>))}
+      </div>
+    );
+  const reason = ai ? ai.reason : excerpts.filter((q) => q !== point).join(" ");
   return (
     <div
       className="level-paragraph"
       data-open={expanded || undefined}
-      data-detail={detail}
       data-ai={(ai && !brief) || undefined}
+      data-quotes={view === "quotes" || undefined}
       onClick={(event) => {
-        if (expanded) return;
-        event.stopPropagation();
         if (
-          (event.target as Element).closest("button,a,[data-slot=button]") ||
+          expanded ||
+          (event.target as Element).closest(
+            "button,a,[data-slot=button],.level-quotes",
+          ) ||
           window.getSelection()?.toString().trim()
         )
           return;
-        setView("full");
+        event.stopPropagation();
+        open(event.currentTarget, "full");
       }}
     >
-      <div className="level-heading">
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label={label}
-          aria-expanded={expanded}
-          title={label}
-          onClick={() => setView(expanded ? "closed" : "full")}
-        >
-          {expanded ? <ChevronDown /> : <ChevronRight />}
-        </Button>
+      <Button
+        className="level-fold"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={label}
+        aria-expanded={expanded}
+        title={label}
+        onClick={(e) => open(e.currentTarget, expanded ? "closed" : "full")}
+      >
+        {expanded ? <ChevronDown /> : <ChevronRight />}
+      </Button>
+      <div data-level-text>
         {expanded ? (
-          <span>{t("全文")}</span>
-        ) : ai && !brief ? (
-          <span className="level-role">
-            <Sparkles size={12} />
-            {["AI", roles[ai.role]].filter(Boolean).join(" · ")}
-          </span>
+          children
+        ) : brief ? (
+          <div className="level-brief">
+            {excerpts.map((q, i) => (
+              <span key={i}>{render(q)} </span>
+            ))}
+          </div>
         ) : (
-          <span className="sr-only">
-            {brief ? t("原句摘录") : t("本地摘录")}
-          </span>
-        )}
-        {!brief && !expanded && (
-          <Button
-            variant="ghost"
-            size="xs"
-            className="level-evidence"
-            aria-expanded={view === "quotes"}
-            title={view === "quotes" ? t("收起原句") : t("看原句")}
-            aria-label={view === "quotes" ? t("收起原句") : t("看原句")}
-            onClick={() => setView(view === "quotes" ? "closed" : "quotes")}
-          >
-            <Quote />
-            {evidence.length}
-          </Button>
+          <>
+            <div className="level-takeaway">
+              {detail === "topic"
+                ? subject
+                : ai
+                  ? sourceText(point, paragraph.blockId)
+                  : render(point)}
+            </div>
+            {detail === "key" && reason && (
+              <div className="level-reason">
+                {ai ? sourceText(reason, paragraph.blockId) : render(reason)}
+              </div>
+            )}
+          </>
         )}
       </div>
-      {expanded ? (
-        children
-      ) : brief ? (
-        quotes
-      ) : (
-        <>
-          <div className="level-takeaway">
-            {detail === "topic"
-              ? topic
-              : ai
-                ? sourceText(takeaway, paragraph.blockId)
-                : renderQuote(
-                    quoteTranslation(takeaway, translation) || takeaway,
-                  )}
-          </div>
-          {detail === "key" && ai?.reason && (
-            <div className="level-reason">
-              {sourceText(ai.reason, paragraph.blockId)}
+      {!expanded && (
+        <Button
+          className="level-evidence"
+          variant="ghost"
+          size="icon-xs"
+          aria-expanded={view === "quotes"}
+          title={
+            sourceLabel +
+            " · " +
+            (view === "quotes" ? t("收起原句") : t("看原句"))
+          }
+          aria-label={view === "quotes" ? t("收起原句") : t("看原句")}
+          onClick={(e) =>
+            open(e.currentTarget, view === "quotes" ? "closed" : "quotes")
+          }
+        >
+          <Quote />
+        </Button>
+      )}
+      {view === "quotes" && (
+        <div className="level-quotes">
+          <div className="level-origin">{sourceLabel}</div>
+          {evidence.map((q, i) => (
+            <div className="reflow-source" key={i}>
+              {render(q)}
             </div>
-          )}
-          {detail === "key" && !ai && evidence.length > 1 && (
-            <div className="level-reason">
-              {renderQuote(
-                evidence
-                  .filter((s) => s !== takeaway)
-                  .map((s) => quoteTranslation(s, translation) || s)
-                  .join(" "),
-              )}
-            </div>
-          )}
-          {view === "quotes" && quotes}
-        </>
+          ))}
+        </div>
       )}
     </div>
   );
