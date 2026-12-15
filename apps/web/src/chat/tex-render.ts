@@ -8,6 +8,7 @@ const katexOptions: KatexOptions = {
 };
 
 // Removes `\tag{…}` / `\tag*{…}` with balanced braces; a malformed tag stays.
+// Without a removed tag the value comes back unchanged.
 export function stripTeXTags(value: string): string {
   let result = "";
   let index = 0;
@@ -24,7 +25,7 @@ export function stripTeXTags(value: string): string {
     result += value.slice(index, match.index);
     index = tag.lastIndex = end;
   }
-  return (result + value.slice(index)).trim();
+  return index ? (result + value.slice(index)).trim() : value;
 }
 
 /**
@@ -54,8 +55,10 @@ export function renderTeX(
     if (!display && /only in display/i.test(error.message))
       retries.push([value, true]);
   }
+  // Only a formula that lost a tag and kept a body is worth another try; an
+  // empty one would hide KaTeX's readable error.
   const stripped = stripTeXTags(value);
-  if (stripped !== value) retries.push([stripped, true]);
+  if (stripped !== value && stripped) retries.push([stripped, true]);
   for (const [tex, displayMode] of retries) {
     try {
       return { html: render(tex, displayMode), display: displayMode };

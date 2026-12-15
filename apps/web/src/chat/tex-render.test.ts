@@ -1,3 +1,4 @@
+import katex from "katex";
 import { describe, expect, it, vi } from "vitest";
 import { renderTeX, stripTeXTags } from "./tex-render";
 
@@ -50,6 +51,20 @@ describe("renderTeX", () => {
     expect(error(result.html)).toBe(true);
   });
 
+  it("retries only after removing a tag that leaves a formula body", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const render = vi.spyOn(katex, "renderToString");
+    // Surrounding whitespace is not a tag: one failed try, then the error.
+    const spaced = renderTeX(String.raw` \frac{a `, true);
+    expect(render).toHaveBeenCalledTimes(2);
+    expect(error(spaced.html)).toBe(true);
+    // Two conflicting tags and nothing else keep KaTeX's readable error.
+    const tags = renderTeX(String.raw`\tag{1}\tag{2}`, true);
+    expect(error(tags.html)).toBe(true);
+    expect(tags.html).toContain("tag");
+    render.mockRestore();
+  });
+
   it("passes caller options such as MathML output", () => {
     const result = renderTeX(String.raw`x \tag{2}`, false, {
       output: "mathml",
@@ -66,5 +81,6 @@ describe("stripTeXTags", () => {
     );
     expect(stripTeXTags(String.raw`a \tag{1`)).toBe(String.raw`a \tag{1`);
     expect(stripTeXTags(String.raw`a \tag{\}} b`)).toBe("a  b");
+    expect(stripTeXTags(" a ")).toBe(" a ");
   });
 });
