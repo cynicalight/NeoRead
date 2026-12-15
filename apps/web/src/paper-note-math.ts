@@ -9,7 +9,7 @@ import {
   type Transaction,
 } from "@milkdown/kit/prose/state";
 import { Fragment, type Node, type NodeType } from "@milkdown/kit/prose/model";
-import katex from "katex";
+import { renderTeX } from "./chat/tex-render";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
 
@@ -26,17 +26,11 @@ function renderMath(node: Node, dom: HTMLElement) {
   dom.dataset.noteMath = node.type.name;
   dom.dataset.value = node.attrs.value;
   dom.classList.add("markdown-math");
-  dom.classList.toggle("display", !node.isInline);
+  const rendered = renderTeX(node.attrs.value, !node.isInline);
+  dom.classList.toggle("display", rendered.display);
   dom.contentEditable = "false";
   // Only KaTeX produces this HTML, with the same safety limits as previews.
-  dom.innerHTML = katex.renderToString(node.attrs.value, {
-    displayMode: !node.isInline,
-    throwOnError: false,
-    trust: false,
-    strict: "warn",
-    maxExpand: 100,
-    maxSize: 20,
-  });
+  dom.innerHTML = rendered.html;
 }
 
 const mathNode = (display: boolean) => {

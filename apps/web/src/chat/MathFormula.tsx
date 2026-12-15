@@ -1,6 +1,6 @@
 import { useMemo } from "react";
-import katex from "katex";
 import "katex/dist/katex.min.css";
+import { renderTeX } from "./tex-render";
 export default function MathFormula({
   value,
   display,
@@ -8,24 +8,13 @@ export default function MathFormula({
   value: string;
   display: boolean;
 }) {
-  const html = useMemo(
-    () =>
-      katex.renderToString(value, {
-        displayMode: display,
-        throwOnError: false,
-        trust: false,
-        strict: "warn",
-        maxExpand: 100,
-        maxSize: 20,
-      }),
-    [value, display],
-  );
+  const rendered = useMemo(() => renderTeX(value, display), [value, display]);
   // HTML is produced exclusively by KaTeX with trust disabled, never by model HTML.
   return (
     <span
-      className={display ? "markdown-math display" : "markdown-math"}
+      className={rendered.display ? "markdown-math display" : "markdown-math"}
       data-tex={value}
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={{ __html: rendered.html }}
     />
   );
 }
