@@ -16,7 +16,8 @@ export async function openNoteLink(url: string) {
   const target = parseNeoReadLink(url);
   if (!target) return;
   try {
-    if (!(await openLinkTarget(target))) toast.error(t("找不到链接指向的文档"));
+    if (!(await openLinkTarget({ ...target, fromNote: true })))
+      toast.error(t("找不到链接指向的文档"));
   } catch (error) {
     toast.error(error instanceof Error ? error.message : t("打开失败"));
   }

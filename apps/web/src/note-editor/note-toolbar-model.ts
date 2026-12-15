@@ -7,7 +7,7 @@ import {
   ListOrdered,
   ListTodo,
   Minus,
-  Quote,
+  TextQuote,
   Sigma,
   Table2,
   type LucideProps,
@@ -55,7 +55,7 @@ export function slashCommands(
     !!context.canCite && {
       id: "cite",
       label: t("引用原文"),
-      icon: Quote,
+      icon: TextQuote,
       keywords: ["yinyong", "yy", "cite", "quote"],
     },
     {

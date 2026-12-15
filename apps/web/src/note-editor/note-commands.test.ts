@@ -28,6 +28,8 @@ function mount(text: string, onChange?: (value: string) => void, slash?: (open: 
     caret >= 0
       ? EditorSelection.cursor(caret)
       : EditorSelection.range(from, text.indexOf("»") - 1);
+  // The user placed the caret: inserts go there, not to the end.
+  editor.view.contentDOM.dispatchEvent(new FocusEvent("focus"));
   editor.view.dispatch({ selection });
   return editor;
 }
@@ -81,6 +83,8 @@ it("inserts links, tables, formulas and rules as their own blocks", () => {
   expect(run("see «docs»", { type: "link" })).toBe("see [docs]()");
   expect(run("«https://a.b»", { type: "link" })).toBe("[](https://a.b)");
   expect(run("text|", { type: "rule" })).toBe("text\n\n---\n");
+  expect(run("a|\n\nb", { type: "rule" })).toBe("a\n\n---\n\nb");
+  expect(run("a|\nb", { type: "rule" })).toBe("a\n\n---\n\nb");
   expect(run("|", { type: "math" })).toBe("$$\n\n$$\n");
 });
 

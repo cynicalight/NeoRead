@@ -5,11 +5,13 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowUpRight,
   ALargeSmall,
   Baseline,
   Bold,
@@ -40,6 +42,7 @@ import {
   Subscript,
   Superscript,
   Table2,
+  TextQuote,
   Underline,
   X,
   type LucideProps,
@@ -65,7 +68,12 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@neoread/ui/components/tooltip";
+import {
+  ToggleGroup,
+  ToggleGroupItem,
+} from "@neoread/ui/components/toggle-group";
 import { copyText } from "../chat/clipboard";
+import type { NoteCitationInfo, NoteCitationSource } from "./note-citations";
 import { highlightColors } from "../annotations";
 import { noteColorName } from "./note-html";
 import "./note-toolbar.css";
@@ -98,7 +106,7 @@ function ToolButton({
   label: string;
   shortcut?: string[];
   icon: Icon;
-  onClick?: () => void;
+  onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   disabled?: boolean;
   /** A trigger element (menu, popover) to compose with the button. */
   render?: (button: ReactElement) => ReactElement;
@@ -259,7 +267,7 @@ export function NoteFormatToolbar({
   context,
   exec,
   onImage,
-  children,
+  onCite,
 }: {
   editor: NoteEditorInstance | null;
   block: BlockFormat;
@@ -267,8 +275,8 @@ export function NoteFormatToolbar({
   context: NoteToolbarContext;
   exec: (action: NoteAction) => void;
   onImage: () => void;
-  /** Extra tools after the link button (插入引用). */
-  children?: ReactNode;
+  /** Opens the citation picker under the toolbar button. */
+  onCite?: (anchor: NoteRect) => void;
 }) {
   return (
     <div
@@ -329,7 +337,17 @@ export function NoteFormatToolbar({
         disabled={disabled}
         onClick={() => exec({ type: "link" })}
       />
-      {children}
+      {context.canCite && onCite && (
+        <ToolButton
+          label={t("插入引用")}
+          shortcut={["Mod", "Shift", "C"]}
+          icon={TextQuote}
+          disabled={disabled}
+          onClick={(event) =>
+            onCite(event.currentTarget.getBoundingClientRect())
+          }
+        />
+      )}
       <span className="note-tool-separator" aria-hidden="true" />
       <ToolButton
         label={t("查找和替换")}
@@ -781,5 +799,219 @@ function IconAction({
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** Annotations of this document to cite, searchable, keyboard driven. */
+export function NoteCitePicker({
+  editor,
+  source,
+  anchor,
+  onClose,
+}: {
+  editor: NoteEditorInstance;
+  source: NoteCitationSource;
+  anchor: NoteRect;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [index, setIndex] = useState(0);
+  const [chipOnly, setChipOnly] = useState(false);
+  const { ref, position, container } = useFloating(editor, anchor, "below");
+  const list = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  // Hidden until positioned, and hidden elements cannot take focus.
+  const placed = !!position;
+  useEffect(() => {
+    if (placed) searchInput.current?.focus();
+  }, [placed]);
+  const needle = query.trim().toLocaleLowerCase();
+  const items = needle
+    ? source.items.filter((item) =>
+        [item.quote, item.note, item.place].some((text) =>
+          text.toLocaleLowerCase().includes(needle),
+        ),
+      )
+    : source.items;
+  const current = Math.min(index, Math.max(items.length - 1, 0));
+  useEffect(() => {
+    list.current
+      ?.querySelector('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest" });
+  }, [current]);
+  const latestClose = useRef(onClose);
+  useLayoutEffect(() => {
+    latestClose.current = onClose;
+  });
+  useEffect(() => {
+    // A press anywhere outside closes the picker and leaves the note as is.
+    const outside = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !ref.current?.contains(event.target)
+      )
+        latestClose.current();
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [ref]);
+  const cite = (id: string) => {
+    const markdown = source.markdown(id, chipOnly);
+    onClose();
+    editor.exec(
+      chipOnly
+        ? { type: "text", markdown }
+        : { type: "block-markdown", markdown },
+    );
+  };
+  const keys = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!items.length) return;
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      setIndex((current + step + items.length) % items.length);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      const item = items[current];
+      if (item) cite(item.id);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+      editor.focus();
+    }
+  };
+  return createPortal(
+    <div
+      ref={ref}
+      className="note-cite-picker"
+      data-note-editor-popup=""
+      data-annotation-preview=""
+      style={{ ...position, visibility: position ? "visible" : "hidden" }}
+    >
+      <div className="note-search-field">
+        <Search aria-hidden="true" />
+        <Input
+          ref={searchInput}
+          value={query}
+          aria-label={t("搜索本书批注")}
+          placeholder={t("搜索本书批注")}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setIndex(0);
+          }}
+          onKeyDown={keys}
+        />
+      </div>
+      <ToggleGroup
+        aria-label={t("引用方式")}
+        size="sm"
+        spacing={0}
+        className="note-cite-mode"
+        value={[chipOnly ? "chip" : "quote"]}
+        onValueChange={(value: string[]) => {
+          if (value[0]) setChipOnly(value[0] === "chip");
+        }}
+      >
+        <ToggleGroupItem value="quote">{t("引用原文")}</ToggleGroupItem>
+        <ToggleGroupItem value="chip">{t("仅标签")}</ToggleGroupItem>
+      </ToggleGroup>
+      {items.length ? (
+        <div
+          ref={list}
+          role="listbox"
+          tabIndex={-1}
+          aria-label={t("本书批注")}
+          className="note-cite-list"
+        >
+          {items.map((item, i) => (
+            <button
+              key={item.id}
+              type="button"
+              role="option"
+              tabIndex={-1}
+              aria-selected={i === current}
+              className="note-cite-item"
+              onMouseEnter={() => setIndex(i)}
+              onClick={() => cite(item.id)}
+            >
+              <span className="note-cite-quote">
+                {item.quote ? `“${item.quote}”` : item.note}
+              </span>
+              <span className="note-cite-meta">
+                <span
+                  className="note-cite-bar"
+                  style={{ background: item.color }}
+                  aria-hidden="true"
+                />
+                {item.place} · {item.kind}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="note-cite-empty">
+          {source.items.length ? t("没有匹配的批注") : t("本书还没有批注")}
+        </p>
+      )}
+    </div>,
+    container,
+  );
+}
+
+/** What a hovered citation chip points to, with a way to open it. */
+export function NoteCiteCard({
+  editor,
+  anchor,
+  label,
+  info,
+  onOpen,
+  onHover,
+}: {
+  editor: NoteEditorInstance;
+  anchor: NoteRect;
+  label: string;
+  info: NoteCitationInfo | undefined;
+  onOpen: () => void;
+  onHover: (inside: boolean) => void;
+}) {
+  const { ref, position, container } = useFloating(editor, anchor, "above");
+  return createPortal(
+    <div
+      ref={ref}
+      className="note-cite-card"
+      data-note-editor-popup=""
+      data-annotation-preview=""
+      style={{ ...position, visibility: position ? "visible" : "hidden" }}
+      onMouseEnter={() => onHover(true)}
+      onMouseLeave={() => onHover(false)}
+    >
+      {info?.missing ? (
+        <p className="note-cite-card-missing">{t("原文批注已删除")}</p>
+      ) : info?.quote ? (
+        <p
+          className="note-cite-card-quote"
+          style={
+            info.color ? { borderLeftColor: info.color } : undefined
+          }
+        >
+          {info.quote}
+        </p>
+      ) : null}
+      <div className="note-cite-card-footer">
+        <span className="note-cite-card-label">{label}</span>
+        <Button
+          size="xs"
+          variant="ghost"
+          className="rounded-full"
+          onMouseDown={keepFocus}
+          onClick={onOpen}
+        >
+          <ArrowUpRight />
+          {t("跳转")}
+        </Button>
+      </div>
+    </div>,
+    container,
   );
 }

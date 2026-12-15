@@ -6,7 +6,8 @@ import {
   TooltipContent,
 } from "@neoread/ui/components/tooltip";
 import { copyText } from "./clipboard";
-import { ArrowUpLeft } from "lucide-react";
+import { ArrowUpLeft, FileText } from "lucide-react";
+import { parseNeoReadLink } from "@neoread/core";
 import { CopyButton } from "../CopyButton";
 import { CachedMarkdown, Streamdown } from "@lobehub/streamdown";
 import {
@@ -51,7 +52,9 @@ const plugins = [remarkCjkFriendly, remarkGfm, remarkMath, remarkLatex];
 export const safeMarkdownURL = (url: string) =>
   /^(https?:\/\/|mailto:|#)/i.test(url)
     ? url.replace(/(?:[。，；！？]|%E3%80%82|%EF%BC%8C)+$/gi, "")
-    : "";
+    : parseNeoReadLink(url)
+      ? url
+      : "";
 // Notes may reference library-managed images; every other image stays inert.
 const NoteImages = createContext(false);
 function MarkdownImage({ src, alt, title }: ComponentProps<"img">) {
@@ -82,8 +85,30 @@ function MarkdownLink({
   children?: ReactNode;
 }) {
   const navigate = useContext(ReadingLinkNavigation);
+  const noteContext = useContext(NoteImages);
   const evidence = useConversationCitations();
   const [previewOpen, setPreviewOpen] = useState(false);
+  if (href && parseNeoReadLink(href)) {
+    // Library links open only from notes; elsewhere they stay plain text.
+    if (!noteContext) return <span>{children}</span>;
+    const cite = !!parseNeoReadLink(href)?.annotation;
+    return (
+      <a
+        href={href}
+        className={cite ? "note-cite-link" : undefined}
+        onClick={(event) => {
+          event.preventDefault();
+          // Loaded on use: the library store stays out of chat rendering.
+          void import("../note-editor/note-links").then(({ openNoteLink }) =>
+            openNoteLink(href),
+          );
+        }}
+      >
+        {cite && <FileText aria-hidden="true" />}
+        {children}
+      </a>
+    );
+  }
   if (href?.startsWith("#neoread-evidence?")) {
     const sourceIds = [
       ...new Set(new URLSearchParams(href.split("?")[1]).getAll("source")),

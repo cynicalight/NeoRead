@@ -8,6 +8,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { MessageMarkdown } from "../chat/MessageMarkdown";
 import { markdownPrintHTML } from "../markdown-pdf";
 import { remarkNoteHtml } from "./remark-note-html";
+import { openNoteLink } from "./note-links";
+
+vi.mock("./note-links", () => ({ openNoteLink: vi.fn() }));
 
 const html = (markdown: string) =>
   renderToStaticMarkup(
@@ -104,5 +107,33 @@ it("renders note HTML in read-only note previews only", async () => {
   expect(preview!.textContent).toContain("<b onclick=x>粗</b>");
   // Chat messages keep skipping raw HTML as before.
   expect(chat!.querySelector("[data-note-color]")).toBeNull();
+  await act(async () => root.unmount());
+});
+
+it("opens citation links from rendered notes and keeps them inert elsewhere", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  hosts.push(host);
+  document.body.append(host);
+  const root = createRoot(host);
+  const link = `neoread://open?id=${"a".repeat(32)}&annotation=${"b".repeat(32)}&page=2`;
+  const note = `> “quote” ([Ada, 1843, p. 2](${link})) [bad](neoread://open?id=x) [js](javascript:alert(1))`;
+  await act(async () =>
+    root.render(
+      <>
+        <MessageMarkdown content={note} literalHtml noteImages />
+        <MessageMarkdown content={note} />
+      </>,
+    ),
+  );
+  const [preview, chat] = host.querySelectorAll(".message-markdown");
+  const chip = preview!.querySelector<HTMLAnchorElement>("a.note-cite-link");
+  expect(chip?.getAttribute("href")).toBe(link);
+  expect(chip?.textContent).toBe("Ada, 1843, p. 2");
+  // Invalid library links and other schemes never become links.
+  expect(preview!.querySelectorAll("a")).toHaveLength(1);
+  expect(chat!.querySelector("a")).toBeNull();
+  await act(async () => chip!.click());
+  await vi.waitFor(() => expect(openNoteLink).toHaveBeenCalledWith(link));
   await act(async () => root.unmount());
 });

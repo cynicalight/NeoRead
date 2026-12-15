@@ -5,6 +5,8 @@ import { webSearchEnabled } from "./chat/web-search";
 import { NavigationTree } from "./NavigationTree";
 import { isOutlineBookmark } from "./navigation-model";
 import { loadNavigation, useDocumentNavigation } from "./navigation-state";
+import { annotationCitation, citationPlace } from "./paper-note-citations";
+import { insertIntoPaperNote } from "./paper-note-insert";
 import { label, useBindings, useShortcut } from "./shortcuts/shortcuts";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { useDocumentTheme } from "./useDocumentTheme";
@@ -50,6 +52,7 @@ import {
   Send,
   Square,
   Quote,
+  TextQuote,
   Type,
   Sun,
   Moon,
@@ -135,6 +138,7 @@ import {
   annotationRequests,
   applySavedAnnotation,
   saveAnnotationParts,
+  highlightColors,
   highlightPalette,
 } from "./annotations";
 import { ColorSwatches } from "./ColorSwatches";
@@ -707,8 +711,18 @@ export function Workspace({
       const target = annotations.find((a) => a.id === linkTarget.annotation);
       if (target) {
         focusAnnotation(target);
-        setRight(true);
-        setRightTab("notes");
+        if (!linkTarget.fromNote) {
+          setRight(true);
+          setRightTab("notes");
+        }
+      } else if (linkTarget.page && doc.type === "pdf") {
+        // A citation keeps its page, so it still opens after the mark is gone.
+        toast.info(t("这条批注已不存在，已打开所在页"));
+        void adapter
+          .goTo({ type: "pdf", page: linkTarget.page })
+          .catch((e: unknown) =>
+            toast.error(e instanceof Error ? e.message : String(e)),
+          );
       } else toast.info(t("这条批注已不存在，已打开文档"));
     } else if (linkTarget.location?.type === doc.type) {
       const position = linkTarget.location;
@@ -820,6 +834,31 @@ export function Workspace({
     } finally {
       annotationSaving.current = false;
       setNoteSaving(false);
+    }
+  };
+  /**
+   * Quotes the selection in the document note: the quote becomes a visible
+   * yellow highlight, which the citation links to.
+   */
+  const citeToNote = async () => {
+    const quote = selection?.text ?? "";
+    const a = await annotate("highlight", "", highlightColors[0]?.value);
+    if (!a) return;
+    const markdown = annotationCitation(
+      doc,
+      { ...a, quote: quote.trim() ? quote : a.quote },
+      citationPlace(a, toc, navigation.state),
+    );
+    try {
+      const where = await insertIntoPaperNote(doc.id, markdown);
+      toast.success(
+        where === "caret" ? t("已引用到笔记") : t("已引用到笔记末尾"),
+        { id: "neoread-note-cite" },
+      );
+    } catch (error) {
+      toast.error(t("引用到笔记失败"), {
+        description: error instanceof Error ? error.message : undefined,
+      });
     }
   };
   useAnnotationUndo(
@@ -2141,6 +2180,14 @@ export function Workspace({
                     <Quote />
                   </IconButton>
                 )}
+                {selectionToolsShown.has("citeNote") && (
+                  <IconButton
+                    label={t("引用到笔记")}
+                    onClick={() => void citeToNote()}
+                  >
+                    <TextQuote />
+                  </IconButton>
+                )}
                 {selectionTranslateShown && (
                   <IconButton
                     label={t("划词翻译")}
@@ -2230,8 +2277,10 @@ export function Workspace({
               >
                 <PaperNote
                   key={doc.id}
-                  documentId={doc.id}
+                  document={doc}
                   annotations={annotations}
+                  annotationsLoaded={annotationsLoaded}
+                  outline={toc}
                   active={active && rightTab === "paper-note"}
                 />
               </TabsContent>

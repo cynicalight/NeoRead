@@ -388,7 +388,12 @@ export function wrapTag(view: EditorView, tag: "u" | "sup" | "sub") {
  * otherwise it goes after the current line with blank lines around it.
  * `caret` is an offset into `markdown`, defaulting to its end.
  */
-export function insertBlock(view: EditorView, markdown: string, caret?: number) {
+export function insertBlock(
+  view: EditorView,
+  markdown: string,
+  caret?: number,
+  focus = true,
+) {
   const state = view.state;
   const range = state.selection.main;
   const line = state.doc.lineAt(range.head);
@@ -401,7 +406,8 @@ export function insertBlock(view: EditorView, markdown: string, caret?: number) 
       : ""
     : "\n\n";
   const next = line.number < state.doc.lines ? state.doc.line(line.number + 1) : null;
-  const after = next && next.text.trim() ? "\n\n" : next ? "\n" : "\n";
+  // The line break before `next` stays; add only the blank line it lacks.
+  const after = next ? (next.text.trim() ? "\n" : "") : "\n";
   const insert = before + markdown + after;
   view.dispatch({
     changes: { from, to, insert },
@@ -411,7 +417,7 @@ export function insertBlock(view: EditorView, markdown: string, caret?: number) 
     userEvent: "input.insert",
     scrollIntoView: true,
   });
-  view.focus();
+  if (focus) view.focus();
   return true;
 }
 

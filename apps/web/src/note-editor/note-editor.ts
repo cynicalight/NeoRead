@@ -109,6 +109,14 @@ export interface NoteEditorOptions {
   onCite?: () => void;
 }
 
+const insertions = new Set<NoteAction["type"]>([
+  "table",
+  "math",
+  "rule",
+  "block-markdown",
+  "text",
+]);
+
 const slashTrigger = /(^|\s)\/([^\s/]{0,16})$/;
 
 function slashAt(state: EditorState, from: number): SlashState | null {
@@ -334,6 +342,11 @@ export function createNoteEditor(
     parent: host,
     state: EditorState.create({ doc, extensions }),
   });
+  // Insertions from outside go to the caret only once the user placed one.
+  let placed = false;
+  view.contentDOM.addEventListener("focus", () => {
+    placed = true;
+  });
   const rect = (pos: number, side: -1 | 1 = 1): NoteRect | null => {
     try {
       return view.coordsAtPos(pos, side);
@@ -345,6 +358,12 @@ export function createNoteEditor(
   return {
     view,
     exec(action: NoteAction) {
+      // A toolbar insert into a note the user has not clicked into goes to
+      // the end, not before the first line.
+      if (!placed && insertions.has(action.type))
+        view.dispatch({
+          selection: EditorSelection.cursor(view.state.doc.length),
+        });
       switch (action.type) {
         case "inline":
           toggleInline(view, action.format);
@@ -384,6 +403,18 @@ export function createNoteEditor(
           break;
       }
       view.focus();
+    },
+    /**
+     * A block from outside the editor, such as a citation from the reader:
+     * at the caret once the user has placed one, else at the end. Focus
+     * stays where it is.
+     */
+    insertExternal(markdown: string) {
+      if (!placed)
+        view.dispatch({
+          selection: EditorSelection.cursor(view.state.doc.length),
+        });
+      insertBlock(view, markdown, undefined, false);
     },
     /** The block type at the caret and whether text is selected. */
     snapshot: () => ({

@@ -35,5 +35,20 @@
   "替换为": "Replace with",
   "全部替换": "Replace all",
   "找不到链接指向的文档": "The linked document was not found",
-  "打开失败": "Could not open"
+  "打开失败": "Could not open",
+  "已引用到笔记": "Quoted in the note",
+  "已引用到笔记末尾": "Quoted at the end of the note",
+  "引用到笔记失败": "Couldn't quote in the note",
+  "引用到笔记": "Quote in note",
+  "插入引用": "Insert citation",
+  "搜索本书批注": "Search this document's annotations",
+  "引用方式": "Citation style",
+  "仅标签": "Label only",
+  "本书批注": "Annotations in this document",
+  "没有匹配的批注": "No matching annotations",
+  "本书还没有批注": "No annotations yet",
+  "原文批注已删除": "The cited annotation was deleted",
+  "跳转": "Open",
+  "{{author}} 等": "{{author}} et al.",
+  "这条批注已不存在，已打开所在页": "This annotation no longer exists; opened its page"
 }

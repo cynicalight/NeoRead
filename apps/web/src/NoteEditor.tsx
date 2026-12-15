@@ -25,12 +25,20 @@ import type {
   SlashState,
 } from "./note-editor/note-editor";
 import type { NoteAction } from "./note-editor/note-actions";
+import type { NoteRect } from "./note-editor/note-actions";
 import {
+  NoteCiteCard,
+  NoteCitePicker,
   NoteFloatingToolbar,
   NoteFormatToolbar,
   NoteSearchBar,
   NoteSlashMenu,
 } from "./note-editor/NoteToolbar";
+import {
+  citationLink,
+  type NoteCitationSource,
+} from "./note-editor/note-citations";
+import { registerPaperNoteInsert } from "./paper-note-insert";
 import {
   slashCommands,
   type NoteToolbarContext,
@@ -61,6 +69,7 @@ export function NoteEditor({
   autoFocus = false,
   className = "",
   diagnosticScope = "paper_note",
+  citations,
 }: {
   /** Pasted images are uploaded only when a paper attachment ID is supplied. */
   documentId?: string;
@@ -87,6 +96,11 @@ export function NoteEditor({
   autoFocus?: boolean;
   className?: string;
   diagnosticScope?: NoteEditorScope;
+  /**
+   * Annotations this note can cite. The reader's 「引用到笔记」 inserts at
+   * this editor's caret while it is open.
+   */
+  citations?: NoteCitationSource;
 }) {
   const [failed, setFailed] = useState(false);
   const [editor, setEditor] = useState<NoteEditorInstance | null>(null);
@@ -95,6 +109,13 @@ export function NoteEditor({
   const [slash, setSlash] = useState<SlashState | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [searchHost, setSearchHost] = useState<HTMLElement | null>(null);
+  const [picker, setPicker] = useState<NoteRect | null>(null);
+  const [citeHover, setCiteHover] = useState<{
+    href: string;
+    label: string;
+    rect: NoteRect;
+  } | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const container = useRef<HTMLDivElement>(null);
   const sourceInput = useRef<HTMLTextAreaElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
@@ -184,6 +205,7 @@ export function NoteEditor({
     run: (_index: number) => {},
   });
   const contextRef = useRef<NoteToolbarContext>({ canUpload: !!documentId });
+  const citeRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (disabled || failed) return;
     let active = true;
@@ -243,6 +265,7 @@ export function NoteEditor({
             onSearchPanel: (dom) => {
               if (active) setSearchHost(dom);
             },
+            onCite: () => citeRef.current(),
           },
         );
         if (autoFocus) created.focus();
@@ -268,14 +291,64 @@ export function NoteEditor({
       setEditor(null);
       setSlash(null);
       setSearchHost(null);
+      setPicker(null);
+      setCiteHover(null);
       mount.remove();
       void created?.destroy();
     };
   }, [disabled, failed, ariaLabel, autoFocus, documentId, placeholder, diagnosticScope]);
+  const canCite = !!citations;
   const toolbarContext = useMemo<NoteToolbarContext>(
-    () => ({ canUpload: !!documentId }),
-    [documentId],
+    () => ({ canUpload: !!documentId, canCite }),
+    [documentId, canCite],
   );
+  useEffect(() => {
+    if (!editor) return;
+    editor.setHost({
+      citation: (target) =>
+        citations && target.annotation
+          ? citations.lookup(target.annotation, target.id)
+          : undefined,
+    });
+  }, [editor, citations]);
+  const citedDocument = citations?.documentId;
+  useEffect(() => {
+    if (!editor || !citedDocument) return;
+    return registerPaperNoteInsert(citedDocument, (markdown) => {
+      editor.insertExternal(markdown);
+      return true;
+    });
+  }, [editor, citedDocument]);
+  const openPicker = (anchor?: NoteRect) => {
+    if (!editor || !citations) return;
+    const at =
+      anchor ?? editor.caretRect(editor.view.state.selection.main.head);
+    if (at) setPicker(at);
+  };
+  useLayoutEffect(() => {
+    citeRef.current = () => openPicker();
+  });
+  const hoverCite = (target: EventTarget | null) => {
+    clearTimeout(hoverTimer.current);
+    const chip =
+      target instanceof Element
+        ? target.closest<HTMLElement>("[data-note-cite]")
+        : null;
+    const href = chip?.dataset.noteCite;
+    if (!chip || !href) {
+      hoverTimer.current = setTimeout(() => setCiteHover(null), 160);
+      return;
+    }
+    if (citeHover?.href === href) return;
+    const { left, top, right, bottom } = chip.getBoundingClientRect();
+    setCiteHover({
+      href,
+      label: chip.textContent.trim(),
+      rect: { left, top, right, bottom },
+    });
+  };
+  useEffect(() => () => clearTimeout(hoverTimer.current), []);
+  const hovered = citeHover ? citationLink(citeHover.href) : null;
   useLayoutEffect(() => {
     contextRef.current = toolbarContext;
   });
@@ -286,6 +359,7 @@ export function NoteEditor({
     if (!editor || !command) return;
     editor.takeSlash();
     if (command.id === "image") chooseImage();
+    else if (command.id === "cite") openPicker();
     else if (command.action) exec(command.action);
   };
   useLayoutEffect(() => {
@@ -311,6 +385,7 @@ export function NoteEditor({
           context={toolbarContext}
           exec={exec}
           onImage={chooseImage}
+          onCite={canCite ? openPicker : undefined}
         />
       )}
       {failed && (
@@ -367,6 +442,9 @@ export function NoteEditor({
         ref={container}
         className="paper-note-rich message-markdown paper-note-markdown"
         hidden={showFallback}
+        onMouseOver={(event) => hoverCite(event.target)}
+        onFocus={(event) => hoverCite(event.target)}
+        onMouseLeave={() => hoverCite(null)}
         onBlur={(event) => {
           // Focus moving into the editor's own popups is not a blur.
           const next = event.relatedTarget;
@@ -405,6 +483,35 @@ export function NoteEditor({
           context={toolbarContext}
           onIndexChange={setSlashIndex}
           onRun={runSlash}
+        />
+      )}
+      {editor && picker && citations && (
+        <NoteCitePicker
+          editor={editor}
+          source={citations}
+          anchor={picker}
+          onClose={() => setPicker(null)}
+        />
+      )}
+      {editor && citeHover && hovered && !picker && (
+        <NoteCiteCard
+          editor={editor}
+          anchor={citeHover.rect}
+          label={citeHover.label}
+          info={
+            hovered.annotation
+              ? citations?.lookup(hovered.annotation, hovered.id)
+              : undefined
+          }
+          onOpen={() => {
+            setCiteHover(null);
+            void openNoteLink(citeHover.href);
+          }}
+          onHover={(inside) => {
+            clearTimeout(hoverTimer.current);
+            if (!inside)
+              hoverTimer.current = setTimeout(() => setCiteHover(null), 160);
+          }}
         />
       )}
       {editor && searchHost && (

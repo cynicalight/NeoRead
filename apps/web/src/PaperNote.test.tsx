@@ -7,6 +7,9 @@ import { tabCloseWarning } from "./document-tab-guards";
 import type { Annotation } from "@neoread/core";
 import { EditorView } from "@codemirror/view";
 import { PaperNote } from "./PaperNote";
+import { paper } from "./papers/fixtures";
+import { insertIntoPaperNote } from "./paper-note-insert";
+import { openNoteLink } from "./note-editor/note-links";
 import {
   getPaperNote,
   flushPaperNote,
@@ -22,6 +25,7 @@ vi.mock("@neoread/api", () => ({
   },
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
+vi.mock("./note-editor/note-links", () => ({ openNoteLink: vi.fn() }));
 let root: Root,
   host: HTMLDivElement,
   id = 0;
@@ -56,7 +60,7 @@ const type = async (body: string) => {
 };
 const mount = async () =>
   act(async () =>
-    root.render(<PaperNote documentId={`editor-${++id}`} annotations={[]} />),
+    root.render(<PaperNote document={paper({ id: `editor-${++id}` })} annotations={[]} />),
   );
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -64,6 +68,10 @@ beforeEach(() => {
   Object.defineProperty(Range.prototype, "getClientRects", {
     configurable: true,
     value: () => [],
+  });
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value: () => {},
   });
   Object.defineProperty(Range.prototype, "getBoundingClientRect", {
     configurable: true,
@@ -163,7 +171,7 @@ it("isolates pending editor mounts under StrictMode", async () => {
   await act(async () =>
     root.render(
       <StrictMode>
-        <PaperNote documentId={`editor-${++id}`} annotations={[]} />
+        <PaperNote document={paper({ id: `editor-${++id}` })} annotations={[]} />
       </StrictMode>,
     ),
   );
@@ -227,7 +235,7 @@ it("flushes the shared draft when the note tab becomes inactive and clears the c
   vi.mocked(api.saveDocumentNote).mockRejectedValueOnce(new Error("offline"));
   await act(async () =>
     root.render(
-      <PaperNote documentId={noteId} annotations={[]} active={false} />,
+      <PaperNote document={paper({ id: noteId })} annotations={[]} active={false} />,
     ),
   );
   expect(richField()).toBeNull();
@@ -237,7 +245,7 @@ it("flushes the shared draft when the note tab becomes inactive and clears the c
   );
   expect(tabCloseWarning(noteId)).toBeNull();
   await act(async () =>
-    root.render(<PaperNote documentId={noteId} annotations={[]} />),
+    root.render(<PaperNote document={paper({ id: noteId })} annotations={[]} />),
   );
   await waitForRich();
   expect(value()).toBe("original");
@@ -276,7 +284,7 @@ it("uses NeoRead links for excerpts while retaining legacy content", async () =>
     },
   ];
   await act(async () =>
-    root.render(<PaperNote documentId={noteId} annotations={annotations} />),
+    root.render(<PaperNote document={paper({ id: noteId })} annotations={annotations} />),
   );
   const legacy =
     "## Existing note\n\n[source](reader://open?id=old)\n\n$x_{1}$\n\n  ";
@@ -313,10 +321,85 @@ it("closes expanded editing when its document becomes inactive without rewriting
   await waitForRich();
   await act(async () =>
     root.render(
-      <PaperNote documentId={`editor-${id}`} annotations={[]} active={false} />,
+      <PaperNote document={paper({ id: `editor-${id}` })} annotations={[]} active={false} />,
     ),
   );
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(richField()).toBeNull();
   expect(api.saveDocumentNote).not.toHaveBeenCalled();
+});
+
+const citedDoc = "a".repeat(32);
+const citedMark: Annotation = {
+  id: "b".repeat(32),
+  documentId: citedDoc,
+  kind: "highlight",
+  location: { type: "pdf", page: 2 },
+  quote: "Evidence\ntext",
+  note: "",
+  color: "#6cc58c",
+  createdAt: "2026-10-01",
+};
+const citedPaper = paper({
+  id: citedDoc,
+  author: "Ada Lovelace",
+  metadata: { date: "1843" },
+});
+const citedLink = `neoread://open?id=${citedDoc}&annotation=${citedMark.id}&page=2`;
+it("cites an annotation from the picker, shows its chip and opens it", async () => {
+  await act(async () =>
+    root.render(<PaperNote document={citedPaper} annotations={[citedMark]} />),
+  );
+  await waitForRich();
+  await act(async () => button("插入引用").click());
+  expect(
+    document.querySelector('input[aria-label="搜索本书批注"]'),
+  ).not.toBeNull();
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>(".note-cite-item")!.click(),
+  );
+  // Never clicked into, the note takes the citation at its end.
+  expect(value()).toBe(
+    `original\n\n> “Evidence text” ([Lovelace, 1843, p. 2](${citedLink}))\n`,
+  );
+  expect(document.querySelector(".note-cite-picker")).toBeNull();
+  const chip = document.querySelector<HTMLElement>(".cm-note-cite");
+  expect(chip?.style.getPropertyValue("--cite-color")).toBe("#6cc58c");
+  await act(async () =>
+    chip!.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+  );
+  expect(document.querySelector(".note-cite-card")?.textContent).toContain(
+    "Evidence",
+  );
+  await act(async () => button("跳转").click());
+  expect(openNoteLink).toHaveBeenCalledWith(citedLink);
+
+  // The reader's 「引用到笔记」 goes to the open editor's caret.
+  let where = "";
+  await act(async () => {
+    where = await insertIntoPaperNote(citedDoc, "> reader");
+  });
+  expect(where).toBe("caret");
+  expect(value()).toContain("> reader");
+});
+it("appends a reader citation to the end and saves it when the note is closed", async () => {
+  const closedDoc = "c".repeat(32);
+  await act(async () =>
+    root.render(
+      <PaperNote
+        document={paper({ id: closedDoc })}
+        annotations={[]}
+        active={false}
+      />,
+    ),
+  );
+  let where = "";
+  await act(async () => {
+    where = await insertIntoPaperNote(closedDoc, "> reader");
+  });
+  expect(where).toBe("end");
+  expect(api.saveDocumentNote).toHaveBeenLastCalledWith(
+    closedDoc,
+    "original\n\n> reader\n",
+  );
 });

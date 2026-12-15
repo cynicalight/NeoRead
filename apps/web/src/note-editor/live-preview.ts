@@ -22,6 +22,7 @@ import { t } from "../i18n";
 import { acquireNoteImage, type NoteImageRequest } from "../note-images";
 import { noteColorName, parseNoteTag, type NoteTag } from "./note-html";
 import { renderNoteMath } from "./note-math";
+import type { NeoReadLinkTarget } from "@neoread/core";
 import { citationLink, type NoteCitationInfo } from "./note-citations";
 
 type OpenTag = Extract<NoteTag, { closing: false }>;
@@ -29,8 +30,8 @@ type OpenTag = Extract<NoteTag, { closing: false }>;
 /** Host callbacks the live preview needs; the latest value wins. */
 export interface NoteEditorHost {
   openImage?: (request: NoteImageRequest) => void;
-  /** Resolves an annotation a citation link points to, for its color. */
-  citation?: (annotation: string) => NoteCitationInfo | undefined;
+  /** Resolves the annotation a citation link points to, for its color. */
+  citation?: (target: NeoReadLinkTarget) => NoteCitationInfo | undefined;
 }
 export const noteEditorHost = Facet.define<NoteEditorHost, NoteEditorHost>({
   combine: (values) => {
@@ -394,13 +395,18 @@ export function livePreviewDecorations(
           const citation = citationLink(target);
           if (close.from > open.to) {
             if (citation) {
-              const info = host.citation?.(citation.annotation ?? "");
+              const info = host.citation?.(citation);
               out.push(
                 Decoration.mark({
                   class: "cm-note-cite",
+                  // The icon widget at the start sits inside the chip.
+                  inclusiveStart: true,
                   attributes: {
                     "data-note-cite": target,
-                    ...(info?.color && { "data-cite-color": info.color }),
+                    ...(info?.color &&
+                      /^#[0-9a-f]{6}$/i.test(info.color) && {
+                        style: `--cite-color: ${info.color}`,
+                      }),
                     ...(info?.missing && { "data-cite-missing": "" }),
                   },
                 }).range(open.to, close.from),
@@ -410,8 +416,18 @@ export function livePreviewDecorations(
           if (!touches(start, end)) {
             hide(open.from, open.to);
             hide(close.from, end);
-            if (citation && close.from > open.to)
+            if (citation && close.from > open.to) {
               out.push(citationIcon.range(open.to));
+              // `([label](…))`: the chip replaces the parentheses too.
+              if (
+                state.doc.sliceString(start - 1, start) === "(" &&
+                state.doc.sliceString(end, end + 1) === ")" &&
+                !touches(start - 1, end + 1)
+              ) {
+                hide(start - 1, start);
+                hide(end, end + 1);
+              }
+            }
           }
           break;
         }
@@ -449,9 +465,31 @@ export function livePreviewDecorations(
           );
           return false;
         }
-        case "Blockquote":
-          eachLine(start, end, quoteLine);
+        case "Blockquote": {
+          // A quote that cites an annotation is a citation card edged in
+          // the annotation's color.
+          const cited = /\]\((neoread:[^)\s]+)\)/.exec(
+            state.doc.sliceString(start, end),
+          );
+          const citation = cited?.[1] ? citationLink(cited[1]) : null;
+          if (!citation) {
+            eachLine(start, end, quoteLine);
+            break;
+          }
+          const color = host.citation?.(citation)?.color;
+          eachLine(
+            start,
+            end,
+            Decoration.line({
+              class: "cm-note-quote cm-note-citation",
+              attributes:
+                color && /^#[0-9a-f]{6}$/i.test(color)
+                  ? { style: `--cite-color: ${color}` }
+                  : {},
+            }),
+          );
           break;
+        }
         case "QuoteMark":
           if (!lineTouched(start, end)) {
             const space = state.doc.sliceString(end, end + 1) === " " ? 1 : 0;

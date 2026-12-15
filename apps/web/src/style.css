@@ -5368,3 +5368,26 @@ textarea.paper-note-editor-input {
 ::view-transition-new(root) {
   animation-duration: 220ms;
 }
+/* A citation in a rendered note: the label as a chip that opens the source. */
+.message-markdown a.note-cite-link {
+  display: inline;
+  margin-inline: 2px;
+  padding: 1px 7px 1px 5px;
+  border-radius: 6px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.86em;
+  text-decoration: none;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.message-markdown a.note-cite-link:hover {
+  color: var(--foreground);
+}
+.message-markdown a.note-cite-link svg {
+  display: inline;
+  width: 0.95em;
+  height: 0.95em;
+  margin-right: 4px;
+  vertical-align: -0.12em;
+}
