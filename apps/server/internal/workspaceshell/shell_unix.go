@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"syscall"
 )
 
@@ -36,9 +37,13 @@ func safeEntry(base, info fs.FileInfo) bool {
 		(info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().IsRegular() && stat.Nlink == 1)
 }
 
-// A trusted prefix distinguishes a backend failure from a command returning
-// the same exit code. The script is a separate argument, never profile text.
-const shellScript = `printf '\001'; script=$1; shift; eval -- "$script"`
+// Only the confined Bash reads the script. Require the complete NUL-framed
+// input before signalling readiness, and leave EOF on stdin for the command.
+const shellScript = `IFS= read -r -d '' script || exit 1; printf '\001'; eval -- "$script"`
+
+func shellInput(command string) io.Reader {
+	return strings.NewReader(command + "\x00")
+}
 
 func execute(ctx context.Context, root *os.Root, workspace, tmp, command string, output *capture) (int, error) {
 	base, err := root.Stat(".")

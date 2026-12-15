@@ -49,8 +49,12 @@ func sandboxCommand(ctx context.Context, workspace, _ string, command string) (*
 	cmd := exec.CommandContext(ctx, bwrap, "--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
 		"--ro-bind", "/usr/bin", "/usr/bin", "--ro-bind", "/usr/lib", "/usr/lib", "--ro-bind-try", "/usr/lib64", "/usr/lib64",
 		"--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
-		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", workspace, "/work", "--chdir", "/work",
-		"--remount-ro", "/", "--seccomp", "3", "--", "/bin/bash", "--noprofile", "--norc", "-c", shellScript, "bash", command)
+		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", ".", "/work", "--chdir", "/work",
+		"--remount-ro", "/", "--seccomp", "3", "--", "/bin/bash", "--noprofile", "--norc", "-c", shellScript, "bash")
+	// Bubblewrap resolves the bind source against its initial working
+	// directory. Neither the workspace nor the script is a launcher argument.
+	cmd.Dir = workspace
+	cmd.Stdin = shellInput(command)
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=/tmp", "TMPDIR=/tmp", "LANG=C.UTF-8", "PYTHONNOUSERSITE=1"}
 	cmd.ExtraFiles = []*os.File{r}
 	return cmd, nil

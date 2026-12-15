@@ -34,8 +34,9 @@ const seatbelt = `(version 1)
 
 func sandboxCommand(ctx context.Context, workspace, tmp, command string) (*exec.Cmd, error) {
 	cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", "-D", "WORK="+workspace, "-D", "TMP="+tmp, "-p", seatbelt,
-		"/bin/bash", "--noprofile", "--norc", "-c", shellScript, "bash", command)
+		"/bin/bash", "--noprofile", "--norc", "-c", shellScript, "bash")
 	cmd.Dir = workspace
+	cmd.Stdin = shellInput(command)
 	cmd.Env = []string{"HOME=" + tmp, "TMPDIR=" + tmp, "LANG=en_US.UTF-8", "PYTHONNOUSERSITE=1"}
 	// Apple's python3 launcher uses posix_spawn. Point directly at the
 	// installed interpreter rather than weakening the process-group policy.

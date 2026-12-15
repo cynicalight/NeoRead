@@ -35,6 +35,36 @@ func TestMissingSandboxDoesNotExecute(t *testing.T) {
 	}
 }
 
+func TestNativeScriptInput(t *testing.T) {
+	native(t)
+	root, library := fixture(t)
+	const command = `cat
+cat <<'END'
+--bind /not-a-mount "$HOME" \literal
+END
+printf '%s' '第二行'`
+	result, err := Run(t.Context(), root, library, command, 5*time.Second)
+	if err != nil || result.ExitCode != 0 || result.Output != "--bind /not-a-mount \"$HOME\" \\literal\n第二行" {
+		t.Fatalf("script or stdin changed: %+v %v", result, err)
+	}
+
+	// Closing the input before its terminator must not run a partial script.
+	cmd, err := sandboxCommand(t.Context(), root.Name(), t.TempDir(), command)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range cmd.ExtraFiles {
+		defer file.Close()
+	}
+	cmd.Stdin = strings.NewReader("echo incomplete > marker")
+	if _, err := runUnix(cmd, &capture{}); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("incomplete command accepted: %v", err)
+	}
+	if _, err := root.Stat("marker"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("executed partial script", err)
+	}
+}
+
 func TestNativePython(t *testing.T) {
 	native(t)
 	root, library := fixture(t)
