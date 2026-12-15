@@ -386,17 +386,43 @@ export function wrapTag(view: EditorView, tag: "u" | "sup" | "sub") {
 /**
  * Inserts Markdown as its own block: on an empty line it fills the line,
  * otherwise it goes after the current line with blank lines around it.
- * `caret` is an offset into `markdown`, defaulting to its end.
+ * With `split`, text after the caret moves below the block instead, so the
+ * block lands where the caret is. `caret` is an offset into `markdown`,
+ * defaulting to its end.
  */
 export function insertBlock(
   view: EditorView,
   markdown: string,
   caret?: number,
   focus = true,
+  split = false,
 ) {
   const state = view.state;
   const range = state.selection.main;
   const line = state.doc.lineAt(range.head);
+  const head = line.text.slice(0, range.head - line.from);
+  const tail = line.text.slice(range.head - line.from);
+  if (split && tail.trim()) {
+    // Before the line's text, or between its two halves.
+    const start = !head.trim();
+    const from = start ? line.from : range.head - (head.length - head.trimEnd().length);
+    const to = range.head + (tail.length - tail.trimStart().length);
+    const before = start
+      ? line.number > 1 && state.doc.line(line.number - 1).text.trim()
+        ? "\n"
+        : ""
+      : "\n\n";
+    view.dispatch({
+      changes: { from, to, insert: `${before}${markdown}\n\n` },
+      selection: EditorSelection.cursor(
+        from + before.length + (caret ?? markdown.length),
+      ),
+      userEvent: "input.insert",
+      scrollIntoView: true,
+    });
+    if (focus) view.focus();
+    return true;
+  }
   const blank = !line.text.trim();
   const from = blank ? line.from : line.to;
   const to = blank ? line.to : line.to;

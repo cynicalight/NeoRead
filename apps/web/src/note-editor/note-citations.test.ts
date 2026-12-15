@@ -231,3 +231,22 @@ it("puts outside insertions at the end until the user places the caret", () => {
   other.insertExternal("> cited");
   expect(other.markdown()).toBe("first\n\n> cited\n\nsecond");
 });
+
+it("inserts reader and picker citations at the caret, splitting the line", () => {
+  const at = (text: string, insert: (editor: NoteEditorInstance) => void) => {
+    const { editor } = mountEditor(text.replace("|", ""));
+    editor.view.contentDOM.dispatchEvent(new FocusEvent("focus"));
+    editor.view.dispatch({ selection: EditorSelection.cursor(text.indexOf("|")) });
+    insert(editor);
+    return editor.markdown();
+  };
+  const reader = (editor: NoteEditorInstance) => editor.insertExternal("> cited");
+  const picker = (editor: NoteEditorInstance) =>
+    editor.exec({ type: "block-markdown", markdown: "> cited" });
+  for (const insert of [reader, picker]) {
+    expect(at("before | after", insert)).toBe("before\n\n> cited\n\nafter");
+    expect(at("a\n|line", insert)).toBe("a\n\n> cited\n\nline");
+    expect(at("|line", insert)).toBe("> cited\n\nline");
+    expect(at("line|", insert)).toBe("line\n\n> cited\n");
+  }
+});

@@ -115,6 +115,7 @@ const insertions = new Set<NoteAction["type"]>([
   "rule",
   "block-markdown",
   "text",
+  "link",
 ]);
 
 const slashTrigger = /(^|\s)\/([^\s/]{0,16})$/;
@@ -417,7 +418,7 @@ export function createNoteEditor(
           insertBlock(view, "---");
           break;
         case "block-markdown":
-          insertBlock(view, action.markdown);
+          insertBlock(view, action.markdown, undefined, true, true);
           break;
         case "text":
           view.dispatch(
@@ -438,7 +439,7 @@ export function createNoteEditor(
         view.dispatch({
           selection: EditorSelection.cursor(view.state.doc.length),
         });
-      insertBlock(view, markdown, undefined, false);
+      insertBlock(view, markdown, undefined, false, true);
     },
     /** The block type at the caret and whether text is selected. */
     snapshot: () => ({

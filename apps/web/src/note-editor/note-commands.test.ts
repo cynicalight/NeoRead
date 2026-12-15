@@ -153,3 +153,20 @@ it("inserts images after a code or formula block, never inside it", () => {
   expect(image("文字 `co|de` 后")).toBe("文字 `code`![](a.png) 后");
   expect(image("普通|段落")).toBe("普通![](a.png)段落");
 });
+
+it("inserts a link at the last caret, or at the end before the user placed one", () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  hosts.push(host);
+  const fresh = createNoteEditor(host, "first\n\nsecond", () => {});
+  editors.push(fresh);
+  fresh.exec({ type: "link" });
+  expect(fresh.markdown()).toBe("first\n\nsecond[]()");
+
+  // Blurred after placing the caret: the link goes where the caret was.
+  const editor = mount("first| line");
+  editor.view.contentDOM.blur();
+  editor.view.contentDOM.dispatchEvent(new FocusEvent("blur"));
+  editor.exec({ type: "link" });
+  expect(editor.markdown()).toBe("first[]() line");
+});
