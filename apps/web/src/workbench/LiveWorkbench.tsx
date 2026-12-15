@@ -106,6 +106,7 @@ import {
   type WorkbenchThreadTarget,
 } from "./workbench-delivery";
 import { t } from "../i18n";
+import { StatusAction } from "../StatusAction";
 import { ActivityContext, useViewedTask } from "./workbench-activity";
 import "./workbench.css";
 
@@ -941,17 +942,17 @@ export function LiveWorkbench({
             className="workbench-island items-center justify-center gap-3"
             role="alert"
           >
-            <p className="text-sm text-muted-foreground">{loadError}</p>
-            <Button
-              variant="outline"
-              onClick={() =>
-                void refresh().catch((error: unknown) =>
-                  setLoadError(errorMessage(error)),
-                )
-              }
-            >
-              {t("重试")}
-            </Button>
+            <p className="text-sm text-muted-foreground">
+              {loadError}
+              <StatusAction
+                label={t("重试")}
+                onClick={() =>
+                  void refresh().catch((error: unknown) =>
+                    setLoadError(errorMessage(error)),
+                  )
+                }
+              />
+            </p>
           </section>
         ) : view.kind === "new" ? (
           <section className="workbench-island" aria-label={t("新任务")} {...fileInput.drop}>

@@ -155,6 +155,7 @@ import { translationFont } from "./appearance";
 import { AppearancePicker } from "./AppearancePicker";
 import { SearchInput } from "./SearchInput";
 import { t } from "./i18n";
+import { StatusAction } from "./StatusAction";
 function IconButton({
   label,
   children,
@@ -1555,17 +1556,14 @@ export function Workspace({
       {sessionError && (
         <div className="px-3 py-2 text-sm text-destructive" role="alert">
           {sessionError}
-          <Button
-            variant="link"
-            size="sm"
+          <StatusAction
+            label={t("重试")}
             onClick={() =>
               void refreshSessions().catch((error) =>
                 toast.error(error.message),
               )
             }
-          >
-            {t("重试")}
-          </Button>
+          />
         </div>
       )}
       <AssistantPanel
