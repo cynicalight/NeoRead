@@ -1388,6 +1388,8 @@ export function PDFReadingView({
         : imageClicks.click(event, plain && block.image ? block.id : undefined);
       const image = opened && blocks.find((b) => b.id === opened);
       if (image) {
+        // The pane's own click would also open an annotation under the pointer.
+        event.stopPropagation();
         deferredFocus.cancel();
         clearDoubleClickSelection();
         events.blockAction?.(image, "preview");
