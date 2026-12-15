@@ -231,11 +231,17 @@ export class PDFBlockOverlay {
       this.pressed = { id: block.id, x: event.clientX, y: event.clientY };
   };
   private click = (event: MouseEvent) => {
-    if ((event.target as Element)?.closest(blockActionTarget)) return;
     const pressed = this.pressed;
     this.pressed = undefined;
-    // The annotation listener runs first on this host and claims marked text.
-    if (event.defaultPrevented) return;
+    // The annotation listener runs first on this host and claims marked text;
+    // a claimed click, like a toolbar click, ends a pending double-click.
+    if (
+      (event.target as Element)?.closest(blockActionTarget) ||
+      event.defaultPrevented
+    ) {
+      this.imageClicks.cancel();
+      return;
+    }
     const control =
       event.target instanceof Element && !!event.target.closest(controlTarget);
     const opened = control

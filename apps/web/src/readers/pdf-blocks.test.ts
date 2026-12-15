@@ -553,3 +553,56 @@ it("lets a link exposed under the pointer keep a quick second click", () => {
     vi.useRealTimers();
   }
 });
+
+it("ends a pending image double-click when an annotation claims the next click", () => {
+  vi.useFakeTimers();
+  try {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<div class="page" data-page-number="2"><span>Text</span></div>';
+    const page = host.firstElementChild as HTMLElement;
+    page.getBoundingClientRect = () => new DOMRect(10, 20, 1000, 1400);
+    // The annotation layer listens on the host first and claims its marks.
+    let claim = false;
+    host.addEventListener(
+      "click",
+      (event) => {
+        if (claim) event.preventDefault();
+      },
+      true,
+    );
+    const action = vi.fn();
+    const layer = new PDFBlockOverlay(host, action, vi.fn(), () => true);
+    const target = page.firstElementChild!;
+    const click = (detail: number) => {
+      target.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          clientX: 210,
+          clientY: 440,
+        }),
+      );
+      target.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          clientX: 210,
+          clientY: 440,
+          detail,
+        }),
+      );
+    };
+    layer.setBlocks([block]);
+    click(1);
+    vi.advanceTimersByTime(100);
+    claim = true;
+    click(2);
+    claim = false;
+    vi.advanceTimersByTime(100);
+    click(3);
+    expect(action).not.toHaveBeenCalled();
+    layer.destroy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
