@@ -53,6 +53,6 @@ jobs:
       - run: pnpm --filter @neoread/agent... install --frozen-lockfile --ignore-scripts
       - name: Exercise the Pi bridge without a paid provider
         working-directory: apps/server
-        run: go test -p 1 -parallel 1 -count=1 ./internal/neoread -run '^(TestWorkspaceShellBridge|TestReadOnlyWorkAdvertisesOnlyScopedFileTools)$'
+        run: go test -p 1 -parallel 1 -count=1 ./internal/neoread -run '^(TestWorkspaceShell(Bridge|Overlap|ReleasesOverlappingWrites)|TestReadOnlyWorkAdvertisesOnlyScopedFileTools)$'
       - name: Build the release sidecar with the native adapter linked in
         run: node scripts/build-server.mjs

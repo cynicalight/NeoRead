@@ -76,8 +76,8 @@ func CheckRoot(root *os.Root, library string) (string, error) {
 	if root == nil || library == "" {
 		return "", ErrWorkspace
 	}
-	workspace, err := filepath.EvalSymlinks(root.Name())
-	if err != nil || !filepath.IsAbs(workspace) || !sameRoot(root, workspace) {
+	workspace, ok := canonicalRoot(root)
+	if !ok {
 		return "", ErrWorkspace
 	}
 	home, err := os.UserHomeDir()
@@ -95,6 +95,22 @@ func CheckRoot(root *os.Root, library string) (string, error) {
 		}
 	}
 	return workspace, nil
+}
+
+func canonicalRoot(root *os.Root) (string, bool) {
+	path, err := filepath.EvalSymlinks(root.Name())
+	return path, err == nil && filepath.IsAbs(path) && sameRoot(root, path)
+}
+
+// RootsOverlap checks both ancestor chains by directory identity. A moved or
+// inaccessible root cannot safely be treated as independent of an active writer.
+func RootsOverlap(a, b *os.Root) bool {
+	left, ok := canonicalRoot(a)
+	if !ok {
+		return true
+	}
+	right, ok := canonicalRoot(b)
+	return !ok || contains(left, right) || contains(right, left)
 }
 
 func sameRoot(root *os.Root, path string) bool {

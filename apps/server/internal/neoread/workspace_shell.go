@@ -45,11 +45,7 @@ func (c *chatInput) runWorkspaceShell(ctx context.Context, root *os.Root, permis
 	if !s.reserveShell(root) {
 		return nil, errors.New("工作区正忙或不可用，未执行命令")
 	}
-	defer func() {
-		s.workspaceWriteMu.Lock()
-		delete(s.runningShells, root)
-		s.workspaceWriteMu.Unlock()
-	}()
+	defer s.releaseShell(root)
 	started := time.Now()
 	s.diagnosticEvent(slog.LevelInfo, "chat.workspace.shell_started", "sessionId", c.SessionID, "requestId", requestID(ctx), "platform", runtime.GOOS)
 	result, err := workspaceshell.Run(ctx, root, s.Store.Root, in.Command, time.Duration(in.Timeout)*time.Second)
@@ -93,17 +89,16 @@ func (s *Server) reserveShell(root *os.Root) bool {
 	return true
 }
 
+func (s *Server) releaseShell(root *os.Root) {
+	s.workspaceWriteMu.Lock()
+	delete(s.runningShells, root)
+	s.workspaceWriteMu.Unlock()
+}
+
+// Called with workspaceWriteMu held by the shell and scoped file writers.
 func (s *Server) shellBusy(root *os.Root) bool {
-	if len(s.runningShells) == 0 {
-		return false
-	}
-	if root == nil {
-		return true
-	}
-	info, err := root.Stat(".")
 	for active := range s.runningShells {
-		other, e := active.Stat(".")
-		if err != nil || e != nil || os.SameFile(info, other) {
+		if workspaceshell.RootsOverlap(root, active) {
 			return true
 		}
 	}
