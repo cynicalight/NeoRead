@@ -14,7 +14,10 @@ const mocks = vi.hoisted(() => ({
     error: vi.fn(),
   },
 }));
-vi.mock("@neoread/api", () => ({ api: { exportTranslation: mocks.markdown } }));
+vi.mock("@neoread/api", () => ({
+  api: { exportTranslation: mocks.markdown },
+  randomUUID: () => crypto.randomUUID(),
+}));
 vi.mock("./markdown-pdf", () => ({
   markdownPrintHTML: mocks.render,
   printMarkdownInBrowser: mocks.print,

@@ -29,6 +29,7 @@
  */
 :is(
   .message-markdown pre,
+  .mermaid-diagram,
   .markdown-table,
   .markdown-math.display,
   .translation-formula-content,
@@ -42,6 +43,7 @@
 }
 :is(
     .message-markdown pre,
+    .mermaid-diagram,
     .markdown-table,
     .markdown-math.display,
     .translation-formula-content,

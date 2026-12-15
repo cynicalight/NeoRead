@@ -1,5 +1,9 @@
 import { reducedMotion } from "../motion";
 import { DeferredBlockFocus } from "./deferred-block-focus";
+import {
+  clearDoubleClickSelection,
+  ImageDoubleClick,
+} from "./image-double-click";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BlockActions, blockActionsHold } from "../BlockActions";
@@ -66,6 +70,8 @@ export function referenceBlock(
   if (location.x !== undefined && location.y !== undefined)
     return hitBlock(blocks, location.page, location.x, location.y);
 }
+const controlTarget =
+  "a, button, input, select, textarea, [role=button], [contenteditable=true]";
 // Pointer observation leaves the PDF text and links as the event targets.
 export class PDFBlockOverlay {
   private blocks: PDFBlock[] = [];
@@ -87,6 +93,7 @@ export class PDFBlockOverlay {
   private searchBlocks = new Map<string, HTMLDivElement>();
   private pressed?: { id: string; x: number; y: number };
   private pendingFocus = new DeferredBlockFocus();
+  private imageClicks = new ImageDoubleClick();
   constructor(
     private host: HTMLElement,
     private onAction: (
@@ -224,12 +231,32 @@ export class PDFBlockOverlay {
       this.pressed = { id: block.id, x: event.clientX, y: event.clientY };
   };
   private click = (event: MouseEvent) => {
-    if ((event.target as Element)?.closest(blockActionTarget)) return;
     const pressed = this.pressed;
     this.pressed = undefined;
-    // The annotation listener runs first on this host and claims marked text.
+    // The annotation listener runs first on this host and claims marked text;
+    // a claimed click, like a toolbar click, ends a pending double-click.
     if (
-      event.defaultPrevented ||
+      (event.target as Element)?.closest(blockActionTarget) ||
+      event.defaultPrevented
+    ) {
+      this.imageClicks.cancel();
+      return;
+    }
+    const control =
+      event.target instanceof Element && !!event.target.closest(controlTarget);
+    const opened = control
+      ? this.imageClicks.cancel()
+      : this.imageClicks.click(event, this.imageAt(event, pressed));
+    const image = opened && this.blocks.find((b) => b.id === opened);
+    if (image) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.pendingFocus.cancel();
+      clearDoubleClickSelection();
+      this.onAction(image, "preview");
+      return;
+    }
+    if (
       !pressed ||
       Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 5 ||
       window.getSelection()?.toString().trim()
@@ -237,8 +264,7 @@ export class PDFBlockOverlay {
       return;
     const block = this.find(event);
     if (!block || block.id !== pressed.id) return;
-    if ((event.target as Element)?.closest("a, button, input, [role=button]"))
-      return;
+    if (control) return;
     if (!block.image) {
       this.pendingFocus.schedule(event.detail, () => {
         if (this.onFocus(block)) {
@@ -259,6 +285,19 @@ export class PDFBlockOverlay {
     event.stopPropagation();
     this.onAction(block, "attach");
   };
+  /** The image block a plain click (no drag) landed on, as pressed. */
+  private imageAt(
+    event: MouseEvent,
+    pressed?: { id: string; x: number; y: number },
+  ) {
+    if (
+      !pressed ||
+      Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 5
+    )
+      return;
+    const block = this.find(event);
+    return block?.image && block.id === pressed.id ? block.id : undefined;
+  }
   private find(event: MouseEvent) {
     const page = (event.target as Element | null)?.closest<HTMLElement>(
       ".page[data-page-number]",

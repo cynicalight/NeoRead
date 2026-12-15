@@ -51,6 +51,7 @@ import { LibraryResourceScope } from "../chat/LibraryResourceLinks";
 import { downloadBlob, downloadText } from "../download";
 import { SearchInput } from "../SearchInput";
 import { t } from "../i18n";
+import { StatusAction } from "../StatusAction";
 import { WorkbenchSelect } from "./WorkbenchSelect";
 import {
   artifactSourceLabel,
@@ -64,9 +65,9 @@ const MessageMarkdown = lazy(() =>
     default: MessageMarkdown,
   })),
 );
-const PaperNoteRichEditor = lazy(() =>
-  import("../PaperNoteRichEditor").then(({ PaperNoteRichEditor }) => ({
-    default: PaperNoteRichEditor,
+const NoteEditor = lazy(() =>
+  import("../NoteEditor").then(({ NoteEditor }) => ({
+    default: NoteEditor,
   })),
 );
 const WorkbenchPDFPreview = lazy(() => import("./WorkbenchPDFPreview"));
@@ -425,17 +426,10 @@ export function DeliveryError({
   retry?: () => void;
 }) {
   return (
-    <div
-      role="alert"
-      className="flex flex-wrap items-center gap-2 text-sm text-destructive"
-    >
-      <span>{error}</span>
-      {retry && (
-        <Button variant="outline" size="xs" onClick={retry}>
-          {t("重试")}
-        </Button>
-      )}
-    </div>
+    <p role="alert" className="text-sm text-destructive">
+      {error}
+      {retry && <StatusAction label={t("重试")} onClick={retry} />}
+    </p>
   );
 }
 
@@ -599,7 +593,7 @@ function ArtifactPreview({
             ) : detail.content !== undefined ? (
               <LibraryResourceScope resources={detail.resources}>
                 <Suspense fallback={<p role="status">{t("正在加载报告…")}</p>}>
-                  <MessageMarkdown content={detail.content} />
+                  <MessageMarkdown content={detail.content} literalHtml />
                 </Suspense>
               </LibraryResourceScope>
             ) : null}
@@ -728,7 +722,7 @@ function ArtifactReportEditor({
           <div className="grid min-h-0 min-w-0" inert={!!operation}>
             {draft && (
               <Suspense fallback={<p role="status">{t("正在加载编辑器…")}</p>}>
-                <PaperNoteRichEditor
+                <NoteEditor
                   body={draft.content}
                   disabled={false}
                   ariaLabel={t("编辑报告正文")}

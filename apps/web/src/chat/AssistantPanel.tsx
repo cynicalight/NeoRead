@@ -34,6 +34,7 @@ import {
   type PendingAnswer,
 } from "./chat-session";
 import { AnswerActions } from "./AnswerActions";
+import { StatusAction } from "../StatusAction";
 import { splitSteeredOutput } from "./instruction-positions";
 import { t } from "../i18n";
 const MessageMarkdown = lazy(() =>
@@ -230,6 +231,27 @@ export function AssistantPanel({
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
   const regenerable = retryAction === "regenerate";
+  const retryLabel =
+    retryAction && retryAction !== "regenerate"
+      ? {
+          reload: t("重新加载"),
+          sync: t("恢复回答"),
+          continue: t("继续"),
+          reconnect: t("重新连接"),
+        }[retryAction]
+      : undefined;
+  const retry = () => {
+    if (!retryAction || retryAction === "regenerate") return;
+    if (retryAction === "continue") void session.continueRun();
+    else if (retryAction === "reconnect") void session.reconnect();
+    else void session.retrySync();
+  };
+  // The pending answer's notice carries the recovery action as an icon at its end.
+  const noticeRetry =
+    !!retryLabel &&
+    retryAction !== "reload" &&
+    !!pending?.notice &&
+    !pending.activity;
   // Rows render in order, so each answer also sees earlier turns' resources.
   let resourceTools: ToolActivity[] = [];
   return (
@@ -333,6 +355,11 @@ export function AssistantPanel({
                 (part) => part.kind === "reasoning" && !!part.text.trim(),
               ) &&
               !tools?.some((tool) => tool.status === "running");
+            const showNotice =
+              !!answer?.notice &&
+              !waiting &&
+              !answer.activity &&
+              !canRegenerate;
             const timestamp =
               message?.createdAt && !isSettled(run)
                 ? new Date(message.createdAt)
@@ -426,14 +453,18 @@ export function AssistantPanel({
                 {answer?.fallback && (
                   <p className="chat-status">{answer.fallback}</p>
                 )}
-                {answer?.notice &&
-                  !waiting &&
-                  !answer.activity &&
-                  !canRegenerate && (
-                    <p role="status" className="chat-status">
-                      {status}
-                    </p>
-                  )}
+                {showNotice && (
+                  <p className="chat-status">
+                    <span role="status">{status}</span>
+                    {noticeRetry && answer === pending && (
+                      <StatusAction
+                        label={retryLabel}
+                        disabled={state.busy}
+                        onClick={retry}
+                      />
+                    )}
+                  </p>
+                )}
                 {showAnswerActions && (
                   <AnswerActions
                     content={fullContent}
@@ -494,25 +525,14 @@ export function AssistantPanel({
               </Fragment>
             );
           })}
-          {retryAction && retryAction !== "regenerate" && (
+          {retryLabel && !noticeRetry && (
             <Button
               variant="ghost"
               size="sm"
               disabled={state.busy}
-              onClick={() => {
-                if (retryAction === "continue") void session.continueRun();
-                else if (retryAction === "reconnect") void session.reconnect();
-                else void session.retrySync();
-              }}
+              onClick={retry}
             >
-              {
-                {
-                  reload: t("重新加载"),
-                  sync: t("恢复回答"),
-                  continue: t("继续"),
-                  reconnect: t("重新连接"),
-                }[retryAction]
-              }
+              {retryLabel}
             </Button>
           )}
         </div>

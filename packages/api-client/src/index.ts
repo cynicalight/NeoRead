@@ -13,6 +13,8 @@ import {
   diagnosticRoute,
 } from "../../neoread-core/src/diagnostics";
 export { setDiagnosticReporter, reportDiagnostic } from "./diagnostics";
+import { randomUUID } from "./random-uuid";
+export { randomUUID };
 import {
   consumeTranslationStream,
   type TranslationEvent,
@@ -208,7 +210,7 @@ async function saveDocumentNote(id: string, body: string) {
 let annotationQueue = Promise.resolve();
 let annotationSession = "";
 function annotationRequest<T>(path: string, init: RequestInit): Promise<T> {
-  annotationSession ||= crypto.randomUUID();
+  annotationSession ||= randomUUID();
   const operation = annotationQueue.then(() =>
     request<T>(path, {
       ...init,

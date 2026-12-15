@@ -19,6 +19,7 @@ import {
   useCustomPrompts,
 } from "./chat/custom-prompts";
 import { t } from "./i18n";
+import { randomUUID } from "@neoread/api";
 
 export function CustomPromptSettings() {
   const id = useId();
@@ -120,7 +121,7 @@ export function CustomPromptSettings() {
               if (busy || !description.trim() || !prompt.trim() || tooLong)
                 return;
               const next = {
-                id: editing ?? crypto.randomUUID(),
+                id: editing ?? randomUUID(),
                 description: description.trim(),
                 prompt: prompt.trim(),
               };

@@ -7,6 +7,7 @@ import type { Annotation, Message } from "@neoread/core";
 import { NotesPanel, documentOrder } from "./NotesPanel";
 import { paper } from "./papers/fixtures";
 import { tabCloseWarning } from "./document-tab-guards";
+import { noteEditorIn } from "./note-editor/test-editor";
 vi.mock("@neoread/api", () => ({
   api: {
     epubBlocks: vi.fn(),
@@ -121,13 +122,6 @@ const button = (label: string) =>
     (b) => b.textContent?.trim().startsWith(label) || b.ariaLabel === label,
   )!;
 const tab = (label: string) => act(async () => button(label).click());
-const type = (el: HTMLTextAreaElement, value: string) => {
-  Object.getOwnPropertyDescriptor(
-    HTMLTextAreaElement.prototype,
-    "value",
-  )!.set!.call(el, value);
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-};
 
 it("lists each kind of record in reading order, highlights first", async () => {
   expect(cards()).toEqual(["page two"]);
@@ -275,9 +269,8 @@ it("searches quoted text and note content within the active filter", async () =>
 it("edits a note in place", async () => {
   await tab("批注");
   await act(async () => button("编辑批注").click());
-  await act(async () => button("源码").click());
-  const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
-  await act(async () => type(field, "Checked twice"));
+  const field = await noteEditorIn(host);
+  await field.type("Checked twice");
   expect(host.querySelector('[aria-label="标签"]')).toBeNull();
   expect(host.querySelector('[aria-label="按标签筛选"]')).toBeNull();
   expect(host.textContent).not.toContain("existing-tag");
@@ -292,9 +285,9 @@ it("edits a note in place", async () => {
 it("warns before closing the tab with an unsaved inline note", async () => {
   await act(async () => button("编辑批注").click());
   expect(tabCloseWarning("p")).toBeNull();
-  await act(async () => button("源码").click());
-  const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
-  await act(async () => type(field, "Unsaved thought"));
+  const editor = await noteEditorIn(host);
+  const field = editor.content;
+  await editor.type("Unsaved thought");
   expect(tabCloseWarning("p")?.message).toContain("批注尚未保存");
   await act(async () =>
     field.dispatchEvent(
@@ -387,15 +380,14 @@ it("retains the Markdown draft and close warning when saving fails", async () =>
   handlers.onSave.mockResolvedValueOnce(false);
   await tab("批注");
   await act(async () => button("编辑批注").click());
-  await act(async () => button("源码").click());
-  const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
-  await act(async () => type(field, "# 尚未保存\n\n**草稿**"));
+  const field = await noteEditorIn(host);
+  await field.type("# 尚未保存\n\n**草稿**");
   await act(async () => button("保存").click());
   expect(handlers.onSave).toHaveBeenCalledWith(annotations[3], {
     note: "# 尚未保存\n\n**草稿**",
     tags: ["existing-tag"],
   });
-  expect(host.querySelector("textarea")?.value).toBe("# 尚未保存\n\n**草稿**");
+  expect(field.value()).toBe("# 尚未保存\n\n**草稿**");
   expect(tabCloseWarning("p")?.message).toContain("批注尚未保存");
 });
 

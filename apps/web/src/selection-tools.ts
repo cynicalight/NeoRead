@@ -19,6 +19,8 @@ export function selectionToolLabel(tool: SelectionTool) {
       return t("问 AI");
     case "quote":
       return t("加入对话");
+    case "citeNote":
+      return t("引用到笔记");
     case "translate":
       return t("划词翻译");
   }

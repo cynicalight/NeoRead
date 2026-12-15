@@ -4,6 +4,7 @@ import type { ImageAttachment } from "@neoread/core";
 import { diagnosticError } from "../../../../packages/neoread-core/src/diagnostics";
 import { reportDiagnostic } from "../diagnostics";
 import { t } from "../i18n";
+import { randomUUID } from "@neoread/api";
 
 export type ChatFile = ImageAttachment & { file: File };
 const imageExtensions = ["png", "jpg", "jpeg", "gif", "webp"];
@@ -51,7 +52,7 @@ export function chatFileInput(
       if (!image && ext !== "pdf" && file.size > maxContext)
         return rejectFile(contextLimit());
       next.push({
-        id: "local-" + crypto.randomUUID(),
+        id: "local-" + randomUUID(),
         page: 0,
         label: image ? "image" : "file",
         caption: file.name,
