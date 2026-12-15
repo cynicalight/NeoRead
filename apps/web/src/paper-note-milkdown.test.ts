@@ -37,6 +37,17 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+it("keeps chat LaTeX through an unrelated edit and reopen, leaving code literal", async () => {
+  const { view, change, host } = await create(
+    "Notes\n\nInline \\(x_1\\)\n\n\\[\\frac{a}{b}\\]\n\n`\\(code\\)`",
+  );
+  expect(host.querySelectorAll("[data-note-math]")).toHaveLength(2);
+  view.dispatch(view.state.tr.insertText("New ", 1));
+  const reopened = await create(change.mock.calls[0][0]);
+  expect(reopened.host.querySelector("code")?.textContent).toBe("\\(code\\)");
+  expect(reopened.view.state.doc.toJSON()).toEqual(view.state.doc.toJSON());
+});
+
 it("roundtrips formulas, structural Markdown and reader links through the real parser and serializer", async () => {
   const body =
     String.raw`# Heading
