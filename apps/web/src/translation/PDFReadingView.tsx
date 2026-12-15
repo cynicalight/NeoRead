@@ -62,6 +62,10 @@ import { flashReflowReference } from "./reflow-reference";
 import { copyText } from "../chat/clipboard";
 import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
+import {
+  clearDoubleClickSelection,
+  ImageDoubleClick,
+} from "../readers/image-double-click";
 import { blockImageCache } from "./block-images";
 import { useSentenceMarks } from "./useSentenceMarks";
 import { figureNotes } from "../readers/figure-notes";
@@ -162,6 +166,7 @@ export function PDFReadingView({
   const [engine, setEngine] = useState<ReaderAdapter>();
   const [focusedBlock, setFocusedBlock] = useState<string>();
   const deferredFocus = useMemo(() => new DeferredBlockFocus(), []);
+  const imageClicks = useMemo(() => new ImageDoubleClick(), []);
   useEffect(() => {
     const cancel = () => deferredFocus.cancel();
     document.addEventListener("pointerdown", cancel, true);
@@ -1370,10 +1375,28 @@ export function PDFReadingView({
     click: (event: ReactMouseEvent<HTMLElement>, block: PDFBlock) => {
       const pressed = pressedBlock.current;
       pressedBlock.current = undefined;
+      const control = (event.target as Element).closest(
+        "a, button, input, textarea, select, [role=button], [contenteditable=true]",
+      );
+      // A quick second click on an image opens the original instead.
+      const plain =
+        !control &&
+        pressed?.id === block.id &&
+        Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= 5;
+      const opened = control
+        ? imageClicks.cancel()
+        : imageClicks.click(event, plain && block.image ? block.id : undefined);
+      const image = opened && blocks.find((b) => b.id === opened);
+      if (image) {
+        // The pane's own click would also open an annotation under the pointer.
+        event.stopPropagation();
+        deferredFocus.cancel();
+        clearDoubleClickSelection();
+        events.blockAction?.(image, "preview");
+        return;
+      }
       if (
-        (event.target as Element).closest(
-          "a, button, input, textarea, select, [role=button], [contenteditable=true]",
-        ) ||
+        control ||
         window.getSelection()?.toString().trim() ||
         (event.detail > 0 &&
           (!pressed ||
@@ -1593,6 +1616,7 @@ export function PDFReadingView({
               }}
               onPointerUp={translatedSelection}
               onDoubleClick={(event) => {
+                if (imageClicks.opens(event.nativeEvent)) return;
                 // Select the translated sentence; untranslated text falls
                 // back to the sentence around the word.
                 const target = event.target as Element;
