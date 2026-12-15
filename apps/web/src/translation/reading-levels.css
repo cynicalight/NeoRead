@@ -113,6 +113,34 @@
   align-items: center;
   gap: 5px;
 }
+.level-legend .level-index {
+  height: auto;
+  padding-block: 0;
+  font-size: inherit;
+}
+.level-arguments strong {
+  display: block;
+  margin: 8px 10px 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.level-arguments button {
+  width: 100%;
+  height: auto;
+  justify-content: start;
+  padding-block: 7px;
+  font: 450 13px/1.55 var(--font-ui);
+  text-align: left;
+  white-space: normal;
+}
+.level-arguments small {
+  margin-left: auto;
+  flex: none;
+  color: var(--muted-foreground);
+}
+.level-arguments svg {
+  color: var(--muted-foreground);
+}
 .level-dot {
   display: block;
   width: 6px;

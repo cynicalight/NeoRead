@@ -3,6 +3,7 @@ import type { PDFBlock, TOCItem } from "@neoread/core";
 import example from "../../../server/internal/neoread/example-paper/analysis/manifest.json";
 import { levelParagraphs, withoutPreprintStamp } from "./reading-levels";
 import {
+  argumentTree,
   topicTree,
   topicLayout,
   topicLabel,
@@ -27,6 +28,29 @@ function toc(id: string, label: string): TOCItem {
     children: [],
   };
 }
+it("links each argument to its original blocks even across pages", () => {
+  const blocks = Array.from({ length: 9 }, (_, i) =>
+    block("p" + i, "Text", "text", i + 1),
+  );
+  const branches = [
+    {
+      title: "效率",
+      points: [
+        {
+          title: "速度",
+          summary: "多次实验",
+          sources: blocks.map((b) => b.id),
+        },
+      ],
+    },
+  ];
+  const roots = argumentTree(blocks, branches);
+  const path = topicPath(roots, "p8")!;
+  expect(path.size).toBe(2);
+  expect(topicLayout(roots, path).nodes.at(-1)?.node.block).toBe(blocks[8]);
+  expect(argumentTree(blocks.slice(1), branches)).toEqual([]);
+});
+
 it("keeps the paper in reading order including nested sections, figures and formulas", () => {
   const paragraphs = levelParagraphs(example.blocks);
   const roots = topicTree(example.blocks, [], paragraphs);

@@ -6,7 +6,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { api, type ReadingLevel } from "@neoread/api";
+import { api, type ReadingBranch, type ReadingLevel } from "@neoread/api";
 import { toast } from "sonner";
 import type { PDFBlock } from "@neoread/core";
 import { t } from "../i18n";
@@ -124,7 +124,14 @@ export function useReadingLevels(
       if (request.current === controller) setBusy(undefined);
     }
   }
+  const map = useReadingMap(
+    documentId,
+    lang,
+    revision,
+    available && !remaining && !busy,
+  );
   return {
+    map,
     detail,
     change: setDetail,
     extras,
@@ -134,6 +141,53 @@ export function useReadingLevels(
     busy,
     error,
     generate,
+    stop: () => request.current?.abort(),
+  };
+}
+
+function useReadingMap(
+  id: string,
+  lang: "zh" | "en",
+  revision: string | undefined,
+  ready: boolean,
+) {
+  const [branches, setBranches] = useState<ReadingBranch[]>([]);
+  const [busy, setBusy] = useState<"loading" | "generating">();
+  const [error, setError] = useState("");
+  const request = useRef<AbortController | null>(null);
+  async function load(generate: boolean) {
+    if (!ready || request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(generate ? "generating" : "loading");
+    setError("");
+    try {
+      const rows = await api.readingMap(id, lang, controller.signal, generate);
+      if (!controller.signal.aborted) setBranches(rows);
+    } catch (err) {
+      if (!controller.signal.aborted) setError((err as Error).message);
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setBusy(undefined);
+      }
+    }
+  }
+  useEffect(() => {
+    setBranches([]);
+    setBusy(undefined);
+    setError("");
+    if (ready) void load(false);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [id, lang, revision, ready]);
+  return {
+    branches,
+    busy,
+    error,
+    generate: () => load(true),
     stop: () => request.current?.abort(),
   };
 }

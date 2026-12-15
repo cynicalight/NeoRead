@@ -21,7 +21,11 @@ import {
   Columns2,
   Network,
 } from "lucide-react";
-import type { ReadingLevel, ReadingLevelParagraph } from "@neoread/api";
+import type {
+  ReadingBranch,
+  ReadingLevel,
+  ReadingLevelParagraph,
+} from "@neoread/api";
 import type {
   PDFBlock,
   TranslationBlock,
@@ -48,7 +52,7 @@ import {
   withoutPreprintStamp,
   type Detail,
 } from "./reading-levels";
-import { TopicMap, type TopicPosition } from "./TopicMap";
+import { mapText, TopicMap, type TopicPosition } from "./TopicMap";
 import { useReadingLevels } from "./useReadingLevels";
 import { prepareLevelChange, stopLevelMotion } from "./level-motion";
 import "./reading-levels.css";
@@ -178,6 +182,9 @@ export function PaperLevelsView({
   const [original, setOriginal] = useState(false);
   const { extras } = levels;
   const mapPosition = useRef<TopicPosition>(undefined);
+  const smartPosition = useRef<TopicPosition>(undefined);
+  const [smart, setSmart] = useState(false);
+  const [entry, setEntry] = useState<string>();
   const [fromMap, setFromMap] = useState<PDFBlock>();
   useEffect(() => {
     if (!fromMap) return;
@@ -186,7 +193,13 @@ export function PaperLevelsView({
   }, [fromMap]);
   useLayoutEffect(() => {
     mapPosition.current = undefined;
-  }, [documentId, revision]);
+    smartPosition.current = undefined;
+    setSmart(false);
+    setEntry(undefined);
+  }, [documentId, revision, primary]);
+  useEffect(() => {
+    if (!mapOpen) setEntry(undefined);
+  }, [mapOpen]);
   const closeMap = () => {
     flushSync(() => setMapOpen(false));
     toolbar
@@ -210,7 +223,8 @@ export function PaperLevelsView({
   );
   const canSwitch = !nativeLanguage && (translated || levels.saved.size > 0);
   const target = canSwitch && !original;
-  const aiAction = (levels.busy === "generating" ||
+  const aiAction = ((mapOpen && smart && levels.paragraphs.size > 0) ||
+    levels.busy === "generating" ||
     (levels.paragraphs.size > 0 && (target || !canSwitch))) && (
     <LevelAI levels={levels} currentBlock={currentBlock} inMap={mapOpen} />
   );
@@ -228,14 +242,27 @@ export function PaperLevelsView({
         toolbar?.parentElement &&
         createPortal(
           <TopicMap
+            key={
+              smart
+                ? levels.map.branches.length
+                  ? "smart"
+                  : "prepare"
+                : "structure"
+            }
+            branches={smart ? levels.map.branches : undefined}
+            onMode={setSmart}
+            entry={smart ? entry : undefined}
+            prompt={smart && <SmartMapPrompt levels={levels} />}
             blocks={blocks}
             title={title}
             outline={outline}
             paragraphs={levels.paragraphs}
             translations={target ? translations : undefined}
-            saved={!original || nativeLanguage ? levels.saved : undefined}
+            saved={
+              smart || !original || nativeLanguage ? levels.saved : undefined
+            }
             current={currentBlock() ?? blocks[0].id}
-            position={mapPosition}
+            position={smart ? smartPosition : mapPosition}
             aiAction={aiAction}
             onClose={closeMap}
             onVisit={(block) => {
@@ -253,6 +280,16 @@ export function PaperLevelsView({
         createPortal(
           <ReadingLevels
             levels={levels}
+            explore={
+              !original && levels.map.branches.length
+                ? (blockId) => {
+                    smartPosition.current = undefined;
+                    setEntry(blockId);
+                    setSmart(true);
+                    setMapOpen(true);
+                  }
+                : undefined
+            }
             openMap={blocks.length ? () => setMapOpen(true) : undefined}
             aiAction={!mapOpen && aiAction}
             change={change}
@@ -416,6 +453,57 @@ export function PaperLevelsView({
   );
 }
 
+function SmartMapPrompt({
+  levels,
+}: {
+  levels: ReturnType<typeof useReadingLevels>;
+}) {
+  const { map, paragraphs, remaining, busy } = levels;
+  const loading = map.busy === "loading" || busy === "loading";
+  const generating = map.busy === "generating";
+  return (
+    <div className="map-prompt">
+      {loading || generating ? (
+        <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+      ) : (
+        <Sparkles />
+      )}
+      <strong>{generating ? t("正在归纳跨章节观点") : t("智能导图")}</strong>
+      {!loading && (
+        <p>
+          {!paragraphs.size
+            ? t("暂无可归纳的正文")
+            : remaining
+              ? t("先在右上角完成 AI 提炼，再按观点归纳全文。")
+              : t(
+                  "将主题、要点和分类发送给分层模型，合并相近观点并关联原段。若漏掉少量段落，会再请求一次补全归类。",
+                )}
+        </p>
+      )}
+      {map.error && (
+        <p role="alert" className="text-destructive">
+          {map.error}
+        </p>
+      )}
+      {generating ? (
+        <Button size="sm" variant="outline" onClick={map.stop}>
+          <Square />
+          {t("停止生成")}
+        </Button>
+      ) : (
+        !!paragraphs.size &&
+        !remaining &&
+        !busy &&
+        !loading && (
+          <Button size="sm" onClick={map.generate}>
+            {t("生成智能导图")}
+          </Button>
+        )
+      )}
+    </div>
+  );
+}
+
 function LevelAI({
   levels,
   currentBlock,
@@ -501,8 +589,59 @@ function LevelAI({
   );
 }
 
+function ArgumentIndex({
+  branches,
+  topics,
+  explore,
+}: {
+  branches: ReadingBranch[];
+  topics: boolean;
+  explore: (blockId: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={<Button variant="ghost" size="xs" className="level-index" />}
+      >
+        <Sparkles />
+        {t("跨段归纳")}
+      </PopoverTrigger>
+      <PopoverContent
+        side="bottom"
+        className="w-96 max-w-[90vw] max-h-[65vh] overflow-y-auto p-3"
+      >
+        <PopoverTitle className="sr-only">{t("跨段归纳")}</PopoverTitle>
+        {branches.map((branch) => (
+          <div key={branch.points[0].sources[0]} className="level-arguments">
+            <strong>{mapText(branch.title)}</strong>
+            {branch.points.map((point) => (
+              <Button
+                key={point.sources[0]}
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setOpen(false);
+                  explore(point.sources[0]);
+                }}
+              >
+                <span>{mapText(topics ? point.title : point.summary)}</span>
+                <small>
+                  {t("{{count}} 段", { count: point.sources.length })}
+                </small>
+                <ChevronRight />
+              </Button>
+            ))}
+          </div>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function ReadingLevels({
   levels,
+  explore,
   openMap,
   aiAction,
   target,
@@ -515,6 +654,7 @@ function ReadingLevels({
   toggleCompare: () => void;
   levels: ReturnType<typeof useReadingLevels>;
   openMap?: () => void;
+  explore?: (blockId: string) => void;
   aiAction: ReactNode;
   target: boolean;
   change: (detail: Detail) => void;
@@ -643,6 +783,13 @@ function ReadingLevels({
               {name}
             </span>
           ))}
+          {explore && (detail === "topic" || detail === "point") && (
+            <ArgumentIndex
+              branches={levels.map.branches}
+              topics={detail === "topic"}
+              explore={explore}
+            />
+          )}
         </div>
       )}
     </div>

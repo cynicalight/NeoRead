@@ -26,8 +26,16 @@ import {
   Table2,
 } from "lucide-react";
 import type { PDFBlock, TOCItem, TranslationBlock } from "@neoread/core";
-import type { ReadingLevel, ReadingLevelParagraph } from "@neoread/api";
+import type {
+  ReadingBranch,
+  ReadingLevel,
+  ReadingLevelParagraph,
+} from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
+import {
+  ToggleGroup,
+  ToggleGroupItem,
+} from "@neoread/ui/components/toggle-group";
 import {
   Tooltip,
   TooltipTrigger,
@@ -44,6 +52,7 @@ import { t } from "../i18n";
 import { translatedText } from "./reflow";
 import { paragraphInsight } from "./reading-levels";
 import {
+  argumentTree,
   topicLabel,
   topicLayout,
   topicPath,
@@ -56,7 +65,7 @@ const MathFormula = lazy(() => import("../chat/MathFormula"));
 
 // Keep labels plain text apart from inline TeX. Markdown could add links
 // inside the node button, or turn an entire branch title into a block.
-function mapText(text?: string) {
+export function mapText(text?: string) {
   if (!text?.includes("$")) return text;
   return text
     .split(/(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?![\d$])/g)
@@ -73,6 +82,7 @@ function mapText(text?: string) {
 
 export interface TopicPosition {
   open: Map<string, number>;
+  selected?: string;
   current?: string;
   focus?: number;
   zoom: number;
@@ -152,6 +162,10 @@ function Topic({
 }
 
 export function TopicMap({
+  entry,
+  branches,
+  onMode,
+  prompt,
   blocks,
   outline,
   title,
@@ -164,6 +178,10 @@ export function TopicMap({
   onClose,
   onVisit,
 }: {
+  branches?: ReadingBranch[];
+  entry?: string;
+  onMode: (smart: boolean) => void;
+  prompt?: ReactNode;
   blocks: PDFBlock[];
   outline: TOCItem[];
   title: string;
@@ -177,8 +195,11 @@ export function TopicMap({
   onVisit: (block: PDFBlock) => void;
 }) {
   const roots = useMemo(
-    () => topicTree(blocks, outline, paragraphs, translations),
-    [blocks, outline, paragraphs, translations],
+    () =>
+      branches
+        ? argumentTree(blocks, branches)
+        : topicTree(blocks, outline, paragraphs, translations),
+    [branches, blocks, outline, paragraphs, translations],
   );
   const heading = blocks.find((b) => b.label === "doc_title");
   const name =
@@ -189,7 +210,9 @@ export function TopicMap({
     position.current?.current === current ? position.current : undefined;
   const [open, setOpen] = useState(() => {
     if (resume) return resume.open;
-    const path = topicPath(roots, current) ?? new Map<string, number>();
+    const path =
+      topicPath(roots, entry ?? current) ?? new Map<string, number>();
+    if (entry && path.size) return path;
     if (path.size && !path.has(roots[0]?.id)) return path;
     const heading = roots.find((node) => node.id === current);
     if (heading?.children.length) return path.set(heading.id, 0);
@@ -199,7 +222,28 @@ export function TopicMap({
     return path;
   });
   const [focus, setFocus] = useState(resume?.focus);
+  const [selected, setSelected] = useState<string | undefined>(
+    resume ? resume.selected : entry && "point-" + entry,
+  );
+  const counts = useMemo(() => {
+    if (!branches?.length) return;
+    const points = branches.flatMap((b) => b.points);
+    return t("{{points}} 个观点 · {{paragraphs}} 段", {
+      points: points.length,
+      paragraphs: points.reduce((n, p) => n + p.sources.length, 0),
+    });
+  }, [branches]);
   const layout = useMemo(() => topicLayout(roots, open), [roots, open]);
+  const claim =
+    branches &&
+    layout.nodes.find(
+      ({ node }) =>
+        node.summary &&
+        open.has(node.id) &&
+        (selected
+          ? node.id === selected
+          : node.children.some((child) => child.id === current)),
+    )?.node;
   const toggled = useRef<{ id: string; y: number }>(undefined);
   const view = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
@@ -214,8 +258,9 @@ export function TopicMap({
       view.current!.clientHeight / height,
     );
   const remember = () => {
+    if (!roots.length) return;
     const { scrollLeft: left, scrollTop: top } = view.current!;
-    position.current = { left, top, open, zoom, current, focus };
+    position.current = { left, top, open, zoom, current, focus, selected };
   };
   function resize(next: number, x?: number, y?: number) {
     const host = view.current!,
@@ -241,6 +286,7 @@ export function TopicMap({
   useLayoutEffect(() => {
     const host = view.current!;
     host.focus({ preventScroll: true });
+    if (!roots.length) return;
     if (resume) {
       host.scrollLeft = resume.left;
       host.scrollTop = resume.top;
@@ -255,7 +301,9 @@ export function TopicMap({
           ),
       );
       host
-        .querySelector<HTMLElement>("[aria-current]")
+        .querySelector<HTMLElement>(
+          entry ? "[data-selected]" : "[aria-current]",
+        )
         ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
     const wheel = (event: WheelEvent) => {
@@ -276,6 +324,7 @@ export function TopicMap({
     return () => host.removeEventListener("wheel", wheel);
   }, []);
   function changeBranch(node: TopicNode, branch: number, page?: number) {
+    setSelected(node.summary && page !== undefined ? node.id : undefined);
     const next = new Map(open);
     if (page === undefined) next.delete(node.id);
     else next.set(node.id, page);
@@ -309,6 +358,7 @@ export function TopicMap({
     else if (left < host.scrollLeft) host.scrollLeft = left - 16;
   }, [layout, open, zoom]);
   function locate() {
+    setSelected(undefined);
     const path = topicPath(roots, current);
     if (path)
       flushSync(() => {
@@ -345,10 +395,26 @@ export function TopicMap({
           <ArrowLeft />
           {t("返回正文")}
         </Button>
-        <strong>
-          <Network />
-          {t("思维导图")}
-        </strong>
+        <ToggleGroup
+          className="map-modes"
+          aria-label={t("思维导图")}
+          size="sm"
+          value={[branches ? "smart" : "structure"]}
+          onValueChange={([mode]) => {
+            if (!mode) return;
+            remember();
+            onMode(mode === "smart");
+          }}
+        >
+          <ToggleGroupItem value="structure" aria-label={t("结构导图")}>
+            <Network />
+            {t("结构")}
+          </ToggleGroupItem>
+          <ToggleGroupItem value="smart" aria-label={t("智能导图")}>
+            <Sparkles />
+            {t("智能")}
+          </ToggleGroupItem>
+        </ToggleGroup>
         <div>
           {aiAction}
           <Button
@@ -356,6 +422,7 @@ export function TopicMap({
             size="icon-sm"
             aria-label={t("定位阅读位置")}
             title={t("定位阅读位置")}
+            disabled={!roots.length}
             onClick={locate}
           >
             <LocateFixed />
@@ -367,6 +434,7 @@ export function TopicMap({
             title={t("收起全部")}
             disabled={!open.size}
             onClick={() => {
+              setSelected(undefined);
               setOpen(new Map());
               setFocus(undefined);
             }}
@@ -403,178 +471,199 @@ export function TopicMap({
           drag.current = null;
         }}
       >
-        <div
-          className="map-space"
-          style={{ width: width * zoom, height: height * zoom }}
-        >
+        {!roots.length ? (
+          prompt
+        ) : (
           <div
-            ref={canvas}
-            className="map-canvas"
-            style={{ width, height, transform: "scale(" + zoom + ")" }}
+            className="map-space"
+            style={{ width: width * zoom, height: height * zoom }}
           >
             <div
-              className="map-graph"
-              data-density={
-                zoom < 0.75 ? "overview" : zoom >= 1.15 ? "detail" : undefined
-              }
-              style={{ top: (height - layout.height) / 2 }}
+              ref={canvas}
+              className="map-canvas"
+              style={{ width, height, transform: "scale(" + zoom + ")" }}
             >
-              <svg aria-hidden width={layout.width} height={layout.height}>
-                {layout.nodes.map(({ node, x, y, branch, parent }) => {
-                  const px = parent ? x - 56 : 212,
-                    py = parent ? centers.get(parent)! : layout.center,
-                    mid = (px + x) / 2;
+              <div
+                className="map-graph"
+                data-density={
+                  zoom < 0.75 ? "overview" : zoom >= 1.15 ? "detail" : undefined
+                }
+                style={{ top: (height - layout.height) / 2 }}
+              >
+                <svg aria-hidden width={layout.width} height={layout.height}>
+                  {layout.nodes.map(({ node, x, y, branch, parent }) => {
+                    const px = parent ? x - 56 : 212,
+                      py = parent ? centers.get(parent)! : layout.center,
+                      mid = (px + x) / 2;
+                    return (
+                      <path
+                        key={node.id}
+                        data-branch={branch % 6}
+                        data-muted={
+                          (focus !== undefined && focus !== branch) || undefined
+                        }
+                        d={["M", px, py, "C", mid, py, mid, y, x, y].join(" ")}
+                      />
+                    );
+                  })}
+                </svg>
+                <div
+                  className="map-title"
+                  style={{ top: layout.center }}
+                  title={name}
+                >
+                  <BookOpen />
+                  <span>{mapText(name)}</span>
+                  {counts && <small>{counts}</small>}
+                </div>
+                {layout.nodes.map(({ node, x, y, branch }) => {
+                  const expanded = open.has(node.id);
+                  const visit = () => {
+                    remember();
+                    onVisit(node.block);
+                  };
                   return (
-                    <path
+                    <div
+                      className="map-node"
                       key={node.id}
                       data-branch={branch % 6}
                       data-muted={
                         (focus !== undefined && focus !== branch) || undefined
                       }
-                      d={["M", px, py, "C", mid, py, mid, y, x, y].join(" ")}
-                    />
+                      style={{
+                        transform: "translate(" + x + "px," + y + "px)",
+                      }}
+                    >
+                      {node.kind === "section" ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="map-section"
+                          title={node.summary ?? node.label}
+                          data-claim={node.summary ? true : undefined}
+                          data-selected={claim === node || undefined}
+                          aria-expanded={
+                            node.children.length ? expanded : undefined
+                          }
+                          aria-current={
+                            current === node.id ? "location" : undefined
+                          }
+                          onClick={() => {
+                            if (!node.children.length) return visit();
+                            changeBranch(
+                              node,
+                              branch,
+                              expanded ? undefined : 0,
+                            );
+                          }}
+                        >
+                          <span>{mapText(node.label)}</span>
+                          {!!node.children.length && (
+                            <>
+                              <small>{node.children.length}</small>
+                              <ChevronRight />
+                            </>
+                          )}
+                        </Button>
+                      ) : (
+                        <Topic
+                          node={node}
+                          current={node.id === current}
+                          paragraph={paragraphs.get(node.id)}
+                          saved={saved?.get(node.id)}
+                          translation={translations?.get(node.id)}
+                          visit={visit}
+                        />
+                      )}
+                    </div>
                   );
                 })}
-              </svg>
-              <div
-                className="map-title"
-                style={{ top: layout.center }}
-                title={name}
-              >
-                <BookOpen />
-                <span>{mapText(name)}</span>
-              </div>
-              {layout.nodes.map(({ node, x, y, branch }) => {
-                const expanded = open.has(node.id);
-                const visit = () => {
-                  remember();
-                  onVisit(node.block);
-                };
-                return (
+                {layout.pagers.map(({ node, branch, x, y, page, total }) => (
                   <div
-                    className="map-node"
+                    className="map-pager"
                     key={node.id}
-                    data-branch={branch % 6}
                     data-muted={
                       (focus !== undefined && focus !== branch) || undefined
                     }
-                    style={{ transform: "translate(" + x + "px," + y + "px)" }}
+                    style={{ left: x, top: y }}
+                    role="group"
+                    aria-label={node.label}
                   >
-                    {node.kind === "section" ? (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="map-section"
-                        title={node.label}
-                        aria-expanded={
-                          node.children.length ? expanded : undefined
-                        }
-                        aria-current={
-                          current === node.id ? "location" : undefined
-                        }
-                        onClick={() => {
-                          if (!node.children.length) return visit();
-                          changeBranch(node, branch, expanded ? undefined : 0);
-                        }}
-                      >
-                        <span>{mapText(node.label)}</span>
-                        {!!node.children.length && (
-                          <>
-                            <small>{node.children.length}</small>
-                            <ChevronRight />
-                          </>
-                        )}
-                      </Button>
-                    ) : (
-                      <Topic
-                        node={node}
-                        current={node.id === current}
-                        paragraph={paragraphs.get(node.id)}
-                        saved={saved?.get(node.id)}
-                        translation={translations?.get(node.id)}
-                        visit={visit}
-                      />
-                    )}
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      disabled={page === 0}
+                      aria-label={t("上一组")}
+                      onClick={() => changeBranch(node, branch, page - 1)}
+                    >
+                      <ChevronLeft />
+                    </Button>
+                    <span aria-live="polite">
+                      {page + 1} / {total}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      disabled={page + 1 >= total}
+                      aria-label={t("下一组")}
+                      onClick={() => changeBranch(node, branch, page + 1)}
+                    >
+                      <ChevronRight />
+                    </Button>
                   </div>
-                );
-              })}
-              {layout.pagers.map(({ node, branch, x, y, page, total }) => (
-                <div
-                  className="map-pager"
-                  key={node.id}
-                  data-muted={
-                    (focus !== undefined && focus !== branch) || undefined
-                  }
-                  style={{ left: x, top: y }}
-                  role="group"
-                  aria-label={node.label}
-                >
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={page === 0}
-                    aria-label={t("上一组")}
-                    onClick={() => changeBranch(node, branch, page - 1)}
-                  >
-                    <ChevronLeft />
-                  </Button>
-                  <span aria-live="polite">
-                    {page + 1} / {total}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={page + 1 >= total}
-                    aria-label={t("下一组")}
-                    onClick={() => changeBranch(node, branch, page + 1)}
-                  >
-                    <ChevronRight />
-                  </Button>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
           </div>
+        )}
+      </div>
+      {claim && (
+        <div className="map-claim" role="status">
+          <Sparkles />
+          <span>{mapText(claim.summary)}</span>
         </div>
-      </div>
-      <div className="map-zoom">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          title={t("缩小")}
-          aria-label={t("缩小")}
-          disabled={zoom <= minZoom}
-          onClick={() => resize(stepZoom(zoom, -1))}
-        >
-          <Minus />
-        </Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          title={t("恢复原始大小")}
-          onClick={() => resize(1)}
-        >
-          {Math.round(zoom * 100)}%
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          title={t("放大")}
-          aria-label={t("放大")}
-          disabled={zoom >= maxZoom}
-          onClick={() => resize(stepZoom(zoom, 1))}
-        >
-          <Plus />
-        </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          title={t("适应窗口")}
-          aria-label={t("适应窗口")}
-          onClick={() => setZoom(fit() || 1)}
-        >
-          <Focus />
-        </Button>
-      </div>
+      )}
+      {!!roots.length && (
+        <div className="map-zoom">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title={t("缩小")}
+            aria-label={t("缩小")}
+            disabled={zoom <= minZoom}
+            onClick={() => resize(stepZoom(zoom, -1))}
+          >
+            <Minus />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            title={t("恢复原始大小")}
+            onClick={() => resize(1)}
+          >
+            {Math.round(zoom * 100)}%
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title={t("放大")}
+            aria-label={t("放大")}
+            disabled={zoom >= maxZoom}
+            onClick={() => resize(stepZoom(zoom, 1))}
+          >
+            <Plus />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            title={t("适应窗口")}
+            aria-label={t("适应窗口")}
+            onClick={() => setZoom(fit() || 1)}
+          >
+            <Focus />
+          </Button>
+        </div>
+      )}
     </section>
   );
 }

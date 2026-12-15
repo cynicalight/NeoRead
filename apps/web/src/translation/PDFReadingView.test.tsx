@@ -43,6 +43,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock("@neoread/api", () => ({
   api: {
     readingLevels: vi.fn(async () => []),
+    readingMap: vi.fn(async () => []),
     assistance: vi.fn(async () => undefined),
     translationStream: vi.fn(
       async (
@@ -2946,6 +2947,146 @@ it("shows the original PDF beside the active layer and follows the paragraph wit
     "point",
   );
   expect(fixture.mounts).toBe(mounts);
+});
+
+const allInsights = [
+  levelExample,
+  {
+    ...levelExample,
+    blockId: "p1-b2",
+    source: "A second paragraph. Some other text.",
+    topic: "另一项发现",
+    evidence: ["Some other text."],
+  },
+];
+const mapExample = [
+  {
+    title: "跨段比较",
+    points: [
+      {
+        title: "共同观察",
+        summary: "两个实验都观察到加速。",
+        sources: ["p1-b1", "p1-b2"],
+      },
+    ],
+  },
+];
+
+it("keeps the structure usable while waiting for all paper insights", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("智能导图");
+  expect(host.querySelector(".map-prompt")?.textContent).toContain(
+    "完成 AI 提炼",
+  );
+  expect(api.readingMap).not.toHaveBeenCalled();
+  await click("结构导图");
+  expect(host.querySelectorAll(".map-leaf")).toHaveLength(2);
+});
+
+it("generates only on request and navigates through the original block anchors", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap)
+    .mockResolvedValueOnce([])
+    .mockResolvedValueOnce(mapExample);
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("放大");
+  const scale = host.querySelector(".map-zoom")?.textContent;
+  await click("智能导图");
+  expect(api.readingMap).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.readingMap).mock.calls[0][3]).toBe(false);
+  await click("生成智能导图");
+  expect(vi.mocked(api.readingMap).mock.calls[1][3]).toBe(true);
+  expect(host.querySelector(".map-claim")?.textContent).toContain("观察到加速");
+  await click("结构导图");
+  expect(host.querySelector(".map-zoom")?.textContent).toBe(scale);
+  await click("智能导图");
+  const leaves = host.querySelectorAll<HTMLButtonElement>(".map-leaf");
+  expect(leaves).toHaveLength(2);
+  await act(async () => leaves[1].click());
+  expect(
+    host
+      .querySelector("[data-map-destination]")
+      ?.getAttribute("data-reflow-block"),
+  ).toBe("p1-b2");
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "key",
+  );
+  expect(api.readingMap).toHaveBeenCalledTimes(2);
+});
+
+it("remembers the selected argument independently of the current reading location", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce([
+    {
+      title: "实验",
+      points: [
+        { title: "一", summary: "对照实验", sources: ["p1-b1"] },
+        { title: "二", summary: "验证实验", sources: ["p1-b2"] },
+      ],
+    },
+  ]);
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("智能导图");
+  await act(async () =>
+    host
+      .querySelectorAll<HTMLButtonElement>(".map-section[data-claim]")[1]
+      .click(),
+  );
+  expect(host.querySelector(".map-claim")?.textContent).toBe("验证实验");
+  await click("结构导图");
+  await click("智能导图");
+  expect(host.querySelector(".map-claim")?.textContent).toBe("验证实验");
+  await click("定位阅读位置");
+  expect(host.querySelector(".map-claim")?.textContent).toBe("对照实验");
+});
+
+it("shares the saved map between Topics and Points without rewriting the paragraph", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce(mapExample);
+  await renderFoldablePaper();
+  expect(host.querySelector(".level-index")).toBeNull();
+  await click("主题");
+  await click("跨段归纳");
+  expect(document.querySelector(".level-arguments")?.textContent).toContain(
+    "共同观察",
+  );
+  await click("跨段归纳");
+  await click("要点");
+  expect(host.querySelector(".level-takeaway")?.textContent).toBe(
+    levelExample.takeaway,
+  );
+  await click("跨段归纳");
+  const point = document.querySelector<HTMLButtonElement>(
+    ".level-arguments button",
+  )!;
+  expect(point.textContent).toContain("观察到加速");
+  await act(async () => point.click());
+  expect(
+    host.querySelector("[data-selected].map-section")?.textContent,
+  ).toContain("共同观察");
+  expect(api.readingMap).toHaveBeenCalledTimes(1);
+});
+
+it("aborts an unfinished map and allows a retry after a failed generation", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap)
+    .mockResolvedValueOnce([])
+    .mockRejectedValueOnce(new Error("导图失败"))
+    .mockImplementationOnce(() => new Promise(() => {}));
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("智能导图");
+  await click("生成智能导图");
+  expect(host.querySelector(".map-prompt [role=alert]")?.textContent).toBe(
+    "导图失败",
+  );
+  await click("生成智能导图");
+  await click("停止生成");
+  expect(vi.mocked(api.readingMap).mock.calls[2][2].aborted).toBe(true);
 });
 
 it("typesets inline math in topic buttons and leaves prices alone", async () => {

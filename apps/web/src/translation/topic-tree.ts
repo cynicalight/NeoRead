@@ -1,5 +1,5 @@
 import type { PDFBlock, TOCItem, TranslationBlock } from "@neoread/core";
-import type { ReadingLevelParagraph } from "@neoread/api";
+import type { ReadingBranch, ReadingLevelParagraph } from "@neoread/api";
 import { t } from "../i18n";
 import { pdfOrder } from "../navigation-model";
 import { translatedText } from "./reflow";
@@ -8,6 +8,7 @@ export interface TopicNode {
   id: string;
   block: PDFBlock;
   label?: string;
+  summary?: string;
   kind: "section" | "paragraph" | "asset";
   children: TopicNode[];
 }
@@ -142,6 +143,40 @@ export function topicTree(
       kind: paragraph ? "paragraph" : "asset",
       label,
       children: [],
+    });
+  }
+  return roots;
+}
+
+export function argumentTree(blocks: PDFBlock[], branches: ReadingBranch[]) {
+  const byId = new Map(blocks.map((b) => [b.id, b]));
+  const roots: TopicNode[] = [];
+  for (const branch of branches) {
+    const points: TopicNode[] = [];
+    for (const point of branch.points) {
+      const children: TopicNode[] = [];
+      for (const id of point.sources) {
+        const block = byId.get(id);
+        if (!block) return [];
+        children.push({ id, block, kind: "paragraph", children: [] });
+      }
+      if (!children.length) return [];
+      points.push({
+        id: "point-" + children[0].id,
+        label: point.title,
+        summary: point.summary,
+        kind: "section",
+        block: children[0].block,
+        children,
+      });
+    }
+    if (!points.length) return [];
+    roots.push({
+      id: "branch-" + points[0].id,
+      label: branch.title,
+      kind: "section",
+      block: points[0].block,
+      children: points,
     });
   }
   return roots;
