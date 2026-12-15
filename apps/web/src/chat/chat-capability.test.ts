@@ -5,6 +5,7 @@ import { useReaderStore, refreshAIConfig } from "../store";
 import { ChatSession } from "./chat-session";
 
 vi.mock("@neoread/api", () => ({
+  randomUUID: () => crypto.randomUUID(),
   api: { messages: vi.fn().mockResolvedValue([]), aiConfig: vi.fn() },
   chat: vi.fn(),
 }));

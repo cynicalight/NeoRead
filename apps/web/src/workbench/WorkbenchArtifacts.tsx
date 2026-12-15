@@ -65,9 +65,9 @@ const MessageMarkdown = lazy(() =>
     default: MessageMarkdown,
   })),
 );
-const PaperNoteRichEditor = lazy(() =>
-  import("../PaperNoteRichEditor").then(({ PaperNoteRichEditor }) => ({
-    default: PaperNoteRichEditor,
+const NoteEditor = lazy(() =>
+  import("../NoteEditor").then(({ NoteEditor }) => ({
+    default: NoteEditor,
   })),
 );
 const WorkbenchPDFPreview = lazy(() => import("./WorkbenchPDFPreview"));
@@ -593,7 +593,7 @@ function ArtifactPreview({
             ) : detail.content !== undefined ? (
               <LibraryResourceScope resources={detail.resources}>
                 <Suspense fallback={<p role="status">{t("正在加载报告…")}</p>}>
-                  <MessageMarkdown content={detail.content} />
+                  <MessageMarkdown content={detail.content} literalHtml />
                 </Suspense>
               </LibraryResourceScope>
             ) : null}
@@ -722,7 +722,7 @@ function ArtifactReportEditor({
           <div className="grid min-h-0 min-w-0" inert={!!operation}>
             {draft && (
               <Suspense fallback={<p role="status">{t("正在加载编辑器…")}</p>}>
-                <PaperNoteRichEditor
+                <NoteEditor
                   body={draft.content}
                   disabled={false}
                   ariaLabel={t("编辑报告正文")}

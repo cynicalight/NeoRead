@@ -77,6 +77,28 @@ it("edits an existing note when several annotation kinds cover a passage", () =>
   expect(activeAnnotation([a, note], [a.id, note.id])).toBe(note);
   expect(activeAnnotation([a, note], [a.id])).toBe(a);
 });
+it("opens the newest of overlapping annotations", () => {
+  const older = {
+    ...a,
+    id: "older",
+    note: "旧",
+    createdAt: "2026-01-01T00:00:00Z",
+  };
+  const newer = {
+    ...a,
+    id: "newer",
+    note: "新",
+    createdAt: "2026-02-01T00:00:00Z",
+  };
+  const plain = { ...a, id: "plain", createdAt: "2026-03-01T00:00:00Z" };
+  const ids = ["older", "newer", "plain"];
+  expect(activeAnnotation([newer, older, plain], ids)).toBe(newer);
+  expect(activeAnnotation([older, newer, plain], ids)).toBe(newer);
+  expect(activeAnnotation([older, plain], ["older", "plain"])).toBe(older);
+  expect(
+    activeAnnotation([plain, { ...plain, id: "same" }], ["plain", "same"])?.id,
+  ).toBe("same");
+});
 
 it.each(["epub", "pdf"] as const)(
   "saves independent %s mixed marks and retries only the unsaved side after failure",

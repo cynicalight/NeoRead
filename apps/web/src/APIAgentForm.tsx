@@ -21,7 +21,7 @@ import {
   SelectValue,
 } from "@neoread/ui/components/select";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
-import { randomUUID } from "@neoread/core";
+import { randomUUID } from "@neoread/api";
 const protocols = {
   openai: "OpenAI Chat Completions",
   responses: "OpenAI Responses",

@@ -4,7 +4,7 @@ import type { ImageAttachment } from "@neoread/core";
 import { diagnosticError } from "../../../../packages/neoread-core/src/diagnostics";
 import { reportDiagnostic } from "../diagnostics";
 import { t } from "../i18n";
-import { randomUUID } from "@neoread/core";
+import { randomUUID } from "@neoread/api";
 
 export type ChatFile = ImageAttachment & { file: File };
 const imageExtensions = ["png", "jpg", "jpeg", "gif", "webp"];

@@ -13,6 +13,8 @@ import {
   diagnosticRoute,
 } from "../../neoread-core/src/diagnostics";
 export { setDiagnosticReporter, reportDiagnostic } from "./diagnostics";
+import { randomUUID } from "./random-uuid";
+export { randomUUID };
 import {
   consumeTranslationStream,
   type TranslationEvent,
@@ -64,7 +66,6 @@ import type {
   JournalRankConfig,
   JournalRankResult,
 } from "@neoread/core";
-import { randomUUID } from "@neoread/core";
 let sessionToken = "";
 export type CustomPrompt = { id: string; description: string; prompt: string };
 export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];

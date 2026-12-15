@@ -5,11 +5,10 @@ import {
 } from "./translation/pdf-export-error";
 import type { Document } from "@neoread/core";
 import { toast } from "sonner";
-import { api } from "@neoread/api";
+import { randomUUID, api } from "@neoread/api";
 import { saveExportBlob, exportCancelled, fileTitle } from "./download";
 import { reportDiagnostic } from "./diagnostics";
 import { t } from "./i18n";
-import { randomUUID } from "@neoread/core";
 export type PDFExportProgress = { phase: "preparing" | "saving" };
 export type TranslatedPDFResult = { delivery: "download" | "print" };
 

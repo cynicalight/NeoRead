@@ -5,14 +5,13 @@ import type {
   PDFBlock,
   EPUBReadingBlock,
 } from "@neoread/core";
-import { api } from "@neoread/api";
+import { randomUUID, api } from "@neoread/api";
 import { saveExportBlob, exportCancelled, fileTitle } from "./download";
 import { notesMarkdown, type ChatExportSession } from "./notes-export";
 import { reportDiagnostic } from "./diagnostics";
 import { annotatedPDFBlob } from "./annotated-pdf-export";
 import { originalEPUBBlob } from "./original-epub-export";
 import { t } from "./i18n";
-import { randomUUID } from "@neoread/core";
 
 export const annotationExportKinds = () =>
   ({

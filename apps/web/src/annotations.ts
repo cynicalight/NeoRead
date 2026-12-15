@@ -29,7 +29,16 @@ export function annotationRequests(
 }
 
 export function activeAnnotation(items: Annotation[], ids: string[]) {
-  const matches = items.filter((item) => ids.includes(item.id));
+  // Overlapping marks open the newest; among equal times the later item wins.
+  const matches = items
+    .filter((item) => ids.includes(item.id))
+    .map((item, index) => ({ item, index }))
+    .sort(
+      (a, b) =>
+        (Date.parse(b.item.createdAt) || 0) -
+          (Date.parse(a.item.createdAt) || 0) || b.index - a.index,
+    )
+    .map(({ item }) => item);
   // Prefer an existing note when different kinds mark the same passage.
   return (
     matches.find((item) => item.note.trim()) ??

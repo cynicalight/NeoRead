@@ -1,4 +1,10 @@
-import { api, chat, RequestError, type ChatStreamEvent } from "@neoread/api";
+import {
+  randomUUID,
+  api,
+  chat,
+  RequestError,
+  type ChatStreamEvent,
+} from "@neoread/api";
 import type {
   ChatRun,
   ChatRunInstruction,
@@ -16,7 +22,6 @@ import {
   type InstructionPositions,
 } from "./instruction-positions";
 import { t } from "../i18n";
-import { randomUUID } from "@neoread/core";
 export type ChatInput = {
   webSearch?: boolean;
   skill?: string;

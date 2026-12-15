@@ -102,7 +102,7 @@ import {
 } from "./papers/model";
 import { useBookUI, usePaperUI } from "./papers/state";
 import { exportCitations } from "./papers/CitationMenu";
-import { randomUUID } from "@neoread/core";
+import { randomUUID } from "@neoread/api";
 
 /** Drag payload for documents moved onto sidebar targets. */
 export const DOCUMENT_DRAG_TYPE = "application/x-neoread-papers";

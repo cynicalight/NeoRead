@@ -1,5 +1,4 @@
 export { zoomCommand } from "./zoom-shortcut";
-export { randomUUID } from "./random-uuid";
 export { documentTabCommand } from "./document-tab-shortcut";
 export { installPDFMathFontText } from "./pdf-math-fonts";
 export {
@@ -504,6 +503,7 @@ export const selectionTools = [
   "question",
   "askAI",
   "quote",
+  "citeNote",
   "translate",
 ] as const;
 export type SelectionTool = (typeof selectionTools)[number];

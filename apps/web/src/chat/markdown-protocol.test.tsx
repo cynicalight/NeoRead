@@ -303,3 +303,34 @@ it.each([
     expect(host.textContent).toBe(marker);
   },
 );
+
+it("renders tagged equations as display math whatever delimiters the model used", async () => {
+  await render(
+    [
+      "$$\nE=mc^2 \\tag{1}\n$$",
+      "$$F=ma \\tag{2}$$",
+      "\\[a=b \\tag{3}\\]",
+      "行内 $x \\tag{4}$、\\(y \\tag{5}\\) 与 $$z$$ 保持在段落里，常规 $w$。",
+      "**加粗**仍是 Markdown。",
+    ].join("\n\n"),
+  );
+  expect(
+    [...host.querySelectorAll("[data-math]")].map((e) => [
+      e.getAttribute("data-math"),
+      e.textContent,
+    ]),
+  ).toEqual([
+    ["display", String.raw`E=mc^2 \tag{1}`],
+    ["display", String.raw`F=ma \tag{2}`],
+    ["display", String.raw`a=b \tag{3}`],
+    ["inline", String.raw`x \tag{4}`],
+    ["inline", String.raw`y \tag{5}`],
+    ["inline", "z"],
+    ["inline", "w"],
+  ]);
+  expect(host.querySelectorAll(".markdown-pre [data-math]")).toHaveLength(3);
+  expect(host.querySelector("p [data-math]")?.textContent).toBe(
+    String.raw`x \tag{4}`,
+  );
+  expect(host.querySelector("strong")?.textContent).toBe("加粗");
+});

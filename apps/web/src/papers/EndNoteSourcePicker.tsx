@@ -3,7 +3,7 @@ import { Button } from "@neoread/ui/components/button";
 import { RadioGroup, RadioGroupItem } from "@neoread/ui/components/radio-group";
 import { Input } from "@neoread/ui/components/input";
 import { t } from "../i18n";
-import { randomUUID } from "@neoread/core";
+import { randomUUID } from "@neoread/api";
 
 type Candidate = { path: string; name: string };
 export function EndNoteSourcePicker({

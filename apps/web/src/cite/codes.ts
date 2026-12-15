@@ -1,5 +1,5 @@
 import type { NoteType } from "./protocol";
-import { randomUUID } from "@neoread/core";
+import { randomUUID } from "@neoread/api";
 
 /**
  * NeoRead's own field codes. The JSON follows the CSL citation schema so every

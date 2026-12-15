@@ -19,7 +19,7 @@ import {
   useCustomPrompts,
 } from "./chat/custom-prompts";
 import { t } from "./i18n";
-import { randomUUID } from "@neoread/core";
+import { randomUUID } from "@neoread/api";
 
 export function CustomPromptSettings() {
   const id = useId();
