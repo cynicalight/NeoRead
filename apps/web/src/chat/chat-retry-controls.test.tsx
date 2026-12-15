@@ -695,7 +695,7 @@ it("inserts a plain user bubble between streamed answer segments at send time", 
     throw new Error("Missing the question or supplement");
   expect(supplement.querySelector(".chat-user-bubble")?.textContent).toBe("补上引用");
   expect(supplement.querySelector("time")?.dateTime).toBe("2026-12-07T07:30:04.000Z");
-  expect(original.querySelector("time")?.textContent).toMatch(/^\d{2}:\d{2}$/);
+  expect(original.querySelector("time")?.textContent).toMatch(/^\d{1,2}:\d{2} [AP]M$/);
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   await act(async () => {
@@ -1046,7 +1046,7 @@ it("adds no empty answer row for a settled turn without output", async () => {
   ]);
 });
 
-it("shows old and new answers' times beside copy in one format", async () => {
+it("shows old and new questions' and answers' times in one format", async () => {
   const startedAt = new Date(2026, 11, 7, 15, 29, 58).toISOString();
   const finishedAt = new Date(2026, 11, 7, 15, 42, 7).toISOString();
   const oldAnswerAt = new Date(2026, 11, 6, 9, 5, 0).toISOString();
@@ -1112,5 +1112,11 @@ it("shows old and new answers' times beside copy in one format", async () => {
   };
   expect(time("old-answer")).toBe("9:05 AM");
   expect(time("new-answer")).toBe("3:42 PM");
+  // Questions use the same 12-hour time, shown before their copy button.
+  const questionTime = (id: string) =>
+    host.querySelector(`[data-message-id="${id}"] .chat-message-actions time`)
+      ?.textContent;
+  expect(questionTime("old")).toBe("9:05 AM");
+  expect(questionTime("new")).toBe("3:29 PM");
   expect(host.textContent).not.toMatch(/Δ|2026-12-0/);
 });
