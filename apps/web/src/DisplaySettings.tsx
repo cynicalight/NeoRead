@@ -53,6 +53,7 @@ function BrandColorSetting({
             variant="ghost"
             aria-label={t("恢复默认主题色")}
             title={t("恢复默认主题色")}
+            className="pointer-coarse:size-11"
             onClick={() => {
               const brandColors = Object.fromEntries(
                 Object.entries(theme.brandColors ?? {}).filter(
@@ -70,7 +71,7 @@ function BrandColorSetting({
           id="brand-color"
           type="color"
           value={customColor ?? defaultColor}
-          className="h-8 w-9 cursor-pointer p-[3px]"
+          className="h-8 w-9 cursor-pointer p-[3px] pointer-coarse:size-11"
           onChange={(event) => {
             const color = event.currentTarget.value;
             if (validBrandColor(color))
