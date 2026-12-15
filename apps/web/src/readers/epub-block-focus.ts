@@ -405,6 +405,11 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
     if (this.linkedId) this.setLinkedBlock(this.linkedId);
   }
 
+  /** A click the reader handled before the overlay ends a pending double-click. */
+  claim() {
+    this.imageClicks.cancel();
+  }
+
   cancel() {
     this.pendingFocus.cancel();
     if (!this.focusId) return;

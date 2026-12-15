@@ -338,3 +338,28 @@ it("lets a link exposed under the pointer keep a quick second click", () => {
     vi.useRealTimers();
   }
 });
+
+it("ends a pending image double-click when the reader handles a click itself", () => {
+  vi.useFakeTimers();
+  try {
+    const pic = container.querySelector('[data-epub-block="pic"]')!;
+    const click = (detail: number) => {
+      pic.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+      pic.addEventListener("click", (e) => overlay.click(e as MouseEvent), {
+        once: true,
+      });
+      pic.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+    };
+    click(1);
+    vi.advanceTimersByTime(100);
+    // A link or annotation took the second click before the overlay.
+    overlay.claim();
+    vi.advanceTimersByTime(100);
+    click(3);
+    expect(onAction).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
