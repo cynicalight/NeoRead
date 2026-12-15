@@ -139,3 +139,17 @@ it("filters slash commands by label and pinyin initials", () => {
   expect(slashCommands("", context).some((c) => c.id === "image")).toBe(false);
   expect(slashCommands("", { canUpload: true, canCite: true })[0]?.id).toBe("cite");
 });
+
+it("inserts images after a code or formula block, never inside it", () => {
+  const image = (text: string) => {
+    const editor = mount(text);
+    expect(editor.insertionPoint().insert("![](a.png)")).toBe(true);
+    return editor.markdown();
+  };
+  expect(image("前\n```\nco|de\n```\n后")).toBe(
+    "前\n```\ncode\n```\n\n![](a.png)\n\n后",
+  );
+  expect(image("$$\nx|^2\n$$")).toBe("$$\nx^2\n$$\n\n![](a.png)");
+  expect(image("文字 `co|de` 后")).toBe("文字 `code`![](a.png) 后");
+  expect(image("普通|段落")).toBe("普通![](a.png)段落");
+});

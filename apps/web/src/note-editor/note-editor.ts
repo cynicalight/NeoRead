@@ -145,6 +145,27 @@ function inCode(state: EditorState, pos: number) {
 }
 
 /**
+ * Where an image goes when the caret is in code or math: after an inline
+ * span, or as a new paragraph after a fenced code or `$$` block, so its
+ * Markdown is never read as code or formula text.
+ */
+function outsideCode(state: EditorState, pos: number) {
+  let inline: number | null = null;
+  for (
+    let node: ReturnType<ReturnType<typeof syntaxTree>["resolveInner"]> | null =
+      syntaxTree(state).resolveInner(pos, -1);
+    node;
+    node = node.parent
+  ) {
+    if (/^(FencedCode|CodeBlock|BlockMath)$/.test(node.name))
+      return { pos: node.to, block: true };
+    if (inline === null && /^(InlineCode|InlineMath)$/.test(node.name))
+      inline = node.to;
+  }
+  return { pos: inline ?? pos, block: false };
+}
+
+/**
  * The CodeMirror 6 live-preview note editor. The document is the Markdown
  * text itself: loading never rewrites it, and edits change only what the
  * user typed.
@@ -311,9 +332,8 @@ export function createNoteEditor(
    */
   function insertionPoint(view: EditorView): NoteInsertionPoint {
     const range = view.state.selection.main;
-    let pos = range.from;
-    // An image never lands inside a code span or fence.
-    if (inCode(view.state, pos)) pos = view.state.doc.lineAt(pos).to;
+    // An image never lands inside code or math.
+    const { pos, block } = outsideCode(view.state, range.from);
     const point = {
       pos,
       length: pos === range.from ? range.to - range.from : 0,
@@ -329,8 +349,12 @@ export function createNoteEditor(
           view.state.sliceDoc(at, at + point.length) === selected
             ? at + point.length
             : at;
+        const doc = view.state.doc;
+        const insert = block
+          ? `\n\n${markdown}${at < doc.length ? "\n" : ""}`
+          : markdown;
         view.dispatch({
-          changes: { from: at, to: end, insert: markdown },
+          changes: { from: at, to: end, insert },
           userEvent: "input.paste",
         });
         return true;
