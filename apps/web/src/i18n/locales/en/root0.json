@@ -234,6 +234,7 @@
   "动态效果": "Motion effects",
   "右键弹出高亮浮窗": "Right-click to open highlight popover",
   "关闭时选中文字即弹出；开启后选中文字再右键才弹出。": "When off, the popover opens as soon as you select text. When on, it opens when you right-click the selection.",
+  "划词浮窗工具": "Selection popover tools",
   "始终显示批注浮窗": "Always show note popovers",
   "批注浮窗透明度": "Note popover opacity",
   "表格显示列": "Table columns",
