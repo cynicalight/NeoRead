@@ -6,6 +6,8 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import katex from "katex";
 import { remarkLatex } from "./chat/remark-latex";
+import { remarkNoteHtml } from "./note-editor/remark-note-html";
+import { noteColorName } from "./note-editor/note-html";
 
 // A self-contained print document: no app theme, reader zoom, scripts or remote assets.
 const embeddedImage =
@@ -13,11 +15,18 @@ const embeddedImage =
 // The translation export writes marks on translated text as fragment links.
 const translationMark =
   /^#neoread-mark-(\d+)-(highlight|underline|note|question)-([0-9a-f]{6})$/;
+// Note colors print as their palette hex; the app's theme tokens are absent.
+const paletteCSS = ["#e6b94c", "#6cc58c", "#5b9fe8", "#e8746b"]
+  .map((hex) => {
+    const name = noteColorName(hex);
+    return `mark[data-note-color="${name}"] { background: color-mix(in srgb, ${hex} 38%, transparent); } span[data-note-color="${name}"] { color: ${hex}; }`;
+  })
+  .join("\n");
 export function markdownPrintHTML(markdown: string, title = t("导出")): string {
   const body = renderToStaticMarkup(
     <ReactMarkdown
       skipHtml
-      remarkPlugins={[remarkGfm, remarkMath, remarkLatex]}
+      remarkPlugins={[remarkGfm, remarkMath, remarkLatex, remarkNoteHtml]}
       urlTransform={(url) =>
         /^(https?:\/\/|mailto:|#)/i.test(url) || embeddedImage.test(url)
           ? url
@@ -92,6 +101,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 code { font-family: ui-monospace, monospace; font-size: .95em; }
 a { color: inherit; } math[display="block"] { margin: 1em 0; }
 mark { color: inherit; background: color-mix(in srgb, var(--mark) 35%, transparent); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+mark.note-highlight { background: color-mix(in srgb, #e6b94c 38%, transparent); }
+${paletteCSS}
 mark.underline { background: none; text-decoration: underline 2px var(--mark); text-underline-offset: .2em; }
 sup { font-size: .7em; line-height: 0; color: #555; }
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }

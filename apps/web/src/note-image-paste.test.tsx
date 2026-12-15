@@ -4,12 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { api } from "@neoread/api";
-import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
+import { NoteEditor } from "./NoteEditor";
 
 vi.mock("./diagnostics", () => ({ reportDiagnostic: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 // Source mode is the editor whenever the rich chunk is unavailable.
-vi.mock("./paper-note-milkdown", () => {
+vi.mock("./note-editor/note-editor", () => {
   throw new Error("chunk unavailable");
 });
 
@@ -41,7 +41,7 @@ function Note({ initial }: { initial: string }) {
   const [body, setBody] = useState(initial);
   latest = body;
   return (
-    <PaperNoteRichEditor
+    <NoteEditor
       documentId="doc"
       body={body}
       disabled={false}

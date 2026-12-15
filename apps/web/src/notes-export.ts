@@ -8,6 +8,7 @@ import {
 import { locationText } from "./location-label";
 import { documentOrder } from "./annotations";
 import { paperByline, paperLink } from "./papers/format";
+import { citationBlock, citationChip } from "./note-editor/note-citation-format";
 
 type ExportPart =
   "info" | "paperNote" | "notes" | "highlights" | "questions" | "bookmarks";
@@ -131,16 +132,17 @@ function chatMessageMarkdown(message: Message) {
 }
 
 /**
- * Annotations not yet quoted in `note`, as a Markdown list in reading order.
- * Each item links back to its place, which also marks it as quoted.
+ * Annotations not yet quoted in `note`, as citation blocks in reading order:
+ * `> “quote” ([label](href))`, then the annotation's own text. `link(a)` is
+ * the prefix of `cite(a).href` that marks an annotation as already quoted.
  */
 export function annotationDigest(
   annotations: Annotation[],
   note: string,
   link: (annotation: Annotation) => string,
+  cite: (annotation: Annotation) => { href: string; label: string },
   date = new Date(),
 ) {
-  const flat = (text: string) => text.replace(/\s+/g, " ").trim();
   const marks = annotations
     .filter(
       (a) =>
@@ -150,18 +152,17 @@ export function annotationDigest(
     )
     .sort(documentOrder);
   if (!marks.length) return "";
-  const lines = marks.map((a) => {
-    const where = `[${locationText(a.location)}](${link(a)})`;
-    const quoted = a.quote.trim() ? `“${flat(a.quote)}”` : "";
-    if (a.kind === "question")
-      return `- ${t("{{where}} 问题：{{note}}", { where, note: flat(a.note) })}${quoted ? t("（关于{{quote}}）", { quote: quoted }) : ""}`;
-    const body = a.note.trim()
-      ? `\n  ${a.note.trim().replace(/\n/g, "\n  ")}`
-      : "";
-    return `- ${where}${quoted ? t("：{{quote}}", { quote: quoted }) : ""}${body}`;
+  const blocks = marks.map((a) => {
+    const { href, label } = cite(a);
+    const head = a.quote.trim()
+      ? citationBlock(a.quote, label, href)
+      : citationChip(label, href);
+    const text = a.note.trim();
+    if (!text) return head;
+    return `${head}\n\n${a.kind === "question" ? t("问题：{{note}}", { note: text }) : text}`;
   });
   return [
     `### ${t("批注摘录")} · ${date.toLocaleDateString(locale())}`,
-    ...lines,
-  ].join("\n");
+    ...blocks,
+  ].join("\n\n");
 }

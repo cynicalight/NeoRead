@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EditorView } from "@codemirror/view";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -49,6 +50,15 @@ const update = vi.mocked(api.updateWorkbenchArtifact);
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // jsdom has no layout; CodeMirror measures text through ranges.
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [],
+  });
+  Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+    configurable: true,
+    value: () => new DOMRect(),
+  });
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
     unobserve() {}
@@ -69,7 +79,18 @@ afterEach(async () => {
 const preview = () => host.querySelector('article[aria-label="产出预览"]')!;
 const editor = () => document.querySelector('[data-slot="dialog-content"]')!;
 const confirm = () => document.querySelector('[role="alertdialog"]')!;
-const source = () => editor().querySelector<HTMLTextAreaElement>('textarea[aria-label="编辑报告正文"]')!;
+const sourceContent = () =>
+  editor().querySelector<HTMLElement>('.cm-content[aria-label="编辑报告正文"]')!;
+/** The report editor's text, read and driven as the user would. */
+const source = () => {
+  const content = sourceContent();
+  const view = EditorView.findFromDOM(content)!;
+  return {
+    value: view.state.doc.toString(),
+    view,
+    dispatchEvent: (event: Event) => content.dispatchEvent(event),
+  };
+};
 
 function button(label: string, within: ParentNode) {
   return Array.from(within.querySelectorAll("button")).find(
@@ -101,17 +122,16 @@ async function openOutput(output: WorkbenchArtifactDetail) {
 }
 async function editSource() {
   await click("编辑报告", preview());
-  await vi.waitFor(() => expect(button("源码", editor())).toBeDefined());
-  // Base UI renders tab triggers as buttons; selecting one exercises the real editor.
-  await click("源码", editor());
-  expect(source()).not.toBeNull();
+  await vi.waitFor(() => expect(sourceContent()).not.toBeNull());
+  expect(button("源码", editor())).toBeUndefined();
 }
 async function changeText(body: string) {
-  const field = source();
+  const { view } = source();
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!
-      .set!.call(field, body);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: body },
+      userEvent: "input.type",
+    });
   });
 }
 
@@ -128,7 +148,8 @@ it("keeps the saved preview during a failed save and exports the saved response 
     value: { files: [new File(["image"], "test.png", { type: "image/png" })], getData: () => "" },
   });
   await act(async () => { source().dispatchEvent(imagePaste); });
-  expect(imagePaste.defaultPrevented).toBe(false);
+  // Reports have no attachment to upload into: the image is not inserted.
+  expect(source().value).toBe(report.content);
 
   await changeText("修改后的报告正文");
   await act(async () => {

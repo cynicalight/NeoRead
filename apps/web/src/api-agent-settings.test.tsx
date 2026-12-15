@@ -11,6 +11,7 @@ import { useReaderStore } from "./store";
 import { readEmptyOCRStatus } from "./ocr-test-fixture";
 
 vi.mock("@neoread/api", () => ({
+  randomUUID: () => crypto.randomUUID(),
   api: {
     ocr: () => readEmptyOCRStatus(),
     connectorStatus: vi.fn(async () => ({ available: true })),
