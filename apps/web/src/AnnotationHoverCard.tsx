@@ -365,7 +365,7 @@ function NoteCard({
     // never lose their release event outside the card.
     if (handle) {
       handle.setPointerCapture?.(pointerId);
-      handle.addEventListener("lostpointercapture", end, { signal });
+      handle.addEventListener("lostpointercapture", release, { signal });
     }
     const move = (pointer: PointerEvent) => {
       if (pointer.pointerId !== pointerId) return;
@@ -382,7 +382,7 @@ function NoteCard({
           if (Math.hypot(x, y) <= 3) return;
           dragged.current = true;
           card.setPointerCapture?.(pointerId);
-          card.addEventListener("lostpointercapture", end, { signal });
+          card.addEventListener("lostpointercapture", release, { signal });
           onHold?.();
         }
         offset = { x: before.x + x - delta.x, y: before.y + y - delta.y };

@@ -408,6 +408,53 @@ it("follows one pointer: another finger neither takes over nor ends a resize", a
   expect(move.mock.lastCall?.[1]).toMatchObject({ w: 164 });
 });
 
+it.each(["drag", "resize"] as const)(
+  "ignores another finger's lost capture during a %s",
+  async (gesture) => {
+    const { card, content, handle } = await resizable();
+    card.setPointerCapture = () => {};
+    const note = card.querySelector<HTMLElement>("[data-note-id]")!;
+    const pressed = gesture === "drag" ? note : handle;
+    await act(async () =>
+      pressed.dispatchEvent(
+        finger("pointerdown", 1, { clientX: 10, clientY: 10 }),
+      ),
+    );
+    await act(async () =>
+      window.dispatchEvent(
+        finger("pointermove", 1, { clientX: 30, clientY: 30 }),
+      ),
+    );
+    content.style.fontSize = "7px";
+    // A second finger presses the handle and lifts; its implicit capture
+    // ends with a lost capture that bubbles from the handle to the card.
+    await act(async () =>
+      handle.dispatchEvent(
+        finger("pointerdown", 2, { clientX: 200, clientY: 90 }),
+      ),
+    );
+    await act(async () => window.dispatchEvent(finger("pointerup", 2)));
+    await act(async () =>
+      handle.dispatchEvent(finger("lostpointercapture", 2)),
+    );
+    expect(move).not.toHaveBeenCalled();
+    // The first finger still moves the card, and only its release saves.
+    await act(async () =>
+      window.dispatchEvent(
+        finger("pointermove", 1, { clientX: 50, clientY: 30 }),
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    if (gesture === "resize") expect(card.style.width).toBe("164px");
+    else expect(card.parentElement!.style.translate).toBe("40px 20px");
+    expect(move).not.toHaveBeenCalled();
+    await act(async () => window.dispatchEvent(finger("pointerup", 1)));
+    expect(move).toHaveBeenCalledOnce();
+  },
+);
+
 it.each([
   ["pointercancel", () => window.dispatchEvent(finger("pointercancel", 1))],
   [
