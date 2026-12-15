@@ -85,6 +85,7 @@ import {
 } from "./store";
 import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
 import { Checkbox } from "@neoread/ui/components/checkbox";
+import { SelectionToolsSetting } from "./SelectionToolsSetting";
 import { toast } from "sonner";
 import { savePaperPreferences } from "./papers/actions";
 import {
@@ -1055,6 +1056,7 @@ export function Settings({
                   }
                 />
               </div>
+              <SelectionToolsSetting theme={theme} setTheme={setTheme} />
               <div className="flex items-center justify-between gap-3 text-sm">
                 <span id="always-annotation-cards-label">
                   {t("始终显示批注浮窗")}
