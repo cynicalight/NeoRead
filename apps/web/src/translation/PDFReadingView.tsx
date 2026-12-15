@@ -152,6 +152,10 @@ export function PDFReadingView({
   useEffect(() => {
     if (!layered) setLevelJump(undefined);
   }, [layered]);
+  const [mapOpen, setMapOpen] = useState(false);
+  useEffect(() => {
+    if (!layered) setMapOpen(false);
+  }, [layered]);
   const [comparePDF, setComparePDF] = useState(false);
   const comparing = layered && comparePDF;
   const [compareZoom, setCompareZoom] = useState<ReaderTheme["zoom"]>("width");
@@ -685,6 +689,7 @@ export function PDFReadingView({
     );
   };
   const startJump = () => {
+    setMapOpen(false);
     settled.cancel();
     input(mode === "translation" || reflow ? "translation" : "source");
   };
@@ -769,6 +774,7 @@ export function PDFReadingView({
   // the first try. Jump close first, let the layout settle, then focus.
   const focusRequest = useRef(0);
   const focus = async (location: DocumentLocation) => {
+    setMapOpen(false);
     const block = locationBlock(location);
     const request = ++focusRequest.current;
     if (block && !facade.current?.isNear?.(location)) {
@@ -1866,6 +1872,14 @@ export function PDFReadingView({
                   nativeLanguage={nativeLanguage}
                   pane={pane}
                   toolbar={levelToolbar}
+                  title={doc.title}
+                  outline={outline.current}
+                  mapOpen={mapOpen}
+                  setMapOpen={setMapOpen}
+                  currentBlock={() => reading.current?.blockId}
+                  visitBlock={(block) => {
+                    void focus(blockLocation(block));
+                  }}
                   jump={levelJump}
                   comparing={comparing}
                   toggleCompare={() => {

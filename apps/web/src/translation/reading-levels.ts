@@ -300,6 +300,19 @@ export function quoteTranslation(
   }
 }
 
+// A rotated arXiv stamp can be interleaved with a real sentence. Strip it
+// from the local reading label only; evidence always keeps its exact source.
+export function withoutPreprintStamp(text: string) {
+  return (
+    text
+      .replace(
+        /arXiv:\s*\d{4}\.\d+(?:v\d+)?\s*\[[^\]]+\]\s*(?:\d{4}\s*年\s*\d+\s*月\s*\d+\s*日|\d+\s+\w+\s+\d{4})/gi,
+        "",
+      )
+      .trim() || text
+  );
+}
+
 /** Keep evidence in the language of the PDF, even when the reader shows a translation. */
 export function paragraphInsight(
   sentences: string[],
@@ -329,14 +342,18 @@ export function paragraphInsight(
     )
       insight = localExtract(anchors);
   }
-  const point = ai ? ai.takeaway : (translate(insight.takeaway) ?? "");
+  const point = ai
+    ? ai.takeaway
+    : withoutPreprintStamp(translate(insight.takeaway) ?? "");
   const targets = translation?.sentences
     .map((s) => s.target)
     .filter((s) => s.trim());
   const subject =
     !ai && point && targets?.length
-      ? localExtract(targets).topic
-      : insight.topic;
+      ? localExtract(targets.map(withoutPreprintStamp)).topic
+      : !ai && /^arXiv\b/i.test(insight.topic) && point
+        ? localExtract([point]).topic
+        : insight.topic;
   const excerpts = insight.evidence
     .map(translate)
     .filter((q): q is string => !!q);

@@ -2939,3 +2939,55 @@ it("shows the original PDF beside the active layer and follows the paragraph wit
   );
   expect(fixture.mounts).toBe(mounts);
 });
+
+it("reopens a topic at Key, preserving the map and the original PDF adapter", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  const original = fixture.ready;
+  await click("主题");
+  await click("思维导图");
+  const section = () => host.querySelector<HTMLButtonElement>(".map-section")!;
+  const leaf = () => host.querySelector<HTMLButtonElement>(".map-leaf");
+  expect(leaf()?.textContent).toContain(levelExample.topic);
+  await click("放大");
+  const scale = host.querySelector(".map-zoom")?.textContent;
+  const viewport = host.querySelector<HTMLElement>(".map-viewport")!;
+  await act(async () => section().click());
+  expect(leaf()).toBeNull();
+  viewport.scrollTop = 82;
+  await click("返回正文");
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "topic",
+  );
+  await click("思维导图");
+  expect(section().getAttribute("aria-expanded")).toBe("false");
+  expect(host.querySelector(".map-zoom")?.textContent).toBe(scale);
+  expect(host.querySelector(".map-viewport")?.scrollTop).toBe(82);
+  await act(async () => section().click());
+  await act(async () => leaf()!.click());
+  expect(host.querySelector(".paper-map")).toBeNull();
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "key",
+  );
+  expect(host.textContent).toContain(levelExample.reason);
+  expect(events.location).toHaveBeenCalledWith(
+    expect.objectContaining({ reflowBlockId: "p1-b1" }),
+    expect.any(Number),
+  );
+  expect(fixture.ready).toBe(original);
+  expect(
+    host
+      .querySelector("[data-map-destination]")
+      ?.getAttribute("data-reflow-block"),
+  ).toBe("p1-b1");
+  await click("思维导图");
+  await act(async () => {
+    host
+      .querySelector(".map-viewport")!
+      .dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+  });
+  expect(host.querySelector(".paper-map")).toBeNull();
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+});

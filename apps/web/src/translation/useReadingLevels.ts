@@ -83,14 +83,24 @@ export function useReadingLevels(
     };
   }, [scope, available]);
 
-  async function generate() {
+  async function generate(current?: string) {
     if (busy || !remaining) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy("generating");
     setError("");
     try {
-      for (const batch of batches) {
+      // Start near the reading position, then wrap once to fill earlier gaps.
+      const index = blocks.findIndex((b) => b.id === current);
+      const after = new Set(blocks.slice(Math.max(index, 0)).map((b) => b.id));
+      const start = batches.findIndex((batch) =>
+        batch.some((p) => after.has(p.blockId)),
+      );
+      const queue =
+        start > 0
+          ? [...batches.slice(start), ...batches.slice(0, start)]
+          : batches;
+      for (const batch of queue) {
         const rows = await api.readingLevels(
           documentId,
           lang,

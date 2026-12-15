@@ -19,9 +19,15 @@ import {
   TriangleAlert,
   Languages,
   Columns2,
+  Network,
 } from "lucide-react";
 import type { ReadingLevel, ReadingLevelParagraph } from "@neoread/api";
-import type { PDFBlock, TranslationBlock, SearchResult } from "@neoread/core";
+import type {
+  PDFBlock,
+  TranslationBlock,
+  SearchResult,
+  TOCItem,
+} from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
   Popover,
@@ -37,7 +43,12 @@ import {
 import { sourceText } from "./TranslationText";
 
 import { currentLanguage, t } from "../i18n";
-import { paragraphInsight, type Detail } from "./reading-levels";
+import {
+  paragraphInsight,
+  withoutPreprintStamp,
+  type Detail,
+} from "./reading-levels";
+import { TopicMap, type TopicPosition } from "./TopicMap";
 import { useReadingLevels } from "./useReadingLevels";
 import { prepareLevelChange, stopLevelMotion } from "./level-motion";
 import "./reading-levels.css";
@@ -115,6 +126,12 @@ function useNearbyRows(pane: Pane, blocks: PDFBlock[]) {
  * navigate the same section ids, including in a one-paragraph expansion. */
 export function PaperLevelsView({
   documentId,
+  title,
+  outline,
+  mapOpen,
+  setMapOpen,
+  currentBlock,
+  visitBlock,
   revision,
   primary = currentLanguage(),
   nativeLanguage,
@@ -133,6 +150,12 @@ export function PaperLevelsView({
   renderBlock,
 }: {
   documentId: string;
+  title: string;
+  outline: TOCItem[];
+  mapOpen: boolean;
+  setMapOpen: (open: boolean) => void;
+  currentBlock: () => string | undefined;
+  visitBlock: (block: PDFBlock) => void;
   revision?: string;
   primary?: "zh" | "en";
   nativeLanguage: boolean;
@@ -154,6 +177,22 @@ export function PaperLevelsView({
   const { near, heights } = useNearbyRows(pane, blocks);
   const [original, setOriginal] = useState(false);
   const { extras } = levels;
+  const mapPosition = useRef<TopicPosition>(undefined);
+  const [fromMap, setFromMap] = useState<PDFBlock>();
+  useEffect(() => {
+    if (!fromMap) return;
+    const id = setTimeout(() => setFromMap(undefined), 1800);
+    return () => clearTimeout(id);
+  }, [fromMap]);
+  useLayoutEffect(() => {
+    mapPosition.current = undefined;
+  }, [documentId, revision]);
+  const closeMap = () => {
+    flushSync(() => setMapOpen(false));
+    toolbar
+      ?.querySelector<HTMLElement>(".level-map")
+      ?.focus({ preventScroll: true });
+  };
   const [revealed, setRevealed] = useState(new Set<string>());
   useLayoutEffect(() => {
     if (jump) {
@@ -180,10 +219,37 @@ export function PaperLevelsView({
   };
   return (
     <>
+      {mapOpen &&
+        blocks.length > 0 &&
+        toolbar?.parentElement &&
+        createPortal(
+          <TopicMap
+            blocks={blocks}
+            title={title}
+            outline={outline}
+            paragraphs={levels.paragraphs}
+            translations={target ? translations : undefined}
+            saved={!original || nativeLanguage ? levels.saved : undefined}
+            current={currentBlock()}
+            position={mapPosition}
+            onClose={closeMap}
+            onVisit={(block) => {
+              flushSync(() => {
+                setMapOpen(false);
+                levels.change("key");
+                setFromMap(block);
+              });
+              visitBlock(block);
+            }}
+          />,
+          toolbar.parentElement,
+        )}
       {toolbar &&
         createPortal(
           <ReadingLevels
             levels={levels}
+            openMap={blocks.length ? () => setMapOpen(true) : undefined}
+            currentBlock={currentBlock}
             change={change}
             target={target}
             comparing={comparing}
@@ -216,7 +282,14 @@ export function PaperLevelsView({
           const marked =
             side === "target" ? targetMarks.has(id) : sourceMarks.has(id);
           const p = levels.paragraphs.get(id);
-          if (p && near && !near.has(id) && !hit && !marked)
+          if (
+            p &&
+            near &&
+            !near.has(id) &&
+            !hit &&
+            !marked &&
+            fromMap !== block
+          )
             return (
               <section
                 key={id}
@@ -255,6 +328,7 @@ export function PaperLevelsView({
               key={id}
               data-reflow-block={id}
               data-label={block.label}
+              data-map-destination={fromMap === block || undefined}
               data-level-extra={collapsible || undefined}
               data-level-row={p ? "" : undefined}
               data-level-meta={
@@ -307,7 +381,13 @@ export function PaperLevelsView({
                 <div className="translation-body">
                   {p && !hit ? (
                     <FoldedParagraph
-                      jump={jump?.blockId === id ? jump : undefined}
+                      jump={
+                        fromMap === block
+                          ? fromMap
+                          : jump?.blockId === id
+                            ? jump
+                            : undefined
+                      }
                       pane={pane}
                       paragraph={p}
                       detail={levels.detail}
@@ -333,6 +413,8 @@ export function PaperLevelsView({
 
 function ReadingLevels({
   levels,
+  openMap,
+  currentBlock,
   target,
   change,
   toggleLanguage,
@@ -342,6 +424,8 @@ function ReadingLevels({
   comparing: boolean;
   toggleCompare: () => void;
   levels: ReturnType<typeof useReadingLevels>;
+  openMap?: () => void;
+  currentBlock: () => string | undefined;
   target: boolean;
   change: (detail: Detail) => void;
   toggleLanguage?: () => void;
@@ -448,78 +532,97 @@ function ReadingLevels({
           ))}
         </ToggleGroup>
       </div>
-      {(generating || (paragraphs.size > 0 && (target || !toggleLanguage))) && (
-        <Popover open={open} onOpenChange={setOpen}>
-          <PopoverTrigger
-            render={
-              <Button
-                size="xs"
-                variant="ghost"
-                className="level-ai"
-                aria-label={t("AI 提炼")}
-              />
-            }
+      <div className="level-actions">
+        {openMap && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="level-map"
+            title={t("思维导图")}
+            aria-label={t("思维导图")}
+            onClick={openMap}
           >
-            {generating ? (
-              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-            ) : error ? (
-              <TriangleAlert />
-            ) : !remaining ? (
-              <Check />
-            ) : (
-              <Sparkles />
-            )}
-            <span>
-              {generating && paragraphs.size
-                ? count + "/" + paragraphs.size
-                : t("AI 提炼")}
-            </span>
-          </PopoverTrigger>
-          <PopoverContent
-            side="top"
-            sideOffset={12}
-            className="p-4"
-            align="end"
-          >
-            <PopoverTitle>
-              {t("AI 提炼")} ·{" "}
-              {t("{{count}} / {{total}} 段", { count, total: paragraphs.size })}
-            </PopoverTitle>
-            <PopoverDescription>
-              {remaining
-                ? t(
-                    "本地摘录可离线阅读。开始后会分批将正文发送给已配置的文字模型，提炼要点并标出依据。",
-                  )
-                : t("所有段落均已提炼，可随时展开核对原句")}
-            </PopoverDescription>
-            {!!error && (
-              <p role="alert" className="text-sm text-destructive">
-                {error}
-              </p>
-            )}
-            {generating ? (
-              <Button size="sm" variant="outline" onClick={levels.stop}>
-                <Square />
-                {t("停止提炼")}
-              </Button>
-            ) : (
-              !!remaining && (
+            <Network />
+            <span>{t("思维导图")}</span>
+          </Button>
+        )}
+        {(generating ||
+          (paragraphs.size > 0 && (target || !toggleLanguage))) && (
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger
+              render={
                 <Button
-                  size="sm"
-                  disabled={!!busy}
-                  onClick={() => {
-                    setOpen(false);
-                    void levels.generate();
-                  }}
-                >
-                  <Sparkles />
-                  {count ? t("继续提炼") : t("开始提炼")}
+                  size="xs"
+                  variant="ghost"
+                  className="level-ai"
+                  aria-label={t("AI 提炼")}
+                />
+              }
+            >
+              {generating ? (
+                <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+              ) : error ? (
+                <TriangleAlert />
+              ) : !remaining ? (
+                <Check />
+              ) : (
+                <Sparkles />
+              )}
+              <span>
+                {generating && paragraphs.size
+                  ? count + "/" + paragraphs.size
+                  : t("AI 提炼")}
+              </span>
+            </PopoverTrigger>
+            <PopoverContent
+              side="top"
+              sideOffset={12}
+              className="p-4"
+              align="end"
+            >
+              <PopoverTitle>
+                {t("AI 提炼")} ·{" "}
+                {t("{{count}} / {{total}} 段", {
+                  count,
+                  total: paragraphs.size,
+                })}
+              </PopoverTitle>
+              <PopoverDescription>
+                {remaining
+                  ? t(
+                      "本地摘录可离线阅读。开始后会分批将正文发送给已配置的文字模型，提炼要点并标出依据。",
+                    )
+                  : t("所有段落均已提炼，可随时展开核对原句")}
+              </PopoverDescription>
+              {!!error && (
+                <p role="alert" className="text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+              {generating ? (
+                <Button size="sm" variant="outline" onClick={levels.stop}>
+                  <Square />
+                  {t("停止提炼")}
                 </Button>
-              )
-            )}
-          </PopoverContent>
-        </Popover>
-      )}
+              ) : (
+                !!remaining && (
+                  <Button
+                    size="sm"
+                    disabled={!!busy}
+                    onClick={() => {
+                      setOpen(false);
+                      void levels.generate(currentBlock());
+                    }}
+                  >
+                    <Sparkles />
+                    {count ? t("继续提炼") : t("开始提炼")}
+                  </Button>
+                )
+              )}
+            </PopoverContent>
+          </Popover>
+        )}
+      </div>
       {detail !== "full" && detail !== "brief" && (
         <div className="level-legend">
           {Object.entries(roleNames()).map(([role, name]) => (
@@ -614,7 +717,9 @@ function FoldedParagraph({
             : evidence.map((q, i) => <div key={i}>{render(q)}</div>))}
       </div>
     );
-  const reason = ai ? ai.reason : excerpts.find((q) => q !== point);
+  const reason = ai
+    ? ai.reason
+    : excerpts.map(withoutPreprintStamp).find((q) => q !== point);
   return (
     <div
       className="level-paragraph"
