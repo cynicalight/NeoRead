@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -24,30 +25,33 @@ var errContainer = errors.New("无法创建离线 Windows 低权限 AppContainer
 func prepareContainer(tmp string) (*windows.SID, error) {
 	derive := windows.NewLazySystemDLL("userenv.dll").NewProc("DeriveAppContainerSidFromAppContainerName")
 	if err := derive.Find(); err != nil {
-		return nil, errContainer
+		return nil, fmt.Errorf("resolve SID API: %w", err)
 	}
 	name, _ := windows.UTF16PtrFromString("NeoRead.Shell." + rand.Text())
 	var sid *windows.SID
 	hr, _, _ := derive.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&sid)))
 	if hr != 0 || sid == nil {
-		return nil, errContainer
+		return nil, fmt.Errorf("derive SID: HRESULT %#x", hr)
 	}
 	defer windows.FreeSid(sid)
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return nil, errContainer
+		return nil, fmt.Errorf("token user: %w", err)
 	}
 	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + user.User.Sid.String() + ")(A;OICI;0x1301bf;;;" + sid.String() + ")S:(ML;OICI;NW;;;LW)")
 	if err != nil {
-		return nil, errContainer
+		return nil, fmt.Errorf("temporary directory security descriptor: %w", err)
 	}
 	dacl, _, err := sd.DACL()
 	if err != nil {
-		return nil, errContainer
+		return nil, fmt.Errorf("temporary directory DACL: %w", err)
 	}
 	sacl, _, err := sd.SACL()
-	if err != nil || windows.SetNamedSecurityInfo(tmp, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION|windows.LABEL_SECURITY_INFORMATION, nil, nil, dacl, sacl) != nil {
-		return nil, errContainer
+	if err != nil {
+		return nil, fmt.Errorf("temporary directory SACL: %w", err)
+	}
+	if err := windows.SetNamedSecurityInfo(tmp, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION|windows.LABEL_SECURITY_INFORMATION, nil, nil, dacl, sacl); err != nil {
+		return nil, fmt.Errorf("apply temporary directory permissions: %w", err)
 	}
 	return sid.Copy()
 }
@@ -135,15 +139,19 @@ func runContainer(ctx context.Context, sid *windows.SID, dir, tmp, command strin
 		status, waitErr := windows.WaitForSingleObject(proc, 50)
 		if waitErr != nil {
 			_ = windows.TerminateJobObject(job, 1)
-			return -1, errContainer
+			return -1, fmt.Errorf("wait for job leader: %w", waitErr)
 		}
 		if ctx.Err() != nil || status == windows.WAIT_OBJECT_0 {
 			break
 		}
 	}
 	var code uint32
-	if windows.GetExitCodeProcess(proc, &code) != nil || windows.TerminateJobObject(job, 1) != nil {
-		return -1, errContainer
+	exitErr := windows.GetExitCodeProcess(proc, &code)
+	if err := windows.TerminateJobObject(job, 1); err != nil {
+		return -1, fmt.Errorf("terminate job: %w", err)
+	}
+	if exitErr != nil {
+		return -1, fmt.Errorf("job leader exit status: %w", exitErr)
 	}
 	// TerminateJobObject is asynchronous. No staging reads until all members
 	// are gone (a background process may have closed stdout already).
@@ -152,16 +160,25 @@ func runContainer(ctx context.Context, sid *windows.SID, dir, tmp, command strin
 			Times                             [4]int64
 			Faults, Total, Active, Terminated uint32
 		}
-		if windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil) != nil || time.Now().After(deadline) {
-			return -1, errContainer
+		if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&accounting)), uint32(unsafe.Sizeof(accounting)), nil); err != nil {
+			return -1, fmt.Errorf("job accounting: %w", err)
+		}
+		if time.Now().After(deadline) {
+			return -1, errors.New("job did not drain")
 		}
 		if accounting.Active == 0 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if err := <-done; err != nil || ctx.Err() != nil || code >= 0xc0000000 {
-		return -1, errContainer
+	if err := <-done; err != nil {
+		return -1, fmt.Errorf("read process output: %w", err)
+	}
+	if ctx.Err() != nil {
+		return -1, ctx.Err()
+	}
+	if code >= 0xc0000000 {
+		return -1, fmt.Errorf("job leader failed: NTSTATUS %#x", code)
 	}
 	return int(code), nil
 }
@@ -183,10 +200,14 @@ func startContainer(sid *windows.SID, job windows.Handle, in, out *os.File, exe,
 		return 0, err
 	}
 	defer attrs.Delete()
-	if attrs.Update(securityCapabilities, unsafe.Pointer(&caps), unsafe.Sizeof(caps)) != nil ||
-		attrs.Update(allApplicationPackagesPolicy, unsafe.Pointer(&optOut), unsafe.Sizeof(optOut)) != nil ||
-		attrs.Update(jobList, unsafe.Pointer(&job), unsafe.Sizeof(job)) != nil {
-		return 0, errContainer
+	if err := attrs.Update(securityCapabilities, unsafe.Pointer(&caps), unsafe.Sizeof(caps)); err != nil {
+		return 0, fmt.Errorf("security capabilities: %w", err)
+	}
+	if err := attrs.Update(allApplicationPackagesPolicy, unsafe.Pointer(&optOut), unsafe.Sizeof(optOut)); err != nil {
+		return 0, fmt.Errorf("LPAC policy: %w", err)
+	}
+	if err := attrs.Update(jobList, unsafe.Pointer(&job), unsafe.Sizeof(job)); err != nil {
+		return 0, fmt.Errorf("job list: %w", err)
 	}
 	// Never expose other server handles, or leave inheritable handles around
 	// while a different Go child process is being created.
@@ -212,21 +233,25 @@ func startContainer(sid *windows.SID, job windows.Handle, in, out *os.File, exe,
 	err = windows.CreateProcess(exe, line, nil, nil, true, flags, env, cwd, &si.StartupInfo, &pi)
 	runtime.KeepAlive(attrs)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("create LPAC process: %w", err)
 	}
 	defer windows.CloseHandle(pi.Thread)
 	var token windows.Token
 	var value, size uint32
 	const tokenIsAppContainer = 29
-	if windows.OpenProcessToken(pi.Process, windows.TOKEN_QUERY, &token) == nil {
+	if err = windows.OpenProcessToken(pi.Process, windows.TOKEN_QUERY, &token); err == nil {
 		defer token.Close()
-		if windows.GetTokenInformation(token, tokenIsAppContainer, (*byte)(unsafe.Pointer(&value)), 4, &size) == nil && value == 1 {
-			if _, err := windows.ResumeThread(pi.Thread); err == nil {
+		err = windows.GetTokenInformation(token, tokenIsAppContainer, (*byte)(unsafe.Pointer(&value)), 4, &size)
+		if err == nil && value != 1 {
+			err = errors.New("missing AppContainer token")
+		}
+		if err == nil {
+			if _, err = windows.ResumeThread(pi.Thread); err == nil {
 				return pi.Process, nil
 			}
 		}
 	}
 	_ = windows.TerminateProcess(pi.Process, 1)
 	windows.CloseHandle(pi.Process)
-	return 0, errContainer
+	return 0, fmt.Errorf("validate or resume LPAC process: %w", err)
 }
