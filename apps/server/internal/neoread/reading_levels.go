@@ -79,10 +79,15 @@ func (s *Server) readingLevels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sources := levelSources(layout)
-	if r.Method == http.MethodGet {
+	isMap := strings.HasSuffix(r.URL.Path, "/reading-map")
+	if r.Method == http.MethodGet || isMap {
 		levels, err := s.savedReadingLevels(ctx, id, lang, sources)
 		if err != nil {
 			fail(w, 500, "无法读取分层结果")
+			return
+		}
+		if isMap {
+			s.readingMap(w, ctx, id, lang, layout, levels, r.Method == http.MethodPost)
 			return
 		}
 		respond(w, 200, levels)
@@ -104,29 +109,11 @@ func (s *Server) readingLevels(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[p.BlockID] = true
 	}
-	config := s.aiConfig().readingLevelConfig()
-	service := s.generationService(config)
-	if !service.connections[service.primary].VerifiedText && !service.connections["text-api"].VerifiedText {
-		fail(w, 409, "请先配置并测试文字模型")
+	raw, ok := s.generateReading(w, ctx, id, batch[0].BlockID, levelsPrompt+readingLanguage(lang)+"\n"+jsonText(batch))
+	if !ok {
 		return
 	}
-	language := "简体中文"
-	if lang == "en" {
-		language = "English"
-	}
-	prompt := levelsPrompt + language + "\n" + jsonText(batch)
-	window, _ := s.documentContextWindow(ctx, config)
-	if estimateDocumentTokens(prompt) > documentSourceBudget(window) {
-		fail(w, 413, "分段超出模型上下文")
-		return
-	}
-	service.usageSink = s.processingUsageSink(id, "overview", batch[0].BlockID)
-	result, err := service.Generate(ctx, AIInput{Prompt: prompt, SourceOnly: true}, false, nil)
-	if err != nil {
-		fail(w, 502, "模型未完成提炼，请重试")
-		return
-	}
-	levels, err := parseReadingLevels(result.Text, batch)
+	levels, err := parseReadingLevels(raw, batch)
 	if err != nil {
 		s.diagnosticEvent(slog.LevelWarn, "reading_levels.rejected", "requestId", requestID(ctx), "errorCode", "protocol", "reasonCode", "invalid_evidence")
 		fail(w, 502, "模型返回的要点或原句编号无效，请重试")
@@ -141,6 +128,34 @@ func (s *Server) readingLevels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	respond(w, 200, levels)
+}
+
+func readingLanguage(lang string) string {
+	if lang == "en" {
+		return "English"
+	}
+	return "简体中文"
+}
+
+func (s *Server) generateReading(w http.ResponseWriter, ctx context.Context, id, block, prompt string) (string, bool) {
+	config := s.aiConfig().readingLevelConfig()
+	service := s.generationService(config)
+	if !service.connections[service.primary].VerifiedText && !service.connections["text-api"].VerifiedText {
+		fail(w, 409, "请先配置并测试文字模型")
+		return "", false
+	}
+	window, _ := s.documentContextWindow(ctx, config)
+	if estimateDocumentTokens(prompt) > documentSourceBudget(window) {
+		fail(w, 413, "内容超出模型上下文，请选择上下文更长的模型")
+		return "", false
+	}
+	service.usageSink = s.processingUsageSink(id, "overview", block)
+	result, err := service.Generate(ctx, AIInput{Prompt: prompt, SourceOnly: true}, false, nil)
+	if err != nil {
+		fail(w, 502, "模型未完成提炼，请重试")
+		return "", false
+	}
+	return result.Text, true
 }
 
 // Only indexes cross the model boundary. Quotes always come from verified PDF text.

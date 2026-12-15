@@ -30,6 +30,7 @@ export type { CiteEvent } from "./cite-events";
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
 export type ReadingLevel = components["schemas"]["ReadingLevel"];
+export type ReadingBranch = components["schemas"]["ReadingBranch"];
 export type ReadingLevelParagraph =
   components["schemas"]["ReadingLevelParagraph"];
 import type {
@@ -694,6 +695,16 @@ export const api = {
       batch
         ? { method: "POST", signal, body: JSON.stringify(batch) }
         : { signal },
+    ),
+  readingMap: (
+    id: string,
+    lang: "zh" | "en",
+    signal: AbortSignal,
+    generate = false,
+  ) =>
+    request<ReadingBranch[]>(
+      `/api/documents/${encodeURIComponent(id)}/reading-map?lang=${lang}`,
+      { method: generate ? "POST" : "GET", signal },
     ),
   overviewJobs: () => request<OverviewJob[]>("/api/overviews"),
   documentOverview: (id: string) =>

@@ -867,6 +867,96 @@
                 },
             },
         },
+      "/api/documents/{id}/reading-map":
+        {
+          "parameters":
+            [
+              {
+                "in": "path",
+                "name": "id",
+                "required": true,
+                "schema": { "type": "string" },
+              },
+              {
+                "in": "query",
+                "name": "lang",
+                "required": true,
+                "schema": { "type": "string", "enum": ["zh", "en"] },
+              },
+            ],
+          "get":
+            {
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Cached branches or an empty array if the paper or insights changed",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "array",
+                                  "items":
+                                    {
+                                      "$ref": "#/components/schemas/ReadingBranch",
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+          "post":
+            {
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Group saved insights by argument, reusing an unchanged map",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "array",
+                                  "items":
+                                    {
+                                      "$ref": "#/components/schemas/ReadingBranch",
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
       "/api/documents/{id}/reading-levels":
         {
           "parameters":
@@ -8591,6 +8681,35 @@
                   "kind": { "type": "string", "enum": ["file", "link"] },
                   "size": { "type": "integer", "minimum": 0 },
                 },
+            },
+          "ReadingBranch":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "title": { "type": "string" },
+                  "points":
+                    {
+                      "type": "array",
+                      "items":
+                        {
+                          "type": "object",
+                          "properties":
+                            {
+                              "title": { "type": "string" },
+                              "summary": { "type": "string" },
+                              "sources":
+                                {
+                                  "type": "array",
+                                  "items": { "type": "string" },
+                                  "description": "Original paragraph block IDs in reading order",
+                                },
+                            },
+                          "required": ["title", "summary", "sources"],
+                        },
+                    },
+                },
+              "required": ["title", "points"],
             },
           "ReadingLevelParagraph":
             {
