@@ -16,18 +16,64 @@ func TestReadingMapRequiresPartition(t *testing.T) {
 	if prompt := mapPrompt("en", levels); strings.Contains(prompt, "private") || !strings.Contains(prompt, "cost") || !strings.Contains(prompt, "English") {
 		t.Fatal("unexpected model input")
 	}
-	branches, err := parseReadingMap(sampleMap, levels)
+	branches, err := parseReadingMap(sampleMap, levels, nil)
 	if err != nil || strings.Join(branches[0].Points[0].Sources, ",") != "one,two" {
 		t.Fatal(branches, err)
 	}
 	for _, invalid := range []string{"[]", "[1]", "[2,1,2]", "[0,1]", "[1,3]", `["one","two"]`, `[1]},{"title":"其他","summary":"摘要","sources":[1,2]`} {
-		if _, err := parseReadingMap(strings.Replace(sampleMap, "[2,1]", invalid, 1), levels); err == nil {
+		if _, err := parseReadingMap(strings.Replace(sampleMap, "[2,1]", invalid, 1), levels, nil); err == nil {
 			t.Fatal(invalid)
 		}
 	}
 	for _, invalid := range []string{"[]", "null", "{}", strings.Replace(sampleMap, "代价", " ", 1), strings.Replace(sampleMap, "效率", strings.Repeat("a", 81), 1)} {
-		if _, err := parseReadingMap(invalid, levels); err == nil {
+		if _, err := parseReadingMap(invalid, levels, nil); err == nil {
 			t.Fatal(invalid)
+		}
+	}
+}
+
+func TestReadingMapAssignsOnlySparseOmissions(t *testing.T) {
+	levels := make([]readingLevel, 10)
+	levels[2] = readingLevel{BlockID: "third", Source: "private paragraph", levelText: levelText{Topic: "missing topic"}}
+	levels[9].BlockID = "last"
+	raw := strings.Replace(sampleMap, "[2,1]", "[1,2,4,5,6,7,8,9,10]", 1)
+	for _, reply := range []string{"[0]", "[2]", "[1,1]", "[]", "invalid", "[1]"} {
+		calls := 0
+		branches, err := parseReadingMap(raw, levels, func(prompt string) string {
+			calls++
+			if strings.Contains(prompt, "private") || !strings.Contains(prompt, "missing topic") {
+				t.Fatal("unexpected input")
+			}
+			return reply
+		})
+		if calls != 1 || (err == nil) != (reply == "[1]") {
+			t.Fatal(reply, calls, err)
+		}
+		if err == nil {
+			sources := branches[0].Points[0].Sources
+			if len(sources) != 10 || sources[2] != "third" || sources[9] != "last" {
+				t.Fatal(sources)
+			}
+		}
+	}
+	for _, invalid := range []string{sampleMap, strings.Replace(raw, "1,2", "1,1", 1)} {
+		_, err := parseReadingMap(invalid, levels, func(string) string { t.Fatal("unbounded repair"); return "" })
+		if err == nil {
+			t.Fatal("invalid assignment accepted")
+		}
+	}
+}
+
+func TestReadingMapLeavesCreditsInStructure(t *testing.T) {
+	_, _, layout := translationFixture(t)
+	levels := []readingLevel{
+		{BlockID: "p1-b2", levelText: levelText{Role: "other", Topic: "同行反馈致谢"}},
+		{BlockID: "p1-b1", levelText: levelText{Role: "result", Topic: "致谢文本分类结果"}},
+	}
+	for _, topic := range []string{"同行反馈致谢", "Acknowledgments", "Funding statement"} {
+		levels[0].Topic = topic
+		if got := orderedInsights(layout, levels); len(got) != 1 || got[0].BlockID != "p1-b1" {
+			t.Fatal(got)
 		}
 	}
 }
