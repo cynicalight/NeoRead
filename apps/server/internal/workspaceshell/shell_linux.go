@@ -10,13 +10,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func sandboxCommand(ctx context.Context, workspace, _ string, command string) (*exec.Cmd, error) {
+func (policy Policy) sandboxCommand(ctx context.Context, workspace, _ string, command string) (*exec.Cmd, error) {
 	const bwrap = "/usr/bin/bwrap"
 	if err := unix.Access(bwrap, unix.X_OK); err != nil {
 		return nil, errBubblewrap
 	}
-	// A network namespace alone doesn't isolate pathname Unix sockets. Block
-	// socket creation too, including alternate ABIs and asynchronous creation.
+	// Share IP networking but not host Unix sockets or other socket families.
+	// Don't allow alternate ABIs or asynchronous socket creation to bypass it.
 	var arch uint32
 	switch runtime.GOARCH {
 	case "amd64":
@@ -28,13 +28,16 @@ func sandboxCommand(ctx context.Context, workspace, _ string, command string) (*
 	}
 	filter := []unix.SockFilter{
 		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 4},
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: arch, Jf: 4},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: arch, Jf: 8},
 		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS},
-		{Code: unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K, K: 0x40000000, Jt: 2},
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_SOCKET, Jt: 1},
-		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_IO_URING_SETUP, Jf: 1},
-		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
+		{Code: unix.BPF_JMP | unix.BPF_JGE | unix.BPF_K, K: 0x40000000, Jt: 6},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_IO_URING_SETUP, Jt: 5},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.SYS_SOCKET, Jf: 3},
+		{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: 16}, // args[0]: domain
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.AF_INET, Jt: 1},
+		{Code: unix.BPF_JMP | unix.BPF_JEQ | unix.BPF_K, K: unix.AF_INET6, Jf: 1},
 		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
+		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)},
 	}
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -46,11 +49,19 @@ func sandboxCommand(ctx context.Context, workspace, _ string, command string) (*
 		r.Close()
 		return nil, ErrUnavailable
 	}
-	cmd := exec.CommandContext(ctx, bwrap, "--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
+	cmd := exec.CommandContext(ctx, bwrap, "--unshare-all", "--share-net", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
 		"--ro-bind", "/usr/bin", "/usr/bin", "--ro-bind", "/usr/lib", "/usr/lib", "--ro-bind-try", "/usr/lib64", "/usr/lib64",
 		"--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
-		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--bind", ".", "/work", "--chdir", "/work",
-		"--remount-ro", "/", "--seccomp", "3", "--", "/bin/bash", "--noprofile", "--norc", "-c", shellScript, "bash")
+		"--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf", "--ro-bind-try", "/etc/hosts", "/etc/hosts",
+		"--ro-bind-try", "/etc/nsswitch.conf", "/etc/nsswitch.conf", "--ro-bind-try", "/etc/ssl/certs", "/etc/ssl/certs",
+		"--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp")
+	if policy.WorkspaceWrite {
+		cmd.Args = append(cmd.Args, "--bind", ".", "/work")
+	} else {
+		cmd.Args = append(cmd.Args, "--ro-bind", ".", "/work")
+	}
+	cmd.Args = append(cmd.Args, "--chdir", "/work", "--remount-ro", "/", "--seccomp", "3",
+		"--", "/bin/bash", "--noprofile", "--norc", "-c", shellScript, "bash")
 	// Bubblewrap resolves the bind source against its initial working
 	// directory. Neither the workspace nor the script is a launcher argument.
 	cmd.Dir = workspace

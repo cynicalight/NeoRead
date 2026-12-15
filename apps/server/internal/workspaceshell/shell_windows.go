@@ -3,12 +3,15 @@ package workspaceshell
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -18,7 +21,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var errContainer = errors.New("无法创建离线 Windows 低权限 AppContainer 或进程作业；仍可使用工作区文件工具")
+var errContainer = errors.New("无法启动 Windows 低权限 AppContainer、PowerShell 或进程作业；仍可使用受限文件工具")
 
 var (
 	userenv       = windows.NewLazySystemDLL("userenv.dll")
@@ -53,18 +56,25 @@ func prepareContainer(tmp string) (*containerProfile, error) {
 	if hr != 0 {
 		return nil, fmt.Errorf("create AppContainer profile: HRESULT %#x", hr)
 	}
-	if err := grantTemporaryTree(tmp, p.sid); err != nil {
+	if err := grantTemporaryTree(tmp, p.sid, false); err != nil {
 		return nil, errors.Join(err, p.close())
 	}
 	return p, nil
 }
 
-func grantTemporaryTree(tmp string, sid *windows.SID) error {
+func grantTemporaryTree(tmp string, sid *windows.SID, writable bool) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return fmt.Errorf("token user: %w", err)
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + user.User.Sid.String() + ")(A;OICI;0x1301bf;;;" + sid.String() + ")S:(ML;OICI;NW;;;LW)")
+	// No DELETE on the root or DELETE_CHILD on its parent. Only a writable
+	// tree grants modify rights on descendants. Never change the user's ACL.
+	packageID := sid.String()
+	grant := "(A;OICI;0x1200a9;;;" + packageID + ")"
+	if writable {
+		grant = "(A;;0x1201bf;;;" + packageID + ")(A;OICIIO;0x1301bf;;;" + packageID + ")"
+	}
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + user.User.Sid.String() + ")" + grant + "S:(ML;OICI;NW;;;LW)")
 	if err != nil {
 		return fmt.Errorf("temporary directory security descriptor: %w", err)
 	}
@@ -82,7 +92,7 @@ func grantTemporaryTree(tmp string, sid *windows.SID) error {
 	return nil
 }
 
-func execute(ctx context.Context, root *os.Root, workspace, tmp, command string, output *capture) (code int, err error) {
+func (policy Policy) execute(ctx context.Context, root *os.Root, workspace, tmp, command string, output *capture) (code int, err error) {
 	profile, err := prepareContainer(tmp)
 	if err != nil {
 		return -1, errContainer
@@ -93,7 +103,7 @@ func execute(ctx context.Context, root *os.Root, workspace, tmp, command string,
 		}
 	}()
 	dir := filepath.Join(tmp, "work")
-	if os.Mkdir(dir, 0700) != nil {
+	if os.Mkdir(dir, 0700) != nil || grantTemporaryTree(dir, profile.sid, policy.WorkspaceWrite) != nil {
 		return -1, errContainer
 	}
 	stage, err := os.OpenRoot(dir)
@@ -105,9 +115,12 @@ func execute(ctx context.Context, root *os.Root, workspace, tmp, command string,
 	if err != nil {
 		return -1, err
 	}
-	code, err = runContainer(ctx, profile.sid, dir, tmp, command, output)
+	code, err = policy.runContainer(ctx, profile.sid, dir, tmp, command, output)
 	if err != nil {
 		return -1, errContainer
+	}
+	if !policy.WorkspaceWrite {
+		return code, nil
 	}
 	if !sameRoot(root, workspace) || !sameRoot(stage, dir) {
 		return -1, ErrWorkspace
@@ -115,7 +128,35 @@ func execute(ctx context.Context, root *os.Root, workspace, tmp, command string,
 	return code, publish(ctx, root, stage, before)
 }
 
-func runContainer(ctx context.Context, sid *windows.SID, dir, tmp, command string, output *capture) (int, error) {
+func powerShell(system string) string {
+	if base, err := windows.KnownFolderPath(windows.FOLDERID_ProgramFiles, 0); err == nil {
+		path := filepath.Join(base, "PowerShell", "7", "pwsh.exe")
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path
+		}
+	}
+	return filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe")
+}
+
+// -EncodedCommand accepts UTF-16LE. Configure PowerShell streams and the
+// console code page used by cmd builtins without forcing external pipes to /u.
+func powershellCommand(command string) string {
+	const preamble = `$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
+Remove-Item Alias:curl -ErrorAction SilentlyContinue
+`
+	script := preamble + command + "\nif ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }\n"
+	units := utf16.Encode([]rune(script))
+	data := make([]byte, len(units)*2)
+	for i, unit := range units {
+		binary.LittleEndian.PutUint16(data[i*2:], unit)
+	}
+	return base64.StdEncoding.EncodeToString(data)
+}
+
+func (policy Policy) runContainer(ctx context.Context, sid *windows.SID, dir, tmp, command string, output *capture) (int, error) {
 	system, err := windows.GetSystemDirectory()
 	if err != nil {
 		return -1, err
@@ -153,16 +194,26 @@ func runContainer(ctx context.Context, sid *windows.SID, dir, tmp, command strin
 		return -1, err
 	}
 	defer null.Close()
-	shell := filepath.Join(system, "cmd.exe")
-	env := []string{
-		"ComSpec=" + shell, "HOME=" + tmp, "LOCALAPPDATA=" + localAppData,
-		"PATH=" + system, "PATHEXT=.COM;.EXE;.BAT;.CMD", "SystemRoot=" + win,
-		"TEMP=" + tmp, "TMP=" + tmp, "USERPROFILE=" + tmp, "windir=" + win,
+	shell := powerShell(system)
+	home := filepath.Join(tmp, "home")
+	if err := os.Mkdir(home, 0700); err != nil {
+		return -1, err
 	}
+	if err := grantTemporaryTree(home, sid, true); err != nil {
+		return -1, err
+	}
+	env := []string{
+		"COMSPEC=" + filepath.Join(system, "cmd.exe"), "HOME=" + home, "LOCALAPPDATA=" + localAppData,
+		"PATH=" + system + ";" + filepath.Dir(shell), "PATHEXT=.COM;.EXE;.BAT;.CMD",
+		"POWERSHELL_TELEMETRY_OPTOUT=1", "POWERSHELL_UPDATECHECK=Off", "SYSTEMROOT=" + win,
+		"TEMP=" + home, "TMP=" + home, "USERPROFILE=" + home, "WINDIR=" + win,
+	}
+	env = append(env, policy.proxies...)
+	slices.Sort(env)
 	block := utf16.Encode([]rune(strings.Join(env, "\x00") + "\x00\x00"))
 	exe, _ := windows.UTF16PtrFromString(shell)
 	cwd, _ := windows.UTF16PtrFromString(dir)
-	line, err := windows.UTF16PtrFromString(`cmd.exe /d /s /c "` + command + `"`)
+	line, err := windows.UTF16PtrFromString(windows.ComposeCommandLine([]string{shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-EncodedCommand", powershellCommand(command)}))
 	if err != nil || ctx.Err() != nil {
 		return -1, errContainer
 	}
@@ -222,12 +273,18 @@ func runContainer(ctx context.Context, sid *windows.SID, dir, tmp, command strin
 	if code >= 0xc0000000 {
 		return -1, fmt.Errorf("job leader failed: NTSTATUS %#x", code)
 	}
+	output.decodeWindows(windows.GetACP())
 	return int(code), nil
 }
 
 func startContainer(sid *windows.SID, job windows.Handle, in, out *os.File, exe, line, env, cwd *uint16) (windows.Handle, error) {
-	// LPAC opts out of the broad ALL APPLICATION PACKAGES grants. No
-	// internet, private-network, file or broker capabilities are requested.
+	// Opt out of ALL APPLICATION PACKAGES. Only outbound Internet access;
+	// no server, private network, filesystem or broker capabilities.
+	internet, err := windows.CreateWellKnownSid(windows.WinCapabilityInternetClientSid)
+	if err != nil {
+		return 0, fmt.Errorf("internetClient: %w", err)
+	}
+	client := windows.SIDAndAttributes{Sid: internet, Attributes: windows.SE_GROUP_ENABLED}
 	const securityCapabilities = 0x20009
 	const allApplicationPackagesPolicy = 0x2000f
 	const jobList = 0x2000d
@@ -235,7 +292,7 @@ func startContainer(sid *windows.SID, job windows.Handle, in, out *os.File, exe,
 		Sid             *windows.SID
 		Capabilities    *windows.SIDAndAttributes
 		Count, Reserved uint32
-	}{Sid: sid}
+	}{Sid: sid, Capabilities: &client, Count: 1}
 	optOut := uint32(1)
 	attrs, err := windows.NewProcThreadAttributeList(4)
 	if err != nil {

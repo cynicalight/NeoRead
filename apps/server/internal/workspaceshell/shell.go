@@ -1,4 +1,4 @@
-// Package workspaceshell runs one offline command. Only the host chooses roots,
+// Package workspaceshell runs one confined command. Only the host chooses roots,
 // runtime, environment and backend; there is deliberately no local-shell fallback.
 package workspaceshell
 
@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"neoread.local/server/internal/runtimeenv"
 )
 
 const outputLimit = 48 << 10
@@ -37,7 +40,14 @@ func (c *capture) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func Run(ctx context.Context, root *os.Root, library, command string, timeout time.Duration) (Result, error) {
+// Policy is resolved per invocation. Network access is independent of the
+// file permission. Full access stays on Pi's native process path.
+type Policy struct {
+	WorkspaceWrite bool
+	proxies        []string
+}
+
+func (policy Policy) Run(ctx context.Context, root *os.Root, library, command string, timeout time.Duration) (Result, error) {
 	if root == nil || library == "" || strings.TrimSpace(command) == "" || strings.ContainsRune(command, 0) || timeout <= 0 || timeout > 2*time.Minute {
 		return Result{}, errors.New("沙箱命令参数无效")
 	}
@@ -47,6 +57,10 @@ func Run(ctx context.Context, root *os.Root, library, command string, timeout ti
 		return Result{}, err
 	}
 	workspace, err := CheckRoot(root, library)
+	if err != nil {
+		return Result{}, err
+	}
+	policy.proxies, err = runtimeenv.SandboxProxyEnv(ctx)
 	if err != nil {
 		return Result{}, err
 	}
@@ -60,14 +74,35 @@ func Run(ctx context.Context, root *os.Root, library, command string, timeout ti
 		return Result{}, ErrWorkspace
 	}
 	var output capture
-	code, err := execute(ctx, root, workspace, scratch, command, &output)
+	code, err := policy.execute(ctx, root, workspace, scratch, command, &output)
 	if ctx.Err() != nil {
 		return Result{}, ctx.Err()
 	}
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{code, strings.ToValidUTF8(string(output.data), "�"), output.truncated}, nil
+	return Result{code, output.text(), output.truncated}, nil
+}
+
+func (c *capture) text() string {
+	data := c.data
+	if c.truncated {
+		data = completePrefix(data)
+	}
+	return strings.ToValidUTF8(string(data), "�")
+}
+
+// Don't turn a character split by the output bound into a replacement rune.
+func completePrefix(data []byte) []byte {
+	for i := len(data) - 1; i >= 0 && i >= len(data)-utf8.UTFMax; i-- {
+		if utf8.RuneStart(data[i]) {
+			if !utf8.FullRune(data[i:]) {
+				return data[:i]
+			}
+			break
+		}
+	}
+	return data
 }
 
 // CheckRoot is the common admission policy for scoped file tools and shells.

@@ -23,15 +23,18 @@ func TestNativeAppContainerBootstrap(t *testing.T) {
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
+	if err := grantTemporaryTree(dir, profile.sid, true); err != nil {
+		t.Fatal(err)
+	}
 	var output capture
 	// The environment must be usable by a real child, including redirected
 	// profile storage. Do not print the user's profile path to CI.
-	status, err := runContainer(t.Context(), profile.sid, dir, tmp,
-		`if not defined LOCALAPPDATA exit /b 9 & echo isolated>"%TEMP%\neoread-proof" && type "%TEMP%\neoread-proof" >proof`, &output)
+	status, err := writable.runContainer(t.Context(), profile.sid, dir, tmp,
+		`if (!$env:LOCALAPPDATA) { exit 9 }; $p = Join-Path $env:TEMP 'neoread-proof'; [IO.File]::WriteAllText($p, 'isolated'); [IO.File]::Copy($p, 'proof')`, &output)
 	if err != nil || status != 0 {
 		t.Fatalf("LPAC bootstrap: exit=%d err=%v output=%q", status, err, output.data)
 	}
-	if data, err := os.ReadFile(filepath.Join(dir, "proof")); err != nil || string(data) != "isolated\r\n" {
+	if data, err := os.ReadFile(filepath.Join(dir, "proof")); err != nil || string(data) != "isolated" {
 		t.Fatalf("workspace copy: %q %v", data, err)
 	}
 }

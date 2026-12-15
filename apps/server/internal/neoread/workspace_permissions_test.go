@@ -125,10 +125,10 @@ func TestReadOnlyWorkAdvertisesOnlyScopedFileTools(t *testing.T) {
 		for _, tool := range payload.Tools {
 			present[tool.Function.Name] = true
 		}
-		if !present["workspace_read"] || !present["library_read"] {
+		if !present["workspace_read"] || !present["workspace_shell"] || !present["library_read"] {
 			t.Error("read-only Work omitted reading tools")
 		}
-		for _, name := range []string{"workspace_write", "workspace_edit", "workspace_shell", "bash", "powershell", "codemode", "library_import", "library_import_paper"} {
+		for _, name := range []string{"workspace_write", "workspace_edit", "bash", "powershell", "codemode", "library_import", "library_import_paper"} {
 			if present[name] {
 				t.Errorf("read-only Work exposed %s", name)
 			}

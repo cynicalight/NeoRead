@@ -136,7 +136,7 @@ func TestWorkspaceShellReleasesOverlappingWrites(t *testing.T) {
 		t.Fatal("expected a command failure", err)
 	}
 	checkReleased()
-	if err := run(t.Context(), "echo done > nested/marker"); err != nil {
+	if err := run(t.Context(), shellWriteFixture("nested/marker", "done")); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := child.ReadFile("marker"); err != nil || strings.TrimSpace(string(data)) != "done" {

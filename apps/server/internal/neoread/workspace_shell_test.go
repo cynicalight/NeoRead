@@ -70,7 +70,7 @@ func TestWorkspaceShellBridge(t *testing.T) {
 		}
 		calls++
 		if calls == 1 {
-			writeToolReply(w, "workspace_shell", `{"command":"echo saved>result.txt && echo sandbox-ok"}`)
+			writeToolReply(w, "workspace_shell", jsonText(map[string]string{"command": shellWriteFixture("result.txt", "saved") + "; echo sandbox-ok"}))
 			return
 		}
 		last := string(payload.Messages[len(payload.Messages)-1])

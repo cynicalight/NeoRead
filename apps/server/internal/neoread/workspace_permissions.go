@@ -242,9 +242,6 @@ func replaceWorkspaceText(root *os.Root, path, content string) error {
 
 func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name string, args json.RawMessage, callID string) ([]any, error) {
 	activity := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: name, Status: "running", Work: c.hostToolTrace(args)}
-	if name == workspaceShellName {
-		activity.Title = "运行离线沙箱命令"
-	}
 	if err := c.recordTool(activity); err != nil {
 		return nil, err
 	}

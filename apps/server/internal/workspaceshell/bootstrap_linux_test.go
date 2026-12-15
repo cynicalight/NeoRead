@@ -10,7 +10,7 @@ import (
 func TestNativeBubblewrapBootstrap(t *testing.T) {
 	native(t)
 	root, tmp := fixture(t)
-	cmd, err := sandboxCommand(t.Context(), root.Name(), tmp, `set -e; test "$PWD" = /work; test "$HOME" = /tmp; echo isolated > /work/proof; test ! -e /home; test ! -w /usr/bin`)
+	cmd, err := writable.sandboxCommand(t.Context(), root.Name(), tmp, `set -e; test "$PWD" = /work; test "$HOME" = /tmp; echo isolated > /work/proof; test ! -e /home; test ! -w /usr/bin`)
 	if err != nil {
 		t.Fatal(err)
 	}

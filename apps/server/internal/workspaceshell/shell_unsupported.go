@@ -11,6 +11,6 @@ func OpenRegular(root *os.Root, name string) (*os.File, error) {
 	return root.Open(name)
 }
 
-func execute(context.Context, *os.Root, string, string, string, *capture) (int, error) {
+func (Policy) execute(context.Context, *os.Root, string, string, string, *capture) (int, error) {
 	return -1, ErrUnavailable
 }

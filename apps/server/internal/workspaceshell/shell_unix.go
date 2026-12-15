@@ -45,7 +45,7 @@ func shellInput(command string) io.Reader {
 	return strings.NewReader(command + "\x00")
 }
 
-func execute(ctx context.Context, root *os.Root, workspace, tmp, command string, output *capture) (int, error) {
+func (policy Policy) execute(ctx context.Context, root *os.Root, workspace, tmp, command string, output *capture) (int, error) {
 	base, err := root.Stat(".")
 	if err != nil {
 		return -1, ErrWorkspace
@@ -61,13 +61,14 @@ func execute(ctx context.Context, root *os.Root, workspace, tmp, command string,
 	if err != nil || !sameRoot(root, workspace) {
 		return -1, ErrWorkspace
 	}
-	cmd, err := sandboxCommand(ctx, workspace, tmp, command)
+	cmd, err := policy.sandboxCommand(ctx, workspace, tmp, command)
 	if err != nil {
 		return -1, err
 	}
 	for _, f := range cmd.ExtraFiles {
 		defer f.Close()
 	}
+	cmd.Env = append(cmd.Env, policy.proxies...)
 	code, err := runUnix(cmd, output)
 	if runtime.GOOS == "linux" && errors.Is(err, ErrUnavailable) {
 		return -1, errBubblewrap

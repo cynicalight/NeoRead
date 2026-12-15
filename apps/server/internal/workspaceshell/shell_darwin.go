@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-// No general file, Mach service, signal, IPC or network grants. Deny all
+// No general file, Mach service, signal or local IPC grants. Deny all
 // three ways to leave the process group (including spawn attributes).
 const seatbelt = `(version 1)
 (deny default (with no-log))
@@ -24,7 +24,18 @@ const seatbelt = `(version 1)
   (subpath "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework")))
 (define private (require-any (subpath (param "WORK")) (subpath (param "TMP"))))
 (allow process-exec file-map-executable file-read* runtime private)
-(allow file-write* private)
+(allow file-write* (subpath (param "TMP")))
+(if (string=? (param "WRITE") "yes") (allow file-write* (subpath (param "WORK"))))
+(allow network-outbound (remote ip "*:*"))
+(allow network-outbound (remote unix-socket (path "/private/var/run/mDNSResponder")))
+(allow mach-lookup
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.trustd"))
+(allow file-read* (literal "/private/etc/hosts") (literal "/private/etc/resolv.conf")
+  (literal "/private/etc/services") (literal "/private/etc/ssl/cert.pem")
+  (literal "/private/var/run/resolv.conf"))
 (deny file-write-unlink (literal (param "WORK")) (literal (param "TMP")))
 (allow file-read-metadata (literal "/") (literal "/usr") (literal "/dev"))
 (allow file-read-data (literal "/") (literal "/private/etc/ssl/openssl.cnf"))
@@ -32,12 +43,16 @@ const seatbelt = `(version 1)
 (allow file-read* (literal "/dev/urandom") (literal "/dev/random") (literal "/dev/zero"))
 (allow file-read* file-write-data (literal "/dev/null"))`
 
-func sandboxCommand(ctx context.Context, workspace, tmp, command string) (*exec.Cmd, error) {
-	cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", "-D", "WORK="+workspace, "-D", "TMP="+tmp, "-p", seatbelt,
+func (policy Policy) sandboxCommand(ctx context.Context, workspace, tmp, command string) (*exec.Cmd, error) {
+	write := "no"
+	if policy.WorkspaceWrite {
+		write = "yes"
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", "-D", "WORK="+workspace, "-D", "TMP="+tmp, "-D", "WRITE="+write, "-p", seatbelt,
 		"/bin/bash", "--noprofile", "--norc", "-c", shellScript, "bash")
 	cmd.Dir = workspace
 	cmd.Stdin = shellInput(command)
-	cmd.Env = []string{"HOME=" + tmp, "TMPDIR=" + tmp, "LANG=en_US.UTF-8", "PYTHONNOUSERSITE=1"}
+	cmd.Env = []string{"HOME=" + tmp, "TMPDIR=" + tmp, "LANG=en_US.UTF-8", "PYTHONNOUSERSITE=1", "SSL_CERT_FILE=/private/etc/ssl/cert.pem"}
 	// Apple's python3 launcher uses posix_spawn. Point directly at the
 	// installed interpreter rather than weakening the process-group policy.
 	path := "/usr/bin:/bin"
