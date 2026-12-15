@@ -36,7 +36,9 @@ it("saves restored settings once hydration finishes even without another theme c
     expect(api.saveSettings).not.toHaveBeenCalled();
     await act(async () => root.render(<Settings theme={restored} ready />));
     await act(async () => vi.advanceTimersByTimeAsync(350));
-    expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith(restored);
+    expect(api.saveSettings).toHaveBeenCalledExactlyOnceWith(restored, {
+      signal: expect.any(AbortSignal),
+    });
     const updated = { ...restored, zoom: 2 };
     await act(async () => root.render(<Settings theme={updated} ready />));
     await act(async () => root.unmount());

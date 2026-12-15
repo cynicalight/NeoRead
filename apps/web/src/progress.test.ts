@@ -171,3 +171,52 @@ it("discards deleted documents without losing another tab's pending position", a
   await flushProgress();
   expect(update.mock.calls.map(([id]) => id)).toEqual(["kept"]);
 });
+it("fails a stuck write within the close wait and saves again afterwards (#124)", async () => {
+  vi.useFakeTimers();
+  update
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue({});
+  const { scheduleProgress, flushProgress } = await import("./progress");
+  const { saveTimeoutMs } = await import("./save-timeout");
+  scheduleProgress(
+    "book",
+    { progress: { type: "pdf", page: 3 }, percentage: 0.3 },
+    () => {},
+  );
+  const stuck = flushProgress();
+  const failed = expect(stuck).rejects.toThrow();
+  await vi.advanceTimersByTimeAsync(saveTimeoutMs);
+  await failed;
+  expect(update).toHaveBeenNthCalledWith(1, "book", expect.anything(), {
+    signal: expect.objectContaining({ aborted: true }),
+  });
+  // The timed-out position is retried, and the queue no longer waits on it.
+  await expect(flushProgress()).resolves.toBeUndefined();
+  expect(update).toHaveBeenCalledTimes(2);
+  expect(update).toHaveBeenNthCalledWith(
+    2,
+    "book",
+    { progress: { type: "pdf", page: 3 }, percentage: 0.3 },
+    expect.anything(),
+  );
+});
+it("bounds a multi-document close flush by one deadline", async () => {
+  vi.useFakeTimers();
+  update.mockImplementation(() => new Promise(() => {}));
+  const { scheduleProgress, flushProgress } = await import("./progress");
+  const { saveTimeoutMs } = await import("./save-timeout");
+  for (const id of ["a", "b"])
+    scheduleProgress(
+      id,
+      { progress: { type: "pdf", page: 1 }, percentage: 0.1 },
+      () => {},
+    );
+  const flush = flushProgress();
+  const failed = expect(flush).rejects.toThrow();
+  await vi.advanceTimersByTimeAsync(saveTimeoutMs);
+  await failed;
+  // The second write starts past the deadline and is aborted at once.
+  expect(update).toHaveBeenLastCalledWith("b", expect.anything(), {
+    signal: expect.objectContaining({ aborted: true }),
+  });
+});

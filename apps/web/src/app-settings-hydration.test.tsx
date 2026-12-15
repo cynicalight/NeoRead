@@ -96,6 +96,7 @@ it.each([true, false])(
       if (success)
         expect(api.saveSettings).toHaveBeenLastCalledWith(
           expect.objectContaining({ zoom: 2 }),
+          { signal: expect.any(AbortSignal) },
         );
       else expect(api.saveSettings).not.toHaveBeenCalled();
     } finally {
