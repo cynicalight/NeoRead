@@ -424,11 +424,15 @@ export function NoteFormatToolbar({
  * modal focus traps and outside-click handlers treat it as part of it.
  */
 function floatingContainer(editor: NoteEditorInstance) {
-  return (
-    editor.view.dom.closest<HTMLElement>(
-      '[data-slot="dialog-content"], [data-slot="popover-content"]',
-    ) ?? document.body
+  const popup = editor.view.dom.closest<HTMLElement>(
+    '[data-slot="dialog-content"], [data-slot="popover-content"]',
   );
+  if (!popup) return document.body;
+  // A scrolling popover would clip the capsule at its edge; its positioner
+  // still counts as inside for dismissal but never clips.
+  return popup.dataset.slot === "popover-content" && popup.parentElement
+    ? popup.parentElement
+    : popup;
 }
 
 function placement(
@@ -442,22 +446,33 @@ function placement(
       ? { left: -window.scrollX, top: -window.scrollY }
       : container.getBoundingClientRect();
   const gap = 8;
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  // A dialog clips what it holds, so floating UI stays within it as well
+  // as within the window.
+  const clip =
+    container.dataset.slot === "dialog-content"
+      ? container.getBoundingClientRect()
+      : null;
+  const bounds = {
+    left: Math.max(0, clip?.left ?? 0) + 8,
+    top: Math.max(0, clip?.top ?? 0) + 8,
+    right: Math.min(window.innerWidth, clip?.right ?? Infinity) - 8,
+    bottom: Math.min(window.innerHeight, clip?.bottom ?? Infinity) - 8,
+  };
   const center = (anchor.left + anchor.right) / 2;
   const left = Math.max(
-    8,
-    Math.min(center - size.width / 2, viewport.width - size.width - 8),
+    bounds.left,
+    Math.min(center - size.width / 2, bounds.right - size.width),
   );
   const above = anchor.top - gap - size.height;
   const below = anchor.bottom + gap;
   const top =
     prefer === "above"
-      ? above >= 8
+      ? above >= bounds.top
         ? above
         : below
-      : below + size.height <= viewport.height - 8
+      : below + size.height <= bounds.bottom
         ? below
-        : Math.max(8, above);
+        : Math.max(bounds.top, above);
   return {
     left: left - box.left + (container === document.body ? 0 : container.scrollLeft),
     top: top - box.top + (container === document.body ? 0 : container.scrollTop),
