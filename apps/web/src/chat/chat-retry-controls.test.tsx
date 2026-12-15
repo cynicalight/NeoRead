@@ -979,3 +979,66 @@ it("shows each older stopped turn's output without overriding a saved answer", a
   expect(saved?.textContent).toContain("Actual saved answer");
   expect(host.textContent).not.toContain("Superseded partial answer");
 });
+
+it("adds no empty answer row for a settled turn without output", async () => {
+  const startedAt = "2026-12-07T15:29:58Z";
+  const finishedAt = "2026-12-07T15:37:57Z";
+  session = new ChatSession("", {
+    messages: async () => [
+      {
+        id: "question",
+        sessionId: "session",
+        documentId: "",
+        role: "user",
+        content: "Question",
+        createdAt: startedAt,
+        chatRun: {
+          id: "run",
+          sessionId: "session",
+          documentId: "",
+          userMessageId: "question",
+          provider: "api",
+          status: "completed",
+          startedAt,
+          finishedAt,
+        },
+      },
+      {
+        id: "later",
+        sessionId: "session",
+        documentId: "",
+        role: "user",
+        content: "Later question",
+        createdAt: finishedAt,
+      },
+      {
+        id: "later-answer",
+        sessionId: "session",
+        documentId: "",
+        role: "assistant",
+        content: "Later answer",
+        createdAt: finishedAt,
+      },
+    ],
+    stream: vi.fn(),
+  }, "session");
+  await act(async () => {
+    await session.load();
+    root.render(
+      <AssistantPanel
+        session={session}
+        empty={null}
+        extras={() => null}
+        references={() => null}
+        onRegenerate={() => {}}
+      />,
+    );
+  });
+  // The earlier settled turn left no answer; only the later answer renders.
+  const rows = Array.from(host.querySelectorAll(".chat-message"));
+  expect(rows.map((row) => row.getAttribute("data-message-id"))).toEqual([
+    "question",
+    "later",
+    "later-answer",
+  ]);
+});
