@@ -159,27 +159,29 @@ export function blockBox(
 }
 
 const pdfBlock = /^p(\d+)-b(\d+)$/;
+const epubOrder = /^(\d+):(\d+)$/;
+
+/**
+ * An EPUB paragraph's publication order (zero-based chapter and chapter-local
+ * block) as stamped on its elements in `data-epub-order`, in chapters and in
+ * translation panes alike.
+ */
+export const epubOrderKey = (order: { chapter: number; block: number }) =>
+  `${order.chapter}:${order.block}`;
 
 /** Where a paragraph sits in reading order, for when its ID changes. */
 function blockOrder(
-  pane: HTMLElement,
   element: Element,
   blockId: string,
 ): AnnotationCardOrder | undefined {
   const pdf = pdfBlock.exec(blockId);
   if (pdf) return { page: Number(pdf[1]), block: Number(pdf[2]) };
-  const block = element.closest<HTMLElement>("[data-epub-block]");
-  const chapter = block?.closest<HTMLElement>(".epub-web-chapter");
-  if (!block || !chapter) return;
-  const chapters = Array.from(
-    pane.querySelectorAll<HTMLElement>(".epub-web-chapter"),
-  );
-  const index = Array.from(
-    chapter.querySelectorAll<HTMLElement>("[data-epub-block]"),
-  ).indexOf(block);
-  return index < 0
-    ? undefined
-    : { chapter: chapters.indexOf(chapter), block: index };
+  const stamped =
+    element.closest<HTMLElement>("[data-epub-order]")?.dataset.epubOrder;
+  const epub = stamped ? epubOrder.exec(stamped) : null;
+  return epub
+    ? { chapter: Number(epub[1]), block: Number(epub[2]) }
+    : undefined;
 }
 
 /**
@@ -206,11 +208,10 @@ export function resolveCardBlock(
     }
     return best && blockBox(pane, best.id, text.side);
   }
-  const chapter =
-    pane.querySelectorAll<HTMLElement>(".epub-web-chapter")[order.chapter];
-  const block =
-    chapter?.querySelectorAll<HTMLElement>("[data-epub-block]")[order.block];
-  const id = block?.dataset.epubBlock;
+  const block = pane.querySelector<HTMLElement>(
+    `${attribute("data-epub-order", epubOrderKey(order))}:is(${candidates})`,
+  );
+  const id = block && blockIdOf(block);
   return id ? blockBox(pane, id, text.side) : undefined;
 }
 
@@ -240,11 +241,20 @@ function gap(a: DOMRect, b: DOMRect) {
   return Math.hypot(x, y);
 }
 
+/** Whether a box is at least partly inside the pane's visible area. */
+const inView = (rect: DOMRect, view: DOMRect) =>
+  (rect.width > 0 || rect.height > 0) &&
+  rect.bottom >= view.top &&
+  rect.top <= view.bottom &&
+  rect.right >= view.left &&
+  rect.left <= view.right;
+
 /**
- * The paragraph side nearest a dropped card among paragraphs in the visible
- * part of the pane, and the card's position relative to it. Paragraphs run
- * top to bottom in document order, so a binary search finds the first visible
- * one and a walk collects the rest: O(log N + k) rectangle reads.
+ * The paragraph side nearest a dropped card among paragraph boxes in the
+ * visible part of the pane, and the card's position relative to it; none when
+ * no box is in view. Paragraphs run top to bottom in document order, so a
+ * binary search finds the first visible one and a walk collects the rest:
+ * O(log N + k) rectangle reads.
  */
 export function nearestBlock(
   pane: HTMLElement,
@@ -261,33 +271,38 @@ export function nearestBlock(
     if (bottom < view.top) low = middle + 1;
     else high = middle;
   }
-  // Runs of a mixed container measure only their first run here; step back
-  // so a tall one whose first run is above the view still counts.
-  const visible: HTMLElement[] = [];
-  for (const block of blocks.slice(Math.max(0, low - 2))) {
-    const rect = block.getBoundingClientRect();
-    if (rect.top > view.bottom) break;
-    if (rect.bottom >= view.top) visible.push(block);
-  }
-  // Floated or positioned blocks can break the order; scan them all.
-  const pool = visible.length ? visible : blocks;
+  // The search measures each element alone: a mixed container's first run or
+  // an EPUB block above its trailing translation. Step back so a paragraph
+  // whose later runs or translation are still in view counts; each side is
+  // then kept only when its own box is in view.
+  const shown = (pool: HTMLElement[], stop: boolean) => {
+    const found: { box: CardBox; rect: DOMRect }[] = [];
+    for (const block of pool) {
+      if (stop && block.getBoundingClientRect().top > view.bottom) break;
+      for (const box of sidesOf(pane, block)) {
+        const rect = box.rect();
+        if (inView(rect, view)) found.push({ box, rect });
+      }
+    }
+    return found;
+  };
+  let visible = shown(blocks.slice(Math.max(0, low - 8)), true);
+  // Floated or positioned blocks can break the order; check them all.
+  if (!visible.length) visible = shown(blocks, false);
   let best:
     { box: CardBox; rect: DOMRect; gap: number; corner: number } | undefined;
-  for (const block of pool)
-    for (const box of sidesOf(pane, block)) {
-      const rect = box.rect();
-      if (!rect.width && !rect.height) continue;
-      const distance = gap(card, rect);
-      const corner = Math.hypot(card.left - rect.left, card.top - rect.top);
-      if (
-        !best ||
-        distance < best.gap - 1 ||
-        (Math.abs(distance - best.gap) <= 1 && corner < best.corner)
-      )
-        best = { box, rect, gap: distance, corner };
-    }
+  for (const { box, rect } of visible) {
+    const distance = gap(card, rect);
+    const corner = Math.hypot(card.left - rect.left, card.top - rect.top);
+    if (
+      !best ||
+      distance < best.gap - 1 ||
+      (Math.abs(distance - best.gap) <= 1 && corner < best.corner)
+    )
+      best = { box, rect, gap: distance, corner };
+  }
   if (!best) return;
-  const order = blockOrder(pane, best.box.element, best.box.blockId);
+  const order = blockOrder(best.box.element, best.box.blockId);
   return {
     blockId: best.box.blockId,
     side: best.box.side,

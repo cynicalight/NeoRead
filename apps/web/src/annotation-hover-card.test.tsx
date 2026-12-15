@@ -445,15 +445,77 @@ it("places a stored reflowed card at its paragraph and keeps the other geometry"
     page: { x: 4, y: 8 },
     w: 140,
     h: 60,
-    text: {
-      blockId: "p1-b2",
-      side: "source",
-      u: -0.25,
-      v: 1.5,
-      order: { page: 1, block: 2 },
-    },
+    text: { blockId: "p1-b2", side: "source", u: -0.25, v: 1.5 },
   });
 });
+
+it("keeps a reflowed card's paragraph on resize and moves it only from a shown anchor", async () => {
+  const pane = reflowAt("a");
+  paragraphs(pane);
+  const text: {
+    blockId: string;
+    side: "source" | "translation";
+    u: number;
+    v: number;
+  } = { blockId: "p1-b2", side: "source", u: -0.25, v: 1.5 };
+  const resize = async (stored: typeof text, left: number) => {
+    move.mockClear();
+    await render(
+      null,
+      [{ ...annotations[0]!, card: { w: 100, h: 40, text: stored } }],
+      null,
+      { alwaysShow: true },
+    );
+    const card = document.querySelector<HTMLElement>(
+      "[data-annotation-preview]",
+    )!;
+    let calls = 0;
+    card.getBoundingClientRect = () =>
+      calls++ ? new DOMRect(left, 450, 140, 40) : new DOMRect(0, 450, 100, 40);
+    await dragCard(card, card.querySelector('[data-resize="w"]')!);
+    return move.mock.calls[0]?.[1];
+  };
+  // Shown at its own paragraph and side: a left edge moves it within it.
+  expect((await resize(text, 40)).text).toEqual({ ...text, u: -0.15 });
+  // Stored on the translation side, which p1-b2 does not show: the card
+  // falls back to the source box for now, and that is not written back.
+  const translation = { ...text, side: "translation" as const };
+  expect((await resize(translation, 40)).text).toEqual(translation);
+});
+
+it.each([0.5, 1.5])(
+  "moves a page card zoomed to %s by the pointer's distance",
+  async (scale) => {
+    pinAt("a", scale);
+    await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+    const card = document.querySelector<HTMLElement>(
+      "[data-annotation-preview]",
+    )!;
+    card.setPointerCapture = () => {};
+    await act(async () =>
+      card.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          clientX: 10,
+          clientY: 10,
+        }),
+      ),
+    );
+    await act(async () =>
+      card.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: 50, clientY: 10 }),
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    // `zoom` scales the card's own translate: 40 px on screen either way.
+    expect(card.style.translate).toBe(`${40 / scale}px 0px`);
+    expect(parseFloat(card.style.translate) * scale).toBe(40);
+    await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
+  },
+);
 
 it("prefers the annotation's card to legacy layouts and ignores a malformed one", async () => {
   pinAt("a", 1);

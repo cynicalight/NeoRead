@@ -175,16 +175,56 @@ it("resolves a card by block ID, then by order, else not at all", () => {
     }),
   ).toBeUndefined();
   expect(resolveCardBlock(pane, { ...text, blockId: "gone" })).toBeUndefined();
+  // EPUB: the publication order stamped on chapter paragraphs, which an
+  // unloaded earlier chapter or a mixed container's runs do not shift.
   make(
-    `<section class="epub-web-chapter"></section><section class="epub-web-chapter"><p data-epub-block="x"></p><p data-epub-block="y"></p></section>`,
+    `<section class="epub-web-chapter"></section><section class="epub-web-chapter"><p data-epub-block="x" data-epub-order="1:0"></p><p data-epub-block="r" data-epub-run="r" data-epub-order="1:1"></p><p data-epub-block="r" data-epub-run="r" data-epub-order="1:1"></p><p data-epub-block="y" data-epub-order="1:2"></p></section>`,
   );
+  const epub = {
+    ...text,
+    blockId: "old",
+    order: { chapter: 1, block: 2 },
+  };
+  expect(resolveCardBlock(pane, epub)!.blockId).toBe("y");
+  // A translation pane has no chapters: its rows carry the same order.
+  make(
+    `<section data-translation-block="t1" data-epub-order="1:1"><div class="translation-body"></div></section><section data-translation-block="t2" data-epub-order="1:2"><div class="translation-body"></div></section>`,
+  );
+  const found = resolveCardBlock(pane, { ...epub, side: "translation" })!;
+  expect([found.blockId, found.side]).toEqual(["t2", "translation"]);
   expect(
-    resolveCardBlock(pane, {
-      ...text,
-      blockId: "old",
-      order: { chapter: 1, block: 1 },
-    })!.blockId,
-  ).toBe("y");
+    resolveCardBlock(pane, { ...epub, order: { chapter: 0, block: 2 } }),
+  ).toBeUndefined();
+});
+
+it("stores the publication order of an EPUB paragraph in either pane", () => {
+  make(
+    `<section data-translation-block="t1" data-epub-order="3:4"><div class="translation-body"></div></section>`,
+  );
+  at($(".translation-body"), 0, 100, 400, 50);
+  expect(nearestBlock(pane, new DOMRect(410, 90, 80, 20))).toEqual({
+    blockId: "t1",
+    side: "translation",
+    u: 1.025,
+    v: -0.2,
+    order: { chapter: 3, block: 4 },
+  });
+});
+
+it("picks only paragraph boxes in view", () => {
+  // A mixed container whose first run has scrolled above the view while its
+  // last run is still shown, and a paragraph fully below the view.
+  make(
+    `<p data-epub-block="m" data-epub-run="m"></p><p data-epub-block="m" data-epub-run="m"></p><p data-epub-block="far"></p>`,
+  );
+  const [first, last, far] = Array.from(pane.querySelectorAll("p"));
+  at(first!, 0, -300, 400, 100);
+  at(last!, 0, -100, 400, 200);
+  at(far!, 0, 700, 400, 100);
+  expect(nearestBlock(pane, new DOMRect(0, 650, 80, 20))!.blockId).toBe("m");
+  // Nothing in view: no paragraph, rather than one off screen.
+  at(last!, 0, -200, 400, 100);
+  expect(nearestBlock(pane, new DOMRect(0, 650, 80, 20))).toBeUndefined();
 });
 
 it("keeps only well-formed parts of a stored card", () => {

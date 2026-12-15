@@ -41,9 +41,11 @@ import {
   type NoteAnchorElement,
 } from "./readers/note-anchors";
 import {
+  fromUV,
   nearestBlock,
   resolveCardBlock,
   storedCard,
+  toUV,
   type CardText,
 } from "./readers/card-blocks";
 
@@ -344,12 +346,13 @@ function NoteCard({
     let next: CardBox | undefined;
     let finished = false;
     // Moves write `translate` once per frame: no render, no positioning and
-    // no layout reads until the release.
+    // no layout reads until the release. The card's `zoom` also scales its
+    // translate, so the pointer's viewport distance is divided by it.
     let frame = 0;
     let shift = { x: 0, y: 0 };
     const follow = () => {
       frame = 0;
-      card.style.translate = `${shift.x}px ${shift.y}px`;
+      card.style.translate = `${shift.x / scale}px ${shift.y / scale}px`;
     };
     dragged.current = false;
     moving.current = false;
@@ -813,13 +816,28 @@ export function AnnotationHoverCard({
     const kept = size ? { w: Math.round(size.w), h: Math.round(size.h) } : box;
     const card: AnnotationCard = { ...annotation.card, ...kept };
     if (found.topRight) {
+      // Only a move picks a paragraph; nothing to store when none is in view
+      // and the size is kept.
       const near =
-        found.pane && (dragged || text)
-          ? nearestBlock(found.pane, rect)
-          : undefined;
-      // Nothing to store when no paragraph is in view and the size is kept.
-      if (!near && !size) return;
+        found.pane && dragged ? nearestBlock(found.pane, rect) : undefined;
+      if (dragged && !near && !size) return;
       if (near) card.text = near;
+      else if (text && found.pane) {
+        // A resize keeps the stored paragraph. An upper or left edge moves the
+        // card within it, but only while it is shown at that very paragraph
+        // and side: a fallback (other side, or found by order) is temporary
+        // and is not written back.
+        const box = resolveCardBlock(found.pane, text);
+        if (box?.blockId === text.blockId && box.side === text.side) {
+          const now = box.rect();
+          const was = fromUV(text, now);
+          if (
+            Math.abs(was.left - rect.left) > 0.5 ||
+            Math.abs(was.top - rect.top) > 0.5
+          )
+            card.text = { ...text, ...toUV(rect, now) };
+        }
+      }
     } else {
       const unit = (px: number) => Math.round((px / found.scale) * 10) / 10;
       card.page = {

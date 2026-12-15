@@ -62,6 +62,7 @@ import { useStableHandlers } from "./useStableHandlers";
 import { figureNotes } from "../readers/figure-notes";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
+import { epubOrderKey } from "../readers/card-blocks";
 
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
@@ -1323,6 +1324,9 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
       data-block-kind={block.image ? "image" : "text"}
       data-label={block.label}
       data-chapter={block.location.href}
+      data-epub-order={
+        block.location.order ? epubOrderKey(block.location.order) : undefined
+      }
       data-focused={focused || undefined}
       aria-current={focused || undefined}
       tabIndex={0}
