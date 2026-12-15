@@ -2,8 +2,7 @@ export const minZoom = 0.5;
 export const maxZoom = 3;
 const zoomStep = 0.25;
 
-const clampZoom = (zoom: number) =>
-  Math.min(maxZoom, Math.max(minZoom, zoom));
+const clampZoom = (zoom: number) => Math.min(maxZoom, Math.max(minZoom, zoom));
 
 /** The next button step: snaps to the 25% grid, then moves one step. */
 export function stepZoom(zoom: number, direction: 1 | -1) {
