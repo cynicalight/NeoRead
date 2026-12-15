@@ -2261,15 +2261,7 @@ export function Workspace({
       />
       <AnnotationHoverCard
         target={active && !selection && !noteOpen ? hoveredAnnotation : null}
-        opened={
-          active &&
-          !selection &&
-          !noteOpen &&
-          annotationTarget &&
-          selectedAnnotation
-            ? { ids: [selectedAnnotation.id], anchor: annotationTarget.anchor }
-            : null
-        }
+        opened={active && !selection && !noteOpen ? annotationTarget : null}
         annotations={annotations}
         editor={
           active && noteAnchor

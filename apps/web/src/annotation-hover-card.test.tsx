@@ -989,10 +989,14 @@ it("closes a clicked card on an outside press but not on the annotation toolbar"
   expect(cards()).toHaveLength(1);
   await press(document.body);
   expect(cards()).toHaveLength(0);
-  // The same open target stays closed; the next click reopens it.
-  await render(null, annotations, null, { opened: clicked(100) });
+  // The same open target stays closed; the next click reopens it, even on
+  // the same spot.
+  const open = clicked(100);
+  await render(null, annotations, null, { opened: open });
+  await press(document.body);
+  await render(null, annotations, null, { opened: open });
   expect(cards()).toHaveLength(0);
-  await render(null, annotations, null, { opened: clicked(120) });
+  await render(null, annotations, null, { opened: clicked(100) });
   expect(cards()).toHaveLength(1);
 });
 
@@ -1024,4 +1028,17 @@ it("opens no extra card for a clicked mark without a note or with an always-show
     await vi.advanceTimersByTimeAsync(50);
   });
   expect(cards()).toHaveLength(1);
+});
+
+it("opens only the newest of overlapping clicked notes", async () => {
+  const dated = [
+    { ...annotations[0]!, createdAt: "2026-02-01T00:00:00Z" },
+    { ...annotations[1]!, createdAt: "2026-01-01T00:00:00Z" },
+  ];
+  await render(null, dated, null, {
+    opened: { ...clicked(100), ids: ["a", "b"] },
+  });
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0]!.textContent).toContain("具体批注内容");
+  expect(cards()[0]!.textContent).not.toContain("第二条批注");
 });
