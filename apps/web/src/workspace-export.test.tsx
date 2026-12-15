@@ -5,22 +5,26 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   defaultTheme,
   selectionTools,
+  type Annotation,
+  type PDFBlock,
   type Processing,
   type ReaderSelection,
 } from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
-import { api } from "@neoread/api";
+import { api, watchChatRun } from "@neoread/api";
 import { Workspace } from "./Workspace";
 import { paper } from "./papers/fixtures";
 import { useReaderStore } from "./store";
 import type { ResizablePanelGroup } from "@neoread/ui/components/resizable";
 import type { PDFReadingView } from "./translation/PDFReadingView";
 import { scheduleProgress } from "./progress";
+import type { ChatCommandInput } from "./chat/ChatCommandInput";
 type GroupProps = ComponentProps<typeof ResizablePanelGroup>;
 
 const panels = vi.hoisted(() => ({
   props: undefined as GroupProps | undefined,
   reader: undefined as ComponentProps<typeof PDFReadingView> | undefined,
+  composer: undefined as ComponentProps<typeof ChatCommandInput> | undefined,
 }));
 
 vi.mock("@neoread/api", () => ({
@@ -32,13 +36,13 @@ vi.mock("@neoread/api", () => ({
     })),
     recoverAnnotations: vi.fn(async () => ({ checked: true })),
     annotations: vi.fn(async () => []),
+    annotate: vi.fn(),
     annotationStream: vi.fn(async (_id, signal, callback) => {
       callback("revision");
       await new Promise<void>((resolve) =>
         signal.addEventListener("abort", () => resolve(), { once: true }),
       );
     }),
-    annotate: vi.fn(),
     navigation: vi.fn(async () => ({ revision: 0, entries: {} })),
     messages: vi.fn(async () => []),
     blocks: vi.fn(async () => []),
@@ -47,7 +51,9 @@ vi.mock("@neoread/api", () => ({
     chatSessions: vi.fn(async () => []),
     skills: vi.fn(async () => []),
     sessionMessages: vi.fn(async () => []),
+    startChatRun: vi.fn(),
   },
+  watchChatRun: vi.fn(),
   setDiagnosticReporter: vi.fn(),
   reportDiagnostic: vi.fn(),
   blockImageURL: vi.fn(),
@@ -73,6 +79,12 @@ vi.mock("./chat/MessageMarkdown", () => ({
   MessageMarkdown: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 vi.mock("./ModelSelector", () => ({ ModelSelector: () => null }));
+vi.mock("./chat/ChatCommandInput", () => ({
+  ChatCommandInput: (props: ComponentProps<typeof ChatCommandInput>) => {
+    panels.composer = props;
+    return <textarea ref={props.inputRef} value={props.value} readOnly />;
+  },
+}));
 vi.mock("./DocumentOverview", () => ({ DocumentOverviewDialog: () => null }));
 vi.mock("./ProcessingUsage", () => ({ ProcessingUsageDialog: () => null }));
 vi.mock("./PaperNote", () => ({
@@ -383,6 +395,146 @@ it.each(["pdf", "epub"] as const)(
   },
 );
 
+const shortcutAnnotation = {
+  id: "saved-highlight",
+  documentId: "shortcut-draft-doc",
+  kind: "highlight",
+  location: { type: "pdf", page: 3 },
+  quote: "highlighted passage",
+  note: "",
+  color: "#e6b94c",
+  createdAt: "now",
+} satisfies Annotation;
+const draftedQuote: ReaderSelection = {
+  text: "drafted quote",
+  location: { type: "pdf", page: 1 },
+  anchor: { x: 100, top: 100, bottom: 120 },
+};
+const clickIn = (toolbar: string, label: string) => {
+  const control = host.querySelector<HTMLButtonElement>(
+    `[role="toolbar"][aria-label="${toolbar}"] [aria-label="${label}"]`,
+  );
+  if (!control) throw new Error(`Missing ${label} in ${toolbar}`);
+  control.click();
+};
+/** Mounts a reader whose composer holds unsent text, a skill, a figure and a quote. */
+async function mountWithDraft() {
+  const readerDoc = paper({ id: "shortcut-draft-doc" });
+  vi.mocked(api.annotations).mockResolvedValueOnce([shortcutAnnotation]);
+  vi.mocked(api.aiConfig).mockResolvedValueOnce({
+    ...(await api.aiConfig()),
+    primary: "codex",
+  });
+  vi.mocked(api.chatSessions).mockResolvedValue([
+    {
+      id: "shortcuts",
+      documentId: readerDoc.id,
+      provider: "codex",
+      title: "",
+      createdAt: "now",
+      updatedAt: "now",
+    },
+  ]);
+  const start = vi.mocked(api.startChatRun).mockImplementation(
+    async (documentId, sessionId, input) => ({
+      id: "shortcut-run",
+      documentId,
+      sessionId,
+      userMessageId: input.userMessageId ?? "",
+      provider: input.provider,
+      status: "running",
+      startedAt: "now",
+    }),
+  );
+  vi.mocked(watchChatRun).mockImplementation(
+    async (_doc, _session, _run, _signal, emit) => {
+      emit({ event: "done", data: { ok: true } });
+    },
+  );
+  await act(async () => render(0, defaultTheme, readerDoc));
+  const reader = panels.reader;
+  if (!reader) throw new Error("Reader is not mounted");
+  await vi.waitFor(() =>
+    expect(panels.composer?.sessionId).toBe("shortcuts"),
+  );
+  await act(async () => panels.composer!.onChange("unsent draft"));
+  await act(async () => panels.composer!.onSkillChange("summarize"));
+  const figure = {
+    id: "figure-1",
+    page: 2,
+    image: "figure-1.png",
+    label: "Figure 1",
+    caption: "",
+    text: "",
+    bounds: [0, 0, 1, 1],
+  } as unknown as PDFBlock;
+  await act(async () => reader.events.blockAction?.(figure, "attach"));
+  await act(async () => reader.events.selection(draftedQuote));
+  await act(async () => clickIn("选中文字操作", "加入对话"));
+  expectDraftUnchanged();
+  return { readerDoc, reader, start };
+}
+function expectDraftUnchanged(quotes = draftedQuote.text) {
+  expect(panels.composer!.value).toBe("unsent draft");
+  expect(panels.composer!.skill).toBe("summarize");
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+  expect(host.querySelector(".quote-chips")?.textContent).toBe(quotes);
+}
+const shortcutRequest = (text: string) =>
+  expect.objectContaining({
+    prompt: "解释一下这段内容。",
+    skill: undefined,
+    attachments: [],
+    references: [expect.objectContaining({ text })],
+  });
+const resetShortcutMocks = () => {
+  vi.mocked(api.startChatRun).mockReset();
+  vi.mocked(watchChatRun).mockReset();
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+};
+
+it("asks about a selection with only that passage and keeps the composer draft", async () => {
+  const { readerDoc, reader, start } = await mountWithDraft();
+  const selected: ReaderSelection = {
+    text: "selected passage",
+    location: { type: "pdf", page: 2 },
+    anchor: { x: 100, top: 100, bottom: 120 },
+  };
+  await act(async () => reader.events.selection(selected));
+  await act(async () => clickIn("选中文字操作", "问 AI"));
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+  expect(start).toHaveBeenCalledWith(
+    readerDoc.id,
+    "shortcuts",
+    shortcutRequest(selected.text),
+  );
+  expectDraftUnchanged();
+  resetShortcutMocks();
+});
+
+it("asks about a saved annotation like a selection, and quotes it without asking", async () => {
+  const { readerDoc, reader, start } = await mountWithDraft();
+  await act(async () => reader.events.selection(null));
+  await act(async () =>
+    reader.events.annotation?.({
+      ids: [shortcutAnnotation.id],
+      anchor: { x: 100, top: 100, bottom: 120 },
+    }),
+  );
+  await act(async () => clickIn("批注操作", "加入对话"));
+  expect(start).not.toHaveBeenCalled();
+  expectDraftUnchanged(draftedQuote.text + shortcutAnnotation.quote);
+  await act(async () => clickIn("批注操作", "问 AI"));
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+  expect(start).toHaveBeenCalledWith(
+    readerDoc.id,
+    "shortcuts",
+    shortcutRequest(shortcutAnnotation.quote),
+  );
+  expectDraftUnchanged(draftedQuote.text + shortcutAnnotation.quote);
+  resetShortcutMocks();
+});
+
 it.each([true, false])(
   "focuses the question box after quoting a selection (Agent panel open: %s)",
   async (assistantOpen) => {
@@ -403,7 +555,9 @@ it.each([true, false])(
     await act(
       () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
     );
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("向 AI 提问");
+    const input = panels.composer?.inputRef.current;
+    expect(input).toBeTruthy();
+    expect(document.activeElement).toBe(input);
     expect(host.querySelector(".quote-chips")?.textContent).toBe(selection.text);
   },
 );

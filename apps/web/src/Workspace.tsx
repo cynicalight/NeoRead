@@ -893,20 +893,15 @@ export function Workspace({
     setNoteAnchor(anchor);
     adapter?.clearSelection();
   };
-  const askAnnotationAI = (annotation: Annotation) => {
-    const quote = { text: annotation.quote, location: annotation.location };
-    setQuotes((items) =>
-      [
-        ...items.filter(
-          (item) =>
-            JSON.stringify(item.location) !== JSON.stringify(quote.location),
-        ),
-        quote,
-      ].slice(-6),
-    );
-    setRight(true);
-    setRightTab("ai");
-    adapter?.clearSelection();
+  const annotationQuote = (annotation: Annotation) => ({
+    text: annotation.quote,
+    location: annotation.location,
+  });
+  const askAnnotationAI = (annotation: Annotation) =>
+    askAboutText(annotationQuote(annotation));
+  const quoteAnnotation = (annotation: Annotation) => {
+    // A saved annotation replaces an earlier quote of the same passage.
+    addQuoteItem(annotationQuote(annotation), true);
     requestAnimationFrame(() => composeInput.current?.focus());
   };
   const saveAnnotationText = async (
@@ -1053,12 +1048,23 @@ export function Workspace({
       : adapter?.goTo(result.location);
     void go?.catch((error) => toast.error(error.message));
   };
+  const addQuoteItem = (quote: ReaderSelection, replaceSameLocation = false) => {
+    const location = JSON.stringify(quote.location);
+    setQuotes((items) =>
+      [
+        ...(replaceSameLocation
+          ? items.filter((item) => JSON.stringify(item.location) !== location)
+          : items),
+        quote,
+      ].slice(-6),
+    );
+    setRight(true);
+    setRightTab("ai");
+    adapter?.clearSelection();
+  };
   const addQuote = () => {
     if (selection) {
-      setQuotes((items) => [...items, selection].slice(-6));
-      setRight(true);
-      setRightTab("ai");
-      adapter?.clearSelection();
+      addQuoteItem(selection);
       setSelection(null);
       requestAnimationFrame(() => composeInput.current?.focus());
     }
@@ -1068,7 +1074,9 @@ export function Workspace({
     selected = quotes,
     useSection = false,
     attachments = images,
-    directImage = false,
+    // Reader shortcuts send only what they pass and leave the composer draft
+    // (text, skill, quotes, images, files) untouched.
+    keepDraft = false,
   ) => {
     if (abort.current || session.getSnapshot().busy || aiModelSaving) return;
     if (!provider) {
@@ -1103,7 +1111,7 @@ export function Workspace({
       const { context } = captured;
       const uploads = fromComposer ? await prepareChatFiles(files, context) : [];
       if (controller.signal.aborted) return;
-      if (!directImage && (fromComposer || !files.length)) {
+      if (!keepDraft && (fromComposer || !files.length)) {
         setPrompts(previous => previous[composerKey] === prompt ? { ...previous, [composerKey]: "" } : previous);
         setSkill((current) => (current === skill ? undefined : current));
       }
@@ -1111,7 +1119,7 @@ export function Workspace({
         provider,
         webSearch,
         prompt: question,
-        skill: directImage ? undefined : skill,
+        skill: keepDraft ? undefined : skill,
         context,
         references: captured.references,
         readingLocation: captured.readingLocation,
@@ -1120,7 +1128,7 @@ export function Workspace({
       if (serial !== sendSerial.current) return;
       const answer = session.getSnapshot().pending;
       if (
-        !directImage &&
+        !keepDraft &&
         ["saved", "syncing"].includes(
           session.getSnapshot().pending?.phase || "",
         )
@@ -1146,6 +1154,9 @@ export function Workspace({
       }
     }
   };
+  /** The reader's one-click "问 AI": asks about one passage, ignoring the draft. */
+  const askAboutText = (quote: ReaderSelection) =>
+    void send(t("解释一下这段内容。"), [quote], false, [], true);
   const sendComposer = async () => {
     const requests = instructionRequests.current;
     if (requests.has(composerKey)) return;
@@ -2125,6 +2136,7 @@ export function Workspace({
                   editAnnotationNote(annotation, annotationTarget.anchor)
                 }
                 onAskAI={askAnnotationAI}
+                onQuote={quoteAnnotation}
                 onAnswer={(annotation) => void answerQuestion(annotation)}
                 onColor={(annotation, color) => void recolor(annotation, color)}
               />
@@ -2182,9 +2194,7 @@ export function Workspace({
                 {selectionToolsShown.has("askAI") && (
                   <IconButton
                     label={t("问 AI")}
-                    onClick={() =>
-                      void send(t("解释一下这段内容。"), [selection])
-                    }
+                    onClick={() => askAboutText(selection)}
                   >
                     <Sparkles />
                   </IconButton>

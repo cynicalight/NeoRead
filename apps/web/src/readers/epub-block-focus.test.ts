@@ -281,3 +281,85 @@ it("covers a reflowed translation placed after a mixed block's runs", () => {
   expect(box.top + box.height).toBeGreaterThanOrEqual(220);
   expect(box.top).toBeLessThanOrEqual(100);
 });
+
+it("opens a quickly double-clicked image instead of focusing it", () => {
+  vi.useFakeTimers();
+  try {
+    const click = (selector: string, detail: number) => {
+      const element = container.querySelector(selector)!;
+      element.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+      element.addEventListener("click", (e) => overlay.click(e as MouseEvent), {
+        once: true,
+      });
+      element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+    };
+    click('[data-epub-block="pic"]', 1);
+    vi.advanceTimersByTime(200);
+    expect(onFocus).toHaveBeenCalledWith("pic");
+    click('[data-epub-block="p"]', 2);
+    expect(onAction).toHaveBeenCalledExactlyOnceWith(
+      block("pic", "img/a.png"),
+      "preview",
+    );
+    onAction.mockClear();
+    vi.advanceTimersByTime(1000);
+    click('[data-epub-block="p"]', 1);
+    vi.advanceTimersByTime(50);
+    click('[data-epub-block="p"]', 2);
+    vi.advanceTimersByTime(500);
+    expect(onAction).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("lets a link exposed under the pointer keep a quick second click", () => {
+  vi.useFakeTimers();
+  try {
+    const link = document.createElement("a");
+    link.href = "#note";
+    container.querySelector('[data-epub-block="p"]')!.append(link);
+    const click = (element: Element, detail: number) => {
+      element.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+      element.addEventListener("click", (e) => overlay.click(e as MouseEvent), {
+        once: true,
+      });
+      element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+    };
+    click(container.querySelector('[data-epub-block="pic"]')!, 1);
+    vi.advanceTimersByTime(100);
+    click(link, 2);
+    expect(onAction).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("ends a pending image double-click when the reader handles a click itself", () => {
+  vi.useFakeTimers();
+  try {
+    const pic = container.querySelector('[data-epub-block="pic"]')!;
+    const click = (detail: number) => {
+      pic.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+      pic.addEventListener("click", (e) => overlay.click(e as MouseEvent), {
+        once: true,
+      });
+      pic.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+    };
+    click(1);
+    vi.advanceTimersByTime(100);
+    // A link or annotation took the second click before the overlay.
+    overlay.claim();
+    vi.advanceTimersByTime(100);
+    click(3);
+    expect(onAction).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
