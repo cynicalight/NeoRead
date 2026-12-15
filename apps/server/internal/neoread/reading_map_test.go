@@ -32,6 +32,23 @@ func TestReadingMapRequiresPartition(t *testing.T) {
 	}
 }
 
+func TestReadingMapKeepsSingleSourceClaimsLocal(t *testing.T) {
+	levels := []readingLevel{
+		{BlockID: "question", levelText: levelText{Topic: "适用性", Takeaway: "能否适用仍待检验。"}},
+		{BlockID: "result", levelText: levelText{Topic: "实验", Takeaway: "最优秩随指标变化。"}},
+	}
+	raw := `[{"title":"适配","points":[{"title":"实验","summary":"最优秩随指标变化。","sources":[1]},{"title":"适用性","summary":"仍待检验。","sources":[2]}]}]`
+	branches, err := parseReadingMap(raw, levels, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range branches[0].Points {
+		if p.Title != levels[i].Topic || p.Summary != levels[i].Takeaway || p.Sources[0] != levels[i].BlockID {
+			t.Fatal(p)
+		}
+	}
+}
+
 func TestReadingMapAssignsOnlySparseOmissions(t *testing.T) {
 	levels := make([]readingLevel, 10)
 	levels[2] = readingLevel{BlockID: "third", Source: "private paragraph", levelText: levelText{Topic: "missing topic"}}

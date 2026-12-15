@@ -16,7 +16,7 @@ const readingMapPrompt = `将同一篇论文的段落提炼归纳为一张论证
 示例格式 [{"title":"分支名","points":[{"title":"观点名","summary":"一句话归纳","sources":[1,3]}]}]。
 围绕论文试图解决的问题、方法原理、关键证据、适用边界等具体内容组织 3 到 6 个分支，每支 2 到 5 个观点。内容少时可减至一个。不要照抄章节名或用空泛的“背景”“结果”做标题。
 跨章节合并重复论点，按论证顺序组织。标题用能区分兄弟节点的短语（中文约 12 字，英文约 7 词）。每个 summary 写一个明确的结论或机制，约 40 字，保留限定条件、否定、数值和比较对象。不同实验结果不可混为因果。不得把致谢、经费来源或作者信息写进论点。
-sources 填支持该观点的原段编号，按编号升序。每段只归到最相关的一处。提交前检查所有编号恰好出现一次，不能遗漏、重复或虚构。输出语言：`
+sources 填支持该观点的原段编号，按编号升序。每个观点的标题和结论只能使用其 sources 内的信息，不得从其他组借用实验结果来回答本组的问题。每段只归到最相关的一处。提交前检查所有编号恰好出现一次，不能遗漏、重复或虚构。输出语言：`
 
 type readingBranch[T any] struct {
 	Title  string            `json:"title"`
@@ -131,6 +131,12 @@ func parseReadingMap(raw string, levels []readingLevel, assign func(string) stri
 		result[i].Title = branch.Title
 		for _, p := range branch.Points {
 			point := readingPoint[string]{Title: p.Title, Summary: p.Summary}
+			// A single paragraph needs no synthesis. A second pass can import
+			// findings from elsewhere in the paper into a research question.
+			if len(p.Sources) == 1 {
+				level := levels[p.Sources[0]-1]
+				point.Title, point.Summary = level.Topic, level.Takeaway
+			}
 			slices.Sort(p.Sources)
 			for _, n := range p.Sources {
 				point.Sources = append(point.Sources, levels[n-1].BlockID)
