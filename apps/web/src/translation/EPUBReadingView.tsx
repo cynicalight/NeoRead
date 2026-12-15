@@ -322,6 +322,10 @@ export function EPUBReadingView({
         node.className = "epub-reflow-translation";
         node.dataset.translationBlock = block.id;
         node.dataset.reflowBlock = block.id;
+        // A mixed container's runs are siblings of this node, not its
+        // parents, so it carries the paragraph's order itself.
+        if (block.location.order)
+          node.dataset.epubOrder = epubOrderKey(block.location.order);
         if (anchor.matches("[data-epub-run]"))
           Array.from(container!.querySelectorAll(`[data-epub-run=${id}]`))
             .at(-1)!

@@ -275,20 +275,39 @@ export function nearestBlock(
   // an EPUB block above its trailing translation. Step back so a paragraph
   // whose later runs or translation are still in view counts; each side is
   // then kept only when its own box is in view.
-  const shown = (pool: HTMLElement[], stop: boolean) => {
-    const found: { box: CardBox; rect: DOMRect }[] = [];
-    for (const block of pool) {
-      if (stop && block.getBoundingClientRect().top > view.bottom) break;
-      for (const box of sidesOf(pane, block)) {
-        const rect = box.rect();
-        if (inView(rect, view)) found.push({ box, rect });
-      }
+  const found: { box: CardBox; rect: DOMRect }[] = [];
+  const collect = (block: HTMLElement) => {
+    for (const box of sidesOf(pane, block)) {
+      const rect = box.rect();
+      if (inView(rect, view)) found.push({ box, rect });
     }
-    return found;
   };
-  let visible = shown(blocks.slice(Math.max(0, low - 8)), true);
-  // Floated or positioned blocks can break the order; check them all.
-  if (!visible.length) visible = shown(blocks, false);
+  // The walk ends after a run of blocks below the view. A block that starts
+  // above the one before it means the DOM order is not the visual order
+  // (floats, positioned or multi-column content), so every block is checked
+  // instead, as when nothing in view was found.
+  let ordered = true,
+    below = 0,
+    previous = -Infinity;
+  for (const block of blocks.slice(Math.max(0, low - 8))) {
+    const top = block.getBoundingClientRect().top;
+    if (top < previous - 1) {
+      ordered = false;
+      break;
+    }
+    previous = top;
+    if (top > view.bottom) {
+      if (++below >= 8) break;
+      continue;
+    }
+    below = 0;
+    collect(block);
+  }
+  if (!ordered || !found.length) {
+    found.length = 0;
+    for (const block of blocks) collect(block);
+  }
+  const visible = found;
   let best:
     { box: CardBox; rect: DOMRect; gap: number; corner: number } | undefined;
   for (const { box, rect } of visible) {

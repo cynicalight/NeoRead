@@ -129,7 +129,7 @@ it("finds the nearest visible paragraph side by binary search", () => {
     order: { page: 1, block: 54 },
   });
   // Far fewer section reads than a linear scan of 200.
-  expect(reads).toBeLessThan(30);
+  expect(reads).toBeLessThan(40);
   // Hanging left of the view, beside the translation ending at its top edge.
   expect(nearestBlock(pane, new DOMRect(-200, -30, 100, 20))).toMatchObject({
     blockId: "p1-b50",
@@ -248,4 +248,53 @@ it("keeps only well-formed parts of a stored card", () => {
       },
     }).text,
   ).toEqual({ blockId: "b", side: "translation", u: -3, v: 9 });
+});
+
+it("keeps the order of a split paragraph's sibling translation", () => {
+  // Two runs of one paragraph, with its reflowed translation after the last
+  // run as their sibling, carrying the paragraph's order itself.
+  make(
+    `<section class="epub-web-chapter"><span data-epub-block="r" data-epub-run="r" data-epub-order="2:5"></span><span data-epub-block="r" data-epub-run="r" data-epub-order="2:5"></span><div class="epub-reflow-translation" data-translation-block="r" data-reflow-block="r" data-epub-order="2:5"></div></section>`,
+  );
+  const [first, last] = Array.from(pane.querySelectorAll("[data-epub-run]"));
+  at(first!, 0, 100, 400, 20);
+  at(last!, 0, 120, 400, 20);
+  at($(".epub-reflow-translation"), 0, 150, 400, 40);
+  const stored = nearestBlock(pane, new DOMRect(410, 150, 80, 20))!;
+  expect(stored).toEqual({
+    blockId: "r",
+    side: "translation",
+    u: 1.025,
+    v: 0,
+    order: { chapter: 2, block: 5 },
+  });
+  // Reparsed: the paragraph's ID changed, its order did not.
+  for (const element of pane.querySelectorAll<HTMLElement>(
+    "[data-epub-order]",
+  )) {
+    if (element.dataset.epubBlock) element.dataset.epubBlock = "r2";
+    if (element.dataset.epubRun) element.dataset.epubRun = "r2";
+    if (element.dataset.translationBlock) {
+      element.dataset.translationBlock = "r2";
+      element.dataset.reflowBlock = "r2";
+    }
+  }
+  const found = resolveCardBlock(pane, stored)!;
+  expect([found.blockId, found.side, found.element]).toEqual([
+    "r2",
+    "translation",
+    $(".epub-reflow-translation"),
+  ]);
+});
+
+it("checks every block when the DOM order is not the visual order", () => {
+  // View 0–600: A near the top, B below the view, then C back inside it.
+  make(
+    `<p data-epub-block="a"></p><p data-epub-block="b"></p><p data-epub-block="c"></p>`,
+  );
+  const [a, b, c] = Array.from(pane.querySelectorAll("p"));
+  at(a!, 0, 20, 400, 100);
+  at(b!, 0, 800, 400, 100);
+  at(c!, 0, 400, 400, 100);
+  expect(nearestBlock(pane, new DOMRect(10, 410, 80, 20))!.blockId).toBe("c");
 });
