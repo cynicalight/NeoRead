@@ -517,7 +517,7 @@ it("lets a link exposed under the pointer keep a quick second click", () => {
   try {
     const host = document.createElement("div");
     host.innerHTML =
-      '<div class="page" data-page-number="2"><span>Text</span><a href="#ref">[1]</a></div>';
+      '<div class="page" data-page-number="2"><span>Text</span><a href="#ref">[1]</a><select></select></div>';
     const page = host.firstElementChild as HTMLElement;
     page.getBoundingClientRect = () => new DOMRect(10, 20, 1000, 1400);
     const action = vi.fn();
@@ -543,6 +543,10 @@ it("lets a link exposed under the pointer keep a quick second click", () => {
     click(page.querySelector("span")!, 1);
     vi.advanceTimersByTime(100);
     click(page.querySelector("a")!, 2);
+    vi.advanceTimersByTime(1000);
+    click(page.querySelector("span")!, 1);
+    vi.advanceTimersByTime(100);
+    click(page.querySelector("select")!, 2);
     expect(action).not.toHaveBeenCalled();
     layer.destroy();
   } finally {

@@ -23,7 +23,8 @@ import { ToolbarAim } from "../toolbar-aim";
 const blockSelector = "[data-epub-run], [data-epub-block], [data-reflow-block]";
 // Includes the toolbar's padding, which bridges the gap above the block.
 const blockActionTarget = "[data-block-action], .block-actions";
-const controlTarget = "a,button,input,textarea";
+const controlTarget =
+  "a, button, input, select, textarea, [role=button], [contenteditable=true]";
 // Breathing room around the text, like the margin of a parsed PDF block.
 const padX = 8,
   padY = 4;

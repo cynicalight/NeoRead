@@ -70,7 +70,8 @@ export function referenceBlock(
   if (location.x !== undefined && location.y !== undefined)
     return hitBlock(blocks, location.page, location.x, location.y);
 }
-const controlTarget = "a, button, input, [role=button]";
+const controlTarget =
+  "a, button, input, select, textarea, [role=button], [contenteditable=true]";
 // Pointer observation leaves the PDF text and links as the event targets.
 export class PDFBlockOverlay {
   private blocks: PDFBlock[] = [];
