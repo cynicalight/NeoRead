@@ -260,7 +260,11 @@ it("writes a quoted chat question and its answer as one note on the quote", () =
       createdAt: "",
     }),
   ).toBeUndefined();
-  expect(chatAnswerNote(" Why? ", "Because.\n")).toBe(
-    "**问：** Why?\n\n**AI 答：**\n\nBecause.",
+  expect(chatAnswerNote(" Why? ", "Because.\n\nSecond paragraph.\n")).toBe(
+    "**Q**: Why?\n\n**A**: Because.\n\nSecond paragraph.",
+  );
+  // An answer that opens with a list keeps it a list below the label.
+  expect(chatAnswerNote("Why?", "- one\n- two")).toBe(
+    "**Q**: Why?\n\n**A**:\n\n- one\n- two",
   );
 });

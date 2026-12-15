@@ -47,7 +47,10 @@ export function quotedSelection(question: Message) {
 
 /** One quoted question and its answer, written as a single note. */
 export function chatAnswerNote(question: string, answer: string) {
-  return `**${t("问：")}** ${question.trim()}\n\n**${t("AI 答：")}**\n\n${answer.trim()}`;
+  const text = answer.trim();
+  // A leading heading, list, quote, table or code block keeps its own block.
+  const block = /^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```|~~~|\$\$)/.test(text);
+  return `**Q**: ${question.trim()}\n\n**A**:${block ? "\n\n" : " "}${text}`;
 }
 
 export function applySavedAnnotation(
