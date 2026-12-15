@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 import { Slider } from "@neoread/ui/components/slider";
 import { Switch } from "@neoread/ui/components/switch";
-import { FormulaSettings } from "./FormulaSettings";
+import { ConcurrencySettings, OriginalImageSettings } from "./FormulaSettings";
 import { GPUSettings } from "./GPUSettings";
 import { HighlightColorsEditor } from "./HighlightColorsEditor";
 import { OCRSettings } from "./OCRSettings";
@@ -88,19 +88,17 @@ export function ReadingSettings({ open }: { open: boolean }) {
         <HighlightColorsEditor />
       </section>
       <section
-        id="settings-reading-interaction"
+        id="settings-reading-interface"
         className="space-y-4"
         data-settings-block
       >
-        <h3 className="text-sm font-medium">{t("阅读交互")}</h3>
+        <h3 className="text-sm font-medium">{t("阅读界面")}</h3>
         <div className="flex items-center justify-between gap-4 text-sm">
-          <span>{t("阅读模式仅显示图标")}</span>
+          <span>{t("点击段落聚焦")}</span>
           <Switch
-            aria-label={t("阅读模式仅显示图标")}
-            checked={theme.readingModeIconsOnly !== false}
-            onCheckedChange={(checked) =>
-              setTheme({ readingModeIconsOnly: checked })
-            }
+            aria-label={t("点击段落聚焦")}
+            checked={theme.blockFocus !== false}
+            onCheckedChange={(checked) => setTheme({ blockFocus: checked })}
           />
         </div>
         <div className="flex items-center justify-between gap-4 text-sm">
@@ -111,6 +109,25 @@ export function ReadingSettings({ open }: { open: boolean }) {
             onCheckedChange={(checked) => setTheme({ sourceReflow: checked })}
           />
         </div>
+        <div className="flex items-center justify-between gap-4 text-sm">
+          <span>{t("阅读模式仅显示图标")}</span>
+          <Switch
+            aria-label={t("阅读模式仅显示图标")}
+            checked={theme.readingModeIconsOnly !== false}
+            onCheckedChange={(checked) =>
+              setTheme({ readingModeIconsOnly: checked })
+            }
+          />
+        </div>
+      </section>
+      <section
+        id="settings-translation-display"
+        className="space-y-4"
+        data-settings-block
+      >
+        <h3 className="text-sm font-medium">
+          {t("译文", { context: "settings" })}
+        </h3>
         <div className="flex items-center justify-between gap-4 text-sm">
           <span>
             {t("悬停时对照原文和译文")}
@@ -126,20 +143,18 @@ export function ReadingSettings({ open }: { open: boolean }) {
             }
           />
         </div>
-        <div className="flex items-center justify-between gap-4 text-sm">
-          <span>{t("点击段落聚焦")}</span>
-          <Switch
-            aria-label={t("点击段落聚焦")}
-            checked={theme.blockFocus !== false}
-            onCheckedChange={(checked) => setTheme({ blockFocus: checked })}
-          />
-        </div>
+        <OriginalImageSettings theme={theme} setTheme={setTheme} />
       </section>
-      <OCRSettings open={open} />
-      <GPUSettings open={open} />
-      <div id="settings-formula" data-settings-block>
-        <FormulaSettings theme={theme} setTheme={setTheme} />
-      </div>
+      <section
+        id="settings-processing"
+        className="space-y-4"
+        data-settings-block
+      >
+        <h3 className="text-sm font-medium">{t("文档处理")}</h3>
+        <OCRSettings open={open} />
+        <GPUSettings open={open} />
+        <ConcurrencySettings theme={theme} setTheme={setTheme} />
+      </section>
     </>
   );
 }

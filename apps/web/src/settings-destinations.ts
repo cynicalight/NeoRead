@@ -9,7 +9,7 @@ export const settingsTabs = [
 ] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
 
-/** Legacy keys a notification or notice can name; "ocr" and "gpu" are blocks inside 阅读. */
+/** Legacy keys a notification or notice can name; "ocr" and "gpu" are blocks inside 阅读 › 文档处理. */
 export const settingsSections = [...settingsTabs, "ocr", "gpu"] as const;
 export type SettingsSection = (typeof settingsSections)[number];
 
@@ -107,7 +107,8 @@ export const settingsDestinations: SettingsDestination[] = [
     get title() {
       return t("外观");
     },
-    keywords: "主题 theme 深浅色 配色 颜色 主题色 brand 动态效果 animation motion",
+    keywords:
+      "主题 theme 深浅色 配色 颜色 主题色 brand 动态效果 animation motion",
   },
   {
     id: "settings-primary-language",
@@ -137,12 +138,36 @@ export const settingsDestinations: SettingsDestination[] = [
       "annotation selection 右键 选中 浮窗 批注 透明度 划词 工具 tools 提问 复制 copy",
   },
   {
-    id: "settings-reading-interaction",
+    id: "settings-highlight-colors",
     tab: "reading",
     get title() {
-      return t("阅读交互");
+      return t("高亮颜色");
     },
-    keywords: "阅读模式 图标 icon 重排 reflow 悬停 hover 点击聚焦 focus",
+    keywords: "highlight 颜色 标注 高亮",
+  },
+  {
+    id: "settings-reading-interface",
+    tab: "reading",
+    get title() {
+      return t("阅读界面");
+    },
+    keywords: "阅读交互 阅读模式 图标 icon 重排 reflow 点击聚焦 focus",
+  },
+  {
+    id: "settings-translation-display",
+    tab: "reading",
+    get title() {
+      return t("译文", { context: "settings" });
+    },
+    keywords: "translation 悬停 hover 对照 公式 formula 表格 table 原图 image",
+  },
+  {
+    id: "settings-processing",
+    tab: "reading",
+    get title() {
+      return t("文档处理");
+    },
+    keywords: "processing 公式 表格 识别 翻译 并发 concurrency ocr gpu",
   },
   {
     id: "settings-ocr",
@@ -159,22 +184,6 @@ export const settingsDestinations: SettingsDestination[] = [
       return t("GPU 加速");
     },
     keywords: "gpu 显卡 加速 acceleration webgpu cpu 解析",
-  },
-  {
-    id: "settings-formula",
-    tab: "reading",
-    get title() {
-      return t("公式与表格识别");
-    },
-    keywords: "formula 公式 表格 table 转换 并发 concurrency 原图 image",
-  },
-  {
-    id: "settings-highlight-colors",
-    tab: "reading",
-    get title() {
-      return t("高亮颜色");
-    },
-    keywords: "highlight 颜色 标注 高亮",
   },
   {
     id: "settings-proxy",
