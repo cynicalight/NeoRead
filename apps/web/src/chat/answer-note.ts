@@ -12,6 +12,34 @@ import { chatMarkdownPlugins } from "./markdown-plugins";
 
 const syntax = unified().use(chatMarkdownPlugins).freeze().data();
 
+function parseMarkdown(body: string) {
+  return fromMarkdown(body, {
+    extensions: syntax.micromarkExtensions,
+    mdastExtensions: syntax.fromMarkdownExtensions,
+  });
+}
+
+export function endsWithAnswer(body: string, text: string) {
+  const existing = body.replace(/\r\n/g, "\n").replace(/\n[ \t\n]*$/, "");
+  const answer = text.replace(/\r\n/g, "\n");
+  if (existing === answer || existing.endsWith(`\n\n${answer}`)) return true;
+  if (
+    !existing.includes("$") ||
+    !["\\(", "\\[", "$"].some((marker) => answer.includes(marker))
+  )
+    return false;
+
+  // Milkdown rewrites chat math and Markdown delimiters on unrelated edits.
+  // Compare the trailing blocks without source offsets or rendered HTML.
+  const blocks = parseMarkdown(answer).children;
+  const tail = parseMarkdown(existing).children.slice(-blocks.length);
+  const key = (nodes: typeof blocks) =>
+    JSON.stringify(nodes, (name, value) =>
+      name === "position" || name === "data" ? undefined : value,
+    );
+  return blocks.length > 0 && key(tail) === key(blocks);
+}
+
 // Keep the original Markdown (including code, equations and web links) intact.
 // Use the chat renderer’s citation rules to append only sources the answer cites.
 export function answerNote(
@@ -46,10 +74,7 @@ export function answerNote(
     .replace(/^(?:[ \t]*\r?\n)+/, "")
     .replace(/\r?\n[ \t\r\n]*$/, "");
   if (!links.size) return body;
-  const tree = fromMarkdown(body, {
-    extensions: syntax.micromarkExtensions,
-    mdastExtensions: syntax.fromMarkdownExtensions,
-  });
+  const tree = parseMarkdown(body);
   remarkChatCitations({ sourceIds: [...links.keys()] })(tree);
   const cited = new Set<string>();
   visit(tree, "link", (node) => {

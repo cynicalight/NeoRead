@@ -2,6 +2,7 @@ import { t } from "./i18n";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
 import { reportDiagnostic } from "./diagnostics";
+import { endsWithAnswer } from "./chat/answer-note";
 import { diagnosticError } from "../../../packages/neoread-core/src/diagnostics";
 
 type NoteStatus = "loading" | "load-error" | "dirty" | "saving" | "saved";
@@ -118,10 +119,7 @@ class PaperNoteState {
     await this.load();
     if (this.discarded) throw new Error(t("论文已移除"));
     const { body } = this.snapshot;
-    // Editors can add a final newline. Compare without rewriting the draft.
-    const existing = body.replace(/\r\n/g, "\n").replace(/\n[ \t\n]*$/, "");
-    const answer = text.replace(/\r\n/g, "\n");
-    if (existing !== answer && !existing.endsWith(`\n\n${answer}`)) {
+    if (!endsWithAnswer(body, text)) {
       const next = body ? `${body}\n\n${text}` : text;
       // Match the server's Unicode code point limit before changing the draft.
       if ([...next].length > 100000)

@@ -545,6 +545,21 @@ it.each([
   expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, draft);
 });
 
+it.each([
+  "Value $x_2$",
+  "Changed $x_1$",
+  "Value `$x_1$`",
+  "Value [$x_1$](neoread://open?id=other)",
+  "Value $x_1$\n\nMore notes",
+])("appends a math answer when the draft ends in %j", async (draft) => {
+  const { entry, release } = await note();
+  entry.edit(draft);
+  const answer = "Value \\(x_1\\)";
+  await entry.append(answer);
+  release();
+  expect(entry.getSnapshot().body).toBe(draft + "\n\n" + answer);
+});
+
 it("waits for queued duplicate answers before merging papers", async () => {
   const master = await note();
   const duplicate = getPaperNote(`note-${++id}`);
