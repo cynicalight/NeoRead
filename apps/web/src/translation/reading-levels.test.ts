@@ -226,6 +226,32 @@ it("retains a terminal citation number and reads quotes saved before the boundar
   expect(quoteTranslation("parameters.", translation)).toBeUndefined();
 });
 
+it.each([
+  ["We use the metric [ ? ] is defined here.", "We use the metric [ ?"],
+  ["The distance is invariant [ ? ].", "The distance is invariant [ ?"],
+  ["A matrix (resp. B) and C (resp. D) align.", "D) align."],
+])("restores only verified old sentence boundaries in %s", (text, quote) => {
+  const tr = {
+    blockId: "p",
+    status: "complete" as const,
+    sourceHash: "s",
+    sentences: [{ source: text, target: "完整译句。" }],
+  };
+  const saved = { source: text, evidence: [quote] } as ReadingLevel;
+  const sentences = paperSentences(text);
+  expect(sentences).toEqual([text]);
+  expect(paragraphInsight(sentences, tr, saved).excerpts).toEqual([
+    "完整译句。",
+  ]);
+  expect(
+    paragraphInsight(sentences, tr, {
+      ...saved,
+      evidence: [quote.slice(1)],
+    }).excerpts,
+  ).toEqual([]);
+  expect(paragraphInsight([text, text], tr, saved).excerpts).toEqual([]);
+});
+
 it("reselects local excerpts on verified translation boundaries only", () => {
   const sentences = ["We propose a scheme. ", "The cost is low. "];
   const tr = {

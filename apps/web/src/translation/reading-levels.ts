@@ -11,6 +11,10 @@ export type Detail = "full" | "brief" | "key" | "point" | "topic";
 
 /** Keep the exact substrings, including spaces, for server-side source verification. */
 export function paperSentences(text: string) {
+  return splitPaperSentences(text, false);
+}
+
+function splitPaperSentences(text: string, legacy: boolean) {
   const parts: string[] = [];
   let pending = "";
   for (const { source } of segmentSentences(text)) {
@@ -20,6 +24,9 @@ export function paperSentences(text: string) {
       (/\b(?:figs?|eqs?|refs?|secs?|dr|prof|et al|e\.g|i\.e|[A-Z])\.\s*$/i.test(
         previous,
       ) ||
+        (!legacy &&
+          (/\bresp\.\s*$/i.test(previous) ||
+            (/\[\s*[?？]\s*$/.test(previous) && /^\s*\]/.test(source)))) ||
         (/\d\s*\.\s*$/.test(previous) && /^\s*\d/.test(source)) ||
         (previous.match(/(?<!\\)\$/g)?.length ?? 0) % 2 === 1 ||
         !source.trim())
@@ -328,6 +335,15 @@ export function paragraphInsight(
     const last = sentences.at(-1)!.trim();
     if (last.startsWith(quote) && /^\s+\d{1,2}$/.test(last.slice(quote.length)))
       return quoteTranslation(last, translation);
+    // A saved fragment must match a former split exactly and identify one
+    // repaired sentence. Never infer a translation from a substring alone.
+    const matches = sentences.filter(
+      (s) =>
+        s.includes(quote) &&
+        s.trim() !== quote &&
+        splitPaperSentences(s, true).some((part) => part.trim() === quote),
+    );
+    if (matches.length === 1) return quoteTranslation(matches[0], translation);
   };
   if (
     !ai &&
