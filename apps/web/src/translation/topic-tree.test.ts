@@ -2,7 +2,13 @@ import { expect, it } from "vitest";
 import type { PDFBlock, TOCItem } from "@neoread/core";
 import example from "../../../server/internal/neoread/example-paper/analysis/manifest.json";
 import { levelParagraphs, withoutPreprintStamp } from "./reading-levels";
-import { topicTree, topicLayout, topicLabel } from "./topic-tree";
+import {
+  topicTree,
+  topicLayout,
+  topicLabel,
+  topicPath,
+  type TopicNode,
+} from "./topic-tree";
 
 function block(id: string, text: string, label = "text", page = 1): PDFBlock {
   return {
@@ -29,18 +35,44 @@ it("keeps the paper in reading order including nested sections, figures and form
   expect(attention.children.some((n) => n.label?.startsWith("3.2.1 "))).toBe(
     true,
   );
-  const all = topicLayout(roots, new Set(example.blocks.map((b) => b.id)));
-  const ids = all.nodes
-    .filter((n) => n.node.kind === "paragraph")
-    .map((n) => n.node.id);
+  function flatten(node: TopicNode): TopicNode[] {
+    return [node, ...node.children.flatMap(flatten)];
+  }
+  const all = roots.flatMap(flatten);
+  const ids = all.filter((n) => n.kind === "paragraph").map((n) => n.id);
   expect(ids).toEqual(Array.from(paragraphs.keys()));
-  expect(all.nodes.some((n) => n.node.block.label === "display_formula")).toBe(
-    true,
-  );
-  expect(new Set(all.nodes.map((n) => n.node.id)).size).toBe(all.nodes.length);
-  const collapsed = topicLayout(roots, new Set());
+  expect(all.some((n) => n.block.label === "display_formula")).toBe(true);
+  expect(new Set(all.map((n) => n.id)).size).toBe(all.length);
+  const collapsed = topicLayout(roots, new Map());
   expect(collapsed.nodes.length).toBe(roots.length);
-  expect(collapsed.height).toBeLessThan(all.height);
+  for (const node of all) {
+    const path = topicPath(roots, node.id)!;
+    const layout = topicLayout(roots, path);
+    expect(layout.nodes.some((slot) => slot.node === node)).toBe(true);
+    if (path.size)
+      expect(layout.height).toBeGreaterThanOrEqual(collapsed.height);
+  }
+});
+it("bounds long branches and reveals the exact group for a distant paragraph", () => {
+  const body = Array.from({ length: 51 }, (_, i) =>
+    block("b" + i, "Paragraph " + i),
+  );
+  const blocks = [block("c", "3 Proofs", "paragraph_title"), ...body];
+  const tree = topicTree(blocks, [], levelParagraphs(blocks));
+  const path = topicPath(tree, "b50")!;
+  const last = topicLayout(tree, path);
+  expect(last.pagers[0]).toMatchObject({ page: 7, total: 8 });
+  expect(last.nodes.at(-1)?.node.id).toBe("b50");
+  const ids = [];
+  for (let i = 0; i < 8; i++) {
+    const group = topicLayout(tree, new Map([["c", i]]));
+    const children = group.nodes.slice(1);
+    expect(children.length).toBeLessThanOrEqual(7);
+    expect(children.length).toBeGreaterThanOrEqual(3);
+    ids.push(...children.map((n) => n.node.id));
+  }
+  expect(ids).toEqual(body.map((b) => b.id));
+  expect(topicPath(tree, "deleted")).toBeUndefined();
 });
 it("groups appendices even with a flat PDF outline and keeps their real jump targets", () => {
   const blocks = [
@@ -96,6 +128,15 @@ it("uses the claim when local extraction only finds an isolated Chinese word", (
     "对于 GPT-3，我们使用 96 个 GPU 进行微调",
   );
   expect(topicLabel("T4", "我们在 T4 上观察到加速。")).toBe("T4");
+  expect(
+    topicLabel(
+      "最广泛的架构",
+      "Transformer 模型 [82] 已成为应用中使用最广泛的架构。",
+    ),
+  ).toBe("Transformer 模型已成为应用中使用最广泛的架构");
+  expect(
+    topicLabel("中的 · 理论 · 结果", "[4] 中的理论结果表明，方法有效。"),
+  ).toBe("[4] 中的理论结果表明，方法有效");
 });
 
 it("keeps the scientific clause when a local topic only matched arXiv metadata", () => {

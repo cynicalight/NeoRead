@@ -210,6 +210,10 @@ export function PaperLevelsView({
   );
   const canSwitch = !nativeLanguage && (translated || levels.saved.size > 0);
   const target = canSwitch && !original;
+  const aiAction = (levels.busy === "generating" ||
+    (levels.paragraphs.size > 0 && (target || !canSwitch))) && (
+    <LevelAI levels={levels} currentBlock={currentBlock} inMap={mapOpen} />
+  );
   const matches = useMemo(
     () => new Map(searchResults.map((r) => [r.blockId, r.side])),
     [searchResults],
@@ -232,6 +236,7 @@ export function PaperLevelsView({
             saved={!original || nativeLanguage ? levels.saved : undefined}
             current={currentBlock()}
             position={mapPosition}
+            aiAction={aiAction}
             onClose={closeMap}
             onVisit={(block) => {
               flushSync(() => {
@@ -249,7 +254,7 @@ export function PaperLevelsView({
           <ReadingLevels
             levels={levels}
             openMap={blocks.length ? () => setMapOpen(true) : undefined}
-            currentBlock={currentBlock}
+            aiAction={!mapOpen && aiAction}
             change={change}
             target={target}
             comparing={comparing}
@@ -411,10 +416,95 @@ export function PaperLevelsView({
   );
 }
 
+function LevelAI({
+  levels,
+  currentBlock,
+  inMap,
+}: {
+  levels: ReturnType<typeof useReadingLevels>;
+  currentBlock: () => string | undefined;
+  inMap: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const { paragraphs, remaining, busy, error } = levels;
+  const count = paragraphs.size - remaining;
+  const generating = busy === "generating";
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            size="xs"
+            variant="ghost"
+            className="level-ai"
+            aria-label={t("AI 提炼")}
+          />
+        }
+      >
+        {generating ? (
+          <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+        ) : error ? (
+          <TriangleAlert />
+        ) : !remaining ? (
+          <Check />
+        ) : (
+          <Sparkles />
+        )}
+        <span>
+          {(generating || (inMap && count > 0)) && paragraphs.size
+            ? (inMap ? "AI " : "") + count + "/" + paragraphs.size
+            : t("AI 提炼")}
+        </span>
+      </PopoverTrigger>
+      <PopoverContent side="bottom" sideOffset={12} className="p-4" align="end">
+        <PopoverTitle>
+          {t("AI 提炼")} ·{" "}
+          {t("{{count}} / {{total}} 段", {
+            count,
+            total: paragraphs.size,
+          })}
+        </PopoverTitle>
+        <PopoverDescription>
+          {remaining
+            ? t(
+                "本地摘录可离线阅读。开始后会分批将正文发送给已配置的文字模型，提炼要点并标出依据。",
+              )
+            : t("所有段落均已提炼，可随时展开核对原句")}
+        </PopoverDescription>
+        {!!error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        {generating ? (
+          <Button size="sm" variant="outline" onClick={levels.stop}>
+            <Square />
+            {t("停止提炼")}
+          </Button>
+        ) : (
+          !!remaining && (
+            <Button
+              size="sm"
+              disabled={!!busy}
+              onClick={() => {
+                setOpen(false);
+                void levels.generate(currentBlock());
+              }}
+            >
+              <Sparkles />
+              {count ? t("继续提炼") : t("开始提炼")}
+            </Button>
+          )
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function ReadingLevels({
   levels,
   openMap,
-  currentBlock,
+  aiAction,
   target,
   change,
   toggleLanguage,
@@ -425,13 +515,12 @@ function ReadingLevels({
   toggleCompare: () => void;
   levels: ReturnType<typeof useReadingLevels>;
   openMap?: () => void;
-  currentBlock: () => string | undefined;
+  aiAction: ReactNode;
   target: boolean;
   change: (detail: Detail) => void;
   toggleLanguage?: () => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const { detail, paragraphs, remaining, busy, error } = levels;
+  const { detail } = levels;
   const labels = {
     full: t("全文"),
     brief: t("简述"),
@@ -440,8 +529,6 @@ function ReadingLevels({
     topic: t("主题"),
   };
   const compareLabel = comparing ? t("关闭原文对照") : t("对照原文");
-  const count = paragraphs.size - remaining;
-  const generating = busy === "generating";
   const drag = useRef<number | null>(null);
   return (
     <div className="reading-levels">
@@ -546,82 +633,7 @@ function ReadingLevels({
             <span>{t("思维导图")}</span>
           </Button>
         )}
-        {(generating ||
-          (paragraphs.size > 0 && (target || !toggleLanguage))) && (
-          <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger
-              render={
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  className="level-ai"
-                  aria-label={t("AI 提炼")}
-                />
-              }
-            >
-              {generating ? (
-                <LoaderCircle className="animate-spin motion-reduce:animate-none" />
-              ) : error ? (
-                <TriangleAlert />
-              ) : !remaining ? (
-                <Check />
-              ) : (
-                <Sparkles />
-              )}
-              <span>
-                {generating && paragraphs.size
-                  ? count + "/" + paragraphs.size
-                  : t("AI 提炼")}
-              </span>
-            </PopoverTrigger>
-            <PopoverContent
-              side="top"
-              sideOffset={12}
-              className="p-4"
-              align="end"
-            >
-              <PopoverTitle>
-                {t("AI 提炼")} ·{" "}
-                {t("{{count}} / {{total}} 段", {
-                  count,
-                  total: paragraphs.size,
-                })}
-              </PopoverTitle>
-              <PopoverDescription>
-                {remaining
-                  ? t(
-                      "本地摘录可离线阅读。开始后会分批将正文发送给已配置的文字模型，提炼要点并标出依据。",
-                    )
-                  : t("所有段落均已提炼，可随时展开核对原句")}
-              </PopoverDescription>
-              {!!error && (
-                <p role="alert" className="text-sm text-destructive">
-                  {error}
-                </p>
-              )}
-              {generating ? (
-                <Button size="sm" variant="outline" onClick={levels.stop}>
-                  <Square />
-                  {t("停止提炼")}
-                </Button>
-              ) : (
-                !!remaining && (
-                  <Button
-                    size="sm"
-                    disabled={!!busy}
-                    onClick={() => {
-                      setOpen(false);
-                      void levels.generate(currentBlock());
-                    }}
-                  >
-                    <Sparkles />
-                    {count ? t("继续提炼") : t("开始提炼")}
-                  </Button>
-                )
-              )}
-            </PopoverContent>
-          </Popover>
-        )}
+        {aiAction}
       </div>
       {detail !== "full" && detail !== "brief" && (
         <div className="level-legend">

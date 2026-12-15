@@ -42,7 +42,7 @@
 .paper-map header button {
   font-size: 12px;
 }
-@container (max-width: 410px) {
+@container (max-width: 540px) {
   .paper-map header strong {
     display: none;
   }
@@ -192,12 +192,66 @@
   padding: 4px 8px;
   background: var(--background);
 }
+.map-leaf[data-asset] {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.map-takeaway {
+  display: none;
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.map-graph[data-density="detail"] .map-takeaway {
+  display: block;
+}
+.map-graph[data-density="overview"] .map-leaf > span {
+  -webkit-line-clamp: 1;
+}
+.map-graph[data-density="overview"] .map-leaf small {
+  display: none;
+}
+.map-graph .map-node[data-muted]:not(:hover, :focus-within),
+.map-pager[data-muted]:not(:hover, :focus-within) {
+  opacity: 0.64;
+}
+.map-graph path[data-muted] {
+  opacity: 0.21;
+}
+.map-pager {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  margin-left: 6px;
+  gap: 5px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: var(--background);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px;
+}
+.map-pager button {
+  border-radius: 50%;
+}
 .map-leaf i {
   flex: none;
 }
 .map-leaf small {
+  display: flex;
+  gap: 4px;
+  align-items: center;
   color: var(--muted-foreground);
   font-weight: 400;
+}
+.map-leaf small svg {
+  width: 12px;
+  height: 12px;
+  color: var(--branch);
 }
 .map-node button:hover,
 .map-node [aria-current] {
@@ -230,15 +284,22 @@
   :root:not([data-reduced-motion="true"]) .paper-map {
     animation: map-in 0.18s ease-out;
     & .map-node {
-      transition: transform 240ms cubic-bezier(0.22, 0.82, 0.28, 1);
+      transition:
+        transform 240ms cubic-bezier(0.22, 0.82, 0.28, 1),
+        opacity 170ms ease;
       animation: map-in 200ms ease-out;
     }
     & .map-graph path {
-      transition: d 240ms cubic-bezier(0.22, 0.82, 0.28, 1);
+      transition:
+        d 240ms cubic-bezier(0.22, 0.82, 0.28, 1),
+        opacity 170ms ease;
       animation: map-in 200ms ease-out;
     }
     & .map-title {
       transition: top 240ms cubic-bezier(0.22, 0.82, 0.28, 1);
+    }
+    & .map-pager {
+      animation: map-in 200ms ease-out;
     }
     & .map-section svg {
       transition: transform 0.18s ease;

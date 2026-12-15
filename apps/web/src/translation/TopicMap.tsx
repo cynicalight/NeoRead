@@ -3,12 +3,14 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
 import {
   ArrowLeft,
   BookOpen,
+  ChevronLeft,
   ChevronRight,
   ChevronsDownUp,
   FileImage,
@@ -18,6 +20,7 @@ import {
   Network,
   Plus,
   Sigma,
+  Sparkles,
   Table2,
 } from "lucide-react";
 import type { PDFBlock, TOCItem, TranslationBlock } from "@neoread/core";
@@ -41,25 +44,19 @@ import { paragraphInsight } from "./reading-levels";
 import {
   topicLabel,
   topicLayout,
+  topicPath,
   topicTree,
   type TopicNode,
 } from "./topic-tree";
 import "./topic-map.css";
 
 export interface TopicPosition {
-  open: Set<string>;
+  open: Map<string, number>;
+  current?: string;
+  focus?: number;
   zoom: number;
   left: number;
   top: number;
-}
-
-function pathTo(nodes: TopicNode[], id?: string): string[] | undefined {
-  if (!id) return;
-  for (const node of nodes) {
-    if (node.id === id) return [];
-    const path = pathTo(node.children, id);
-    if (path) return [node.id, ...path];
-  }
 }
 
 function Topic({
@@ -91,6 +88,10 @@ function Topic({
         : FileImage;
   const label =
     ai?.topic ?? (info ? topicLabel(info.subject, info.point) : node.label);
+  const detail =
+    info?.point && info.point !== label && info.subject === label
+      ? info.point
+      : undefined;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -102,19 +103,24 @@ function Topic({
             className="map-leaf"
             aria-current={current ? "location" : undefined}
             data-role={info?.role}
+            data-asset={!info || undefined}
             onClick={visit}
           />
         }
       >
         {info ? <i className="level-dot" /> : <Icon />}
-        <span>{label}</span>
-        <small>{t("第 {{page}} 页", { page: block.page })}</small>
+        <span>
+          {label}
+          {detail && <span className="map-takeaway">{detail}</span>}
+        </span>
+        <small>
+          {ai && <Sparkles aria-label="AI" />}
+          {t("第 {{page}} 页", { page: block.page })}
+        </small>
       </TooltipTrigger>
       <TooltipContent className="max-w-80 flex-col items-start gap-1 px-3 py-2 leading-relaxed">
         <strong className="line-clamp-5">{label}</strong>
-        {info?.point && info.point !== label && info.subject === label && (
-          <span className="line-clamp-6">{info.point}</span>
-        )}
+        {detail && <span className="line-clamp-6">{detail}</span>}
         <span className="opacity-75">
           {info && (ai ? "AI" : t("本地摘录"))}{" "}
           {t("第 {{page}} 页", { page: block.page })}
@@ -131,6 +137,7 @@ export function TopicMap({
   paragraphs,
   translations,
   saved,
+  aiAction,
   current,
   position,
   onClose,
@@ -142,6 +149,7 @@ export function TopicMap({
   paragraphs: Map<string, ReadingLevelParagraph>;
   translations?: Map<string, TranslationBlock>;
   saved?: Map<string, ReadingLevel>;
+  aiAction?: ReactNode;
   current?: string;
   position: RefObject<TopicPosition | undefined>;
   onClose: () => void;
@@ -156,17 +164,22 @@ export function TopicMap({
     (heading &&
       (translatedText(translations?.get(heading.id)) || heading.text)) ||
     title;
+  const resume =
+    position.current?.current === current ? position.current : undefined;
   const [open, setOpen] = useState(() => {
-    if (position.current) return position.current.open;
-    const path = pathTo(roots, current);
-    if (path?.length && path[0] !== roots[0]?.id) return new Set(path);
-    const opening = roots
-      .slice(0, 2)
-      .filter((n) => n.children.length > 0 && n.children.length <= 7);
-    return new Set([...(path ?? []), ...opening.map((n) => n.id)]);
+    if (resume) return resume.open;
+    const path = topicPath(roots, current) ?? new Map<string, number>();
+    if (path.size && !path.has(roots[0]?.id)) return path;
+    const heading = roots.find((node) => node.id === current);
+    if (heading?.children.length) return path.set(heading.id, 0);
+    for (const node of roots.slice(0, 2)) {
+      if (node.children.length && !path.has(node.id)) path.set(node.id, 0);
+    }
+    return path;
   });
+  const [focus, setFocus] = useState(resume?.focus);
   const layout = useMemo(() => topicLayout(roots, open), [roots, open]);
-  const toggled = useRef<string>(undefined);
+  const toggled = useRef<{ id: string; y: number }>(undefined);
   const view = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
@@ -181,7 +194,7 @@ export function TopicMap({
     );
   const remember = () => {
     const { scrollLeft: left, scrollTop: top } = view.current!;
-    position.current = { left, top, open, zoom };
+    position.current = { left, top, open, zoom, current, focus };
   };
   function resize(next: number, x?: number, y?: number) {
     const host = view.current!,
@@ -207,14 +220,18 @@ export function TopicMap({
   useLayoutEffect(() => {
     const host = view.current!;
     host.focus({ preventScroll: true });
-    if (position.current) {
-      host.scrollLeft = position.current.left;
-      host.scrollTop = position.current.top;
+    if (resume) {
+      host.scrollLeft = resume.left;
+      host.scrollTop = resume.top;
     } else {
       // Fit a whole three-column tree on smaller windows. Tall papers can
       // scroll vertically instead of reducing every label to a few pixels.
       setZoom(
-        Math.min(Math.max(0.7, host.clientWidth / width), Math.max(0.8, fit())),
+        position.current?.zoom ??
+          Math.min(
+            Math.max(0.7, host.clientWidth / width),
+            Math.max(0.8, fit()),
+          ),
       );
       host
         .querySelector<HTMLElement>("[aria-current]")
@@ -237,20 +254,27 @@ export function TopicMap({
     host.addEventListener("wheel", wheel, { passive: false });
     return () => host.removeEventListener("wheel", wheel);
   }, []);
-  function toggle(node: TopicNode) {
-    const next = new Set(open);
-    const expanding = !next.delete(node.id);
-    if (expanding) next.add(node.id);
-    toggled.current = node.id;
+  function changeBranch(node: TopicNode, branch: number, page?: number) {
+    const next = new Map(open);
+    if (page === undefined) next.delete(node.id);
+    else next.set(node.id, page);
+    const slot = layout.nodes.find((n) => n.node === node)!;
+    toggled.current = {
+      id: node.id,
+      y: slot.y * zoom - view.current!.scrollTop,
+    };
+    setFocus(next.has(roots[branch].id) ? branch : undefined);
     setOpen(next);
   }
   useLayoutEffect(() => {
-    if (!toggled.current) return;
-    const slot = layout.nodes.find((n) => n.node.id === toggled.current);
+    const anchor = toggled.current;
+    if (!anchor) return;
+    const slot = layout.nodes.find((n) => n.node.id === anchor.id);
     toggled.current = undefined;
     const host = view.current!;
     if (!slot) return;
-    // Keep a deep branch and its new column in reach, including on narrow panes.
+    // Pin the clicked heading while the rest of a long tree moves around it.
+    host.scrollTop = slot.y * zoom - anchor.y;
     const top = (slot.y + 40) * zoom;
     if (
       top < host.scrollTop + 28 ||
@@ -264,8 +288,15 @@ export function TopicMap({
     else if (left < host.scrollLeft) host.scrollLeft = left - 16;
   }, [layout, open, zoom]);
   function locate() {
-    const path = pathTo(roots, current);
-    if (path) flushSync(() => setOpen(new Set([...open, ...path])));
+    const path = topicPath(roots, current);
+    if (path)
+      flushSync(() => {
+        setOpen(new Map([...open, ...path]));
+        const branch = roots.findIndex(
+          (n) => path.has(n.id) || n.id === current,
+        );
+        setFocus(branch < 0 ? undefined : branch);
+      });
     const el =
       view.current!.querySelector<HTMLElement>("[aria-current]") ??
       canvas.current!.querySelector<HTMLElement>(".map-title");
@@ -298,6 +329,7 @@ export function TopicMap({
           {t("思维导图")}
         </strong>
         <div>
+          {aiAction}
           <Button
             variant="ghost"
             size="icon-sm"
@@ -313,7 +345,10 @@ export function TopicMap({
             aria-label={t("收起全部")}
             title={t("收起全部")}
             disabled={!open.size}
-            onClick={() => setOpen(new Set())}
+            onClick={() => {
+              setOpen(new Map());
+              setFocus(undefined);
+            }}
           >
             <ChevronsDownUp />
           </Button>
@@ -358,6 +393,9 @@ export function TopicMap({
           >
             <div
               className="map-graph"
+              data-density={
+                zoom < 0.75 ? "overview" : zoom >= 1.15 ? "detail" : undefined
+              }
               style={{ top: (height - layout.height) / 2 }}
             >
               <svg aria-hidden width={layout.width} height={layout.height}>
@@ -369,6 +407,9 @@ export function TopicMap({
                     <path
                       key={node.id}
                       data-branch={branch % 6}
+                      data-muted={
+                        (focus !== undefined && focus !== branch) || undefined
+                      }
                       d={["M", px, py, "C", mid, py, mid, y, x, y].join(" ")}
                     />
                   );
@@ -393,6 +434,9 @@ export function TopicMap({
                     className="map-node"
                     key={node.id}
                     data-branch={branch % 6}
+                    data-muted={
+                      (focus !== undefined && focus !== branch) || undefined
+                    }
                     style={{ transform: "translate(" + x + "px," + y + "px)" }}
                   >
                     {node.kind === "section" ? (
@@ -409,7 +453,7 @@ export function TopicMap({
                         }
                         onClick={() => {
                           if (!node.children.length) return visit();
-                          toggle(node);
+                          changeBranch(node, branch, expanded ? undefined : 0);
                         }}
                       >
                         <span>{node.label}</span>
@@ -433,6 +477,40 @@ export function TopicMap({
                   </div>
                 );
               })}
+              {layout.pagers.map(({ node, branch, x, y, page, total }) => (
+                <div
+                  className="map-pager"
+                  key={node.id}
+                  data-muted={
+                    (focus !== undefined && focus !== branch) || undefined
+                  }
+                  style={{ left: x, top: y }}
+                  role="group"
+                  aria-label={node.label}
+                >
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={page === 0}
+                    aria-label={t("上一组")}
+                    onClick={() => changeBranch(node, branch, page - 1)}
+                  >
+                    <ChevronLeft />
+                  </Button>
+                  <span aria-live="polite">
+                    {page + 1} / {total}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={page + 1 >= total}
+                    aria-label={t("下一组")}
+                    onClick={() => changeBranch(node, branch, page + 1)}
+                  >
+                    <ChevronRight />
+                  </Button>
+                </div>
+              ))}
             </div>
           </div>
         </div>

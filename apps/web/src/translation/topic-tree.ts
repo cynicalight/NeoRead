@@ -153,18 +153,48 @@ export function topicLabel(subject: string, point: string) {
   const useExcerpt =
     subject.includes(" · ") ||
     /^arXiv\b/i.test(subject) ||
+    /^(?:的|和|最.+的)|时$/u.test(subject) ||
     /^\p{Script=Han}{1,2}$/u.test(subject);
   if (!point || !useExcerpt) return subject;
   const excerpt = point
-    .replace(/\s*\[\d+(?:[–,\s-]+\d+)*\]\s*/g, " ")
+    // A leading citation may be the subject of a claim.
+    .replace(/(?<=\S)\s*\[\d+(?:[–,\s-]+\d+)*\]\s*/g, " ")
     .replace(/(?<=\p{Script=Han}) +(?=\p{Script=Han})/gu, "")
     .replace(/^[\s•]+|[。.\s]+$/g, "");
   return excerpt || subject;
 }
 
+// Split in reading order into evenly sized groups, so eight items become 4+4.
+const groupCount = (node: TopicNode) => Math.ceil(node.children.length / 7);
+
+/** Each expanded ancestor stores the group containing the next node. */
+export function topicPath(roots: TopicNode[], id?: string) {
+  if (!id) return;
+  const path = new Map<string, number>();
+  function find(node: TopicNode): boolean {
+    if (node.id === id) return true;
+    const index = node.children.findIndex(find);
+    if (index < 0) return false;
+    path.set(
+      node.id,
+      Math.floor((index * groupCount(node)) / node.children.length),
+    );
+    return true;
+  }
+  return roots.some(find) ? path : undefined;
+}
+
 // One slot per visible leaf. Branches meet midway between the first and last
 // child. Collapsed sections cost one slot, regardless of the paper's length.
-export function topicLayout(roots: TopicNode[], open: Set<string>) {
+export function topicLayout(roots: TopicNode[], open: Map<string, number>) {
+  const pagers: {
+    node: TopicNode;
+    page: number;
+    total: number;
+    branch: number;
+    x: number;
+    y: number;
+  }[] = [];
   const nodes: {
     node: TopicNode;
     x: number;
@@ -185,10 +215,18 @@ export function topicLayout(roots: TopicNode[], open: Set<string>) {
     nodes.push(slot);
     width = Math.max(width, x + (node.kind === "section" ? 212 : 254));
     if (node.children.length && open.has(node.id)) {
-      const ys = node.children.map((child) =>
-        place(child, branch, depth + 1, node),
-      );
+      const total = groupCount(node);
+      const page = Math.min(open.get(node.id)!, total - 1);
+      const boundary = (i: number) =>
+        Math.ceil((i * node.children.length) / total);
+      const ys = node.children
+        .slice(boundary(page), boundary(page + 1))
+        .map((child) => place(child, branch, depth + 1, node));
       slot.y = (ys[0] + ys.at(-1)!) / 2;
+      if (total > 1) {
+        pagers.push({ node, page, total, branch, x: x + 268, y: cursor + 2 });
+        cursor += 38;
+      }
     } else {
       slot.y = cursor + 26;
       cursor += 52;
@@ -198,6 +236,7 @@ export function topicLayout(roots: TopicNode[], open: Set<string>) {
   const centers = roots.map((n, i) => place(n, i, 0));
   return {
     nodes,
+    pagers,
     width,
     height: cursor,
     center: centers.length ? (centers[0] + centers.at(-1)!) / 2 : 0,

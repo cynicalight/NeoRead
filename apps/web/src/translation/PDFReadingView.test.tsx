@@ -2689,6 +2689,7 @@ const levelExample: ReadingLevel = {
 async function renderFoldablePaper(
   searchResults: SearchResult[] = [],
   mode: ReadingMode = "levels",
+  extra = 0,
 ) {
   const bounds = { x: 0.1, y: 0.25, width: 0.7, height: 0.2 };
   await act(async () =>
@@ -2712,6 +2713,13 @@ async function renderFoldablePaper(
             text: "A second paragraph. Some other text.",
             bounds: { ...bounds, y: 0.65 },
           },
+          ...Array.from({ length: extra }, (_, i) => ({
+            id: "p1-b" + (i + 3),
+            page: 1,
+            label: "text" as const,
+            text: "More evidence " + (i + 3) + ".",
+            bounds,
+          })),
         ]}
         searchResults={searchResults}
         events={events}
@@ -2940,6 +2948,29 @@ it("shows the original PDF beside the active layer and follows the paragraph wit
   expect(fixture.mounts).toBe(mounts);
 });
 
+it("pages a long branch, opens the exact paragraph and restores its group", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper([], "levels", 9);
+  await click("思维导图");
+  const leaves = () => host.querySelectorAll<HTMLButtonElement>(".map-leaf");
+  expect(leaves().length).toBe(6);
+  await click("下一组");
+  expect(leaves().length).toBe(5);
+  expect(host.querySelector(".map-pager")?.textContent).toBe("2 / 2");
+  await act(async () => leaves()[4].click());
+  expect(
+    host
+      .querySelector("[data-map-destination]")
+      ?.getAttribute("data-reflow-block"),
+  ).toBe("p1-b11");
+  await click("思维导图");
+  expect(host.querySelector(".map-pager")?.textContent).toBe("2 / 2");
+  await click("上一组");
+  await click("定位阅读位置");
+  expect(host.querySelector(".map-pager")?.textContent).toBe("2 / 2");
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+});
+
 it("reopens a topic at Key, preserving the map and the original PDF adapter", async () => {
   vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
   await renderFoldablePaper();
@@ -2949,6 +2980,13 @@ it("reopens a topic at Key, preserving the map and the original PDF adapter", as
   const section = () => host.querySelector<HTMLButtonElement>(".map-section")!;
   const leaf = () => host.querySelector<HTMLButtonElement>(".map-leaf");
   expect(leaf()?.textContent).toContain(levelExample.topic);
+  expect(host.querySelector(".paper-map .level-ai")?.textContent).toContain(
+    "AI 1/2",
+  );
+  await click("AI 提炼");
+  expect(document.body.textContent).toContain("继续提炼");
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+  await click("AI 提炼");
   await click("放大");
   const scale = host.querySelector(".map-zoom")?.textContent;
   const viewport = host.querySelector<HTMLElement>(".map-viewport")!;
