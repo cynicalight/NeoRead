@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -49,6 +51,25 @@ import {
   type TopicNode,
 } from "./topic-tree";
 import "./topic-map.css";
+
+const MathFormula = lazy(() => import("../chat/MathFormula"));
+
+// Keep labels plain text apart from inline TeX. Markdown could add links
+// inside the node button, or turn an entire branch title into a block.
+function mapText(text?: string) {
+  if (!text?.includes("$")) return text;
+  return text
+    .split(/(?<![\\$])\$(?!\s)([^$\n]+?)(?<!\s)\$(?![\d$])/g)
+    .map((part, i) =>
+      i % 2 ? (
+        <Suspense key={i} fallback={part}>
+          <MathFormula value={part} display={false} />
+        </Suspense>
+      ) : (
+        part
+      ),
+    );
+}
 
 export interface TopicPosition {
   open: Map<string, number>;
@@ -110,8 +131,8 @@ function Topic({
       >
         {info ? <i className="level-dot" /> : <Icon />}
         <span>
-          {label}
-          {detail && <span className="map-takeaway">{detail}</span>}
+          {mapText(label)}
+          {detail && <span className="map-takeaway">{mapText(detail)}</span>}
         </span>
         <small>
           {ai && <Sparkles aria-label="AI" />}
@@ -119,8 +140,8 @@ function Topic({
         </small>
       </TooltipTrigger>
       <TooltipContent className="max-w-80 flex-col items-start gap-1 px-3 py-2 leading-relaxed">
-        <strong className="line-clamp-5">{label}</strong>
-        {detail && <span className="line-clamp-6">{detail}</span>}
+        <strong className="line-clamp-5">{mapText(label)}</strong>
+        {detail && <span className="line-clamp-6">{mapText(detail)}</span>}
         <span className="opacity-75">
           {info && (ai ? "AI" : t("本地摘录"))}{" "}
           {t("第 {{page}} 页", { page: block.page })}
@@ -421,7 +442,7 @@ export function TopicMap({
                 title={name}
               >
                 <BookOpen />
-                <span>{name}</span>
+                <span>{mapText(name)}</span>
               </div>
               {layout.nodes.map(({ node, x, y, branch }) => {
                 const expanded = open.has(node.id);
@@ -456,7 +477,7 @@ export function TopicMap({
                           changeBranch(node, branch, expanded ? undefined : 0);
                         }}
                       >
-                        <span>{node.label}</span>
+                        <span>{mapText(node.label)}</span>
                         {!!node.children.length && (
                           <>
                             <small>{node.children.length}</small>

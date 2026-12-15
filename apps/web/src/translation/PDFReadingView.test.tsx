@@ -2948,6 +2948,22 @@ it("shows the original PDF beside the active layer and follows the paragraph wit
   expect(fixture.mounts).toBe(mounts);
 });
 
+it("typesets inline math in topic buttons and leaves prices alone", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    { ...levelExample, topic: "秩 $r$ 和 $W_q$ 的成本从 $10 到 $20" },
+  ]);
+  await renderFoldablePaper();
+  await click("思维导图");
+  await act(async () => vi.dynamicImportSettled());
+  const node = host.querySelector(".map-leaf")!;
+  expect(
+    Array.from(node.querySelectorAll("[data-tex]"), (el) =>
+      el.getAttribute("data-tex"),
+    ),
+  ).toEqual(["r", "W_q"]);
+  expect(node.textContent).toContain("从 $10 到 $20");
+});
+
 it("pages a long branch, opens the exact paragraph and restores its group", async () => {
   vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
   await renderFoldablePaper([], "levels", 9);
