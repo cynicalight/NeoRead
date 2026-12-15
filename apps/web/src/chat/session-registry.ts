@@ -75,10 +75,18 @@ export function getChatSession(
       }
     },
     stream: async (_id, input, signal, emit, accepted) => {
+      const files: File[] = [];
+      const attachments: string[] = [];
+      for (const item of input.attachments) {
+        if (item.file) files.push(item.file);
+        else attachments.push(item.id);
+      }
       starting = api
         .startChatRun(documentId, sessionId, {
           ...input,
-          attachments: input.attachments.map((i) => i.id),
+          context: documentId ? input.context : "",
+          attachments,
+          ...(files.length && { files }),
         })
         .catch(async (error) => {
           // POST may have been accepted before its response was lost. Query by

@@ -151,6 +151,7 @@ export function diagnosticRoute(path: string): string {
     "chat",
     "messages",
     "workbench",
+    "activity",
     "chat-sessions",
     "chat-workspaces",
     "artifacts",

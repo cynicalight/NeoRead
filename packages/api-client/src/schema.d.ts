@@ -5814,6 +5814,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
+                    "multipart/form-data": components["schemas"]["ChatFileUpload"];
                     "application/json": {
                         /** @enum {unknown} */
                         provider: "codex" | "claude" | "kimi" | "api";
@@ -6080,6 +6081,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workbench/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Running and unseen completed Workbench turns, newest first */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Active inbox entries */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["WorkbenchActivity"][];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workbench/activity/{run}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Mark a completed Workbench turn as viewed without deleting its history */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    run: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description No unseen completion for this run */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workbench/artifacts": {
         parameters: {
             query?: never;
@@ -6198,7 +6271,29 @@ export interface paths {
         };
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete one saved Markdown report without changing its source */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    artifact: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Report deleted */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["WorkbenchError"];
+                default: components["responses"]["WorkbenchError"];
+            };
+        };
         options?: never;
         head?: never;
         /** Edit the body of a saved Markdown report without changing its origin */
@@ -7381,6 +7476,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
+                    "multipart/form-data": components["schemas"]["ChatFileUpload"];
                     "application/json": {
                         /** @enum {unknown} */
                         provider: "codex" | "claude" | "kimi" | "api";
@@ -7391,7 +7487,7 @@ export interface paths {
                          */
                         context: "";
                         references?: unknown[];
-                        attachments?: unknown[];
+                        attachments?: string[];
                         /** @description Stable client-generated user message ID. Reuse only to regenerate the same unanswered last question with unchanged prompt, skill and library scope. */
                         userMessageId?: string;
                         /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
@@ -7645,6 +7741,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ChatFileUpload: {
+            /** @description The JSON request for this endpoint. At most four attachments including reader figures. Local IDs are only for regenerating an unanswered turn. */
+            input: string;
+            /** @description PNG, JPEG, GIF, WebP or UTF-8 text (including extracted PDF text), 16 MiB each, 32 MiB total. Attachment text plus quotes must fit 256000 bytes. */
+            files: string[];
+        };
         /** @description Libraries selected for a document-free question, persisted in canonical order. */
         ChatLibraries: ("books" | "papers")[];
         /** @description Documents selected for a document-free question, persisted in canonical order. */
@@ -7751,6 +7853,17 @@ export interface components {
             replacedAt: string;
             reason?: string;
         };
+        WorkbenchActivity: {
+            runId: string;
+            sessionId: string;
+            questionId: string;
+            title: string;
+            workspace: string;
+            directory: string;
+            /** Format: date-time */
+            startedAt: string;
+            completed: boolean;
+        };
         WorkbenchArtifact: {
             id: string;
             title: string;
@@ -7765,6 +7878,7 @@ export interface components {
             automationId?: string;
             automationRunId?: string;
             workspaceId?: string;
+            sessionTitle?: string;
             workspaceName?: string;
             filename?: string;
             mediaType?: string;

@@ -41,16 +41,17 @@ type workbenchArtifactMessage struct {
 
 type workbenchArtifact struct {
 	workbenchArtifactOrigin
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	Kind      string `json:"kind"`
-	Source    string `json:"source"`
-	CreatedAt string `json:"createdAt"`
-	SessionID string `json:"sessionId"`
-	MessageID string `json:"messageId,omitempty"`
-	Filename  string `json:"filename,omitempty"`
-	MediaType string `json:"mediaType,omitempty"`
-	Size      *int64 `json:"size,omitempty"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Kind         string `json:"kind"`
+	Source       string `json:"source"`
+	CreatedAt    string `json:"createdAt"`
+	SessionID    string `json:"sessionId"`
+	SessionTitle string `json:"sessionTitle,omitempty"`
+	MessageID    string `json:"messageId,omitempty"`
+	Filename     string `json:"filename,omitempty"`
+	MediaType    string `json:"mediaType,omitempty"`
+	Size         *int64 `json:"size,omitempty"`
 }
 
 type workbenchArtifactDetail struct {
@@ -113,7 +114,13 @@ func (s *Store) readWorkbenchArtifact(ctx context.Context, artifactID string) (s
 }
 
 func (s *Server) listWorkbenchArtifacts(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.Store.DB.QueryContext(r.Context(), "SELECT metadata FROM workbench_artifacts ORDER BY created_at DESC,id DESC")
+	// Follow renames by origin ID, never by the conversation's current workspace.
+	// Keep the stored names when the original records are gone.
+	rows, err := s.Store.DB.QueryContext(r.Context(), `SELECT a.metadata,coalesce(c.title,''),coalesce(n.name,'')
+	 FROM workbench_artifacts a
+	 LEFT JOIN chat_sessions c ON c.id=a.session_id AND c.document_id IS NULL
+	 LEFT JOIN chat_workspace_names n ON n.workspace_id=json_extract(a.metadata,'$.workspaceId')
+	 ORDER BY a.created_at DESC,a.id DESC`)
 	if err != nil {
 		fail(w, 500, "无法读取成果列表")
 		return
@@ -123,9 +130,16 @@ func (s *Server) listWorkbenchArtifacts(w http.ResponseWriter, r *http.Request) 
 	for rows.Next() {
 		var raw []byte
 		var a workbenchArtifact
-		if rows.Scan(&raw) != nil || json.Unmarshal(raw, &a) != nil {
+		var title, workspaceName string
+		if rows.Scan(&raw, &title, &workspaceName) != nil || json.Unmarshal(raw, &a) != nil {
 			fail(w, 500, "无法读取成果列表")
 			return
+		}
+		if title != "" {
+			a.SessionTitle = title
+		}
+		if workspaceName != "" {
+			a.WorkspaceName = workspaceName
 		}
 		items = append(items, a)
 	}
@@ -134,6 +148,21 @@ func (s *Server) listWorkbenchArtifacts(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	respond(w, 200, items)
+}
+
+func (s *Server) deleteWorkbenchReport(w http.ResponseWriter, r *http.Request) {
+	result, err := s.Store.DB.ExecContext(r.Context(),
+		`DELETE FROM workbench_artifacts WHERE id=? AND json_extract(metadata,'$.kind')='markdown'`, r.PathValue("artifact"))
+	if err != nil {
+		s.diagnosticEvent(slog.LevelError, "workbench.artifact.delete_failed", "requestId", requestID(r.Context()), "errorCode", "storage")
+		fail(w, 500, "无法删除报告")
+		return
+	}
+	if count, _ := result.RowsAffected(); count == 0 {
+		fail(w, 404, "报告不存在")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) getWorkbenchArtifact(w http.ResponseWriter, r *http.Request) {
@@ -299,7 +328,7 @@ func (s *Store) publishWorkbenchReport(ctx context.Context, sessionID, messageID
 	}
 	draft := m.WorkbenchReportDraft
 	a.workbenchArtifactDetail = newWorkbenchReport(m.Message, origin, "manual", draft.Title, draft.Content, draft.Resources)
-	if err := insertWorkbenchArtifact(ctx, tx, a, true); err != nil {
+	if err := insertWorkbenchArtifact(ctx, tx, &a, true); err != nil {
 		return workbenchArtifactDetail{}, err
 	}
 	return a.workbenchArtifactDetail, tx.Commit()
@@ -329,18 +358,18 @@ func saveCompletedWorkbenchArtifacts(ctx context.Context, tx *sql.Tx, chat *chat
 		a := draft.file.stored()
 		a.workbenchArtifactOrigin, a.ID = origin, id()
 		a.CreatedAt, a.SessionID, a.MessageID = message.CreatedAt, message.SessionID, message.ID
-		if err := insertWorkbenchArtifact(ctx, tx, a, false); err != nil {
+		if err := insertWorkbenchArtifact(ctx, tx, &a, false); err != nil {
 			return err
 		}
 	}
 	if origin.AutomationID != "" {
 		refs := completedWorkbenchArtifactRefs(chat, message, message.Content)
 		a := storedWorkbenchArtifact{workbenchArtifactDetail: newWorkbenchReport(message, origin, "automation", workbenchReportTitle(message.Content), message.Content, refs)}
-		return insertWorkbenchArtifact(ctx, tx, a, true)
+		return insertWorkbenchArtifact(ctx, tx, &a, true)
 	}
 	if report := message.WorkbenchReportDraft; report != nil && report.Published {
 		a := storedWorkbenchArtifact{workbenchArtifactDetail: newWorkbenchReport(message, origin, "agent", report.Title, report.Content, report.Resources)}
-		return insertWorkbenchArtifact(ctx, tx, a, true)
+		return insertWorkbenchArtifact(ctx, tx, &a, true)
 	}
 	return nil
 }
@@ -355,7 +384,13 @@ func newWorkbenchReport(message Message, origin workbenchArtifactOrigin, source,
 	}
 }
 
-func insertWorkbenchArtifact(ctx context.Context, tx *sql.Tx, a storedWorkbenchArtifact, snapshot bool) error {
+func insertWorkbenchArtifact(ctx context.Context, tx *sql.Tx, a *storedWorkbenchArtifact, snapshot bool) error {
+	if snapshot {
+		err := tx.QueryRowContext(ctx, "SELECT title FROM chat_sessions WHERE id=? AND document_id IS NULL", a.SessionID).Scan(&a.SessionTitle)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO workbench_artifacts(id,session_id,message_id,created_at,answer_snapshot,metadata,content,resources,relative_path,modified_at,sha256)
 	 VALUES(?,?,?,?,?,?,?,?,?,?,?)`, a.ID, a.SessionID, a.MessageID, a.CreatedAt, snapshot, jsonText(a.workbenchArtifact), a.Content, jsonText(a.Resources), a.relativePath, a.modifiedAt, a.sha256)
 	return err

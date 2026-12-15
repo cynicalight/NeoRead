@@ -17,10 +17,13 @@ import {
 import { LibraryIcon, libraryModes } from "../LibraryModeSwitcher";
 import { t } from "../i18n";
 import { ModelSelector } from "../ModelSelector";
+import { AddChatFiles, ChatFileList } from "../chat/ChatFiles";
+import { chatFileInput, type ChatFile } from "../chat/chat-files";
 import { WorkspacePermissionPicker } from "../chat/WorkspacePermissionPicker";
 import { pickedStyle } from "../picked";
 
 export interface WorkbenchDraft {
+  files?: ChatFile[];
   prompt: string;
   libraries: LibraryMode[];
   documentIds: string[];
@@ -140,7 +143,13 @@ export function WorkbenchComposer({
       : [...draft.documentIds, id];
     onChange({ ...draft, documentIds });
   };
-  const hasPrompt = !!draft.prompt.trim();
+  const files = draft.files ?? [];
+  const fileInput = chatFileInput(
+    files,
+    (next) => onChange({ ...draft, files: next }),
+    busy,
+  );
+  const hasPrompt = !!draft.prompt.trim() || files.length > 0;
   const sendable = canSend && !busy && hasPrompt;
   const enterAction =
     hasPrompt && (busy ? onSendInstruction : sendable ? onSend : undefined);
@@ -179,8 +188,21 @@ export function WorkbenchComposer({
           })}
         </ul>
       )}
+      <ChatFileList
+        items={files}
+        remove={
+          busy
+            ? undefined
+            : (id) =>
+                onChange({
+                  ...draft,
+                  files: files.filter((item) => item.id !== id),
+                })
+        }
+      />
       <Textarea
         rows={2}
+        onPaste={fileInput.onPaste}
         value={draft.prompt}
         aria-label={t("输入消息")}
         placeholder={placeholder}
@@ -206,6 +228,7 @@ export function WorkbenchComposer({
       />
       <div className="compose-footer workbench-compose-footer">
         <div className="workbench-compose-tools flex min-w-0 items-center gap-1.5">
+          <AddChatFiles add={fileInput.add} disabled={busy} />
           {onPermissionChange && (
             <WorkspacePermissionPicker
               value={workPermission ?? "read-only"}

@@ -23,6 +23,7 @@ import { paper } from "../papers/fixtures";
 import { useReaderStore } from "../store";
 import { WorkbenchLauncher } from "./WorkbenchLauncher";
 import { LiveWorkbench } from "./LiveWorkbench";
+import { WorkbenchActivityProvider, WorkbenchTaskList } from "./WorkbenchActivity";
 import { createWorkbenchComposerStore } from "./composer-store";
 
 vi.mock("@neoread/api", async (importOriginal) => {
@@ -48,10 +49,13 @@ vi.mock("@neoread/api", async (importOriginal) => {
       removeChatWorkspace: vi.fn(),
       researchProjects: vi.fn(),
       researchDiscoveries: vi.fn(async () => []),
+      workbenchActivity: vi.fn(),
+      dismissWorkbenchActivity: vi.fn(),
       workbenchArtifacts: vi.fn(async () => []),
       workbenchArtifact: vi.fn(),
       workbenchArtifactFile: vi.fn(),
       saveWorkbenchArtifact: vi.fn(),
+      deleteWorkbenchReport: vi.fn(),
       workbenchAutomations: vi.fn(async () => []),
       createWorkbenchAutomation: vi.fn(),
       workbenchAutomationRuns: vi.fn(async () => []),
@@ -73,7 +77,7 @@ vi.mock("../chat/MessageMarkdown", () => ({
   MessageMarkdown: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 
-function workbenchScenario(scenario: "create" | "report" | "sidebar") {
+function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" | "activity") {
   vi.clearAllMocks();
   const previousReader = useReaderStore.getState();
   const sessionId = `global-ui-${scenario}`;
@@ -224,6 +228,23 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar") {
       return report;
     });
   vi.mocked(api.workbenchArtifact).mockResolvedValue(report);
+  if (scenario === "resave") {
+    transcript.push({
+      id: "revised-report", documentId: "", sessionId, role: "assistant",
+      content: "请审阅报告。", workbenchReportDraft: revisedDraft, createdAt: "",
+    });
+    const other = { ...report, id: "other", title: "另一份报告", messageId: "global-answer" };
+    const list = vi.mocked(api.workbenchArtifacts).mockResolvedValue([other]);
+    let saves = 0;
+    vi.mocked(api.saveWorkbenchArtifact).mockReset().mockImplementation(async () => {
+      const saved = { ...report, id: `saved-${++saves}` };
+      list.mockResolvedValue([saved, other]);
+      return saved;
+    });
+    vi.mocked(api.deleteWorkbenchReport).mockReset()
+      .mockRejectedValueOnce(new Error("删除失败"))
+      .mockImplementation(async () => { list.mockResolvedValue([other]); });
+  }
   vi.mocked(api.updateChatSession).mockImplementation(
     async (_id, sessionId, patch) => updateCatalogSession(sessionId, (current) => ({
       ...current,
@@ -395,7 +416,7 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar") {
       ),
     );
   };
-  return { host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
+  return { root, transcript, host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
 }
 
 it("keeps discoveries outside the scope until the reviewer decides", async () => {
@@ -496,6 +517,37 @@ it("starts research with explicit sources without replacing a scratch draft", as
   expect(composerInput().value).toBe("unfinished");
 });
 
+it.each([false, true])("keeps edits made during research send and respects navigation (leave: %s)", async (leave) => {
+  const { mount, click, typeMessage, composerInput, button } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ id: "d", title: "VideoMAE" })] });
+  const catalog = {
+    revisions: { d: "r" },
+    projects: [{
+      id: "p", version: 1, name: "Study", criteria: "", documentIds: ["d"], memories: [],
+      questions: [{ id: "q", text: "Recall?", paused: false }],
+    }],
+  };
+  vi.mocked(api.researchProjects).mockResolvedValue(catalog);
+  await mount();
+  await typeMessage("scratch");
+  await click("研究项目");
+  await click("新会话提问");
+  const prompt = composerInput().value;
+  let finish!: () => void;
+  vi.mocked(api.researchProjects).mockImplementationOnce(
+    () => new Promise((resolve) => { finish = () => resolve(catalog); }),
+  );
+  await click("发送");
+  await typeMessage("follow-up");
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  if (leave) await click("在默认工作区新建会话");
+  await act(async () => finish());
+  expect(api.startChatRun).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.startChatRun).mock.calls[0]![2].prompt).toBe(prompt.trim());
+  expect(!!button("更多会话操作")).toBe(!leave);
+  expect(composerInput().value).toBe(leave ? "scratch" : "follow-up");
+});
+
 it("sends only project sources and can turn the latest question into a reviewed draft", async () => {
   const { mount, click, clickMenuItem } = workbenchScenario("create");
   useReaderStore.setState({ documents: [paper({ id: "a", library: "papers" }), paper({ id: "b" })] });
@@ -518,6 +570,154 @@ it("sends only project sources and can turn the latest question into a reviewed 
   await click("添加到当前项目");
   expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="研究问题"]')?.value).toBe("How long?");
   await click("取消");
+});
+
+it("acknowledges only visible saved turns after sidebar scroll and a historical task jump", async () => {
+  const { root, host, sessionId, transcript, catalog, click, send } =
+    workbenchScenario("activity");
+  const latest = catalog[0]!.latestRun!;
+  transcript[0]!.chatRun = latest;
+  const earlier = ["first", "second", "third"].map((id) => ({
+    ...latest,
+    id,
+    userMessageId: "question-" + id,
+  }));
+  transcript.unshift(
+    ...earlier.flatMap((chatRun): Message[] => [
+      { ...transcript[0]!, id: chatRun.userMessageId, chatRun },
+      { ...transcript[1]!, id: "answer-" + chatRun.id, content: chatRun.id },
+    ]),
+  );
+  const dismissed = new Set<string>();
+  const dismiss = vi
+    .mocked(api.dismissWorkbenchActivity)
+    .mockImplementation(async (id) => {
+      dismissed.add(id);
+      return undefined;
+    });
+  vi.mocked(api.workbenchActivity).mockImplementation(async () => {
+    const runs = [...earlier, latest];
+    const current = catalog[0]!.latestRun!;
+    if (current.id !== latest.id) runs.push(current);
+    return runs
+      .filter((run) => !dismissed.has(run.id))
+      .map((run) => ({
+        runId: run.id,
+        questionId: run.userMessageId,
+        sessionId,
+        title: run.id,
+        workspace: "research",
+        directory: "",
+        startedAt: "2026-01-01T00:00:00Z",
+        completed: run.status === "completed",
+      }));
+  });
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  vi.useFakeTimers();
+  const previous = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollIntoView",
+  );
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value: vi.fn(),
+  });
+  onTestFinished(() => {
+    vi.useRealTimers();
+    focus.mockRestore();
+    hidden.mockRestore();
+    if (previous)
+      Object.defineProperty(Element.prototype, "scrollIntoView", previous);
+    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+  const observed = new Map<Element, IntersectionObserverCallback>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(row: Element) {
+        observed.set(row, this.callback);
+      }
+      unobserve(row: Element) {
+        observed.delete(row);
+      }
+      disconnect() {
+        for (const [row, callback] of observed) {
+          if (callback === this.callback) observed.delete(row);
+        }
+      }
+    },
+  );
+  const intersect = (id: string, visible: boolean) => {
+    const row = host.querySelector('[data-message-id="' + id + '"]')!;
+    observed.get(row)?.(
+      [
+        {
+          target: row,
+          isIntersecting: visible,
+          intersectionRatio: visible ? 1 : 0,
+        } as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    );
+  };
+  const show = async (id: string) => {
+    intersect(id, true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+  };
+  await act(async () =>
+    root.render(
+      <TooltipProvider>
+        <WorkbenchActivityProvider enabled>
+          <WorkbenchTaskList onOpen={() => {}} />
+          <LiveWorkbench
+            active
+            composerStore={createWorkbenchComposerStore()}
+            onSettings={() => {}}
+            onAbout={() => {}}
+          />
+        </WorkbenchActivityProvider>
+      </TooltipProvider>,
+    ),
+  );
+  expect(dismiss).not.toHaveBeenCalled();
+  await click("查看工作区");
+  intersect("answer-first", true);
+  intersect("answer-first", false);
+  await show("global-answer");
+  expect([...dismissed]).toEqual([latest.id]);
+  focus.mockReturnValue(false);
+  await show("answer-second");
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  focus.mockReturnValue(true);
+  intersect("answer-second", true);
+  hidden.mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await show("answer-second");
+  expect([...dismissed]).toEqual([latest.id, "second"]);
+
+  const jump = host.querySelector<HTMLButtonElement>('button[title="first"]')!;
+  await act(async () => jump.click());
+  await show("answer-first");
+  expect([...dismissed]).toEqual([latest.id, "second", "first"]);
+  await send("起草检查报告");
+  await show("initial-report");
+  expect([...dismissed]).toEqual([
+    latest.id,
+    "second",
+    "first",
+    catalog[0]!.latestRun!.id,
+  ]);
+  expect(host.querySelector('button[title="third"]')).not.toBeNull();
 });
 
 it("registers a workspace independently and sends a global task in its group", async () => {
@@ -662,6 +862,43 @@ it("steers an active report revision and only saves the latest approved draft", 
   });
   expect(host.querySelector('[aria-label="产出预览"]')?.textContent).toContain(revisedDraft.content);
   expect(host.querySelector('[aria-label="产出预览"]')?.textContent).not.toContain("保存");
+});
+
+it("allows saving the same draft again only after its report is deleted without reloading", async () => {
+  const { button, click, approval, review, sessionId, mount } = workbenchScenario("resave");
+  await mount();
+  await click("查看工作区");
+  await click("确认保存");
+  expect(review("revised-report").textContent).toContain("已保存报告");
+  await click("产出");
+  await click("删除报告「工作区检查报告」");
+  await click("取消");
+  expect(api.deleteWorkbenchReport).not.toHaveBeenCalled();
+  await click("删除报告「工作区检查报告」");
+  await click("删除报告");
+  expect(document.querySelector('[role="alertdialog"] [role="alert"]')?.textContent).toContain("无法删除报告");
+  await click("取消");
+  await click("查看工作区");
+  expect(approval("revised-report")).toBeUndefined();
+  expect(review("revised-report").textContent).toContain("已保存报告");
+
+  await click("产出");
+  await click("删除报告「工作区检查报告」");
+  await click("删除报告");
+  expect(button("工作区检查报告")).toBeUndefined();
+  expect(button("另一份报告")).toBeDefined();
+  await click("查看工作区");
+  const saveAgain = approval("revised-report")!;
+  await act(async () => {
+    saveAgain.click();
+    saveAgain.click();
+  });
+  expect(api.saveWorkbenchArtifact).toHaveBeenCalledTimes(2);
+  expect(api.saveWorkbenchArtifact).toHaveBeenLastCalledWith(sessionId, "revised-report");
+  expect(review("revised-report").textContent).toContain("已保存报告");
+  await click("产出");
+  expect(button("工作区检查报告")).toBeDefined();
+  expect(button("另一份报告")).toBeDefined();
 });
 
 it("preserves workspace navigation and report provenance through archive and restore", async () => {
