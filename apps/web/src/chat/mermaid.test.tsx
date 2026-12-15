@@ -64,11 +64,29 @@ describe("isClosedFence", () => {
     ["````mermaid\nA\n```", false],
     ["```mermaid\ngraph TD\nA-->B", false],
     ["```mermaid\nA\n~~~", false],
-    ["> ```mermaid\n> A\n> ```", true],
     ["```mermaid", false],
     ["```mermaid\r\ngraph TD\r\nA-->B\r\n```", true],
     ["```mermaid\r\ngraph TD\r\nA-->B\r\n```\r", true],
+    // At most three spaces of indentation; four make the line code.
+    ["```mermaid\nA\n   ```", true],
+    ["```mermaid\nA\n    ```", false],
+    ["```mermaid\nA\n\t```", false],
+    ["```mermaid\nA\n``` x", false],
   ])("%j → %s", (raw, closed) => expect(isClosedFence(raw)).toBe(closed));
+
+  it.each([
+    // Inside a list item whose content starts at column 3.
+    ["```mermaid\n  A\n  ```", { quotes: 0, indent: 2 }, true],
+    ["```mermaid\n  A\n     ```", { quotes: 0, indent: 2 }, true],
+    ["```mermaid\n  A\n      ```", { quotes: 0, indent: 2 }, false],
+    ["```mermaid\n  A\n ```", { quotes: 0, indent: 2 }, false],
+    // Inside a block quote, the closing line needs the quote marker.
+    ["```mermaid\n> A\n> ```", { quotes: 1, indent: 0 }, true],
+    ["```mermaid\n> A\n>     ```", { quotes: 1, indent: 0 }, false],
+    ["```mermaid\n> A\n```", { quotes: 1, indent: 0 }, false],
+  ])("%j in %o → %s", (raw, container, closed) =>
+    expect(isClosedFence(raw, container)).toBe(closed),
+  );
 });
 
 describe("Mermaid fences in chat Markdown", () => {
@@ -156,6 +174,57 @@ describe("Mermaid fences in chat Markdown", () => {
     expect(host.querySelector(".code-notice")?.textContent).toBe(notice);
     expect(host.textContent).toContain("A[开始] --> B[结束]");
     expect(host.textContent).toContain("后文");
+  });
+
+  it.each([false, true])(
+    "waits for a real closing fence while streaming (animated: %s)",
+    async (animated) => {
+      renderMermaid.mockResolvedValue({ ok: true, svg: "<svg></svg>" });
+      const render = (content: string, generating: boolean) =>
+        act(async () =>
+          root.render(
+            <MessageMarkdown
+              content={content}
+              generating={generating}
+              animated={animated}
+            />,
+          ),
+        );
+      const settle = async () => {
+        for (let i = 0; i < 5; i++)
+          await act(() => new Promise((r) => setTimeout(r)));
+      };
+      const open = "```mermaid\ngraph TD\n  A --> B\n";
+      // A fence indented four spaces is diagram text, not the end.
+      await render(`${open}    \`\`\``, true);
+      await settle();
+      expect(renderMermaid).not.toHaveBeenCalled();
+      await render(`${open}    \`\`\`\n  B --> C\n`, true);
+      await settle();
+      expect(renderMermaid).not.toHaveBeenCalled();
+      await render(`${open}    \`\`\`\n  B --> C\n\`\`\``, false);
+      await settled(".mermaid-diagram svg");
+      expect(renderMermaid).toHaveBeenCalledTimes(1);
+      expect(renderMermaid.mock.calls[0]?.[0]).toBe(
+        "graph TD\n  A --> B\n    ```\n  B --> C",
+      );
+    },
+  );
+
+  it.each([
+    ["- item\n\n  ```mermaid\n  A --> B\n  ```"],
+    ["> ```mermaid\n> A --> B\n> ```"],
+    ["> - ```mermaid\n>   A --> B\n>   ```"],
+  ])("renders a closed fence inside a container: %j", async (markdown) => {
+    renderMermaid.mockResolvedValue({ ok: true, svg: "<svg></svg>" });
+    await show(markdown);
+    await settled(".mermaid-diagram svg");
+    expect(renderMermaid).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a list item's over-indented fence open while streaming", async () => {
+    await show("- item\n\n  ```mermaid\n  A --> B\n      ```", true);
+    expect(renderMermaid).not.toHaveBeenCalled();
   });
 
   const wide = '<svg viewBox="0 0 400 100"><g></g></svg>';
