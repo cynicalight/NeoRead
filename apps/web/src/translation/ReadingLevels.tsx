@@ -37,11 +37,24 @@ import {
 import { sourceText } from "./TranslationText";
 
 import { currentLanguage, t } from "../i18n";
-import { localExtract, quoteTranslation, type Detail } from "./reading-levels";
+import {
+  localExtract,
+  paperExtras,
+  quoteTranslation,
+  type Detail,
+} from "./reading-levels";
 import { useReadingLevels } from "./useReadingLevels";
 import { prepareLevelChange, stopLevelMotion } from "./level-motion";
 import "./reading-levels.css";
 
+const roleNames = () => ({
+  background: t("背景"),
+  question: t("研究问题"),
+  method: t("方法"),
+  result: t("结果"),
+  limitation: t("局限"),
+  other: t("其他"),
+});
 const steps: Detail[] = ["full", "brief", "key", "point", "topic"];
 type Side = "source" | "target";
 type Pane = RefObject<HTMLDivElement | null>;
@@ -145,6 +158,8 @@ export function PaperLevelsView({
   const levels = useReadingLevels(documentId, revision, blocks, primary, pane);
   const { near, heights } = useNearbyRows(pane, blocks);
   const [original, setOriginal] = useState(false);
+  const extras = useMemo(() => paperExtras(blocks), [blocks]);
+  const [revealed, setRevealed] = useState(new Set<string>());
   useLayoutEffect(() => {
     if (jump) {
       levels.change(jump.detail);
@@ -214,7 +229,11 @@ export function PaperLevelsView({
                 data-label={block.label}
                 data-block-kind="text"
                 data-level-row=""
-                style={{ height: heights.current.get(id) ?? "5em" }}
+                style={
+                  levels.detail === "topic"
+                    ? { width: "7em", height: "1.85em" }
+                    : { height: heights.current.get(id) ?? "5em" }
+                }
               />
             );
           const saved =
@@ -222,12 +241,31 @@ export function PaperLevelsView({
           const ai = saved?.source === block.text ? saved : undefined;
           const missing = target && !translatedBlock && !hit && !!p;
           const full = renderBlock(block, side);
+          const compact = levels.detail !== "full" && levels.detail !== "brief";
+          const extra = compact ? extras.get(id) : undefined;
+          const asset =
+            levels.detail === "topic" &&
+            (block.image ||
+              ["image", "chart", "table", "display_formula"].includes(
+                block.label,
+              ));
+          const group = extra?.first ?? id;
+          const collapsible = (extra || asset) && !hit && !marked;
+          const shown = !collapsible || revealed.has(group);
+          const caption =
+            asset &&
+            (side === "target" ? tr?.sentences[0]?.target : block.text);
           return (
             <section
               key={id}
               data-reflow-block={id}
               data-label={block.label}
+              data-level-extra={collapsible || undefined}
               data-level-row={p ? "" : undefined}
+              data-level-meta={
+                (!p && block.label === "text" && block.text.includes("@")) ||
+                undefined
+              }
               data-block-kind={block.image ? "image" : "text"}
               data-search-hit={hit || undefined}
               onPointerEnter={comparing ? () => onCompare(id) : undefined}
@@ -235,24 +273,59 @@ export function PaperLevelsView({
               onClickCapture={comparing ? () => onCompare(id) : undefined}
               className={marked ? "translation-annotated" : ""}
             >
-              <div className="translation-body">
-                {p && !hit ? (
-                  <FoldedParagraph
-                    jump={jump?.blockId === id ? jump : undefined}
-                    pane={pane}
-                    paragraph={p}
-                    detail={levels.detail}
-                    ai={ai}
-                    missing={missing}
-                    translation={side === "target" ? tr : undefined}
-                    onCitation={onCitation}
-                  >
-                    {full}
-                  </FoldedParagraph>
-                ) : (
-                  full
-                )}
-              </div>
+              {collapsible && group === id && (
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className="level-supplement"
+                  aria-expanded={shown}
+                  onClick={(e) =>
+                    transition(
+                      pane,
+                      () =>
+                        setRevealed((prev) => {
+                          const next = new Set(prev);
+                          if (shown) next.delete(group);
+                          else next.add(group);
+                          return next;
+                        }),
+                      e.currentTarget.closest("section")!,
+                    )
+                  }
+                >
+                  {shown ? <ChevronDown /> : <ChevronRight />}
+                  <span>
+                    {extra
+                      ? extra.kind === "authors"
+                        ? t("作者")
+                        : t("脚注")
+                      : block.label === "display_formula"
+                        ? t("公式")
+                        : caption ||
+                          (block.label === "table" ? t("表格") : t("图表"))}
+                  </span>
+                </Button>
+              )}
+              {shown && (
+                <div className="translation-body">
+                  {p && !hit ? (
+                    <FoldedParagraph
+                      jump={jump?.blockId === id ? jump : undefined}
+                      pane={pane}
+                      paragraph={p}
+                      detail={levels.detail}
+                      ai={ai}
+                      missing={missing}
+                      translation={side === "target" ? tr : undefined}
+                      onCitation={onCitation}
+                    >
+                      {full}
+                    </FoldedParagraph>
+                  ) : (
+                    full
+                  )}
+                </div>
+              )}
             </section>
           );
         })}
@@ -371,13 +444,8 @@ function ReadingLevels({
             if (values[0]) change(values[0] as Detail);
           }}
         >
-          {steps.map((value, i) => (
+          {steps.map((value) => (
             <ToggleGroupItem key={value} value={value} title={labels[value]}>
-              <span className="level-density" aria-hidden>
-                {steps.slice(i).map((n) => (
-                  <i key={n} />
-                ))}
-              </span>
               {labels[value]}
             </ToggleGroupItem>
           ))}
@@ -455,6 +523,16 @@ function ReadingLevels({
           </PopoverContent>
         </Popover>
       )}
+      {detail !== "full" && detail !== "brief" && (
+        <div className="level-legend">
+          {Object.entries(roleNames()).map(([role, name]) => (
+            <span data-role={role} key={role}>
+              <i className="level-dot" />
+              {name}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -489,7 +567,7 @@ function FoldedParagraph({
   const stateKey = detail + String(!!translation) + String(missing);
   const [openedAt, setOpenedAt] = useState(stateKey);
   if (openedAt !== stateKey && view !== "closed") setView("closed");
-  const { evidence, topic, takeaway } = useMemo(
+  const { evidence, topic, takeaway, role } = useMemo(
     () => ai ?? localExtract(paragraph.sentences),
     [ai, paragraph],
   );
@@ -501,20 +579,17 @@ function FoldedParagraph({
       ? (quoteTranslation(takeaway, translation) ?? "")
       : takeaway;
   const subject = useMemo(
-    () => (!ai && translation && point ? localExtract([point]).topic : topic),
+    () =>
+      !ai && translation && point
+        ? localExtract(
+            translation.sentences.map((s) => s.target).filter((s) => s.trim()),
+          ).topic
+        : topic,
     [ai, translation, point, topic],
   );
   const expanded = view === "full";
   const brief = detail === "brief";
-  const roles = {
-    background: t("背景"),
-    question: t("研究问题"),
-    method: t("方法"),
-    result: t("结果"),
-    limitation: t("局限"),
-    other: "",
-  };
-
+  const roles = roleNames();
   const label = expanded ? t("收起此段") : t("展开此段");
   const sourceLabel =
     ai && !brief
@@ -567,10 +642,11 @@ function FoldedParagraph({
             : evidence.map((q, i) => <div key={i}>{render(q)}</div>))}
       </div>
     );
-  const reason = ai ? ai.reason : excerpts.filter((q) => q !== point).join(" ");
+  const reason = ai ? ai.reason : excerpts.find((q) => q !== point);
   return (
     <div
       className="level-paragraph"
+      data-role={role}
       data-open={expanded || undefined}
       data-ai={(ai && !brief) || undefined}
       data-quotes={view === "quotes" || undefined}
@@ -587,6 +663,14 @@ function FoldedParagraph({
         open(event.currentTarget, "full");
       }}
     >
+      {!expanded && !brief && (
+        <span
+          role="img"
+          aria-label={roles[role]}
+          title={roles[role]}
+          className="level-dot"
+        />
+      )}
       <Button
         className="level-fold"
         variant="ghost"
@@ -619,8 +703,9 @@ function FoldedParagraph({
                   ? sourceText(point, paragraph.blockId)
                   : render(point)}
             </div>
-            {detail === "key" && reason && (
+            {detail === "key" && reason && reason.trim() !== point.trim() && (
               <div className="level-reason">
+                {" "}
                 {ai ? sourceText(reason, paragraph.blockId) : render(reason)}
               </div>
             )}

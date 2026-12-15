@@ -7,6 +7,7 @@ import {
   levelParagraphs,
   localExtract,
   paperSentences,
+  paperExtras,
   quoteTranslation,
 } from "./reading-levels";
 
@@ -110,4 +111,61 @@ it("batches inside sections, skips assets and resumes only matching sources", ()
   expect(
     levelBatches(long, levelParagraphs(long), new Map()).map((b) => b.length),
   ).toEqual([8, 8, 2]);
+});
+
+it.each([
+  ["We propose a new method for video classification.", "method"],
+  ["Experiments show that our model achieves 28.4 BLEU.", "result"],
+  ["The main limitation is the memory cost.", "limitation"],
+  ["How can we reduce memory consumption?", "question"],
+  ["Previous work studied attention mechanisms.", "background"],
+  ["本研究提出一种新的编码方法。", "method"],
+  ["实验表明，准确率提高了三个点。", "result"],
+  ["该方法仍然无法处理长序列。", "limitation"],
+  ["We use a batch size of 64.", "method"],
+])(
+  "recognizes the rhetorical role of %s without calling the model",
+  (text, role) => {
+    expect(localExtract([text]).role).toBe(role);
+  },
+);
+
+it("keeps a second piece of context for short paragraphs and ranks complete terms", () => {
+  const example = localExtract([
+    "Previous work used recurrent networks.",
+    "We propose multi-head attention.",
+  ]);
+  expect(example.takeaway).toBe("We propose multi-head attention.");
+  expect(example.evidence).toHaveLength(2);
+  expect(example.topic).toMatch(/multi-head attention/i);
+  expect(
+    localExtract(["本文提出多头注意力机制，用于序列建模。"]).topic,
+  ).toContain("多头注意力");
+});
+
+it("groups contiguous footnotes and author credits separately", () => {
+  const extras = paperExtras(example.blocks);
+  expect(extras.get("p1-b10")).toEqual({ first: "p1-b4", kind: "authors" });
+  expect(extras.get("p1-b15")).toEqual({ first: "p1-b13", kind: "footnotes" });
+  expect(extras.has("p1-b12")).toBe(false);
+  expect(localExtract(["编码器：编码器由六层堆叠而成。"]).topic).toBe("编码器");
+});
+
+it("uses the paragraph's definition instead of isolated words in the selected sentence", () => {
+  const topics = [
+    ["编码器：编码器由六层堆叠而成。每一层包含两个子层。", "编码器"],
+    ["模型采用编码器—解码器结构。第二句解释计算细节。", "编码器—解码器"],
+    [
+      "注意力函数可以描述为：将一个查询映射为输出。输出通过加权求和计算得到。",
+      "注意力函数",
+    ],
+    ["我们将这种方法称为“自适应采样”。", "自适应采样"],
+    [
+      "本文认为，Transformer 是首个不使用与序列对齐的 RNN 的模型。",
+      "Transformer",
+    ],
+    ["我们使用一种新的采样策略。这一策略的效果将在下一节讨论。", "采样策略"],
+  ];
+  for (const [text, topic] of topics)
+    expect(localExtract(paperSentences(text)).topic).toBe(topic);
 });
