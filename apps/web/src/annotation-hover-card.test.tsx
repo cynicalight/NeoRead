@@ -318,6 +318,191 @@ it("resizes from an edge and keeps the box in card units", async () => {
   });
 });
 
+it("keeps the font while a resize is held and fits it once on release", async () => {
+  pinAt("a", 2);
+  await render(null, annotations.slice(0, 1), null, {
+    alwaysShow: true,
+    layouts: { a: { x: 51, y: -20, w: 144, h: 50 } },
+  });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  const content =
+    card.querySelector<HTMLElement>("[data-note-id]")!.parentElement!;
+  card.getBoundingClientRect = () => new DOMRect(260, 280, 288, 100);
+  const handle = card.querySelector('[data-resize="se"]')!;
+  await act(async () =>
+    handle.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        clientX: 10,
+        clientY: 10,
+      }),
+    ),
+  );
+  content.style.fontSize = "7px";
+  for (const x of [30, 50, 70])
+    await act(async () =>
+      card.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: x, clientY: 30 }),
+      ),
+    );
+  // Each step resizes the box without refitting the text.
+  expect(card.style.width).toBe("174px");
+  expect(content.style.fontSize).toBe("7px");
+  await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
+  expect(content.style.fontSize).not.toBe("7px");
+  expect(content.style.fontSize).not.toBe("");
+});
+
+/** A pointer event of one finger; jsdom has no PointerEvent. */
+const finger = (type: string, pointerId: number, init: MouseEventInit = {}) => {
+  const event = new MouseEvent(type, { bubbles: true, button: 0, ...init });
+  Object.defineProperty(event, "pointerId", { value: pointerId });
+  return event;
+};
+
+/** A pinned card at 2x with its content and south-east resize handle. */
+const resizable = async () => {
+  pinAt("a", 2);
+  await render(null, annotations.slice(0, 1), null, {
+    alwaysShow: true,
+    layouts: { a: { x: 51, y: -20, w: 144, h: 50 } },
+  });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  card.getBoundingClientRect = () => new DOMRect(260, 280, 288, 100);
+  const content =
+    card.querySelector<HTMLElement>("[data-note-id]")!.parentElement!;
+  const handle = card.querySelector<HTMLElement>('[data-resize="se"]')!;
+  return { card, content, handle };
+};
+
+it("follows one pointer: another finger neither takes over nor ends a resize", async () => {
+  const { card, content, handle } = await resizable();
+  const note = card.querySelector<HTMLElement>("[data-note-id]")!;
+  await act(async () =>
+    handle.dispatchEvent(
+      finger("pointerdown", 1, { clientX: 10, clientY: 10 }),
+    ),
+  );
+  await act(async () =>
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 30, clientY: 30 }),
+    ),
+  );
+  content.style.fontSize = "7px";
+  // A second finger presses the note text, moves and lifts first.
+  await act(async () =>
+    note.dispatchEvent(finger("pointerdown", 2, { clientX: 100, clientY: 40 })),
+  );
+  await act(async () =>
+    window.dispatchEvent(
+      finger("pointermove", 2, { clientX: 160, clientY: 90 }),
+    ),
+  );
+  await act(async () => window.dispatchEvent(finger("pointerup", 2)));
+  expect(content.style.fontSize).toBe("7px");
+  expect(card.parentElement!.style.translate).toBe("");
+  expect(move).not.toHaveBeenCalled();
+  // The first finger still resizes, and its release fits and saves once.
+  await act(async () =>
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 50, clientY: 30 }),
+    ),
+  );
+  expect(card.style.width).toBe("164px");
+  await act(async () => window.dispatchEvent(finger("pointerup", 1)));
+  expect(content.style.fontSize).not.toBe("7px");
+  expect(move).toHaveBeenCalledOnce();
+  expect(move.mock.lastCall?.[1]).toMatchObject({ w: 164 });
+});
+
+it.each(["drag", "resize"] as const)(
+  "ignores another finger's lost capture during a %s",
+  async (gesture) => {
+    const { card, content, handle } = await resizable();
+    card.setPointerCapture = () => {};
+    const note = card.querySelector<HTMLElement>("[data-note-id]")!;
+    const pressed = gesture === "drag" ? note : handle;
+    await act(async () =>
+      pressed.dispatchEvent(
+        finger("pointerdown", 1, { clientX: 10, clientY: 10 }),
+      ),
+    );
+    await act(async () =>
+      window.dispatchEvent(
+        finger("pointermove", 1, { clientX: 30, clientY: 30 }),
+      ),
+    );
+    content.style.fontSize = "7px";
+    // A second finger presses the handle and lifts; its implicit capture
+    // ends with a lost capture that bubbles from the handle to the card.
+    await act(async () =>
+      handle.dispatchEvent(
+        finger("pointerdown", 2, { clientX: 200, clientY: 90 }),
+      ),
+    );
+    await act(async () => window.dispatchEvent(finger("pointerup", 2)));
+    await act(async () =>
+      handle.dispatchEvent(finger("lostpointercapture", 2)),
+    );
+    expect(move).not.toHaveBeenCalled();
+    // The first finger still moves the card, and only its release saves.
+    await act(async () =>
+      window.dispatchEvent(
+        finger("pointermove", 1, { clientX: 50, clientY: 30 }),
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    if (gesture === "resize") expect(card.style.width).toBe("164px");
+    else expect(card.parentElement!.style.translate).toBe("40px 20px");
+    expect(move).not.toHaveBeenCalled();
+    await act(async () => window.dispatchEvent(finger("pointerup", 1)));
+    expect(move).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
+  ["pointercancel", () => window.dispatchEvent(finger("pointercancel", 1))],
+  [
+    "lostpointercapture",
+    (handle: HTMLElement) =>
+      handle.dispatchEvent(finger("lostpointercapture", 1)),
+  ],
+  ["blur", () => window.dispatchEvent(new Event("blur"))],
+] as const)("finishes a resize once on %s", async (_, finish) => {
+  const { content, handle } = await resizable();
+  await act(async () =>
+    handle.dispatchEvent(
+      finger("pointerdown", 1, { clientX: 10, clientY: 10 }),
+    ),
+  );
+  await act(async () =>
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 30, clientY: 30 }),
+    ),
+  );
+  content.style.fontSize = "7px";
+  await act(async () => finish(handle));
+  expect(content.style.fontSize).not.toBe("7px");
+  content.style.fontSize = "7px";
+  // Later releases and moves belong to no gesture.
+  await act(async () => window.dispatchEvent(finger("pointerup", 1)));
+  await act(async () => window.dispatchEvent(new Event("blur")));
+  await act(async () =>
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 90, clientY: 90 }),
+    ),
+  );
+  expect(content.style.fontSize).toBe("7px");
+  expect(move).toHaveBeenCalledOnce();
+});
+
 /** A reflowed note whose paragraph ends at x = 500 on its first line, y = 300. */
 const reflowAt = (id: string) => {
   const pane = document.createElement("div");
@@ -885,14 +1070,18 @@ it("moves a new card with the pointer on its first drag", async () => {
     "[data-annotation-preview]",
   )!;
   card.setPointerCapture = () => {};
-  // The positioner places the card with `translate(x, y)`.
+  // The positioner places the card with `transform: translate(x, y)`; a drag
+  // adds the CSS `translate` property until release.
+  const numbers = (value: string) =>
+    (value.match(/-?[\d.]+/g) ?? []).map(Number);
   const place = () => {
-    const [x = NaN, y = NaN] = (
-      card.parentElement!.style.transform.match(/-?[\d.]+/g) ?? []
-    ).map(Number);
-    return { x, y };
+    const [x = NaN, y = NaN] = numbers(card.parentElement!.style.transform);
+    const [dx = 0, dy = 0] = numbers(card.parentElement!.style.translate);
+    return { x: x + dx, y: y + dy };
   };
+  const placed = () => card.parentElement!.style.transform;
   const start = place();
+  const before = placed();
   await act(async () =>
     card.dispatchEvent(
       new MouseEvent("pointerdown", {
@@ -918,9 +1107,78 @@ it("moves a new card with the pointer on its first drag", async () => {
     });
     const { x, y } = place();
     expect([x - start.x, y - start.y]).toEqual([dx, dy]);
+    // Moving re-renders nothing, so the positioner keeps its placement.
+    expect(placed()).toBe(before);
   }
   await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
   expect(move).toHaveBeenCalledOnce();
+  // Release commits the delta to the placement and drops the translation.
+  expect(card.parentElement!.style.translate).toBe("");
+  const { x, y } = place();
+  expect([x - start.x, y - start.y]).toEqual([300, -45]);
+});
+
+it("lands a fast drag released before its next frame without a frame at the start", async () => {
+  pinAt("a", 1);
+  for (const [key, value] of [
+    ["clientWidth", 1200],
+    ["clientHeight", 900],
+  ] as const)
+    Object.defineProperty(document.documentElement, key, {
+      value,
+      configurable: true,
+    });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document.documentElement, "clientWidth");
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
+  });
+  await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  card.setPointerCapture = () => {};
+  const positioner = card.parentElement!;
+  const numbers = (value: string) =>
+    (value.match(/-?[\d.]+/g) ?? []).map(Number);
+  /** Where the card shows: the placement plus any drag translation. */
+  const shown = (transform: string, translate: string): [number, number] => {
+    const [x = NaN, y = NaN] = numbers(transform);
+    const [dx = 0, dy = 0] = numbers(translate);
+    return [x + dx, y + dy];
+  };
+  const [x0, y0] = shown(positioner.style.transform, "");
+  // Every state the positioner settles in after the press, read once the
+  // other mutation callbacks have run, as a paint would see it.
+  const states: number[][] = [];
+  const observer = new MutationObserver(() =>
+    queueMicrotask(() =>
+      states.push(
+        shown(positioner.style.transform, positioner.style.translate),
+      ),
+    ),
+  );
+  observer.observe(positioner, { attributeFilter: ["style"] });
+  onTestFinished(() => observer.disconnect());
+  await act(async () =>
+    card.dispatchEvent(finger("pointerdown", 1, { clientX: 10, clientY: 10 })),
+  );
+  // Two moves and the release land before any animation frame runs.
+  await act(async () => {
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 60, clientY: 40 }),
+    );
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 160, clientY: 70 }),
+    );
+    window.dispatchEvent(finger("pointerup", 1));
+  });
+  expect(positioner.style.translate).toBe("");
+  expect(shown(positioner.style.transform, "")).toEqual([x0 + 150, y0 + 60]);
+  expect(move).toHaveBeenCalledOnce();
+  // The card goes from its start to its end without showing either the start
+  // again after the press or any other place.
+  expect(states.length).toBeGreaterThan(0);
+  for (const state of states) expect(state).toEqual([x0 + 150, y0 + 60]);
 });
 
 const clicked = (x: number): ReaderAnnotationTarget => ({

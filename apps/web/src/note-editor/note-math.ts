@@ -1,14 +1,10 @@
-import katex from "katex";
 import "katex/dist/katex.min.css";
+import { renderTeX } from "../chat/tex-render";
 
-/** KaTeX output only, with the same safety limits as message previews. */
+/**
+ * KaTeX output only, with the same safety limits and display-only fallbacks
+ * (`\tag`, `align`) as message previews.
+ */
 export function renderNoteMath(dom: HTMLElement, tex: string, display: boolean) {
-  dom.innerHTML = katex.renderToString(tex, {
-    displayMode: display,
-    throwOnError: false,
-    trust: false,
-    strict: "warn",
-    maxExpand: 100,
-    maxSize: 20,
-  });
+  dom.innerHTML = renderTeX(tex, display).html;
 }

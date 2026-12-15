@@ -4,8 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import katex from "katex";
 import { remarkLatex } from "./chat/remark-latex";
+import { renderTeX } from "./chat/tex-render";
 import { remarkNoteHtml } from "./note-editor/remark-note-html";
 import { noteColorName } from "./note-editor/note-html";
 
@@ -69,13 +69,11 @@ export function markdownPrintHTML(markdown: string, title = t("导出")): string
             return (
               <span
                 dangerouslySetInnerHTML={{
-                  __html: katex.renderToString(String(children).trimEnd(), {
-                    output: "mathml",
-                    displayMode: className.includes("math-display"),
-                    throwOnError: false,
-                    trust: false,
-                    maxExpand: 1000,
-                  }),
+                  __html: renderTeX(
+                    String(children).trimEnd(),
+                    className.includes("math-display"),
+                    { output: "mathml", maxExpand: 1000, maxSize: Infinity },
+                  ).html,
                 }}
               />
             );

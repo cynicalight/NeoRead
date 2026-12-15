@@ -179,6 +179,32 @@ const RESIZE_HANDLES = [
  * drags the card, edges resize it, and a double click edits the note under the
  * pointer. A resized card fits its text to the box.
  */
+/**
+ * Keeps a released drag's translation until the positioner moves to the
+ * committed place, then drops it before that frame paints; clearing it first
+ * would show the card back at the drag's start until positioning catches up.
+ * Returns a function that drops it at once.
+ */
+function settle(positioner: HTMLElement) {
+  const placed = positioner.style.transform;
+  let done = false;
+  const drop = () => {
+    if (done) return;
+    done = true;
+    observer.disconnect();
+    clearTimeout(timer);
+    positioner.style.translate = "";
+  };
+  // Mutation callbacks run right after the positioning commit, before paint.
+  const observer = new MutationObserver(() => {
+    if (positioner.style.transform !== placed) drop();
+  });
+  observer.observe(positioner, { attributeFilter: ["style"] });
+  // A committed place equal to the old one never changes the transform.
+  const timer = setTimeout(drop, 100);
+  return drop;
+}
+
 function NoteCard({
   notes,
   place,
@@ -223,6 +249,10 @@ function NoteCard({
   // A dropped hover card stays where it landed.
   const [dropped, setDropped] = useState<{ left: number; top: number }>();
   const [resized, setResized] = useState<CardBox>();
+  // Fitting the font restyles the whole note about ten times; rich notes
+  // (formulas) make each pass costly, so a held resize keeps the current font
+  // and fits once on release.
+  const [resizing, setResizing] = useState(false);
   /** The note the open context menu acts on. */
   const [menuNote, setMenuNote] = useState<Annotation>();
   const element = "element" in place ? place : undefined;
@@ -251,16 +281,29 @@ function NoteCard({
   }
   const box = resized ?? size;
   const dragged = useRef(false);
-  const gesture = useRef<AbortController | null>(null);
+  /** The one pointer a drag or resize follows, and how to finish it. */
+  const gesture = useRef<{
+    pointerId: number;
+    end: () => void;
+    cancel: () => void;
+  } | null>(null);
+  /** Drops the last drag's translation once its place is committed. */
+  const settling = useRef<(() => void) | null>(null);
   const popup = useRef<HTMLDivElement>(null);
-  useEffect(() => () => gesture.current?.abort(), []);
+  useEffect(
+    () => () => {
+      gesture.current?.cancel();
+      settling.current?.();
+    },
+    [],
+  );
   // The popup mounts after this component, so fit once its content exists.
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const text = notes.map((note) => note.note).join("\n");
   // The largest font whose wrapped text still fits the box.
   useLayoutEffect(() => {
     const element = content;
-    if (!element) return;
+    if (!element || resizing) return;
     if (!box) {
       element.style.fontSize = "";
       return;
@@ -280,15 +323,19 @@ function NoteCard({
       else high = middle;
     }
     element.style.fontSize = `${low}px`;
-  }, [content, box?.w, box?.h, text]);
+  }, [content, box?.w, box?.h, text, resizing]);
 
   const press = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || interactive(event.target)) return;
     // Dragging replaces text selection in the card; editing still allows it.
     event.preventDefault();
-    gesture.current?.abort();
+    // One pointer at a time: another finger leaves the gesture alone, while a
+    // new press of the same pointer means its release went unnoticed.
+    if (gesture.current && gesture.current.pointerId !== event.pointerId)
+      return;
+    gesture.current?.end();
+    settling.current?.();
     const controller = new AbortController();
-    gesture.current = controller;
     const { signal } = controller;
     const card = event.currentTarget;
     const handle =
@@ -304,17 +351,35 @@ function NoteCard({
     const start = card.getBoundingClientRect();
     const from = { w: start.width / scale, h: start.height / scale };
     let next: CardBox | undefined;
+    // A drag only translates the positioner, one frame at a time; the delta
+    // is committed on release, so moving the card re-renders nothing.
+    const positioner = card.parentElement;
+    let offset: { x: number; y: number } | undefined;
+    let frame = 0;
+    const translate = () => {
+      frame = 0;
+      if (offset && positioner)
+        positioner.style.translate = `${offset.x}px ${offset.y}px`;
+    };
     let finished = false;
     dragged.current = false;
     const end = () => {
       if (finished) return;
       finished = true;
       controller.abort();
+      if (gesture.current?.end === end) gesture.current = null;
+      cancelAnimationFrame(frame);
+      if (edge) setResizing(false);
       const captured = handle ?? card;
       if (captured.hasPointerCapture?.(pointerId))
         captured.releasePointerCapture?.(pointerId);
       if (!dragged.current) return;
+      if (offset) translate();
       const rect = card.getBoundingClientRect();
+      if (offset && positioner) {
+        settling.current = settle(positioner);
+        setDelta({ x: delta.x + offset.x, y: delta.y + offset.y });
+      }
       // Pinned and default cards keep their delta until the stored layout
       // moves the offsets; other cards re-anchor where they landed.
       if (!element && !above && !topRight) {
@@ -323,12 +388,23 @@ function NoteCard({
       }
       onMoved?.(rect.left, rect.top, next);
     };
+    gesture.current = {
+      pointerId,
+      end,
+      cancel: () => {
+        controller.abort();
+        cancelAnimationFrame(frame);
+      },
+    };
+    const release = (pointer: PointerEvent) => {
+      if (pointer.pointerId === pointerId) end();
+    };
     // Resize handles need no click disambiguation: capture immediately on the
     // handle so outward drags from the very edge keep the resize cursor and
     // never lose their release event outside the card.
     if (handle) {
       handle.setPointerCapture?.(pointerId);
-      handle.addEventListener("lostpointercapture", end, { signal });
+      handle.addEventListener("lostpointercapture", release, { signal });
     }
     const move = (pointer: PointerEvent) => {
       if (pointer.pointerId !== pointerId) return;
@@ -345,15 +421,17 @@ function NoteCard({
           if (Math.hypot(x, y) <= 3) return;
           dragged.current = true;
           card.setPointerCapture?.(pointerId);
-          card.addEventListener("lostpointercapture", end, { signal });
+          card.addEventListener("lostpointercapture", release, { signal });
           onHold?.();
         }
-        setDelta({ x: before.x + x, y: before.y + y });
+        offset = { x: before.x + x - delta.x, y: before.y + y - delta.y };
+        frame ||= requestAnimationFrame(translate);
         return;
       }
       if (!dragged.current) {
         if (x === 0 && y === 0) return;
         dragged.current = true;
+        setResizing(true);
         onHold?.();
       }
       let { w, h } = from,
@@ -380,8 +458,11 @@ function NoteCard({
       else setDropped({ left, top });
     };
     window.addEventListener("pointermove", move, { capture: true, signal });
-    window.addEventListener("pointerup", end, { capture: true, signal });
-    window.addEventListener("pointercancel", end, { capture: true, signal });
+    window.addEventListener("pointerup", release, { capture: true, signal });
+    window.addEventListener("pointercancel", release, {
+      capture: true,
+      signal,
+    });
     window.addEventListener("blur", end, { signal });
   };
   const click = (event: ReactMouseEvent<HTMLDivElement>) => {
