@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"neoread.local/server/internal/diagnostics"
@@ -75,18 +76,31 @@ func TestResearchSourceValidationDiagnostics(t *testing.T) {
 func TestResearchChineseSubstringAlongsideExactMatch(t *testing.T) {
 	s, _ := epubRangeFixture(t, nil)
 	path := filepath.Join(s.Store.Root, "cache", "doc", "a.xhtml")
-	if err := os.WriteFile(path, []byte("<html><body><h1>视频</h1><p>视频理解需要密集采样</p></body></html>"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("<html><body><h1>视频</h1><p>视频理解需要密集采样</p><p>分层采样策略</p></body></html>"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.documentCorpus(t.Context(), "doc", nil); err != nil {
 		t.Fatal(err)
 	}
-	result, err := s.researchSearch(t.Context(), []string{"doc"}, "视频", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(result.Hits) != 2 || result.Hits[0].Text != "视频" || result.Hits[1].Text != "视频理解需要密集采样" {
-		t.Fatalf("expected the heading once followed by the matching paragraph, got %+v", result.Hits)
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"视频", []string{"视频", "视频理解需要密集采样"}},
+		{"视频 采样", []string{"视频", "视频理解需要密集采样", "分层采样策略"}},
+		{"理解 采样", []string{"视频理解需要密集采样", "分层采样策略"}},
+	} {
+		result, err := s.researchSearch(t.Context(), []string{"doc"}, tc.query, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, hit := range result.Hits {
+			got = append(got, hit.Text)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%q: got %q, want %q", tc.query, got, tc.want)
+		}
 	}
 }
 

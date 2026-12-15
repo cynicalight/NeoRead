@@ -117,13 +117,14 @@ func (s *Server) researchKeywords(ctx context.Context, scope map[string]string, 
 	const limit = 48
 	terms := strings.Fields(query)
 	terms = terms[:min(8, len(terms))]
+	quoted := make([]string, len(terms))
 	for i, t := range terms {
-		terms[i] = `"` + strings.ReplaceAll(t, `"`, `""`) + `"`
+		quoted[i] = `"` + strings.ReplaceAll(t, `"`, `""`) + `"`
 	}
 	raw, _ := json.Marshal(scope)
 	// Keep the literal fallback for CJK substrings that unicode61 doesn't separate.
 	const scoped = ` FROM document_passages_fts f JOIN json_each(?) scope ON scope.key=f.document_id AND scope.value=f.revision `
-	rows, err := s.Store.DB.QueryContext(ctx, `SELECT document_id,revision,block_id`+scoped+`WHERE document_passages_fts MATCH ? ORDER BY bm25(document_passages_fts),f.rowid LIMIT ?`, string(raw), strings.Join(terms, " OR "), limit)
+	rows, err := s.Store.DB.QueryContext(ctx, `SELECT document_id,revision,block_id`+scoped+`WHERE document_passages_fts MATCH ? ORDER BY bm25(document_passages_fts),f.rowid LIMIT ?`, string(raw), strings.Join(quoted, " OR "), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -136,10 +137,17 @@ func (s *Server) researchKeywords(ctx context.Context, scope map[string]string, 
 	if err != nil || len(keys) == limit || (len(keys) > 0 && !cjk) {
 		return keys, err
 	}
+	// Match the same OR terms in one pass over the scoped passages. Keep
+	// the whole-query fallback for non-CJK searches without any FTS hits.
+	if !cjk {
+		terms = []string{query}
+	}
 	rows, err = s.Store.DB.QueryContext(ctx, `SELECT c.document_id,c.revision,json_extract(f.value,'$.blockId')
  FROM json_each(?) j CROSS JOIN document_corpora c ON c.document_id=j.key AND c.revision=j.value
  CROSS JOIN json_each(c.body,'$.passages') f
- WHERE instr(lower(json_extract(f.value,'$.text')),lower(?))>0 LIMIT ?`, string(raw), query, limit)
+ WHERE EXISTS (SELECT 1 FROM json_each(?) term
+   WHERE instr(lower(json_extract(f.value,'$.text')),lower(term.value))>0)
+ LIMIT ?`, string(raw), jsonText(terms), limit)
 	if err != nil {
 		return nil, err
 	}
