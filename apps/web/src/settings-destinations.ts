@@ -125,8 +125,16 @@ export const settingsDestinations: SettingsDestination[] = [
     get title() {
       return t("书库", { context: "settings" });
     },
-    keywords:
-      "library 主要模式 主库 论文库 图书库 默认 双语标题 标题 译名 作者 author 表格显示列 表格 table 列 column",
+    // The merged group keeps each control's own label, localized, as a keyword.
+    get keywords() {
+      const labels = [
+        t("主要模式"),
+        t("双语标题"),
+        t("显示作者名称"),
+        t("表格显示列"),
+      ].join(" ");
+      return `${labels} library primary mode 主库 论文库 图书库 默认 bilingual titles 标题 译名 作者 author table columns 表格 列`;
+    },
   },
   {
     id: "settings-annotation",

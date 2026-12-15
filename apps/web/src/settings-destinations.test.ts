@@ -1,4 +1,6 @@
+// @vitest-environment jsdom
 import { expect, it } from "vitest";
+import { setLanguage } from "./i18n";
 import {
   searchSettingsDestinations,
   settingsDestinations,
@@ -41,5 +43,22 @@ it("gives every destination a unique element id", () => {
 it("labels every tab", () => {
   for (const destination of settingsDestinations) {
     expect(settingsTabLabels[destination.tab]).toBeTruthy();
+  }
+});
+
+it("finds the merged library controls by their English names", async () => {
+  for (const query of ["Primary mode", "Bilingual titles", "Table columns"])
+    expect(ids(query)).toContain("settings-library-display");
+  await setLanguage("en");
+  try {
+    for (const query of [
+      "Primary mode",
+      "Bilingual titles",
+      "Table columns",
+      "Show author names",
+    ])
+      expect(ids(query)[0]).toBe("settings-library-display");
+  } finally {
+    await setLanguage("zh");
   }
 });
