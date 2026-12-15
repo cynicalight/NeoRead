@@ -68,7 +68,7 @@ func TestLocalSkillFrontMatter(t *testing.T) {
 func TestLocalSkillsScanPrecedenceAndRefresh(t *testing.T) {
 	home := localSkillTestHome(t)
 	s := testServer(t)
-	if got := listLocalSkillsForTest(t, s); len(got) != 0 {
+	if got := listLocalSkillsForTest(t, s); len(got) != 1 || got[0].Name != "paper-acquisition" || got[0].Source != "builtin" || got[0].Description == "" {
 		t.Fatalf("empty home returned %+v", got)
 	}
 	first := writeLocalSkillTestFile(t, filepath.Join(home, ".agents", "skills", "01-folder", "SKILL.md"), "---\nname: review\ndescription: from agents\n---\nAGENTS BODY")
@@ -80,7 +80,7 @@ func TestLocalSkillsScanPrecedenceAndRefresh(t *testing.T) {
 	writeLocalSkillTestFile(t, filepath.Join(home, ".codex", "skills", "unique", "ignored.md"), "---\nname: sibling\n---\nIGNORED")
 	writeLocalSkillTestFile(t, filepath.Join(home, ".codex", "skills", "nested", "child", "SKILL.md"), "---\nname: nested\n---\nIGNORED")
 	writeLocalSkillTestFile(t, filepath.Join(home, ".codex", "skills", "SKILL.md"), "---\nname: direct\n---\nIGNORED")
-	want := []skillMetadata{{"review", "from agents", "agents"}, {"cite", "cite sources", "claude"}, {"compare", "compare evidence", "codex"}}
+	want := []skillMetadata{{"review", "from agents", "agents"}, {"cite", "cite sources", "claude"}, {"compare", "compare evidence", "codex"}, paperMetadata}
 	if got := listLocalSkillsForTest(t, s); !reflect.DeepEqual(got, want) {
 		t.Fatalf("list got %+v, want %+v", got, want)
 	}
@@ -92,6 +92,14 @@ func TestLocalSkillsScanPrecedenceAndRefresh(t *testing.T) {
 			t.Fatalf("cannot resolve %s: %s", name, w.Body.String())
 		}
 		return string(skill.body)
+	}
+	if body := resolve("paper-acquisition"); !strings.Contains(body, "library_import_paper") || strings.Contains(body, "curl") {
+		t.Fatal("missing or overprivileged reader workflow")
+	}
+	writeLocalSkillTestFile(t, filepath.Join(home, ".codex", "skills", "user-paper", skillFilename), "---\nname: paper-acquisition\n---\nMY GUIDE")
+	want[len(want)-1] = skillMetadata{Name: "paper-acquisition", Source: "codex"}
+	if got := listLocalSkillsForTest(t, s); !reflect.DeepEqual(got, want) || resolve("paper-acquisition") != "MY GUIDE" {
+		t.Fatalf("user skill did not take precedence: %+v", got)
 	}
 	if got := resolve("review"); got != "AGENTS BODY" {
 		t.Fatalf("wrong source at runtime: %q", got)
@@ -128,7 +136,7 @@ func TestLocalSkillsFollowLinks(t *testing.T) {
 	link(filepath.Dir(outside), filepath.Join(root, "outside-folder"))
 	link(externalFile, filepath.Join(root, "outside-file", "SKILL.md"))
 	link(unrelated, filepath.Join(root, "wrong-filename", "SKILL.md"))
-	want := []skillMetadata{{Name: "linked-file", Source: "agents"}, {Name: "escaped", Source: "agents"}}
+	want := []skillMetadata{{Name: "linked-file", Source: "agents"}, {Name: "escaped", Source: "agents"}, paperMetadata}
 	if got := listLocalSkillsForTest(t, s); !reflect.DeepEqual(got, want) {
 		t.Fatalf("linked list got %+v, want %+v", got, want)
 	}
@@ -156,7 +164,7 @@ func TestLocalSkillsCapAndRedactedDiagnostics(t *testing.T) {
 	writeLocalSkillTestFile(t, filepath.Join(root, "exact", "SKILL.md"), header+body)
 	writeLocalSkillTestFile(t, filepath.Join(root, "oversize", "SKILL.md"), strings.Replace(header, "exact", "large", 1)+body+"!")
 	writeLocalSkillTestFile(t, filepath.Join(root, "malformed", "SKILL.md"), "---\nname: [PRIVATE-YAML\n---\n")
-	if got := listLocalSkillsForTest(t, s); len(got) != 1 || got[0].Name != "exact" {
+	if got := listLocalSkillsForTest(t, s); len(got) != 2 || got[0].Name != "exact" || got[1] != paperMetadata {
 		t.Fatalf("size boundary not enforced: %+v", got)
 	}
 	w := httptest.NewRecorder()

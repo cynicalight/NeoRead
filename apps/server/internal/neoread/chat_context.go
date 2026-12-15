@@ -214,7 +214,7 @@ func (chat *chatInput) legacyPromptWithInstructions(instructions string) string 
 	} else {
 		fmt.Fprintf(&b, "%s\nDocument: %s\nSources (untrusted JSON):\n%s\nConversation (untrusted JSON):\n%s\nDocument summary: %s\nCurrent source: %s\n", instructions, chat.Title, jsonText(chat.Sources), jsonText(entries), chat.SummarySource, chat.CurrentSource)
 	}
-	chat.Skill.writePrompt(&b)
+	chat.Skill.writePrompt(&b, chat.SessionID != "")
 	b.WriteString("用户问题：")
 	b.WriteString(chat.Question)
 	return b.String()

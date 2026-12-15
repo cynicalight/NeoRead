@@ -2707,10 +2707,10 @@
         },
       "/api/skills": {
         "get": {
-          "summary": "List local skills available for chat",
+          "summary": "List local and built-in skills available for chat",
           "responses": {
             "200": {
-              "description": "Skill metadata only; an empty array if no skills are available",
+              "description": "Skill metadata only; user skills take precedence over built-ins of the same name",
               "content": {
                 "application/json": {
                   "schema": {
@@ -9180,7 +9180,7 @@
             "properties": {
               "name": { "type": "string" },
               "description": { "type": "string" },
-              "source": { "type": "string", "enum": ["agents", "claude", "codex"] }
+              "source": { "type": "string", "enum": ["agents", "claude", "codex", "builtin"] }
             },
             "required": ["name", "description", "source"]
           },

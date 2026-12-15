@@ -56,12 +56,17 @@ func (s *Server) importChatPaper(ctx context.Context, raw json.RawMessage, repor
 	if err != nil {
 		var failure documentImportFailure
 		if errors.As(err, &failure) {
-			message := importFailureMessage(failure)
+			result := libraryFailure(failure.phase, failure.reason, importFailureMessage(failure))
 			if failure.phase == "resolve_paper" {
 				// Upstream titles or URLs can appear in resolver errors.
-				message = paperImportFailureMessage(failure.reason)
+				result.Message = paperImportFailureMessage(failure.reason)
+				switch failure.reason {
+				case "paper_not_found", "paper_timeout", "paper_download_interrupted", "paper_network", "paper_access_denied",
+					"paper_http_error", "paper_incomplete", "paper_not_pdf", "paper_no_public_pdf", "paper_download_failed":
+					result.Skill = paperMetadata.Name
+				}
 			}
-			return nil, libraryFailure(failure.phase, failure.reason, message)
+			return nil, result
 		}
 		return nil, err
 	}

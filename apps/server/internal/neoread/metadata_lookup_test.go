@@ -143,6 +143,10 @@ func TestOnlinePaperImportOutcomes(t *testing.T) {
 		}
 		if strings.HasPrefix(tc.want, "paper_") {
 			failure := decodeBody[libraryToolError](t, raw)
+			wantGuide := tc.want != "paper_rate_limited" && tc.want != "paper_reference_too_short"
+			if (failure.Skill == "paper-acquisition") != wantGuide {
+				t.Fatalf("call %d: unexpected recovery for %s: %+v", i, tc.want, failure)
+			}
 			if failure.Phase != "resolve_paper" || failure.Reason != tc.want || activity.Status != "failed" ||
 				activity.Detail != failure.Message || strings.Contains(string(raw), "PRIVATE_") || strings.Contains(string(raw), "example.org") {
 				t.Fatalf("call %d: failure=%s activity=%+v", i, raw, activity)

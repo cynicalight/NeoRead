@@ -314,7 +314,7 @@ func (a *documentAgent) conversationInput(in AIInput, initial bool) string {
 	if question == "" {
 		question = in.Prompt
 	}
-	in.Chat.Skill.writePrompt(&b)
+	in.Chat.Skill.writePrompt(&b, in.Chat.SessionID != "")
 	b.WriteString("用户问题：" + question)
 	return b.String()
 }

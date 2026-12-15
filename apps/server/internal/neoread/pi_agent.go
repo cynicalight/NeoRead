@@ -23,8 +23,14 @@ type piWorkspace struct {
 	Directory string `json:"directory"`
 	AgentDir  string `json:"agentDir"`
 }
+type piPaperSkill struct {
+	Body     string `json:"body"`
+	Download string `json:"download,omitempty"`
+	Active   bool   `json:"active"`
+}
 type piRequest struct {
 	Workspace          *piWorkspace        `json:"workspace,omitempty"`
+	PaperSkill         *piPaperSkill       `json:"paperSkill,omitempty"`
 	WorkTrace          bool                `json:"workTrace,omitempty"`
 	DisableRetry       bool                `json:"disableRetry,omitempty"`
 	Connection         *piConnection       `json:"connection,omitempty"`
@@ -627,7 +633,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		localImport := !automation && scopedWorkspace == nil && in.Chat.allowsLibraryImport("library_import")
 		paperImport := !automation && (workbench || scopedWorkspace == nil) && in.Chat.allowsLibraryImport("library_import_paper")
 		for _, d := range libraryToolDefinitions {
-			if d.Name == "library_import" && !localImport || d.Name == "library_import_paper" && !paperImport {
+			if d.Name == "library_import" && !localImport || (d.Name == "library_import_paper" || d.Name == "library_paper_guide") && !paperImport {
 				continue
 			}
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
@@ -636,6 +642,14 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		if workbench {
 			d := libraryFoldersTool
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
+		}
+	}
+	// Never resolve automatic guidance from a user or workspace directory.
+	selected := in.Chat.SessionID != "" && in.Chat.Skill != nil && in.Chat.Skill.builtin
+	if selected || piRequestHasTool(request, "library_import_paper") {
+		request.PaperSkill = &piPaperSkill{Body: string(paperBody), Active: selected}
+		if request.Workspace != nil && workPermission == workFullAccess && piRequestHasTool(request, "library_import") {
+			request.PaperSkill.Download = paperDownload
 		}
 	}
 	var artifactDrafts []workbenchArtifactDraft

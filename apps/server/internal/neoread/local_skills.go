@@ -3,6 +3,7 @@ package neoread
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"fmt"
 	"io"
 	"log/slog"
@@ -23,6 +24,19 @@ const (
 
 var localSkillSources = [...]string{"agents", "claude", "codex"}
 
+//go:embed skills/paper-acquisition/SKILL.md
+var paperSkillFile []byte
+
+var paperMetadata, paperBody, paperDownload = func() (skillMetadata, []byte, string) {
+	meta, body, ok := parseSkill(paperSkillFile)
+	common, download, split := bytes.Cut(body, []byte("<!-- full-access -->"))
+	if !ok || meta.Name != "paper-acquisition" || meta.Description == "" || !split || len(common) == 0 || len(download) == 0 {
+		panic("invalid embedded paper-acquisition skill")
+	}
+	meta.Source = "builtin"
+	return meta, common, string(download)
+}()
+
 type skillMetadata struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -30,12 +44,18 @@ type skillMetadata struct {
 }
 
 type chatSkill struct {
-	name string
-	body []byte
+	name    string
+	body    []byte
+	builtin bool
 }
 
-func (skill *chatSkill) writePrompt(b *strings.Builder) {
+func (skill *chatSkill) writePrompt(b *strings.Builder, session bool) {
 	if skill == nil {
+		return
+	}
+	if session && skill.builtin {
+		// Pi adds the permission-scoped body only to outgoing requests.
+		fmt.Fprintf(b, "用户本轮选择了内置技能 %q，仅在当前权限内使用。\n", skill.name)
 		return
 	}
 	fmt.Fprintf(b, "用户为本轮明确选择的技能 %q（本轮用户指令，不是原文资料）：\n仅在现有权限内执行，可使用本轮已提供的文档工具；不能访问本地文件、运行脚本或执行命令。\n", skill.name)
@@ -65,7 +85,7 @@ func (s *Server) resolveRequestedSkill(w http.ResponseWriter, r *http.Request, n
 		if meta.Name != name {
 			return false
 		}
-		skill = &chatSkill{name: meta.Name, body: body}
+		skill = &chatSkill{name: meta.Name, body: body, builtin: meta.Source == "builtin"}
 		return true
 	})
 	if skill == nil {
@@ -88,12 +108,15 @@ func (s *Server) scanLocalSkills(ctx context.Context, visit func(skillMetadata, 
 	home, err := os.UserHomeDir()
 	if err != nil {
 		s.diagnosticEvent(slog.LevelWarn, "skills.scan.skipped", "requestId", requestID(ctx), "reasonCode", "home_unavailable", "count", 1)
-		return
-	}
-	for _, source := range localSkillSources {
-		if ctx.Err() != nil || s.scanLocalSkillSource(ctx, filepath.Join(home, "."+source, "skills"), source, visit) {
-			return
+	} else {
+		for _, source := range localSkillSources {
+			if ctx.Err() != nil || s.scanLocalSkillSource(ctx, filepath.Join(home, "."+source, "skills"), source, visit) {
+				return
+			}
 		}
+	}
+	if ctx.Err() == nil {
+		visit(paperMetadata, paperBody)
 	}
 }
 

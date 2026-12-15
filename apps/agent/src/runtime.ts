@@ -20,6 +20,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   createProvider,
+  getCurrentTools,
   InMemoryCredentialStore,
   InMemoryModelsStore,
   isRetryableAssistantError,
@@ -29,6 +30,7 @@ import {
   type ImageContent,
   type ProviderStreams,
   type StreamOptions,
+  type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
@@ -44,6 +46,7 @@ export interface AgentRequest {
   mode?: "prompt" | "continue";
   durableCheckpoints?: boolean;
   workspace?: { directory: string; agentDir: string };
+  paperSkill?: { body: string; download?: string; active: boolean };
   workTrace?: boolean;
   disableRetry?: boolean;
   system: string;
@@ -127,6 +130,7 @@ type CallTool = (
 /** What one run hands to a session that may outlive it. */
 type RunBinding = {
   input: AgentRequest;
+  paperGuideLoaded?: boolean;
   emit: (event: AgentEvent) => void;
   callTool: CallTool;
   signal: AbortSignal;
@@ -624,6 +628,70 @@ export async function runAgent(
   }
 }
 
+const workspaceShell = process.platform === "win32" ? "powershell" : "bash";
+
+// Only a host paper tool can activate the embedded skill. Never inspect user
+// text, search hits, or a workspace file for instructions.
+function requestsPaperGuide(name: string, content: ToolResult["content"]) {
+  if (name !== "library_paper_guide" && name !== "library_import_paper")
+    return false;
+  const first = content[0];
+  if (first?.type !== "text") return false;
+  try {
+    return JSON.parse(first.text)?.skill === "paper-acquisition";
+  } catch (error) {
+    // SDK argument errors are plain text, not host receipts.
+    if (error instanceof SyntaxError) return false;
+    throw error;
+  }
+}
+
+// Rebuild at each provider boundary: extensions can change active tools, and
+// a kept Pi session must never save the workflow in the next turn's history.
+function paperImportContext(context: TranscriptContext, run: RunBinding) {
+  const { input } = run;
+  const skill = input.paperSkill;
+  if (!skill) return context;
+  if (input.mode === "continue" && !run.paperGuideLoaded) {
+    for (let i = context.messages.length - 1; i >= 0; i--) {
+      const message = context.messages[i]!;
+      if (message.role === "user") break;
+      if (
+        message.role === "toolResult" &&
+        requestsPaperGuide(message.toolName, message.content)
+      ) {
+        run.paperGuideLoaded = true;
+        break;
+      }
+    }
+  }
+  if (!skill.active && !run.paperGuideLoaded) return context;
+  const system = context.messages[0];
+  if (system?.role !== "system") return context;
+  const active = getCurrentTools(context.messages);
+  const offered = (name: string) => active.some((tool) => tool.name === name);
+  const allowed = (name: string) =>
+    input.tools.some((tool) => tool.name === name) && offered(name);
+  let body = skill.body;
+  if (allowed("library_import_paper")) {
+    const web = ["web_search", "web_fetch"].filter(allowed);
+    if (web.length) body += "\n本轮可用的联网工具：" + web.join("、");
+    if (
+      skill.download &&
+      input.workspace &&
+      offered(workspaceShell) &&
+      allowed("library_import")
+    )
+      body += skill.download;
+  }
+  const messages = context.messages.slice();
+  messages[0] = {
+    ...system,
+    sections: { ...system.sections, "paper-acquisition": body },
+  };
+  return { ...context, messages };
+}
+
 async function createState(
   run: RunBinding,
   workDir: string,
@@ -694,13 +762,21 @@ async function createState(
     stream: (model, context, options) => {
       const current = currentRun();
       return modelFetchScope.run(true, () =>
-        native.stream(model, context, withCheckpoint(current, options)),
+        native.stream(
+          model,
+          paperImportContext(context, current),
+          withCheckpoint(current, options),
+        ),
       );
     },
     streamSimple: (model, context, options) => {
       const current = currentRun();
       return modelFetchScope.run(true, () =>
-        native.streamSimple(model, context, withCheckpoint(current, options)),
+        native.streamSimple(
+          model,
+          paperImportContext(context, current),
+          withCheckpoint(current, options),
+        ),
       );
     },
   };
@@ -787,6 +863,19 @@ async function createState(
         agentDir,
         settingsManager: settings,
         systemPromptOverride: () => input.system,
+        // A same-name user skill remains selectable through the reader, but
+        // must not be advertised as the automatic host workflow.
+        skillsOverride: (base) =>
+          input.paperSkill
+            ? {
+                ...base,
+                skills: base.skills.map((skill) =>
+                  skill.name === "paper-acquisition"
+                    ? { ...skill, disableModelInvocation: true }
+                    : skill,
+                ),
+              }
+            : base,
         extensionFactories: [
           { name: "neoread-checkpoint", factory: checkpointExtension },
           // The host collects this file into diagnostics when the worker exits.
@@ -809,7 +898,7 @@ async function createState(
         "ls",
         "codemode",
         "tool_search",
-        process.platform === "win32" ? "powershell" : "bash",
+        workspaceShell,
       ],
     });
     signal.throwIfAborted();
@@ -831,7 +920,13 @@ async function createState(
       const current = currentRun();
       if (!current.beforeTool) throw new Error("运行尚未开始");
       await current.beforeTool(abort);
-      return current.callTool(tool.name, args, abort, id);
+      const result = await current.callTool(tool.name, args, abort, id);
+      if (
+        current.input.paperSkill &&
+        requestsPaperGuide(tool.name, result.content)
+      )
+        current.paperGuideLoaded = true;
+      return result;
     },
   }));
   const manager = SessionManager.inMemory(cwd, {}, input.entries);

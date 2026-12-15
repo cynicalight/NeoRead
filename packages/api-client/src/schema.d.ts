@@ -2564,7 +2564,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List local skills available for chat */
+        /** List local and built-in skills available for chat */
         get: {
             parameters: {
                 query?: never;
@@ -2574,7 +2574,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Skill metadata only; an empty array if no skills are available */
+                /** @description Skill metadata only; user skills take precedence over built-ins of the same name */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -7894,7 +7894,7 @@ export interface components {
             name: string;
             description: string;
             /** @enum {string} */
-            source: "agents" | "claude" | "codex";
+            source: "agents" | "claude" | "codex" | "builtin";
         };
         DraftSkillRequest: {
             documentId: string;

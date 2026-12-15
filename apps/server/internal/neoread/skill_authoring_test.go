@@ -82,7 +82,7 @@ func TestSaveSkillAtomicOverwriteAndDiagnostics(t *testing.T) {
 	if out.Code != 201 || json.Unmarshal(out.Body.Bytes(), &summary) != nil || summary != (skillMetadata{draft.Name, draft.Description, "agents"}) {
 		t.Fatal(out.Code, out.Body.String())
 	}
-	if got := listLocalSkillsForTest(t, s); len(got) != 1 || got[0] != summary {
+	if got := listLocalSkillsForTest(t, s); len(got) != 2 || got[0] != summary || got[1] != paperMetadata {
 		t.Fatalf("saved skill not discoverable: %+v", got)
 	}
 	dir := filepath.Join(home, ".agents", "skills", draft.Name)

@@ -20,7 +20,7 @@ func TestLocalSkillsSkipFIFO(t *testing.T) {
 	if err := unix.Mkfifo(filepath.Join(folder, skillFilename), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := listLocalSkillsForTest(t, server); len(got) != 0 {
+	if got := listLocalSkillsForTest(t, server); len(got) != 1 || got[0] != paperMetadata {
 		t.Fatalf("listed a FIFO as a skill: %+v", got)
 	}
 }

@@ -289,6 +289,9 @@ func TestPiChatImportsOnlinePaperThroughAgentTool(t *testing.T) {
 				writeToolReply(w, "library_import_paper", jsonText(map[string]string{"ref": ref}))
 				return
 			}
+			if strings.Contains(jsonText(payload.Messages), "/abs/ 和 /pdf/") || strings.Contains(jsonText(payload.Messages), "curl.exe") {
+				t.Error("successful receipt unexpectedly activated retrieval recovery")
+			}
 			var result libraryImportResult
 			want := map[int]string{1: "imported", 2: "existing"}[chatStarts]
 			if err := json.Unmarshal([]byte(content), &result); err != nil || len(result.Items) != 1 || result.Items[0].Status != want {
