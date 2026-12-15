@@ -34,6 +34,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@neoread/ui/components/tooltip";
+import { activeAnnotation } from "./annotations";
 import {
   noteAnchor,
   subscribeNoteAnchors,
@@ -186,6 +187,7 @@ function NoteCard({
   container,
   opacity,
   dismissible,
+  keepOpenWithin,
   onEdit,
   onDelete,
   onMoved,
@@ -205,6 +207,8 @@ function NoteCard({
   opacity: number;
   /** Hover cards close on outside press; always-shown cards stay. */
   dismissible: boolean;
+  /** Presses inside these elements do not dismiss the card. */
+  keepOpenWithin?: string;
   onEdit: (annotation: Annotation, card: DOMRect) => void;
   onDelete?: (annotation: Annotation) => void;
   /** A pinned card was dragged or resized; hover cards keep no layout. */
@@ -400,9 +404,17 @@ function NoteCard({
   return (
     <Popover
       open
-      onOpenChange={(next) => {
-        if (next) return;
-        if (dismissible) onDismiss?.();
+      onOpenChange={(next, details) => {
+        if (next || !dismissible) return;
+        const pressed = details.event.target;
+        if (
+          keepOpenWithin &&
+          details.reason === "outside-press" &&
+          pressed instanceof Element &&
+          pressed.closest(keepOpenWithin)
+        )
+          return;
+        onDismiss?.();
       }}
     >
       <PopoverContent
@@ -571,6 +583,7 @@ function alwaysShown(annotations: Annotation[], editing?: string) {
 // Floating cards preview notes on highlights and edit them in place.
 export function AnnotationHoverCard({
   target,
+  opened = null,
   annotations,
   editor,
   onEdit,
@@ -581,6 +594,12 @@ export function AnnotationHoverCard({
   onLayout,
 }: {
   target: ReaderAnnotationTarget | null;
+  /**
+   * The clicked annotations: the card of the one the toolbar acts on opens at
+   * once and stays until a press outside it or the toolbar, Escape, or a
+   * scroll closes it. Each click passes a new target.
+   */
+  opened?: ReaderAnnotationTarget | null;
   annotations: Annotation[];
   editor?: AnnotationNoteEditor | null;
   onEdit: (annotation: Annotation, anchor: SelectionAnchor) => void;
@@ -606,6 +625,18 @@ export function AnnotationHoverCard({
   // A dragged card stays until dismissed, not until pointer leave.
   const pinned = useRef(false);
   const cancel = () => clearTimeout(timer.current);
+  // Each click passes a new target, so a closed card stays closed only until
+  // the next click, even one on the same spot.
+  const openedKey = opened
+    ? `${opened.ids.join(",")}@${anchorKey(opened.anchor)}`
+    : "";
+  const [dismissed, setDismissed] = useState<ReaderAnnotationTarget | null>(
+    null,
+  );
+  const openedRef = useRef(opened);
+  useLayoutEffect(() => {
+    openedRef.current = opened;
+  }, [opened]);
   const close = () => {
     cancel();
     inside.current = false;
@@ -632,6 +663,7 @@ export function AnnotationHoverCard({
       )
         return;
       close();
+      setDismissed(openedRef.current);
     };
     window.addEventListener("scroll", interrupt, true);
     window.addEventListener("resize", interrupt);
@@ -705,13 +737,17 @@ export function AnnotationHoverCard({
     : [];
   shownIds.current = always.map(({ annotation }) => annotation.id).join(" ");
   const covered = new Set(always.map(({ annotation }) => annotation.id));
-  const notes =
-    !editor && shown
+  const noted = (card: ReaderAnnotationTarget | null) =>
+    !editor && card
       ? annotations.filter(
-          (a) =>
-            shown.ids.includes(a.id) && a.note.trim() && !covered.has(a.id),
+          (a) => card.ids.includes(a.id) && a.note.trim() && !covered.has(a.id),
         )
       : [];
+  const clicked = opened && opened !== dismissed ? opened : null;
+  const chosen = clicked && activeAnnotation(annotations, clicked.ids);
+  const clickedNotes = noted(chosen ? { ...clicked, ids: [chosen.id] } : null);
+  // A clicked card replaces hover cards until it closes.
+  const notes = clickedNotes.length ? [] : noted(shown);
 
   // Layouts are stored in card units so they keep their place on the page
   // across zoom levels. Reflowed text stores only a resize, keeping the
@@ -734,6 +770,7 @@ export function AnnotationHoverCard({
   };
   const edit = (annotation: Annotation, card: DOMRect) => {
     close();
+    setDismissed(opened);
     // Editing opens above the annotation's first line, like its hover card;
     // the card's own position is only a fallback (image notes, other panels).
     const start = noteAnchor(annotation.id)?.start?.getBoundingClientRect();
@@ -830,6 +867,22 @@ export function AnnotationHoverCard({
             />
           );
         },
+      )}
+      {clicked && clickedNotes.length > 0 && (
+        <NoteCard
+          key={`opened:${openedKey}`}
+          notes={clickedNotes}
+          place={{ beside: clicked.anchor }}
+          scale={1}
+          opacity={opacity}
+          dismissible
+          // The annotation toolbar opens with the card and acts on the same
+          // annotation.
+          keepOpenWithin=".selection-bar"
+          onEdit={edit}
+          onDelete={onDelete}
+          onDismiss={() => setDismissed(opened)}
+        />
       )}
       {shown && notes.length > 0 && (
         <NoteCard

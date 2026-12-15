@@ -922,3 +922,116 @@ it("moves a new card with the pointer on its first drag", async () => {
   await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
   expect(move).toHaveBeenCalledOnce();
 });
+
+const clicked = (x: number): ReaderAnnotationTarget => ({
+  ids: ["b"],
+  anchor: { x, top: 80, bottom: 100 },
+});
+const press = (target: EventTarget) =>
+  act(async () => {
+    for (const type of [
+      "pointerdown",
+      "mousedown",
+      "pointerup",
+      "mouseup",
+      "click",
+    ])
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }),
+      );
+    await vi.advanceTimersByTimeAsync(50);
+  });
+const cards = () => [
+  ...document.querySelectorAll<HTMLElement>("[data-annotation-preview]"),
+];
+
+it("opens a clicked annotation's card at once and keeps it over hovering", async () => {
+  await act(async () =>
+    root.render(
+      <AnnotationHoverCard
+        target={null}
+        opened={clicked(100)}
+        annotations={annotations}
+        onEdit={edit}
+      />,
+    ),
+  );
+  // No hover delay: the card is there right after the click.
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0]!.textContent).toContain("第二条批注");
+  expect(cards()[0]!.textContent).not.toContain("具体批注内容");
+  // Leaving the mark and hovering another keeps only the clicked card.
+  await render(target, annotations, null, { opened: clicked(100) });
+  await act(async () =>
+    cards()[0]!.dispatchEvent(new MouseEvent("pointerout", { bubbles: true })),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(800);
+  });
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0]!.textContent).toContain("第二条批注");
+});
+
+it("closes a clicked card on an outside press but not on the annotation toolbar", async () => {
+  const toolbar = document.createElement("div");
+  toolbar.className = "selection-bar";
+  document.body.append(toolbar);
+  onTestFinished(() => toolbar.remove());
+  await render(null, annotations, null, { opened: clicked(100) });
+  await press(toolbar);
+  expect(cards()).toHaveLength(1);
+  await press(document.body);
+  expect(cards()).toHaveLength(0);
+  // The same open target stays closed; the next click reopens it, even on
+  // the same spot.
+  const open = clicked(100);
+  await render(null, annotations, null, { opened: open });
+  await press(document.body);
+  await render(null, annotations, null, { opened: open });
+  expect(cards()).toHaveLength(0);
+  await render(null, annotations, null, { opened: clicked(100) });
+  expect(cards()).toHaveLength(1);
+});
+
+it("closes a clicked card on Escape and on scroll", async () => {
+  await render(null, annotations, null, { opened: clicked(100) });
+  await act(async () =>
+    cards()[0]!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
+  );
+  expect(cards()).toHaveLength(0);
+  await render(null, annotations, null, { opened: clicked(130) });
+  expect(cards()).toHaveLength(1);
+  await act(async () => window.dispatchEvent(new Event("scroll")));
+  expect(cards()).toHaveLength(0);
+});
+
+it("opens no extra card for a clicked mark without a note or with an always-shown card", async () => {
+  await render(null, [{ ...annotations[1]!, note: " " }], null, {
+    opened: clicked(100),
+  });
+  expect(cards()).toHaveLength(0);
+  pinAt("b", 1);
+  await render(null, annotations, null, {
+    opened: clicked(100),
+    alwaysShow: true,
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(cards()).toHaveLength(1);
+});
+
+it("opens only the newest of overlapping clicked notes", async () => {
+  const dated = [
+    { ...annotations[0]!, createdAt: "2026-02-01T00:00:00Z" },
+    { ...annotations[1]!, createdAt: "2026-01-01T00:00:00Z" },
+  ];
+  await render(null, dated, null, {
+    opened: { ...clicked(100), ids: ["a", "b"] },
+  });
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0]!.textContent).toContain("具体批注内容");
+  expect(cards()[0]!.textContent).not.toContain("第二条批注");
+});
