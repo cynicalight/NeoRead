@@ -67,6 +67,83 @@
   color: var(--muted-foreground);
   background: var(--muted);
 }
+.code-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.code-notice {
+  margin: 0;
+  padding: 0.35em 0.75em;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+/* Diagrams keep their natural size; wide ones scroll inside the block. */
+.mermaid-diagram {
+  overflow-x: auto;
+  padding: 0.75em;
+}
+.mermaid-diagram svg {
+  display: block;
+  max-width: none;
+  height: auto;
+  margin: 0 auto;
+}
+/* A zoomed or wide diagram pans by dragging. */
+.mermaid-diagram[data-pannable] {
+  cursor: grab;
+}
+.mermaid-diagram[data-dragging] {
+  cursor: grabbing;
+  user-select: none;
+}
+.mermaid-zoom-level {
+  min-width: 3.4em;
+  padding-inline: 0.25rem;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+[data-slot="dialog-content"].mermaid-viewer-dialog {
+  width: calc(100vw - 48px);
+  max-width: none;
+  height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 8px;
+}
+.mermaid-viewer-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  min-height: 2rem;
+}
+.mermaid-viewer-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--muted-foreground);
+}
+.mermaid-diagram.mermaid-viewer-canvas {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  padding: 1.5rem;
+  border-radius: 8px;
+  background: var(--muted);
+  /* Still scrolls by wheel, trackpad and drag; no scrollbar chrome. */
+  scrollbar-width: none;
+}
+.mermaid-diagram.mermaid-viewer-canvas::-webkit-scrollbar {
+  display: none;
+}
+/* Auto margins center a small diagram yet keep an overflowing one reachable. */
+.mermaid-viewer-canvas svg {
+  flex: none;
+  margin: auto;
+}
 .markdown-table {
   overflow: auto;
   max-width: 100%;
@@ -242,7 +319,7 @@
   color: var(--muted-foreground);
   font-size: 11px;
 }
-.dark .markdown-code span[style] {
+.dark .markdown-code pre span[style] {
   color: var(--shiki-dark) !important;
 }
 .message-markdown .stream-char:has(code),

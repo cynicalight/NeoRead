@@ -490,7 +490,21 @@ export interface ReaderTheme {
   >;
   /** The text selection toolbar opens on right click instead of on selecting. */
   selectionToolbarOnContextMenu?: boolean;
+  /** Tools left out of the text selection toolbar; tools added later show by default. */
+  hiddenSelectionTools?: SelectionTool[];
 }
+/** The text selection toolbar's tools, in toolbar order. */
+export const selectionTools = [
+  "highlight",
+  "underline",
+  "note",
+  "question",
+  "askAI",
+  "quote",
+  "citeNote",
+  "translate",
+] as const;
+export type SelectionTool = (typeof selectionTools)[number];
 export function validBrandColor(value: unknown): value is string {
   return (
     typeof value === "string" &&

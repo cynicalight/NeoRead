@@ -86,6 +86,10 @@ if (
   void import("./translation/FormulaCaptionPreview").then(
     ({ default: Preview }) => root.render(<Preview />),
   );
+} else if (import.meta.env.DEV && location.pathname === "/__note-editor") {
+  void import("./note-editor/NoteEditorPreview").then(({ default: Preview }) =>
+    root.render(<Preview />),
+  );
 } else if (import.meta.env.DEV && location.pathname === "/__guide") {
   void import("./guide/GuidePreview").then(({ default: Preview }) =>
     root.render(<Preview />),

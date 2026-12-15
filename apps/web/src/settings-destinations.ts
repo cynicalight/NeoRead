@@ -131,7 +131,7 @@ export const settingsDestinations: SettingsDestination[] = [
     get title() {
       return t("批注浮窗");
     },
-    keywords: "annotation 右键 选中 浮窗 透明度",
+    keywords: "annotation 右键 选中 浮窗 透明度 划词 工具 tools 提问",
   },
   {
     id: "settings-table-columns",

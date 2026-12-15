@@ -1,4 +1,5 @@
 import type { NoteType } from "./protocol";
+import { randomUUID } from "@neoread/api";
 
 /**
  * NeoRead's own field codes. The JSON follows the CSL citation schema so every
@@ -158,7 +159,7 @@ export function bibliographyCode(data: BibliographyData) {
 }
 
 export function newCitationID() {
-  return crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+  return randomUUID().replace(/-/g, "").slice(0, 12);
 }
 
 export function parseDocumentData(data: string): DocumentData | null {

@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 import type { RefObject } from "react";
 import type { Annotation, SelectionAnchor } from "@neoread/core";
-import { Trash2, StickyNote, SquarePen, Sparkles } from "lucide-react";
+import { Trash2, StickyNote, SquarePen, Sparkles, Quote } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import {
   Tooltip,
@@ -10,6 +10,7 @@ import {
 } from "@neoread/ui/components/tooltip";
 import { SelectionToolbar } from "./SelectionToolbar";
 import { ColorSwatches } from "./ColorSwatches";
+import { selectionToolLabel } from "./selection-tools";
 
 export const annotationLabels = () => ({
   highlight: t("高亮"),
@@ -35,6 +36,7 @@ export function AnnotationToolbar({
   onDelete,
   onNote,
   onAskAI,
+  onQuote,
   onAnswer,
   onColor,
 }: {
@@ -45,6 +47,7 @@ export function AnnotationToolbar({
   onDelete: (id: string) => void;
   onNote: (annotation: Annotation) => void;
   onAskAI: (annotation: Annotation) => void;
+  onQuote: (annotation: Annotation) => void;
   onAnswer?: (annotation: Annotation) => void;
   onColor?: (annotation: Annotation, color: string) => void;
 }) {
@@ -63,10 +66,15 @@ export function AnnotationToolbar({
           onClick: () => onAnswer(annotation),
         }
       : {
-          label: t("问 AI"),
+          label: selectionToolLabel("askAI"),
           Icon: Sparkles,
           onClick: () => onAskAI(annotation),
         },
+    {
+      label: selectionToolLabel("quote"),
+      Icon: Quote,
+      onClick: () => onQuote(annotation),
+    },
     {
       label: deleteLabels()[annotation.kind],
       Icon: Trash2,
