@@ -219,6 +219,10 @@ function NoteCard({
   // A dropped hover card stays where it landed.
   const [dropped, setDropped] = useState<{ left: number; top: number }>();
   const [resized, setResized] = useState<CardBox>();
+  // Fitting the font restyles the whole note about ten times; rich notes
+  // (formulas) make each pass costly, so a held resize keeps the current font
+  // and fits once on release.
+  const [resizing, setResizing] = useState(false);
   /** The note the open context menu acts on. */
   const [menuNote, setMenuNote] = useState<Annotation>();
   const element = "element" in place ? place : undefined;
@@ -256,7 +260,7 @@ function NoteCard({
   // The largest font whose wrapped text still fits the box.
   useLayoutEffect(() => {
     const element = content;
-    if (!element) return;
+    if (!element || resizing) return;
     if (!box) {
       element.style.fontSize = "";
       return;
@@ -276,7 +280,7 @@ function NoteCard({
       else high = middle;
     }
     element.style.fontSize = `${low}px`;
-  }, [content, box?.w, box?.h, text]);
+  }, [content, box?.w, box?.h, text, resizing]);
 
   const press = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || interactive(event.target)) return;
@@ -306,6 +310,7 @@ function NoteCard({
       if (finished) return;
       finished = true;
       controller.abort();
+      if (edge) setResizing(false);
       const captured = handle ?? card;
       if (captured.hasPointerCapture?.(pointerId))
         captured.releasePointerCapture?.(pointerId);
@@ -350,6 +355,7 @@ function NoteCard({
       if (!dragged.current) {
         if (x === 0 && y === 0) return;
         dragged.current = true;
+        setResizing(true);
         onHold?.();
       }
       let { w, h } = from,

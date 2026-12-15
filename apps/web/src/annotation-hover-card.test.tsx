@@ -306,6 +306,44 @@ it("resizes from an edge and keeps the box in card units", async () => {
   });
 });
 
+it("keeps the font while a resize is held and fits it once on release", async () => {
+  pinAt("a", 2);
+  await render(null, annotations.slice(0, 1), null, {
+    alwaysShow: true,
+    layouts: { a: { x: 51, y: -20, w: 144, h: 50 } },
+  });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  const content =
+    card.querySelector<HTMLElement>("[data-note-id]")!.parentElement!;
+  card.getBoundingClientRect = () => new DOMRect(260, 280, 288, 100);
+  const handle = card.querySelector('[data-resize="se"]')!;
+  await act(async () =>
+    handle.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        clientX: 10,
+        clientY: 10,
+      }),
+    ),
+  );
+  content.style.fontSize = "7px";
+  for (const x of [30, 50, 70])
+    await act(async () =>
+      card.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: x, clientY: 30 }),
+      ),
+    );
+  // Each step resizes the box without refitting the text.
+  expect(card.style.width).toBe("174px");
+  expect(content.style.fontSize).toBe("7px");
+  await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
+  expect(content.style.fontSize).not.toBe("7px");
+  expect(content.style.fontSize).not.toBe("");
+});
+
 /** A reflowed note whose paragraph ends at x = 500 on its first line, y = 300. */
 const reflowAt = (id: string) => {
   const pane = document.createElement("div");
