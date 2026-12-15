@@ -24,7 +24,7 @@ it("stores only the hidden tools when a tool is toggled", () => {
   ).toEqual([]);
 });
 
-it("hides and restores a tool from its settings checkbox", async () => {
+it("hides and restores a tool from the settings menu", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("PointerEvent", MouseEvent);
   useReaderStore.setState({ theme: defaultTheme });
@@ -37,19 +37,25 @@ it("hides and restores a tool from its settings checkbox", async () => {
     return <SelectionToolsSetting theme={theme} setTheme={setTheme} />;
   };
   await act(async () => root.render(<Setting />));
-  const boxes = [...host.querySelectorAll('[role="checkbox"]')];
-  expect(boxes.map((box) => box.getAttribute("aria-checked"))).toEqual(
+  const trigger = host.querySelector<HTMLElement>(
+    '[aria-labelledby="selection-tools-label selection-tools-summary"]',
+  )!;
+  expect(trigger.textContent).toBe("全部");
+  await act(async () => trigger.click());
+  const items = () => [
+    ...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
+  ];
+  expect(items().map((item) => item.getAttribute("aria-checked"))).toEqual(
     selectionTools.map(() => "true"),
   );
-  const question = () =>
-    host.querySelector<HTMLElement>(
-      'label[for="selection-tool-question"] [role="checkbox"]',
-    )!;
+  const question = () => items().find((item) => item.textContent === "提问")!;
   await act(async () => question().click());
   expect(useReaderStore.getState().theme.hiddenSelectionTools).toEqual([
     "question",
   ]);
+  // The menu stays open so several tools can be toggled in a row.
   expect(question().getAttribute("aria-checked")).toBe("false");
+  expect(trigger.textContent).not.toContain("提问");
   await act(async () => question().click());
   expect(useReaderStore.getState().theme.hiddenSelectionTools).toEqual([]);
   await act(async () => root.unmount());

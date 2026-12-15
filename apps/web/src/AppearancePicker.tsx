@@ -59,7 +59,7 @@ export function AppearancePicker({
         }
       >
         {layout === "settings" && (
-          <h3 className="shrink-0 text-sm font-medium">{t("界面主题")}</h3>
+          <span className="shrink-0 text-sm">{t("界面主题")}</span>
         )}
         <div className={layout === "settings" ? "min-w-0" : undefined}>
           <Choices<AppearanceChoice>
