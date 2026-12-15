@@ -25,6 +25,12 @@ import {
   type MermaidTheme,
 } from "./mermaid-render";
 import { t } from "../i18n";
+import {
+  FullscreenButton,
+  MermaidViewer,
+  ZoomableDiagram,
+  ZoomControls,
+} from "./MermaidZoom";
 
 function subscribeTheme(callback: () => void) {
   const observer = new MutationObserver(callback);
@@ -69,29 +75,6 @@ function ViewToggle({
   );
 }
 
-/** Shows a diagram at its natural size; wider diagrams scroll inside the block. */
-function Diagram({ svg }: { svg: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const element = ref.current?.querySelector("svg");
-    const width = element?.viewBox.baseVal.width;
-    if (!element || !width) return;
-    element.style.maxWidth = "none";
-    element.setAttribute("width", String(Math.ceil(width)));
-    element.removeAttribute("height");
-  }, [svg]);
-  return (
-    // Mermaid's strict security level sanitizes the SVG it returns.
-    <div
-      ref={ref}
-      className="mermaid-diagram"
-      role="img"
-      aria-label={t("Mermaid 图表")}
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
-  );
-}
-
 /**
  * The font the surrounding message uses. The Agent panel sets its own font on
  * an ancestor, so read it from the block and follow ancestor style changes.
@@ -125,6 +108,8 @@ export default memo(function MermaidBlock({ content }: { content: string }) {
     value: MermaidResult;
   }>();
   const [showCode, setShowCode] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [fullscreen, setFullscreen] = useState(false);
   const key = mermaidKey(source, theme, font ?? "");
   const current =
     font === undefined
@@ -174,11 +159,19 @@ export default memo(function MermaidBlock({ content }: { content: string }) {
         <div className="code-toolbar">
           <span>mermaid</span>
           <span className="code-toolbar-actions">
+            <ZoomControls zoom={zoom} onZoom={setZoom} />
+            <FullscreenButton onOpen={() => setFullscreen(true)} />
             <ViewToggle showCode={false} onToggle={() => setShowCode(true)} />
             <CopyButton label={t("复制代码")} onCopy={() => copyText(source)} />
           </span>
         </div>
-        <Diagram svg={current.svg} />
+        <ZoomableDiagram svg={current.svg} zoom={zoom} onZoom={setZoom} />
+        {fullscreen && (
+          <MermaidViewer
+            svg={current.svg}
+            onClose={() => setFullscreen(false)}
+          />
+        )}
       </div>
     );
   return <div ref={host}>{body}</div>;

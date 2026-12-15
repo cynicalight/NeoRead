@@ -186,5 +186,11 @@
   "查看代码": "Show code",
   "Mermaid 图表": "Mermaid diagram",
   "图表过大，已显示源码": "Diagram is too large, showing source",
-  "图表无法渲染，已显示源码": "Couldn't render diagram, showing source"
+  "图表无法渲染，已显示源码": "Couldn't render diagram, showing source",
+  "缩小": "Zoom out",
+  "放大": "Zoom in",
+  "重置缩放": "Reset zoom",
+  "重置缩放（当前 {{percent}}%）": "Reset zoom (currently {{percent}}%)",
+  "全屏查看": "View full screen",
+  "按住 Ctrl 或 ⌘ 滚动滚轮缩放，拖动平移": "Hold Ctrl or ⌘ and scroll to zoom; drag to pan"
 }

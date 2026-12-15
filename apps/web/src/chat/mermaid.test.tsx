@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isClosedFence } from "./mermaid-fence";
+import { stepZoom, wheelZoom } from "./mermaid-zoom";
 import type { MermaidResult } from "./mermaid-render";
 
 const renderMermaid =
@@ -155,5 +156,90 @@ describe("Mermaid fences in chat Markdown", () => {
     expect(host.querySelector(".code-notice")?.textContent).toBe(notice);
     expect(host.textContent).toContain("A[开始] --> B[结束]");
     expect(host.textContent).toContain("后文");
+  });
+
+  const wide = '<svg viewBox="0 0 400 100"><g></g></svg>';
+  const button = (label: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label^="${label}"]`);
+  const width = () =>
+    host.querySelector(".mermaid-diagram svg")?.getAttribute("width");
+
+  it("zooms with the toolbar and resets to 100%", async () => {
+    renderMermaid.mockResolvedValue({ ok: true, svg: wide });
+    await show(diagram);
+    await settled(".mermaid-diagram svg");
+    expect(width()).toBe("400");
+    await act(async () => button("放大")?.click());
+    await act(async () => button("放大")?.click());
+    expect(width()).toBe("600");
+    expect(button("重置缩放")?.textContent).toBe("150%");
+    await act(async () => button("重置缩放")?.click());
+    expect(width()).toBe("400");
+    for (let i = 0; i < 3; i++) await act(async () => button("缩小")?.click());
+    expect(width()).toBe("200");
+    expect(button("缩小")?.disabled).toBe(true);
+  });
+
+  it("zooms on Ctrl/Cmd + wheel only, leaving a plain wheel to scroll", async () => {
+    renderMermaid.mockResolvedValue({ ok: true, svg: wide });
+    await show(diagram);
+    await settled(".mermaid-diagram svg");
+    const scroller = host.querySelector(".mermaid-diagram")!;
+    const plain = new WheelEvent("wheel", { deltaY: -100, cancelable: true });
+    await act(async () => scroller.dispatchEvent(plain));
+    expect(plain.defaultPrevented).toBe(false);
+    expect(width()).toBe("400");
+    for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
+      const zoom = new WheelEvent("wheel", {
+        deltaY: -100,
+        cancelable: true,
+        ...modifier,
+      });
+      await act(async () => scroller.dispatchEvent(zoom));
+      expect(zoom.defaultPrevented).toBe(true);
+    }
+    expect(Number(width())).toBeGreaterThan(400);
+  });
+
+  it("opens the diagram full screen with its own zoom, closing on Escape", async () => {
+    renderMermaid.mockResolvedValue({ ok: true, svg: wide });
+    await show(diagram);
+    await settled(".mermaid-diagram svg");
+    await act(async () => button("全屏查看")?.click());
+    const dialog = await vi.waitFor(() => {
+      const found = document.querySelector('[role="dialog"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    const canvas = dialog.querySelector(".mermaid-viewer-canvas svg");
+    expect(canvas?.getAttribute("width")).toBe("400");
+    const zoomIn = dialog.querySelector<HTMLButtonElement>(
+      'button[aria-label="放大"]',
+    );
+    await act(async () => zoomIn?.click());
+    expect(canvas?.getAttribute("width")).toBe("500");
+    expect(width()).toBe("400");
+    await act(async () =>
+      dialog.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="dialog"]')).toBeNull(),
+    );
+  });
+});
+
+describe("zoom steps", () => {
+  it("snaps to 25% steps within 50%–300%", () => {
+    expect(stepZoom(1, 1)).toBe(1.25);
+    expect(stepZoom(1.1, 1)).toBe(1.25);
+    expect(stepZoom(1.1, -1)).toBe(1);
+    expect(stepZoom(0.5, -1)).toBe(0.5);
+    expect(stepZoom(3, 1)).toBe(3);
+    const wheel = (deltaY: number) => new WheelEvent("wheel", { deltaY });
+    expect(wheelZoom(3, wheel(-500))).toBe(3);
+    expect(wheelZoom(0.5, wheel(500))).toBe(0.5);
+    expect(wheelZoom(1, wheel(-100))).toBeGreaterThan(1);
   });
 });
