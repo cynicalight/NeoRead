@@ -23,6 +23,7 @@ import { ToolbarAim } from "../toolbar-aim";
 const blockSelector = "[data-epub-run], [data-epub-block], [data-reflow-block]";
 // Includes the toolbar's padding, which bridges the gap above the block.
 const blockActionTarget = "[data-block-action], .block-actions";
+const controlTarget = "a,button,input,textarea";
 // Breathing room around the text, like the margin of a parsed PDF block.
 const padX = 8,
   padY = 4;
@@ -294,10 +295,14 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
       !!pressed &&
       Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= 5 &&
       this.blockAt(event) === pressed.id;
-    const opened = this.imageClicks.click(
-      event,
-      plain ? this.image(pressed.id) : undefined,
-    );
+    const control =
+      event.target instanceof Element && !!event.target.closest(controlTarget);
+    const opened = control
+      ? this.imageClicks.cancel()
+      : this.imageClicks.click(
+          event,
+          plain ? this.image(pressed.id) : undefined,
+        );
     const image = opened && this.blocks().find((b) => b.id === opened);
     if (image) {
       this.pendingFocus.cancel();
@@ -309,7 +314,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
       !pressed ||
       Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 5 ||
       window.getSelection()?.toString().trim() ||
-      (event.target as Element | null)?.closest("a,button,input,textarea") ||
+      control ||
       this.blockAt(event) !== pressed.id
     )
       return;

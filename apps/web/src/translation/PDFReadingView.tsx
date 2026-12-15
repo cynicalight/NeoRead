@@ -1383,10 +1383,9 @@ export function PDFReadingView({
         !control &&
         pressed?.id === block.id &&
         Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= 5;
-      const opened = imageClicks.click(
-        event,
-        plain && block.image ? block.id : undefined,
-      );
+      const opened = control
+        ? imageClicks.cancel()
+        : imageClicks.click(event, plain && block.image ? block.id : undefined);
       const image = opened && blocks.find((b) => b.id === opened);
       if (image) {
         deferredFocus.cancel();

@@ -35,3 +35,10 @@ it("ignores text clicks and keyboard activation", () => {
   keyboard.click(at(0), "fig");
   expect(keyboard.click(at(100, 100, 0), "fig")).toBeUndefined();
 });
+
+it("ends a pending double-click on a control click", () => {
+  const clicks = new ImageDoubleClick();
+  clicks.click(at(0), "fig");
+  expect(clicks.cancel()).toBeUndefined();
+  expect(clicks.click(at(100), "fig")).toBeUndefined();
+});

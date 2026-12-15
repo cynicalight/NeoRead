@@ -47,6 +47,15 @@ export class ImageDoubleClick {
       };
   }
 
+  /**
+   * A click on a link or other control: it keeps its own action and ends any
+   * pending double-click, since the image may have moved to expose it.
+   */
+  cancel() {
+    this.last = undefined;
+    return undefined;
+  }
+
   /** Whether a dblclick belongs to the double-click that opened an image. */
   opens(event: Pick<MouseEvent, "timeStamp">) {
     return this.opened !== undefined && event.timeStamp - this.opened < 100;

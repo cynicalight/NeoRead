@@ -1071,12 +1071,14 @@ export function EPUBReadingView({
         !control &&
         pressed?.id === blockId &&
         Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= 5;
-      const opened = imageClicks.click(
-        event,
-        plain && live.current.blocks.find((b) => b.id === blockId)?.image
-          ? blockId
-          : undefined,
-      );
+      const opened = control
+        ? imageClicks.cancel()
+        : imageClicks.click(
+            event,
+            plain && live.current.blocks.find((b) => b.id === blockId)?.image
+              ? blockId
+              : undefined,
+          );
       const image = opened && live.current.blocks.find((b) => b.id === opened);
       if (image) {
         deferredFocus.cancel();

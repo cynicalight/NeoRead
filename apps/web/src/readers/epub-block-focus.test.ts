@@ -314,3 +314,27 @@ it("opens a quickly double-clicked image instead of focusing it", () => {
     vi.useRealTimers();
   }
 });
+
+it("lets a link exposed under the pointer keep a quick second click", () => {
+  vi.useFakeTimers();
+  try {
+    const link = document.createElement("a");
+    link.href = "#note";
+    container.querySelector('[data-epub-block="p"]')!.append(link);
+    const click = (element: Element, detail: number) => {
+      element.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+      element.addEventListener("click", (e) => overlay.click(e as MouseEvent), {
+        once: true,
+      });
+      element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+    };
+    click(container.querySelector('[data-epub-block="pic"]')!, 1);
+    vi.advanceTimersByTime(100);
+    click(link, 2);
+    expect(onAction).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});

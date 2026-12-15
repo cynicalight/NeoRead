@@ -70,6 +70,7 @@ export function referenceBlock(
   if (location.x !== undefined && location.y !== undefined)
     return hitBlock(blocks, location.page, location.x, location.y);
 }
+const controlTarget = "a, button, input, [role=button]";
 // Pointer observation leaves the PDF text and links as the event targets.
 export class PDFBlockOverlay {
   private blocks: PDFBlock[] = [];
@@ -234,7 +235,11 @@ export class PDFBlockOverlay {
     this.pressed = undefined;
     // The annotation listener runs first on this host and claims marked text.
     if (event.defaultPrevented) return;
-    const opened = this.imageClicks.click(event, this.imageAt(event, pressed));
+    const control =
+      event.target instanceof Element && !!event.target.closest(controlTarget);
+    const opened = control
+      ? this.imageClicks.cancel()
+      : this.imageClicks.click(event, this.imageAt(event, pressed));
     const image = opened && this.blocks.find((b) => b.id === opened);
     if (image) {
       event.preventDefault();
@@ -252,8 +257,7 @@ export class PDFBlockOverlay {
       return;
     const block = this.find(event);
     if (!block || block.id !== pressed.id) return;
-    if ((event.target as Element)?.closest("a, button, input, [role=button]"))
-      return;
+    if (control) return;
     if (!block.image) {
       this.pendingFocus.schedule(event.detail, () => {
         if (this.onFocus(block)) {

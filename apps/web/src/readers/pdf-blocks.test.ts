@@ -511,3 +511,41 @@ it("opens the original image on a quick double click after the first click focus
     vi.useRealTimers();
   }
 });
+
+it("lets a link exposed under the pointer keep a quick second click", () => {
+  vi.useFakeTimers();
+  try {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<div class="page" data-page-number="2"><span>Text</span><a href="#ref">[1]</a></div>';
+    const page = host.firstElementChild as HTMLElement;
+    page.getBoundingClientRect = () => new DOMRect(10, 20, 1000, 1400);
+    const action = vi.fn();
+    const layer = new PDFBlockOverlay(host, action, vi.fn(), () => true);
+    const click = (target: Element, detail: number) => {
+      target.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          clientX: 210,
+          clientY: 440,
+        }),
+      );
+      target.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          clientX: 210,
+          clientY: 440,
+          detail,
+        }),
+      );
+    };
+    layer.setBlocks([block]);
+    click(page.querySelector("span")!, 1);
+    vi.advanceTimersByTime(100);
+    click(page.querySelector("a")!, 2);
+    expect(action).not.toHaveBeenCalled();
+    layer.destroy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
