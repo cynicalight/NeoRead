@@ -529,9 +529,12 @@ it("waits for a new note to load and save when closing during an append", async 
   expect(hasPendingPaperNotes()).toBe(false);
 });
 
-it("preserves edits when saving an already appended answer fails", async () => {
+it.each([
+  "edited first paragraph\n\nanswer",
+  "edited first paragraph\r\n\r\nanswer\r\n  \r\n",
+  "answer\n",
+])("preserves the draft %j when retrying an answer", async (draft) => {
   const { entry, release } = await note();
-  const draft = "edited first paragraph\n\nanswer";
   entry.edit(draft);
   vi.mocked(api.saveDocumentNote).mockRejectedValueOnce(new Error("offline"));
   await expect(entry.append("answer")).rejects.toThrow("offline");
