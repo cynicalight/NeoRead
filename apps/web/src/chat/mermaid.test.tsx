@@ -80,10 +80,17 @@ describe("isClosedFence", () => {
     ["```mermaid\n  A\n     ```", { quotes: 0, indent: 2 }, true],
     ["```mermaid\n  A\n      ```", { quotes: 0, indent: 2 }, false],
     ["```mermaid\n  A\n ```", { quotes: 0, indent: 2 }, false],
+    // A tab advances to the next multiple of four columns.
+    ["```mermaid\n  A\n\t```", { quotes: 0, indent: 2 }, true],
+    ["```mermaid\n  A\n\t   ```", { quotes: 0, indent: 2 }, false],
+    ["```mermaid\n    A\n\t```", { quotes: 0, indent: 4 }, true],
     // Inside a block quote, the closing line needs the quote marker.
     ["```mermaid\n> A\n> ```", { quotes: 1, indent: 0 }, true],
     ["```mermaid\n> A\n>     ```", { quotes: 1, indent: 0 }, false],
     ["```mermaid\n> A\n```", { quotes: 1, indent: 0 }, false],
+    // The marker's optional space may be the first column of a tab.
+    ["```mermaid\n> A\n>\t```", { quotes: 1, indent: 0 }, true],
+    ["```mermaid\n> A\n>\t\t```", { quotes: 1, indent: 0 }, false],
   ])("%j in %o → %s", (raw, container, closed) =>
     expect(isClosedFence(raw, container)).toBe(closed),
   );
@@ -215,6 +222,7 @@ describe("Mermaid fences in chat Markdown", () => {
     ["- item\n\n  ```mermaid\n  A --> B\n  ```"],
     ["> ```mermaid\n> A --> B\n> ```"],
     ["> - ```mermaid\n>   A --> B\n>   ```"],
+    ["- item\n\n  ```mermaid\n  A --> B\n\t```"],
   ])("renders a closed fence inside a container: %j", async (markdown) => {
     renderMermaid.mockResolvedValue({ ok: true, svg: "<svg></svg>" });
     await show(markdown);
