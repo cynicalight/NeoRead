@@ -162,3 +162,37 @@ func TestNoteCreatedWithChatAnswerLinksItInOneWrite(t *testing.T) {
 		t.Fatalf("undo kept the note: %s", w.Body.String())
 	}
 }
+
+func TestLibraryAnnotationsAttachAnswersOnlyToQuestions(t *testing.T) {
+	s := textFixture(t)
+	if err := s.Store.saveMessage(Message{ID: "answer", DocumentID: "doc", Role: "assistant", Content: "ANSWER-TEXT"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []Annotation{
+		{ID: "question", DocumentID: "doc", Kind: "question", Note: "Why?", AnswerID: "answer"},
+		{ID: "note", DocumentID: "doc", Kind: "note", Note: "**Q**: Why?\n\n**A**: ANSWER-TEXT", AnswerID: "answer"},
+	} {
+		if _, err := s.Store.DB.Exec("INSERT INTO annotations VALUES(?,?,?)", a.ID, a.DocumentID, jsonText(a)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chat := &chatInput{server: s, DocumentID: "doc"}
+	result, err := chat.callLibraryTool(t.Context(), "library_annotations", json.RawMessage(`{}`), id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The saved note already holds the answer; only the question gets it attached.
+	items := decodeBody[struct {
+		Items []struct {
+			ID     string
+			Answer string
+		}
+	}](t, result).Items
+	answers := map[string]string{}
+	for _, item := range items {
+		answers[item.ID] = item.Answer
+	}
+	if len(items) != 2 || answers["question"] != "ANSWER-TEXT" || answers["note"] != "" {
+		t.Fatalf("%s", result)
+	}
+}

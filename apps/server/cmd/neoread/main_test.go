@@ -60,6 +60,7 @@ func fakeReader(t *testing.T) (dir string, requests *[]*http.Request) {
 			reply([]annotation{
 				{ID: "1", Kind: "highlight", Location: json.RawMessage(`{"type":"pdf","page":4}`), Quote: "important\nline"},
 				{ID: "2", Kind: "question", Location: json.RawMessage(`{"type":"pdf","page":5}`), Note: "Why?", AnswerID: "m1"},
+				{ID: "3", Kind: "note", Location: json.RawMessage(`{"type":"pdf","page":6}`), Note: "**Q**: How?\n\n**A**: Because.", AnswerID: "m1"},
 			})
 		case strings.HasSuffix(r.URL.Path, "/messages"):
 			reply([]map[string]string{{"id": "m1", "content": "Because."}})
@@ -227,7 +228,9 @@ func TestSearchAndAnnotations(t *testing.T) {
 		t.Fatalf("%s", out)
 	}
 	out, err = runCLI(t, "annotations", "oze")
-	if err != nil || !strings.Contains(out, "[高亮] 第 4 页\n  > important\n  > line") || !strings.Contains(out, "[问题] 第 5 页\n  Why?\n  回答：Because.") {
+	if err != nil || !strings.Contains(out, "[高亮] 第 4 页\n  > important\n  > line") || !strings.Contains(out, "[问题] 第 5 页\n  Why?\n  回答：Because.") ||
+		// A note saved from an answer already holds it; the answer is not repeated.
+		strings.Count(out, "回答：") != 1 || !strings.Contains(out, "[笔记] 第 6 页\n  **Q**: How?\n  \n  **A**: Because.\n\n") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	out, _ = runCLI(t, "annotations", "oze", "--kind", "highlight", "--json")
