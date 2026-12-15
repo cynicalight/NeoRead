@@ -13,7 +13,9 @@ type ClickPoint = Pick<MouseEvent, "clientX" | "clientY" | "timeStamp">;
  * Recognizes a quick double-click on an image block. The first click keeps
  * its usual effect (focusing the block), which may scroll the image away from
  * the pointer, so the second click matches by time and screen position rather
- * than by what is under the pointer then.
+ * than by what is under the pointer then. Only the browser's second click
+ * (detail 2) completes the pair: if a link or annotation took that click
+ * without reaching here, a third one at the same spot cannot open the image.
  */
 export class ImageDoubleClick {
   private last?: { id: string; at: number; x: number; y: number };
@@ -24,13 +26,12 @@ export class ImageDoubleClick {
    * image's block id. Otherwise remembers `imageId`, the image block this
    * click landed on, for the next click.
    */
-  click(event: ClickPoint & { detail?: number }, imageId?: string) {
+  click(event: ClickPoint & { detail: number }, imageId?: string) {
     const last = this.last;
     this.last = undefined;
-    // Keyboard activation is not a double-click.
-    if (event.detail === 0) return;
     if (
       last &&
+      event.detail === 2 &&
       event.timeStamp - last.at <= imageDoubleClickWindow &&
       Math.hypot(event.clientX - last.x, event.clientY - last.y) <=
         imageDoubleClickSlop
@@ -38,7 +39,8 @@ export class ImageDoubleClick {
       this.opened = event.timeStamp;
       return last.id;
     }
-    if (imageId)
+    // Keyboard activation (detail 0) is not part of a double-click.
+    if (imageId && event.detail === 1)
       this.last = {
         id: imageId,
         at: event.timeStamp,
