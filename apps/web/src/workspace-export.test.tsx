@@ -38,6 +38,7 @@ vi.mock("@neoread/api", () => ({
         signal.addEventListener("abort", () => resolve(), { once: true }),
       );
     }),
+    annotate: vi.fn(),
     navigation: vi.fn(async () => ({ revision: 0, entries: {} })),
     messages: vi.fn(async () => []),
     blocks: vi.fn(async () => []),
@@ -381,3 +382,120 @@ it.each(["pdf", "epub"] as const)(
     expect(toolbar()).toBeNull();
   },
 );
+
+it.each([true, false])(
+  "focuses the question box after quoting a selection (Agent panel open: %s)",
+  async (assistantOpen) => {
+    const theme = {
+      ...defaultTheme,
+      readerLayout: { ...defaultTheme.readerLayout, assistantOpen },
+    };
+    await act(async () => render(0, theme));
+    const selection: ReaderSelection = {
+      text: "quoted passage",
+      location: { type: "pdf", page: 1 },
+      anchor: { x: 100, top: 100, bottom: 120 },
+    };
+    await act(async () => panels.reader!.events.selection(selection));
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="加入对话"]')!.click(),
+    );
+    await act(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("向 AI 提问");
+    expect(host.querySelector(".quote-chips")?.textContent).toBe(selection.text);
+  },
+);
+
+it("saves a quoted answer as one note, then jumps to it instead of saving again", async () => {
+  const noteDoc = paper({ id: "answer-note-doc" });
+  const location = { type: "pdf" as const, page: 2 };
+  vi.mocked(api.chatSessions).mockResolvedValue([
+    {
+      id: "notes",
+      documentId: noteDoc.id,
+      provider: "codex",
+      title: "",
+      createdAt: "now",
+      updatedAt: "now",
+    },
+  ]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([
+    {
+      id: "question",
+      documentId: noteDoc.id,
+      sessionId: "notes",
+      role: "user",
+      content: "Why?",
+      createdAt: "now",
+      references: [{ kind: "selection", text: "quoted passage", location }],
+    },
+    {
+      id: "answer",
+      documentId: noteDoc.id,
+      sessionId: "notes",
+      role: "assistant",
+      content: "Because.",
+      createdAt: "now",
+    },
+  ]);
+  let loaded!: () => void;
+  vi.mocked(api.annotations).mockImplementationOnce(
+    () => new Promise((resolve) => (loaded = () => resolve([]))),
+  );
+  let saved!: (value: unknown) => void;
+  vi.mocked(api.annotate)
+    .mockRejectedValueOnce(new Error("save failed"))
+    .mockImplementationOnce(
+      (_id, input) =>
+        new Promise((resolve) => {
+          saved = () =>
+            resolve({
+              ...input,
+              id: "note",
+              documentId: noteDoc.id,
+              createdAt: "now",
+            });
+        }),
+    );
+  await act(async () => render(0, defaultTheme, noteDoc));
+  const jump = vi.fn(async () => {});
+  await act(async () =>
+    panels.reader!.onReady(
+      { goTo: jump, jumpToAnnotation: jump } as never,
+      [],
+    ),
+  );
+  const noteButton = () =>
+    host.querySelector<HTMLButtonElement>(".chat-annotate-button")!;
+  // Until saved notes load, an existing note for this answer is unknown.
+  expect(noteButton().disabled).toBe(true);
+  await act(async () => loaded());
+  expect(noteButton().disabled).toBe(false);
+  expect(noteButton().getAttribute("aria-label")).toBe("记为批注");
+
+  // A failed save leaves the button ready to retry.
+  await act(async () => noteButton().click());
+  expect(noteButton().disabled).toBe(false);
+  expect(noteButton().getAttribute("aria-label")).toBe("记为批注");
+
+  await act(async () => noteButton().click());
+  // While the note is being saved, another click does not save it again.
+  expect(noteButton().disabled).toBe(true);
+  await act(async () => noteButton().click());
+  expect(api.annotate).toHaveBeenCalledTimes(2);
+  expect(api.annotate).toHaveBeenLastCalledWith(noteDoc.id, {
+    kind: "note",
+    location,
+    quote: "quoted passage",
+    note: "**Q**: Why?\n\n**A**: Because.",
+    color: expect.any(String),
+    answerId: "answer",
+  });
+  await act(async () => saved(undefined));
+  expect(noteButton().getAttribute("aria-label")).toBe("查看批注");
+  await act(async () => noteButton().click());
+  expect(api.annotate).toHaveBeenCalledTimes(2);
+  expect(jump).toHaveBeenCalledWith(location);
+});
