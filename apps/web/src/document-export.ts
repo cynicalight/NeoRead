@@ -5,7 +5,7 @@ import type {
   PDFBlock,
   EPUBReadingBlock,
 } from "@neoread/core";
-import { api } from "@neoread/api";
+import { randomUUID, api } from "@neoread/api";
 import { saveExportBlob, exportCancelled, fileTitle } from "./download";
 import { notesMarkdown, type ChatExportSession } from "./notes-export";
 import { reportDiagnostic } from "./diagnostics";
@@ -133,7 +133,7 @@ export async function exportMarkdownFile(
     );
     return "download";
   }
-  const requestId = crypto.randomUUID();
+  const requestId = randomUUID();
   const started = performance.now();
   const report = (result: string) =>
     reportDiagnostic({
