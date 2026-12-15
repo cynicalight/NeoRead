@@ -80,6 +80,7 @@ import { useReaderStore } from "../store";
 import { TrashView } from "../TrashView";
 import { BookCoverImage } from "../book-cover";
 import { CoverProcessing } from "../ProcessingStatus";
+import { useDocumentLanguageState } from "../translation/useDocumentLanguage";
 import { useCardZoom } from "../useCardZoom";
 import { trashWithUndo } from "../library-actions";
 import { displayTitleTranslation } from "../library";
@@ -1289,37 +1290,66 @@ export function PaperLibrary({
   );
 }
 
-function PaperProcessing({ job }: { job?: Processing }) {
+// A paper already in the reader's first language offers no translate action.
+// It appears only once the server confirms a different or unknown language.
+function ManualTranslationButton({
+  doc,
+  job,
+  disabled,
+  onStart,
+}: {
+  doc: Document;
+  job: Processing;
+  disabled: boolean;
+  onStart: () => void;
+}) {
+  const sameLanguage = useDocumentLanguageState(doc, job);
+  if (sameLanguage !== false) return null;
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      data-row-action
+      disabled={disabled}
+      onClick={(event) => {
+        event.stopPropagation();
+        onStart();
+      }}
+    >
+      <Languages className="size-3" />
+      {t("翻译", { context: "action" })}
+    </Button>
+  );
+}
+
+function PaperProcessing({ doc, job }: { doc: Document; job?: Processing }) {
   const [retrying, setRetrying] = useState(false);
   const retryLock = useRef(false);
   useEffect(() => {
     retryLock.current = false;
     setRetrying(false);
   }, [job?.updatedAt]);
+  // Never rejects: a failure unlocks the button and shows a toast.
+  const startTranslation = async (documentId: string) => {
+    if (retryLock.current) return;
+    retryLock.current = true;
+    setRetrying(true);
+    try {
+      await api.setAssistance(documentId, "start");
+    } catch (error) {
+      retryLock.current = false;
+      setRetrying(false);
+      toast.error((error as Error).message);
+    }
+  };
   if (job?.manualTranslation && !job.enabled && job.phase === "translating") {
     return (
-      <Button
-        size="xs"
-        variant="ghost"
-        data-row-action
+      <ManualTranslationButton
+        doc={doc}
+        job={job}
         disabled={retrying}
-        onClick={async (event) => {
-          event.stopPropagation();
-          if (retryLock.current) return;
-          retryLock.current = true;
-          setRetrying(true);
-          try {
-            await api.setAssistance(job.documentId, "start");
-          } catch (error) {
-            retryLock.current = false;
-            setRetrying(false);
-            toast.error((error as Error).message);
-          }
-        }}
-      >
-        <Languages className="size-3" />
-        {t("翻译", { context: "action" })}
-      </Button>
+        onStart={() => void startTranslation(job.documentId)}
+      />
     );
   }
   if (
@@ -1539,7 +1569,7 @@ function PaperRow({
   );
   const counts = (
     <>
-      {!columns && <PaperProcessing job={job} />}
+      {!columns && <PaperProcessing doc={doc} job={job} />}
       {doc.noteCount > 0 && (
         <span title={t("{{count}} 条批注", { count: doc.noteCount })}>
           <StickyNote className="size-3" />
@@ -1738,7 +1768,7 @@ function PaperRow({
                   <div className="paper-table-title-stack">
                     <div className="paper-table-title-content">
                       {title}
-                      <PaperProcessing job={job} />
+                      <PaperProcessing doc={doc} job={job} />
                     </div>
                     {translationLine}
                     {authorLine}
@@ -1800,7 +1830,7 @@ function PaperRow({
                   !job.enabled &&
                   job.phase !== "learning" ? (
                     <span className="cover-analyze">
-                      <PaperProcessing job={job} />
+                      <PaperProcessing doc={doc} job={job} />
                     </span>
                   ) : (
                     <CoverProcessing

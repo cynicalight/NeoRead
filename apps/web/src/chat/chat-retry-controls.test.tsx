@@ -397,6 +397,11 @@ it("offers a real continue action for a saved checkpoint without regenerating th
   expect(button("继续")).toBeDefined();
   expect(button("重新生成")).toBeUndefined();
   expect(host.textContent).toContain("upstream 502。回答已暂停");
+  // The continue action is an icon at the end of the paused notice.
+  expect(button("继续")!.textContent).toBe("");
+  expect(button("继续")!.closest(".chat-status")?.textContent).toContain(
+    "回答已暂停",
+  );
   await act(async () => {
     button("继续")!.click();
     await vi.waitFor(() => expect(session.getSnapshot().busy).toBe(false));

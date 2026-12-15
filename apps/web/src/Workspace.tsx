@@ -127,6 +127,7 @@ import { readingContext } from "./chat/reading-context";
 import { referenceLabel } from "./references";
 import { ReferenceNavigation } from "./reference-navigation";
 import { SelectionToolbar } from "./SelectionToolbar";
+import { shownSelectionTools } from "./selection-tools";
 import { AnnotationToolbar, annotationLabels } from "./AnnotationToolbar";
 import { useAnnotationUndo } from "./useAnnotationUndo";
 import { useAnnotationDeletion } from "./useAnnotationDeletion";
@@ -157,6 +158,7 @@ import { translationFont } from "./appearance";
 import { AppearancePicker } from "./AppearancePicker";
 import { SearchInput } from "./SearchInput";
 import { t } from "./i18n";
+import { StatusAction } from "./StatusAction";
 function IconButton({
   label,
   children,
@@ -863,6 +865,12 @@ export function Workspace({
   // Optionally the selection toolbar waits for a right click on the selection;
   // a right click recaptures the selection, so match it by text, not identity.
   const contextToolbar = theme.selectionToolbarOnContextMenu === true;
+  const selectionToolsShown = shownSelectionTools(theme);
+  const selectionTranslateShown =
+    selectionToolsShown.has("translate") && !sourceReflow && !nativeLanguage;
+  const selectionToolCount =
+    selectionToolsShown.size -
+    (selectionToolsShown.has("translate") && !selectionTranslateShown ? 1 : 0);
   const [contextAnchor, setContextAnchor] = useState<{
     text: string;
     anchor: SelectionAnchor;
@@ -1600,17 +1608,14 @@ export function Workspace({
       {sessionError && (
         <div className="px-3 py-2 text-sm text-destructive" role="alert">
           {sessionError}
-          <Button
-            variant="link"
-            size="sm"
+          <StatusAction
+            label={t("重试")}
             onClick={() =>
               void refreshSessions().catch((error) =>
                 toast.error(error.message),
               )
             }
-          >
-            {t("重试")}
-          </Button>
+          />
         </div>
       )}
       <AssistantPanel
@@ -2125,59 +2130,71 @@ export function Workspace({
               />
             )}
 
-            {toolbarAnchor && selection && (
+            {toolbarAnchor && selection && selectionToolCount > 0 && (
               <SelectionToolbar anchor={toolbarAnchor} pane={readingPane}>
-                <ColorSwatches
-                  action={t("高亮")}
-                  onPick={(color) => {
-                    chooseColor(color);
-                    void annotate("highlight", "", color);
-                  }}
-                />
-                <IconButton
-                  label={t("下划线")}
-                  onClick={() => void annotate("underline")}
-                >
-                  <Underline />
-                </IconButton>
-                <IconButton
-                  label={t("添加批注")}
-                  onClick={() => {
-                    setNoteKind("note");
-                    setEditingAnnotation(null);
-                    setNoteSelection(selection);
-                    setNote("");
-                    setNoteAnchor(toolbarAnchor);
-                    adapter?.clearSelection();
-                  }}
-                >
-                  <StickyNote />
-                </IconButton>
-                <IconButton
-                  label={t("提问")}
-                  onClick={() => {
-                    setNoteKind("question");
-                    setEditingAnnotation(null);
-                    setNoteSelection(selection);
-                    setNote("");
-                    setNoteAnchor(toolbarAnchor);
-                    adapter?.clearSelection();
-                  }}
-                >
-                  <CircleHelp />
-                </IconButton>
-                <IconButton
-                  label={t("问 AI")}
-                  onClick={() =>
-                    void send(t("解释一下这段内容。"), [selection])
-                  }
-                >
-                  <Sparkles />
-                </IconButton>
-                <IconButton label={t("加入对话")} onClick={addQuote}>
-                  <Quote />
-                </IconButton>
-                {!sourceReflow && !nativeLanguage && (
+                {selectionToolsShown.has("highlight") && (
+                  <ColorSwatches
+                    action={t("高亮")}
+                    onPick={(color) => {
+                      chooseColor(color);
+                      void annotate("highlight", "", color);
+                    }}
+                  />
+                )}
+                {selectionToolsShown.has("underline") && (
+                  <IconButton
+                    label={t("下划线")}
+                    onClick={() => void annotate("underline")}
+                  >
+                    <Underline />
+                  </IconButton>
+                )}
+                {selectionToolsShown.has("note") && (
+                  <IconButton
+                    label={t("添加批注")}
+                    onClick={() => {
+                      setNoteKind("note");
+                      setEditingAnnotation(null);
+                      setNoteSelection(selection);
+                      setNote("");
+                      setNoteAnchor(toolbarAnchor);
+                      adapter?.clearSelection();
+                    }}
+                  >
+                    <StickyNote />
+                  </IconButton>
+                )}
+                {selectionToolsShown.has("question") && (
+                  <IconButton
+                    label={t("提问")}
+                    onClick={() => {
+                      setNoteKind("question");
+                      setEditingAnnotation(null);
+                      setNoteSelection(selection);
+                      setNote("");
+                      setNoteAnchor(toolbarAnchor);
+                      adapter?.clearSelection();
+                    }}
+                  >
+                    <CircleHelp />
+                  </IconButton>
+                )}
+                {selectionToolsShown.has("askAI") && (
+                  <IconButton
+                    label={t("问 AI")}
+                    onClick={() =>
+                      void send(t("解释一下这段内容。"), [selection])
+                    }
+                  >
+                    <Sparkles />
+                  </IconButton>
+                )}
+                {selectionToolsShown.has("quote") && (
+                  <IconButton label={t("加入对话")} onClick={addQuote}>
+                    <Quote />
+                  </IconButton>
+                )}
+                {selectionTranslateShown && (
                   <IconButton
                     label={t("划词翻译")}
                     onClick={() => {

@@ -51,6 +51,7 @@ import { LibraryResourceScope } from "../chat/LibraryResourceLinks";
 import { downloadBlob, downloadText } from "../download";
 import { SearchInput } from "../SearchInput";
 import { t } from "../i18n";
+import { StatusAction } from "../StatusAction";
 import { WorkbenchSelect } from "./WorkbenchSelect";
 import {
   artifactSourceLabel,
@@ -425,17 +426,10 @@ export function DeliveryError({
   retry?: () => void;
 }) {
   return (
-    <div
-      role="alert"
-      className="flex flex-wrap items-center gap-2 text-sm text-destructive"
-    >
-      <span>{error}</span>
-      {retry && (
-        <Button variant="outline" size="xs" onClick={retry}>
-          {t("重试")}
-        </Button>
-      )}
-    </div>
+    <p role="alert" className="text-sm text-destructive">
+      {error}
+      {retry && <StatusAction label={t("重试")} onClick={retry} />}
+    </p>
   );
 }
 
