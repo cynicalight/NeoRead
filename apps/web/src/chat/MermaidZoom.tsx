@@ -21,7 +21,13 @@ import {
   TooltipTrigger,
 } from "@neoread/ui/components/tooltip";
 import { t } from "../i18n";
-import { maxZoom, minZoom, stepZoom, wheelZoom } from "./mermaid-zoom";
+import {
+  anchorShift,
+  maxZoom,
+  minZoom,
+  stepZoom,
+  wheelZoom,
+} from "./mermaid-zoom";
 
 function IconAction({
   label,
@@ -107,13 +113,8 @@ export function FullscreenButton({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-type Anchor = {
-  x: number;
-  y: number;
-  left: number;
-  top: number;
-  ratio: number;
-};
+/** The pointer and its relative position over the SVG before a zoom. */
+type Anchor = { x: number; y: number; fx: number; fy: number };
 
 /**
  * A diagram drawn at `zoom` times its natural width. The SVG is resized rather
@@ -139,9 +140,13 @@ export function ZoomableDiagram({
   useLayoutEffect(() => {
     latest.current = { zoom, onZoom };
   });
-  const drag = useRef<{ x: number; y: number; left: number; top: number }>(
-    undefined,
-  );
+  const drag = useRef<{
+    pointer: number;
+    x: number;
+    y: number;
+    left: number;
+    top: number;
+  }>(undefined);
   const [pannable, setPannable] = useState(false);
   const [dragging, setDragging] = useState(false);
 
@@ -161,8 +166,12 @@ export function ZoomableDiagram({
     const point = anchor.current;
     anchor.current = undefined;
     if (point) {
-      scroller.scrollLeft = point.left * point.ratio - point.x;
-      scroller.scrollTop = point.top * point.ratio - point.y;
+      // Padding and the centering margin do not scale with the diagram, so
+      // measure the resized SVG and scroll its anchored point back under the
+      // pointer.
+      const shift = anchorShift(point, element.getBoundingClientRect());
+      scroller.scrollLeft += shift.x;
+      scroller.scrollTop += shift.y;
     }
   }, [svg, zoom]);
 
@@ -189,16 +198,16 @@ export function ZoomableDiagram({
       const { zoom: current, onZoom: apply } = latest.current;
       const next = wheelZoom(current, event);
       if (next === current) return;
-      const box = scroller.getBoundingClientRect();
-      const x = event.clientX - box.left;
-      const y = event.clientY - box.top;
-      anchor.current = {
-        x,
-        y,
-        left: scroller.scrollLeft + x,
-        top: scroller.scrollTop + y,
-        ratio: next / current,
-      };
+      const box = scroller.querySelector("svg")?.getBoundingClientRect();
+      anchor.current =
+        box && box.width && box.height
+          ? {
+              x: event.clientX,
+              y: event.clientY,
+              fx: (event.clientX - box.left) / box.width,
+              fy: (event.clientY - box.top) / box.height,
+            }
+          : undefined;
       apply(next);
     };
     scroller.addEventListener("wheel", wheel, { passive: false });
@@ -213,9 +222,13 @@ export function ZoomableDiagram({
     // Touch already pans natively.
     if (!scroller || !pannable || event.button !== 0) return;
     if (event.pointerType === "touch") return;
+    // The diagram owns this drag: keep enclosing cards and panels from
+    // starting their own drag or pointer capture.
     event.preventDefault();
+    event.stopPropagation();
     scroller.setPointerCapture(event.pointerId);
     drag.current = {
+      pointer: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       left: scroller.scrollLeft,
@@ -226,14 +239,24 @@ export function ZoomableDiagram({
   const moveDrag = (event: PointerEvent<HTMLDivElement>) => {
     const scroller = ref.current;
     const start = drag.current;
-    if (!scroller || !start) return;
+    if (!scroller || !start || event.pointerId !== start.pointer) return;
+    event.stopPropagation();
+    // A release outside the window may never reach us; stop once no button
+    // is held.
+    if ((event.buttons & 1) === 0) return endDrag();
     scroller.scrollLeft = start.left - (event.clientX - start.x);
     scroller.scrollTop = start.top - (event.clientY - start.y);
   };
-  const endDrag = () => {
+  function endDrag(event?: PointerEvent<HTMLDivElement>) {
+    const start = drag.current;
+    if (!start || (event && event.pointerId !== start.pointer)) return;
+    event?.stopPropagation();
     drag.current = undefined;
     setDragging(false);
-  };
+    const scroller = ref.current;
+    if (scroller?.hasPointerCapture(start.pointer))
+      scroller.releasePointerCapture(start.pointer);
+  }
 
   return (
     // Mermaid's strict security level sanitizes the SVG it returns.
@@ -248,6 +271,7 @@ export function ZoomableDiagram({
       onPointerMove={moveDrag}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
+      onLostPointerCapture={endDrag}
       dangerouslySetInnerHTML={{ __html: svg }}
     />
   );

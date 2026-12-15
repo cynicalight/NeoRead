@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isClosedFence } from "./mermaid-fence";
-import { stepZoom, wheelZoom } from "./mermaid-zoom";
+import { anchorShift, stepZoom, wheelZoom } from "./mermaid-zoom";
 import type { MermaidResult } from "./mermaid-render";
 
 const renderMermaid =
@@ -299,6 +299,128 @@ describe("Mermaid fences in chat Markdown", () => {
   });
 });
 
+describe("dragging a zoomed diagram", () => {
+  // jsdom has no pointer capture.
+  const captured = new Set<number>();
+  beforeEach(() => {
+    captured.clear();
+    Object.assign(HTMLElement.prototype, {
+      setPointerCapture: (id: number) => captured.add(id),
+      hasPointerCapture: (id: number) => captured.has(id),
+      releasePointerCapture: (id: number) => captured.delete(id),
+    });
+  });
+  afterEach(() => {
+    for (const key of [
+      "setPointerCapture",
+      "hasPointerCapture",
+      "releasePointerCapture",
+    ])
+      Reflect.deleteProperty(HTMLElement.prototype, key);
+  });
+  function pointer(type: string, init: Record<string, number | string>) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true });
+    for (const [key, value] of Object.entries(init))
+      Object.defineProperty(event, key, { value });
+    return event;
+  }
+
+  it("pans only the diagram and stops after losing capture", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    renderMermaid.mockResolvedValue({
+      ok: true,
+      svg: '<svg viewBox="0 0 800 100"></svg>',
+    });
+    const cardDrag = vi.fn();
+    const cardMove = vi.fn();
+    await act(async () =>
+      root.render(
+        <div onPointerDown={cardDrag} onPointerMove={cardMove}>
+          <MessageMarkdown content={"```mermaid\nA-->B\n```"} />
+        </div>,
+      ),
+    );
+    await settled(".mermaid-diagram[data-pannable] svg");
+    const scroller = host.querySelector<HTMLElement>(".mermaid-diagram")!;
+    const base = { pointerId: 7, pointerType: "mouse", button: 0 };
+    await act(async () => {
+      scroller.dispatchEvent(
+        pointer("pointerdown", {
+          ...base,
+          buttons: 1,
+          clientX: 200,
+          clientY: 10,
+        }),
+      );
+    });
+    await act(async () => {
+      scroller.dispatchEvent(
+        pointer("pointermove", {
+          ...base,
+          buttons: 1,
+          clientX: 150,
+          clientY: 10,
+        }),
+      );
+    });
+    expect(scroller.scrollLeft).toBe(50);
+    expect(cardDrag).not.toHaveBeenCalled();
+    expect(cardMove).not.toHaveBeenCalled();
+    expect(scroller.dataset.dragging).toBe("true");
+    await act(async () => {
+      scroller.dispatchEvent(pointer("lostpointercapture", base));
+    });
+    expect(scroller.dataset.dragging).toBeUndefined();
+    await act(async () => {
+      scroller.dispatchEvent(
+        pointer("pointermove", {
+          ...base,
+          buttons: 1,
+          clientX: 50,
+          clientY: 10,
+        }),
+      );
+    });
+    expect(scroller.scrollLeft).toBe(50);
+  });
+
+  it("ends a drag whose release happened elsewhere", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    renderMermaid.mockResolvedValue({
+      ok: true,
+      svg: '<svg viewBox="0 0 800 100"></svg>',
+    });
+    await show("```mermaid\nA-->B\n```");
+    await settled(".mermaid-diagram[data-pannable] svg");
+    const scroller = host.querySelector<HTMLElement>(".mermaid-diagram")!;
+    const base = { pointerId: 3, pointerType: "mouse", button: 0 };
+    await act(async () => {
+      scroller.dispatchEvent(
+        pointer("pointerdown", {
+          ...base,
+          buttons: 1,
+          clientX: 200,
+          clientY: 0,
+        }),
+      );
+    });
+    await act(async () => {
+      scroller.dispatchEvent(
+        pointer("pointermove", {
+          ...base,
+          buttons: 0,
+          clientX: 100,
+          clientY: 0,
+        }),
+      );
+    });
+    expect(scroller.scrollLeft).toBe(0);
+    expect(scroller.dataset.dragging).toBeUndefined();
+  });
+});
+
 describe("zoom steps", () => {
   it("snaps to 25% steps within 50%–300%", () => {
     expect(stepZoom(1, 1)).toBe(1.25);
@@ -310,5 +432,25 @@ describe("zoom steps", () => {
     expect(wheelZoom(3, wheel(-500))).toBe(3);
     expect(wheelZoom(0.5, wheel(500))).toBe(0.5);
     expect(wheelZoom(1, wheel(-100))).toBeGreaterThan(1);
+  });
+});
+
+describe("zoom anchor", () => {
+  it("keeps the point under the pointer despite padding and centering", () => {
+    // A 200px diagram centered in a 600px canvas with 24px padding; the
+    // pointer sits a quarter of the way across it.
+    const before = { left: 224, top: 24, width: 200, height: 100 };
+    const point = {
+      x: before.left + 50,
+      y: before.top + 50,
+      fx: 0.25,
+      fy: 0.5,
+    };
+    // At 400% the diagram overflows: no centering margin, unscrolled.
+    const after = { left: 24, top: 24, width: 800, height: 400 };
+    const shift = anchorShift(point, after);
+    expect(after.left + point.fx * after.width - shift.x).toBe(point.x);
+    expect(after.top + point.fy * after.height - shift.y).toBe(point.y);
+    expect(shift).toEqual({ x: -50, y: 150 });
   });
 });
