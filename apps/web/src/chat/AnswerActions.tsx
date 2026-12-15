@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Copy, RotateCcw } from "lucide-react";
+import { Check, Copy, RotateCcw, StickyNote } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import { locale, t } from "../i18n";
 import { copyText } from "./clipboard";
@@ -26,6 +26,7 @@ export function AnswerActions({
   userMessage = false,
   onRegenerate,
   regenerateDisabled = false,
+  annotation,
   status,
 }: {
   content: string;
@@ -33,6 +34,8 @@ export function AnswerActions({
   userMessage?: boolean;
   onRegenerate?: () => void;
   regenerateDisabled?: boolean;
+  /** Saves a quoted question and this answer as a note, or shows the saved one. */
+  annotation?: { saved: boolean; busy?: boolean; onClick: () => void };
   /** Failure or recovery text shown after the buttons; keeps the row visible. */
   status?: ReactNode;
 }) {
@@ -99,6 +102,20 @@ export function AnswerActions({
           ) : (
             <Copy aria-hidden="true" />
           )}
+        </Button>
+      )}
+      {annotation && (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label={annotation.saved ? t("查看批注") : t("记为批注")}
+          title={annotation.saved ? t("查看批注") : t("记为批注")}
+          data-saved={annotation.saved ? "" : undefined}
+          className="chat-annotate-button"
+          disabled={annotation.busy}
+          onClick={annotation.onClick}
+        >
+          <StickyNote aria-hidden="true" />
         </Button>
       )}
       {onRegenerate && (

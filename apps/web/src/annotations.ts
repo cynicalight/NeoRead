@@ -3,6 +3,7 @@ import type {
   Annotation,
   DocumentLocation,
   HighlightColor,
+  Message,
   ReaderSelection,
   ReaderTheme,
 } from "@neoread/core";
@@ -35,6 +36,18 @@ export function activeAnnotation(items: Annotation[], ids: string[]) {
     matches.find((item) => item.kind === "note") ??
     matches[0]
   );
+}
+
+/** The text a chat question quoted from the reader, where its answer note goes. */
+export function quotedSelection(question: Message) {
+  return question.references?.find(
+    (reference) => reference.kind === "selection" && reference.text.trim(),
+  );
+}
+
+/** One quoted question and its answer, written as a single note. */
+export function chatAnswerNote(question: string, answer: string) {
+  return `**${t("问：")}** ${question.trim()}\n\n**${t("AI 答：")}**\n\n${answer.trim()}`;
 }
 
 export function applySavedAnnotation(

@@ -5,6 +5,8 @@ import {
   activeAnnotation,
   annotationRequests,
   applySavedAnnotation,
+  chatAnswerNote,
+  quotedSelection,
   saveAnnotationParts,
 } from "./annotations";
 const a: Annotation = {
@@ -228,4 +230,37 @@ it("keeps legacy and unresolved EPUB annotations after ordered marks with stable
     "unresolved",
     "z-old",
   ]);
+});
+
+it("writes a quoted chat question and its answer as one note on the quote", () => {
+  const selection = {
+    kind: "selection" as const,
+    text: "quoted",
+    location: { type: "pdf" as const, page: 3 },
+  };
+  expect(
+    quotedSelection({
+      id: "q",
+      documentId: "doc",
+      role: "user",
+      content: "Why?",
+      createdAt: "",
+      references: [
+        { kind: "section", text: "page", location: { type: "pdf", page: 3 } },
+        selection,
+      ],
+    }),
+  ).toBe(selection);
+  expect(
+    quotedSelection({
+      id: "q",
+      documentId: "doc",
+      role: "user",
+      content: "Why?",
+      createdAt: "",
+    }),
+  ).toBeUndefined();
+  expect(chatAnswerNote(" Why? ", "Because.\n")).toBe(
+    "**问：** Why?\n\n**AI 答：**\n\nBecause.",
+  );
 });

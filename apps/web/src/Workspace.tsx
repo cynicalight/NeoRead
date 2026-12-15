@@ -74,6 +74,7 @@ import {
   type EPUBReadingBlock,
   type ImageAttachment,
   type LinkPreview,
+  type Message,
   neoreadLink,
 } from "@neoread/core";
 import { locationText } from "./location-label";
@@ -133,6 +134,8 @@ import {
   activeAnnotation,
   annotationRequests,
   applySavedAnnotation,
+  chatAnswerNote,
+  quotedSelection,
   saveAnnotationParts,
   highlightPalette,
 } from "./annotations";
@@ -421,6 +424,9 @@ export function Workspace({
     }
   };
   const [answering, setAnswering] = useState<Set<string>>(new Set());
+  const [annotatingAnswers, setAnnotatingAnswers] = useState<Set<string>>(
+    new Set(),
+  );
   const [exportingNotes, setExportingNotes] = useState(false);
   const [editingAnnotation, setEditingAnnotation] = useState<Annotation | null>(
     null,
@@ -955,6 +961,53 @@ export function Workspace({
         return next;
       });
     }
+  };
+  /** Save a quoted question and its answer as a note on the quoted text. */
+  const annotateAnswer = async (
+    question: Message,
+    answer: { id: string; content: string },
+  ) => {
+    const quoted = quotedSelection(question);
+    if (!quoted || annotatingAnswers.has(answer.id)) return;
+    setAnnotatingAnswers((ids) => new Set(ids).add(answer.id));
+    try {
+      const created = await api.annotate(doc.id, {
+        kind: "note",
+        location: quoted.location,
+        quote: quoted.text,
+        note: chatAnswerNote(question.content, answer.content),
+        color: markColor,
+      });
+      setAnnotations((items) => applySavedAnnotation(items, created));
+      // The link marks the answer as saved, so it is not saved twice.
+      const linked = await api.updateAnnotation(doc.id, created.id, {
+        answerId: answer.id,
+      });
+      setAnnotations((items) => applySavedAnnotation(items, linked));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAnnotatingAnswers((ids) => {
+        const next = new Set(ids);
+        next.delete(answer.id);
+        return next;
+      });
+    }
+  };
+  const answerAnnotation = (
+    question: Message,
+    answer: { id: string; content: string },
+  ) => {
+    if (!quotedSelection(question)) return undefined;
+    const saved = annotations.find(
+      (item) => item.kind === "note" && item.answerId === answer.id,
+    );
+    return {
+      saved: !!saved,
+      busy: annotatingAnswers.has(answer.id),
+      onClick: () =>
+        saved ? focusAnnotation(saved) : void annotateAnswer(question, answer),
+    };
   };
   const showAnswer = (messageId: string) => {
     setRight(true);
@@ -1567,6 +1620,7 @@ export function Workspace({
         session={session}
         onRegenerate={() => void regenerate()}
         regenerateDisabled={aiModelSaving || sending}
+        answerAnnotation={answerAnnotation}
         renderAnswer={(message, content) => (
           <SourceReferences
             key={message.id}

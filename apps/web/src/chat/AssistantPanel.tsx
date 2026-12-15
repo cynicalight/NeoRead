@@ -205,6 +205,7 @@ export function AssistantPanel({
   onRegenerate,
   regenerateDisabled = false,
   libraryResourcesFromTurnOnly = false,
+  answerAnnotation,
   renderAnswer = (_message, content) => content,
   renderPendingAnswer = (_answer, content) => content,
 }: {
@@ -215,6 +216,11 @@ export function AssistantPanel({
   onRegenerate: () => void;
   regenerateDisabled?: boolean;
   libraryResourcesFromTurnOnly?: boolean;
+  /** Offers to save a saved answer and its question as a note, when the question allows it. */
+  answerAnnotation?: (
+    question: Message,
+    answer: { id: string; content: string },
+  ) => { saved: boolean; busy?: boolean; onClick: () => void } | undefined;
   renderAnswer?: (message: Message, content: ReactNode) => ReactNode;
   /**
    * Wraps the current unsaved answer from its first render until it is saved,
@@ -232,6 +238,8 @@ export function AssistantPanel({
   const regenerable = retryAction === "regenerate";
   // Rows render in order, so each answer also sees earlier turns' resources.
   let resourceTools: ToolActivity[] = [];
+  // The question an answer row replies to: the nearest earlier user row.
+  let question: Message | undefined;
   return (
     <div className="chat-thread">
       <ScrollArea className="chat-scroll" viewportRef={scroll.viewportRef}>
@@ -246,6 +254,7 @@ export function AssistantPanel({
             const { key, message, pending: answer, run, stoppedOutput } = row;
             const assistant =
               !message || answer || message.role === "assistant";
+            if (message?.role === "user") question = message;
             const saved = message?.content ?? stoppedOutput?.content ?? "";
             const fullContent = answer
               ? answer.content + (answer.draft ?? "")
@@ -443,6 +452,17 @@ export function AssistantPanel({
                     }
                     regenerateDisabled={state.busy || regenerateDisabled}
                     status={canRegenerate ? status : undefined}
+                    annotation={
+                      question &&
+                      message?.role === "assistant" &&
+                      answer?.phase !== "generating" &&
+                      fullContent.trim()
+                        ? answerAnnotation?.(question, {
+                            id: message.id,
+                            content: fullContent,
+                          })
+                        : undefined
+                    }
                   />
                 )}
                 {message && extras(message)}

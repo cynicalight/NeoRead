@@ -1598,6 +1598,9 @@ kbd {
 .chat-message-actions button {
   color: inherit;
 }
+.chat-message-actions .chat-annotate-button[data-saved] {
+  color: var(--primary);
+}
 .chat-action-status {
   min-width: 0;
   line-height: 1.4;
