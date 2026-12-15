@@ -2,7 +2,9 @@ import {
   lazy,
   Suspense,
   useCallback,
+  use,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -66,6 +68,8 @@ import {
   useReaderStore,
 } from "../store";
 import { AssistantPanel } from "../chat/AssistantPanel";
+import { ChatFileList } from "../chat/ChatFiles";
+import { chatFileInput, prepareChatFiles } from "../chat/chat-files";
 import {
   GroupedLibraryResourceLinks,
   LibraryResourceScope,
@@ -103,6 +107,7 @@ import {
   type WorkbenchThreadTarget,
 } from "./workbench-delivery";
 import { t } from "../i18n";
+import { ActivityContext, useViewedTask } from "./workbench-activity";
 import "./workbench.css";
 
 const MessageMarkdown = lazy(() =>
@@ -199,7 +204,7 @@ export function LiveWorkbench({
       drafts: {
         ...drafts,
         [key]: {
-          prompt: drafts[key]?.prompt ?? "",
+          ...(drafts[key] ?? defaultDraft),
           libraries: ["papers"],
           documentIds: paperIds,
         },
@@ -329,6 +334,9 @@ export function LiveWorkbench({
     }
   }, [active, session, current?.latestRun?.id, current?.latestRun?.status]);
   const threadTarget = view.kind === "thread" ? view.target : undefined;
+  const activity = use(ActivityContext);
+  const requestedTask = activity?.target;
+  const refreshActivity = activity?.refresh;
   const targetMessageId =
     threadTarget?.messageId ??
     (threadTarget?.chatRunId
@@ -355,6 +363,11 @@ export function LiveWorkbench({
       message.classList.remove("workbench-turn-highlight");
     };
   }, [active, chat.loaded, chat.messages, targetMessageId, threadTarget]);
+  useViewedTask(
+    threadHost,
+    active && !requestedTask && chat.loaded && !loadError ? session?.sessionId : undefined,
+    chat.messages,
+  );
   const recent = useMemo(
     () =>
       sessions
@@ -401,6 +414,9 @@ export function LiveWorkbench({
   const busy =
     preparing || chat.busy || current?.latestRun?.status === "running";
   const pendingRunId = chat.pending?.run?.id;
+  useEffect(() => {
+    if (pendingRunId) refreshActivity?.();
+  }, [pendingRunId, chat.busy, refreshActivity]);
   const scheduledRun =
     !!pendingRunId &&
     sessionRuns.data?.some((run) => run.chatRunId === pendingRunId);
@@ -413,7 +429,7 @@ export function LiveWorkbench({
     !instructionPending &&
     !loading &&
     !aiModelSaving &&
-    !!draft.prompt.trim();
+    (!!draft.prompt.trim() || !!draft.files?.length);
   const changeDraft = (value: WorkbenchDraft) =>
     composerStore.setState(({ drafts }) => ({
       drafts: { ...drafts, [draftKey]: value },
@@ -624,6 +640,7 @@ export function LiveWorkbench({
     remember(created);
     return created;
   };
+  const fileInput = chatFileInput(draft.files ?? [], files => changeDraft({ ...draft, files }), busy);
   const send = () => {
     if (!canSend) return;
     if (
@@ -641,6 +658,7 @@ export function LiveWorkbench({
       return;
     }
     void withPreparation(async () => {
+      const uploads = await prepareChatFiles(draft.files ?? []);
       const record = await prepareSession();
       const controller = getChatSession("", record.id);
       controller.activate();
@@ -653,28 +671,28 @@ export function LiveWorkbench({
         present === taskView ? { kind: "thread", id: record.id } : present,
       );
       composerStore.setState((state) => {
-        const latest = state.drafts[draftKey];
+        const clearSent = (value: WorkbenchDraft) => ({
+          ...value,
+          prompt: value.prompt === draft.prompt ? "" : value.prompt,
+          files: value.files?.filter(item => !draft.files?.includes(item)),
+        });
         if (view.kind !== "new") {
-          if (latest?.prompt !== draft.prompt) return state;
-          return {
-            drafts: { ...state.drafts, [draftKey]: { ...latest, prompt: "" } },
-          };
+          const latest = state.drafts[draftKey];
+          if (!latest) return state;
+          return { drafts: { ...state.drafts, [draftKey]: clearSent(latest) } };
         }
         const { [draftKey]: sent, ...drafts } = state.drafts;
-        if (sent && sent !== draft) {
-          drafts[draftKey] =
-            sent.prompt === draft.prompt ? { ...sent, prompt: "" } : sent;
-        }
-        drafts[record.id] ??= { ...draft, prompt: "" };
+        if (sent && sent !== draft) drafts[draftKey] = clearSent(sent);
+        drafts[record.id] ??= clearSent(draft);
         return { drafts };
       });
       void controller
         .send({
           provider,
-          prompt: draft.prompt.trim(),
+          prompt: draft.prompt.trim() || t("请分析这些附件。"),
           context: "",
           references: [],
-          attachments: [],
+          attachments: uploads,
           libraries: draft.libraries,
           documentIds: draft.documentIds.length ? draft.documentIds : undefined,
           webSearch: webSearchEnabled(provider, aiConfig?.webSearch),
@@ -900,6 +918,13 @@ export function LiveWorkbench({
       toast.error(errorMessage(error));
     }
   };
+  const followTask = useEffectEvent((target: WorkbenchThreadTarget) => {
+    activity?.setTarget(undefined);
+    void openThreadTarget(target);
+  });
+  useEffect(() => {
+    if (active && requestedTask) followTask(requestedTask);
+  }, [active, requestedTask]);
   const books = documents.filter((d) => d.library === "books").length;
   const confirmLabel =
     confirmation?.kind === "archive" ? t("归档所有会话") : t("移除工作区");
@@ -961,7 +986,7 @@ export function LiveWorkbench({
             </Button>
           </section>
         ) : view.kind === "new" ? (
-          <section className="workbench-island" aria-label={t("新任务")}>
+          <section className="workbench-island" aria-label={t("新任务")} {...fileInput.drop}>
             <div className="workbench-new">
               <header className="flex flex-col items-center gap-3">
                 <WorkbenchMascot size={88} />
@@ -1088,6 +1113,20 @@ export function LiveWorkbench({
             retry={artifacts.refresh}
             selectedId={view.id}
             onSelect={(id) => setView({ kind: "artifacts", id })}
+            onDeleted={({ id, messageId }) => {
+              artifacts.update((items) => items.filter((item) => item.id !== id));
+              setView((current) =>
+                current.kind === "artifacts" && current.id === id
+                  ? { kind: "artifacts" }
+                  : current,
+              );
+              if (!messageId) return;
+              const approval = reportApprovals[messageId];
+              if (approval && "snapshot" in approval && approval.snapshot.id === id) {
+                approvalLocks.current.delete(messageId);
+                setReportApprovals((previous) => ({ ...previous, [messageId]: undefined }));
+              }
+            }}
             onOpenThread={(target) => void openThreadTarget(target)}
           />
         ) : current && session ? (
@@ -1166,7 +1205,7 @@ export function LiveWorkbench({
                   </DropdownMenu>
                 </div>
               </header>
-              <div className="ai-panel" ref={threadHost}>
+              <div className="ai-panel" ref={threadHost} {...fileInput.drop}>
                 <AssistantPanel
                   key={session.sessionId}
                   session={session}
@@ -1187,7 +1226,7 @@ export function LiveWorkbench({
                       onOpenRun={openAutomationRun}
                     />
                   )}
-                  references={() => null}
+                  references={(message) => <ChatFileList items={message.attachments} />}
                   regenerateDisabled={
                     !provider ||
                     busy ||
@@ -1509,7 +1548,7 @@ function WorkbenchTurnExtras({
       ? folderApproval.plan
       : message.workbenchFolderPlan;
   const saved =
-    !!draft?.published || items.some((item) => item.kind === "markdown");
+    (!artifacts && !!draft?.published) || items.some((item) => item.kind === "markdown");
   if (!draft && !folderPlan && !items.length) return null;
   return (
     <>

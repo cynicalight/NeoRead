@@ -80,6 +80,7 @@ import {
 } from "./settings-destinations";
 import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
 import { WorkbenchLauncher } from "./workbench/WorkbenchLauncher";
+import { WorkbenchActivityProvider } from "./workbench/WorkbenchActivity";
 import { WorkbenchMascot } from "./workbench/WorkbenchMascot";
 import { flushProgress } from "./progress";
 import { refreshGPU, useGPUStore } from "./gpu";
@@ -635,19 +636,21 @@ export function App() {
             setCommand(true);
           }}
         />
-        <ReadingWorkspaces
-          theme={resolvedTheme}
-          jobs={jobs}
-          onLibrary={showLibrary}
-          onSettings={() => setSettings(true)}
-          onAbout={() => setAbout(true)}
-        />
-        {!loading && (
-          <WorkbenchLauncher
-            onOpen={openWorkbench}
-            className={libraryActive ? "bottom-20" : "bottom-16"}
+        <WorkbenchActivityProvider enabled={!loading}>
+          <ReadingWorkspaces
+            theme={resolvedTheme}
+            jobs={jobs}
+            onLibrary={showLibrary}
+            onSettings={() => setSettings(true)}
+            onAbout={() => setAbout(true)}
           />
-        )}
+          {!loading && (
+            <WorkbenchLauncher
+              onOpen={openWorkbench}
+              className={libraryActive ? "bottom-20" : "bottom-16"}
+            />
+          )}
+        </WorkbenchActivityProvider>
         {/* Keep the library mounted like a background tab, with its effects
             paused while the reader or workbench is visible. */}
         <Activity mode={libraryActive ? "visible" : "hidden"}>

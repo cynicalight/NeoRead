@@ -14,6 +14,9 @@ func TestDocumentLanguageConservativeSamples(t *testing.T) {
 	chinese := strings.Repeat("本章介绍数据处理方法以及相关实验结果，保留 API 和 HTTP 术语。", 20)
 	english := strings.Repeat("This chapter explains the processing method and the experimental results. ", 20)
 	japanese := strings.Repeat("本章では情報処理の方法と実験結果について説明します。", 25)
+	// Real paragraph shape: more Latin letters than Han characters, but far fewer words.
+	citation := strings.Repeat("1999 年，美国工程院院士 Eric A.Brewer 发表了论文《Harvest, Yield, and Scalable Tolerant Systems》，提出了一致性与可用性的权衡。", 4)
+	englishQuote := strings.Repeat("The engineer Zhang Wei, known as 张伟 in the original paper, explained why the system kept serving requests during partitions. ", 4)
 	for _, test := range []struct {
 		name, metadata, target string
 		samples                [][]string
@@ -30,6 +33,10 @@ func TestDocumentLanguageConservativeSamples(t *testing.T) {
 		{"front matter without text", "", "zh", [][]string{{}, {}, {chinese}, {chinese}, {chinese}}, true},
 		{"front matter and a foreign chapter", "", "zh", [][]string{{}, {chinese}, {english}}, false},
 		{"foreign chapter", "zh", "zh", [][]string{{chinese}, {chinese}, {english}}, false},
+		{"one foreign chapter in five", "zh", "zh", [][]string{{chinese}, {chinese}, {english}, {chinese}, {chinese}}, true},
+		{"two foreign chapters in five", "zh", "zh", [][]string{{chinese}, {english}, {english}, {chinese}, {chinese}}, false},
+		{"Chinese quoting an English title", "zh", "zh", [][]string{{citation}, {citation}}, true},
+		{"English quoting a Chinese name", "en", "en", [][]string{{englishQuote}, {englishQuote}}, true},
 		{"short evidence", "zh", "zh", [][]string{{"这是很短的一句话。"}}, false},
 		{"code", "en", "en", [][]string{{strings.Repeat("function fetch() { return value; }", 30)}}, false},
 	} {

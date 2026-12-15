@@ -2,7 +2,12 @@
 import { act, type ReactNode, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { defaultTheme, type Processing } from "@neoread/core";
+import {
+  defaultTheme,
+  selectionTools,
+  type Processing,
+  type ReaderSelection,
+} from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import { api } from "@neoread/api";
 import { Workspace } from "./Workspace";
@@ -346,3 +351,33 @@ it("activates the independent note tab separately from annotations", async () =>
   await act(async () => tab("批注").click());
   expect(note()?.getAttribute("data-active")).toBe("false");
 });
+
+it.each(["pdf", "epub"] as const)(
+  "leaves hidden tools out of the %s selection toolbar",
+  async (type) => {
+    const document = { ...doc, type, id: `selection-tools-${type}` };
+    const selection: ReaderSelection = {
+      text: "selected text",
+      location: { type: "pdf", page: 1 },
+      anchor: { x: 100, top: 100, bottom: 120 },
+    };
+    const toolbar = () =>
+      host.querySelector<HTMLElement>('[role="toolbar"].selection-bar');
+    const hiddenQuestion = {
+      ...defaultTheme,
+      hiddenSelectionTools: ["question" as const],
+    };
+    await act(async () => render(0, hiddenQuestion, document));
+    await act(async () => panels.reader!.events.selection(selection));
+    expect(toolbar()?.querySelector('[aria-label="提问"]')).toBeNull();
+    expect(toolbar()?.querySelector('[aria-label="问 AI"]')).not.toBeNull();
+    await act(async () => render(1, defaultTheme, document));
+    expect(toolbar()?.querySelector('[aria-label="提问"]')).not.toBeNull();
+    const hiddenAll = {
+      ...defaultTheme,
+      hiddenSelectionTools: [...selectionTools],
+    };
+    await act(async () => render(2, hiddenAll, document));
+    expect(toolbar()).toBeNull();
+  },
+);

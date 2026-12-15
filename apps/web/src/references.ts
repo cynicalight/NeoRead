@@ -36,7 +36,7 @@ export function referenceLabel(
   return find(toc)?.label || t("章节原文");
 }
 export function referenceCards(
-  message: Pick<Message, "references" | "context">,
+  message: Pick<Message, "references" | "context" | "attachments">,
   toc: TOCItem[],
 ): ReferenceCard[] {
   const refs = message.references || [];
@@ -50,6 +50,9 @@ export function referenceCards(
       ),
       sourceId: ref.sourceId ?? ref.blockId,
     }));
+  // Local file text belongs to the model context, not the open book.
+  if (message.attachments?.some((item) => item.id.startsWith("local-")))
+    return [];
   // Older conversations stored only the raw context. Keep excerpts searchable;
   // never assign today's reading position to historical text.
   const parts: string[] = [];

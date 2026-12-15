@@ -448,11 +448,6 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 	useLibrary := req.Tools && in.Chat.SessionID != ""
 	endpoint := resolveAPIEndpoint(c)
-	if a != nil {
-		if override := a.server.documentContextOverride(); override > 0 {
-			req.ContextWindow = override
-		}
-	}
 	request, _, window := newPiRequest(c, req)
 	request.Prompt, request.System = in.Prompt, chatInstructions
 	if workbench {

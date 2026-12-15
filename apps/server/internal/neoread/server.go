@@ -261,10 +261,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/chat-workspaces/{workspace}", s.renameChatWorkspace)
 	mux.HandleFunc("POST /api/chat-workspaces/{workspace}/archive-sessions", s.archiveChatWorkspaceSessions)
 	mux.HandleFunc("DELETE /api/chat-workspaces/{workspace}", s.removeChatWorkspace)
+	mux.HandleFunc("GET /api/workbench/activity", s.listWorkbenchActivity)
+	mux.HandleFunc("DELETE /api/workbench/activity/{run}", s.dismissWorkbenchActivity)
 	mux.HandleFunc("GET /api/workbench/artifacts", s.listWorkbenchArtifacts)
 	mux.HandleFunc("POST /api/workbench/artifacts", s.saveWorkbenchArtifact)
 	mux.HandleFunc("GET /api/workbench/artifacts/{artifact}", s.getWorkbenchArtifact)
 	mux.HandleFunc("PATCH /api/workbench/artifacts/{artifact}", s.updateWorkbenchArtifact)
+	mux.HandleFunc("DELETE /api/workbench/artifacts/{artifact}", s.deleteWorkbenchReport)
 	mux.HandleFunc("GET /api/workbench/artifacts/{artifact}/file", s.downloadWorkbenchArtifact)
 	mux.HandleFunc("POST /api/workbench/artifacts/{artifact}/copy", s.copyWorkbenchArtifact)
 	mux.HandleFunc("GET /api/workbench/automations", s.listWorkbenchAutomations)
@@ -332,13 +335,6 @@ func (s *Server) Handler() http.Handler {
 		if !decode(w, r, &v) {
 			return
 		}
-		if value, exists := v["documentContextTokens"]; exists {
-			n, ok := value.(float64)
-			if !ok || (n != 0 && n < 8192) || n > 1048576 || n != float64(int(n)) {
-				fail(w, 400, "文档上下文上限须为 0（自动）或 8192—1048576 的整数")
-				return
-			}
-		}
 		if value, exists := v["autoGenerateOverview"]; exists {
 			if _, ok := value.(bool); !ok {
 				fail(w, 400, "自动概要设置必须为布尔值")
@@ -365,17 +361,13 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		// Confidence saved under the old key predates the 0.25 default.
+		// Figure confidence is tuned in the processor and no longer a setting.
 		delete(v, "layoutPanelConfidence")
+		delete(v, "figurePanelConfidence")
+		// The document context follows the model's window; the manual cap is gone.
+		delete(v, "documentContextTokens")
 		// Documents always open in tabs; the old switch is no longer read.
 		delete(v, "documentTabs")
-		if value, exists := v["figurePanelConfidence"]; exists {
-			n, ok := value.(float64)
-			if !ok || n < minLayoutPanelConfidence || n > maxLayoutPanelConfidence {
-				fail(w, 400, "子图置信度须在 0.2—0.5 之间")
-				return
-			}
-		}
 		if value, exists := v["formulaConcurrency"]; exists {
 			n, ok := value.(float64)
 			if !ok || n < minFormulaConcurrency || n > maxFormulaConcurrency || n != float64(int(n)) {

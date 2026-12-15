@@ -111,6 +111,8 @@ import { ChatSession } from "./chat/chat-session";
 import { getChatSession } from "./chat/session-registry";
 import { SessionPicker } from "./chat/SessionPicker";
 import { ChatCommandInput } from "./chat/ChatCommandInput";
+import { AddChatFiles, ChatFileList } from "./chat/ChatFiles";
+import { chatFileInput, prepareChatFiles, type ChatFile } from "./chat/chat-files";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
 import { ImagePreview, imageLabel } from "./ImagePreview";
@@ -124,6 +126,7 @@ import { readingContext } from "./chat/reading-context";
 import { referenceLabel } from "./references";
 import { ReferenceNavigation } from "./reference-navigation";
 import { SelectionToolbar } from "./SelectionToolbar";
+import { shownSelectionTools } from "./selection-tools";
 import { AnnotationToolbar, annotationLabels } from "./AnnotationToolbar";
 import { useAnnotationUndo } from "./useAnnotationUndo";
 import { useAnnotationDeletion } from "./useAnnotationDeletion";
@@ -510,6 +513,9 @@ export function Workspace({
   const [skill, setSkill] = useState<string>();
   const [quotes, setQuotes] = useState<ReaderSelection[]>([]);
   const [images, setImages] = useState<ImageAttachment[]>([]);
+  const [fileDrafts, setFileDrafts] = useState<Record<string, ChatFile[]>>({});
+  const files = fileDrafts[composerKey] ?? [];
+  const setFiles = (next: ChatFile[]) => setFileDrafts(previous => ({ ...previous, [composerKey]: next }));
   const [previewImage, setPreviewImage] = useState<ImageAttachment>();
   const renderPreviewImage = useMemo(
     () =>
@@ -592,6 +598,7 @@ export function Workspace({
   const sendSerial = useRef(0);
   const [preparing, setPreparing] = useState(false);
   const sending = preparing || chat.busy;
+  const fileInput = chatFileInput(files, setFiles, sending, images.length);
   const [pageInput, setPageInput] = useState("");
   useEffect(() => {
     if (doc.type !== "pdf") return;
@@ -851,6 +858,12 @@ export function Workspace({
   // Optionally the selection toolbar waits for a right click on the selection;
   // a right click recaptures the selection, so match it by text, not identity.
   const contextToolbar = theme.selectionToolbarOnContextMenu === true;
+  const selectionToolsShown = shownSelectionTools(theme);
+  const selectionTranslateShown =
+    selectionToolsShown.has("translate") && !sourceReflow && !nativeLanguage;
+  const selectionToolCount =
+    selectionToolsShown.size -
+    (selectionToolsShown.has("translate") && !selectionTranslateShown ? 1 : 0);
   const [contextAnchor, setContextAnchor] = useState<{
     text: string;
     anchor: SelectionAnchor;
@@ -998,7 +1011,7 @@ export function Workspace({
     }
   };
   const send = async (
-    question = prompt,
+    explicitQuestion?: string,
     selected = quotes,
     useSection = false,
     attachments = images,
@@ -1010,6 +1023,10 @@ export function Workspace({
       onSettings();
       return;
     }
+    // Reader shortcuts must never submit files from an unrelated draft.
+    const fromComposer = explicitQuestion === undefined;
+    let question = explicitQuestion ?? prompt;
+    if (fromComposer && !question.trim() && files.length) question = t("请分析这些附件。");
     if (!question.trim() && attachments.length)
       question = t("解释一下这张图或公式。");
     if (!question.trim()) return;
@@ -1031,9 +1048,10 @@ export function Workspace({
         attachments.length > 0,
       );
       const { context } = captured;
+      const uploads = fromComposer ? await prepareChatFiles(files, context) : [];
       if (controller.signal.aborted) return;
-      if (!directImage) {
-        setPrompt("");
+      if (!directImage && (fromComposer || !files.length)) {
+        setPrompts(previous => previous[composerKey] === prompt ? { ...previous, [composerKey]: "" } : previous);
         setSkill((current) => (current === skill ? undefined : current));
       }
       await session.send({
@@ -1044,7 +1062,7 @@ export function Workspace({
         context,
         references: captured.references,
         readingLocation: captured.readingLocation,
-        attachments,
+        attachments: uploads.length ? [...attachments, ...uploads] : attachments,
       });
       if (serial !== sendSerial.current) return;
       const answer = session.getSnapshot().pending;
@@ -1054,6 +1072,7 @@ export function Workspace({
           session.getSnapshot().pending?.phase || "",
         )
       ) {
+        if (uploads.length) setFiles([]);
         setQuotes((current) =>
           current.filter((quote) => !selected.includes(quote)),
         );
@@ -1233,8 +1252,8 @@ export function Workspace({
       composeInput.current?.focus();
       return;
     }
-    if (images.length >= 4) {
-      toast.info(t("每次最多附加 4 张图片"));
+    if (images.length + files.length >= 4) {
+      toast.info(t("每次最多添加 4 个附件。"));
       return;
     }
     setImages((current) => [...current, image]);
@@ -1396,6 +1415,7 @@ export function Workspace({
       !!prompt.trim() ||
       quotes.length > 0 ||
       images.length > 0 ||
+      files.length > 0 ||
       (noteOpen && !!note.trim()),
     saving: noteSaving || annotationSaving.current,
   };
@@ -1648,12 +1668,13 @@ export function Workspace({
         }
         extras={(message) => (
           <>
-            {!!message.attachments?.length &&
-              imageAttachments(message.attachments)}
+            {!!message.attachments?.some(item => !item.id.startsWith("local-")) &&
+              imageAttachments(message.attachments.filter(item => !item.id.startsWith("local-")))}
           </>
         )}
         references={(message) => (
           <>
+            <ChatFileList items={message.attachments} />
             {message.readingLocation && (
               <span
                 className="chat-reading-location"
@@ -1672,7 +1693,7 @@ export function Workspace({
           </>
         )}
       />
-      <div className="chat-compose" data-tour="compose">
+      <div className="chat-compose" data-tour="compose" onPaste={fileInput.onPaste}>
         {quotes.length > 0 && (
           <div className="quote-chips">
             {quotes.map((q, i) => (
@@ -1694,6 +1715,7 @@ export function Workspace({
           </div>
         )}
         {!!images.length && imageAttachments(images, true)}
+        <ChatFileList items={files} remove={sending ? undefined : id => setFiles(files.filter(item => item.id !== id))} />
         <ChatCommandInput
           key={composerKey}
           documentId={doc.id}
@@ -1709,6 +1731,7 @@ export function Workspace({
           onSend={() => void sendComposer()}
         />
         <div className="compose-footer">
+          <AddChatFiles add={fileInput.add} disabled={sending} />
           <ModelSelector
             key={provider}
             disabled={sending || !currentSession}
@@ -1754,7 +1777,7 @@ export function Workspace({
                 instructionPending ||
                 aiModelSaving ||
                 !provider ||
-                (!prompt.trim() && !images.length)
+                (!prompt.trim() && !images.length && !files.length)
               }
               onClick={() => void sendComposer()}
             >
@@ -2056,59 +2079,71 @@ export function Workspace({
               />
             )}
 
-            {toolbarAnchor && selection && (
+            {toolbarAnchor && selection && selectionToolCount > 0 && (
               <SelectionToolbar anchor={toolbarAnchor} pane={readingPane}>
-                <ColorSwatches
-                  action={t("高亮")}
-                  onPick={(color) => {
-                    chooseColor(color);
-                    void annotate("highlight", "", color);
-                  }}
-                />
-                <IconButton
-                  label={t("下划线")}
-                  onClick={() => void annotate("underline")}
-                >
-                  <Underline />
-                </IconButton>
-                <IconButton
-                  label={t("添加批注")}
-                  onClick={() => {
-                    setNoteKind("note");
-                    setEditingAnnotation(null);
-                    setNoteSelection(selection);
-                    setNote("");
-                    setNoteAnchor(toolbarAnchor);
-                    adapter?.clearSelection();
-                  }}
-                >
-                  <StickyNote />
-                </IconButton>
-                <IconButton
-                  label={t("提问")}
-                  onClick={() => {
-                    setNoteKind("question");
-                    setEditingAnnotation(null);
-                    setNoteSelection(selection);
-                    setNote("");
-                    setNoteAnchor(toolbarAnchor);
-                    adapter?.clearSelection();
-                  }}
-                >
-                  <CircleHelp />
-                </IconButton>
-                <IconButton
-                  label={t("问 AI")}
-                  onClick={() =>
-                    void send(t("解释一下这段内容。"), [selection])
-                  }
-                >
-                  <Sparkles />
-                </IconButton>
-                <IconButton label={t("加入对话")} onClick={addQuote}>
-                  <Quote />
-                </IconButton>
-                {!sourceReflow && !nativeLanguage && (
+                {selectionToolsShown.has("highlight") && (
+                  <ColorSwatches
+                    action={t("高亮")}
+                    onPick={(color) => {
+                      chooseColor(color);
+                      void annotate("highlight", "", color);
+                    }}
+                  />
+                )}
+                {selectionToolsShown.has("underline") && (
+                  <IconButton
+                    label={t("下划线")}
+                    onClick={() => void annotate("underline")}
+                  >
+                    <Underline />
+                  </IconButton>
+                )}
+                {selectionToolsShown.has("note") && (
+                  <IconButton
+                    label={t("添加批注")}
+                    onClick={() => {
+                      setNoteKind("note");
+                      setEditingAnnotation(null);
+                      setNoteSelection(selection);
+                      setNote("");
+                      setNoteAnchor(toolbarAnchor);
+                      adapter?.clearSelection();
+                    }}
+                  >
+                    <StickyNote />
+                  </IconButton>
+                )}
+                {selectionToolsShown.has("question") && (
+                  <IconButton
+                    label={t("提问")}
+                    onClick={() => {
+                      setNoteKind("question");
+                      setEditingAnnotation(null);
+                      setNoteSelection(selection);
+                      setNote("");
+                      setNoteAnchor(toolbarAnchor);
+                      adapter?.clearSelection();
+                    }}
+                  >
+                    <CircleHelp />
+                  </IconButton>
+                )}
+                {selectionToolsShown.has("askAI") && (
+                  <IconButton
+                    label={t("问 AI")}
+                    onClick={() =>
+                      void send(t("解释一下这段内容。"), [selection])
+                    }
+                  >
+                    <Sparkles />
+                  </IconButton>
+                )}
+                {selectionToolsShown.has("quote") && (
+                  <IconButton label={t("加入对话")} onClick={addQuote}>
+                    <Quote />
+                  </IconButton>
+                )}
+                {selectionTranslateShown && (
                   <IconButton
                     label={t("划词翻译")}
                     onClick={() => {
@@ -2167,6 +2202,7 @@ export function Workspace({
               <TabsContent
                 value="ai"
                 className="ai-panel"
+                {...fileInput.drop}
                 style={assistantStyle}
               >
                 {conversation}

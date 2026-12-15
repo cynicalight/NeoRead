@@ -23,6 +23,7 @@ import { paper } from "../papers/fixtures";
 import { useReaderStore } from "../store";
 import { WorkbenchLauncher } from "./WorkbenchLauncher";
 import { LiveWorkbench } from "./LiveWorkbench";
+import { WorkbenchActivityProvider, WorkbenchTaskList } from "./WorkbenchActivity";
 import { createWorkbenchComposerStore } from "./composer-store";
 
 vi.mock("@neoread/api", async (importOriginal) => {
@@ -46,10 +47,13 @@ vi.mock("@neoread/api", async (importOriginal) => {
       renameChatWorkspace: vi.fn(),
       archiveChatWorkspaceSessions: vi.fn(),
       removeChatWorkspace: vi.fn(),
+      workbenchActivity: vi.fn(),
+      dismissWorkbenchActivity: vi.fn(),
       workbenchArtifacts: vi.fn(async () => []),
       workbenchArtifact: vi.fn(),
       workbenchArtifactFile: vi.fn(),
       saveWorkbenchArtifact: vi.fn(),
+      deleteWorkbenchReport: vi.fn(),
       workbenchAutomations: vi.fn(async () => []),
       createWorkbenchAutomation: vi.fn(),
       workbenchAutomationRuns: vi.fn(async () => []),
@@ -71,7 +75,7 @@ vi.mock("../chat/MessageMarkdown", () => ({
   MessageMarkdown: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 
-function workbenchScenario(scenario: "create" | "report" | "sidebar" | "papers") {
+function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" | "activity" | "papers") {
   vi.clearAllMocks();
   const previousReader = useReaderStore.getState();
   const sessionId = `global-ui-${scenario}`;
@@ -149,7 +153,7 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar" | "papers")
       isDefault: false,
     },
   ];
-  if (scenario === "report" || scenario === "sidebar") {
+  if (scenario !== "create" && scenario !== "papers") {
     workspaceCatalog.push(research);
     const userMessageId = `question-${sessionId}`;
     const latestRun: ChatRun = {
@@ -222,6 +226,23 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar" | "papers")
       return report;
     });
   vi.mocked(api.workbenchArtifact).mockResolvedValue(report);
+  if (scenario === "resave") {
+    transcript.push({
+      id: "revised-report", documentId: "", sessionId, role: "assistant",
+      content: "请审阅报告。", workbenchReportDraft: revisedDraft, createdAt: "",
+    });
+    const other = { ...report, id: "other", title: "另一份报告", messageId: "global-answer" };
+    const list = vi.mocked(api.workbenchArtifacts).mockResolvedValue([other]);
+    let saves = 0;
+    vi.mocked(api.saveWorkbenchArtifact).mockReset().mockImplementation(async () => {
+      const saved = { ...report, id: `saved-${++saves}` };
+      list.mockResolvedValue([saved, other]);
+      return saved;
+    });
+    vi.mocked(api.deleteWorkbenchReport).mockReset()
+      .mockRejectedValueOnce(new Error("删除失败"))
+      .mockImplementation(async () => { list.mockResolvedValue([other]); });
+  }
   vi.mocked(api.updateChatSession).mockImplementation(
     async (_id, sessionId, patch) => updateCatalogSession(sessionId, (current) => ({
       ...current,
@@ -393,8 +414,156 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar" | "papers")
       ),
     );
   };
-  return { host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
+  return { root, transcript, host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
 }
+
+it("acknowledges only visible saved turns after sidebar scroll and a historical task jump", async () => {
+  const { root, host, sessionId, transcript, catalog, click, send } =
+    workbenchScenario("activity");
+  const latest = catalog[0]!.latestRun!;
+  transcript[0]!.chatRun = latest;
+  const earlier = ["first", "second", "third"].map((id) => ({
+    ...latest,
+    id,
+    userMessageId: "question-" + id,
+  }));
+  transcript.unshift(
+    ...earlier.flatMap((chatRun): Message[] => [
+      { ...transcript[0]!, id: chatRun.userMessageId, chatRun },
+      { ...transcript[1]!, id: "answer-" + chatRun.id, content: chatRun.id },
+    ]),
+  );
+  const dismissed = new Set<string>();
+  const dismiss = vi
+    .mocked(api.dismissWorkbenchActivity)
+    .mockImplementation(async (id) => {
+      dismissed.add(id);
+      return undefined;
+    });
+  vi.mocked(api.workbenchActivity).mockImplementation(async () => {
+    const runs = [...earlier, latest];
+    const current = catalog[0]!.latestRun!;
+    if (current.id !== latest.id) runs.push(current);
+    return runs
+      .filter((run) => !dismissed.has(run.id))
+      .map((run) => ({
+        runId: run.id,
+        questionId: run.userMessageId,
+        sessionId,
+        title: run.id,
+        workspace: "research",
+        directory: "",
+        startedAt: "2026-01-01T00:00:00Z",
+        completed: run.status === "completed",
+      }));
+  });
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  vi.useFakeTimers();
+  const previous = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollIntoView",
+  );
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value: vi.fn(),
+  });
+  onTestFinished(() => {
+    vi.useRealTimers();
+    focus.mockRestore();
+    hidden.mockRestore();
+    if (previous)
+      Object.defineProperty(Element.prototype, "scrollIntoView", previous);
+    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+  const observed = new Map<Element, IntersectionObserverCallback>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(row: Element) {
+        observed.set(row, this.callback);
+      }
+      unobserve(row: Element) {
+        observed.delete(row);
+      }
+      disconnect() {
+        for (const [row, callback] of observed) {
+          if (callback === this.callback) observed.delete(row);
+        }
+      }
+    },
+  );
+  const intersect = (id: string, visible: boolean) => {
+    const row = host.querySelector('[data-message-id="' + id + '"]')!;
+    observed.get(row)?.(
+      [
+        {
+          target: row,
+          isIntersecting: visible,
+          intersectionRatio: visible ? 1 : 0,
+        } as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    );
+  };
+  const show = async (id: string) => {
+    intersect(id, true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+  };
+  await act(async () =>
+    root.render(
+      <TooltipProvider>
+        <WorkbenchActivityProvider enabled>
+          <WorkbenchTaskList onOpen={() => {}} />
+          <LiveWorkbench
+            active
+            composerStore={createWorkbenchComposerStore()}
+            onSettings={() => {}}
+            onAbout={() => {}}
+          />
+        </WorkbenchActivityProvider>
+      </TooltipProvider>,
+    ),
+  );
+  expect(dismiss).not.toHaveBeenCalled();
+  await click("查看工作区");
+  intersect("answer-first", true);
+  intersect("answer-first", false);
+  await show("global-answer");
+  expect([...dismissed]).toEqual([latest.id]);
+  focus.mockReturnValue(false);
+  await show("answer-second");
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  focus.mockReturnValue(true);
+  intersect("answer-second", true);
+  hidden.mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await show("answer-second");
+  expect([...dismissed]).toEqual([latest.id, "second"]);
+
+  const jump = host.querySelector<HTMLButtonElement>('button[title="first"]')!;
+  await act(async () => jump.click());
+  await show("answer-first");
+  expect([...dismissed]).toEqual([latest.id, "second", "first"]);
+  await send("起草检查报告");
+  await show("initial-report");
+  expect([...dismissed]).toEqual([
+    latest.id,
+    "second",
+    "first",
+    catalog[0]!.latestRun!.id,
+  ]);
+  expect(host.querySelector('button[title="third"]')).not.toBeNull();
+});
 
 it("registers a workspace independently and sends a global task in its group", async () => {
   const { host, button, click, clickMenuItem, activeDraftRow, send, openSettings, openAbout, sessionId, mount } = workbenchScenario("create");
@@ -538,6 +707,43 @@ it("steers an active report revision and only saves the latest approved draft", 
   });
   expect(host.querySelector('[aria-label="产出预览"]')?.textContent).toContain(revisedDraft.content);
   expect(host.querySelector('[aria-label="产出预览"]')?.textContent).not.toContain("保存");
+});
+
+it("allows saving the same draft again only after its report is deleted without reloading", async () => {
+  const { button, click, approval, review, sessionId, mount } = workbenchScenario("resave");
+  await mount();
+  await click("查看工作区");
+  await click("确认保存");
+  expect(review("revised-report").textContent).toContain("已保存报告");
+  await click("产出");
+  await click("删除报告「工作区检查报告」");
+  await click("取消");
+  expect(api.deleteWorkbenchReport).not.toHaveBeenCalled();
+  await click("删除报告「工作区检查报告」");
+  await click("删除报告");
+  expect(document.querySelector('[role="alertdialog"] [role="alert"]')?.textContent).toContain("无法删除报告");
+  await click("取消");
+  await click("查看工作区");
+  expect(approval("revised-report")).toBeUndefined();
+  expect(review("revised-report").textContent).toContain("已保存报告");
+
+  await click("产出");
+  await click("删除报告「工作区检查报告」");
+  await click("删除报告");
+  expect(button("工作区检查报告")).toBeUndefined();
+  expect(button("另一份报告")).toBeDefined();
+  await click("查看工作区");
+  const saveAgain = approval("revised-report")!;
+  await act(async () => {
+    saveAgain.click();
+    saveAgain.click();
+  });
+  expect(api.saveWorkbenchArtifact).toHaveBeenCalledTimes(2);
+  expect(api.saveWorkbenchArtifact).toHaveBeenLastCalledWith(sessionId, "revised-report");
+  expect(review("revised-report").textContent).toContain("已保存报告");
+  await click("产出");
+  expect(button("工作区检查报告")).toBeDefined();
+  expect(button("另一份报告")).toBeDefined();
 });
 
 it("preserves workspace navigation and report provenance through archive and restore", async () => {
@@ -1073,16 +1279,26 @@ it("keeps an unsent automation draft after a rejected save and opens the exact h
   }
 });
 
-it("keeps the picked papers through a suggested prompt and waits for send", async () => {
+it("keeps the picked papers and a draft attachment through a suggested prompt and waits for send", async () => {
   const { host, click, mount, sessionId } = workbenchScenario("papers");
   useReaderStore.setState({
     documents: [paper({ id: "a", title: "First" }), paper({ id: "b", title: "Second" })],
   });
-  useReaderStore.getState().openWorkbench(["b", "a"]);
   await mount();
+  const file = new File(["notes"], "notes.txt");
+  Object.assign(file, { arrayBuffer: async () => new TextEncoder().encode("notes").buffer });
+  await act(async () => {
+    host.querySelector('[aria-label="新任务"].workbench-island')!.dispatchEvent(
+      Object.assign(new Event("drop", { bubbles: true }), {
+        dataTransfer: { types: ["Files"], files: [file] },
+      }),
+    );
+  });
+  await act(async () => useReaderStore.getState().openWorkbench(["b", "a"]));
   const chips = host.querySelectorAll('[aria-label="已指定文档"] button');
   expect(Array.from(chips, (chip) => chip.textContent)).toEqual(["Second", "First"]);
   await click("对比所选论文的方法和实验");
+  expect(host.querySelector('[title="notes.txt"]')).not.toBeNull();
   expect(api.createChatSession).not.toHaveBeenCalled();
   expect(api.startChatRun).not.toHaveBeenCalled();
   await click("发送");
@@ -1095,6 +1311,8 @@ it("keeps the picked papers through a suggested prompt and waits for send", asyn
       documentIds: ["b", "a"],
     }),
   );
+  const sent = vi.mocked(api.startChatRun).mock.calls[0]![2];
+  expect(sent.files).toHaveLength(1);
 });
 
 it("restores unsent new-task and thread drafts after either workbench close", async () => {

@@ -128,8 +128,7 @@ func (a *documentAgent) prepareReading(ctx context.Context, in AIInput) error {
 	defer a.mu.Unlock()
 	a.overview = overview
 	a.providedSources = in.Chat != nil && in.Chat.CurrentText != ""
-	a.contextOverride = a.server.documentContextOverride()
-	a.contextTokens, a.contextSource = resolveDocumentContext(0, a.contextOverride, "")
+	a.contextTokens, a.contextSource = resolveDocumentContext(0, "")
 	a.reservedTokens = estimateDocumentTokens(in.Prompt) + estimateDocumentTokens(jsonText(a.overviewContext())) + 2048
 	a.sourceTokens = max(0, documentSourceBudget(a.contextTokens)-a.reservedTokens)
 	a.prepared = true
@@ -166,7 +165,7 @@ func (a *documentAgent) updateContextWindow(window, used int, source string) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.contextTokens, a.contextSource = resolveDocumentContext(window, a.contextOverride, source)
+	a.contextTokens, a.contextSource = resolveDocumentContext(window, source)
 	a.sourceTokens = max(0, documentSourceBudget(a.contextTokens)-a.reservedTokens)
 	a.runtimeUsedTokens = max(0, used)
 }

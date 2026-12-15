@@ -2,7 +2,6 @@ package neoread
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 	"unicode/utf8"
 )
@@ -22,20 +21,6 @@ func estimateDocumentTokens(text string) int {
 	}
 	return (ascii+2)/3 + other
 }
-func (s *Server) documentContextOverride() int {
-	var body string
-	var settings struct {
-		DocumentContextTokens int `json:"documentContextTokens"`
-	}
-	if s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&body) == nil {
-		_ = json.Unmarshal([]byte(body), &settings)
-	}
-	if settings.DocumentContextTokens < 8192 || settings.DocumentContextTokens > 1048576 {
-		return 0
-	}
-	return settings.DocumentContextTokens
-}
-
 // Reserve one quarter for instructions, previous conversation, tool envelopes,
 // and output. Callers subtract their actual prompt/overview estimate as well.
 func documentSourceBudget(contextTokens int) int { return contextTokens * 3 / 4 }
@@ -49,16 +34,9 @@ func validContextWindow(n int) int {
 	}
 	return 0
 }
-func resolveDocumentContext(reported, override int, source string) (int, string) {
-	reported = validContextWindow(reported)
-	if reported > 0 {
-		if override > 0 && override < reported {
-			return override, "manual_cap+" + source
-		}
+func resolveDocumentContext(reported int, source string) (int, string) {
+	if reported = validContextWindow(reported); reported > 0 {
 		return reported, source
-	}
-	if override > 0 {
-		return override, "manual"
 	}
 	return defaultDocumentContextTokens, "fallback_estimate"
 }
@@ -81,5 +59,5 @@ func (s *Server) overviewContextWindow(ctx context.Context) (int, string) {
 			}
 		}
 	}
-	return resolveDocumentContext(window, s.documentContextOverride(), source)
+	return resolveDocumentContext(window, source)
 }
