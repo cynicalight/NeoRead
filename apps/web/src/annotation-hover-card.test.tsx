@@ -1124,3 +1124,66 @@ it("moves a new card with the pointer on its first drag", async () => {
   const { x, y } = place();
   expect([x - start.x, y - start.y]).toEqual([300, -45]);
 });
+
+it("lands a fast drag released before its next frame without a frame at the start", async () => {
+  pinAt("a", 1);
+  for (const [key, value] of [
+    ["clientWidth", 1200],
+    ["clientHeight", 900],
+  ] as const)
+    Object.defineProperty(document.documentElement, key, {
+      value,
+      configurable: true,
+    });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document.documentElement, "clientWidth");
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
+  });
+  await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  card.setPointerCapture = () => {};
+  const positioner = card.parentElement!;
+  const numbers = (value: string) =>
+    (value.match(/-?[\d.]+/g) ?? []).map(Number);
+  /** Where the card shows: the placement plus any drag translation. */
+  const shown = (transform: string, translate: string) => {
+    const [x = NaN, y = NaN] = numbers(transform);
+    const [dx = 0, dy = 0] = numbers(translate);
+    return [x + dx, y + dy];
+  };
+  const [x0, y0] = shown(positioner.style.transform, "");
+  // Every state the positioner settles in after the press, read once the
+  // other mutation callbacks have run, as a paint would see it.
+  const states: number[][] = [];
+  const observer = new MutationObserver(() =>
+    queueMicrotask(() =>
+      states.push(
+        shown(positioner.style.transform, positioner.style.translate),
+      ),
+    ),
+  );
+  observer.observe(positioner, { attributeFilter: ["style"] });
+  onTestFinished(() => observer.disconnect());
+  await act(async () =>
+    card.dispatchEvent(finger("pointerdown", 1, { clientX: 10, clientY: 10 })),
+  );
+  // Two moves and the release land before any animation frame runs.
+  await act(async () => {
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 60, clientY: 40 }),
+    );
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 160, clientY: 70 }),
+    );
+    window.dispatchEvent(finger("pointerup", 1));
+  });
+  expect(positioner.style.translate).toBe("");
+  expect(shown(positioner.style.transform, "")).toEqual([x0 + 150, y0 + 60]);
+  expect(move).toHaveBeenCalledOnce();
+  // The card goes from its start to its end without showing either the start
+  // again after the press or any other place.
+  expect(states.length).toBeGreaterThan(0);
+  for (const state of states) expect(state).toEqual([x0 + 150, y0 + 60]);
+});

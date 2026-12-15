@@ -178,6 +178,32 @@ const RESIZE_HANDLES = [
  * drags the card, edges resize it, and a double click edits the note under the
  * pointer. A resized card fits its text to the box.
  */
+/**
+ * Keeps a released drag's translation until the positioner moves to the
+ * committed place, then drops it before that frame paints; clearing it first
+ * would show the card back at the drag's start until positioning catches up.
+ * Returns a function that drops it at once.
+ */
+function settle(positioner: HTMLElement) {
+  const placed = positioner.style.transform;
+  let done = false;
+  const drop = () => {
+    if (done) return;
+    done = true;
+    observer.disconnect();
+    clearTimeout(timer);
+    positioner.style.translate = "";
+  };
+  // Mutation callbacks run right after the positioning commit, before paint.
+  const observer = new MutationObserver(() => {
+    if (positioner.style.transform !== placed) drop();
+  });
+  observer.observe(positioner, { attributeFilter: ["style"] });
+  // A committed place equal to the old one never changes the transform.
+  const timer = setTimeout(drop, 100);
+  return drop;
+}
+
 function NoteCard({
   notes,
   place,
@@ -257,8 +283,16 @@ function NoteCard({
     end: () => void;
     cancel: () => void;
   } | null>(null);
+  /** Drops the last drag's translation once its place is committed. */
+  const settling = useRef<(() => void) | null>(null);
   const popup = useRef<HTMLDivElement>(null);
-  useEffect(() => () => gesture.current?.cancel(), []);
+  useEffect(
+    () => () => {
+      gesture.current?.cancel();
+      settling.current?.();
+    },
+    [],
+  );
   // The popup mounts after this component, so fit once its content exists.
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const text = notes.map((note) => note.note).join("\n");
@@ -296,6 +330,7 @@ function NoteCard({
     if (gesture.current && gesture.current.pointerId !== event.pointerId)
       return;
     gesture.current?.end();
+    settling.current?.();
     const controller = new AbortController();
     const { signal } = controller;
     const card = event.currentTarget;
@@ -338,7 +373,7 @@ function NoteCard({
       if (offset) translate();
       const rect = card.getBoundingClientRect();
       if (offset && positioner) {
-        positioner.style.translate = "";
+        settling.current = settle(positioner);
         setDelta({ x: delta.x + offset.x, y: delta.y + offset.y });
       }
       // Pinned and default cards keep their delta until the stored layout
