@@ -234,7 +234,7 @@ export function PaperLevelsView({
             paragraphs={levels.paragraphs}
             translations={target ? translations : undefined}
             saved={!original || nativeLanguage ? levels.saved : undefined}
-            current={currentBlock()}
+            current={currentBlock() ?? blocks[0].id}
             position={mapPosition}
             aiAction={aiAction}
             onClose={closeMap}

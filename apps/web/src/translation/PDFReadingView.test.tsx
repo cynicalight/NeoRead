@@ -2980,6 +2980,7 @@ it("reopens a topic at Key, preserving the map and the original PDF adapter", as
   const section = () => host.querySelector<HTMLButtonElement>(".map-section")!;
   const leaf = () => host.querySelector<HTMLButtonElement>(".map-leaf");
   expect(leaf()?.textContent).toContain(levelExample.topic);
+  expect(leaf()?.getAttribute("aria-current")).toBe("location");
   expect(host.querySelector(".paper-map .level-ai")?.textContent).toContain(
     "AI 1/2",
   );
