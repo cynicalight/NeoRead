@@ -7864,6 +7864,18 @@ export interface components {
         DocumentLocation: {
             /** @constant */
             type: "pdf";
+            level?: {
+                /** @enum {unknown} */
+                detail: "brief" | "key" | "point" | "topic";
+                /** @enum {unknown} */
+                side: "source" | "target";
+                ranges: {
+                    blockId: string;
+                    start: number;
+                    end: number;
+                    text: string;
+                }[];
+            };
             sourceAnchors?: {
                 blockId: string;
                 source: string;

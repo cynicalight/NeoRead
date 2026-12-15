@@ -97,6 +97,7 @@ import { useStableHandlers } from "./useStableHandlers";
 
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
+import { levelSelection, type LevelMark } from "./level-annotations";
 import { PaperLevelsView } from "./ReadingLevels";
 import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
@@ -143,6 +144,14 @@ export function PDFReadingView({
   const { swapped, sourceWidth } = readerLayout(theme.readerLayout);
   // The PDF engine stays mounted, hidden, for outline, search and navigation.
   const layered = readingMode === "levels" && doc.library === "papers";
+  const [levelJump, setLevelJump] = useState<{
+    detail: LevelMark["detail"] | "full";
+    side: LevelMark["side"];
+    blockId: string;
+  }>();
+  useEffect(() => {
+    if (!layered) setLevelJump(undefined);
+  }, [layered]);
   const [levelToolbar, setLevelToolbar] = useState<HTMLDivElement | null>(null);
   const reflow = theme.textReflow === true || layered;
   const sourceOnly = reflow && readingMode === "source";
@@ -575,6 +584,7 @@ export function PDFReadingView({
       (location.reflowPosition?.page === location.page
         ? location.reflowPosition.blockId
         : undefined) ??
+      location.level?.ranges?.[0]?.blockId ??
       location.reflowBlockId ??
       location.translation?.blockId ??
       location.sourceAnchors?.[0]?.blockId ??
@@ -621,6 +631,28 @@ export function PDFReadingView({
     if (location.type === "pdf") pinPage(location.page);
     if (location.type !== "pdf") return;
     const block = locationBlock(location);
+    if (
+      block &&
+      jump &&
+      doc.library === "papers" &&
+      (location.level ||
+        (layered &&
+          (location.sourceAnchors?.length ||
+            location.rects?.length ||
+            location.translation)))
+    ) {
+      setLevelJump({
+        detail: location.level?.detail ?? "full",
+        side:
+          location.level?.side ?? (location.translation ? "target" : "source"),
+        blockId: block.id,
+      });
+      if (!layered) {
+        recordReading({ blockId: block.id, fraction: 0.5 });
+        changeMode("levels");
+        return;
+      }
+    }
     if (block) {
       const anchor = {
         blockId: block.id,
@@ -1182,6 +1214,9 @@ export function PDFReadingView({
         ? undefined
         : captureTranslationSelection(pane.current, range, blocks, translations)
             ?.selection;
+      const folded = layered
+        ? levelSelection(pane.current, range, blocks)
+        : undefined;
       const value =
         source && target
           ? {
@@ -1206,7 +1241,26 @@ export function PDFReadingView({
               ],
             }
           : (source ?? target);
-      if (value) {
+      if (folded) {
+        if (value) {
+          const parts = value.parts ?? [
+            {
+              location: value.location,
+              text: selectedSideText(
+                pane.current,
+                range,
+                source ? "[data-reflow-source]" : "[data-translation-block]",
+              ),
+            },
+          ];
+          folded.parts = [
+            { text: folded.text, location: folded.location },
+            ...parts,
+          ];
+        }
+        selection.current = folded;
+        events.selection(folded);
+      } else if (value) {
         selection.current = value;
         events.selection(value);
       }
@@ -1543,7 +1597,9 @@ export function PDFReadingView({
               document={doc}
               theme={theme}
               annotations={annotations.filter(
-                (a) => a.location.type !== "pdf" || !a.location.translation,
+                (a) =>
+                  a.location.type !== "pdf" ||
+                  (!a.location.translation && !a.location.level),
               )}
               blocks={blocks}
               onReady={ready}
@@ -1745,6 +1801,7 @@ export function PDFReadingView({
                   nativeLanguage={nativeLanguage}
                   pane={pane}
                   toolbar={levelToolbar}
+                  jump={levelJump}
                   blocks={visibleBlocks}
                   translations={byId}
                   sourceMarks={sourceMarks}

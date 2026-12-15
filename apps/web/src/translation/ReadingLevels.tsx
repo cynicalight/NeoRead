@@ -111,6 +111,7 @@ export function PaperLevelsView({
   nativeLanguage,
   pane,
   toolbar,
+  jump,
   blocks,
   translations,
   sourceMarks,
@@ -125,6 +126,7 @@ export function PaperLevelsView({
   nativeLanguage: boolean;
   pane: Pane;
   toolbar: HTMLDivElement | null;
+  jump?: { detail: Detail; side: Side; blockId: string };
   blocks: PDFBlock[];
   translations: Map<string, TranslationBlock>;
   sourceMarks: Set<string>;
@@ -136,6 +138,12 @@ export function PaperLevelsView({
   const levels = useReadingLevels(documentId, revision, blocks, primary, pane);
   const { near, heights } = useNearbyRows(pane, blocks);
   const [original, setOriginal] = useState(false);
+  useLayoutEffect(() => {
+    if (jump) {
+      levels.change(jump.detail);
+      setOriginal(jump.side === "source");
+    }
+  }, [jump, levels.change]);
   const translated = useMemo(
     () =>
       Array.from(translations.values()).some(
@@ -203,7 +211,7 @@ export function PaperLevelsView({
           const saved =
             !original || nativeLanguage ? levels.saved.get(id) : undefined;
           const ai = saved?.source === block.text ? saved : undefined;
-          const missing = target && !translatedBlock && !hit && !marked && !!p;
+          const missing = target && !translatedBlock && !hit && !!p;
           const full = renderBlock(block, side);
           return (
             <section
@@ -216,8 +224,9 @@ export function PaperLevelsView({
               className={marked ? "translation-annotated" : ""}
             >
               <div className="translation-body">
-                {p && !hit && !marked ? (
+                {p && !hit ? (
                   <FoldedParagraph
+                    jump={jump?.blockId === id ? jump : undefined}
                     pane={pane}
                     paragraph={p}
                     detail={levels.detail}
@@ -430,7 +439,9 @@ function FoldedParagraph({
   children,
   pane,
   missing,
+  jump,
 }: {
+  jump?: object;
   paragraph: ReadingLevelParagraph;
   missing: boolean;
   detail: Detail;
@@ -441,6 +452,11 @@ function FoldedParagraph({
   pane: Pane;
 }) {
   const [view, setView] = useState<"closed" | "quotes" | "full">("closed");
+  const [lastJump, setLastJump] = useState(jump);
+  if (lastJump !== jump) {
+    setLastJump(jump);
+    if (jump) setView("closed");
+  }
   const stateKey = detail + String(!!translation) + String(missing);
   const [openedAt, setOpenedAt] = useState(stateKey);
   if (openedAt !== stateKey && view !== "closed") setView("closed");
@@ -553,7 +569,10 @@ function FoldedParagraph({
       >
         {expanded ? <ChevronDown /> : <ChevronRight />}
       </Button>
-      <div data-level-text>
+      <div
+        data-level-text
+        data-level-excerpt={!expanded ? paragraph.blockId : undefined}
+      >
         {expanded ? (
           children
         ) : brief ? (
@@ -601,11 +620,11 @@ function FoldedParagraph({
       {view === "quotes" && (
         <div className="level-quotes">
           <div className="level-origin">{sourceLabel}</div>
-          {evidence.map((q, i) => (
-            <div className="reflow-source" key={i}>
-              {render(q)}
-            </div>
-          ))}
+          <div className="reflow-source" data-reflow-source={paragraph.blockId}>
+            {evidence.map((q, i) => (
+              <div key={i}>{render(q)} </div>
+            ))}
+          </div>
         </div>
       )}
     </div>

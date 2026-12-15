@@ -9014,6 +9014,32 @@
                     "properties":
                       {
                         "type": { "const": "pdf" },
+                        "level":
+                          {
+                            "type": "object",
+                            "required": ["detail", "side", "ranges"],
+                            "properties":
+                              {
+                                "detail": { "enum": ["brief", "key", "point", "topic"] },
+                                "side": { "enum": ["source", "target"] },
+                                "ranges":
+                                  {
+                                    "type": "array",
+                                    "items":
+                                      {
+                                        "type": "object",
+                                        "required": ["blockId", "start", "end", "text"],
+                                        "properties":
+                                          {
+                                            "blockId": { "type": "string" },
+                                            "start": { "type": "integer" },
+                                            "end": { "type": "integer" },
+                                            "text": { "type": "string" },
+                                          },
+                                      },
+                                  },
+                              },
+                          },
                         "sourceAnchors":
                           {
                             "type": "array",

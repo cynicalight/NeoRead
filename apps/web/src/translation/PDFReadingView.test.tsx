@@ -2594,7 +2594,10 @@ it("lets an explicit jump supersede the queued source viewport restore", async (
     expect(adapter.goTo).toHaveBeenCalledExactlyOnceWith(target);
     expect(adapter.discardSourceZoom).toHaveBeenCalledOnce();
     expect(adapter.restoreSourceZoom).not.toHaveBeenCalled();
-    expect(events.location).toHaveBeenLastCalledWith(target, expect.any(Number));
+    expect(events.location).toHaveBeenLastCalledWith(
+      target,
+      expect.any(Number),
+    );
   } finally {
     vi.useRealTimers();
   }
@@ -2863,4 +2866,49 @@ it("leaves reflow bilingual and mounts levels only on its own tab", async () => 
   expect(row().textContent).toContain("First sentence.");
   expect(row().textContent).toContain("第一句。");
   expect(fixture.mounts).toBe(count);
+});
+
+it("keeps folded marks on their own text and returns to the annotated layer from PDF", async () => {
+  vi.mocked(api.readingLevels)
+    .mockResolvedValueOnce([levelExample])
+    .mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  await click("要点");
+  const node = host.querySelector(".level-takeaway")!;
+  const text = document
+    .createTreeWalker(node, NodeFilter.SHOW_TEXT)
+    .nextNode()!;
+  const range = document.createRange();
+  range.setStart(text, 2);
+  range.setEnd(text, 4);
+  Object.assign(range, {
+    getBoundingClientRect: () => new DOMRect(20, 50, 80, 20),
+  });
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  events.selection.mockClear();
+  await act(async () =>
+    node.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+  );
+  const selection = events.selection.mock.lastCall?.[0];
+  expect(selection?.text).toBe("要点");
+  expect(selection.location).toMatchObject({
+    type: "pdf",
+    page: 1,
+    level: {
+      detail: "point",
+      side: "target",
+      ranges: [{ blockId: "p1-b1", start: 2, end: 4 }],
+    },
+  });
+  expect(selection.location.translation).toBeUndefined();
+  expect(selection.location.sourceAnchors).toBeUndefined();
+  await act(async () => fixture.setReadingMode!("source"));
+  await act(async () => fixture.ready!.jumpToAnnotation!(selection.location));
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "point",
+  );
+  expect(host.querySelector(".level-takeaway")?.textContent).toBe(
+    levelExample.takeaway,
+  );
 });

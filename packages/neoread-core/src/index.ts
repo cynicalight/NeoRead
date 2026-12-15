@@ -21,6 +21,12 @@ export type SentenceLink = {
   }[];
 };
 export type PDFLocation = {
+  /** An excerpt or generated summary has no verbatim range in the PDF. */
+  level?: {
+    detail: "brief" | "key" | "point" | "topic";
+    side: "source" | "target";
+    ranges: { blockId: string; start: number; end: number; text: string }[];
+  };
   /** Independent source marks split from legacy translation-origin records. */
   sourceAnchors?: {
     blockId: string;
