@@ -1148,7 +1148,7 @@ it("lands a fast drag released before its next frame without a frame at the star
   const numbers = (value: string) =>
     (value.match(/-?[\d.]+/g) ?? []).map(Number);
   /** Where the card shows: the placement plus any drag translation. */
-  const shown = (transform: string, translate: string) => {
+  const shown = (transform: string, translate: string): [number, number] => {
     const [x = NaN, y = NaN] = numbers(transform);
     const [dx = 0, dy = 0] = numbers(translate);
     return [x + dx, y + dy];
