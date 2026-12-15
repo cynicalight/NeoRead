@@ -51,22 +51,53 @@ function union(rects: DOMRect[]) {
   return new DOMRect(left, top, right - left, bottom - top);
 }
 
+/** A chapter's translation nodes and paragraph runs by block ID. */
+interface EpubIndex {
+  companions: Map<string, HTMLElement>;
+  runs: Map<string, HTMLElement[]>;
+}
+
+function epubIndex(pane: HTMLElement): EpubIndex {
+  const companions = new Map<string, HTMLElement>();
+  for (const node of pane.querySelectorAll<HTMLElement>(
+    ".epub-reflow-translation[data-translation-block]",
+  )) {
+    const id = node.dataset.translationBlock ?? "";
+    if (!companions.has(id)) companions.set(id, node);
+  }
+  const runs = new Map<string, HTMLElement[]>();
+  for (const run of pane.querySelectorAll<HTMLElement>("[data-epub-run]")) {
+    const id = run.dataset.epubRun ?? "";
+    const list = runs.get(id);
+    if (list) list.push(run);
+    else runs.set(id, [run]);
+  }
+  return { companions, runs };
+}
+
 /** The source and translation boxes of one candidate paragraph element. */
-function sidesOf(pane: HTMLElement, block: HTMLElement): CardBox[] {
+function sidesOf(
+  pane: HTMLElement,
+  block: HTMLElement,
+  index?: EpubIndex,
+): CardBox[] {
   const blockId = blockIdOf(block);
   if (!blockId) return [];
   const sides: CardBox[] = [];
   if (block.matches("[data-epub-block]")) {
-    const companion = pane.querySelector<HTMLElement>(
-      `.epub-reflow-translation${attribute("data-translation-block", blockId)}`,
-    );
-    const runs = block.matches("[data-epub-run]")
-      ? Array.from(
+    const companion = index
+      ? index.companions.get(blockId)
+      : pane.querySelector<HTMLElement>(
+          `.epub-reflow-translation${attribute("data-translation-block", blockId)}`,
+        );
+    const runs = !block.matches("[data-epub-run]")
+      ? []
+      : (index?.runs.get(blockId) ??
+        Array.from(
           pane.querySelectorAll<HTMLElement>(
             attribute("data-epub-run", blockId),
           ),
-        )
-      : [];
+        ));
     sides.push({
       blockId,
       side: "source",
@@ -252,9 +283,14 @@ const inView = (rect: DOMRect, view: DOMRect) =>
 /**
  * The paragraph side nearest a dropped card among paragraph boxes in the
  * visible part of the pane, and the card's position relative to it; none when
- * no box is in view. Paragraphs run top to bottom in document order, so a
- * binary search finds the first visible one and a walk collects the rest:
- * O(log N + k) rectangle reads.
+ * no box is in view.
+ *
+ * Reflowed PDF and translation panes are laid out by NeoRead in one column,
+ * top to bottom in document order, so a binary search finds the first visible
+ * paragraph and a walk collects the rest: O(log N + k) rectangle reads. An
+ * EPUB chapter keeps its publication's styles, whose floats, positioned and
+ * multi-column content can put DOM order and visual order apart, so every
+ * paragraph there is checked; this runs once per drop.
  */
 export function nearestBlock(
   pane: HTMLElement,
@@ -263,54 +299,40 @@ export function nearestBlock(
   const view = pane.getBoundingClientRect();
   const blocks = Array.from(pane.querySelectorAll<HTMLElement>(candidates));
   if (!blocks.length) return;
-  let low = 0,
-    high = blocks.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    const bottom = blocks[middle]?.getBoundingClientRect().bottom ?? Infinity;
-    if (bottom < view.top) low = middle + 1;
-    else high = middle;
-  }
-  // The search measures each element alone: a mixed container's first run or
-  // an EPUB block above its trailing translation. Step back so a paragraph
-  // whose later runs or translation are still in view counts; each side is
-  // then kept only when its own box is in view.
   const found: { box: CardBox; rect: DOMRect }[] = [];
-  const collect = (block: HTMLElement) => {
-    for (const box of sidesOf(pane, block)) {
+  const seen = new Set<string>();
+  const collect = (block: HTMLElement, index?: EpubIndex) => {
+    for (const box of sidesOf(pane, block, index)) {
+      // A mixed container's runs are one paragraph: measure it once.
+      const key = `${box.side}\n${box.blockId}`;
+      if (block.matches("[data-epub-run]")) {
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
       const rect = box.rect();
       if (inView(rect, view)) found.push({ box, rect });
     }
   };
-  // The walk ends after a run of blocks below the view. A block that starts
-  // above the one before it means the DOM order is not the visual order
-  // (floats, positioned or multi-column content), so every block is checked
-  // instead, as when nothing in view was found.
-  let ordered = true,
-    below = 0,
-    previous = -Infinity;
-  for (const block of blocks.slice(Math.max(0, low - 8))) {
-    const top = block.getBoundingClientRect().top;
-    if (top < previous - 1) {
-      ordered = false;
-      break;
+  if (blocks.some((block) => block.matches("[data-epub-block]"))) {
+    const index = epubIndex(pane);
+    for (const block of blocks) collect(block, index);
+  } else {
+    let low = 0,
+      high = blocks.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      const bottom = blocks[middle]?.getBoundingClientRect().bottom ?? Infinity;
+      if (bottom < view.top) low = middle + 1;
+      else high = middle;
     }
-    previous = top;
-    if (top > view.bottom) {
-      if (++below >= 8) break;
-      continue;
+    for (const block of blocks.slice(low)) {
+      if (block.getBoundingClientRect().top > view.bottom) break;
+      collect(block);
     }
-    below = 0;
-    collect(block);
   }
-  if (!ordered || !found.length) {
-    found.length = 0;
-    for (const block of blocks) collect(block);
-  }
-  const visible = found;
   let best:
     { box: CardBox; rect: DOMRect; gap: number; corner: number } | undefined;
-  for (const { box, rect } of visible) {
+  for (const { box, rect } of found) {
     const distance = gap(card, rect);
     const corner = Math.hypot(card.left - rect.left, card.top - rect.top);
     if (

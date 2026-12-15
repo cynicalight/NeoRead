@@ -298,3 +298,19 @@ it("checks every block when the DOM order is not the visual order", () => {
   at(c!, 0, 400, 400, 100);
   expect(nearestBlock(pane, new DOMRect(10, 410, 80, 20))!.blockId).toBe("c");
 });
+
+it("finds a block in view after a long run of blocks below it", () => {
+  // View 0–600: A, eight blocks below the view, then C floated back into it.
+  const below = Array.from(
+    { length: 8 },
+    (_, i) => `<p data-epub-block="o${i}"></p>`,
+  ).join("");
+  make(`<p data-epub-block="a"></p>${below}<p data-epub-block="c"></p>`);
+  const blocks = Array.from(pane.querySelectorAll("p"));
+  at(blocks[0]!, 0, 20, 400, 100);
+  blocks
+    .slice(1, 9)
+    .forEach((block, i) => at(block, 0, 800 + i * 100, 400, 100));
+  at(blocks[9]!, 0, 400, 400, 100);
+  expect(nearestBlock(pane, new DOMRect(10, 410, 80, 20))!.blockId).toBe("c");
+});
