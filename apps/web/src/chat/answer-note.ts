@@ -23,21 +23,29 @@ export function endsWithAnswer(body: string, text: string) {
   const existing = body.replace(/\r\n/g, "\n").replace(/\n[ \t\n]*$/, "");
   const answer = text.replace(/\r\n/g, "\n");
   if (existing === answer || existing.endsWith(`\n\n${answer}`)) return true;
-  if (
-    !existing.includes("$") ||
-    !["\\(", "\\[", "$"].some((marker) => answer.includes(marker))
-  )
-    return false;
+  if (!existing) return false;
 
-  // Milkdown rewrites chat math and Markdown delimiters on unrelated edits.
-  // Compare the trailing blocks without source offsets or rendered HTML.
+  // Milkdown can reserialize the whole note when only the prefix changed.
   const blocks = parseMarkdown(answer).children;
+  const first = blocks[0];
+  if (!first) return false;
   const tail = parseMarkdown(existing).children.slice(-blocks.length);
+  const head = tail[0];
+  // Adjacent lists can merge. The earlier items then determine the starting
+  // number and spacing, but only the final items belong to the answer.
+  if (
+    first.type === "list" &&
+    head?.type === "list" &&
+    head.ordered === first.ordered &&
+    head.children.length > first.children.length
+  ) {
+    tail[0] = { ...first, children: head.children.slice(-first.children.length) };
+  }
   const key = (nodes: typeof blocks) =>
     JSON.stringify(nodes, (name, value) =>
       name === "position" || name === "data" ? undefined : value,
     );
-  return blocks.length > 0 && key(tail) === key(blocks);
+  return key(tail) === key(blocks);
 }
 
 // Keep the original Markdown (including code, equations and web links) intact.

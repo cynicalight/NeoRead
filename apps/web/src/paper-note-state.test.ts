@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { answerNote } from "./chat/answer-note";
+import { answerNote, endsWithAnswer } from "./chat/answer-note";
 import { toast } from "sonner";
 import { reportDiagnostic } from "./diagnostics";
 import { api } from "@neoread/api";
@@ -543,6 +543,22 @@ it.each([
   release();
   expect(retained).toBe(draft);
   expect(api.saveDocumentNote).toHaveBeenLastCalledWith(entry.id, draft);
+});
+
+it("compares Markdown formatting without losing meaningful changes", () => {
+  expect(endsWithAnswer("Notes\n\n**Conclusion**", "__Conclusion__")).toBe(true);
+  expect(endsWithAnswer("Notes\n\n`Conclusion`", "__Conclusion__")).toBe(false);
+  expect(endsWithAnswer("[S1](doc-a)", "[S1](doc-b)")).toBe(false);
+});
+
+it.each([
+  ["* Notes\n* Last", "- First\n- Last"],
+  ["* Notes\n* First\n* Last", "- First"],
+  ["1. Notes\n2. Last", "- Last"],
+  ["* Notes\n* [x] Last", "- [ ] Last"],
+  ["* Notes\n  * Last", "- Last"],
+])("does not drop a distinct list answer after %j", (draft, answer) => {
+  expect(endsWithAnswer(draft, answer)).toBe(false);
 });
 
 it.each([
