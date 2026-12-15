@@ -46,6 +46,7 @@ vi.mock("@neoread/api", () => ({
     unrelateDocuments: vi.fn(async () => ({})),
     process: vi.fn(async () => ({})),
     setAssistance: vi.fn(async () => ({})),
+    documentLanguage: vi.fn(async () => ({ sameLanguage: false })),
   },
   coverURL: (id: string) => `/covers/${id}`,
   publicationURL: (id: string, path: string) => `/publications/${id}/${path}`,
@@ -1431,9 +1432,8 @@ it.each(["card", "table"] as const)(
       manualTranslation: true,
     });
     await act(async () => root.render(<Harness />));
-    const button = Array.from(
-      row("Attention Is All You Need").querySelectorAll("button"),
-    ).find((button) => button.textContent === "翻译")!;
+    await languageAnswer();
+    const button = translateButton("Attention Is All You Need")!;
     expect(button).toBeDefined();
     await act(async () => button.click());
     expect(api.setAssistance).toHaveBeenCalledWith("a", "start");
@@ -1441,6 +1441,95 @@ it.each(["card", "table"] as const)(
     expect(button.disabled).toBe(true);
   },
 );
+
+const translateButton = (title: string) =>
+  Array.from(row(title).querySelectorAll("button")).find(
+    (button) => button.textContent === "翻译",
+  );
+// The language check is debounced before it asks the server.
+const languageAnswer = () =>
+  act(async () => new Promise((resolve) => setTimeout(resolve, 250)));
+
+it.each(["card", "table"] as const)(
+  "hides manual translation for a paper in the first language in %s view",
+  async (layout) => {
+    vi.mocked(api.documentLanguage).mockImplementation(
+      async (_id, language) => ({ sameLanguage: language === "zh" }),
+    );
+    jobs = new Map<string, Processing>([
+      [
+        "a",
+        {
+          documentId: "a",
+          enabled: false,
+          phase: "translating",
+          status: "paused",
+          pagesDone: 10,
+          pagesTotal: 10,
+          translationsDone: 0,
+          translationsTotal: 1,
+          manualTranslation: true,
+          detail: "解析完成，原文与首语言相同，未自动翻译",
+          updatedAt: "2026-10-16T00:00:00Z",
+        },
+      ],
+    ]);
+    await act(async () => {
+      useReaderStore.setState({
+        libraryPreferences: { mode: "papers", papers: { layout } },
+        theme: { ...useReaderStore.getState().theme, primaryLanguage: "zh" },
+      });
+      root.render(<Harness />);
+    });
+    // Nothing flashes before the server answers.
+    expect(translateButton("Attention Is All You Need")).toBeUndefined();
+    await languageAnswer();
+    expect(api.documentLanguage).toHaveBeenLastCalledWith(
+      "a",
+      "zh",
+      expect.anything(),
+    );
+    expect(translateButton("Attention Is All You Need")).toBeUndefined();
+    // Another first language makes the same paper foreign again.
+    await act(async () =>
+      useReaderStore.setState({
+        theme: { ...useReaderStore.getState().theme, primaryLanguage: "en" },
+      }),
+    );
+    await languageAnswer();
+    expect(translateButton("Attention Is All You Need")).toBeDefined();
+  },
+);
+
+it("keeps manual translation when the language check fails", async () => {
+  vi.mocked(api.documentLanguage).mockRejectedValue(new Error("offline"));
+  jobs = new Map<string, Processing>([
+    [
+      "a",
+      {
+        documentId: "a",
+        enabled: false,
+        phase: "translating",
+        status: "paused",
+        pagesDone: 10,
+        pagesTotal: 10,
+        translationsDone: 0,
+        translationsTotal: 1,
+        manualTranslation: true,
+        detail: "解析完成，等待手动翻译",
+        updatedAt: "2026-10-16T00:00:00Z",
+      },
+    ],
+  ]);
+  await act(async () => {
+    useReaderStore.setState({
+      libraryPreferences: { mode: "papers", papers: { layout: "table" } },
+    });
+    root.render(<Harness />);
+  });
+  await languageAnswer();
+  expect(translateButton("Attention Is All You Need")).toBeDefined();
+});
 
 it.each(["card", "table"] as const)(
   "combines temporary tags with search in the %s view and clears only tags",
@@ -2048,9 +2137,9 @@ it("shows the paper translation in the title column and on cards, not in other c
   await act(async () =>
     savePaperPreferences((prefs) => showColumn(prefs, "title", false)),
   );
-  expect(host.querySelector('tr[data-paper-id="a"]')?.textContent).not.toContain(
-    translatedTitle,
-  );
+  expect(
+    host.querySelector('tr[data-paper-id="a"]')?.textContent,
+  ).not.toContain(translatedTitle);
 
   await act(async () =>
     savePaperPreferences((prefs) => ({ ...prefs, layout: "card" })),
@@ -3018,23 +3107,37 @@ it("opens the shared export dialog for the context-clicked paper", async () => {
 it("switches to the third graph view, leaves batch mode, and keeps paper selection separate from opening", async () => {
   await import("./PaperGraph");
   await act(async () => usePaperUI.getState().startPicking(["a"]));
-  const graphTab = host.querySelector<HTMLButtonElement>('[role="tab"][aria-label="图谱"]')!;
+  const graphTab = host.querySelector<HTMLButtonElement>(
+    '[role="tab"][aria-label="图谱"]',
+  )!;
   await act(async () => graphTab.click());
   expect(api.saveLibraryPreferences).toHaveBeenLastCalledWith(
-    expect.objectContaining({ papers: expect.objectContaining({ layout: "graph" }) }),
+    expect.objectContaining({
+      papers: expect.objectContaining({ layout: "graph" }),
+    }),
   );
   expect(usePaperUI.getState().picking).toBe(false);
   expect(host.querySelector('[aria-label="排序"]')).toBeNull();
-  const node = host.querySelector<HTMLButtonElement>('.paper-graph-node[aria-label="论文：Attention Is All You Need"]')!;
+  const node = host.querySelector<HTMLButtonElement>(
+    '.paper-graph-node[aria-label="论文：Attention Is All You Need"]',
+  )!;
   expect(node).not.toBeNull();
   await act(async () => node.click());
   expect(usePaperUI.getState().selectedId).toBe("a");
   expect(open).not.toHaveBeenCalled();
-  await act(async () => node.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })));
+  await act(async () =>
+    node.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+  );
   expect(open).toHaveBeenCalledExactlyOnceWith(docs[0]);
-  await act(async () => host.querySelector<HTMLButtonElement>('[role="tab"][aria-label="表格"]')!.click());
+  await act(async () =>
+    host
+      .querySelector<HTMLButtonElement>('[role="tab"][aria-label="表格"]')!
+      .click(),
+  );
   expect(host.querySelector("table")).not.toBeNull();
-  expect(useReaderStore.getState().libraryPreferences.papers?.layout).toBe("table");
+  expect(useReaderStore.getState().libraryPreferences.papers?.layout).toBe(
+    "table",
+  );
 });
 
 it("updates paper node and inspector titles when bilingual display changes in graph view", async () => {
@@ -3066,9 +3169,9 @@ it("updates paper node and inspector titles when bilingual display changes in gr
   expect(node.textContent).toContain(translatedTitle);
   expect(inspector.textContent).toContain(translatedTitle);
   await act(async () => node.click());
-  expect(inspector.querySelector(".paper-graph-current")?.textContent).toContain(
-    translatedTitle,
-  );
+  expect(
+    inspector.querySelector(".paper-graph-current")?.textContent,
+  ).toContain(translatedTitle);
 
   await act(async () =>
     useReaderStore.setState(({ libraryPreferences }) => ({
