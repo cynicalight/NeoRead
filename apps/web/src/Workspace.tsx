@@ -977,13 +977,10 @@ export function Workspace({
         quote: quoted.text,
         note: chatAnswerNote(question.content, answer.content),
         color: markColor,
-      });
-      setAnnotations((items) => applySavedAnnotation(items, created));
-      // The link marks the answer as saved, so it is not saved twice.
-      const linked = await api.updateAnnotation(doc.id, created.id, {
+        // The link marks the answer as saved, so it is not saved twice.
         answerId: answer.id,
       });
-      setAnnotations((items) => applySavedAnnotation(items, linked));
+      setAnnotations((items) => applySavedAnnotation(items, created));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1004,7 +1001,8 @@ export function Workspace({
     );
     return {
       saved: !!saved,
-      busy: annotatingAnswers.has(answer.id),
+      // Until the saved notes load, a linked note cannot be found yet.
+      busy: !annotationsLoaded || annotatingAnswers.has(answer.id),
       onClick: () =>
         saved ? focusAnnotation(saved) : void annotateAnswer(question, answer),
     };

@@ -873,7 +873,8 @@ export const api = {
     annotation: Pick<
       Annotation,
       "kind" | "location" | "quote" | "note" | "color"
-    >,
+    > &
+      Pick<Partial<Annotation>, "answerId">,
   ) =>
     annotationRequest<components["schemas"]["SavedAnnotation"]>(
       `/api/documents/${id}/annotations`,

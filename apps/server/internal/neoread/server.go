@@ -988,7 +988,15 @@ func (s *Server) saveAnnotation(w http.ResponseWriter, r *http.Request) {
 	a.ID = id()
 	a.DocumentID = d.ID
 	a.CreatedAt = now()
-	a.AnswerID, a.Resolved = "", false
+	a.Resolved = false
+	// A chat answer saved as a note links its answer in the same write.
+	if a.AnswerID != "" {
+		var exists int
+		if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages WHERE id=? AND document_id=? AND json_extract(body,'$.role')='assistant'", a.AnswerID, d.ID).Scan(&exists); err != nil || exists == 0 {
+			fail(w, 400, "回答不存在")
+			return
+		}
+	}
 	var location struct {
 		Translation *translationMark `json:"translation"`
 	}

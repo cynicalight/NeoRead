@@ -2,6 +2,7 @@ package neoread
 
 import (
 	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -106,5 +107,44 @@ func TestAnnotationColorChange(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &a)
 	if w.Code != 200 || a.Color != "#e8746b" || a.Note != "keep" {
 		t.Fatalf("color: %d %+v", w.Code, a)
+	}
+}
+
+func TestNoteCreatedWithChatAnswerLinksItInOneWrite(t *testing.T) {
+	s := testServer(t)
+	d := organizationDoc(t, s)
+	note := func(answer string) *httptest.ResponseRecorder {
+		return request(t, s, "POST", "/api/documents/"+d.ID+"/annotations", strings.NewReader(`{"kind":"note","location":{"type":"pdf","page":1},"quote":"q","note":"**问：** Why?","color":"#e6b94c","answerId":"`+answer+`"}`))
+	}
+	if w := note("missing"); w.Code != 400 {
+		t.Fatalf("unknown answer accepted: %d", w.Code)
+	}
+	if err := s.Store.saveMessage(Message{DocumentID: d.ID, Role: "user", Content: "Why?"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.saveMessage(Message{DocumentID: d.ID, Role: "assistant", Content: "Because."}); err != nil {
+		t.Fatal(err)
+	}
+	var question, answer string
+	s.Store.DB.QueryRow("SELECT id FROM messages WHERE document_id=? AND json_extract(body,'$.role')='user'", d.ID).Scan(&question)
+	s.Store.DB.QueryRow("SELECT id FROM messages WHERE document_id=? AND json_extract(body,'$.role')='assistant'", d.ID).Scan(&answer)
+	if w := note(question); w.Code != 400 {
+		t.Fatalf("question accepted as answer: %d", w.Code)
+	}
+	w := undoRequest(t, s, "session", "POST", "/api/documents/"+d.ID+"/annotations", map[string]any{"kind": "note", "location": map[string]any{"type": "pdf", "page": 1}, "quote": "q", "note": "**问：** Why?", "color": "#e6b94c", "answerId": answer})
+	if w.Code != 201 {
+		t.Fatal(w.Body.String())
+	}
+	var a Annotation
+	_ = json.Unmarshal(w.Body.Bytes(), &a)
+	if a.AnswerID != answer || a.Kind != "note" {
+		t.Fatalf("note: %+v", a)
+	}
+	// One undo removes the note together with its answer link.
+	if w = undoRequest(t, s, "session", "POST", "/api/documents/"+d.ID+"/annotations/undo", nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"undone":true`) {
+		t.Fatal(w.Body.String())
+	}
+	if w = request(t, s, "GET", "/api/documents/"+d.ID+"/annotations", nil); strings.Contains(w.Body.String(), answer) {
+		t.Fatalf("undo kept the note: %s", w.Body.String())
 	}
 }
