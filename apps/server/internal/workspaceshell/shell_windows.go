@@ -277,14 +277,52 @@ func (policy Policy) runContainer(ctx context.Context, sid *windows.SID, dir, tm
 	return int(code), nil
 }
 
+// PowerShell registers its ETW provider while initializing the policy engine.
+// Use the OS instrumentation capability, never change provider ACLs or disable
+// logging. DeriveCapabilitySidsFromName allocates both arrays and every SID.
+func instrumentationSID() (*windows.SID, error) {
+	derive := windows.NewLazySystemDLL("kernelbase.dll").NewProc("DeriveCapabilitySidsFromName")
+	if err := derive.Find(); err != nil {
+		return nil, err
+	}
+	name, _ := windows.UTF16PtrFromString("lpacInstrumentation")
+	var groups, capabilities **windows.SID
+	var groupCount, count uint32
+	ok, _, err := derive.Call(uintptr(unsafe.Pointer(name)),
+		uintptr(unsafe.Pointer(&groups)), uintptr(unsafe.Pointer(&groupCount)),
+		uintptr(unsafe.Pointer(&capabilities)), uintptr(unsafe.Pointer(&count)))
+	if ok == 0 {
+		return nil, err
+	}
+	free := func(array **windows.SID, n uint32) {
+		for _, item := range unsafe.Slice(array, n) {
+			_, _ = windows.LocalFree(windows.Handle(unsafe.Pointer(item)))
+		}
+		_, _ = windows.LocalFree(windows.Handle(unsafe.Pointer(array)))
+	}
+	defer free(groups, groupCount)
+	defer free(capabilities, count)
+	if count != 1 || *capabilities == nil || !(*capabilities).IsValid() {
+		return nil, errContainer
+	}
+	return (*capabilities).Copy()
+}
+
 func startContainer(sid *windows.SID, job windows.Handle, in, out *os.File, exe, line, env, cwd *uint16) (windows.Handle, error) {
-	// Opt out of ALL APPLICATION PACKAGES. Only outbound Internet access;
-	// no server, private network, filesystem or broker capabilities.
+	// Retain LPAC: no ALL APPLICATION PACKAGES, registryRead, COM, server,
+	// private network, shared credential or user file capabilities.
 	internet, err := windows.CreateWellKnownSid(windows.WinCapabilityInternetClientSid)
 	if err != nil {
 		return 0, fmt.Errorf("internetClient: %w", err)
 	}
-	client := windows.SIDAndAttributes{Sid: internet, Attributes: windows.SE_GROUP_ENABLED}
+	instrumentation, err := instrumentationSID()
+	if err != nil {
+		return 0, fmt.Errorf("lpacInstrumentation: %w", err)
+	}
+	grants := [...]windows.SIDAndAttributes{
+		{Sid: internet, Attributes: windows.SE_GROUP_ENABLED},
+		{Sid: instrumentation, Attributes: windows.SE_GROUP_ENABLED},
+	}
 	const securityCapabilities = 0x20009
 	const allApplicationPackagesPolicy = 0x2000f
 	const jobList = 0x2000d
@@ -292,7 +330,7 @@ func startContainer(sid *windows.SID, job windows.Handle, in, out *os.File, exe,
 		Sid             *windows.SID
 		Capabilities    *windows.SIDAndAttributes
 		Count, Reserved uint32
-	}{Sid: sid, Capabilities: &client, Count: 1}
+	}{Sid: sid, Capabilities: &grants[0], Count: uint32(len(grants))}
 	optOut := uint32(1)
 	attrs, err := windows.NewProcThreadAttributeList(4)
 	if err != nil {
