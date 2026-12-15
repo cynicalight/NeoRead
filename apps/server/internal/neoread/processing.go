@@ -575,6 +575,8 @@ func (s *Server) StartProcessing(parent context.Context) func() {
 	workers.Add(1)
 	go func() { defer workers.Done(); s.corpusWorker(ctx) }()
 	workers.Add(1)
+	go func() { defer workers.Done(); s.researchWorker(ctx) }()
+	workers.Add(1)
 	go func() { defer workers.Done(); s.bookLayoutWorker(ctx) }()
 	workers.Add(1)
 	go func() { defer workers.Done(); s.overviewWorker(ctx) }()

@@ -47,6 +47,8 @@ vi.mock("@neoread/api", async (importOriginal) => {
       renameChatWorkspace: vi.fn(),
       archiveChatWorkspaceSessions: vi.fn(),
       removeChatWorkspace: vi.fn(),
+      researchProjects: vi.fn(),
+      researchDiscoveries: vi.fn(async () => []),
       workbenchActivity: vi.fn(),
       dismissWorkbenchActivity: vi.fn(),
       workbenchArtifacts: vi.fn(async () => []),
@@ -416,6 +418,159 @@ function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" 
   };
   return { root, transcript, host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
 }
+
+it("keeps discoveries outside the scope until the reviewer decides", async () => {
+  const { mount, click, host } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ id: "d", title: "VideoMAE" })] });
+  const save = vi.spyOn(api, "saveResearch");
+  const dismiss = vi.spyOn(api, "dismissDiscovery").mockResolvedValue(undefined);
+  // A full global inbox may contain only items from another project.
+  vi.mocked(api.researchDiscoveries)
+    .mockResolvedValueOnce(Array.from({ length: 50 }, () => ({
+      id: "other", projectId: "other", questionId: "q", checkedAt: "2026-10-01",
+      hit: { documentId: "d", revision: "r", blockId: "b", label: "p. 6",
+        text: "Other project", location: { type: "pdf" as const, page: 6 } },
+    })))
+    .mockResolvedValueOnce([{
+    id: "item", projectId: "p", questionId: "q", checkedAt: "2026-10-01",
+    hit: { documentId: "d", revision: "r", blockId: "b", label: "p. 6",
+      text: "Short events", location: { type: "pdf", page: 6 } },
+  }]);
+  vi.mocked(api.researchProjects).mockResolvedValue({
+    revisions: {},
+    projects: [{ id: "p", version: 1, name: "Video", folder: "Vision",
+      criteria: "", documentIds: [], memories: [],
+      questions: [{ id: "q", text: "Recall?", paused: false }] }],
+  });
+  try {
+    await mount();
+    await click("研究项目");
+    expect(api.researchDiscoveries).toHaveBeenCalledWith(expect.any(AbortSignal), "p");
+    expect(host.textContent).toContain("Short events");
+    expect(host.textContent).not.toContain("Other project");
+    expect([...host.querySelectorAll("button")].find(b => b.textContent === "Recall?")?.dataset.slot).toBe("button");
+    await click("加入并记录");
+    await click("取消");
+    expect(save).not.toHaveBeenCalled();
+    await click("忽略");
+    expect(dismiss).toHaveBeenCalledWith("item");
+    expect(host.textContent).not.toContain("Short events");
+    expect(api.startChatRun).not.toHaveBeenCalled();
+  } finally {
+    save.mockRestore();
+    dismiss.mockRestore();
+  }
+});
+
+it("opens new search hits without reusing a finding from an earlier corpus", async () => {
+  const { mount, click, host, composerInput } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ id: "d", title: "Short events" })] });
+  const source = {
+    documentId: "d", revision: "old", blockId: "old-block",
+    text: "First version", label: "第 1 页", location: { type: "pdf" as const, page: 1 },
+  };
+  vi.mocked(api.researchProjects).mockResolvedValue({
+    revisions: { d: "old" },
+    projects: [{
+      id: "p", version: 1, name: "Video", criteria: "", documentIds: ["d"],
+      memories: [{ id: "m", kind: "finding", text: "Outdated claim", source }],
+      questions: [{ id: "q", text: "Recall?", paused: false }],
+    }],
+  });
+  const search = vi.spyOn(api, "searchResearch").mockResolvedValue({
+    hits: [{ ...source, text: "Revised text", revision: "new", blockId: "new-block", label: "第 2 页", location: { type: "pdf", page: 2 } }],
+    waiting: 0,
+  });
+  try {
+    await mount();
+    await click("研究项目");
+    await click("查原文");
+    const link = [...host.querySelectorAll("button")].find(b => b.textContent.includes("第 2 页"));
+    expect(link?.disabled).toBe(false);
+    expect(host.textContent).toContain("待复核，提问时不引用");
+    await click("新会话提问");
+    expect(composerInput().value).not.toContain("Outdated claim");
+  } finally {
+    search.mockRestore();
+  }
+});
+
+it("starts research with explicit sources without replacing a scratch draft", async () => {
+  const { mount, click, composerInput, typeMessage, button } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ id: "d", title: "VideoMAE" })] });
+  vi.mocked(api.researchProjects).mockResolvedValue({
+    revisions: { d: "r1" },
+    projects: [{
+      id: "p", version: 1, name: "Video", criteria: "Same model",
+      documentIds: ["d"], memories: [],
+      questions: [{ id: "q", text: "Does recall improve?", paused: false }],
+    }],
+  });
+  await mount();
+  await typeMessage("unfinished");
+  await click("研究项目");
+  await click("新会话提问");
+  expect(composerInput().value).toContain("Does recall improve?");
+  expect(button("指定文档")).toBeUndefined();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  await click("在默认工作区新建会话");
+  expect(composerInput().value).toBe("unfinished");
+});
+
+it.each([false, true])("keeps edits made during research send and respects navigation (leave: %s)", async (leave) => {
+  const { mount, click, typeMessage, composerInput, button } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ id: "d", title: "VideoMAE" })] });
+  const catalog = {
+    revisions: { d: "r" },
+    projects: [{
+      id: "p", version: 1, name: "Study", criteria: "", documentIds: ["d"], memories: [],
+      questions: [{ id: "q", text: "Recall?", paused: false }],
+    }],
+  };
+  vi.mocked(api.researchProjects).mockResolvedValue(catalog);
+  await mount();
+  await typeMessage("scratch");
+  await click("研究项目");
+  await click("新会话提问");
+  const prompt = composerInput().value;
+  let finish!: () => void;
+  vi.mocked(api.researchProjects).mockImplementationOnce(
+    () => new Promise((resolve) => { finish = () => resolve(catalog); }),
+  );
+  await click("发送");
+  await typeMessage("follow-up");
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  if (leave) await click("在默认工作区新建会话");
+  await act(async () => finish());
+  expect(api.startChatRun).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.startChatRun).mock.calls[0]![2].prompt).toBe(prompt.trim());
+  expect(!!button("更多会话操作")).toBe(!leave);
+  expect(composerInput().value).toBe(leave ? "scratch" : "follow-up");
+});
+
+it("sends only project sources and can turn the latest question into a reviewed draft", async () => {
+  const { mount, click, clickMenuItem } = workbenchScenario("create");
+  useReaderStore.setState({ documents: [paper({ id: "a", library: "papers" }), paper({ id: "b" })] });
+  vi.mocked(api.researchProjects).mockResolvedValue({
+    revisions: { a: "r" },
+    projects: [{
+      id: "proj", version: 1, name: "Study", criteria: "Match the conditions",
+      documentIds: ["a"], memories: [],
+      questions: [{ id: "q", text: "How long?", paused: false }],
+    }],
+  });
+  await mount();
+  await click("研究项目");
+  await click("新会话提问");
+  await click("发送");
+  const input = vi.mocked(api.startChatRun).mock.calls[0]?.[2];
+  expect(input).toMatchObject({ documentIds: ["a"], libraries: ["papers"] });
+  await click("更多会话操作");
+  await clickMenuItem("持续关注上一条提问");
+  await click("添加到当前项目");
+  expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="研究问题"]')?.value).toBe("How long?");
+  await click("取消");
+});
 
 it("acknowledges only visible saved turns after sidebar scroll and a historical task jump", async () => {
   const { root, host, sessionId, transcript, catalog, click, send } =

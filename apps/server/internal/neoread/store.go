@@ -133,7 +133,12 @@ func OpenStore(root string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS connector_snapshots(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,source_url TEXT NOT NULL,body TEXT NOT NULL,created_at TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS document_relations_b ON document_relations(b);
  CREATE VIRTUAL TABLE IF NOT EXISTS search_index USING fts5(document_id UNINDEXED,href UNINDEXED,content,tokenize='unicode61');
+ CREATE TABLE IF NOT EXISTS research_projects(id TEXT PRIMARY KEY,version INTEGER NOT NULL,body TEXT NOT NULL,updated_at TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS document_corpora(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,fingerprint TEXT NOT NULL,revision TEXT NOT NULL,body TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS research_reviews(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES research_projects(id) ON DELETE CASCADE,question_id TEXT NOT NULL,question_hash TEXT NOT NULL,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,revision TEXT NOT NULL,hit TEXT NOT NULL,checked_at TEXT NOT NULL,UNIQUE(project_id,question_id,document_id));
+ CREATE TRIGGER IF NOT EXISTS research_accept AFTER UPDATE ON research_projects BEGIN UPDATE research_reviews SET hit='' WHERE project_id=new.id AND document_id IN (SELECT value FROM json_each(new.body,'$.documentIds')); END;
+ CREATE TABLE IF NOT EXISTS research_vectors(document_id TEXT NOT NULL REFERENCES document_corpora(document_id) ON DELETE CASCADE,revision TEXT NOT NULL,block_id TEXT NOT NULL,model TEXT NOT NULL,vector BLOB NOT NULL,PRIMARY KEY(document_id,revision,block_id,model));
+ CREATE TRIGGER IF NOT EXISTS research_invalidate AFTER UPDATE OF revision ON document_corpora WHEN old.revision<>new.revision BEGIN DELETE FROM research_vectors WHERE document_id=old.document_id; END;
  CREATE TABLE IF NOT EXISTS document_corpus_jobs(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,status TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS book_layout_jobs(document_id TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE,status TEXT NOT NULL,pages_done INTEGER NOT NULL DEFAULT 0,pages_total INTEGER NOT NULL DEFAULT 0,priority TEXT NOT NULL DEFAULT '');
  CREATE VIRTUAL TABLE IF NOT EXISTS document_passages_fts USING fts5(document_id UNINDEXED,revision UNINDEXED,block_id UNINDEXED,content,tokenize='unicode61');

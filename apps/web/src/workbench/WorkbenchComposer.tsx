@@ -72,6 +72,7 @@ export function WorkbenchScopePicker({
 export function WorkbenchComposer({
   documents,
   draft,
+  fixedScope,
   onChange,
   canSend,
   busy,
@@ -85,6 +86,7 @@ export function WorkbenchComposer({
 }: {
   documents: Document[];
   draft: WorkbenchDraft;
+  fixedScope?: boolean;
   onChange: (draft: WorkbenchDraft) => void;
   canSend: boolean;
   busy: boolean;
@@ -170,8 +172,8 @@ export function WorkbenchComposer({
                   variant="secondary"
                   size="xs"
                   className="max-w-full rounded-full"
-                  aria-label={t("移除《{{title}}》", { title })}
-                  disabled={busy}
+                  aria-label={fixedScope ? title : t("移除《{{title}}》", { title })}
+                  disabled={busy || fixedScope}
                   onClick={() => toggleDocument(id)}
                 >
                   {available && <LibraryIcon library={document.library} />}
@@ -179,7 +181,7 @@ export function WorkbenchComposer({
                     {title}
                     {document && !available && t("（不可用）")}
                   </span>
-                  <X />
+                  {!fixedScope && <X />}
                 </Button>
               </li>
             );
@@ -234,7 +236,7 @@ export function WorkbenchComposer({
               onChange={onPermissionChange}
             />
           )}
-          <WorkbenchScopePicker
+          {!fixedScope && <><WorkbenchScopePicker
             value={draft.libraries}
             onChange={changeLibraries}
             disabled={busy}
@@ -312,7 +314,7 @@ export function WorkbenchComposer({
                 </p>
               )}
             </PopoverContent>
-          </Popover>
+          </Popover></>}
         </div>
         <div className="workbench-compose-actions ml-auto flex min-w-0 items-center gap-1">
           <ModelSelector disabled={busy} onSettings={onSettings} />

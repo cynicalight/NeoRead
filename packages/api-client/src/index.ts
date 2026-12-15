@@ -33,6 +33,10 @@ import type {
   DocumentChatSession,
   WorkbenchArtifact,
   WorkbenchArtifactDetail,
+  ResearchDiscovery,
+  ResearchProject,
+  ResearchCatalog,
+  ResearchResults,
   WorkbenchAutomation,
   WorkbenchAutomationInput,
   WorkbenchAutomationRun,
@@ -157,6 +161,8 @@ export class PiLoginError extends RequestError {
     super(message);
   }
 }
+const researchPath = "/api/workbench/research";
+const projectPath = (id: string) => `${researchPath}/${encodeURIComponent(id)}`;
 const workbenchArtifactsPath = "/api/workbench/artifacts";
 const workbenchAutomationsPath = "/api/workbench/automations";
 const artifactPath = (id: string) =>
@@ -975,6 +981,28 @@ export const api = {
   removeChatWorkspace: (id: string) =>
     request<{ ok: boolean }>(`/api/chat-workspaces/${encodeURIComponent(id)}`, {
       method: "DELETE",
+    }),
+  researchDiscoveries: (signal?: AbortSignal, project?: string) =>
+    request<ResearchDiscovery[]>(
+      `${researchPath}/discoveries${project ? "?project=" + encodeURIComponent(project) : ""}`,
+      { signal },
+    ),
+  dismissDiscovery: (id: string) =>
+    request<void>(`${researchPath}/discoveries/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  installResearchModel: (signal: AbortSignal) =>
+    request<void>(`${researchPath}/model`, { method: "POST", signal }),
+  researchProjects: (signal?: AbortSignal) =>
+    request<ResearchCatalog>(researchPath, { signal }),
+  saveResearch: (project: ResearchProject) =>
+    request<ResearchProject>(project.id ? projectPath(project.id) : researchPath, {
+      method: project.id ? "PUT" : "POST",
+      body: JSON.stringify(project),
+    }),
+  deleteResearch: ({ id, version }: ResearchProject) =>
+    request<void>(`${projectPath(id)}?version=${version}`, { method: "DELETE" }),
+  searchResearch: ({ id, version }: ResearchProject, query: string, signal?: AbortSignal) =>
+    request<ResearchResults>(`${projectPath(id)}/search`, {
+      method: "POST", body: JSON.stringify({ query, version }), signal,
     }),
   workbenchActivity: (signal?: AbortSignal) =>
     request<WorkbenchActivity[]>("/api/workbench/activity", { signal }),

@@ -6,6 +6,7 @@
     "build": "node build.mjs"
   },
   "dependencies": {
+    "@huggingface/tokenizers": "0.2.0",
     "@napi-rs/canvas": "^1.0.10",
     "koffi": "^3.4.0",
     "onnxruntime-node": "^1.22.0",

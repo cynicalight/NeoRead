@@ -12,6 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
+  BookOpen,
   CalendarClock,
   FileText,
   LoaderCircle,
@@ -55,6 +56,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
 import { toast } from "sonner";
@@ -78,7 +80,8 @@ import { getChatSession } from "../chat/session-registry";
 import { webSearchEnabled } from "../chat/web-search";
 import { WorkbenchMascot } from "./WorkbenchMascot";
 import { WorkbenchComposer, type WorkbenchDraft } from "./WorkbenchComposer";
-import type { WorkbenchComposerStore } from "./composer-store";
+import { ResearchProjects, useResearchInbox } from "./ResearchProjects";
+import { createWorkbenchComposerStore, type WorkbenchComposerStore } from "./composer-store";
 import {
   WorkbenchSidebar,
   type WorkbenchWorkspaceGroup,
@@ -117,7 +120,19 @@ const MessageMarkdown = lazy(() =>
 );
 
 type View =
-  | { kind: "new"; workspaceKey: string; draftActive: boolean }
+  | {
+      kind: "new";
+      workspaceKey: string;
+      draftActive: boolean;
+      research?: {
+        id: string;
+        version: number;
+        draft: WorkbenchDraft;
+        composer: WorkbenchComposerStore;
+        sources: [string, string][];
+      };
+    }
+  | { kind: "research"; id?: string; question?: string }
   | { kind: "schedules"; id?: string; runId?: string; creating?: true }
   | { kind: "artifacts"; id?: string }
   | { kind: "thread"; id: string; target?: WorkbenchThreadTarget };
@@ -172,6 +187,7 @@ const suggestions = (): { title: string; libraries: LibraryMode[] }[] => [
 ];
 const navigation = () =>
   [
+    { kind: "research", label: t("研究项目"), icon: BookOpen },
     { kind: "schedules", label: t("自动化任务"), icon: CalendarClock },
     { kind: "artifacts", label: t("产出"), icon: FileText },
   ] as const;
@@ -229,6 +245,7 @@ export function LiveWorkbench({
   const [folderApprovals, setFolderApprovals] = useState<
     Partial<Record<string, FolderApproval>>
   >({});
+  const inbox = useResearchInbox(active);
   const artifacts = useWorkbenchArtifacts(active && view.kind !== "new");
   const automations = useWorkbenchAutomationCatalog(
     active && view.kind === "schedules",
@@ -240,7 +257,7 @@ export function LiveWorkbench({
   const current =
     view.kind === "thread"
       ? sessions.find((s) => s.id === view.id)
-      : view.kind === "new"
+      : view.kind === "new" && !view.research
         ? sessions.find(
             (s) =>
               s.title === "新会话" &&
@@ -347,6 +364,7 @@ export function LiveWorkbench({
       message.classList.remove("workbench-turn-highlight");
     };
   }, [active, chat.loaded, chat.messages, targetMessageId, threadTarget]);
+  const lastQuestion = previousQuestion(chat.messages)?.content.trim();
   useViewedTask(
     threadHost,
     active && !requestedTask && chat.loaded && !loadError ? session?.sessionId : undefined,
@@ -378,8 +396,12 @@ export function LiveWorkbench({
   }
   const draftKey =
     view.kind === "thread" ? view.id : `new:${selectedWorkspace}`;
-  const draft =
-    useStore(composerStore, (state) => state.drafts[draftKey]) ??
+  const research = view.kind === "new" ? view.research : undefined;
+  // Editing a research question must neither replace the view during send
+  // nor overwrite the workspace's unsent scratch draft.
+  const draftStore = research?.composer ?? composerStore;
+  const storedDraft = useStore(draftStore, (state) => state.drafts[draftKey]);
+  const draft = storedDraft ?? research?.draft ??
     (view.kind === "thread" ? sessionDraft(chat) : defaultDraft);
   const preparing = useStore(composerStore, (state) => state.preparing);
   const busy =
@@ -402,7 +424,7 @@ export function LiveWorkbench({
     !aiModelSaving &&
     (!!draft.prompt.trim() || !!draft.files?.length);
   const changeDraft = (value: WorkbenchDraft) =>
-    composerStore.setState(({ drafts }) => ({
+    draftStore.setState(({ drafts }) => ({
       drafts: { ...drafts, [draftKey]: value },
     }));
   const openArtifact = (id: string) => setView({ kind: "artifacts", id });
@@ -628,6 +650,12 @@ export function LiveWorkbench({
     }
     void withPreparation(async () => {
       const uploads = await prepareChatFiles(draft.files ?? []);
+      if (research) {
+        const catalog = await api.researchProjects();
+        const project = catalog.projects.find(p => p.id === research.id);
+        if (project?.version !== research.version || !draft.documentIds.length || research.sources.some(([id, rev]) => catalog.revisions[id] !== rev))
+          throw new Error(t("项目范围或记忆已更改，请从研究项目重新提问。"));
+      }
       const record = await prepareSession();
       const controller = getChatSession("", record.id);
       controller.activate();
@@ -645,6 +673,10 @@ export function LiveWorkbench({
           prompt: value.prompt === draft.prompt ? "" : value.prompt,
           files: value.files?.filter(item => !draft.files?.includes(item)),
         });
+        if (research) {
+          const latest = draftStore.getState().drafts[draftKey] ?? draft;
+          return { drafts: { ...state.drafts, [record.id]: clearSent(latest) } };
+        }
         if (view.kind !== "new") {
           const latest = state.drafts[draftKey];
           if (!latest) return state;
@@ -807,6 +839,7 @@ export function LiveWorkbench({
     <WorkbenchComposer
       documents={documents}
       draft={draft}
+      fixedScope={!!research}
       onChange={changeDraft}
       placeholder={placeholder}
       canSend={canSend}
@@ -927,11 +960,17 @@ export function LiveWorkbench({
               key={kind}
               variant="ghost"
               className={`nav-item ${view.kind === kind ? "active" : ""}`}
+              aria-label={label}
               aria-current={view.kind === kind ? "page" : undefined}
               onClick={() => setView({ kind })}
             >
               <Icon />
               {label}
+              {kind === "research" && inbox.items.length > 0 && (
+                <Badge variant="secondary" className="ml-auto" aria-label={t("待核对")}>
+                  {inbox.items.length === 50 ? "50+" : inbox.items.length}
+                </Badge>
+              )}
             </Button>
           ))}
         </nav>
@@ -954,12 +993,43 @@ export function LiveWorkbench({
               />
             </p>
           </section>
+        ) : view.kind === "research" ? (
+          <ResearchProjects
+            initialId={view.id}
+            fromChat={view.question}
+            documents={documents}
+            inbox={inbox}
+            onWatch={(input) => {
+              if (newAutomation) {
+                toast.info(t("请先保存或取消已有的自动化任务草稿。"));
+                return;
+              }
+              automationDraftOrigin.current = view;
+              setNewAutomation(input);
+              setView({ kind: "schedules", creating: true });
+            }}
+            onAsk={({ id, version, memories }, draft, revisions) => {
+              const sources: [string, string][] = [];
+              for (const { source } of memories) {
+                if (source && revisions[source.documentId] === source.revision &&
+                    draft.documentIds.includes(source.documentId)) {
+                  sources.push([source.documentId, source.revision]);
+                }
+              }
+              setView({
+                kind: "new",
+                workspaceKey: defaultWorkspaceKey,
+                draftActive: true,
+                research: { id, version, draft, sources, composer: createWorkbenchComposerStore() },
+              });
+            }}
+          />
         ) : view.kind === "new" ? (
           <section className="workbench-island" aria-label={t("新任务")} {...fileInput.drop}>
             <div className="workbench-new">
               <header className="flex flex-col items-center gap-3">
                 <WorkbenchMascot size={88} />
-                <h1 className="text-xl font-semibold">{t("要做什么？")}</h1>
+                <h1 className="text-xl font-semibold">{research ? t("核对本次提问") : t("要做什么？")}</h1>
                 <p className="text-xs text-muted-foreground">
                   {t("书库 {{books}} 本 · 文库 {{papers}} 篇", {
                     books,
@@ -968,6 +1038,11 @@ export function LiveWorkbench({
                 </p>
               </header>
               {composer(t("让 Agent 在书库和文库中查找、阅读、整理…"))}
+              {research ? (
+                <Button variant="ghost" size="sm" onClick={() => setView({ kind: "research", id: research.id })}>
+                  {t("返回研究项目")}
+                </Button>
+              ) : <>
               <Button
                 variant="outline"
                 size="sm"
@@ -1000,6 +1075,7 @@ export function LiveWorkbench({
                   </Button>
                 ))}
               </div>
+              </>}
               {running.length > 0 && (
                 <section className="w-full" aria-label={t("进行中的任务")}>
                   <h3 className="paper-nav-heading px-0">{t("进行中")}</h3>
@@ -1157,6 +1233,14 @@ export function LiveWorkbench({
                       align="end"
                       className="workbench-action-menu"
                     >
+                      {lastQuestion && (
+                        <DropdownMenuItem onClick={() => setView({
+                          kind: "research",
+                          question: lastQuestion.split(/\n(?:研究项目|Research project) · /)[0],
+                        })}>
+                          {t("持续关注上一条提问")}
+                        </DropdownMenuItem>
+                      )}
                       <WorkbenchSessionMenuItems
                         kind="dropdown"
                         session={current}

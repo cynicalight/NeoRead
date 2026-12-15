@@ -44,6 +44,7 @@ await build({
     "src/repair-text.ts",
     "src/model.ts",
     "src/corpus.ts",
+    "src/research-embed.ts",
     "src/paper-metadata.ts",
     "src/render-pages.ts",
     "src/endnote-pdf-cli.ts",
