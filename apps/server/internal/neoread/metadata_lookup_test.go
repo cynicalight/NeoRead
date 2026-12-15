@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -68,6 +70,111 @@ func TestResolveImportsPaperWithMetadata(t *testing.T) {
 		t.Fatalf("bad reference: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestOnlinePaperImportOutcomes(t *testing.T) {
+	s := testServer(t)
+	logs, ctx := libraryToolTestLogs(t, s)
+	chat := &chatInput{server: s, SessionID: "session", piRunID: "run", WorkDirectory: t.TempDir()}
+	s.scholar = scholar.New(maxImportBytes)
+	s.scholar.HTTP.Transport = apiRoundTripper(func(r *http.Request) (*http.Response, error) {
+		status, body := 200, ""
+		switch r.URL.Path {
+		case "/pdf/2401.00001", "/doi/10.1145/1234567", "/denied":
+			status = 403
+		case "/pdf/2401.00002":
+			return nil, context.DeadlineExceeded
+		case "/graph/v1/paper/ARXIV:2401.00001":
+			body = `{"title":"Example","externalIds":{"ArXiv":"2401.00001"},"openAccessPdf":{"url":"https://example.org/open.pdf"}}`
+		case "/graph/v1/paper/ARXIV:2401.00002":
+			body = `{"title":"Unrelated","externalIds":{"ArXiv":"2401.99999"},"openAccessPdf":{"url":"https://example.org/wrong.pdf"}}`
+		case "/graph/v1/paper/DOI:10.1145/1234567":
+			body = `{"title":"Example","externalIds":{"DOI":"10.1145/1234567"},"openAccessPdf":{"url":"https://example.org/open.pdf"}}`
+		case "/open.pdf":
+			body = string(testPDF(2))
+		case "/pdf/2401.00003":
+			body = string(testPDF(3))
+		case "/api/query":
+			if r.URL.Query().Get("id_list") != "2401.00003" {
+				t.Error("optional metadata lookup ran for an unavailable PDF")
+			}
+			status = 404
+		case "/limited":
+			status = 429
+		case "/page":
+			body = `<meta name="citation_title" content="PRIVATE_TITLE"><meta name="citation_pdf_url" content="/limited">`
+		case "/closed":
+			body = `<meta name="citation_title" content="PRIVATE_TITLE">`
+		case "/graph/v1/paper/search/match":
+			status = 404
+		default:
+			t.Errorf("unexpected request: %s", r.URL)
+			status = 404
+		}
+		return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	cases := []struct {
+		ref, want string
+		count     int
+	}{
+		{"https://arxiv.org/abs/2401.00002", "paper_timeout", 0},
+		{"https://example.org/denied", "paper_access_denied", 0},
+		{"https://example.org/page", "paper_rate_limited", 0},
+		{"https://example.org/closed", "paper_no_public_pdf", 0},
+		{"Example", "paper_reference_too_short", 0},
+		{"An unmatched paper title", "paper_not_found", 0},
+		{"https://arxiv.org/abs/2401.00001", "imported", 1},
+		{"https://example.org/denied", "paper_access_denied", 1},
+		{"https://dl.acm.org/doi/10.1145/1234567", "existing", 1},
+		{"https://example.org/open.pdf", "existing", 1},
+		{"2401.00003", "imported", 2},
+	}
+	for i, tc := range cases {
+		raw, err := chat.callLibraryTool(ctx, "library_import_paper", json.RawMessage(jsonText(map[string]string{"ref": tc.ref})), fmt.Sprint(i))
+		if err != nil || len(chat.Tools) != i+1 {
+			t.Fatalf("call %d: tools=%d err=%v", i, len(chat.Tools), err)
+		}
+		activity := chat.Tools[i]
+		if activity.Work == nil || activity.Work.Result == "" {
+			t.Fatalf("call %d: missing workbench result", i)
+		}
+		docs, err := s.Store.Documents()
+		if err != nil || len(docs) != tc.count {
+			t.Fatalf("call %d: documents=%d err=%v", i, len(docs), err)
+		}
+		if strings.HasPrefix(tc.want, "paper_") {
+			failure := decodeBody[libraryToolError](t, raw)
+			if failure.Phase != "resolve_paper" || failure.Reason != tc.want || activity.Status != "failed" ||
+				activity.Detail != failure.Message || strings.Contains(string(raw), "PRIVATE_") || strings.Contains(string(raw), "example.org") {
+				t.Fatalf("call %d: failure=%s activity=%+v", i, raw, activity)
+			}
+		} else {
+			result := decodeBody[libraryImportResult](t, raw)
+			if activity.Status != "completed" || result.Failed != 0 || len(result.Items) != 1 || result.Items[0].Status != tc.want ||
+				result.Items[0].Document == nil || result.Items[0].Document.Library != "papers" {
+				t.Fatalf("call %d: result=%s activity=%+v", i, raw, activity)
+			}
+			doc, err := s.Store.Document(result.Items[0].Document.ID)
+			if err != nil || doc.Library != "papers" || tc.ref == "2401.00003" && doc.Metadata.ArXiv != tc.ref {
+				t.Fatalf("call %d: wrong persisted document: %+v err=%v", i, doc, err)
+			}
+		}
+	}
+	finished := 0
+	for _, event := range libraryToolExportedEvents(t, logs, s.Store.Root, "PRIVATE_", "example.org", "2401.00002") {
+		if event["event"] != "chat.library_tool.finish" {
+			continue
+		}
+		want := cases[finished].want
+		if strings.HasPrefix(want, "paper_") && (event["reasonCode"] != want || event["status"] != "failed") {
+			t.Fatalf("call %d: diagnostic=%v", finished, event)
+		}
+		finished++
+	}
+	if finished != len(cases) {
+		t.Fatalf("got %d terminal events, want %d", finished, len(cases))
+	}
+}
+
 func TestLookupReplacesExistingValuesAndKeepsMissingFields(t *testing.T) {
 	s := testServer(t)
 	scholarFixture(t, s)

@@ -451,11 +451,14 @@ func (s *Server) resolveAndImportPaper(ctx context.Context, ref, library string,
 	if err != nil {
 		status, reason := http.StatusBadGateway, "paper_download_failed"
 		var inputError scholar.Error
+		var failure scholar.ResolveFailure
 		switch {
 		case ctx.Err() != nil:
 			reason = "paper_download_interrupted"
 		case errors.Is(err, scholar.ErrNotFound):
 			status, reason = http.StatusNotFound, "paper_not_found"
+		case errors.As(err, &failure):
+			status, reason = http.StatusBadRequest, failure.Reason
 		case errors.As(err, &inputError):
 			status, reason = http.StatusBadRequest, "paper_unavailable"
 		}

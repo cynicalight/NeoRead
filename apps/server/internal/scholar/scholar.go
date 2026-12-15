@@ -61,11 +61,15 @@ func (e Error) Error() string { return e.Message }
 
 var ErrNotFound = Error{"没有找到这篇论文"}
 
-type rateLimitError struct{ cause Error }
+// ResolveFailure separates a safe diagnostic code from the local error, which
+// can contain a paper title or hostname and must not be sent to the agent.
+type ResolveFailure struct {
+	Reason string
+	cause  Error
+}
 
-func (e rateLimitError) Unwrap() error { return e.cause }
-
-func (e rateLimitError) Error() string { return e.cause.Message }
+func (e ResolveFailure) Unwrap() error { return e.cause }
+func (e ResolveFailure) Error() string { return e.cause.Message }
 
 type Client struct {
 	HTTP            *http.Client
@@ -179,24 +183,35 @@ func (c *Client) get(ctx context.Context, raw, accept string, limit int64) ([]by
 		if ctx.Err() != nil {
 			return nil, "", "", ctx.Err()
 		}
-		return nil, "", "", Error{fmt.Sprintf("无法连接 %s，请检查网络或代理", u.Host)}
+		var networkErr net.Error
+		if errors.As(err, &networkErr) && networkErr.Timeout() {
+			return nil, "", "", ResolveFailure{"paper_timeout", Error{"连接论文来源超时，请稍后重试"}}
+		}
+		return nil, "", "", ResolveFailure{"paper_network", Error{fmt.Sprintf("无法连接 %s，请检查网络或代理", u.Host)}}
 	}
 	defer res.Body.Close()
 	if res.StatusCode == http.StatusNotFound || res.StatusCode == http.StatusGone {
 		return nil, "", "", ErrNotFound
 	}
 	if res.StatusCode == http.StatusTooManyRequests {
-		return nil, "", "", rateLimitError{Error{fmt.Sprintf("%s 服务商限制了请求频率，请稍后重试", u.Host)}}
+		return nil, "", "", ResolveFailure{"paper_rate_limited", Error{fmt.Sprintf("%s 服务商限制了请求频率，请稍后重试", u.Host)}}
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		return nil, "", "", Error{fmt.Sprintf("%s 返回 %d", u.Host, res.StatusCode)}
+		reason := "paper_http_error"
+		if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+			reason = "paper_access_denied"
+		}
+		return nil, "", "", ResolveFailure{reason, Error{fmt.Sprintf("%s 返回 %d", u.Host, res.StatusCode)}}
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil {
-		return nil, "", "", Error{fmt.Sprintf("从 %s 下载未完成", u.Host)}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, "", "", ResolveFailure{"paper_timeout", Error{"下载论文超时，请稍后重试"}}
+		}
+		return nil, "", "", ResolveFailure{"paper_incomplete", Error{fmt.Sprintf("从 %s 下载未完成", u.Host)}}
 	}
 	if int64(len(data)) > limit {
-		return nil, "", "", Error{fmt.Sprintf("文件超过 %d MB", limit>>20)}
+		return nil, "", "", ResolveFailure{"paper_too_large", Error{fmt.Sprintf("文件超过 %d MB", limit>>20)}}
 	}
 	return data, res.Header.Get("Content-Type"), res.Request.URL.String(), nil
 }
@@ -207,7 +222,7 @@ func (c *Client) pdf(ctx context.Context, raw string) ([]byte, error) {
 		return nil, err
 	}
 	if !strings.HasPrefix(string(data[:min(len(data), 5)]), "%PDF-") {
-		return nil, Error{"链接打开的不是 PDF"}
+		return nil, ResolveFailure{"paper_not_pdf", Error{"链接打开的不是 PDF"}}
 	}
 	return data, nil
 }

@@ -96,14 +96,19 @@ func (c *Client) arxivFull(ctx context.Context, id string) (Metadata, error) {
 }
 
 func (c *Client) arxivResult(ctx context.Context, id string) (Result, error) {
-	m, err := c.arxivFull(ctx, id)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		// Metadata is optional; the PDF decides whether the import works.
-		m = Metadata{ArXiv: id, ItemType: "preprint"}
-	}
 	data, err := c.arxivPDF(ctx, id)
 	if err != nil {
-		return Result{}, err
+		if bareArXiv(id) != id {
+			return Result{}, err // An alternate edition may not match the requested version.
+		}
+		return c.alternatePDF(ctx, Identifiers{ArXiv: id}, c.ArXivPDF+id, err)
+	}
+	// Optional enrichment must not consume the import deadline before the PDF.
+	metadataCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	m, err := c.arxivFull(metadataCtx, id)
+	if err != nil {
+		m = Metadata{ArXiv: id, ItemType: "preprint"}
 	}
 	return Result{PDF: data, Filename: strings.ReplaceAll(id, "/", "_") + ".pdf", Metadata: m}, nil
 }
@@ -138,12 +143,14 @@ func (c *Client) crossref(ctx context.Context, doi string) (Metadata, error) {
 		endpoint += "?" + url.Values{"mailto": {c.CrossrefEmail}}.Encode()
 	}
 	data, _, _, err := c.get(ctx, endpoint, "application/json", 5<<20)
-	var limited rateLimitError
-	if errors.As(err, &limited) {
+	var failure ResolveFailure
+	if errors.As(err, &failure) && failure.Reason == "paper_rate_limited" {
 		if c.CrossrefEmail == "" {
-			return Metadata{}, Error{"Crossref 服务商限制了请求频率。可前往「设置 → 论文库 → 论文信息服务」填写自己的邮箱，以使用服务商提供的更高额度；也可稍后重试"}
+			failure.cause = Error{"Crossref 服务商限制了请求频率。可前往「设置 → 论文库 → 论文信息服务」填写自己的邮箱，以使用服务商提供的更高额度；也可稍后重试"}
+		} else {
+			failure.cause = Error{"Crossref 服务商限制了请求频率；请求已携带你填写的邮箱，请稍后重试"}
 		}
-		return Metadata{}, Error{"Crossref 服务商限制了请求频率；请求已携带你填写的邮箱，请稍后重试"}
+		return Metadata{}, failure
 	}
 	if err != nil {
 		return Metadata{}, err
@@ -249,6 +256,45 @@ func (c *Client) s2(ctx context.Context, key string) (s2Paper, error) {
 		err = ErrNotFound
 	}
 	return p, err
+}
+
+// alternatePDF tries a different open copy only for an exact identifier.
+// Keep the original download error when no verified alternative works.
+func (c *Client) alternatePDF(ctx context.Context, ids Identifiers, original string, primary error) (Result, error) {
+	var failure ResolveFailure
+	if ctx.Err() != nil {
+		return Result{}, ctx.Err()
+	}
+	if !errors.Is(primary, ErrNotFound) && (!errors.As(primary, &failure) || failure.Reason == "paper_too_large") {
+		return Result{}, primary
+	}
+	key := "DOI:" + ids.DOI
+	if ids.ArXiv != "" {
+		key = "ARXIV:" + ids.ArXiv
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	p, err := c.s2(lookupCtx, key)
+	if err != nil || (ids.ArXiv != "" && bareArXiv(p.ExternalIDs.ArXiv) != ids.ArXiv) ||
+		(ids.DOI != "" && !strings.EqualFold(p.ExternalIDs.DOI, ids.DOI)) {
+		return Result{}, primary
+	}
+	var target string
+	if p.OpenAccessPDF != nil {
+		target = p.OpenAccessPDF.URL
+	}
+	if target == "" && ids.DOI != "" && arxivID.MatchString(p.ExternalIDs.ArXiv) {
+		target = c.ArXivPDF + p.ExternalIDs.ArXiv
+	}
+	u, err := url.Parse(target)
+	if err != nil || target == "" || target == original || (ids.ArXiv != "" && strings.EqualFold(u.Hostname(), "arxiv.org")) {
+		return Result{}, primary
+	}
+	pdf, err := c.pdf(ctx, target)
+	if err != nil {
+		return Result{}, primary
+	}
+	return Result{PDF: pdf, Filename: filename(target, "paper.pdf"), Metadata: p.metadata()}, nil
 }
 
 func (c *Client) s2Search(ctx context.Context, title string) (s2Paper, error) {
@@ -441,7 +487,7 @@ func (c *Client) pageResult(ctx context.Context, raw string) (Result, error) {
 		return Result{PDF: data, Filename: filename(final, "paper.pdf"), Metadata: Metadata{URL: raw}}, nil
 	}
 	if strings.Contains(ctype, "pdf") || len(data) > 3<<20 {
-		return Result{}, Error{"链接打开的不是 PDF 或论文页面"}
+		return Result{}, ResolveFailure{"paper_not_pdf", Error{"链接打开的不是 PDF 或论文页面"}}
 	}
 	tags, links := pageMeta(data)
 	m := pageMetadata(tags, raw)
@@ -451,12 +497,15 @@ func (c *Client) pageResult(ctx context.Context, raw string) (Result, error) {
 	} else if len(links) > 0 {
 		pdfURL = links[0]
 	}
+	var pdfErr error
 	if pdfURL != "" {
 		if base, e := url.Parse(final); e == nil {
 			if ref, e := base.Parse(html.UnescapeString(pdfURL)); e == nil {
-				if pdf, e := c.pdf(ctx, ref.String()); e == nil {
+				pdf, err := c.pdf(ctx, ref.String())
+				if err == nil {
 					return Result{PDF: pdf, Filename: filename(ref.String(), "paper.pdf"), Metadata: m}, nil
 				}
+				pdfErr = err
 			}
 		}
 	}
@@ -470,10 +519,13 @@ func (c *Client) pageResult(ctx context.Context, raw string) (Result, error) {
 	if m.DOI != "" && !strings.Contains(raw, m.DOI) {
 		return c.doiResult(ctx, m.DOI)
 	}
-	if m.Title != "" {
-		return Result{}, Error{fmt.Sprintf("找到了《%s》，但页面里没有可以下载的 PDF。可能需要登录或订阅，请下载后拖进来", m.Title)}
+	if pdfErr != nil {
+		return Result{}, pdfErr
 	}
-	return Result{}, Error{"这个网页里没有找到可以下载的 PDF。可能需要登录或订阅，请下载后拖进来"}
+	if m.Title != "" {
+		return Result{}, ResolveFailure{"paper_no_public_pdf", Error{fmt.Sprintf("找到了《%s》，但页面里没有可以下载的 PDF。可能需要登录或订阅，请下载后拖进来", m.Title)}}
+	}
+	return Result{}, ResolveFailure{"paper_no_public_pdf", Error{"这个网页里没有找到可以下载的 PDF。可能需要登录或订阅，请下载后拖进来"}}
 }
 
 // ---------- DOI and title ----------
@@ -519,7 +571,7 @@ func (c *Client) doiResult(ctx context.Context, doi string) (Result, error) {
 		return page, nil
 	}
 	if m.Title != "" {
-		return Result{}, Error{fmt.Sprintf("找到了《%s》，但没有公开的 PDF。请从出版社或图书馆下载后拖进来", m.Title)}
+		return Result{}, ResolveFailure{"paper_no_public_pdf", Error{fmt.Sprintf("找到了《%s》，但没有公开的 PDF。请从出版社或图书馆下载后拖进来", m.Title)}}
 	}
 	return Result{}, e
 }
@@ -553,7 +605,7 @@ func (c *Client) Resolve(ctx context.Context, ref string) (Result, error) {
 			return c.doiResult(ctx, m[1])
 		}
 		if len([]rune(ref)) < 8 {
-			return Result{}, Error{"无法识别。可以填写 arXiv 编号、DOI、论文链接、PDF 链接或完整标题"}
+			return Result{}, ResolveFailure{"paper_reference_too_short", Error{"标题不足 8 个字符，请填写完整标题、arXiv 编号、DOI 或论文链接"}}
 		}
 		p, err := c.titleMatch(ctx, ref, 0.5)
 		if err != nil {
@@ -571,7 +623,7 @@ func (c *Client) Resolve(ctx context.Context, ref string) (Result, error) {
 			}
 			return Result{PDF: data, Filename: filename(p.OpenAccessPDF.URL, "paper.pdf"), Metadata: p.metadata()}, nil
 		}
-		return Result{}, Error{fmt.Sprintf("找到了《%s》，但没有公开的 PDF。请下载后拖进来", p.Title)}
+		return Result{}, ResolveFailure{"paper_no_public_pdf", Error{fmt.Sprintf("找到了《%s》，但没有公开的 PDF。请下载后拖进来", p.Title)}}
 	}
 	u, err := url.Parse(ref)
 	if err != nil {
@@ -607,6 +659,12 @@ func (c *Client) Resolve(ctx context.Context, ref string) (Result, error) {
 	}
 	result, err := c.pageResult(ctx, ref)
 	if err != nil {
+		// ACM landing pages can reject automated access before publishing any meta tags.
+		if host == "dl.acm.org" && strings.HasPrefix(u.Path, "/doi/") {
+			if m := doiText.FindStringSubmatch(u.Path); m != nil && strings.HasSuffix(u.Path, m[1]) {
+				return c.alternatePDF(ctx, Identifiers{DOI: m[1]}, ref, err)
+			}
+		}
 		// Paper sites without a PDF link often carry an arXiv ID in the path.
 		if m := arxivPath.FindStringSubmatch(u.Path); m != nil {
 			return c.arxivResult(ctx, m[1])

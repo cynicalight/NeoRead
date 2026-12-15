@@ -59,7 +59,7 @@ func (s *Server) importChatPaper(ctx context.Context, raw json.RawMessage, repor
 			message := importFailureMessage(failure)
 			if failure.phase == "resolve_paper" {
 				// Upstream titles or URLs can appear in resolver errors.
-				message = "未能获取论文的公开 PDF，请检查链接或尝试另一个来源。"
+				message = paperImportFailureMessage(failure.reason)
 			}
 			return nil, libraryFailure(failure.phase, failure.reason, message)
 		}
@@ -75,6 +75,34 @@ func (s *Server) importChatPaper(ctx context.Context, raw json.RawMessage, repor
 	return libraryImportResult{Items: []libraryImportItem{item}}, nil
 }
 
+func paperImportFailureMessage(reason string) string {
+	switch reason {
+	case "paper_reference_too_short":
+		return "标题不足 8 个字符，未发起搜索。请提供完整标题、DOI、arXiv 编号或链接。"
+	case "paper_not_found":
+		return "未找到匹配的论文或文件，请核对完整标题、编号或链接。"
+	case "paper_timeout", "paper_download_interrupted":
+		return "获取论文超时或中断，请稍后重试或换用其他公开 PDF 来源。"
+	case "paper_network":
+		return "无法连接论文来源，请检查网络或代理。"
+	case "paper_rate_limited":
+		return "论文来源限制了请求频率，请稍后再试。"
+	case "paper_access_denied":
+		return "论文来源拒绝访问，请换用公开 PDF 链接或手动下载后导入。"
+	case "paper_http_error":
+		return "论文来源返回 HTTP 错误，请稍后重试或换用其他来源。"
+	case "paper_incomplete":
+		return "论文下载不完整，请检查网络后重试。"
+	case "paper_too_large":
+		return "下载内容超过大小限制。"
+	case "paper_not_pdf":
+		return "下载内容不是 PDF，请检查链接或换用其他来源。"
+	case "paper_no_public_pdf":
+		return "未找到可下载的公开 PDF，请换用其他来源或手动下载后导入。"
+	default:
+		return "未能获取论文的公开 PDF，请检查链接或尝试另一个来源。"
+	}
+}
 func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, report *libraryToolReport) (libraryImportResult, error) {
 	var in libraryImportRequest
 	if strictToolArguments(raw, &in) != nil || len(in.Paths) == 0 || (in.Library != "" && !validLibrary(in.Library)) {
