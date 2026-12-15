@@ -1,4 +1,10 @@
-import { api, chat, RequestError, type ChatStreamEvent } from "@neoread/api";
+import {
+  randomUUID,
+  api,
+  chat,
+  RequestError,
+  type ChatStreamEvent,
+} from "@neoread/api";
 import type {
   ChatRun,
   ChatRunInstruction,
@@ -408,7 +414,7 @@ export class ChatSession {
     if (!this.state.loaded) throw new Error(t("对话还没加载好，请重试。"));
     await this.generate({
       ...structuredClone(input),
-      userMessageId: crypto.randomUUID().replaceAll("-", ""),
+      userMessageId: randomUUID().replaceAll("-", ""),
     });
   }
   async sendInstruction(text: string): Promise<void> {
@@ -424,7 +430,7 @@ export class ChatSession {
       throw new Error(t("当前回答无法接收补充指令。"));
     if (!text) throw new Error(t("请输入补充指令。"));
     const serial = this.serial;
-    const id = crypto.randomUUID().replaceAll("-", "");
+    const id = randomUUID().replaceAll("-", "");
     try {
       const instruction = await this.io.steer(
         run,

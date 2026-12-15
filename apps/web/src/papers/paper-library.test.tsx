@@ -18,6 +18,7 @@ import * as attachments from "./attachments";
 import { paper } from "./fixtures";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
 vi.mock("@neoread/api", () => ({
+  randomUUID: () => crypto.randomUUID(),
   api: {
     annotations: vi.fn(async () => []),
     chatSessions: vi.fn(async () => []),

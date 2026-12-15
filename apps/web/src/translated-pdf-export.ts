@@ -5,7 +5,7 @@ import {
 } from "./translation/pdf-export-error";
 import type { Document } from "@neoread/core";
 import { toast } from "sonner";
-import { api } from "@neoread/api";
+import { randomUUID, api } from "@neoread/api";
 import { saveExportBlob, exportCancelled, fileTitle } from "./download";
 import { reportDiagnostic } from "./diagnostics";
 import { t } from "./i18n";
@@ -18,7 +18,7 @@ export async function exportTranslatedPDF(
   onProgress: (progress: PDFExportProgress) => void,
 ): Promise<TranslatedPDFResult> {
   const started = performance.now();
-  const requestId = crypto.randomUUID();
+  const requestId = randomUUID();
   let phase = "snapshot";
   const event = (result: string, detail = "") =>
     reportDiagnostic({

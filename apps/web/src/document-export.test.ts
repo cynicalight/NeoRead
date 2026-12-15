@@ -13,6 +13,7 @@ import {
   originalMarkdown,
 } from "./document-export";
 vi.mock("@neoread/api", () => ({
+  randomUUID: () => crypto.randomUUID(),
   api: { blocks: vi.fn(), epubBlocks: vi.fn() },
   publicationURL: () => "/original.pdf",
 }));
