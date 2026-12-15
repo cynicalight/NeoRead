@@ -19,6 +19,7 @@ const panels = vi.hoisted(() => ({
 }));
 
 vi.mock("@neoread/api", () => ({
+  randomUUID: () => crypto.randomUUID(),
   api: {
     aiConfig: vi.fn(async () => ({
       primary: "",

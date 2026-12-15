@@ -7,7 +7,7 @@ import {
   type DocumentChatSession,
   type Message,
 } from "@neoread/core";
-import { api } from "@neoread/api";
+import { randomUUID, api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
 import { Toggle } from "@neoread/ui/components/toggle";
 import { Separator } from "@neoread/ui/components/separator";
@@ -299,7 +299,7 @@ export function ExportDocumentDialog({
             (step) => step.doc === doc && step.target === selection,
           )) {
             if (controller.signal.aborted) return;
-            const requestId = crypto.randomUUID();
+            const requestId = randomUUID();
             const started = performance.now();
             const report = (stage: string) =>
               reportDiagnostic({
