@@ -78,7 +78,7 @@ func TestPiChatLibraryToolsWithoutCurrentCorpus(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
-		if len(payload.Tools) != len(libraryToolDefinitions) {
+		if len(payload.Tools) != len(libraryToolDefinitions)+len(workspaceReadTools)+len(workspaceWriteTools) {
 			t.Errorf("expected library tools, got %+v", payload.Tools)
 		}
 		if calls > 0 && calls <= len(steps) {
@@ -206,6 +206,7 @@ func TestPiChatImportsPathsChosenByAgent(t *testing.T) {
 	defer upstream.Close()
 	configureDocumentAPI(t, s, upstream.URL)
 	session := createSessionTest(t, s)
+	workspaceRequest(t, s, "PATCH", "/api/documents/doc/chat-sessions/"+session.ID, `{"workPermission":"full-access"}`, 200)
 	first := awaitRunTest(t, s, startSessionTest(t, s, session, "记下这三份文件，等我确认后再导入。\n"+strings.Join([]string{allowed, book, missing}, "\n")))
 	second := awaitRunTest(t, s, startSessionTest(t, s, session, "现在把刚才那三份资料收进库里吧。"))
 	if first.Status != "completed" || second.Status != "completed" || calls != 4 {

@@ -267,8 +267,8 @@ func TestLibrarySearchKeepsSparseAndTranslatedEvidence(t *testing.T) {
 
 func TestGlobalLibraryScopeBlocksImportEscapes(t *testing.T) {
 	s := textFixture(t)
-	chat := &chatInput{server: s, SessionID: "global-session", Libraries: []string{"books"}}
-	path := filepath.Join(t.TempDir(), "scoped.pdf")
+	chat := &chatInput{server: s, SessionID: "global-session", Libraries: []string{"books"}, WorkDirectory: t.TempDir(), WorkPermission: workFullAccess}
+	path := filepath.Join(chat.WorkDirectory, "scoped.pdf")
 	file := []byte("%PDF-1.7\nscoped fixture")
 	if err := os.WriteFile(path, file, 0600); err != nil {
 		t.Fatal(err)

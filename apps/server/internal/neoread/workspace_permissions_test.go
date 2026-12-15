@@ -145,7 +145,7 @@ func TestPiPaperImportFallbackTracksActiveTools(t *testing.T) {
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var payload struct {
 					Messages []toolCompletionMessage
-					Tools []struct {
+					Tools    []struct {
 						Function struct{ Name, Description string }
 					}
 				}
@@ -183,7 +183,11 @@ func TestPiPaperImportFallbackTracksActiveTools(t *testing.T) {
 					t.Error("retrieval failure or authorized web guidance missing")
 				}
 				hasShell := tools["bash"] != "" || tools["powershell"] != ""
-				if (hasShell && tools["library_import"] != "") != tc.wantDownload || strings.Contains(messages, "curl") != tc.wantDownload {
+				write := tc.permission == workWorkspaceWrite
+				if (tools["workspace_curl"] != "") != write || strings.Contains(messages, "调用 workspace_curl") != write || write && (hasShell || tools["library_import"] == "") {
+					t.Error("wrong controlled download tools or permission-specific skill")
+				}
+				if (hasShell && tools["library_import"] != "") != tc.wantDownload || strings.Contains(messages, "curl.exe") != tc.wantDownload {
 					t.Errorf("download guidance disagrees with active tools: shell=%t local=%t", hasShell, tools["library_import"] != "")
 				}
 				if tc.permission == workReadOnly && calls == 2 {
@@ -240,7 +244,7 @@ func TestReadOnlyWorkAdvertisesOnlyScopedFileTools(t *testing.T) {
 		if !present["workspace_read"] || !present["library_read"] {
 			t.Error("read-only Work omitted reading tools")
 		}
-		for _, name := range []string{"workspace_write", "workspace_edit", "bash", "powershell", "codemode", "library_import", "library_import_paper"} {
+		for _, name := range []string{"workspace_write", "workspace_edit", "workspace_curl", "bash", "powershell", "codemode", "library_import", "library_import_paper", "library_paper_guide"} {
 			if present[name] {
 				t.Errorf("read-only Work exposed %s", name)
 			}

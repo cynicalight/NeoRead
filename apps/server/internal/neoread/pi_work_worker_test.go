@@ -28,7 +28,7 @@ func TestWorkWorkerKeepsPiSessionUntilClosed(t *testing.T) {
 			t.Fatalf("update session: %d %s", out.Code, out.Body.String())
 		}
 	}
-	patch(map[string]string{"mode": "work", "workDirectory": directory})
+	patch(map[string]string{"mode": "work", "workDirectory": directory, "workPermission": workFullAccess})
 	extensions := filepath.Join(directory, ".pi", "extensions")
 	if err := os.MkdirAll(extensions, 0700); err != nil {
 		t.Fatal(err)
@@ -204,7 +204,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 				}
 			}
 			directory := t.TempDir()
-			patch(map[string]string{"mode": "work", "workDirectory": directory})
+			patch(map[string]string{"mode": "work", "workDirectory": directory, "workPermission": workFullAccess})
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			_, err := s.runPiGeneration(ctx, piRequest{

@@ -638,7 +638,13 @@ function requestsPaperGuide(name: string, content: ToolResult["content"]) {
   const first = content[0];
   if (first?.type !== "text") return false;
   try {
-    return JSON.parse(first.text)?.skill === "paper-acquisition";
+    const receipt: unknown = JSON.parse(first.text);
+    return (
+      typeof receipt === "object" &&
+      receipt !== null &&
+      "skill" in receipt &&
+      receipt.skill === "paper-acquisition"
+    );
   } catch (error) {
     // SDK argument errors are plain text, not host receipts.
     if (error instanceof SyntaxError) return false;
@@ -654,8 +660,8 @@ function paperImportContext(context: TranscriptContext, run: RunBinding) {
   if (!skill) return context;
   if (input.mode === "continue" && !run.paperGuideLoaded) {
     for (let i = context.messages.length - 1; i >= 0; i--) {
-      const message = context.messages[i]!;
-      if (message.role === "user") break;
+      const message = context.messages[i];
+      if (!message || message.role === "user") break;
       if (
         message.role === "toolResult" &&
         requestsPaperGuide(message.toolName, message.content)
@@ -678,9 +684,8 @@ function paperImportContext(context: TranscriptContext, run: RunBinding) {
     if (web.length) body += "\n本轮可用的联网工具：" + web.join("、");
     if (
       skill.download &&
-      input.workspace &&
-      offered(workspaceShell) &&
-      allowed("library_import")
+      allowed("library_import") &&
+      (input.workspace ? offered(workspaceShell) : allowed("workspace_curl"))
     )
       body += skill.download;
   }

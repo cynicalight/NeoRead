@@ -135,6 +135,7 @@
   "完全权限": "Full access",
   "仅可查看": "Read only",
   "工作区内修改": "Edit in workspace",
+  "可在工作区内编辑、受控下载公开文件并导入 PDF 或 EPUB，不能运行命令": "Edit workspace files, download public files with safeguards and import PDFs or EPUBs. No shell commands.",
   "工作区权限，当前为{{permission}}": "Workspace permission: {{permission}}",
   "默认工作区": "Default workspace",
   "无法更新工作区。": "Couldn't update the workspace.",

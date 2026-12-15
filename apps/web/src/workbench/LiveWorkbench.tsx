@@ -245,6 +245,7 @@ export function LiveWorkbench({
             (s) =>
               s.title === "新会话" &&
               !s.latestRun &&
+              !s.automation &&
               !s.archived &&
               workspaceKey(s.workDirectory, defaultWorkspace?.directory) ===
                 view.workspaceKey,
@@ -600,9 +601,9 @@ export function LiveWorkbench({
     );
     if (selectedWorkspace && !chosen)
       throw new Error(t("工作区已不可用，请选择其他工作区。"));
-    const created = chosen
-      ? await api.createChatSession("", provider, undefined, chosen.id)
-      : await api.createChatSession("", provider);
+    const created = await api.createChatSession(
+      "", provider, undefined, chosen?.id, draft.workPermission,
+    );
     if (!chosen && !defaultWorkspace && created.workDirectory) {
       void refreshWorkspaces(AbortSignal.timeout(15_000)).catch(
         (error: unknown) => toast.error(errorMessage(error)),
@@ -825,14 +826,14 @@ export function LiveWorkbench({
           ? () => session.cancel()
           : undefined
       }
-      workPermission={current?.workPermission}
+      workPermission={current?.workPermission ?? draft.workPermission ?? "workspace-write"}
       onPermissionChange={
         current && !current.automation
           ? (workPermission) =>
-              void withPreparation(() =>
-                saveSession(current, { workPermission }),
-              )
-          : undefined
+              void withPreparation(() => saveSession(current, { workPermission }))
+          : view.kind === "new"
+            ? (workPermission) => changeDraft({ ...draft, workPermission })
+            : undefined
       }
       onSettings={onSettings}
     />

@@ -49,7 +49,7 @@ func TestRegisterChatWorkspaceAndCreateSession(t *testing.T) {
 	send("POST", sessions, `{"provider":"api","workspaceId":"missing"}`, 404)
 	selected := decodeBody[ChatSession](t, send("POST", sessions, jsonText(map[string]string{"provider": "api", "workspaceId": first.ID}), 201))
 	saved, err := s.Store.chatSession("", selected.ID)
-	if err != nil || selected.WorkDirectory != canonical || saved.WorkDirectory != canonical || saved.WorkPermission != workReadOnly {
+	if err != nil || selected.WorkDirectory != canonical || saved.WorkDirectory != canonical || saved.WorkPermission != workWorkspaceWrite {
 		t.Fatal(selected, saved, err)
 	}
 	if got := decodeBody[[]chatWorkspace](t, send("GET", registry, "", 200)); len(got) != 1 || got[0] != first {
@@ -60,7 +60,7 @@ func TestRegisterChatWorkspaceAndCreateSession(t *testing.T) {
 	}
 	fallback := decodeBody[ChatSession](t, send("POST", sessions, `{"provider":"api"}`, 201))
 	got := decodeBody[[]chatWorkspace](t, send("GET", registry, "", 200))
-	if len(got) != 2 || !got[0].IsDefault || got[1] != first || fallback.WorkDirectory != got[0].Directory || fallback.WorkPermission != workReadOnly {
+	if len(got) != 2 || !got[0].IsDefault || got[1] != first || fallback.WorkDirectory != got[0].Directory || fallback.WorkPermission != workWorkspaceWrite {
 		t.Fatal(got, fallback)
 	}
 	if duplicate := register(got[0].Directory); duplicate != got[0] {
@@ -74,11 +74,30 @@ func TestRegisterChatWorkspaceAndCreateSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	unavailable := decodeBody[ChatSession](t, send("POST", sessions, `{"provider":"api"}`, 201))
-	if unavailable.WorkDirectory != "" || unavailable.WorkPermission != workReadOnly {
+	if unavailable.WorkDirectory != "" || unavailable.WorkPermission != workWorkspaceWrite {
 		t.Fatal(unavailable)
 	}
 	if got := decodeBody[[]ChatSession](t, send("GET", sessions, "", 200)); len(got) != 3 {
 		t.Fatalf("unknown and stale workspace IDs must not create sessions: %+v", got)
+	}
+}
+
+func TestInteractiveWorkspacePermissionDefaults(t *testing.T) {
+	s, _ := prepareConversationFixture(t)
+	t.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", t.TempDir())
+	const reader = "/api/documents/doc/chat-sessions"
+	first := decodeBody[[]ChatSession](t, workspaceRequest(t, s, "GET", reader, "", 200))
+	if len(first) != 1 || first[0].WorkPermission != workWorkspaceWrite || first[0].Mode != "work" {
+		t.Fatalf("first reader session: %+v", first)
+	}
+	for _, path := range []string{reader, "/api/chat-sessions"} {
+		workspaceRequest(t, s, "POST", path, `{"provider":"api","workPermission":"unknown"}`, 400)
+		locked := decodeBody[ChatSession](t, workspaceRequest(t, s, "POST", path, `{"provider":"api","workPermission":"read-only"}`, 201))
+		fresh := decodeBody[ChatSession](t, workspaceRequest(t, s, "POST", path, `{"provider":"api"}`, 201))
+		saved, err := s.Store.chatSession(locked.DocumentID, locked.ID)
+		if err != nil || saved.WorkPermission != workReadOnly || locked.WorkPermission != workReadOnly || fresh.WorkPermission != workWorkspaceWrite || fresh.WorkDirectory == "" {
+			t.Fatalf("%s: locked=%+v saved=%+v fresh=%+v err=%v", path, locked, saved, fresh, err)
+		}
 	}
 }
 
@@ -101,19 +120,8 @@ func TestChatWorkspaceDefaultAndReusableSelection(t *testing.T) {
 		return request(t, s, "PATCH", "/api/documents/doc/chat-sessions/"+session.ID, strings.NewReader(jsonText(fields)))
 	}
 	first, second := createSessionTest(t, s), createSessionTest(t, s)
-	if len(list()) != 0 {
-		t.Fatal("Chat created a workspace")
-	}
-	if _, err := os.Stat(root); !os.IsNotExist(err) {
-		t.Fatal("Chat touched the Documents directory", err)
-	}
-
-	// Both sessions may activate Work from the same empty list.
-	for _, session := range []ChatSession{first, second} {
-		out := patch(session, map[string]string{"mode": "work"})
-		if out.Code != 200 {
-			t.Fatal(out.Code, out.Body.String())
-		}
+	if first.WorkDirectory == "" || second.WorkDirectory != first.WorkDirectory || first.WorkPermission != workWorkspaceWrite || second.WorkPermission != workWorkspaceWrite {
+		t.Fatal(first, second)
 	}
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -169,9 +177,12 @@ func TestChatWorkspaceDefaultDoesNotFollowRedirectedChild(t *testing.T) {
 
 func TestChatWorkspaceRegistryBackfillsExistingSessions(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
-	session := createSessionTest(t, s)
+	sessionID := id()
+	if _, err := s.Store.DB.Exec("INSERT INTO chat_sessions(id,document_id,title,provider,created_at,updated_at) VALUES(?,?,?,?,?,?)", sessionID, "doc", "旧会话", "api", now(), now()); err != nil {
+		t.Fatal(err)
+	}
 	directory := t.TempDir()
-	if _, err := s.Store.DB.Exec("INSERT INTO chat_workspaces(session_id,directory) VALUES(?,?)", session.ID, directory); err != nil {
+	if _, err := s.Store.DB.Exec("INSERT INTO chat_workspaces(session_id,directory) VALUES(?,?)", sessionID, directory); err != nil {
 		t.Fatal(err)
 	}
 	var previousID string

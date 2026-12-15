@@ -23,6 +23,7 @@ import { WorkspacePermissionPicker } from "../chat/WorkspacePermissionPicker";
 import { pickedStyle } from "../picked";
 
 export interface WorkbenchDraft {
+  workPermission?: WorkPermission;
   files?: ChatFile[];
   prompt: string;
   libraries: LibraryMode[];
@@ -229,7 +230,7 @@ export function WorkbenchComposer({
           <AddChatFiles add={fileInput.add} disabled={busy} />
           {onPermissionChange && (
             <WorkspacePermissionPicker
-              value={workPermission ?? "read-only"}
+              value={workPermission}
               disabled={busy}
               onChange={onPermissionChange}
             />

@@ -270,7 +270,7 @@ it("sets one of the three permissions for the selected Work session", async () =
       context,
     );
     const trigger = context.querySelector<HTMLButtonElement>(
-      '[aria-label="Work 权限，当前为完全权限"]',
+      '[aria-label="Work 权限，当前为工作区内修改"]',
     )!;
     await act(async () => trigger.click());
     const options = [
@@ -281,10 +281,10 @@ it("sets one of the three permissions for the selected Work session", async () =
       "工作区内修改",
       "完全权限",
     ]);
-    expect(options[2].getAttribute("aria-checked")).toBe("true");
-    await act(async () => options[1].click());
+    expect(options[1].getAttribute("aria-checked")).toBe("true");
+    await act(async () => options[0].click());
     expect(mocks.update).toHaveBeenCalledExactlyOnceWith("doc", "permission", {
-      workPermission: "workspace-write",
+      workPermission: "read-only",
     });
   } finally {
     context.remove();

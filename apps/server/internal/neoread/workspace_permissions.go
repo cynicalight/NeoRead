@@ -6,9 +6,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -38,6 +40,7 @@ var workspaceReadTools = []documentToolDefinition{
 }
 
 var workspaceWriteTools = []documentToolDefinition{
+	workspaceCurlTool,
 	{"workspace_write", "Create or replace a UTF-8 file inside the selected workspace. Use a workspace-relative path.", json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","minLength":1},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`)},
 	{"workspace_edit", "Replace exactly one matching text fragment in a UTF-8 file inside the selected workspace.", json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","minLength":1},"oldText":{"type":"string","minLength":1},"newText":{"type":"string"}},"required":["path","oldText","newText"],"additionalProperties":false}`)},
 }
@@ -74,6 +77,18 @@ func runScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name
 	}
 	if root == nil || (permission != workReadOnly && permission != workWorkspaceWrite) {
 		return nil, errors.New("当前会话没有受限工作区")
+	}
+	if name == "workspace_curl" {
+		if permission != workWorkspaceWrite {
+			return nil, errors.New("仅可查看，不能下载工作区文件")
+		}
+		var download struct {
+			URL string `json:"url"`
+		}
+		if strictToolArgumentsWithin(args, &download, webFetchArgumentMaxBytes) != nil || download.URL == "" {
+			return nil, errors.New("只接受一个公开下载地址")
+		}
+		return downloadWorkspaceFile(ctx, root, download.URL)
 	}
 	var in workspaceFileArgs
 	if strictToolArgumentsWithin(args, &in, workspaceToolArguments) != nil || in.Offset < 0 {
@@ -173,11 +188,7 @@ func runScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name
 
 func readWorkspaceText(root *os.Root, path string, offset int64) (string, bool, error) {
 	failure := errors.New("无法读取工作区内的普通文件")
-	info, err := root.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", false, failure
-	}
-	file, err := root.Open(path)
+	file, err := openWorkspaceFile(root, path)
 	if err != nil {
 		return "", false, failure
 	}
@@ -243,6 +254,7 @@ func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, 
 	if err := c.recordTool(activity); err != nil {
 		return nil, err
 	}
+	started := time.Now()
 	writing := name == "workspace_write" || name == "workspace_edit"
 	if writing {
 		c.server.workspaceWriteMu.Lock()
@@ -259,6 +271,14 @@ func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, 
 	}
 	if ctx.Err() != nil {
 		activity.Status = "cancelled"
+	}
+	if name == "workspace_curl" {
+		level := slog.LevelInfo
+		if err != nil {
+			level = slog.LevelWarn
+		}
+		c.server.diagnosticEvent(level, "chat.workspace.download", "requestId", requestID(ctx), "sessionId", c.SessionID, "runId", c.piRunID,
+			"status", activity.Status, "permission", permission, "durationMs", time.Since(started).Milliseconds())
 	}
 	raw := json.RawMessage(jsonText(result))
 	activity.workResult(raw)

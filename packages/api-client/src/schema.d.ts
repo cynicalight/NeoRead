@@ -5610,11 +5610,7 @@ export interface paths {
             };
             requestBody: {
                 content: {
-                    "application/json": {
-                        title?: string;
-                        /** @enum {unknown} */
-                        provider: "api" | "codex" | "claude" | "kimi";
-                    };
+                    "application/json": components["schemas"]["CreateDocumentChatSession"];
                 };
             };
             responses: {
@@ -7609,6 +7605,7 @@ export interface components {
             title?: string;
             /** @enum {unknown} */
             provider: "api" | "codex" | "claude" | "kimi";
+            workPermission?: components["schemas"]["WorkPermission"];
             /** @description Create the session in this registered workspace. If omitted, use the default workspace when available. */
             workspaceId?: string;
         };

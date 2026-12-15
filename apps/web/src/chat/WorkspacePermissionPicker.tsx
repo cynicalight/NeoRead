@@ -15,18 +15,12 @@ type PermissionOption = {
   label: string;
   icon: typeof ShieldCheck;
 };
-const fullAccess = () =>
-  ({
-    value: "full-access",
-    label: t("完全权限"),
-    icon: ShieldAlert,
-  }) satisfies PermissionOption;
 const workPermissions = () =>
   [
     { value: "read-only", label: t("仅可查看"), icon: ShieldCheck },
     { value: "workspace-write", label: t("工作区内修改"), icon: ShieldHalf },
-    fullAccess(),
-  ] satisfies PermissionOption[];
+    { value: "full-access", label: t("完全权限"), icon: ShieldAlert },
+  ] as const satisfies readonly PermissionOption[];
 
 export function WorkspacePermissionPicker({
   value,
@@ -41,7 +35,7 @@ export function WorkspacePermissionPicker({
 }) {
   const options = workPermissions();
   const permission =
-    options.find((option) => option.value === value) ?? fullAccess();
+    options.find((option) => option.value === value) ?? options[0];
   const PermissionIcon = permission.icon;
   return (
     <DropdownMenu>
@@ -56,7 +50,9 @@ export function WorkspacePermissionPicker({
               prefix: ariaPrefix ?? t("工作区权限"),
               permission: permission.label,
             })}
-            title={permission.label}
+            title={permission.value === "workspace-write"
+              ? t("可在工作区内编辑、受控下载公开文件并导入 PDF 或 EPUB，不能运行命令")
+              : permission.label}
             disabled={disabled}
           />
         }

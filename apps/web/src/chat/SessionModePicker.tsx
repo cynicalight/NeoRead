@@ -159,7 +159,7 @@ export function SessionModePicker({
               <ChevronDown className="size-3 opacity-70" />
             </Button>
             <WorkspacePermissionPicker
-              value={session.workPermission}
+              value={session.workPermission ?? "workspace-write"}
               ariaPrefix={t("Work 权限")}
               disabled={disabled || busy}
               onChange={(workPermission) =>

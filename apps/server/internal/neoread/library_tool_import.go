@@ -34,6 +34,8 @@ type libraryImportResult struct {
 
 type libraryImportSelectionKey struct{}
 
+type workspaceImportRootKey struct{}
+
 // The shared importer calls this before restoring or updating a duplicate.
 // The deduplicated document's library can differ from the requested destination.
 func authorizeScopedLibraryImport(ctx context.Context, existing Document) error {
@@ -120,11 +122,18 @@ func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, repor
 	if in.Library != "" && !librarySelectionIncludes(libraries, in.Library) {
 		return libraryImportResult{}, libraryFailure("authorize", "library_outside_scope", "目标书库不在本轮选择的范围内。")
 	}
+	root, _ := ctx.Value(workspaceImportRootKey{}).(*os.Root)
 	paths := make([]string, 0, len(in.Paths))
 	seen := make(map[string]bool, len(in.Paths))
 	for _, path := range in.Paths {
 		ext := strings.ToLower(filepath.Ext(path))
-		if !filepath.IsAbs(path) || strings.HasPrefix(filepath.ToSlash(path), "//") || strings.ContainsRune(path, 0) || (ext != ".pdf" && ext != ".epub") {
+		if root != nil {
+			var err error
+			path, err = workspaceRelativePath(root, path)
+			if err != nil || ext != ".pdf" && ext != ".epub" {
+				return libraryImportResult{}, invalidLibraryArgs("invalid_import_path", "请提供工作区内的 PDF 或 EPUB 文件路径。")
+			}
+		} else if !filepath.IsAbs(path) || strings.HasPrefix(filepath.ToSlash(path), "//") || strings.ContainsRune(path, 0) || (ext != ".pdf" && ext != ".epub") {
 			return libraryImportResult{}, invalidLibraryArgs("invalid_import_path", "请提供本地 PDF 或 EPUB 文件的绝对路径。")
 		}
 		if !seen[path] {
@@ -152,7 +161,7 @@ func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, repor
 		started := time.Now()
 		s.diagnosticEvent(slog.LevelInfo, "chat.library_import.file.start", report.logFields(
 			"fileIndex", index+1, "fileType", fileType, "library", library)...)
-		item := s.importChatFile(ctx, path, library)
+		item := s.importChatFile(ctx, root, path, library)
 		result.Items = append(result.Items, item)
 		level := slog.LevelInfo
 		if item.Status == "failed" {
@@ -166,7 +175,7 @@ func (s *Server) importChatFiles(ctx context.Context, raw json.RawMessage, repor
 	return result, nil
 }
 
-func (s *Server) importChatFile(ctx context.Context, path, library string) (item libraryImportItem) {
+func (s *Server) importChatFile(ctx context.Context, root *os.Root, path, library string) (item libraryImportItem) {
 	item = libraryImportItem{File: filepath.Base(path), Status: "failed"}
 	fail := func(phase, reason, message string) libraryImportItem {
 		if ctx.Err() != nil {
@@ -176,7 +185,19 @@ func (s *Server) importChatFile(ctx context.Context, path, library string) (item
 		item.phase, item.ErrorCode, item.Error = phase, reason, message
 		return item
 	}
-	info, err := os.Stat(path)
+	var file *os.File
+	var info os.FileInfo
+	var err error
+	if root != nil {
+		file, err = openWorkspaceFile(root, path)
+		if err != nil {
+			return fail("open_source", "workspace_file_unavailable", "只能导入工作区内无链接的普通文件。")
+		}
+		defer file.Close()
+		info, err = file.Stat()
+	} else {
+		info, err = os.Stat(path)
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return fail("open_source", "file_not_found", "找不到指定的文件，请检查路径。")
@@ -189,11 +210,13 @@ func (s *Server) importChatFile(ctx context.Context, path, library string) (item
 	case info.Size() > maxImportBytes:
 		return fail("validate", "file_too_large", "文件超过 512 MB。")
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return fail("open_source", "file_open_failed", "无法打开指定的文件，请确认文件仍可读取。")
+	if root == nil {
+		file, err = os.Open(path)
+		if err != nil {
+			return fail("open_source", "file_open_failed", "无法打开指定的文件，请确认文件可访问。")
+		}
+		defer file.Close()
 	}
-	defer file.Close()
 	stop := context.AfterFunc(ctx, func() { _ = file.Close() })
 	defer stop()
 	temp, err := os.CreateTemp(s.Store.Root, "import-*")
@@ -218,6 +241,12 @@ func (s *Server) importChatFile(ctx context.Context, path, library string) (item
 	}
 	if size > maxImportBytes {
 		return fail("validate", "file_too_large", "文件超过 512 MB。")
+	}
+	if root != nil {
+		after, err := file.Stat()
+		if err != nil || size != info.Size() || !after.ModTime().Equal(info.ModTime()) || !singleWorkspaceLink(file, after) || !sameWorkspaceFile(root, path, file) {
+			return fail("open_source", "workspace_file_changed", "工作区文件已变化，请重新选择。")
+		}
 	}
 	doc, status, err := s.importFile(ctx, temp.Name(), item.File, library, true)
 	if err != nil {

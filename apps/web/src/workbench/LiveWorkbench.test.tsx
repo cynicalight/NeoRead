@@ -117,7 +117,7 @@ function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" 
     ...transcript,
   ]);
   vi.mocked(api.createChatSession).mockImplementation(
-    async (_id, _provider, _title, workspaceId) => {
+    async (_id, _provider, _title, workspaceId, permission) => {
       const item: DocumentChatSession = {
         id: sessionId,
         documentId: "",
@@ -127,7 +127,7 @@ function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" 
         updatedAt: "",
         workDirectory:
           workspaceId === "research" ? "/tmp/research" : "/tmp/default-workspace",
-        workPermission: "read-only",
+        workPermission: permission ?? "workspace-write",
       };
       catalog.push(item);
       return item;
@@ -604,12 +604,20 @@ it("registers a workspace independently and sends a global task in its group", a
   expect(api.createChatSession).not.toHaveBeenCalled();
   expect(button("research")?.getAttribute("aria-current")).toBe("location");
   expect(activeDraftRow()).toBeDefined();
+  await click("工作区权限，当前为工作区内修改");
+  const readOnly = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    .find((item) => item.textContent.trim() === "仅可查看");
+  expect(readOnly).toBeDefined();
+  await act(async () => readOnly!.click());
+  expect(button("工作区权限，当前为仅可查看")).toBeDefined();
+  expect(api.createChatSession).not.toHaveBeenCalled();
   await send("查看工作区");
   expect(api.createChatSession).toHaveBeenCalledExactlyOnceWith(
     "",
     "api",
     undefined,
     "research",
+    "read-only",
   );
   expect(api.startChatRun).toHaveBeenCalledWith(
     "",

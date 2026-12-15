@@ -38,22 +38,27 @@ const webToolCalls = 200
 
 func isWebTool(name string) bool { return name == "web_search" || name == "web_fetch" }
 func validateWebTarget(ctx context.Context, raw string) error {
+	_, err := resolveWebTarget(ctx, raw)
+	return err
+}
+
+func resolveWebTarget(ctx context.Context, raw string) ([]net.IPAddr, error) {
 	raw = publicWebURL(raw)
 	if raw == "" {
-		return generationError(ErrorPermission, "只允许读取公开 HTTP(S) 网页")
+		return nil, generationError(ErrorPermission, "只允许读取公开 HTTP(S) 网页")
 	}
 	u, _ := url.Parse(raw)
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, u.Hostname())
 	if err != nil || len(ips) == 0 {
-		return generationError(ErrorConfiguration, "无法解析网页地址")
+		return nil, generationError(ErrorConfiguration, "无法解析网页地址")
 	}
 	for _, a := range ips {
 		ip := a.IP
 		if ip.IsPrivate() || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
-			return generationError(ErrorPermission, "不允许读取本地或内网地址")
+			return nil, generationError(ErrorPermission, "不允许读取本地或内网地址")
 		}
 	}
-	return nil
+	return ips, nil
 }
 func deepSeekWebRequest(ctx context.Context, conn APIConnection, path string, payload any, transport http.RoundTripper) ([]byte, error) {
 	raw, _ := json.Marshal(payload)

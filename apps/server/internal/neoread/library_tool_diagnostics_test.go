@@ -81,8 +81,8 @@ func libraryToolExportedEvents(t *testing.T, logs *diagnostics.Store, root strin
 func TestLibraryImportReportsEachFailureBoundary(t *testing.T) {
 	s := testServer(t)
 	logs, ctx := libraryToolTestLogs(t, s)
-	chat := &chatInput{server: s, piRunID: "chat-run"}
 	dir := t.TempDir()
+	chat := &chatInput{server: s, piRunID: "chat-run", WorkDirectory: dir, WorkPermission: workFullAccess}
 	write := func(name string, body []byte) string {
 		t.Helper()
 		p := filepath.Join(dir, name)
@@ -172,7 +172,7 @@ func TestLibraryToolsReturnClassifiedErrors(t *testing.T) {
 		t.Run(tc.tool, func(t *testing.T) {
 			s := textFixture(t)
 			logs, ctx := libraryToolTestLogs(t, s)
-			chat := &chatInput{server: s, piRunID: "chat-run", DocumentID: "doc"}
+			chat := &chatInput{server: s, piRunID: "chat-run", DocumentID: "doc", WorkDirectory: t.TempDir(), WorkPermission: workFullAccess}
 			if tc.sql != "" {
 				if _, err := s.Store.DB.Exec(tc.sql); err != nil {
 					t.Fatal(err)

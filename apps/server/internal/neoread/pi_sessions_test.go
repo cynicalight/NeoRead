@@ -123,8 +123,8 @@ func TestChatSessionMigrationPreservesEvidence(t *testing.T) {
 func TestChatWorkspaceModeIsLocalToSessionAndClearsResume(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	a, b := createSessionTest(t, s), createSessionTest(t, s)
-	if a.Mode != "chat" || b.Mode != "chat" {
-		t.Fatalf("new sessions should use Chat: %s, %s", a.Mode, b.Mode)
+	if a.Mode != "work" || b.Mode != "work" || a.WorkPermission != workWorkspaceWrite || b.WorkPermission != workWorkspaceWrite {
+		t.Fatalf("new sessions should use scoped Work: %+v, %+v", a, b)
 	}
 	patch := func(p any) *httptest.ResponseRecorder {
 		return request(t, s, "PATCH", "/api/documents/doc/chat-sessions/"+a.ID, strings.NewReader(jsonText(p)))
@@ -148,7 +148,7 @@ func TestChatWorkspaceModeIsLocalToSessionAndClearsResume(t *testing.T) {
 		t.Fatal(saved, err)
 	}
 	other, err := s.Store.chatSession("doc", b.ID)
-	if err != nil || other.Mode != "chat" || other.WorkDirectory != "" {
+	if err != nil || other.Mode != "work" || other.WorkDirectory != b.WorkDirectory {
 		t.Fatal(other, err)
 	}
 	latest, err := s.Store.latestChatRun(a.ID)
@@ -328,7 +328,7 @@ func TestPiReadingToolsAndAcceptedContinuation(t *testing.T) {
 			return
 		}
 		requests++
-		if len(payload.Tools) != len(documentTextToolDefinitions)+len(libraryToolDefinitions) {
+		if len(payload.Tools) != len(documentTextToolDefinitions)+len(libraryToolDefinitions)+len(workspaceReadTools)+len(workspaceWriteTools) {
 			t.Errorf("unexpected tools: %s", jsonText(payload.Tools))
 		}
 		if requests == 1 {

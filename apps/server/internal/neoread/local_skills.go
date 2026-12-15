@@ -27,14 +27,15 @@ var localSkillSources = [...]string{"agents", "claude", "codex"}
 //go:embed skills/paper-acquisition/SKILL.md
 var paperSkillFile []byte
 
-var paperMetadata, paperBody, paperDownload = func() (skillMetadata, []byte, string) {
+var paperMetadata, paperBody, paperWorkspaceDownload, paperDownload = func() (skillMetadata, []byte, string, string) {
 	meta, body, ok := parseSkill(paperSkillFile)
-	common, download, split := bytes.Cut(body, []byte("<!-- full-access -->"))
-	if !ok || meta.Name != "paper-acquisition" || meta.Description == "" || !split || len(common) == 0 || len(download) == 0 {
+	common, rest, _ := bytes.Cut(body, []byte("<!-- workspace-write -->"))
+	workspace, download, _ := bytes.Cut(rest, []byte("<!-- full-access -->"))
+	if !ok || meta.Name != "paper-acquisition" || meta.Description == "" || len(common) == 0 || len(workspace) == 0 || len(download) == 0 {
 		panic("invalid embedded paper-acquisition skill")
 	}
 	meta.Source = "builtin"
-	return meta, common, string(download)
+	return meta, common, string(workspace), string(download)
 }()
 
 type skillMetadata struct {

@@ -1038,10 +1038,16 @@ export const api = {
     ),
   chatSessions: (id: string, signal?: AbortSignal) =>
     request<DocumentChatSession[]>(chatSessionsPath(id), { signal }),
-  createChatSession: (id: string, provider: string, title?: string, workspaceId?: string) =>
+  createChatSession: (
+    id: string,
+    provider: string,
+    title?: string,
+    workspaceId?: string,
+    workPermission?: components["schemas"]["WorkPermission"],
+  ) =>
     request<DocumentChatSession>(chatSessionsPath(id), {
       method: "POST",
-      body: JSON.stringify({ provider, title, workspaceId }),
+      body: JSON.stringify({ provider, title, workspaceId, workPermission }),
     }),
   updateChatSession: (
     id: string,

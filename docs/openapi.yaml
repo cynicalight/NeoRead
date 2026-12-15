@@ -6009,22 +6009,7 @@
                     {
                       "application/json":
                         {
-                          "schema":
-                            {
-                              "type": "object",
-                              "additionalProperties": false,
-                              "properties":
-                                {
-                                  "title":
-                                    { "type": "string", "maxLength": 80 },
-                                  "provider":
-                                    {
-                                      "enum":
-                                        ["api", "codex", "claude", "kimi"],
-                                    },
-                                },
-                              "required": ["provider"],
-                            },
+                          "schema": { "$ref": "#/components/schemas/CreateDocumentChatSession" },
                         },
                     },
                 },
@@ -8403,6 +8388,7 @@
                   "kimi"
                 ]
               },
+              "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
               "workspaceId": {
                 "type": "string",
                 "description": "Create the session in this registered workspace. If omitted, use the default workspace when available."

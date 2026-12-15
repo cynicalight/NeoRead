@@ -197,7 +197,7 @@ func TestWorkbenchChatSessionsShareManagedRuntime(t *testing.T) {
 	}
 	var session ChatSession
 	read("POST", collection, `{"provider":"api"}`, 201, &session)
-	if session.DocumentID != "" || session.WorkPermission != workReadOnly {
+	if session.DocumentID != "" || session.WorkPermission != workWorkspaceWrite {
 		t.Fatalf("unexpected global session: %+v", session)
 	}
 	path := collection + "/" + session.ID
