@@ -219,13 +219,13 @@ export function ZoomableDiagram({
 
   const startDrag = (event: PointerEvent<HTMLDivElement>) => {
     const scroller = ref.current;
-    // Touch already pans natively.
-    if (!scroller || !pannable || event.button !== 0) return;
-    if (event.pointerType === "touch") return;
-    // The diagram owns this drag: keep enclosing cards and panels from
-    // starting their own drag or pointer capture.
-    event.preventDefault();
+    if (!scroller || !pannable) return;
+    // The diagram owns gestures on it: keep enclosing cards and panels from
+    // starting their own drag or pointer capture, whatever the pointer.
     event.stopPropagation();
+    // Touch already pans natively, so leave its default scrolling alone.
+    if (event.pointerType === "touch" || event.button !== 0) return;
+    event.preventDefault();
     scroller.setPointerCapture(event.pointerId);
     drag.current = {
       pointer: event.pointerId,

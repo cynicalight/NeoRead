@@ -427,6 +427,42 @@ describe("dragging a zoomed diagram", () => {
     expect(scroller.scrollLeft).toBe(0);
     expect(scroller.dataset.dragging).toBeUndefined();
   });
+
+  it("keeps a touch on the diagram from reaching the card", async () => {
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(800);
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(300);
+    renderMermaid.mockResolvedValue({
+      ok: true,
+      svg: '<svg viewBox="0 0 800 100"></svg>',
+    });
+    const cardDrag = vi.fn();
+    await act(async () =>
+      root.render(
+        <div onPointerDown={cardDrag}>
+          <MessageMarkdown content={"```mermaid\nA-->B\n```"} />
+        </div>,
+      ),
+    );
+    await settled(".mermaid-diagram[data-pannable] svg");
+    const svg = host.querySelector(".mermaid-diagram svg")!;
+    const touch = pointer("pointerdown", {
+      pointerId: 5,
+      pointerType: "touch",
+      button: 0,
+      buttons: 1,
+      clientX: 200,
+      clientY: 10,
+    });
+    await act(async () => {
+      svg.dispatchEvent(touch);
+    });
+    expect(cardDrag).not.toHaveBeenCalled();
+    // The browser still scrolls the diagram natively.
+    expect(touch.defaultPrevented).toBe(false);
+    expect(
+      host.querySelector<HTMLElement>(".mermaid-diagram")!.dataset.dragging,
+    ).toBeUndefined();
+  });
 });
 
 describe("zoom steps", () => {
