@@ -3,6 +3,7 @@ package neoread
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -69,6 +70,24 @@ func TestResearchSourceValidationDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(500, "revision_read")
+}
+
+func TestResearchChineseSubstringAlongsideExactMatch(t *testing.T) {
+	s, _ := epubRangeFixture(t, nil)
+	path := filepath.Join(s.Store.Root, "cache", "doc", "a.xhtml")
+	if err := os.WriteFile(path, []byte("<html><body><h1>视频</h1><p>视频理解需要密集采样</p></body></html>"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.documentCorpus(t.Context(), "doc", nil); err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.researchSearch(t.Context(), []string{"doc"}, "视频", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Hits) != 2 || result.Hits[0].Text != "视频" || result.Hits[1].Text != "视频理解需要密集采样" {
+		t.Fatalf("expected the heading once followed by the matching paragraph, got %+v", result.Hits)
+	}
 }
 
 func TestResearchProjectLifecycle(t *testing.T) {

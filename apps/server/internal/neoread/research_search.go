@@ -7,7 +7,9 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 type researchResults struct {
@@ -112,6 +114,7 @@ func (s *Server) researchSearch(ctx context.Context, ids []string, query string,
 }
 
 func (s *Server) researchKeywords(ctx context.Context, scope map[string]string, query string) ([]researchKey, error) {
+	const limit = 48
 	terms := strings.Fields(query)
 	terms = terms[:min(8, len(terms))]
 	for i, t := range terms {
@@ -120,22 +123,39 @@ func (s *Server) researchKeywords(ctx context.Context, scope map[string]string, 
 	raw, _ := json.Marshal(scope)
 	// Keep the literal fallback for CJK substrings that unicode61 doesn't separate.
 	const scoped = ` FROM document_passages_fts f JOIN json_each(?) scope ON scope.key=f.document_id AND scope.value=f.revision `
-	rows, err := s.Store.DB.QueryContext(ctx, `SELECT document_id,revision,block_id`+scoped+`WHERE document_passages_fts MATCH ? ORDER BY bm25(document_passages_fts),f.rowid LIMIT 48`, string(raw), strings.Join(terms, " OR "))
+	rows, err := s.Store.DB.QueryContext(ctx, `SELECT document_id,revision,block_id`+scoped+`WHERE document_passages_fts MATCH ? ORDER BY bm25(document_passages_fts),f.rowid LIMIT ?`, string(raw), strings.Join(terms, " OR "), limit)
 	if err != nil {
 		return nil, err
 	}
 	keys, err := researchRows(rows)
-	if err != nil || len(keys) > 0 {
+	// A standalone CJK heading can match even when unicode61 misses the same
+	// term inside a sentence. Keep ranked hits first and fill the remaining slots.
+	cjk := strings.ContainsFunc(query, func(r rune) bool {
+		return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
+	})
+	if err != nil || len(keys) == limit || (len(keys) > 0 && !cjk) {
 		return keys, err
 	}
 	rows, err = s.Store.DB.QueryContext(ctx, `SELECT c.document_id,c.revision,json_extract(f.value,'$.blockId')
  FROM json_each(?) j CROSS JOIN document_corpora c ON c.document_id=j.key AND c.revision=j.value
  CROSS JOIN json_each(c.body,'$.passages') f
- WHERE instr(lower(json_extract(f.value,'$.text')),lower(?))>0 LIMIT 48`, string(raw), query)
+ WHERE instr(lower(json_extract(f.value,'$.text')),lower(?))>0 LIMIT ?`, string(raw), query, limit)
 	if err != nil {
 		return nil, err
 	}
-	return researchRows(rows)
+	literal, err := researchRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	for _, key := range literal {
+		if !slices.Contains(keys, key) {
+			keys = append(keys, key)
+			if len(keys) == limit {
+				break
+			}
+		}
+	}
+	return keys, nil
 }
 func researchRows(rows *sql.Rows) ([]researchKey, error) {
 	defer rows.Close()
