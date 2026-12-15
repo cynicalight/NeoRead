@@ -80,13 +80,13 @@ func runScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name
 	}
 	if name == "workspace_curl" {
 		if permission != workWorkspaceWrite {
-			return nil, errors.New("仅可查看，不能下载工作区文件")
+			return nil, workspaceDownloadError{ErrorPermission, "authorize", "read_only", "仅可查看，不能下载工作区文件"}
 		}
 		var download struct {
 			URL string `json:"url"`
 		}
 		if strictToolArgumentsWithin(args, &download, webFetchArgumentMaxBytes) != nil || download.URL == "" {
-			return nil, errors.New("只接受一个公开下载地址")
+			return nil, workspaceDownloadError{ErrorConfiguration, "validate_arguments", "invalid_arguments", "只接受一个公开下载地址"}
 		}
 		return downloadWorkspaceFile(ctx, root, download.URL)
 	}
@@ -249,6 +249,32 @@ func replaceWorkspaceText(root *os.Root, path, content string) error {
 	return nil
 }
 
+func (c *chatInput) logWorkspaceDownload(ctx context.Context, permission, status string, started time.Time, err error) {
+	level := slog.LevelInfo
+	fields := []any{"requestId", requestID(ctx), "sessionId", c.SessionID, "runId", c.piRunID,
+		"status", status, "permission", permission, "durationMs", time.Since(started).Milliseconds()}
+	if status == "cancelled" {
+		err = ctx.Err()
+	}
+	if err != nil {
+		level = slog.LevelError
+		var failure workspaceDownloadError
+		if !errors.As(err, &failure) {
+			switch {
+			case errors.Is(err, context.Canceled):
+				level = slog.LevelInfo
+				failure.code, failure.phase, failure.reason = ErrorCanceled, "cancel", "context_canceled"
+			case errors.Is(err, context.DeadlineExceeded):
+				failure.code, failure.phase, failure.reason = ErrorTimeout, "download", "deadline_exceeded"
+			default:
+				failure.code, failure.phase, failure.reason = ErrorPermission, "authorize", "workspace_unavailable"
+			}
+		}
+		fields = append(fields, "errorCode", failure.code, "phase", failure.phase, "reasonCode", failure.reason)
+	}
+	c.server.diagnosticEvent(level, "chat.workspace.download", fields...)
+}
+
 func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name string, args json.RawMessage, callID string) ([]any, error) {
 	activity := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: name, Status: "running", Work: c.hostToolTrace(args)}
 	if err := c.recordTool(activity); err != nil {
@@ -273,12 +299,7 @@ func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, 
 		activity.Status = "cancelled"
 	}
 	if name == "workspace_curl" {
-		level := slog.LevelInfo
-		if err != nil {
-			level = slog.LevelWarn
-		}
-		c.server.diagnosticEvent(level, "chat.workspace.download", "requestId", requestID(ctx), "sessionId", c.SessionID, "runId", c.piRunID,
-			"status", activity.Status, "permission", permission, "durationMs", time.Since(started).Milliseconds())
+		c.logWorkspaceDownload(ctx, permission, activity.Status, started, err)
 	}
 	raw := json.RawMessage(jsonText(result))
 	activity.workResult(raw)

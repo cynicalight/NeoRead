@@ -217,6 +217,8 @@ Work worker 会把以下信息写入 stderr：扩展加载失败（`[pi extensio
 
 每次 Work 运行结束记录一条 `chat.work.finish`，带 `runId`、`sessionId`、权限档位、结局（`completed` 或错误类别）、耗时，以及 Pi 工具和 NeoRead 宿主工具调用数、完成/失败/取消/未结束数和被拒绝的工具调用数（同时计入失败数）。工具参数、输出和文件内容只保存在对话记录中。
 
+受控下载的 `chat.workspace.download` 保留本轮标识、权限、状态和耗时。失败或取消时，`errorCode`、`phase` 和 `reasonCode` 区分权限和参数、地址校验与解析、代理、系统 curl 调用、传输与响应、文件暂存和发布。不记录链接、代理地址、文件路径、凭据、正文或底层错误文本。
+
 ## 联网搜索配置与权限
 
 `web.search.config_saved / config_rejected` 记录保存结果、搜索服务类型和是否配置密钥；`web.search.permissions` 记录一次提问请求的提供方、请求的联网状态及设置核验后的授权结果，均带 `requestId`。不采集搜索服务地址、任何 Key、搜索词、网页内容或问题正文。
