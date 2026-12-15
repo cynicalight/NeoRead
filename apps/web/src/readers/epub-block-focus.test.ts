@@ -281,3 +281,36 @@ it("covers a reflowed translation placed after a mixed block's runs", () => {
   expect(box.top + box.height).toBeGreaterThanOrEqual(220);
   expect(box.top).toBeLessThanOrEqual(100);
 });
+
+it("opens a quickly double-clicked image instead of focusing it", () => {
+  vi.useFakeTimers();
+  try {
+    const click = (selector: string, detail: number) => {
+      const element = container.querySelector(selector)!;
+      element.dispatchEvent(
+        new MouseEvent("pointerdown", { bubbles: true, button: 0 }),
+      );
+      element.addEventListener("click", (e) => overlay.click(e as MouseEvent), {
+        once: true,
+      });
+      element.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+    };
+    click('[data-epub-block="pic"]', 1);
+    vi.advanceTimersByTime(200);
+    expect(onFocus).toHaveBeenCalledWith("pic");
+    click('[data-epub-block="p"]', 2);
+    expect(onAction).toHaveBeenCalledExactlyOnceWith(
+      block("pic", "img/a.png"),
+      "preview",
+    );
+    onAction.mockClear();
+    vi.advanceTimersByTime(1000);
+    click('[data-epub-block="p"]', 1);
+    vi.advanceTimersByTime(50);
+    click('[data-epub-block="p"]', 2);
+    vi.advanceTimersByTime(500);
+    expect(onAction).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});

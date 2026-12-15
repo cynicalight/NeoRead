@@ -449,3 +449,65 @@ it("keeps a non-intercepting tour landmark and distinguishes a click from automa
   expect(host.contains(target)).toBe(false);
   layer.destroy();
 });
+
+it("opens the original image on a quick double click after the first click focuses it", () => {
+  vi.useFakeTimers();
+  try {
+    const host = document.createElement("div");
+    host.innerHTML =
+      '<div class="page" data-page-number="2"><span>Text</span></div>';
+    const page = host.firstElementChild as HTMLElement;
+    page.getBoundingClientRect = () => new DOMRect(10, 20, 1000, 1400);
+    const focus = vi.fn(() => true),
+      action = vi.fn();
+    const layer = new PDFBlockOverlay(host, action, vi.fn(), focus);
+    const target = page.firstElementChild!;
+    const click = (x = 210, y = 440, detail = 1) => {
+      target.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+      target.dispatchEvent(
+        new MouseEvent("click", {
+          bubbles: true,
+          clientX: x,
+          clientY: y,
+          detail,
+        }),
+      );
+    };
+    layer.setBlocks([block]);
+    click();
+    expect(focus).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(120);
+    // Focusing scrolled the figure away: the pointer now rests on no block.
+    page.getBoundingClientRect = () => new DOMRect(10, 800, 1000, 1400);
+    click(210, 440, 2);
+    expect(action).toHaveBeenCalledExactlyOnceWith(block, "preview");
+    expect(focus).toHaveBeenCalledOnce();
+
+    page.getBoundingClientRect = () => new DOMRect(10, 20, 1000, 1400);
+    action.mockClear();
+    vi.advanceTimersByTime(1000);
+    click();
+    vi.advanceTimersByTime(400);
+    click();
+    expect(action).not.toHaveBeenCalled();
+    expect(focus).toHaveBeenCalledTimes(3);
+
+    const text = { ...block, image: undefined, label: "text", text: "Para" };
+    layer.setBlocks([text]);
+    vi.advanceTimersByTime(1000);
+    click();
+    vi.advanceTimersByTime(50);
+    click(210, 440, 2);
+    vi.advanceTimersByTime(500);
+    expect(action).not.toHaveBeenCalled();
+    layer.destroy();
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -49,6 +49,10 @@ import { animatePDFScroll } from "../readers/pdf-scroll";
 import { layoutSettled } from "../motion";
 import { isSelectionToolbar } from "../readers/selection-anchor";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
+import {
+  clearDoubleClickSelection,
+  ImageDoubleClick,
+} from "../readers/image-double-click";
 import { defaultTheme } from "@neoread/core";
 import { translationFont } from "../appearance";
 import "./translation.css";
@@ -129,6 +133,7 @@ export function EPUBReadingView({
   const engine = useRef<ReaderAdapter | undefined>(undefined);
   const selection = useRef<ReaderSelection | null>(null);
   const deferredFocus = useMemo(() => new DeferredBlockFocus(), []);
+  const imageClicks = useMemo(() => new ImageDoubleClick(), []);
   useEffect(() => {
     const cancel = () => deferredFocus.cancel();
     document.addEventListener("pointerdown", cancel, true);
@@ -1058,10 +1063,29 @@ export function EPUBReadingView({
     click: (event: ReactMouseEvent<HTMLElement>, blockId: string) => {
       const pressed = pressedBlock.current;
       pressedBlock.current = undefined;
+      const control = (event.target as Element).closest(
+        "a, button, input, textarea, select, [role=button], [contenteditable=true]",
+      );
+      // A quick second click on an image opens the original instead.
+      const plain =
+        !control &&
+        pressed?.id === blockId &&
+        Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= 5;
+      const opened = imageClicks.click(
+        event,
+        plain && live.current.blocks.find((b) => b.id === blockId)?.image
+          ? blockId
+          : undefined,
+      );
+      const image = opened && live.current.blocks.find((b) => b.id === opened);
+      if (image) {
+        deferredFocus.cancel();
+        clearDoubleClickSelection();
+        events.epubBlockAction?.(image, "preview");
+        return;
+      }
       if (
-        (event.target as Element).closest(
-          "a, button, input, textarea, select, [role=button], [contenteditable=true]",
-        ) ||
+        control ||
         window.getSelection()?.toString().trim() ||
         (event.detail > 0 &&
           (!pressed ||

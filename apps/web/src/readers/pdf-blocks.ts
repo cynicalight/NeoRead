@@ -1,5 +1,9 @@
 import { reducedMotion } from "../motion";
 import { DeferredBlockFocus } from "./deferred-block-focus";
+import {
+  clearDoubleClickSelection,
+  ImageDoubleClick,
+} from "./image-double-click";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BlockActions, blockActionsHold } from "../BlockActions";
@@ -87,6 +91,7 @@ export class PDFBlockOverlay {
   private searchBlocks = new Map<string, HTMLDivElement>();
   private pressed?: { id: string; x: number; y: number };
   private pendingFocus = new DeferredBlockFocus();
+  private imageClicks = new ImageDoubleClick();
   constructor(
     private host: HTMLElement,
     private onAction: (
@@ -228,8 +233,18 @@ export class PDFBlockOverlay {
     const pressed = this.pressed;
     this.pressed = undefined;
     // The annotation listener runs first on this host and claims marked text.
+    if (event.defaultPrevented) return;
+    const opened = this.imageClicks.click(event, this.imageAt(event, pressed));
+    const image = opened && this.blocks.find((b) => b.id === opened);
+    if (image) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.pendingFocus.cancel();
+      clearDoubleClickSelection();
+      this.onAction(image, "preview");
+      return;
+    }
     if (
-      event.defaultPrevented ||
       !pressed ||
       Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 5 ||
       window.getSelection()?.toString().trim()
@@ -259,6 +274,19 @@ export class PDFBlockOverlay {
     event.stopPropagation();
     this.onAction(block, "attach");
   };
+  /** The image block a plain click (no drag) landed on, as pressed. */
+  private imageAt(
+    event: MouseEvent,
+    pressed?: { id: string; x: number; y: number },
+  ) {
+    if (
+      !pressed ||
+      Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 5
+    )
+      return;
+    const block = this.find(event);
+    return block?.image && block.id === pressed.id ? block.id : undefined;
+  }
   private find(event: MouseEvent) {
     const page = (event.target as Element | null)?.closest<HTMLElement>(
       ".page[data-page-number]",

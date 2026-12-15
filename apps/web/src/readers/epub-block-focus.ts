@@ -1,5 +1,9 @@
 import { reducedMotion } from "../motion";
 import { DeferredBlockFocus } from "./deferred-block-focus";
+import {
+  clearDoubleClickSelection,
+  ImageDoubleClick,
+} from "./image-double-click";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { EPUBReadingBlock, PDFBlockAction } from "@neoread/core";
@@ -75,6 +79,7 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
   private focusId: string | null = null;
   private pressed?: { id: string; x: number; y: number };
   private pendingFocus = new DeferredBlockFocus();
+  private imageClicks = new ImageDoubleClick();
   private operation = 0;
   private abort = new AbortController();
   private fade?: Animation;
@@ -285,6 +290,21 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
   click(event: MouseEvent) {
     const pressed = this.pressed;
     this.pressed = undefined;
+    const plain =
+      !!pressed &&
+      Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= 5 &&
+      this.blockAt(event) === pressed.id;
+    const opened = this.imageClicks.click(
+      event,
+      plain ? this.image(pressed.id) : undefined,
+    );
+    const image = opened && this.blocks().find((b) => b.id === opened);
+    if (image) {
+      this.pendingFocus.cancel();
+      clearDoubleClickSelection();
+      this.onAction(image, "preview");
+      return;
+    }
     if (
       !pressed ||
       Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > 5 ||
@@ -297,6 +317,10 @@ export class EPUBBlockOverlay<Block extends OverlayBlock = EPUBReadingBlock> {
       this.clear();
       this.onFocus(pressed.id);
     });
+  }
+
+  private image(id: string) {
+    return this.blocks().find((b) => b.id === id)?.image ? id : undefined;
   }
 
   setLinkedBlock(id: string | null) {
