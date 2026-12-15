@@ -37,12 +37,7 @@ import {
 import { sourceText } from "./TranslationText";
 
 import { currentLanguage, t } from "../i18n";
-import {
-  localExtract,
-  paperExtras,
-  quoteTranslation,
-  type Detail,
-} from "./reading-levels";
+import { paragraphInsight, type Detail } from "./reading-levels";
 import { useReadingLevels } from "./useReadingLevels";
 import { prepareLevelChange, stopLevelMotion } from "./level-motion";
 import "./reading-levels.css";
@@ -158,7 +153,7 @@ export function PaperLevelsView({
   const levels = useReadingLevels(documentId, revision, blocks, primary, pane);
   const { near, heights } = useNearbyRows(pane, blocks);
   const [original, setOriginal] = useState(false);
-  const extras = useMemo(() => paperExtras(blocks), [blocks]);
+  const { extras } = levels;
   const [revealed, setRevealed] = useState(new Set<string>());
   useLayoutEffect(() => {
     if (jump) {
@@ -298,7 +293,9 @@ export function PaperLevelsView({
                     {extra
                       ? extra.kind === "authors"
                         ? t("作者")
-                        : t("脚注")
+                        : extra.kind === "publication"
+                          ? t("出版信息")
+                          : t("脚注")
                       : block.label === "display_formula"
                         ? t("公式")
                         : caption ||
@@ -567,26 +564,12 @@ function FoldedParagraph({
   const stateKey = detail + String(!!translation) + String(missing);
   const [openedAt, setOpenedAt] = useState(stateKey);
   if (openedAt !== stateKey && view !== "closed") setView("closed");
-  const { evidence, topic, takeaway, role } = useMemo(
-    () => ai ?? localExtract(paragraph.sentences),
-    [ai, paragraph],
+  const { evidence, point, subject, role, excerpts } = useMemo(
+    () => paragraphInsight(paragraph.sentences, translation, ai),
+    [ai, paragraph, translation],
   );
   const render = (value: string) =>
     sourceText(value, paragraph.blockId, onCitation);
-  const point = ai
-    ? takeaway
-    : translation
-      ? (quoteTranslation(takeaway, translation) ?? "")
-      : takeaway;
-  const subject = useMemo(
-    () =>
-      !ai && translation && point
-        ? localExtract(
-            translation.sentences.map((s) => s.target).filter((s) => s.trim()),
-          ).topic
-        : topic,
-    [ai, translation, point, topic],
-  );
   const expanded = view === "full";
   const brief = detail === "brief";
   const roles = roleNames();
@@ -606,17 +589,6 @@ function FoldedParagraph({
       },
       el.closest("section")!,
     );
-  // A broken alignment must never inject a source sentence into the translation.
-  // The evidence action always exposes the exact source, even for missing pairs.
-  const excerpts = useMemo(
-    () =>
-      translation
-        ? evidence
-            .map((q) => quoteTranslation(q, translation))
-            .filter((q): q is string => !!q)
-        : evidence,
-    [evidence, translation],
-  );
   if (detail === "full" && !missing)
     return <div data-level-text>{children}</div>;
   const absent = missing

@@ -11,7 +11,12 @@ import { toast } from "sonner";
 import type { PDFBlock } from "@neoread/core";
 import { t } from "../i18n";
 import { prepareLevelChange } from "./level-motion";
-import { levelBatches, levelParagraphs, type Detail } from "./reading-levels";
+import {
+  levelBatches,
+  levelParagraphs,
+  paperExtras,
+  type Detail,
+} from "./reading-levels";
 
 export function useReadingLevels(
   documentId: string,
@@ -26,7 +31,11 @@ export function useReadingLevels(
   const [busy, setBusy] = useState<"loading" | "generating">();
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
-  const paragraphs = useMemo(() => levelParagraphs(blocks), [blocks]);
+  const extras = useMemo(() => paperExtras(blocks), [blocks]);
+  const paragraphs = useMemo(
+    () => levelParagraphs(blocks, extras),
+    [blocks, extras],
+  );
   const batches = useMemo(
     () => levelBatches(blocks, paragraphs, saved),
     [blocks, paragraphs, saved],
@@ -108,6 +117,7 @@ export function useReadingLevels(
   return {
     detail,
     change: setDetail,
+    extras,
     paragraphs,
     saved,
     remaining,

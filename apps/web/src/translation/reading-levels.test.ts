@@ -8,6 +8,7 @@ import {
   localExtract,
   paperSentences,
   paperExtras,
+  paragraphInsight,
   quoteTranslation,
 } from "./reading-levels";
 
@@ -168,4 +169,71 @@ it("uses the paragraph's definition instead of isolated words in the selected se
   ];
   for (const [text, topic] of topics)
     expect(localExtract(paperSentences(text)).topic).toBe(topic);
+});
+
+it("keeps first-page credits out of local and AI topics without dropping body text", () => {
+  const block = (id: string, label: string, text: string) => ({
+    ...example.blocks[2],
+    id,
+    page: 1,
+    label,
+    text,
+  });
+  const paper = [
+    block("t", "doc_title", "An experiment"),
+    block("a", "text", "Kaiming He"),
+    block("b", "text", "Microsoft Research"),
+    block("c", "text", "{name, id} @example.edu"),
+    block("abstract", "abstract", "A short abstract."),
+    block("doi", "text", "DOI: 10.1234/xyz.123"),
+    block("h", "paragraph_title", "I. Introduction"),
+    block("p", "text", "We achieve an mAP@.5 of 55.7%."),
+  ];
+  expect([...levelParagraphs(paper).keys()]).toEqual(["abstract", "p"]);
+  expect(paperExtras(paper).get("b")).toEqual({ first: "a", kind: "authors" });
+  expect(levelParagraphs([paper[0], paper[7], paper[6]]).has("p")).toBe(true);
+});
+
+it("retains a terminal citation number and reads quotes saved before the boundary fix", () => {
+  const text = "We test a model. It has 175 billion parameters. 2";
+  expect(paperSentences(text)).toEqual([
+    "We test a model. ",
+    "It has 175 billion parameters. 2",
+  ]);
+  expect(paperSentences("A sentence. 2. Another item.").join("")).toBe(
+    "A sentence. 2. Another item.",
+  );
+  const translation = {
+    blockId: "p",
+    status: "complete" as const,
+    sourceHash: "s",
+    sentences: [
+      { source: "We test a model.", target: "测试模型。" },
+      {
+        source: "It has 175 billion parameters. 2",
+        target: "它有 1750 亿参数。",
+      },
+    ],
+  };
+  expect(
+    paragraphInsight(paperSentences(text), translation, {
+      source: text,
+      topic: "模型",
+      takeaway: "要点",
+      evidence: ["It has 175 billion parameters."],
+    } as ReadingLevel).excerpts,
+  ).toEqual(["它有 1750 亿参数。"]);
+  expect(quoteTranslation("parameters.", translation)).toBeUndefined();
+});
+
+it("reselects local excerpts on verified translation boundaries only", () => {
+  const sentences = ["We propose a scheme. ", "The cost is low. "];
+  const tr = {
+    blockId: "p",
+    status: "complete" as const,
+    sourceHash: "s",
+    sentences: [{ source: sentences.join(""), target: "提出低成本方案。" }],
+  };
+  expect(paragraphInsight(sentences, tr).point).toBe("提出低成本方案。");
+  expect(paragraphInsight([...sentences, "Different."], tr).point).toBe("");
 });

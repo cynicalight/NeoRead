@@ -30,10 +30,18 @@ export function paperSentences(text: string) {
       pending = "";
     } else pending += source;
   }
+  // PDF footnote markers sometimes land after the final period.
+  if (parts.length > 1 && /^\s*\d{1,2}\s*$/.test(parts.at(-1)!)) {
+    const marker = parts.pop()!;
+    parts[parts.length - 1] += marker;
+  }
   return parts;
 }
 
-export function levelParagraphs(blocks: PDFBlock[]) {
+export function levelParagraphs(
+  blocks: PDFBlock[],
+  extras = paperExtras(blocks),
+) {
   const paragraphs = new Map<string, ReadingLevelParagraph>();
   for (const b of blocks) {
     if (
@@ -42,7 +50,7 @@ export function levelParagraphs(blocks: PDFBlock[]) {
       isPDFPageDecoration(b) ||
       !b.text.trim() ||
       b.text.length > 12000 ||
-      /\S+@\S+\.\w+/.test(b.text)
+      extras.has(b.id)
     )
       continue;
     const sentences = paperSentences(b.text);
@@ -56,16 +64,32 @@ export function levelParagraphs(blocks: PDFBlock[]) {
 export function paperExtras(blocks: PDFBlock[]) {
   const extras = new Map<
     string,
-    { first: string; kind: "authors" | "footnotes" }
+    { first: string; kind: "authors" | "footnotes" | "publication" }
   >();
+  const email = /@\s*[\w-]+(?:\.[\w-]+)+/;
+  const title = blocks.findIndex((b) => b.label === "doc_title");
+  const start = blocks.findIndex(
+    (b) => b.label === "abstract" || b.label === "paragraph_title",
+  );
+  const byline =
+    title >= 0 &&
+    start > title &&
+    blocks[title].page === blocks[start].page &&
+    (blocks[start].label === "abstract" ||
+      /^(abstract\b|摘要)/i.test(blocks[start].text.trim()) ||
+      blocks.slice(title + 1, start).some((b) => email.test(b.text)));
   let previous: ReturnType<typeof extras.get>;
-  for (const block of blocks) {
+  for (const [i, block] of blocks.entries()) {
     const kind =
       block.label === "footnote"
         ? "footnotes"
-        : block.label === "text" && /\S+@\S+\.\w+/.test(block.text)
+        : block.label === "text" &&
+            ((byline && i > title && i < start) || email.test(block.text))
           ? "authors"
-          : undefined;
+          : block.label === "text" &&
+              /^\s*doi\s*:\s*10\.\S+\s*$/i.test(block.text)
+            ? "publication"
+            : undefined;
     if (!kind) {
       previous = undefined;
       continue;
@@ -249,13 +273,14 @@ export function localExtract(sentences: string[]) {
   };
 }
 
+const compact = (s: string) => s.replace(/\s+/g, "");
+
 /** Always match the extracted anchor, never a translation model's repaired source. */
 export function quoteTranslation(
   quote: string,
   translation?: TranslationBlock,
 ) {
   if (translation?.status !== "complete") return;
-  const compact = (s: string) => s.replace(/\s+/g, "");
   const wanted = compact(quote);
   let source = "",
     target = "";
@@ -273,4 +298,47 @@ export function quoteTranslation(
       sentence.target;
     if (source === wanted) return target;
   }
+}
+
+/** Keep evidence in the language of the PDF, even when the reader shows a translation. */
+export function paragraphInsight(
+  sentences: string[],
+  translation?: TranslationBlock,
+  ai?: ReadingLevel,
+) {
+  let insight = ai ?? localExtract(sentences);
+  const translate = (quote: string) => {
+    if (!translation) return quote;
+    const exact = quoteTranslation(quote, translation);
+    if (exact || !ai) return exact;
+    // Older cached evidence can end just before a detached footnote marker.
+    const last = sentences.at(-1)!.trim();
+    if (last.startsWith(quote) && /^\s+\d{1,2}$/.test(last.slice(quote.length)))
+      return quoteTranslation(last, translation);
+  };
+  if (
+    !ai &&
+    translation?.status === "complete" &&
+    insight.evidence.some((q) => !translate(q))
+  ) {
+    const anchors = translation.sentences.map(sentenceAnchor);
+    if (
+      anchors.length &&
+      anchors.every((s) => s.trim()) &&
+      compact(anchors.join("")) === compact(sentences.join(""))
+    )
+      insight = localExtract(anchors);
+  }
+  const point = ai ? ai.takeaway : (translate(insight.takeaway) ?? "");
+  const targets = translation?.sentences
+    .map((s) => s.target)
+    .filter((s) => s.trim());
+  const subject =
+    !ai && point && targets?.length
+      ? localExtract(targets).topic
+      : insight.topic;
+  const excerpts = insight.evidence
+    .map(translate)
+    .filter((q): q is string => !!q);
+  return { ...insight, point, subject, excerpts };
 }
