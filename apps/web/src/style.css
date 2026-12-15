@@ -1598,17 +1598,16 @@ kbd {
 .chat-message-actions button {
   color: inherit;
 }
-.chat-message-actions .chat-annotate-button[data-saved] {
-  color: var(--primary);
-}
 .chat-action-status {
   min-width: 0;
   line-height: 1.4;
 }
-.chat-copy-button {
+.chat-copy-button,
+.chat-annotate-button {
   transition: transform 120ms ease;
 }
-.chat-copy-button:active {
+.chat-copy-button:active,
+.chat-annotate-button:active {
   transform: scale(0.85);
 }
 .chat-copy-check {
@@ -1627,10 +1626,12 @@ kbd {
   .paper-column-resizer::after,
   .paper-detail-resizer::after,
   .chat-message-actions,
-  .chat-copy-button {
+  .chat-copy-button,
+  .chat-annotate-button {
     transition: none;
   }
-  .chat-copy-button:active {
+  .chat-copy-button:active,
+  .chat-annotate-button:active {
     transform: none;
   }
   .chat-copy-check {

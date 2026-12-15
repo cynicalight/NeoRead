@@ -123,5 +123,12 @@ it("offers to save only answers to quoted questions, and marks saved ones", asyn
 
   await render(true);
   expect(buttons()[0]!.getAttribute("aria-label")).toBe("查看批注");
-  expect(buttons()[0]!.hasAttribute("data-saved")).toBe(true);
+  // Saved or not, the note button is styled exactly like copy.
+  const copy = buttons()[0]!.previousElementSibling!;
+  const style = (button: Element) =>
+    [...button.classList].filter((name) => !name.startsWith("chat-")).join(" ");
+  expect(style(buttons()[0]!)).toBe(style(copy));
+  expect(buttons()[0]!.getAttribute("data-variant")).toBe(
+    copy.getAttribute("data-variant"),
+  );
 });

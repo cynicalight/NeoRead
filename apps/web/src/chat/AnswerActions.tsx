@@ -110,7 +110,6 @@ export function AnswerActions({
           variant="ghost"
           aria-label={annotation.saved ? t("查看批注") : t("记为批注")}
           title={annotation.saved ? t("查看批注") : t("记为批注")}
-          data-saved={annotation.saved ? "" : undefined}
           className="chat-annotate-button"
           disabled={annotation.busy}
           onClick={annotation.onClick}
