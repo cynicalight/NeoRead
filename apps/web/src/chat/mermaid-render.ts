@@ -21,13 +21,23 @@ function remember(key: string, result: MermaidResult) {
   return result;
 }
 
-export function cachedMermaid(source: string, theme: MermaidTheme) {
-  return cache.get(`${theme}\0${source}`);
+export const mermaidKey = (
+  source: string,
+  theme: MermaidTheme,
+  fontFamily: string,
+) => `${theme}\0${fontFamily}\0${source}`;
+
+export function cachedMermaid(
+  source: string,
+  theme: MermaidTheme,
+  fontFamily: string,
+) {
+  return cache.get(mermaidKey(source, theme, fontFamily));
 }
 
 /**
  * Renders one diagram to SVG. Mermaid keeps global configuration, so renders
- * run one at a time; results are cached by theme and source so remounts while
+ * run one at a time; results are cached by theme, font and source so remounts while
  * a reply streams do not render again.
  */
 export function renderMermaid(
@@ -35,7 +45,7 @@ export function renderMermaid(
   theme: MermaidTheme,
   fontFamily: string,
 ): Promise<MermaidResult> {
-  const key = `${theme}\0${source}`;
+  const key = mermaidKey(source, theme, fontFamily);
   const hit = cache.get(key);
   if (hit) return Promise.resolve(hit);
   if (source.length > MERMAID_MAX_SOURCE)

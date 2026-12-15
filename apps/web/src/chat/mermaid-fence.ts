@@ -3,10 +3,10 @@ import { visit } from "unist-util-visit";
 
 /** Whether a fenced code block's raw Markdown ends with its closing fence. */
 export function isClosedFence(raw: string) {
-  const lines = raw.split("\n");
+  const lines = raw.split(/\r?\n/);
   if (lines.length < 2) return false;
   const open = /^[ \t>]*(`{3,}|~{3,})/.exec(lines[0] ?? "")?.[1];
-  const close = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/.exec(lines.at(-1) ?? "")?.[1];
+  const close = /^[ \t>]*(`{3,}|~{3,})[ \t\r]*$/.exec(lines.at(-1) ?? "")?.[1];
   return Boolean(
     open && close && close[0] === open[0] && close.length >= open.length,
   );

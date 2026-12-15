@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type RefObject,
 } from "react";
 import { CodeXml, Workflow } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
@@ -18,6 +19,7 @@ import { copyText } from "./clipboard";
 import CodeBlock from "./CodeBlock";
 import {
   cachedMermaid,
+  mermaidKey,
   renderMermaid,
   type MermaidResult,
   type MermaidTheme,
@@ -90,42 +92,61 @@ function Diagram({ svg }: { svg: string }) {
   );
 }
 
+/**
+ * The font the surrounding message uses. The Agent panel sets its own font on
+ * an ancestor, so read it from the block and follow ancestor style changes.
+ */
+function useInheritedFont(ref: RefObject<HTMLElement | null>) {
+  const [font, setFont] = useState<string>();
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const read = () => setFont(getComputedStyle(element).fontFamily);
+    read();
+    const observer = new MutationObserver(read);
+    for (let node = element.parentElement; node; node = node.parentElement)
+      observer.observe(node, {
+        attributes: true,
+        attributeFilter: ["style", "class"],
+      });
+    return () => observer.disconnect();
+  }, [ref]);
+  return font;
+}
+
 /** A closed ```mermaid fence: renders the diagram, falling back to its source. */
 export default memo(function MermaidBlock({ content }: { content: string }) {
   const source = content.replace(/\n$/, "");
   const theme = useSyncExternalStore(subscribeTheme, documentTheme);
+  const host = useRef<HTMLDivElement>(null);
+  const font = useInheritedFont(host);
   const [result, setResult] = useState<{
     key: string;
     value: MermaidResult;
   }>();
   const [showCode, setShowCode] = useState(false);
-  const key = `${theme}\0${source}`;
-  const cached = cachedMermaid(source, theme);
-  const current = cached ?? (result?.key === key ? result.value : undefined);
+  const key = mermaidKey(source, theme, font ?? "");
+  const current =
+    font === undefined
+      ? undefined
+      : (cachedMermaid(source, theme, font) ??
+        (result?.key === key ? result.value : undefined));
   useEffect(() => {
-    if (cachedMermaid(source, theme)) return;
+    if (font === undefined || cachedMermaid(source, theme, font)) return;
     let alive = true;
-    void renderMermaid(
-      source,
-      theme,
-      getComputedStyle(document.body).fontFamily,
-    )
-      .then((value) => {
-        if (alive) setResult({ key: `${theme}\0${source}`, value });
-      })
-      .catch(() => {
-        if (alive)
-          setResult({
-            key: `${theme}\0${source}`,
-            value: { ok: false, reason: "invalid" },
-          });
-      });
+    const done = (value: MermaidResult) => {
+      if (alive) setResult({ key: mermaidKey(source, theme, font), value });
+    };
+    void renderMermaid(source, theme, font)
+      .then(done)
+      .catch(() => done({ ok: false, reason: "invalid" }));
     return () => {
       alive = false;
     };
-  }, [source, theme]);
+  }, [source, theme, font]);
+  let body;
   if (current && !current.ok)
-    return (
+    body = (
       <CodeBlock
         content={content}
         language="mermaid"
@@ -137,8 +158,8 @@ export default memo(function MermaidBlock({ content }: { content: string }) {
       />
     );
   // Until the first render finishes the received source stays visible.
-  if (!current || showCode)
-    return (
+  else if (!current || showCode)
+    body = (
       <CodeBlock
         content={content}
         language="mermaid"
@@ -147,16 +168,18 @@ export default memo(function MermaidBlock({ content }: { content: string }) {
         }
       />
     );
-  return (
-    <div className="markdown-code markdown-mermaid">
-      <div className="code-toolbar">
-        <span>mermaid</span>
-        <span className="code-toolbar-actions">
-          <ViewToggle showCode={false} onToggle={() => setShowCode(true)} />
-          <CopyButton label={t("复制代码")} onCopy={() => copyText(source)} />
-        </span>
+  else
+    body = (
+      <div className="markdown-code markdown-mermaid">
+        <div className="code-toolbar">
+          <span>mermaid</span>
+          <span className="code-toolbar-actions">
+            <ViewToggle showCode={false} onToggle={() => setShowCode(true)} />
+            <CopyButton label={t("复制代码")} onCopy={() => copyText(source)} />
+          </span>
+        </div>
+        <Diagram svg={current.svg} />
       </div>
-      <Diagram svg={current.svg} />
-    </div>
-  );
+    );
+  return <div ref={host}>{body}</div>;
 });

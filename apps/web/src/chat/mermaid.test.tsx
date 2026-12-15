@@ -6,11 +6,15 @@ import { isClosedFence } from "./mermaid-fence";
 import type { MermaidResult } from "./mermaid-render";
 
 const renderMermaid =
-  vi.fn<(source: string, theme: string) => Promise<MermaidResult>>();
+  vi.fn<
+    (source: string, theme: string, font: string) => Promise<MermaidResult>
+  >();
 vi.mock("./mermaid-render", () => ({
   cachedMermaid: () => undefined,
-  renderMermaid: (source: string, theme: string) =>
-    renderMermaid(source, theme),
+  mermaidKey: (source: string, theme: string, font: string) =>
+    `${theme}\0${font}\0${source}`,
+  renderMermaid: (source: string, theme: string, font: string) =>
+    renderMermaid(source, theme, font),
 }));
 const { MessageMarkdown } = await import("./MessageMarkdown");
 
@@ -27,6 +31,7 @@ afterEach(() => {
   host.remove();
   document.documentElement.classList.remove("dark");
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 async function show(content: string, generating = false) {
   await act(async () =>
@@ -60,6 +65,8 @@ describe("isClosedFence", () => {
     ["```mermaid\nA\n~~~", false],
     ["> ```mermaid\n> A\n> ```", true],
     ["```mermaid", false],
+    ["```mermaid\r\ngraph TD\r\nA-->B\r\n```", true],
+    ["```mermaid\r\ngraph TD\r\nA-->B\r\n```\r", true],
   ])("%j → %s", (raw, closed) => expect(isClosedFence(raw)).toBe(closed));
 });
 
@@ -79,7 +86,7 @@ describe("Mermaid fences in chat Markdown", () => {
     await show(`${diagram}\n\n继续输出更多文字`, true);
     await settled(".mermaid-diagram svg");
     expect(renderMermaid).toHaveBeenCalledTimes(1);
-    expect(renderMermaid.mock.calls[0]).toEqual([
+    expect(renderMermaid.mock.calls[0]?.slice(0, 2)).toEqual([
       "graph TD\n  A[开始] --> B[结束]",
       "light",
     ]);
@@ -105,6 +112,36 @@ describe("Mermaid fences in chat Markdown", () => {
       "light",
       "dark",
     ]);
+  });
+
+  it("uses the message font and renders again when it changes", async () => {
+    renderMermaid.mockResolvedValue({ ok: true, svg: "<svg></svg>" });
+    // jsdom does not inherit computed styles; resolve font-family by hand.
+    const computed = window.getComputedStyle.bind(window);
+    const spy = vi
+      .spyOn(window, "getComputedStyle")
+      .mockImplementation((element, pseudo) => {
+        const style = computed(element, pseudo);
+        const owner = element.closest<HTMLElement>('[style*="font-family"]');
+        return new Proxy(style, {
+          get: (target, key) =>
+            key === "fontFamily"
+              ? (owner?.style.fontFamily ?? "")
+              : Reflect.get(target, key, target),
+        });
+      });
+    host.style.fontFamily = "Agent Serif";
+    await show(diagram);
+    await settled(".mermaid-diagram svg");
+    await act(async () => {
+      host.style.fontFamily = "Agent Sans";
+    });
+    await vi.waitFor(() => expect(renderMermaid).toHaveBeenCalledTimes(2));
+    expect(renderMermaid.mock.calls.map((call) => call[2])).toEqual([
+      "Agent Serif",
+      "Agent Sans",
+    ]);
+    spy.mockRestore();
   });
 
   it.each([
