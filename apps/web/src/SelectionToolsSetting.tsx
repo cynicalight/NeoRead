@@ -53,7 +53,11 @@ export function SelectionToolsSetting({
           </span>
           <ChevronDown className="text-muted-foreground" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-44">
+        <DropdownMenuContent
+          align="end"
+          className="w-44"
+          aria-label={t("划词浮窗工具")}
+        >
           {selectionTools.map((tool) => (
             <DropdownMenuCheckboxItem
               key={tool}
