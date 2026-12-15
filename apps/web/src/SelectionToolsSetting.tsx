@@ -1,12 +1,20 @@
 import { selectionTools, type ReaderTheme } from "@neoread/core";
-import { Checkbox } from "@neoread/ui/components/checkbox";
-import { t } from "./i18n";
+import { Button } from "@neoread/ui/components/button";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@neoread/ui/components/dropdown-menu";
+import { ChevronDown } from "lucide-react";
+import { currentLanguage, t } from "./i18n";
 import {
   selectionToolLabel,
   shownSelectionTools,
   withSelectionTool,
 } from "./selection-tools";
 
+/** Which tools the selection popover shows, chosen in one multi-select menu. */
 export function SelectionToolsSetting({
   theme,
   setTheme,
@@ -15,29 +23,53 @@ export function SelectionToolsSetting({
   setTheme: (patch: Partial<ReaderTheme>) => void;
 }) {
   const shown = shownSelectionTools(theme);
+  const summary =
+    shown.size === selectionTools.length
+      ? t("全部")
+      : shown.size === 0
+        ? t("无")
+        : selectionTools
+            .filter((tool) => shown.has(tool))
+            .map(selectionToolLabel)
+            .join(currentLanguage() === "en" ? ", " : "、");
   return (
-    <fieldset>
-      <legend className="mb-2 text-sm">{t("划词浮窗工具")}</legend>
-      <div className="grid grid-cols-4 gap-x-4 gap-y-3">
-        {selectionTools.map((tool) => (
-          <label
-            key={tool}
-            htmlFor={`selection-tool-${tool}`}
-            className="flex min-w-0 items-center gap-2 text-sm"
-          >
-            <Checkbox
-              id={`selection-tool-${tool}`}
+    <div className="flex items-center justify-between gap-4 text-sm">
+      <span id="selection-tools-label" className="shrink-0">
+        {t("划词浮窗工具")}
+      </span>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-w-0 max-w-64 justify-between font-normal"
+            />
+          }
+          aria-labelledby="selection-tools-label selection-tools-summary"
+        >
+          <span id="selection-tools-summary" className="truncate">
+            {summary}
+          </span>
+          <ChevronDown className="text-muted-foreground" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-44">
+          {selectionTools.map((tool) => (
+            <DropdownMenuCheckboxItem
+              key={tool}
               checked={shown.has(tool)}
+              closeOnClick={false}
               onCheckedChange={(checked) =>
                 setTheme({
                   hiddenSelectionTools: withSelectionTool(theme, tool, checked),
                 })
               }
-            />
-            <span className="truncate">{selectionToolLabel(tool)}</span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
+            >
+              {selectionToolLabel(tool)}
+            </DropdownMenuCheckboxItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 }
