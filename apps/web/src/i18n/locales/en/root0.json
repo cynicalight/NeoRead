@@ -232,7 +232,7 @@
   "在原标题下显示已有译名，不会自动翻译。": "Show an existing translated title under the original. Titles aren’t translated automatically.",
   "显示作者名称": "Show author names",
   "动态效果": "Motion effects",
-  "右键弹出高亮浮窗": "Right-click to open highlight popover",
+  "右键弹出划词浮窗": "Right-click to open selection popover",
   "关闭时选中文字即弹出；开启后选中文字再右键才弹出。": "When off, the popover opens as soon as you select text. When on, it opens when you right-click the selection.",
   "划词浮窗工具": "Selection popover tools",
   "始终显示批注浮窗": "Always show note popovers",

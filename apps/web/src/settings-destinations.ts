@@ -126,20 +126,21 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "标题 译名 作者 动态效果 animation motion",
   },
   {
-    id: "settings-annotation",
-    tab: "display",
-    get title() {
-      return t("批注浮窗");
-    },
-    keywords: "annotation 右键 选中 浮窗 透明度 划词 工具 tools 提问",
-  },
-  {
     id: "settings-table-columns",
     tab: "display",
     get title() {
       return t("表格显示列");
     },
     keywords: "列 column 表格 table",
+  },
+  {
+    id: "settings-annotation",
+    tab: "reading",
+    get title() {
+      return t("划词与批注");
+    },
+    keywords:
+      "annotation selection 右键 选中 浮窗 批注 透明度 划词 工具 tools 提问 复制 copy",
   },
   {
     id: "settings-primary-language",
@@ -155,7 +156,7 @@ export const settingsDestinations: SettingsDestination[] = [
     get title() {
       return t("阅读交互");
     },
-    keywords: "阅读模式 图标 icon 重排 reflow 复制 copy 悬停 hover 点击聚焦 focus",
+    keywords: "阅读模式 图标 icon 重排 reflow 悬停 hover 点击聚焦 focus",
   },
   {
     id: "settings-ocr",

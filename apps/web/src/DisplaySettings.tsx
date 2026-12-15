@@ -8,7 +8,6 @@ import {
 import { Button } from "@neoread/ui/components/button";
 import { Checkbox } from "@neoread/ui/components/checkbox";
 import { Input } from "@neoread/ui/components/input";
-import { Slider } from "@neoread/ui/components/slider";
 import { Switch } from "@neoread/ui/components/switch";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import { toast } from "sonner";
@@ -22,7 +21,6 @@ import {
   tableColumnLabel,
   visibleColumns,
 } from "./papers/columns";
-import { SelectionToolsSetting } from "./SelectionToolsSetting";
 import {
   primaryLibraryMode,
   updateLibraryPreferences,
@@ -181,64 +179,6 @@ export function DisplaySettings() {
             onCheckedChange={(enabled) => setTheme({ reducedMotion: !enabled })}
           />
         </div>
-      </section>
-      <section
-        id="settings-annotation"
-        className="space-y-3"
-        data-settings-block
-      >
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <div>
-            <span id="selection-toolbar-context-label">
-              {t("右键弹出高亮浮窗")}
-            </span>
-            <p
-              id="selection-toolbar-context-description"
-              className="text-xs text-muted-foreground"
-            >
-              {t("关闭时选中文字即弹出；开启后选中文字再右键才弹出。")}
-            </p>
-          </div>
-          <Switch
-            aria-labelledby="selection-toolbar-context-label"
-            aria-describedby="selection-toolbar-context-description"
-            checked={theme.selectionToolbarOnContextMenu === true}
-            onCheckedChange={(checked) =>
-              setTheme({ selectionToolbarOnContextMenu: checked })
-            }
-          />
-        </div>
-        <SelectionToolsSetting theme={theme} setTheme={setTheme} />
-        <div className="flex items-center justify-between gap-3 text-sm">
-          <span id="always-annotation-cards-label">
-            {t("始终显示批注浮窗")}
-          </span>
-          <Switch
-            aria-labelledby="always-annotation-cards-label"
-            checked={theme.alwaysShowAnnotationCards !== false}
-            onCheckedChange={(checked) =>
-              setTheme({ alwaysShowAnnotationCards: checked })
-            }
-          />
-        </div>
-        <div className="flex items-center justify-between gap-4 text-sm">
-          <span>{t("批注浮窗透明度")}</span>
-          <span className="rounded bg-muted px-2 py-0.5 tabular-nums">
-            {Math.round((theme.annotationCardOpacity ?? 0.8) * 100)}%
-          </span>
-        </div>
-        <Slider
-          thumbLabel={t("批注浮窗透明度")}
-          thumbAlignment="center"
-          min={20}
-          max={100}
-          step={5}
-          value={[Math.round((theme.annotationCardOpacity ?? 0.8) * 100)]}
-          onValueChange={(value) => {
-            const next = typeof value === "number" ? value : (value[0] ?? 80);
-            setTheme({ annotationCardOpacity: next / 100 });
-          }}
-        />
       </section>
       <section id="settings-table-columns" data-settings-block>
         <fieldset>
