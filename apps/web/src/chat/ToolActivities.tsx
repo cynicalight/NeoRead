@@ -113,6 +113,7 @@ const workToolLabels = () =>
     ["workspace_read", t("读取文件")],
     ["workspace_write", t("写入文件")],
     ["workspace_edit", t("编辑文件")],
+    ["workspace_shell", t("运行沙箱命令")],
   ]);
 const fileTools: Record<string, true> = {
   read: true,
@@ -163,7 +164,8 @@ function ToolIcon({ tool }: { tool: ToolActivity }) {
   if (tool.kind === "search") return <Search />;
   if (tool.kind === "web") return <Globe />;
   if (workspaceToolTitle(tool)) {
-    if (tool.tool === "bash" || tool.tool === "powershell") return <Terminal />;
+    if (["bash", "powershell", "workspace_shell"].includes(tool.tool))
+      return <Terminal />;
     if (tool.tool.startsWith("mcp__")) return <Plug />;
     if (tool.tool === "ls" || tool.tool === "workspace_list") return <Folder />;
     if (Object.hasOwn(fileTools, tool.tool)) return <FileText />;

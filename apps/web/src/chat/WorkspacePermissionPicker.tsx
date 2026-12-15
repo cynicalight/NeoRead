@@ -63,7 +63,7 @@ export function WorkspacePermissionPicker({
       >
         <PermissionIcon className="size-4" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="end" className="min-w-40">
+      <DropdownMenuContent side="top" align="end" className="w-64">
         <DropdownMenuRadioGroup
           value={permission.value}
           onValueChange={(next) => {
@@ -79,6 +79,9 @@ export function WorkspacePermissionPicker({
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        <p className="px-2 py-1.5 text-xs leading-relaxed text-muted-foreground">
+          {t("三档命令均可联网。仅可查看限制文件写入，但仍可能发送数据或更改远端内容。")}
+        </p>
       </DropdownMenuContent>
     </DropdownMenu>
   );

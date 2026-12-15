@@ -86,6 +86,8 @@
   "第 {{pages}} 页": "p. {{pages}}",
   "、": ", ",
   "运行命令": "Run command",
+  "运行沙箱命令": "Run sandboxed command",
+  "三档命令均可联网。仅可查看限制文件写入，但仍可能发送数据或更改远端内容。": "Commands can access the network at all three levels. Read only restricts file writes, but commands may still send data or change remote content.",
   "运行 PowerShell": "Run PowerShell",
   "读取文件": "Read file",
   "写入文件": "Write file",
