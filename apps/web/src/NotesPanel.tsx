@@ -28,7 +28,7 @@ import { blockImageURL } from "@neoread/api";
 import { imageLabel } from "./ImagePreview";
 import { Button } from "@neoread/ui/components/button";
 import { CopyButton } from "./CopyButton";
-import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
+import { NoteEditor } from "./NoteEditor";
 import { MessageMarkdown } from "./chat/MessageMarkdown";
 import { ScrollArea } from "@neoread/ui/components/scroll-area";
 import {
@@ -229,7 +229,7 @@ function NoteCard({
             if (event.key === "Escape" && !saving) setEditing(false);
           }}
         >
-          <PaperNoteRichEditor
+          <NoteEditor
             documentId={a.documentId}
             body={draft}
             disabled={saving}
@@ -240,7 +240,7 @@ function NoteCard({
             diagnosticScope="annotation_note"
             onChange={setDraft}
             onUploadingChange={setUploading}
-            toolbarPlacement="bottom"
+            compact
             actions={
               <Button
                 size="icon-sm"

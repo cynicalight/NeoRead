@@ -501,6 +501,7 @@ export const selectionTools = [
   "question",
   "askAI",
   "quote",
+  "citeNote",
   "translate",
 ] as const;
 export type SelectionTool = (typeof selectionTools)[number];

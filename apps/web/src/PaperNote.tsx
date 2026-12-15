@@ -7,7 +7,12 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Check, ListPlus, Maximize2 } from "lucide-react";
-import { neoreadLink, type Annotation } from "@neoread/core";
+import {
+  neoreadLink,
+  type Annotation,
+  type Document,
+  type TOCItem,
+} from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
   Dialog,
@@ -19,8 +24,11 @@ import {
 import { annotationDigest } from "./notes-export";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { getPaperNote } from "./paper-note-state";
-import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
+import { NoteEditor } from "./NoteEditor";
 import { appendNoteMarkdown } from "./note-images";
+import { useDocumentNavigation } from "./navigation-state";
+import { citationPlace, paperNoteCitations } from "./paper-note-citations";
+import { citationHref, citationLabel } from "./note-editor/note-citation-format";
 
 const statusLabels = () => ({
   loading: t("读取中…"),
@@ -31,14 +39,33 @@ const statusLabels = () => ({
 });
 
 export function PaperNote({
-  documentId,
+  document: doc,
   annotations,
+  annotationsLoaded = true,
+  outline = [],
   active = true,
 }: {
-  documentId: string;
+  document: Document;
   annotations: Annotation[];
+  /** Until then, a cited annotation that is not listed is not deleted. */
+  annotationsLoaded?: boolean;
+  /** EPUB citations name the chapter from the outline. */
+  outline?: TOCItem[];
   active?: boolean;
 }) {
+  const documentId = doc.id;
+  const navigation = useDocumentNavigation(documentId).state;
+  const citations = useMemo(
+    () =>
+      paperNoteCitations(
+        doc,
+        annotations,
+        outline,
+        navigation,
+        annotationsLoaded,
+      ),
+    [doc, annotations, outline, navigation, annotationsLoaded],
+  );
   const note = useMemo(() => getPaperNote(documentId), [documentId]);
   const { body, status, error } = useSyncExternalStore(
     note.subscribe,
@@ -86,8 +113,14 @@ export function PaperNote({
   };
   const digest = unavailable
     ? ""
-    : annotationDigest(annotations, body, (a) =>
-        neoreadLink({ id: documentId, annotation: a.id }),
+    : annotationDigest(
+        annotations,
+        body,
+        (a) => neoreadLink({ id: documentId, annotation: a.id }),
+        (a) => ({
+          href: citationHref(documentId, a),
+          label: citationLabel(doc, a, citationPlace(a, outline, navigation)),
+        }),
       );
   const feedback = (
     <div className="paper-note-status" aria-live="polite">
@@ -143,7 +176,7 @@ export function PaperNote({
     >
       <div className="paper-note">
         {active && !expanded && (
-          <PaperNoteRichEditor
+          <NoteEditor
             key={documentId}
             {...imageProps}
             body={body}
@@ -151,6 +184,7 @@ export function PaperNote({
             onChange={note.edit}
             onBlur={save}
             besideTabs={excerpt}
+            citations={citations}
             actions={
               <>
                 {feedback}
@@ -179,7 +213,6 @@ export function PaperNote({
                 </Button>
               </>
             }
-            toolbarPlacement="bottom"
           />
         )}
       </div>
@@ -188,7 +221,7 @@ export function PaperNote({
           <DialogTitle>{t("论文笔记")}</DialogTitle>
         </DialogHeader>
         {expanded && active && (
-          <PaperNoteRichEditor
+          <NoteEditor
             key={documentId}
             {...imageProps}
             body={body}
@@ -196,6 +229,7 @@ export function PaperNote({
             onChange={note.edit}
             onBlur={save}
             besideTabs={excerpt}
+            citations={citations}
             actions={
               <>
                 {feedback}
@@ -213,7 +247,6 @@ export function PaperNote({
                 </Button>
               </>
             }
-            toolbarPlacement="bottom"
           />
         )}
       </DialogContent>

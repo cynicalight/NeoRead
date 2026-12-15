@@ -367,7 +367,11 @@ export async function refreshTrash() {
   const trash = await api.trash(libraryMode(state.libraryPreferences));
   if (revision === trashRevision) useReaderStore.getState().setTrash(trash);
 }
-type ReaderLinkTarget = NeoReadLinkTarget & { location?: DocumentLocation };
+type ReaderLinkTarget = NeoReadLinkTarget & {
+  location?: DocumentLocation;
+  /** A citation clicked in a note: the note stays in the side panel. */
+  fromNote?: boolean;
+};
 
 /** Check the persisted parsing stage before entering a paper reader. */
 export async function openLibraryDocument(

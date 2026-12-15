@@ -153,17 +153,22 @@ it("quotes annotations into the paper note once, in reading order", () => {
     mark({ id: "e" }),
   ];
   const date = new Date("2026-10-08T12:00:00");
-  const digest = annotationDigest(marks, "", link, date);
+  // Citation links extend the dedupe prefix with the PDF page.
+  const cite = (a: Annotation) => ({
+    href: `${link(a)}&page=${a.location.type === "pdf" ? a.location.page : 0}`,
+    label: `Ada, 2017, p. ${a.location.type === "pdf" ? a.location.page : 0}`,
+  });
+  const digest = annotationDigest(marks, "", link, cite, date);
   expect(digest).toBe(
     [
       "### 批注摘录 · 2026/10/8",
-      "- [第 2 页](neoread://open?id=p&annotation=h)：“multi head”",
-      "  key idea",
-      "  second line",
-      "- [第 4 页](neoread://open?id=p&annotation=q) 问题：Why scale?（关于“dk”）",
-    ].join("\n"),
+      "> “multi head” ([Ada, 2017, p. 2](neoread://open?id=p&annotation=h&page=2))",
+      "key idea\nsecond line",
+      "> “dk” ([Ada, 2017, p. 4](neoread://open?id=p&annotation=q&page=4))",
+      "问题：Why\nscale?",
+    ].join("\n\n"),
   );
-  expect(annotationDigest(marks, digest, link, date)).toBe("");
+  expect(annotationDigest(marks, digest, link, cite, date)).toBe("");
 });
 
 it("exports a figure note without a caption as its note only", () => {
