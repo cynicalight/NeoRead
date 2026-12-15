@@ -653,3 +653,72 @@ it("saves a quoted answer as one note, then jumps to it instead of saving again"
   expect(api.annotate).toHaveBeenCalledTimes(2);
   expect(jump).toHaveBeenCalledWith(location);
 });
+
+it("offers no note for answers asked from a saved annotation", async () => {
+  const noteDoc = paper({ id: "annotation-question-doc" });
+  const location = { type: "pdf" as const, page: 2 };
+  const message = (id: string, extra: Record<string, unknown>) => ({
+    id,
+    documentId: noteDoc.id,
+    sessionId: "notes",
+    createdAt: "now",
+    ...extra,
+  });
+  vi.mocked(api.chatSessions).mockResolvedValue([
+    {
+      id: "notes",
+      documentId: noteDoc.id,
+      provider: "codex",
+      title: "",
+      createdAt: "now",
+      updatedAt: "now",
+    },
+  ]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([
+    // Asked AI from a saved note's popover.
+    message("from-note", {
+      role: "user",
+      content: "解释一下这段内容。",
+      references: [
+        { kind: "selection", text: "noted", location, annotationId: "note" },
+      ],
+    }),
+    message("from-note-answer", { role: "assistant", content: "Noted answer." }),
+    // Answered a reading question, saved before quotes recorded their origin.
+    message("question", {
+      role: "user",
+      content: "回答一下我阅读时的这个问题：Why?",
+      references: [{ kind: "selection", text: "asked", location }],
+    }),
+    message("question-answer", { role: "assistant", content: "Because." }),
+    // Quoted from the reader.
+    message("reader", {
+      role: "user",
+      content: "What?",
+      references: [{ kind: "selection", text: "read", location }],
+    }),
+    message("reader-answer", { role: "assistant", content: "This." }),
+  ] as never);
+  vi.mocked(api.annotations).mockResolvedValueOnce([
+    {
+      id: "question-note",
+      documentId: noteDoc.id,
+      kind: "question",
+      location,
+      quote: "asked",
+      note: "Why?",
+      color: "#e6b94c",
+      createdAt: "now",
+      answerId: "question-answer",
+    },
+  ] as never);
+  await act(async () => render(0, defaultTheme, noteDoc));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const offered = [...host.querySelectorAll(".chat-annotate-button")].map(
+    (button) =>
+      button.closest<HTMLElement>("[data-message-id]")?.dataset.messageId,
+  );
+  expect(offered).toEqual(["reader-answer"]);
+});

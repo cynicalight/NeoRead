@@ -260,6 +260,18 @@ it("writes a quoted chat question and its answer as one note on the quote", () =
       createdAt: "",
     }),
   ).toBeUndefined();
+  // Text quoted from a saved annotation is not where a new note goes.
+  const fromAnnotation = { ...selection, annotationId: "saved" };
+  const question = (references: (typeof selection)[]) => ({
+    id: "q",
+    documentId: "doc",
+    role: "user" as const,
+    content: "Why?",
+    createdAt: "",
+    references,
+  });
+  expect(quotedSelection(question([fromAnnotation]))).toBeUndefined();
+  expect(quotedSelection(question([fromAnnotation, selection]))).toBe(selection);
   expect(chatAnswerNote(" Why? ", "Because.\n\nSecond paragraph.\n")).toBe(
     "**Q**: Why?\n\n**A**: Because.\n\nSecond paragraph.",
   );

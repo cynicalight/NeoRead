@@ -896,6 +896,7 @@ export function Workspace({
   const annotationQuote = (annotation: Annotation) => ({
     text: annotation.quote,
     location: annotation.location,
+    annotationId: annotation.id,
   });
   const askAnnotationAI = (annotation: Annotation) =>
     askAboutText(annotationQuote(annotation));
@@ -945,9 +946,7 @@ export function Workspace({
     try {
       const answerId = await send(
         t("回答一下我阅读时的这个问题：{{note}}", { note: annotation.note }),
-        annotation.quote
-          ? [{ text: annotation.quote, location: annotation.location }]
-          : [],
+        annotation.quote ? [annotationQuote(annotation)] : [],
         !annotation.quote,
       );
       if (!answerId) return;
@@ -998,7 +997,14 @@ export function Workspace({
     question: Message,
     answer: { id: string; content: string },
   ) => {
-    if (!quotedSelection(question)) return undefined;
+    // An answer to a reading question already belongs to that question.
+    if (
+      !quotedSelection(question) ||
+      annotations.some(
+        (item) => item.kind === "question" && item.answerId === answer.id,
+      )
+    )
+      return undefined;
     const saved = annotations.find(
       (item) => item.kind === "note" && item.answerId === answer.id,
     );

@@ -376,6 +376,8 @@ export interface ReaderSelection {
   context?: { before: string; after: string };
   /** Transient renderer viewport position; never persist as a document anchor. */
   anchor?: SelectionAnchor;
+  /** Set when the text was quoted from a saved annotation, not the reader. */
+  annotationId?: string;
   text: string;
   location: DocumentLocation;
 }
@@ -769,6 +771,8 @@ export interface SourceReference {
   text: string;
   location: DocumentLocation;
   kind?: "selection" | "section";
+  /** The saved annotation a selection was quoted from, if not the reader. */
+  annotationId?: string;
 }
 export interface ImageAttachment {
   id: string;

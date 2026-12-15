@@ -38,10 +38,16 @@ export function activeAnnotation(items: Annotation[], ids: string[]) {
   );
 }
 
-/** The text a chat question quoted from the reader, where its answer note goes. */
+/**
+ * The text a chat question quoted from the reader, where its answer note goes.
+ * Text quoted from a saved annotation already has that annotation there.
+ */
 export function quotedSelection(question: Message) {
   return question.references?.find(
-    (reference) => reference.kind === "selection" && reference.text.trim(),
+    (reference) =>
+      reference.kind === "selection" &&
+      !reference.annotationId &&
+      reference.text.trim(),
   );
 }
 
