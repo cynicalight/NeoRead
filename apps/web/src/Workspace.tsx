@@ -1001,6 +1001,7 @@ export function Workspace({
       setRightTab("ai");
       adapter?.clearSelection();
       setSelection(null);
+      requestAnimationFrame(() => composeInput.current?.focus());
     }
   };
   const send = async (
