@@ -124,6 +124,13 @@ func runContainer(ctx context.Context, sid *windows.SID, dir, tmp, command strin
 	if err != nil {
 		return -1, err
 	}
+	// CreateProcessW needs the LocalAppData base in an explicit environment
+	// block to redirect LOCALAPPDATA and TEMP/TMP into this profile's AC
+	// folder. Resolve it via the OS, not the caller's environment or settings.
+	localAppData, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+	if err != nil {
+		return -1, fmt.Errorf("resolve LocalAppData: %w", err)
+	}
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return -1, err
@@ -147,7 +154,11 @@ func runContainer(ctx context.Context, sid *windows.SID, dir, tmp, command strin
 	}
 	defer null.Close()
 	shell := filepath.Join(system, "cmd.exe")
-	env := []string{"ComSpec=" + shell, "HOME=" + tmp, "PATH=" + system, "PATHEXT=.COM;.EXE;.BAT;.CMD", "SystemRoot=" + win, "TEMP=" + tmp, "TMP=" + tmp, "USERPROFILE=" + tmp, "windir=" + win}
+	env := []string{
+		"ComSpec=" + shell, "HOME=" + tmp, "LOCALAPPDATA=" + localAppData,
+		"PATH=" + system, "PATHEXT=.COM;.EXE;.BAT;.CMD", "SystemRoot=" + win,
+		"TEMP=" + tmp, "TMP=" + tmp, "USERPROFILE=" + tmp, "windir=" + win,
+	}
 	block := utf16.Encode([]rune(strings.Join(env, "\x00") + "\x00\x00"))
 	exe, _ := windows.UTF16PtrFromString(shell)
 	cwd, _ := windows.UTF16PtrFromString(dir)

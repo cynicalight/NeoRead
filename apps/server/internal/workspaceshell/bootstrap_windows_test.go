@@ -24,7 +24,10 @@ func TestNativeAppContainerBootstrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	var output capture
-	status, err := runContainer(t.Context(), profile.sid, dir, tmp, `echo isolated>proof`, &output)
+	// The environment must be usable by a real child, including redirected
+	// profile storage. Do not print the user's profile path to CI.
+	status, err := runContainer(t.Context(), profile.sid, dir, tmp,
+		`if not defined LOCALAPPDATA exit /b 9 & echo isolated>"%TEMP%\neoread-proof" && type "%TEMP%\neoread-proof" >proof`, &output)
 	if err != nil || status != 0 {
 		t.Fatalf("LPAC bootstrap: exit=%d err=%v output=%q", status, err, output.data)
 	}
