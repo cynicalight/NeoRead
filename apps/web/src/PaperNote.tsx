@@ -19,7 +19,7 @@ import {
 import { annotationDigest } from "./notes-export";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { getPaperNote } from "./paper-note-state";
-import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
+import { NoteEditor } from "./NoteEditor";
 import { appendNoteMarkdown } from "./note-images";
 
 const statusLabels = () => ({
@@ -143,7 +143,7 @@ export function PaperNote({
     >
       <div className="paper-note">
         {active && !expanded && (
-          <PaperNoteRichEditor
+          <NoteEditor
             key={documentId}
             {...imageProps}
             body={body}
@@ -179,7 +179,6 @@ export function PaperNote({
                 </Button>
               </>
             }
-            toolbarPlacement="bottom"
           />
         )}
       </div>
@@ -188,7 +187,7 @@ export function PaperNote({
           <DialogTitle>{t("论文笔记")}</DialogTitle>
         </DialogHeader>
         {expanded && active && (
-          <PaperNoteRichEditor
+          <NoteEditor
             key={documentId}
             {...imageProps}
             body={body}
@@ -213,7 +212,6 @@ export function PaperNote({
                 </Button>
               </>
             }
-            toolbarPlacement="bottom"
           />
         )}
       </DialogContent>

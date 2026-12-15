@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import type { Annotation, ReaderAnnotationTarget } from "@neoread/core";
 import { api } from "@neoread/api";
+import { EditorView } from "@codemirror/view";
 import {
   AnnotationHoverCard,
   type AnnotationNoteEditor,
@@ -130,6 +131,20 @@ it("closes when reading scrolls so it cannot remain attached to an old position"
   expect(document.querySelector("[data-annotation-preview]")).toBeNull();
 });
 
+/** The live-preview editor inside the card, once its chunk has loaded. */
+const richInput = async () => {
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector("[data-annotation-preview] .cm-content"),
+      ).not.toBeNull(),
+    );
+  });
+  const content = document.querySelector<HTMLElement>(
+    "[data-annotation-preview] .cm-content",
+  )!;
+  return { content, view: EditorView.findFromDOM(content)! };
+};
 const editor = (value: string, initial = ""): AnnotationNoteEditor => ({
   anchor: target.anchor,
   documentId: "doc",
@@ -150,17 +165,14 @@ it("edits in the same card and keeps a typed draft on Escape only", async () => 
   const onSave = vi.mocked(draft.onSave);
   const onClose = vi.mocked(draft.onClose);
   await render(null, annotations, draft);
-  await act(async () =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")]
-      .find((b) => b.textContent === "源码")!
-      .click(),
-  );
-  const input = document.querySelector<HTMLTextAreaElement>(
-    "[data-annotation-preview] textarea",
-  )!;
-  expect(input.value).toBe("新批注");
-  console.log("ACTIVE", document.activeElement?.outerHTML.slice(0, 200));
+  const { content: input, view } = await richInput();
+  expect(view.state.doc.toString()).toBe("新批注");
   expect(document.activeElement).toBe(input);
+  expect(
+    [...document.querySelectorAll("button")].some(
+      (b) => b.textContent === "源码",
+    ),
+  ).toBe(false);
   await act(async () =>
     document.querySelector<HTMLButtonElement>('[aria-label="保存"]')!.click(),
   );
@@ -599,16 +611,11 @@ it("renders saved Markdown in the hover preview", async () => {
 it("focuses the rich editor and saves Markdown with the keyboard shortcut", async () => {
   const draft = editor("# 标题\n\n**内容**", "# 标题\n\n**内容**");
   await render(null, annotations, draft);
-  await act(async () => {
-    await vi.waitFor(() =>
-      expect(
-        document.querySelector(".ProseMirror[aria-label='编辑批注']"),
-      ).not.toBeNull(),
-    );
-  });
-  const rich = document.querySelector<HTMLElement>(".ProseMirror")!;
+  const { content: rich, view } = await richInput();
+  expect(rich.getAttribute("aria-label")).toBe("编辑批注");
   expect(document.activeElement).toBe(rich);
-  expect(rich.querySelector("h1")?.textContent).toBe("标题");
+  expect(view.state.doc.toString()).toBe("# 标题\n\n**内容**");
+  expect(rich.querySelector(".cm-note-h1")?.textContent).toBe("# 标题");
   expect(draft.onChange).not.toHaveBeenCalled();
   await act(async () =>
     rich.dispatchEvent(
@@ -634,22 +641,14 @@ it("focuses the rich editor and saves Markdown with the keyboard shortcut", asyn
   expect(draft.onSave).toHaveBeenCalledOnce();
 });
 
-it("preserves unsupported annotation content in editable source and reports its own fallback", async () => {
+it("edits unsupported annotation HTML as literal text without a fallback", async () => {
   const draft = editor("<section>保留原内容</section>");
   await render(null, annotations, draft);
-  await act(async () => {
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain("暂不支持的格式"),
-    );
-  });
-  const source = document.querySelector<HTMLTextAreaElement>("textarea")!;
-  expect(reportDiagnostic).toHaveBeenCalledWith({
-    level: "warn",
-    event: "annotation_note.editor.initialize_fallback",
-    detail: "unsupported_format",
-  });
-  expect(source.value).toBe(draft.value);
-  expect(source.disabled).toBe(false);
+  const { content, view } = await richInput();
+  expect(view.state.doc.toString()).toBe(draft.value);
+  expect(content.querySelector("section")).toBeNull();
+  expect(content.textContent).toContain("<section>保留原内容</section>");
+  expect(reportDiagnostic).not.toHaveBeenCalled();
   expect(draft.onChange).not.toHaveBeenCalled();
 });
 
@@ -708,14 +707,8 @@ it("keeps saving disabled until a pasted image is in the draft", async () => {
   vi.setSystemTime(new Date(2026, 10, 18, 9, 5, 7));
   const draft = editor("前后");
   await render(null, annotations, draft);
-  const sourceTab = [
-    ...document.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
-  ].find((tab) => tab.textContent === "源码")!;
-  await act(async () => sourceTab.click());
-  const input = document.querySelector<HTMLTextAreaElement>(
-    "[data-annotation-preview] textarea",
-  )!;
-  input.setSelectionRange(1, 1);
+  const { content: input, view } = await richInput();
+  await act(async () => view.dispatch({ selection: { anchor: 1 } }));
   const file = new File(["png"], "image.png", { type: "image/png" });
   const event = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", {

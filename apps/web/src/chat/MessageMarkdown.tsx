@@ -22,8 +22,6 @@ import {
   type ComponentProps,
 } from "react";
 import type { Components } from "react-markdown";
-import type { Root } from "mdast";
-import { visit } from "unist-util-visit";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
@@ -37,6 +35,7 @@ import {
 } from "../reading-links";
 import "./markdown.css";
 import { remarkLatex } from "./remark-latex";
+import { remarkNoteHtml } from "../note-editor/remark-note-html";
 import { useConversationCitations, remarkChatCitations } from "./citations";
 import { isNoteImagePath } from "@neoread/api";
 import { NoteImage } from "../NoteImage";
@@ -46,18 +45,9 @@ import { t } from "../i18n";
 const Code = lazy(() => import("./CodeBlock"));
 const MathFormula = lazy(() => import("./MathFormula"));
 const plugins = [remarkCjkFriendly, remarkGfm, remarkMath, remarkLatex];
-// Source-mode annotations can contain unsupported HTML. Keep it visible as
-// escaped text without enabling raw HTML rendering or changing stored Markdown.
-function remarkLiteralHtml() {
-  return (tree: Root) => {
-    visit(tree, "html", (node, index, parent) => {
-      if (parent && index !== undefined)
-        parent.children[index] = /^<br\s*\/?\s*>$/i.test(node.value.trim())
-          ? { type: "break" }
-          : { type: "text", value: node.value };
-    });
-  };
-}
+// Notes render their whitelisted color tags and `==highlight==`; any other
+// HTML stays visible as text, never raw HTML, and stored Markdown is unchanged.
+
 export const safeMarkdownURL = (url: string) =>
   /^(https?:\/\/|mailto:|#)/i.test(url)
     ? url.replace(/(?:[。，；！？]|%E3%80%82|%EF%BC%8C)+$/gi, "")
@@ -310,7 +300,9 @@ const StaticBlock = memo(function StaticBlock({
     () => ({
       remarkPlugins: [
         ...plugins,
-        ...(literalHtml ? [remarkLiteralHtml] : []),
+        // Notes: whitelisted color tags and `==highlight==` render; any other
+        // HTML stays visible as text, never raw HTML.
+        ...(literalHtml ? [remarkNoteHtml] : []),
         [remarkChatCitations, { sourceIds: evidence?.sourceIds, generating }],
         [remarkReadingCitations, { blockId: citationBlockId }],
       ],
@@ -401,7 +393,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   >(
     () => [
       ...plugins,
-      ...(literalHtml ? [remarkLiteralHtml] : []),
+      ...(literalHtml ? [remarkNoteHtml] : []),
       [remarkChatCitations, { sourceIds: evidence?.sourceIds, generating }],
     ],
     [evidence?.sourceIds, generating, literalHtml],

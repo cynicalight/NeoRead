@@ -4364,18 +4364,21 @@ textarea.paper-title-input {
   gap: 8px;
   padding-top: 4px;
 }
-.paper-notes-document p {
-  display: -webkit-box;
+/* The note renders as Markdown, clipped to about six lines until opened. */
+.paper-notes-note {
+  max-height: calc(13px * 1.65 * 6);
   overflow: hidden;
   font-size: 13px;
   line-height: 1.65;
-  white-space: pre-line;
   overflow-wrap: anywhere;
-  -webkit-line-clamp: 6;
-  -webkit-box-orient: vertical;
+  mask-image: linear-gradient(to bottom, #000 70%, transparent);
 }
-.paper-notes-document p[data-open="true"] {
-  display: block;
+.paper-notes-note[data-open="true"] {
+  max-height: none;
+  mask-image: none;
+}
+.paper-notes-note .message-markdown > :first-child {
+  margin-top: 0;
 }
 .paper-note-item {
   display: flex;
@@ -5099,15 +5102,9 @@ textarea.citation-preview {
   grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
 }
-:is(.paper-note, .paper-note-dialog) .paper-note-rich .ProseMirror,
+:is(.paper-note, .paper-note-dialog) .paper-note-rich .cm-content,
 :is(.paper-note, .paper-note-dialog) textarea.paper-note-editor-input {
   padding: 10px 14px;
-}
-:is(.paper-note, .paper-note-dialog)
-  .paper-note-rich
-  .ProseMirror
-  > :first-child {
-  margin-top: 0;
 }
 .paper-note-actions > .paper-note-status {
   margin-right: 8px;
@@ -5145,7 +5142,7 @@ textarea.citation-preview {
 .paper-note-editor-message {
   margin: 0;
 }
-/* Column flex lets the ProseMirror surface fill the box, so clicks below
+/* Column flex lets the editor surface fill the box, so clicks below
    the last line still land in the editor; % min-heights don't chain. */
 .paper-note-rich {
   display: flex;
@@ -5162,16 +5159,7 @@ textarea.citation-preview {
 .paper-note-rich[hidden] {
   display: none;
 }
-.paper-note-rich .ProseMirror {
-  flex: 1 0 auto;
-  padding: 20px 24px;
-  outline: none;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  line-height: 1.8;
-}
-.paper-note-rich > div,
-.paper-note-rich .milkdown {
+.paper-note-rich > .note-editor-mount {
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
@@ -5179,45 +5167,6 @@ textarea.citation-preview {
 .paper-note-rich:focus-within {
   border-color: var(--ring);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 18%, transparent);
-}
-.paper-note-rich [data-note-link] {
-  color: var(--primary);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.paper-note-rich li[data-item-type="task"] {
-  position: relative;
-  list-style: none;
-}
-.paper-note-rich li[data-item-type="task"] > input {
-  position: absolute;
-  top: 0.45em;
-  left: -1.4em;
-  accent-color: var(--primary);
-  cursor: pointer;
-}
-.paper-note-rich .ProseMirror-selectednode {
-  outline: 2px solid var(--ring);
-}
-.paper-note-rich table {
-  width: 100%;
-  border-collapse: collapse;
-}
-.paper-note-rich td,
-.paper-note-rich th {
-  padding: 6px 10px;
-  border: 1px solid var(--border);
-}
-.paper-note-rich .markdown-math.display {
-  overflow-x: auto;
-}
-.paper-note-rich .ProseMirror-separator,
-.paper-note-rich .ProseMirror-trailingBreak {
-  display: inline;
-}
-.paper-note-rich .ProseMirror-separator {
-  margin: 0;
-  border: 0;
 }
 textarea.paper-note-editor-input {
   flex: 1;
@@ -5268,10 +5217,6 @@ textarea.paper-note-editor-input {
   border-radius: 6px;
   box-shadow: 0 0 0 1px var(--border);
 }
-.note-image-node.ProseMirror-selectednode img {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
 :root:not([data-reduced-motion="true"]) {
   .paper-note-rich,
   .paper-note-editor-input {
@@ -5285,7 +5230,7 @@ textarea.paper-note-editor-input {
   .annotation-markdown-editor .paper-note-editor-input {
     animation: annotation-editor-enter 180ms cubic-bezier(0.2, 0, 0, 1);
   }
-  .paper-note-rich .ProseMirror {
+  .paper-note-rich .cm-content {
     animation: paper-note-content-enter 140ms ease-out;
   }
 }
@@ -5337,29 +5282,67 @@ textarea.paper-note-editor-input {
   textarea.paper-note-editor-input::-webkit-scrollbar {
   display: none;
 }
-.annotation-markdown-editor .paper-note-rich .ProseMirror,
+.annotation-markdown-editor .paper-note-rich .cm-content,
 .annotation-markdown-editor textarea.paper-note-editor-input {
   padding: 8px 10px;
   font-size: 13px;
   line-height: 1.7;
 }
-.annotation-markdown-editor .ProseMirror > :first-child,
 .note-card > .message-markdown > :first-child,
 [data-annotation-preview] .message-markdown > :first-child {
   margin-top: 0;
 }
-.annotation-markdown-editor .ProseMirror > :last-child,
 [data-annotation-preview] .message-markdown > :last-child {
   margin-bottom: 0;
 }
 
-.paper-note-rich [data-note-math] {
-  cursor: pointer;
-  border-radius: 3px;
+/* Note colors: the reader highlight palette, brighter in dark mode. Notes
+   store the hex; renderers map palette values to these tokens. */
+:root {
+  --note-yellow: #b98a1c;
+  --note-green: #3d9a5f;
+  --note-blue: #3b7fd0;
+  --note-red: #d2574d;
+  --note-mark-yellow: color-mix(in srgb, #e6b94c 38%, transparent);
+  --note-mark-green: color-mix(in srgb, #6cc58c 34%, transparent);
+  --note-mark-blue: color-mix(in srgb, #5b9fe8 30%, transparent);
+  --note-mark-red: color-mix(in srgb, #e8746b 30%, transparent);
 }
-.paper-note-rich [data-note-math]:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+.dark {
+  --note-yellow: #edc96a;
+  --note-green: #86d6a2;
+  --note-blue: #82b6ef;
+  --note-red: #f0958d;
+  --note-mark-yellow: color-mix(in srgb, #e6b94c 30%, transparent);
+  --note-mark-green: color-mix(in srgb, #6cc58c 28%, transparent);
+  --note-mark-blue: color-mix(in srgb, #5b9fe8 28%, transparent);
+  --note-mark-red: color-mix(in srgb, #e8746b 28%, transparent);
+}
+:is(.note-highlight, .cm-note-highlight) {
+  border-radius: 2px;
+  color: inherit;
+  background: var(--note-mark-yellow);
+}
+:is(.note-highlight, .cm-note-highlight)[data-note-color="green"] {
+  background: var(--note-mark-green);
+}
+:is(.note-highlight, .cm-note-highlight)[data-note-color="blue"] {
+  background: var(--note-mark-blue);
+}
+:is(.note-highlight, .cm-note-highlight)[data-note-color="red"] {
+  background: var(--note-mark-red);
+}
+:is(.note-color, .cm-note-color)[data-note-color="yellow"] {
+  color: var(--note-yellow);
+}
+:is(.note-color, .cm-note-color)[data-note-color="green"] {
+  color: var(--note-green);
+}
+:is(.note-color, .cm-note-color)[data-note-color="blue"] {
+  color: var(--note-blue);
+}
+:is(.note-color, .cm-note-color)[data-note-color="red"] {
+  color: var(--note-red);
 }
 /* Entering or leaving the reader: the library tray and the reader's centre
    tray morph into each other (see tray-transition.ts). Names exist only during the

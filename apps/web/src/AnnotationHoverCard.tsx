@@ -27,7 +27,7 @@ import {
   PopoverContent,
   PopoverTitle,
 } from "@neoread/ui/components/popover";
-import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
+import { NoteEditor } from "./NoteEditor";
 import { MessageMarkdown } from "./chat/MessageMarkdown";
 import {
   Tooltip,
@@ -914,7 +914,7 @@ export function AnnotationHoverCard({
                 }
               }}
             >
-              <PaperNoteRichEditor
+              <NoteEditor
                 documentId={editor.documentId}
                 body={editor.value}
                 disabled={editor.saving}
@@ -930,7 +930,7 @@ export function AnnotationHoverCard({
                 onChange={editor.onChange}
                 onUploadingChange={setUploading}
                 leading={grip}
-                toolbarPlacement="bottom"
+                compact
                 actions={
                   <>
                     {editor.kind === "question" && !editor.editing && (
