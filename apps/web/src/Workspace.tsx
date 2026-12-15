@@ -886,8 +886,14 @@ export function Workspace({
     setNoteAnchor(anchor);
     adapter?.clearSelection();
   };
-  const askAnnotationAI = (annotation: Annotation) => {
-    const quote = { text: annotation.quote, location: annotation.location };
+  const annotationQuote = (annotation: Annotation) => ({
+    text: annotation.quote,
+    location: annotation.location,
+  });
+  const askAnnotationAI = (annotation: Annotation) =>
+    void send(t("解释一下这段内容。"), [annotationQuote(annotation)]);
+  const quoteAnnotation = (annotation: Annotation) => {
+    const quote = annotationQuote(annotation);
     setQuotes((items) =>
       [
         ...items.filter(
@@ -2074,6 +2080,7 @@ export function Workspace({
                   editAnnotationNote(annotation, annotationTarget.anchor)
                 }
                 onAskAI={askAnnotationAI}
+                onQuote={quoteAnnotation}
                 onAnswer={(annotation) => void answerQuestion(annotation)}
                 onColor={(annotation, color) => void recolor(annotation, color)}
               />
