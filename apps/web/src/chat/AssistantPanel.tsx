@@ -72,27 +72,6 @@ function isSettled(
   );
 }
 
-function RunFooter({ run }: { run: ChatRun | undefined }) {
-  if (!isSettled(run)) return null;
-  const finished = new Date(run.finishedAt);
-  const seconds = Math.floor(
-    (finished.getTime() - Date.parse(run.startedAt)) / 1000,
-  );
-  if (!Number.isFinite(seconds) || seconds < 0) return null;
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const date = `${finished.getFullYear()}-${pad(finished.getMonth() + 1)}-${pad(finished.getDate())}`;
-  const time = `${pad(finished.getHours())}:${pad(finished.getMinutes())}:${pad(finished.getSeconds())}`;
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds / 60) % 60;
-  const duration = `${hours ? `${hours}h` : ""}${hours || minutes ? `${minutes}m` : ""}${seconds % 60}s`;
-  return (
-    <p className="chat-status mt-2 flex flex-wrap gap-x-2 tabular-nums">
-      <time dateTime={run.finishedAt}>{`${date} ${time}`}</time>
-      <span>Δ {duration}</span>
-    </p>
-  );
-}
-
 function UserMessageBubble({
   content,
   createdAt,
@@ -342,6 +321,7 @@ export function AssistantPanel({
                 (part) => part.kind === "reasoning" && !!part.text.trim(),
               ) &&
               !tools?.some((tool) => tool.status === "running");
+            // Settled turns show no time: neither in the actions nor below them.
             const timestamp =
               message?.createdAt && !isSettled(run)
                 ? new Date(message.createdAt)
@@ -466,7 +446,6 @@ export function AssistantPanel({
                   />
                 )}
                 {message && extras(message)}
-                {assistant && <RunFooter run={run} />}
               </div>
             );
             return (

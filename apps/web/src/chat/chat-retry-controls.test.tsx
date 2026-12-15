@@ -470,7 +470,7 @@ it("replaces continue with regenerate and preserves a binding rejection message"
 });
 
 it.each(["doc", ""])(
-  "keeps partial output and settled time without retry for a user-stopped chat (%j), including after reopening",
+  "keeps partial output without retry or a run time line for a user-stopped chat (%j), including after reopening",
   async (documentId) => {
     const startedAt = new Date(2026, 11, 7, 15, 29, 58).toISOString();
     const finishedAt = new Date(2026, 11, 7, 15, 37, 57).toISOString();
@@ -564,8 +564,9 @@ it.each(["doc", ""])(
       for (const label of ["继续", "重新生成", "恢复回答", "重新连接"])
         expect(button(label)).toBeUndefined();
       expect(host.textContent).not.toMatch(/已停止|回答已暂停|正在查询材料/);
-      expect(host.textContent).toContain("2026-12-07 15:37:57");
-      expect(host.textContent).toContain("Δ 7m59s");
+      // Settled turns show no completion time and duration line.
+      expect(host.textContent).not.toContain("2026-12-07 15:37:57");
+      expect(host.textContent).not.toContain("Δ");
     };
     session = new ChatSession(documentId, io);
     await session.load();
@@ -611,7 +612,6 @@ it.each(["doc", ""])(
     expect(reopenedAnswer.hasAttribute("data-message-id")).toBe(false);
     expect(reopenedAnswer.textContent).toContain("已核对原文");
     expect(reopenedAnswer.textContent).toContain("notes.txt");
-    expect(reopenedAnswer.textContent).toContain("Δ 7m59s");
     expect(io.resume).not.toHaveBeenCalled();
   },
 );
@@ -837,12 +837,8 @@ it("replays old Workbench output around multiple plain user supplements", async 
   expect(rows[5]).toBe(firstAnswer);
   expect(firstAnswer?.textContent).toContain("继续推进");
   expect(firstAnswer?.textContent).not.toContain("补充后的思考");
-  expect(original?.textContent).not.toContain("Δ");
-  expect(firstAnswer?.querySelector(`time[datetime="${finishedAt}"]`)?.textContent)
-    .toBe("2026-12-07 15:37:57");
-  expect(firstAnswer?.textContent).toContain("Δ 7m59s");
-  expect(host.querySelector('[data-message-id="second-answer"]')?.textContent)
-    .not.toContain("Δ");
+  expect(firstAnswer?.querySelector("time")).toBeNull();
+  expect(host.textContent).not.toContain("Δ");
 });
 
 it("shows inherited instructions before the saved fork answer without resuming the source run", async () => {
