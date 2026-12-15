@@ -20,7 +20,12 @@ import type { SyntaxNode } from "@lezer/common";
 import { isNoteImagePath } from "@neoread/api";
 import { t } from "../i18n";
 import { acquireNoteImage, type NoteImageRequest } from "../note-images";
-import { noteColorName, parseNoteTag, type NoteTag } from "./note-html";
+import {
+  isNoteLineBreak,
+  noteColorName,
+  parseNoteTag,
+  type NoteTag,
+} from "./note-html";
 import { renderNoteMath } from "./note-math";
 import type { NeoReadLinkTarget } from "@neoread/core";
 import { citationLink, type NoteCitationInfo } from "./note-citations";
@@ -140,6 +145,20 @@ class RuleWidget extends WidgetType {
   }
 }
 const rule = Decoration.replace({ widget: new RuleWidget() });
+
+/** `<br>` in older notes: a line break, as read-only rendering shows it. */
+class BreakWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM() {
+    const dom = document.createElement("span");
+    dom.className = "cm-note-break";
+    dom.append(document.createElement("br"));
+    return dom;
+  }
+}
+const lineBreak = Decoration.replace({ widget: new BreakWidget() });
 
 class MathWidget extends WidgetType {
   constructor(
@@ -528,8 +547,13 @@ export function livePreviewDecorations(
           if (!lineTouched(start, end)) out.push(rule.range(start, end));
           break;
         case "HTMLTag":
+          if (
+            isNoteLineBreak(state.doc.sliceString(start, end)) &&
+            !touches(start, end)
+          )
+            out.push(lineBreak.range(start, end));
           // Literal tags read as source; paired whitelisted ones were hidden.
-          out.push(muted.range(start, end));
+          else out.push(muted.range(start, end));
           break;
       }
     },

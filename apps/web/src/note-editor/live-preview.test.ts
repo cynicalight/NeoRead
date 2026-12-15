@@ -79,6 +79,29 @@ it("colors whitelisted span and mark pairs and the == highlight", () => {
   ]);
 });
 
+it("renders legacy <br> as a line break until the cursor touches it", () => {
+  const doc = "第一行<br>第二行<br />第三行 `<br>`";
+  const breaks = (cursor?: number) => {
+    let state = EditorState.create({ doc, extensions: [noteMarkdown] });
+    if (cursor !== undefined)
+      state = state.update({ selection: EditorSelection.cursor(cursor) }).state;
+    const out: string[] = [];
+    livePreviewDecorations(state, 0, doc.length, cursor !== undefined).between(
+      0,
+      doc.length,
+      (from, to, value) => {
+        const widget = (value.spec as { widget?: { toDOM: () => HTMLElement } })
+          .widget;
+        if (widget?.toDOM().querySelector("br")) out.push(doc.slice(from, to));
+      },
+    );
+    return out;
+  };
+  // Inline code keeps its `<br>` literal, as read-only rendering does.
+  expect(breaks()).toEqual(["<br>", "<br />"]);
+  expect(breaks(doc.indexOf("<br />") + 2)).toEqual(["<br>"]);
+});
+
 it("leaves unsafe, unpaired and cross-paragraph HTML literal", () => {
   const doc = [
     '<span onclick="x">a</span>',
