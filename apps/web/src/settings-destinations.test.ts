@@ -20,6 +20,14 @@ it("ranks blocks of a named tab after blocks that match the words", () => {
   expect(ids("阅读")).not.toContain("settings-agent-connection");
 });
 
+it("finds regrouped settings in their new tabs", () => {
+  expect(ids("划词")[0]).toBe("settings-annotation");
+  expect(ids("首语言")[0]).toBe("settings-primary-language");
+  expect(ids("表格显示列")).toEqual(["settings-library-display"]);
+  expect(ids("ocr")[0]).toBe("settings-ocr");
+  expect(ids("gpu")[0]).toBe("settings-gpu");
+});
+
 it("ignores blank queries and unknown words", () => {
   expect(searchSettingsDestinations("  ")).toEqual([]);
   expect(searchSettingsDestinations("量子隧穿")).toEqual([]);

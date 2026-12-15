@@ -126,7 +126,7 @@ export const settingsDestinations: SettingsDestination[] = [
       return t("书库", { context: "settings" });
     },
     keywords:
-      "library 主要模式 主库 论文库 图书库 默认 双语标题 标题 译名 作者 author 表格 table 列 column",
+      "library 主要模式 主库 论文库 图书库 默认 双语标题 标题 译名 作者 author 表格显示列 表格 table 列 column",
   },
   {
     id: "settings-annotation",
@@ -167,7 +167,7 @@ export const settingsDestinations: SettingsDestination[] = [
     get title() {
       return t("文档处理");
     },
-    keywords: "processing 公式 表格 识别 翻译 并发 concurrency ocr gpu",
+    keywords: "processing 公式 表格 识别 翻译 并发 concurrency",
   },
   {
     id: "settings-ocr",
