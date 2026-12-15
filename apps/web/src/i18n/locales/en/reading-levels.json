@@ -20,6 +20,8 @@
   "主题": "Topics",
   "分层阅读": "Reading levels",
   "AI 提炼": "AI insights",
+  "分层提炼": "Insights",
+  "跟随问答": "Use Q&A settings",
   "{{count}} / {{total}} 段": "{{count}} / {{total}} paragraphs",
   "本地摘录可离线阅读。开始后会分批将正文发送给已配置的文字模型，提炼要点并标出依据。": "Local excerpts work offline. Start to send the paper text in batches to your configured model for key points and supporting sentences.",
   "所有段落均已提炼，可随时展开核对原句": "All paragraphs are ready. Expand one to check its source.",

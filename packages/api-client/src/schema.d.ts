@@ -8392,6 +8392,16 @@ export interface components {
                     [key: string]: components["schemas"]["ReasoningEffort"];
                 };
             };
+            /** @description Paper insights model by provider. Empty follows the chat model and effort. */
+            readingLevelModels?: {
+                [key: string]: string;
+            };
+            /** @description Reasoning effort by provider and explicitly selected paper insights model. */
+            readingLevelEfforts?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["ReasoningEffort"];
+                };
+            };
             /** @description Image-input model by provider; used by the api agent only. Empty uses the recommended model that passed the vision check. */
             visionModels?: {
                 [key: string]: string;

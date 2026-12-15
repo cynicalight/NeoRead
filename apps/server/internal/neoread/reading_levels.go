@@ -48,6 +48,14 @@ func levelSources(m layoutManifest) map[string]string {
 	return sources
 }
 
+// Use the same text provider and capability checks for the budget and request.
+func (c AIConfig) readingLevelConfig() AIConfig {
+	if c.ReadingLevelModels[c.Primary] != "" {
+		c.Models, c.Efforts = c.ReadingLevelModels, c.ReadingLevelEfforts
+	}
+	return c
+}
+
 func (s *Server) readingLevels(w http.ResponseWriter, r *http.Request) {
 	id, lang := r.PathValue("id"), r.URL.Query().Get("lang")
 	if lang != "zh" && lang != "en" {
@@ -96,7 +104,8 @@ func (s *Server) readingLevels(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[p.BlockID] = true
 	}
-	service := s.generationService(s.aiConfig())
+	config := s.aiConfig().readingLevelConfig()
+	service := s.generationService(config)
 	if !service.connections[service.primary].VerifiedText && !service.connections["text-api"].VerifiedText {
 		fail(w, 409, "请先配置并测试文字模型")
 		return
@@ -106,7 +115,7 @@ func (s *Server) readingLevels(w http.ResponseWriter, r *http.Request) {
 		language = "English"
 	}
 	prompt := levelsPrompt + language + "\n" + jsonText(batch)
-	window, _ := s.overviewContextWindow(ctx)
+	window, _ := s.documentContextWindow(ctx, config)
 	if estimateDocumentTokens(prompt) > documentSourceBudget(window) {
 		fail(w, 413, "分段超出模型上下文")
 		return

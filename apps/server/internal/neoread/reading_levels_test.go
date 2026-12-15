@@ -12,6 +12,29 @@ import (
 	"testing"
 )
 
+func TestReadingLevelsModelChoice(t *testing.T) {
+	s, _, _ := translationFixture(t)
+	save := func(fields string) AIConfig {
+		t.Helper()
+		body := `{"primary":"api","models":{"api":"chat"},"efforts":{"api":{"chat":"high"}},"translationModels":{"api":"fast"}` + fields + "}"
+		if res := request(t, s, "PUT", "/api/ai/config", strings.NewReader(body)); res.Code != 200 {
+			t.Fatal(res.Code, res.Body.String())
+		}
+		return s.aiConfig()
+	}
+	check := func(config AIConfig, model, effort string) {
+		t.Helper()
+		choice := s.apiAgentAdapter(config.readingLevelConfig(), taskChat).text
+		if choice.model != model || choice.level != effort || config.Models["api"] != "chat" || config.TranslationModels["api"] != "fast" {
+			t.Fatal(choice)
+		}
+	}
+	check(save(""), "chat", "high")
+	check(save(`,"readingLevelModels":{"api":"paper"},"readingLevelEfforts":{"api":{"paper":"low"}}`), "paper", "low")
+	check(save(""), "paper", "low")
+	check(save(`,"readingLevelModels":{"api":""}`), "chat", "high")
+}
+
 func TestReadingLevelsVerifyEvidence(t *testing.T) {
 	paragraphs := []levelParagraph{{"p1-b1", []string{"First sentence. ", "Second sentence."}}}
 	valid := `{"items":[{"blockId":"p1-b1","role":"method","evidence":[2],"topic":"步骤","takeaway":"方法分两步。","reason":"进一步说明。"}]}`

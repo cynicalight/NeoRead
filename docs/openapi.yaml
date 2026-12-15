@@ -10227,6 +10227,23 @@
                             { "$ref": "#/components/schemas/ReasoningEffort" },
                         },
                     },
+                  "readingLevelModels":
+                    {
+                      "type": "object",
+                      "description": "Paper insights model by provider. Empty follows the chat model and effort.",
+                      "additionalProperties": { "type": "string" },
+                    },
+                  "readingLevelEfforts":
+                    {
+                      "type": "object",
+                      "description": "Reasoning effort by provider and explicitly selected paper insights model.",
+                      "additionalProperties":
+                        {
+                          "type": "object",
+                          "additionalProperties":
+                            { "$ref": "#/components/schemas/ReasoningEffort" },
+                        },
+                    },
                   "visionModels":
                     {
                       "type": "object",
