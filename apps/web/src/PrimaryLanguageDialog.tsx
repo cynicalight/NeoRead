@@ -7,10 +7,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@neoread/ui/components/dialog";
-import {
-  PrimaryLanguagePicker,
-  type PrimaryLanguage,
-} from "./PrimaryLanguagePicker";
+import { PrimaryLanguagePicker } from "./PrimaryLanguagePicker";
+import type { PrimaryLanguage } from "./primary-language";
 
 /**
  * Asked once, on the first launch after installing a version that knows the

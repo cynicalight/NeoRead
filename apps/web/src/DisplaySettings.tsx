@@ -22,7 +22,7 @@ import {
   visibleColumns,
 } from "./papers/columns";
 import { choosePrimaryLanguage } from "./neoread-settings";
-import { PrimaryLanguagePicker } from "./PrimaryLanguagePicker";
+import { primaryLanguageLabels, primaryLanguages } from "./primary-language";
 import {
   libraryMode,
   primaryLibraryMode,
@@ -121,19 +121,37 @@ export function DisplaySettings() {
         data-settings-block
       >
         <h3 className="text-sm font-medium">{t("语言")}</h3>
-        <div className="space-y-3">
-          <div className="text-sm">
-            <span>{t("首语言")}</span>
-            <p className="text-xs text-muted-foreground">
+        <div className="flex items-center justify-between gap-3 text-sm">
+          <div className="min-w-0">
+            <span id="primary-language-label">{t("首语言")}</span>
+            <p
+              id="primary-language-description"
+              className="text-xs text-muted-foreground"
+            >
               {t(
                 "界面也使用首语言显示。与首语言相同的文档不会翻译，也只保留原文和重排。",
               )}
             </p>
           </div>
-          <PrimaryLanguagePicker
+          <Tabs
+            className="shrink-0"
             value={theme.primaryLanguage === "en" ? "en" : "zh"}
-            onChange={choosePrimaryLanguage}
-          />
+            onValueChange={(value: unknown) => {
+              if (value === "zh" || value === "en")
+                choosePrimaryLanguage(value);
+            }}
+          >
+            <TabsList
+              aria-labelledby="primary-language-label"
+              aria-describedby="primary-language-description"
+            >
+              {primaryLanguages.map((code) => (
+                <TabsTrigger key={code} value={code}>
+                  {primaryLanguageLabels[code]}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
         </div>
       </section>
       <section
