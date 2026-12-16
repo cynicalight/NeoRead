@@ -53,6 +53,7 @@ import { startUpdateService } from "./update-service";
 import { devIsolation } from "./dev-isolation";
 import { documentArguments, documentFile } from "./open-files";
 import { ChatFileError, chatFileRegistry } from "./chat-files";
+import { paperAttachmentFiles } from "./paper-attachment-files";
 import {
   migrateReaderData,
   detectReaderMigration,
@@ -1289,6 +1290,37 @@ app
         throw error;
       }
     });
+    const paperFiles = paperAttachmentFiles(
+      join(app.getPath("userData"), "attachment-cache"),
+      (path) =>
+        fetch(serverURL + path, {
+          headers: { Authorization: `Bearer ${serverToken}` },
+        }),
+      (path) => shell.openPath(path),
+    );
+    ipcMain.handle(
+      "neoread:paper-attachment-open",
+      async (event, documentId: unknown, attachmentId: unknown) => {
+        if (
+          event.sender !== window?.webContents ||
+          event.senderFrame !== window.webContents.mainFrame
+        )
+          throw new Error("Invalid sender");
+        try {
+          return await paperFiles.open(documentId, attachmentId);
+        } catch (error) {
+          // Record only the failure kind; paths and names stay out of the logs.
+          const reason = error instanceof ChatFileError ? error.code : "error";
+          diagnostics?.logs.record("desktop", {
+            level:
+              reason === "open_failed" || reason === "error" ? "error" : "warn",
+            event: "paper.attachment.open_failed",
+            detail: `reason=${reason}`,
+          });
+          throw error;
+        }
+      },
+    );
     ipcMain.handle("neoread:take-links", (event) => {
       if (
         event.sender !== window?.webContents ||

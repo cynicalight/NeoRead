@@ -137,6 +137,11 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
   chatFilesKnown: (ids: string[]): Promise<boolean[]> =>
     ipcRenderer.invoke("neoread:chat-file-known", ids),
   openChatFile: (id: string) => proxyRequest("neoread:chat-file-open", id),
+  openPaperAttachment: (
+    documentId: string,
+    attachmentId: string,
+  ): Promise<"opened" | "unsupported"> =>
+    proxyRequest("neoread:paper-attachment-open", documentId, attachmentId),
   openExternal: (url: string) =>
     ipcRenderer.invoke("neoread:open-external", url),
   onOpenLink: (callback: (target: unknown) => void) => {

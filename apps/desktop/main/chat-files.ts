@@ -3,7 +3,7 @@ import { basename, dirname, extname, isAbsolute } from "node:path";
 
 // The chat composer accepts only these types. Anything else, including
 // executables and scripts, is never handed to the operating system.
-const openableTypes = new Set([
+export const chatOpenableTypes = new Set([
   ".png",
   ".jpg",
   ".jpeg",
@@ -75,7 +75,7 @@ export function chatFileRegistry(
         !ids.every((id) => typeof id === "string" && attachmentId.test(id)) ||
         typeof path !== "string" ||
         !isAbsolute(path) ||
-        !openableTypes.has(extname(path).toLowerCase())
+        !chatOpenableTypes.has(extname(path).toLowerCase())
       )
         return;
       const map = await load();
@@ -115,24 +115,33 @@ export function chatFileRegistry(
           "这个附件没有记录本机文件位置，无法用系统软件打开。",
           "unknown",
         );
-      const name = basename(path);
-      if (!openableTypes.has(extname(path).toLowerCase()))
-        throw new ChatFileError(
-          `不支持用系统软件打开这类文件：${name}`,
-          "unsupported",
-        );
-      const info = await stat(path).catch(() => undefined);
-      if (!info?.isFile())
-        throw new ChatFileError(
-          `找不到附件文件，可能已被删除或移动：${name}`,
-          "missing",
-        );
-      const error = await openPath(path);
-      if (error)
-        throw new ChatFileError(
-          `无法打开附件：${name}（${error}）`,
-          "open_failed",
-        );
+      await openLocalFile(path, openPath, chatOpenableTypes);
     },
   };
+}
+
+/**
+ * Hands an absolute path to the operating system's default app, after the
+ * same checks for every caller: an allowed type, and a file that still exists.
+ */
+export async function openLocalFile(
+  path: string,
+  openPath: (path: string) => Promise<string>,
+  types: ReadonlySet<string>,
+) {
+  const name = basename(path);
+  if (!isAbsolute(path) || !types.has(extname(path).toLowerCase()))
+    throw new ChatFileError(
+      `不支持用系统软件打开这类文件：${name}`,
+      "unsupported",
+    );
+  const info = await stat(path).catch(() => undefined);
+  if (!info?.isFile())
+    throw new ChatFileError(
+      `找不到附件文件，可能已被删除或移动：${name}`,
+      "missing",
+    );
+  const error = await openPath(path);
+  if (error)
+    throw new ChatFileError(`无法打开附件：${name}（${error}）`, "open_failed");
 }

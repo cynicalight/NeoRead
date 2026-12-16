@@ -44,10 +44,12 @@ import { refreshLibrary } from "../store";
 import {
   attachmentPreviewKind,
   attachmentSize,
+  canOpenWithSystem,
   downloadAttachment,
   forgetAttachment,
   loadAttachments,
   openAttachment,
+  openAttachmentFile,
   putAttachment,
   uploadAttachments,
   useAttachments,
@@ -256,12 +258,16 @@ export function PaperAttachments({
       if (mounted.current) setBusy(false);
     }
   };
-  const download = async (item: PaperAttachment) => {
+  const download = (item: PaperAttachment) =>
+    run(() => downloadAttachment(item));
+  const openFile = (item: PaperAttachment) =>
+    run(() => openAttachmentFile(item));
+  const run = async (task: () => Promise<void>) => {
     if (operation.current) return;
     operation.current = true;
     setBusy(true);
     try {
-      await downloadAttachment(item);
+      await task();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -379,7 +385,9 @@ export function PaperAttachments({
                       ? t("打开链接")
                       : attachmentPreviewKind(item)
                         ? t("预览附件")
-                        : t("下载附件"),
+                        : canOpenWithSystem()
+                          ? t("用默认应用打开附件")
+                          : t("下载附件"),
                   title: item.title,
                 })}
                 onClick={() => openAttachment(doc, item)}
@@ -421,14 +429,25 @@ export function PaperAttachments({
                       ? t("打开链接")
                       : attachmentPreviewKind(item)
                         ? t("预览")
-                        : t("下载文件")}
+                        : canOpenWithSystem()
+                          ? t("用默认应用打开")
+                          : t("下载文件")}
                   </DropdownMenuItem>
-                  {item.kind === "file" && attachmentPreviewKind(item) && (
-                    <DropdownMenuItem onClick={() => void download(item)}>
-                      <Download />
-                      {t("下载文件")}
-                    </DropdownMenuItem>
-                  )}
+                  {item.kind === "file" &&
+                    attachmentPreviewKind(item) &&
+                    canOpenWithSystem() && (
+                      <DropdownMenuItem onClick={() => void openFile(item)}>
+                        <ExternalLink />
+                        {t("用默认应用打开")}
+                      </DropdownMenuItem>
+                    )}
+                  {item.kind === "file" &&
+                    (attachmentPreviewKind(item) || canOpenWithSystem()) && (
+                      <DropdownMenuItem onClick={() => void download(item)}>
+                        <Download />
+                        {t("下载文件")}
+                      </DropdownMenuItem>
+                    )}
                   <DropdownMenuItem onClick={() => edit(item)}>
                     <Pencil />
                     {t("重命名")}

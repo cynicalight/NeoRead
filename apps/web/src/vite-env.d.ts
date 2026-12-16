@@ -69,6 +69,10 @@ interface Window {
     rememberChatFile?: (ids: string[], file: File) => Promise<void>;
     chatFilesKnown?: (ids: string[]) => Promise<boolean[]>;
     openChatFile?: (id: string) => Promise<void>;
+    openPaperAttachment?: (
+      documentId: string,
+      attachmentId: string,
+    ) => Promise<"opened" | "unsupported">;
     openExternal: (url: string) => Promise<void>;
     focusWindow?: () => Promise<void>;
     setCitationVisible?: (visible: boolean) => Promise<void>;
