@@ -233,11 +233,8 @@ export function WorkbenchComposer({
               !draft.prompt
             ) {
               event.preventDefault();
-              onChange({
-                ...draft,
-                prompt: suggestion.title,
-                documentIds: [],
-              });
+              // Documents picked with @ stay; the suggestion only fills the text.
+              onChange({ ...draft, prompt: suggestion.title });
               return;
             }
             if (
