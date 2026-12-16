@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -267,7 +266,7 @@ func (s *Server) retryFailedTextForNewAgent() {
 	rows, err := s.Store.DB.Query(`SELECT p.document_id FROM document_processing p JOIN documents d ON d.id=p.document_id
 WHERE json_extract(p.body,'$.enabled')=1 AND d.type='pdf' AND d.library='papers' AND d.deleted_at=''`)
 	if err != nil {
-		log.Printf("cannot read translations to retry: %v", err)
+		s.diagnosticEvent(slog.LevelError, "translation.failed_requeue_error", "reasonCode", "agent_changed", "errorCode", "storage")
 		return
 	}
 	var ids []string
@@ -280,11 +279,11 @@ WHERE json_extract(p.body,'$.enabled')=1 AND d.type='pdf' AND d.library='papers'
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		log.Printf("cannot read translations to retry: %v", err)
+		s.diagnosticEvent(slog.LevelError, "translation.failed_requeue_error", "reasonCode", "agent_changed", "errorCode", "storage")
 	}
 	for _, id := range ids {
 		if err = s.requeueFailedText(id); err != nil {
-			log.Printf("cannot retry failed translations of %s: %v", id, err)
+			s.diagnosticEvent(slog.LevelError, "translation.failed_requeue_error", "documentId", id, "reasonCode", "agent_changed", "errorCode", "storage")
 		}
 	}
 }
@@ -301,9 +300,23 @@ func (s *Server) requeueFailedText(documentID string) error {
 	if err != nil || !p.Enabled {
 		return err
 	}
+	count, err := s.requeueFailedRows(documentID, m)
+	if err != nil || count == 0 {
+		return err
+	}
+	if p.Phase == "ready" {
+		p.Phase = "translating"
+	}
+	p.Status, p.Detail = "queued", "等待继续处理"
+	p.queueTranslation = true
+	return s.Store.saveProcessing(p)
+}
+
+// requeueFailedRows returns failed text rows to pending. Callers hold processingMu.
+func (s *Server) requeueFailedRows(documentID string, m translationInput) (int, error) {
 	items, err := s.textTranslations(documentID, m)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	count := 0
 	for _, t := range items {
@@ -312,20 +325,14 @@ func (s *Server) requeueFailedText(documentID string) error {
 		}
 		t.Status, t.Error = "pending", ""
 		if err = s.saveTranslation(documentID, t); err != nil {
-			return err
+			return count, err
 		}
 		count++
 	}
-	if count == 0 {
-		return nil
+	if count > 0 {
+		s.diagnosticEvent(slog.LevelInfo, "translation.failed_requeued", "documentId", documentID, "count", count, "reasonCode", "agent_changed")
 	}
-	s.diagnosticEvent(slog.LevelInfo, "translation.failed_requeued", "documentId", documentID, "count", count, "reasonCode", "agent_changed")
-	if p.Phase == "ready" {
-		p.Phase = "translating"
-	}
-	p.Status, p.Detail = "queued", "等待继续处理"
-	p.queueTranslation = true
-	return s.Store.saveProcessing(p)
+	return count, nil
 }
 
 func (s *Server) saveTranslation(documentID string, t TranslationBlock, source ...translationInput) error {

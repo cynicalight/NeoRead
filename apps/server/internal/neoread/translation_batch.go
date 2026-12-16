@@ -529,6 +529,7 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 		if len(batches) == 0 {
 			return nil
 		}
+		primary := s.aiConfig().Primary
 		config, waiting, err := s.translationAgentConfig(p, options)
 		if err != nil || waiting {
 			return err
@@ -595,6 +596,16 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 		for failure := range failures {
 			if failure != nil {
 				return failure
+			}
+		}
+		// The user switched primary agents while this round still ran on the
+		// previous one: its failures landed after the switch's requeue.
+		if s.aiConfig().Primary != primary {
+			s.processingMu.Lock()
+			_, err = s.requeueFailedRows(p.DocumentID, m)
+			s.processingMu.Unlock()
+			if err != nil {
+				return err
 			}
 		}
 	}

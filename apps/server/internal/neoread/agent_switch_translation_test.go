@@ -1,7 +1,11 @@
 package neoread
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -96,5 +100,45 @@ func TestTextAndImageReadinessShareRouting(t *testing.T) {
 	none := AIConfig{Models: map[string]string{}, Capabilities: map[string]Capability{}}
 	if s.translationAgentReady(none) || s.formulaAgentReady(none) {
 		t.Fatal("missing primary agent treated as ready")
+	}
+}
+
+// A round already running on the previous agent can fail its paragraphs after
+// the switch's own requeue; the same run hands them to the new agent.
+func TestRoundFailingAfterAgentSwitchRetriesWithNewAgent(t *testing.T) {
+	s, p, m := translationFixture(t)
+	var calls atomic.Int32
+	var switched AIConfig
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			if err := s.writeAIConfig(switched); err != nil {
+				t.Error(err)
+			}
+			http.Error(w, "upstream unavailable", http.StatusBadGateway)
+			return
+		}
+		writeAPIReply(w, translationLine(m.Blocks[0])+translationLine(m.Blocks[1]))
+	}))
+	defer provider.Close()
+	config := func(primary string) AIConfig {
+		c := AIConfig{Primary: primary, Models: map[string]string{}, TextAPI: APIConnection{URL: provider.URL, Model: "fallback"}, Capabilities: map[string]Capability{}}
+		c.Capabilities["text-api"] = Capability{Text: true, Fingerprint: configPrint(c, "text-api")}
+		return c
+	}
+	switched = config("claude")
+	if err := s.writeAIConfig(config("codex")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.processTranslation(context.Background(), &p); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.textTranslations("doc", m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.Status != "complete" {
+			t.Fatalf("paragraph failed by the previous agent was not retried: calls=%d %+v", calls.Load(), item)
+		}
 	}
 }
