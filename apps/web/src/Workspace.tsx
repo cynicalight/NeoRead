@@ -932,6 +932,7 @@ export function Workspace({
   }, [annotationToolbarShown, setAnnotationTool]);
   const selectionInput = useRef<ReturnType<typeof trackSelectionInput>>(null);
   const repeatedSelection = useMemo(() => repeatedSelections(), []);
+  const pendingToolSelection = useRef<ReaderSelection | null>(null);
   useEffect(() => {
     if (!active) return;
     const input = trackSelectionInput();
@@ -994,8 +995,17 @@ export function Workspace({
       annotationTool !== "select" &&
       selectionInput.current?.pointer
     ) {
-      if (!repeatedSelection(next, selectionInput.current.gesture))
-        applyTool(next);
+      if (repeatedSelection(next, selectionInput.current.gesture)) return;
+      // Apply once the release has been handled: a double click in EPUB
+      // widens the word to its sentence in the dblclick that follows.
+      pendingToolSelection.current = next;
+      window.setTimeout(() => {
+        const value = pendingToolSelection.current;
+        pendingToolSelection.current = null;
+        if (!value) return;
+        selectionClipboard.selection(value);
+        applyTool(value);
+      });
       return;
     }
     if (next) {

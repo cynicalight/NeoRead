@@ -855,14 +855,19 @@ it("marks pointer selections with the chosen annotation tool without the selecti
   expect(tool("高亮").getAttribute("aria-pressed")).toBe("true");
 
   // Two quick drags both save, one after the other; a repeated report of
-  // the same drag does not save twice.
+  // the same drag does not save twice, and a word widened to its sentence by
+  // a double click saves the sentence.
   pointer();
   await act(async () => panels.reader!.events.selection(selected("one", 1)));
   await act(async () => panels.reader!.events.selection(selected("one", 1)));
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(1));
   pointer();
-  await act(async () => panels.reader!.events.selection(selected("two", 2)));
+  await act(async () => {
+    panels.reader!.events.selection(selected("tw", 2));
+    panels.reader!.events.selection(selected("two", 2));
+  });
   expect(selectionBar()).toBeNull();
-  expect(clearSelection).toHaveBeenCalled();
+  await vi.waitFor(() => expect(clearSelection).toHaveBeenCalledTimes(2));
   expect(api.annotate).toHaveBeenCalledTimes(1);
   await act(async () => pending[0]?.());
   await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(2));
