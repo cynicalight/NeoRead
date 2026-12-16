@@ -382,7 +382,6 @@ export function PaperLevelsView({
               onPointerEnter={comparing ? () => onCompare(id) : undefined}
               onFocus={comparing ? () => onCompare(id) : undefined}
               onClickCapture={comparing ? () => onCompare(id) : undefined}
-              className={marked ? "translation-annotated" : ""}
             >
               {collapsible && group === id && (
                 <Button

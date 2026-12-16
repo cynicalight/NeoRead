@@ -50,6 +50,7 @@ import type {
   DocumentLocation,
   LibraryResourceRef,
   Annotation,
+  AnnotationCard,
   SearchResult,
   Provider,
   Message,
@@ -934,6 +935,24 @@ export const api = {
       {
         method: "PATCH",
         body: JSON.stringify(patch),
+      },
+    ),
+  /**
+   * Replaces an annotation's note card; null clears it. Card moves are layout,
+   * not edits, so they skip the undo session.
+   */
+  updateAnnotationCard: (
+    id: string,
+    annotation: string,
+    card: AnnotationCard | null,
+    signal?: AbortSignal,
+  ) =>
+    request<Annotation>(
+      `/api/documents/${encodeURIComponent(id)}/annotations/${encodeURIComponent(annotation)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ card }),
+        signal,
       },
     ),
   documentNote: (id: string) =>

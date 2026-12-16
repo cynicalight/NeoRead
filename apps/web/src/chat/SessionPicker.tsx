@@ -152,7 +152,7 @@ export function SessionPicker({
                   ) : null}
                   {s.id === current?.id && s.latestRun?.status !== "running" ? (
                     <Check
-                      className="size-4 text-foreground"
+                      className="size-4 text-picked!"
                       aria-label={t("当前会话")}
                     />
                   ) : null}

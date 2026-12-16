@@ -2437,12 +2437,11 @@ const cli = scene({
   },
 });
 
-// Reading interaction settings, in the same order as the real settings panel.
+// Selection settings switches, in the same order as the real settings panel.
 const interactionLabels = () => [
+  t("右键弹出划词浮窗"),
   t("自动复制选中文字"),
-  t("悬停时对照原文和译文"),
-  t("原文重排显示"),
-  t("点击段落聚焦"),
+  t("始终显示批注浮窗"),
 ];
 const interactionY = (i: number) => D.y + 130 + i * 44;
 const interactionToggle = (i: number): Rect => ({
@@ -2457,10 +2456,10 @@ function readingSettings(f: Frame, active: number) {
     const { p, c } = f;
     settingsFrame(f);
     tabs(f, settingsTabs, ["Agent", t("显示"), t("阅读"), t("论文库")], 2);
-    p.text(t("阅读交互"), D.x + 22, D.y + 99, { size: 12, weight: 600 });
+    p.text(t("划词与批注"), D.x + 22, D.y + 99, { size: 12, weight: 600 });
     interactionLabels().forEach((label, i) => {
       const r = interactionToggle(i);
-      const on = i === active ? f.progress("on", 220) : i === 1 ? 0 : 1;
+      const on = i === active ? f.progress("on", 220) : i === 2 ? 1 : 0;
       p.text(label, D.x + 22, interactionY(i), { size: 11.5 });
       p.box(r, { fill: c.input, radius: 8 });
       p.alpha(on, () => p.box(r, { fill: c.primary, radius: 8 }));
@@ -2596,7 +2595,7 @@ const autoCopy = scene({
   still: "copied",
   script: script({ x: 470, y: 360 })
     .wait(500)
-    .move(interactionToggle(0), 800)
+    .move(interactionToggle(1), 800)
     .click("on")
     .wait(600)
     .move(settingsClose, 600)
@@ -2622,7 +2621,7 @@ const autoCopy = scene({
     lines.forEach((line, i) => p.text(line, textX, lineY(i), { size: 11.5 }));
     assistantSide(f);
     sideHint(f);
-    readingSettings(f, 0);
+    readingSettings(f, 1);
     toast(
       f,
       t("已复制"),

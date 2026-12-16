@@ -66,6 +66,7 @@ import { useStableHandlers } from "./useStableHandlers";
 import { figureNotes } from "../readers/figure-notes";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
+import { epubOrderKey } from "../readers/card-blocks";
 
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
@@ -331,6 +332,10 @@ export function EPUBReadingView({
         node.className = "epub-reflow-translation";
         node.dataset.translationBlock = block.id;
         node.dataset.reflowBlock = block.id;
+        // A mixed container's runs are siblings of this node, not its
+        // parents, so it carries the paragraph's order itself.
+        if (block.location.order)
+          node.dataset.epubOrder = epubOrderKey(block.location.order);
         if (anchor.matches("[data-epub-run]"))
           Array.from(container!.querySelectorAll(`[data-epub-run=${id}]`))
             .at(-1)!
@@ -1356,6 +1361,9 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
       data-block-kind={block.image ? "image" : "text"}
       data-label={block.label}
       data-chapter={block.location.href}
+      data-epub-order={
+        block.location.order ? epubOrderKey(block.location.order) : undefined
+      }
       data-focused={focused || undefined}
       aria-current={focused || undefined}
       tabIndex={0}
