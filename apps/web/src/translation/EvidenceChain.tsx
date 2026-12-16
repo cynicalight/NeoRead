@@ -1,4 +1,4 @@
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -153,6 +153,11 @@ export function EvidenceChain({
   const adjacent = neighbours.get(focus) ?? [];
   const picked = edges[selection?.edge ?? -1];
   const active = adjacent.includes(picked) ? picked : adjacent[0];
+  useEffect(() => {
+    if (!active || !onPreview) return;
+    const citation = active.from.point === focus ? active.from : active.to;
+    onPreview(citation.block.id);
+  }, [active, focus, onPreview]);
   const choose = (point: Point, edge?: Edge) => {
     const next = {
       focus: point.id,

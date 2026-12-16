@@ -3244,11 +3244,14 @@ it("moves through all cached links and returns to the selected map point", async
   await click("思维导图");
   await click("证据链");
   expect(host.querySelectorAll(".chain-peer")).toHaveLength(2);
+  await click("对照原文");
+  expect(adapter.hoverBlock).toHaveBeenCalledWith("p1-b2");
   await click("下一条关联");
   expect(host.querySelector(".chain-reason")?.textContent).toContain(
     "复现结果",
   );
   await click("以另一端为中心");
+  expect(adapter.hoverBlock).toHaveBeenCalledWith("p1-b3");
   await click("在智能导图中查看");
   expect(host.querySelector(".map-link-preview")?.textContent).toContain(
     "复现结果",
