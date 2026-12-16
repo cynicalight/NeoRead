@@ -283,6 +283,7 @@
   "正文不完整": "Incomplete text",
   "暂时无法同步进度": "Can't sync progress right now",
   "需要先设置 AI": "Set up AI first",
+  "没有可识别的文字，请开启 OCR": "No recognizable text. Turn on OCR.",
   "离线": "Offline",
   "识别失败": "Recognition failed",
   "打开图书或重启应用后会重新识别": "It will be recognized again after you reopen the book or restart the app",

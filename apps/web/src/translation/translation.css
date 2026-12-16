@@ -91,6 +91,16 @@
   background: var(--pdf-dark-paper);
   color: var(--pdf-dark-ink);
 }
+.translation-no-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  margin: 0 0 1.25em;
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
 .translation-document section {
   position: relative;
   margin: 0 0 1.25em;

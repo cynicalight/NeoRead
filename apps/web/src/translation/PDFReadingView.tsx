@@ -101,6 +101,8 @@ import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
 import { t } from "../i18n";
 import { waitsForAgent } from "../agent-wait-request";
+import { openOCRSettings } from "../ocr";
+import { lacksReadableText } from "./readable-text";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
 const noTranslations: TranslationBlock[] = [];
@@ -1435,6 +1437,11 @@ export function PDFReadingView({
   const paused =
     processing?.enabled === false || processing?.status === "paused";
   const waiting = waitsForAgent(processing);
+  // Blocks from an older layout must not judge the new one.
+  const noText =
+    doc.library !== "books" &&
+    blockLayout.layoutRevision === layoutRevision &&
+    lacksReadableText(blocks, processing);
   return (
     <div
       className="pdf-reading"
@@ -1658,12 +1665,21 @@ export function PDFReadingView({
               }}
             >
               {!sourceOnly && error && <p role="alert">{error}</p>}
-              {!visibleBlocks.length && (
-                <p role="status">
-                  {doc.library === "books" && !reflow
-                    ? t("还没有译文，点上方按钮开始翻译。")
-                    : t("正在识别正文，完成后会显示在这里。")}
+              {noText ? (
+                <p role="status" className="translation-no-text">
+                  {t("没有可识别的文字，请开启 OCR")}
+                  <Button variant="link" size="sm" onClick={openOCRSettings}>
+                    {t("文字识别设置")}
+                  </Button>
                 </p>
+              ) : (
+                !visibleBlocks.length && (
+                  <p role="status">
+                    {doc.library === "books" && !reflow
+                      ? t("还没有译文，点上方按钮开始翻译。")
+                      : t("正在识别正文，完成后会显示在这里。")}
+                  </p>
+                )
               )}
               {visibleBlocks.map((block) => (
                 <PDFTranslationRow
