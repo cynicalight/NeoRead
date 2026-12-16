@@ -273,25 +273,14 @@ func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T)
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
+	instantTranslationRetries(t)
 	if err := s.settleTranslations(context.Background(), &p, m); err != nil {
 		t.Fatalf("individual failure interrupted processing: %v", err)
 	}
+	// The disconnect is retried automatically for the unfinished row only.
 	items, _ := s.translations("doc", m)
-	if items[0].Status != "complete" || items[1].Status != "failed" {
-		t.Fatalf("partial progress lost: %+v", items)
-	}
-	p.Status = "failed"
-	_ = s.Store.saveProcessing(p)
-	if res := request(t, s, "POST", "/api/documents/doc/translations", strings.NewReader(`{"blockId":"p1-b2"}`)); res.Code != 202 {
-		t.Fatal(res.Body.String())
-	}
-	configureTranslationTest(t, s, provider.URL)
-	if err := s.settleTranslations(context.Background(), &p, m); err != nil {
-		t.Fatal(err)
-	}
-	items, _ = s.translations("doc", m)
 	if calls.Load() != 2 || items[0].Status != "complete" || items[1].Status != "complete" {
-		t.Fatal("resume failed")
+		t.Fatalf("truncated row not retried: calls=%d %+v", calls.Load(), items)
 	}
 }
 func TestTranslateBatchUsesBatchDeadline(t *testing.T) {

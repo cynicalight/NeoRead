@@ -34,6 +34,23 @@ func piDiagnosticEnum(value string, allowed ...string) string {
 	return "unrecognized"
 }
 
+const piNetworkMessage = "网络连接中断，请检查网络/代理后重试"
+
+// interrupted reports a lost connection rather than a provider rejection: the
+// request got no response (fetch_failed, with or without a transport code), or
+// an accepted stream stopped before the provider sent a terminal status or an
+// error of its own. The worker reports both without an error code, so they are
+// recognized from the closed diagnostic fields.
+func (d piFailureDiagnostics) interrupted() bool {
+	if d.ReasonCode == "fetch_failed" {
+		return true
+	}
+	return d.Phase == "provider_stream" && d.ReasonCode == "provider_error" &&
+		(d.ProviderErrorCode == "" || d.ProviderErrorCode == "none") &&
+		d.ProviderEvent != "error" && d.ProviderEvent != "response.failed" &&
+		(d.ProviderStatus == "" || d.ProviderStatus == "none" || d.ProviderStatus == "in_progress" || d.ProviderStatus == "queued")
+}
+
 // piUpstreamMessage names the upstream status only; provider bodies stay out.
 func piUpstreamMessage(status int) string {
 	switch {

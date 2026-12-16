@@ -332,10 +332,13 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			case ErrorTimeout:
 				return piEvent{}, generationError(ErrorTimeout, "模型请求超时")
 			case ErrorNetwork:
-				return piEvent{}, generationError(ErrorNetwork, "无法连接模型服务")
+				return piEvent{}, generationError(ErrorNetwork, piNetworkMessage)
 			case ErrorUpstream:
 				return piEvent{}, generationError(ErrorUpstream, piUpstreamMessage(failure.UpstreamStatus))
 			default:
+				if failure.interrupted() {
+					return piEvent{}, generationError(ErrorNetwork, piNetworkMessage)
+				}
 				return piEvent{}, generationError(ErrorProtocol, "pi 模型调用失败或未正常结束，请检查模型配置后重试")
 			}
 		case "auth_url", "device_code", "progress", "diagnostic":
