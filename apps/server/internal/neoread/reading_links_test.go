@@ -40,6 +40,30 @@ func TestReadingLinksAnchorScope(t *testing.T) {
 	}
 }
 
+func TestReadingLinksCoverLargerMaps(t *testing.T) {
+	var levels []readingLevel
+	var points []readingPoint[string]
+	var rows []readingLink[int]
+	for i := 1; i <= 27; i++ {
+		id := jsonText(i)
+		levels = append(levels, readingLevel{BlockID: id, Source: "Text.", Evidence: []string{"Text."}})
+		points = append(points, readingPoint[string]{Title: id, Sources: []string{id}})
+		if i > 1 {
+			rows = append(rows, readingLink[int]{i - 1, i, "extend", "Detail"})
+		}
+	}
+	prompt, sources := linkPrompt("zh", []readingBranch[string]{{Title: "Topic", Points: points}}, levels)
+	if !strings.Contains(prompt, `"point":27`) {
+		t.Fatal("missing distinct point identifiers")
+	}
+	if links, err := parseReadingLinks(jsonText(rows), sources); err != nil || len(links) != len(rows) {
+		t.Fatal("discarded valid pairs on a large map", err)
+	}
+	if _, err := parseReadingLinks(jsonText(append(rows, rows...)), sources); err == nil {
+		t.Fatal("unbounded candidate list")
+	}
+}
+
 func TestReviewCannotInventOrRepeatPairs(t *testing.T) {
 	a, b := evidenceAnchor{"p1", 0}, evidenceAnchor{"p2", 0}
 	input := []readingLink[evidenceAnchor]{{a, b, "support", "model speculation"}, {a, b, "extend", "unverified"}}
