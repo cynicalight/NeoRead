@@ -21,11 +21,16 @@ type ocrProbes struct {
 	gate   sync.Mutex
 }
 
+// currentScanDetection is the worker's rule: a PDF is a scan when at least 80%
+// of its pages have no text layer. Version 1 also required painted images, so
+// text converted to vector outlines went undetected.
+const currentScanDetection = 2
+
 // An empty archive or asset-only page is not evidence of a scan. Look for an
 // empty, substantial body region in an old layout before asking the worker to
 // verify the original PDF. This prefilter never generates a notice by itself.
 func cachedScanCandidate(m layoutManifest) int {
-	if m.ScanDetectionVersion >= 1 {
+	if m.ScanDetectionVersion >= currentScanDetection {
 		return 0
 	}
 	page := 0

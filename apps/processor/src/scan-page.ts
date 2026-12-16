@@ -1,5 +1,6 @@
-import type { PDFOperatorList } from "pdfjs-dist/types/src/display/api";
+import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
 import { intersection, type Region, type TextSpan } from "./layout";
+import { extractTextSpans } from "./text";
 
 const body = [
   "text",
@@ -28,47 +29,35 @@ export function missingScanText(regions: Region[], native: TextSpan[]) {
   );
 }
 
-// Track absolute painted area in PDF user space. Image XObjects paint a unit
-// square; the determinant includes page/form transforms, including rotation.
-export function hasScanImage(
-  ops: Pick<PDFOperatorList, "fnArray" | "argsArray">,
-  codes: {
-    save: number;
-    restore: number;
-    transform: number;
-    paintFormXObjectBegin: number;
-    paintFormXObjectEnd: number;
-    paintImageXObject: number;
-    paintInlineImageXObject: number;
-    paintImageMaskXObject: number;
-  },
-  pageArea: number,
+// A page has a text layer when PDF.js finds a letter or digit on it. Text
+// drawn as vector outlines or as an image has none.
+export function hasNativeText(native: TextSpan[]) {
+  return native.some((s) => /[\p{L}\p{N}]/u.test(s.text));
+}
+
+// A scan is a property of the whole document: most of its pages have no text
+// layer. Painted images are no evidence either way, because outlined text is
+// drawn with paths, and a text paper may still have a few figure-only pages.
+const scanShare = 0.8;
+export function scannedDocument(textless: number, total: number) {
+  return total > 0 && textless >= scanShare * total;
+}
+
+// Lists the pages in [from, to] without a text layer, reading only text.
+export async function textlessPages(
+  pdf: Pick<PDFDocumentProxy, "getPage">,
+  from: number,
+  to: number,
+  onPage?: (page: number) => void,
 ) {
-  let area = 1,
-    painted = 0;
-  const stack: number[] = [];
-  for (let i = 0; i < ops.fnArray.length; i++) {
-    const op = ops.fnArray[i],
-      args = ops.argsArray[i];
-    if (op === codes.save) stack.push(area);
-    else if (op === codes.restore || op === codes.paintFormXObjectEnd)
-      area = stack.pop() ?? 1;
-    else if (op === codes.transform)
-      area *= Math.abs(args[0] * args[3] - args[1] * args[2]);
-    else if (op === codes.paintFormXObjectBegin) {
-      stack.push(area);
-      const m = args[0];
-      if (m) area *= Math.abs(m[0] * m[3] - m[1] * m[2]);
-    } else if (
-      op === codes.paintImageXObject ||
-      op === codes.paintInlineImageXObject ||
-      op === codes.paintImageMaskXObject
-    ) {
-      painted += area;
-      if (painted >= pageArea * 0.35) return true;
-    }
+  const pages: number[] = [];
+  for (let number = from; number <= to; number++) {
+    onPage?.(number);
+    const page = await pdf.getPage(number);
+    if (!hasNativeText(await extractTextSpans(page))) pages.push(number);
+    page.cleanup();
   }
-  return false;
+  return pages;
 }
 
 // Match an entire OCR line, not a substring: a selectable page number or
@@ -95,7 +84,8 @@ export function addScanText(native: TextSpan[], ocr: TextSpan[]) {
     for (const span of nativeLines) {
       if (span.bounds.x >= line.bounds.x + line.bounds.width) break;
       if (
-        intersection(span.bounds, line.bounds) <= 0.5 * Math.min(span.area, area)
+        intersection(span.bounds, line.bounds) <=
+        0.5 * Math.min(span.area, area)
       )
         continue;
       // PDF.js may split the native header across multiple text items.

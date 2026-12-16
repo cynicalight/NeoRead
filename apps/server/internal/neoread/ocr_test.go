@@ -342,7 +342,12 @@ func TestOCRProbeOnLegacyOpen(t *testing.T) {
 	if preserved, err := os.ReadFile(path); err != nil || string(preserved) != string(b) {
 		t.Fatal("probe changed existing layout", err)
 	}
+	// Layouts judged before outlined text counted as missing text are probed again.
 	m.ScanDetectionVersion = 1
+	if page := cachedScanCandidate(m); page == 0 {
+		t.Fatal("layout judged by the image-area rule was not probed again")
+	}
+	m.ScanDetectionVersion = currentScanDetection
 	if page := cachedScanCandidate(m); page != 0 {
 		t.Fatalf("new layout requires no probe, got page %d", page)
 	}
