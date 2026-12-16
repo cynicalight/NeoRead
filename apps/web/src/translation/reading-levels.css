@@ -233,7 +233,7 @@
 .paper-topics [aria-current="location"],
 .level-paper [data-topic-destination] > .translation-body {
   --topic-color: var(--role-color, #aaa6a0);
-  --topic-fill: color-mix(in srgb, var(--topic-color) 16%, transparent);
+  --topic-fill: color-mix(in srgb, var(--topic-color) 16%, var(--background));
   background-color: var(--topic-fill);
 }
 .paper-topics [aria-current="location"] {
@@ -242,8 +242,14 @@
 .level-paper [data-topic-destination] > .translation-body {
   border-radius: 6px;
   box-shadow:
-    0 0 0 4px var(--topic-fill),
-    -7px 0 0 -1px var(--topic-color);
+    0 0 0 5px var(--topic-fill),
+    -9px 0 0 -1px var(--topic-color);
+}
+.level-paper[data-detail="topic"]
+  [data-topic-destination]
+  > .translation-body:has(.level-paragraph:not([data-open], [data-quotes])) {
+  border-radius: 999px;
+  box-shadow: 0 0 0 2px var(--topic-color);
 }
 .level-paper section:first-child {
   margin-top: 0;
