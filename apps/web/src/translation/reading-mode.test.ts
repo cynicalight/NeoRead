@@ -20,19 +20,7 @@ it("returns a stale stored mode to the original", () => {
   expect(clampReadingMode("translation", "epub", false)).toBe("translation");
 });
 
-it("offers levels alongside the existing modes only for PDF papers", () => {
-  expect(availableReadingModes("pdf", false, true)).toEqual([
-    "source",
-    "parallel",
-    "reflow",
-    "translation",
-    "levels",
-  ]);
-  expect(availableReadingModes("pdf", true, true)).toEqual([
-    "source",
-    "reflow",
-    "levels",
-  ]);
+it("restores guided reading only for PDF papers", () => {
   expect(clampReadingMode("levels", "pdf", true, true)).toBe("levels");
   expect(clampReadingMode("levels", "epub", false, true)).toBe("source");
   expect(clampReadingMode("levels", "pdf", false)).toBe("source");

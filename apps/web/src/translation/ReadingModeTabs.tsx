@@ -1,4 +1,4 @@
-import { Columns2, FileText, Languages, Layers, WrapText } from "lucide-react";
+import { Columns2, FileText, Languages, WrapText } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import {
@@ -7,23 +7,21 @@ import {
   TooltipTrigger,
 } from "@neoread/ui/components/tooltip";
 import { t } from "../i18n";
-import type { ReadingMode } from "./reading-mode";
+import type { ReadingMode, ToolbarMode } from "./reading-mode";
 
-const modeIcons: Record<ReadingMode, LucideIcon> = {
+const modeIcons: Record<ToolbarMode, LucideIcon> = {
   source: FileText,
   parallel: Columns2,
   reflow: WrapText,
   translation: Languages,
-  levels: Layers,
 };
 
-const modeLabel = (mode: ReadingMode) =>
+const modeLabel = (mode: ToolbarMode) =>
   ({
     source: t("原文"),
     parallel: t("对照"),
     reflow: t("重排"),
     translation: t("译文"),
-    levels: t("分层"),
   })[mode];
 
 /** The reader's mode switch; icon-only tabs keep their label for screen readers and a tooltip. */
@@ -34,13 +32,13 @@ export function ReadingModeTabs({
   onChange,
 }: {
   value: ReadingMode;
-  modes: ReadingMode[];
+  modes: ToolbarMode[];
   iconOnly: boolean;
   onChange: (mode: ReadingMode) => void;
 }) {
   return (
     <Tabs
-      value={value}
+      value={value === "levels" ? null : value}
       onValueChange={(next) => {
         const mode = modes.find((m) => m === next);
         if (mode) onChange(mode);

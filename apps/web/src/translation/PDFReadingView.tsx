@@ -17,7 +17,7 @@ import {
 } from "react";
 import { useTranslations } from "./useTranslations";
 import { createPortal } from "react-dom";
-import { Crosshair } from "lucide-react";
+import { Crosshair, Layers } from "lucide-react";
 import type {
   Annotation,
   Document as ReaderDocument,
@@ -114,6 +114,7 @@ export function PDFReadingView({
   blocks,
   processing,
   toolbarHost,
+  guideHost,
   autoCenterHost,
   pageNavigation,
   searchResults = [],
@@ -132,6 +133,7 @@ export function PDFReadingView({
   blocks: PDFBlock[];
   processing?: Processing;
   toolbarHost?: HTMLElement | null;
+  guideHost?: HTMLElement | null;
   /** Where the sync toggle renders; null hides it, undefined keeps it in the toolbar. */
   autoCenterHost?: HTMLElement | null;
   pageNavigation?: ReactNode;
@@ -1527,11 +1529,7 @@ export function PDFReadingView({
       )}
       <ReadingModeTabs
         value={readingMode}
-        modes={availableReadingModes(
-          "pdf",
-          nativeLanguage,
-          doc.library === "papers",
-        )}
+        modes={availableReadingModes("pdf", nativeLanguage)}
         iconOnly={theme.readingModeIconsOnly !== false}
         onChange={changeMode}
       />
@@ -1539,6 +1537,9 @@ export function PDFReadingView({
   );
   // Rows are memoized; their handlers must keep one identity across renders.
   const rowEvents = useStableHandlers({
+    visitBlock: (block: PDFBlock) => {
+      void focus(blockLocation(block));
+    },
     citation: (blockId: string, label: string) =>
       void visitCitation(blockId, label),
     retry: (blockId: string) => void translate(blockId),
@@ -1651,6 +1652,24 @@ export function PDFReadingView({
     >
       {autoCenterHost && createPortal(autoCenterButton, autoCenterHost)}
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
+      {guideHost &&
+        doc.library === "papers" &&
+        createPortal(
+          <Button
+            variant="ghost"
+            className="paper-guide-action"
+            aria-label={t("分层阅读")}
+            aria-pressed={layered}
+            onClick={() => changeMode("levels")}
+          >
+            <Layers />
+            <span>
+              {t("分层阅读")}
+              <small>{t("从主题逐层展开到全文")}</small>
+            </span>
+          </Button>,
+          guideHost,
+        )}
       {layered && <div className="level-toolbar-slot" ref={setLevelToolbar} />}
       {(mode === "translation" || reflow) && (
         <div className="pdf-reading-controls">
@@ -1885,6 +1904,8 @@ export function PDFReadingView({
                   nativeLanguage={nativeLanguage}
                   pane={pane}
                   toolbar={levelToolbar}
+                  guideHost={guideHost}
+                  visitBlock={rowEvents.visitBlock}
                   jump={levelJump}
                   comparing={comparing}
                   toggleCompare={() => {

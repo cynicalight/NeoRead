@@ -1,4 +1,5 @@
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -144,6 +145,8 @@ export function PaperLevelsView({
   nativeLanguage,
   pane,
   toolbar,
+  guideHost,
+  visitBlock,
   jump,
   comparing,
   toggleCompare,
@@ -165,6 +168,8 @@ export function PaperLevelsView({
   nativeLanguage: boolean;
   pane: Pane;
   toolbar: HTMLDivElement | null;
+  guideHost?: HTMLElement | null;
+  visitBlock: (block: PDFBlock) => void;
   comparing: boolean;
   toggleCompare: () => void;
   onCompare: (id: string) => void;
@@ -236,6 +241,16 @@ export function PaperLevelsView({
             }
           />,
           toolbar,
+        )}
+      {guideHost &&
+        levels.saved.size > 0 &&
+        createPortal(
+          <PaperTopics
+            blocks={blocks}
+            saved={levels.saved}
+            visit={visitBlock}
+          />,
+          guideHost,
         )}
       <article
         className="level-paper"
@@ -375,6 +390,48 @@ export function PaperLevelsView({
     </>
   );
 }
+
+const PaperTopics = memo(function PaperTopics({
+  blocks,
+  saved,
+  visit,
+}: {
+  blocks: PDFBlock[];
+  saved: Map<string, ReadingLevel>;
+  visit: (block: PDFBlock) => void;
+}) {
+  const topics = blocks.flatMap((block) => {
+    const level = saved.get(block.id);
+    return level?.topic && level.source === block.text
+      ? [{ block, level }]
+      : [];
+  });
+  if (!topics.length) return null;
+  return (
+    <nav className="paper-topics" aria-label={t("段落主题")}>
+      <h3 className="text-muted-foreground px-2 pt-5 pb-2 text-xs">
+        {t("段落主题")}
+      </h3>
+      {topics.map(({ block, level }) => (
+        <Button
+          key={block.id}
+          variant="ghost"
+          size="sm"
+          className="w-full justify-start font-normal"
+          title={level.takeaway}
+          data-role={level.role}
+          onClick={() => visit(block)}
+        >
+          <i className="level-dot shrink-0" />
+          <span className="truncate">{level.topic}</span>
+          <small className="text-muted-foreground ml-auto tabular-nums">
+            {block.page}
+          </small>
+        </Button>
+      ))}
+    </nav>
+  );
+});
 
 function ReadingLevels({
   levels,

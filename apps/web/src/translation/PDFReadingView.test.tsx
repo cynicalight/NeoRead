@@ -2697,6 +2697,7 @@ async function renderFoldablePaper(
   await act(async () =>
     root.render(
       <ControlledPDFReadingView
+        guideHost={host}
         document={{ id: "doc", type: "pdf", library: "papers" } as Document}
         theme={defaultTheme}
         annotations={annotations}
@@ -2732,6 +2733,9 @@ it("keeps a single paragraph open in a folded paper, and uses original evidence 
   const row = () =>
     host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
   expect(row().textContent).toContain(levelExample.takeaway);
+  const topic = host.querySelector<HTMLButtonElement>(".paper-topics button")!;
+  expect(topic.textContent).toContain(levelExample.topic);
+  await act(async () => topic.click());
   await click("简述");
   expect(row().textContent).not.toContain("First sentence.");
   expect(row().textContent).not.toContain("Second sentence.");
@@ -2853,7 +2857,7 @@ it("keeps generation progress when reading in full and can stop without losing e
   expect(api.readingLevels).toHaveBeenCalledTimes(2);
 });
 
-it("leaves reflow bilingual and mounts levels only on its own tab", async () => {
+it("opens levels from the guide without changing the bilingual reflow toolbar", async () => {
   await renderFoldablePaper([], "reflow");
   const row = () => host.querySelector('[data-reflow-block="p1-b1"]')!;
   expect(host.querySelector(".reading-levels")).toBeNull();
@@ -2861,7 +2865,8 @@ it("leaves reflow bilingual and mounts levels only on its own tab", async () => 
   expect(row().textContent).toContain("第一句。");
   expect(api.readingLevels).not.toHaveBeenCalled();
   const count = fixture.mounts;
-  await click("分层");
+  expect(host.querySelectorAll('[role="tab"]')).toHaveLength(4);
+  await click("分层阅读");
   expect(host.querySelector(".level-paper")).not.toBeNull();
   expect(row().textContent).not.toContain("First sentence.");
   await click("重排");
