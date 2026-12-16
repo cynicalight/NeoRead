@@ -54,7 +54,7 @@ func TestTranslationRetriesNetworkInterruption(t *testing.T) {
 			if len(batch.Paragraphs) != 1 || batch.Paragraphs[0].BlockID != m.Blocks[1].ID {
 				t.Errorf("retry regenerated completed text: %+v", batch.Paragraphs)
 			}
-			cutTranslationStream(w, "")
+			cutTranslationStream(w, `{"blockId":`)
 		default:
 			writeAPIReply(w, translationLine(m.Blocks[1]))
 		}
@@ -89,7 +89,7 @@ func TestTranslationNetworkRetriesAreBounded(t *testing.T) {
 	var calls atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		cutTranslationStream(w, "")
+		cutTranslationStream(w, `{"blockId":`)
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)

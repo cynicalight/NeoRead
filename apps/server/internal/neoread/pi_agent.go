@@ -336,7 +336,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			case ErrorUpstream:
 				return piEvent{}, generationError(ErrorUpstream, piUpstreamMessage(failure.UpstreamStatus))
 			default:
-				if failure.interrupted() {
+				if failure.interrupted(partialOutput) {
 					return piEvent{}, generationError(ErrorNetwork, piNetworkMessage)
 				}
 				return piEvent{}, generationError(ErrorProtocol, "pi 模型调用失败或未正常结束，请检查模型配置后重试")
