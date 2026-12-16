@@ -81,6 +81,25 @@ func TestReadingMapAssignsOnlySparseOmissions(t *testing.T) {
 	}
 }
 
+func TestReadingMapFollowsAcknowledgmentsAcrossPages(t *testing.T) {
+	layout := layoutManifest{Blocks: []PDFBlock{
+		{Label: "paragraph_title", Text: "ACKNOWLEDGMENTS"},
+		{ID: "support", Label: "text"},
+		{Label: "reference_content"},
+		{ID: "authors", Label: "text"},
+		{Label: "paragraph_title", Text: "Appendix A"},
+		{ID: "data", Label: "text"},
+	}}
+	levels := []readingLevel{
+		{BlockID: "authors", levelText: levelText{Role: "other", Topic: "作者名录"}},
+		{BlockID: "support", levelText: levelText{Role: "other", Topic: "计算资源支持"}},
+		{BlockID: "data", levelText: levelText{Role: "other", Topic: "计算资源需求"}},
+	}
+	if got := orderedInsights(layout, levels); len(got) != 1 || got[0].BlockID != "data" {
+		t.Fatal(got)
+	}
+}
+
 func TestReadingMapLeavesCreditsInStructure(t *testing.T) {
 	_, _, layout := translationFixture(t)
 	levels := []readingLevel{

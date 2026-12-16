@@ -85,13 +85,25 @@ export function paperExtras(blocks: PDFBlock[]) {
     (blocks[start].label === "abstract" ||
       /^(abstract\b|摘要)/i.test(blocks[start].text.trim()) ||
       blocks.slice(title + 1, start).some((b) => email.test(b.text)));
+  // Large collaborations can put a numbered byline after the bibliography.
+  const numberedAuthors =
+    /^(?:(?:\p{Lu}\.\s*)+[\p{L}’'-]+,\s*\d+(?:,\d+)*\s+){3}/u;
+  let references = false;
+  let authorList = false;
   let previous: ReturnType<typeof extras.get>;
   for (const [i, block] of blocks.entries()) {
+    if (block.label === "reference_content") references = true;
+    if (["paragraph_title", "doc_title", "abstract"].includes(block.label))
+      references = authorList = false;
+    if (references && !authorList && block.label === "text")
+      authorList = numberedAuthors.test(block.text.trimStart().slice(0, 300));
     const kind =
       block.label === "footnote"
         ? "footnotes"
         : block.label === "text" &&
-            ((byline && i > title && i < start) || email.test(block.text))
+            (authorList ||
+              (byline && i > title && i < start) ||
+              email.test(block.text))
           ? "authors"
           : block.label === "text" &&
               /^\s*doi\s*:\s*10\.\S+\s*$/i.test(block.text)

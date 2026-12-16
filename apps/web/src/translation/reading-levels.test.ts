@@ -194,6 +194,30 @@ it("keeps first-page credits out of local and AI topics without dropping body te
   expect(levelParagraphs([paper[0], paper[7], paper[6]]).has("p")).toBe(true);
 });
 
+it("recognizes a numbered author list after references and keeps the appendix", () => {
+  const row = (id: string, text: string, label = "text") => ({
+    ...example.blocks[2],
+    id,
+    label,
+    text,
+  });
+  const paper = [
+    row("ref", "[1] A cited paper", "reference_content"),
+    row("note", "Data are available on request."),
+    row("names", "A. B. Smith, 1 C. Jones, 2 D. Yang, 1,3 E. Chan, 4"),
+    row("affiliation", "1 University of Science"),
+    row("header", "Journal", "header"),
+    row("foot", "a Deceased, April 2012."),
+    row("appendix", "Appendix A", "paragraph_title"),
+    row("result", "The full sample confirms the finding."),
+  ];
+  expect([...levelParagraphs(paper).keys()]).toEqual(["note", "result"]);
+  expect(paperExtras(paper).get("affiliation")).toEqual({
+    first: "names",
+    kind: "authors",
+  });
+});
+
 it("retains a terminal citation number and reads quotes saved before the boundary fix", () => {
   const text = "We test a model. It has 175 billion parameters. 2";
   expect(paperSentences(text)).toEqual([

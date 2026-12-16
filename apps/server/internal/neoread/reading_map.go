@@ -37,16 +37,19 @@ var creditTopic = regexp.MustCompile("(?i)(致谢$|^致谢|^经费来源$|^作�
 func orderedInsights(layout layoutManifest, levels []readingLevel) []readingLevel {
 	byID := make(map[string]readingLevel, len(levels))
 	for _, level := range levels {
-		if level.Role == "other" && creditTopic.MatchString(strings.TrimSpace(level.Topic)) {
-			continue
-		}
 		byID[level.BlockID] = level
 	}
 	ordered := make([]readingLevel, 0, len(levels))
+	credits := false
 	for _, b := range layout.Blocks {
-		if level, ok := byID[b.ID]; ok {
-			ordered = append(ordered, level)
+		if b.Label == "paragraph_title" || b.Label == "doc_title" || b.Label == "abstract" {
+			credits = creditTopic.MatchString(strings.TrimSpace(b.Text))
 		}
+		level, ok := byID[b.ID]
+		if !ok || (level.Role == "other" && (credits || creditTopic.MatchString(strings.TrimSpace(level.Topic)))) {
+			continue
+		}
+		ordered = append(ordered, level)
 	}
 	return ordered
 }
