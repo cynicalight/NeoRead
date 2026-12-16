@@ -66,7 +66,7 @@ export function ReadingSettings({ open }: { open: boolean }) {
             <SelectTrigger
               size="sm"
               aria-labelledby="annotation-toolbar-position-label"
-              className="w-24"
+              className="settings-select"
             >
               <SelectValue>
                 {positionLabels[

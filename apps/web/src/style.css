@@ -1571,6 +1571,11 @@ kbd {
   font-size: 9px;
   margin-right: 5px;
 }
+/* Dropdowns in one settings section share a width; long values truncate. */
+.settings-select {
+  width: 9rem;
+  min-width: 0;
+}
 .setting-row {
   display: flex;
   align-items: center;
