@@ -52,8 +52,9 @@ export function scannedDocument(textless: number, total: number) {
 }
 
 // Lists the pages in [from, to] without body text, reading only text. It
-// stops once enough pages have text that the range cannot be a scan, so a
-// text document costs about a fifth of its pages.
+// stops as soon as the verdict is settled: a text document costs about a
+// fifth of its pages, a scan about four fifths. Parsing checks each page
+// again, so the list may end early.
 export async function textlessPages(
   pdf: Pick<PDFDocumentProxy, "getPage">,
   from: number,
@@ -67,8 +68,13 @@ export async function textlessPages(
     const page = await pdf.getPage(number);
     if (!hasBodyText(await extractTextSpans(page))) pages.push(number);
     page.cleanup();
-    // Even if every remaining page were textless, too few would be.
-    if (!scannedDocument(pages.length + to - number, total)) break;
+    // Already a scan, or one no longer possible even if every remaining
+    // page were textless.
+    if (
+      scannedDocument(pages.length, total) ||
+      !scannedDocument(pages.length + to - number, total)
+    )
+      break;
   }
   return pages;
 }

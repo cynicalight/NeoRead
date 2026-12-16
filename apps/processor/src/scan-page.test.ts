@@ -146,6 +146,18 @@ it("calls a document a scan only when at least 80% of its pages lack text", asyn
     const read: number[] = [];
     await textlessPages(await task.promise, 1, 10, (n) => read.push(n));
     expect(read).toEqual([1, 2, 3]);
+    // A scan is decided once 80% of its pages are known to be textless.
+    const scan = getDocument({
+      data: pdf(pages(10, 10)),
+      useSystemFonts: true,
+    });
+    try {
+      read.length = 0;
+      await textlessPages(await scan.promise, 1, 10, (n) => read.push(n));
+      expect(read).toHaveLength(8);
+    } finally {
+      await scan.destroy();
+    }
   } finally {
     await task.destroy();
   }
