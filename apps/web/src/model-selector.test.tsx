@@ -410,3 +410,24 @@ it("keeps a published settings snapshot when an older cached read finishes", asy
     "Model A",
   );
 });
+
+it("shows the model without its vendor prefix in the composer, but in full in the menu", async () => {
+  vi.mocked(api.agentModels).mockResolvedValue([
+    {
+      id: "claude-sonnet-5-5",
+      name: "Claude Sonnet 5.5",
+      description: "",
+      isDefault: true,
+    },
+  ]);
+  config = { ...config, primary: "claude", models: {} };
+  useReaderStore.setState({ aiConfig: config });
+  await render();
+  expect(host.querySelector(".model-trigger-name")?.textContent).toBe(
+    "Sonnet 5.5",
+  );
+  await open();
+  expect(document.querySelector(".model-select-option")?.textContent).toContain(
+    "Claude Sonnet 5.5",
+  );
+});

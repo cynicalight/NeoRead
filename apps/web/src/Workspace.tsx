@@ -1656,13 +1656,13 @@ export function Workspace({
           variant="outline"
           size="sm"
           disabled={referenceBusy}
-          title={t("返回阅读位置（{{shortcut}}）", {
+          title={t("上一处（{{shortcut}}）", {
             shortcut: label(bindings.returnLocation),
           })}
           onClick={() => void returnFromReference()}
         >
           <ArrowLeft className="size-3" />
-          {t("返回阅读位置")}
+          {t("上一处")}
         </Button>
       )}
       <div ref={setReadingToolbar} data-tour="reading-modes" />

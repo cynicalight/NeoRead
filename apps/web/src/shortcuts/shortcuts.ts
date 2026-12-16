@@ -23,7 +23,7 @@ export const shortcutActions = [
   {
     id: "returnLocation",
     get name() {
-      return t("阅读模式－返回阅读位置");
+      return t("阅读模式－上一处");
     },
     scope: "reader",
     key: "[",
