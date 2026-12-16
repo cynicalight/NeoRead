@@ -8,6 +8,7 @@ import { NotesPanel, documentOrder } from "./NotesPanel";
 import { paper } from "./papers/fixtures";
 import { tabCloseWarning } from "./document-tab-guards";
 import { noteEditorIn } from "./note-editor/test-editor";
+import { clearPanelMemory } from "./panel-memory";
 vi.mock("@neoread/api", () => ({
   api: {
     epubBlocks: vi.fn(),
@@ -92,6 +93,7 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.clearAllMocks();
+  clearPanelMemory();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -452,4 +454,66 @@ it("shows a figure note as its image and note, without the caption quote", async
     card.querySelector("img")!.dispatchEvent(new Event("error"));
   });
   expect(card.querySelector(".note-quote")?.textContent).toBe("图");
+});
+
+const renderPanel = (id: string) =>
+  act(async () =>
+    root.render(
+      <NotesPanel
+        key={id}
+        document={paper({ id })}
+        annotations={annotations}
+        messages={messages}
+        deleting={new Set()}
+        answering={new Set()}
+        {...handlers}
+      />,
+    ),
+  );
+const viewport = () =>
+  host.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+const scrollTo = (top: number) => {
+  const node = viewport();
+  Object.defineProperty(node, "clientHeight", {
+    configurable: true,
+    value: 200,
+  });
+  node.scrollTop = top;
+  node.dispatchEvent(new Event("scroll"));
+};
+
+it("restores filters, search and scroll per document after remounting", async () => {
+  await act(async () => button("问题").click());
+  await act(async () => button("只看待回答").click());
+  scrollTo(120);
+  await act(async () => root.unmount());
+  root = createRoot(host);
+
+  await renderPanel("p");
+  expect(cards()).toEqual(["Why?"]);
+  expect(button("只看待回答（1）").getAttribute("aria-pressed")).toBe("true");
+  expect(viewport().scrollTop).toBe(120);
+
+  await renderPanel("other");
+  expect(cards()).toEqual(["page two"]);
+  expect(viewport().scrollTop).toBe(0);
+  scrollTo(40);
+
+  await renderPanel("p");
+  expect(cards()).toEqual(["Why?"]);
+  expect(viewport().scrollTop).toBe(120);
+  await renderPanel("other");
+  expect(viewport().scrollTop).toBe(40);
+});
+
+it("ignores scroll positions reported while the panel is hidden", async () => {
+  scrollTo(80);
+  const node = viewport();
+  Object.defineProperty(node, "clientHeight", { configurable: true, value: 0 });
+  node.scrollTop = 0;
+  node.dispatchEvent(new Event("scroll"));
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await renderPanel("p");
+  expect(viewport().scrollTop).toBe(80);
 });
