@@ -164,6 +164,16 @@ const timed = async (run: () => unknown) => {
 const settle = () => vi.advanceTimersByTimeAsync(200);
 const preview = () =>
   host.querySelector<HTMLElement>(".pdfViewer")!.style.transform;
+it("distinguishes an offscreen quote from a nearby saved viewport", () => {
+  host.getBoundingClientRect = () => new DOMRect(0, 0, 600, 800);
+  state.pageNode = document.createElement("div");
+  state.pageNode.getBoundingClientRect = () => new DOMRect(0, -400, 600, 1000);
+  const location = { type: "pdf" as const, page: 6, y: 0.25 };
+  expect(adapter.isNear(location)).toBe(true);
+  expect(adapter.isNear(location, "point")).toBe(false);
+  expect(adapter.isNear({ ...location, y: 0.9 }, "point")).toBe(true);
+});
+
 it("defers fitting the original PDF until the comparison pane has a width", () =>
   timed(async () => {
     let width = 0;

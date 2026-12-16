@@ -406,7 +406,10 @@ export class PDFReaderAdapter implements ReaderAdapter {
       y: Math.max(0, Math.min(1, (viewport.top - bounds.top) / bounds.height)),
     };
   }
-  isNear(location: DocumentLocation) {
+  isNear(
+    location: DocumentLocation,
+    target: "viewport" | "point" = "viewport",
+  ) {
     if (location.type !== "pdf") return false;
     const page = this.viewer.getPageView(location.page - 1)?.div as
       HTMLElement | undefined;
@@ -414,6 +417,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     if (!bounds?.height) return false;
     const view = this.container.getBoundingClientRect();
     const top = bounds.top + (location.y ?? 0) * bounds.height;
+    if (target === "point") return top >= view.top && top <= view.bottom;
     const overlap =
       Math.min(view.bottom, top + view.height) - Math.max(view.top, top);
     return overlap > view.height / 2;

@@ -706,8 +706,8 @@ export interface ReaderAdapter {
   /** Layout choices that must apply before the first page is shown. */
   preferTheme?(theme: ReaderTheme): void;
   getContext(): Promise<string>;
-  /** Whether most of a remembered viewport position is on screen again. */
-  isNear?(location: DocumentLocation): boolean;
+  /** Check a saved viewport by default, or the exact point of a PDF excerpt. */
+  isNear?(location: DocumentLocation, target?: "viewport" | "point"): boolean;
   setBlocks?(blocks: PDFBlock[]): void;
   setSearchBlocks?(blockIds: string[]): void;
   setEPUBBlocks?(blocks: EPUBReadingBlock[]): void;

@@ -511,11 +511,14 @@ export function PDFReadingView({
       }
       engine.hoverBlock?.(id);
       if (
-        !engine.isNear?.({
-          type: "pdf",
-          page: block.page,
-          y: block.bounds.y + block.bounds.height / 2,
-        })
+        !engine.isNear?.(
+          {
+            type: "pdf",
+            page: block.page,
+            y: block.bounds.y + block.bounds.height / 2,
+          },
+          "point",
+        )
       ) {
         control.current.following("source");
         void engine.followBlock?.({ blockId: id, fraction: 0.5 });
