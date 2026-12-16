@@ -59,8 +59,11 @@ export function usePanelState<T>(
 export function useScrollMemoryOn(node: HTMLElement | null, key: string) {
   // Content that grows after mounting (late images, a list still loading) may
   // clamp the first restore; keep the target until it is reached or the
-  // reader scrolls.
-  const pending = useRef<number | undefined>(undefined);
+  // reader moves the scroller away from where it was put (wheel, keys or a
+  // drag on the ScrollArea's sibling scrollbar alike).
+  const pending = useRef<{ target: number; applied: number } | undefined>(
+    undefined,
+  );
   // Scroll events land after the commit that changed the key; save them under
   // the key whose position the container now shows.
   const shownKey = useRef(key);
@@ -70,41 +73,43 @@ export function useScrollMemoryOn(node: HTMLElement | null, key: string) {
     shownKey.current = key;
     const target = scrolls.get(key) ?? 0;
     node.scrollTop = target;
-    pending.current = node.scrollTop < target ? target : undefined;
+    pending.current =
+      node.scrollTop < target ? { target, applied: node.scrollTop } : undefined;
   }, [node, key]);
 
   useEffect(() => {
     if (!node) return;
     const visible = () => node.isConnected && node.clientHeight > 0;
     const onScroll = () => {
-      if (!visible() || pending.current !== undefined) return;
+      if (!visible()) return;
+      if (pending.current) {
+        if (node.scrollTop === pending.current.applied) return;
+        pending.current = undefined;
+      }
       scrolls.set(shownKey.current, node.scrollTop);
-    };
-    const release = () => {
-      pending.current = undefined;
     };
     // Re-apply each frame while the content may still be growing.
     const deadline = performance.now() + 1500;
     let frame = 0;
     const settle = () => {
-      const target = pending.current;
-      if (target === undefined) return;
-      if (performance.now() > deadline) return release();
-      if (visible()) node.scrollTop = target;
-      if (node.scrollTop >= target) release();
+      const restore = pending.current;
+      if (!restore) return;
+      if (performance.now() > deadline || node.scrollTop !== restore.applied) {
+        pending.current = undefined;
+        return;
+      }
+      if (visible()) {
+        node.scrollTop = restore.target;
+        restore.applied = node.scrollTop;
+      }
+      if (node.scrollTop >= restore.target) pending.current = undefined;
       else frame = requestAnimationFrame(settle);
     };
-    if (pending.current !== undefined) frame = requestAnimationFrame(settle);
+    if (pending.current) frame = requestAnimationFrame(settle);
     node.addEventListener("scroll", onScroll, { passive: true });
-    node.addEventListener("wheel", release, { passive: true });
-    node.addEventListener("pointerdown", release);
-    node.addEventListener("keydown", release);
     return () => {
       cancelAnimationFrame(frame);
       node.removeEventListener("scroll", onScroll);
-      node.removeEventListener("wheel", release);
-      node.removeEventListener("pointerdown", release);
-      node.removeEventListener("keydown", release);
     };
   }, [node, key]);
 }
