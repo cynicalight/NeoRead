@@ -2683,6 +2683,13 @@ it("keeps emphasis on the independently scrolled translation page", async () => 
   ]);
   try {
     await renderView(defaultTheme, [
+      ...[4, 7].map((page) => ({
+        id: `p${page}-b1`,
+        page,
+        label: "text" as const,
+        text: "Middle.",
+        bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.3 },
+      })),
       {
         id: "p10-b1",
         page: 10,
@@ -2721,6 +2728,10 @@ it("keeps emphasis on the independently scrolled translation page", async () => 
     vi.mocked(adapter.getPdfTextRuns!).mockResolvedValue([
       { text: "Later.", x: 0.2, y: 0.25, bold: true },
     ]);
+    // A note overlay follows the rows but has no place in their scroll order.
+    const layer = document.createElement("div");
+    layer.className = "neoread-note-layer";
+    pane.append(layer);
     pane.querySelector<HTMLElement>(
       '[data-translation-block="p10-b1"]',
     )!.getBoundingClientRect = () =>

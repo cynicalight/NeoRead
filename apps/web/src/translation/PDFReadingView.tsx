@@ -108,7 +108,9 @@ function visibleTranslationPage(pane: HTMLElement) {
   const rect = pane.getBoundingClientRect();
   if (!rect.height) return;
   const middle = rect.top + rect.height / 2;
-  const rows = pane.children;
+  // Note overlays can sit between rows after React appends more blocks.
+  // Search only the live collection of rows in document order.
+  const rows = pane.getElementsByClassName("pdf-translation-row");
   let low = 0;
   let high = rows.length;
   while (low < high) {
@@ -1881,6 +1883,9 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       )}
     </>
   );
+  const rowClass = annotated
+    ? "pdf-translation-row translation-annotated"
+    : "pdf-translation-row";
   if (reflow)
     return (
       <section
@@ -1889,7 +1894,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
         data-block-kind={block.image ? "image" : "text"}
         data-label={block.label}
         data-search-hit={searchHit || undefined}
-        className={annotated ? "translation-annotated" : ""}
+        className={rowClass}
       >
         <div className="translation-body">
           {showsOriginal(block) ? (
@@ -1930,7 +1935,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       onPointerEnter={(event) => events.pointer(event, block.id)}
       onPointerMove={(event) => events.pointer(event, block.id)}
       onPointerLeave={events.leave}
-      className={annotated ? "translation-annotated" : ""}
+      className={rowClass}
     >
       <div className="translation-body">{text}</div>
       {indicator}
