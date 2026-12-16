@@ -44,7 +44,7 @@ function pane(height: number, content: number) {
   });
   scroller.scrollTo = vi.fn((options?: ScrollToOptions | number) => {
     if (typeof options === "object") scroller.scrollTop = options.top ?? 0;
-  }) as typeof scroller.scrollTo;
+  });
   return scroller;
 }
 
