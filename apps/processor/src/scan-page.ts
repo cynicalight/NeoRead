@@ -29,21 +29,29 @@ export function missingScanText(regions: Region[], native: TextSpan[]) {
   );
 }
 
-// A page has a text layer when PDF.js finds a letter or digit on it. Text
-// drawn as vector outlines or as an image has none.
-export function hasNativeText(native: TextSpan[]) {
-  return native.some((s) => /[\p{L}\p{N}]/u.test(s.text));
+// A page has body text when PDF.js finds at least a few lines' worth of
+// letters and digits on it. Text drawn as vector outlines or as an image has
+// none; a selectable page number, running header or download stamp around a
+// scanned body is too short to count.
+const bodyCharacters = 200;
+export function hasBodyText(native: TextSpan[]) {
+  let count = 0;
+  for (const span of native) {
+    count += span.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+    if (count >= bodyCharacters) return true;
+  }
+  return false;
 }
 
-// A scan is a property of the whole document: most of its pages have no text
-// layer. Painted images are no evidence either way, because outlined text is
+// A scan is a property of the whole document: most of its pages have no body
+// text. Painted images are no evidence either way, because outlined text is
 // drawn with paths, and a text paper may still have a few figure-only pages.
 const scanShare = 0.8;
 export function scannedDocument(textless: number, total: number) {
   return total > 0 && textless >= scanShare * total;
 }
 
-// Lists the pages in [from, to] without a text layer, reading only text. It
+// Lists the pages in [from, to] without body text, reading only text. It
 // stops once enough pages have text that the range cannot be a scan, so a
 // text document costs about a fifth of its pages.
 export async function textlessPages(
@@ -57,7 +65,7 @@ export async function textlessPages(
   for (let number = from; number <= to; number++) {
     onPage?.(number);
     const page = await pdf.getPage(number);
-    if (!hasNativeText(await extractTextSpans(page))) pages.push(number);
+    if (!hasBodyText(await extractTextSpans(page))) pages.push(number);
     page.cleanup();
     // Even if every remaining page were textless, too few would be.
     if (!scannedDocument(pages.length + to - number, total)) break;

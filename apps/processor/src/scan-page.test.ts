@@ -2,7 +2,7 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { expect, it } from "vitest";
 import {
   addScanText,
-  hasNativeText,
+  hasBodyText,
   missingScanText,
   scannedDocument,
   textlessPages,
@@ -90,8 +90,16 @@ function pdf(streams: string[]) {
   out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.join("")}trailer\n<< /Root 1 0 R /Size ${objects.length + 1} >>\nstartxref\n${xref}\n%%EOF\n`;
   return Uint8Array.from(out, (c) => c.charCodeAt(0));
 }
-const prose = "BT /F1 12 Tf 40 350 Td (Native text on this page.) Tj ET";
+// Ten lines of 30 letters: a short page of native body text.
+const prose = Array.from(
+  { length: 10 },
+  (_, i) =>
+    `BT /F1 12 Tf 40 ${350 - 14 * i} Td (Native body text on line ${String(i).padStart(2, "0")} of this page.) Tj ET`,
+).join("\n");
 const photo = "q 400 0 0 400 0 0 cm /Im1 Do Q";
+// A scanned page whose producer kept a selectable stamp and page number.
+const stamped = `${photo}
+BT /F1 6 Tf 20 10 Td (Downloaded from https://journals.example.org on 1 January 2024. Page 7) Tj ET`;
 // Glyph-like filled outlines, as a PDF whose fonts were converted to paths.
 const outlines = Array.from(
   { length: 40 },
@@ -141,7 +149,14 @@ it("calls a document a scan only when at least 80% of its pages lack text", asyn
   } finally {
     await task.destroy();
   }
+  // Selectable stamps and page numbers on a scan are not body text.
+  expect(await textless(pdf([stamped, stamped, stamped, prose]))).toEqual({
+    pages: [1, 2, 3],
+    scan: false,
+  });
+  expect((await textless(pdf(Array(5).fill(stamped)))).scan).toBe(true);
   expect(scannedDocument(0, 0)).toBe(false);
-  expect(hasNativeText([{ ...number, text: " ·· " }])).toBe(false);
-  expect(hasNativeText([number])).toBe(true);
+  expect(hasBodyText([{ ...number, text: " ·· " }])).toBe(false);
+  expect(hasBodyText([number])).toBe(false);
+  expect(hasBodyText([{ ...number, text: "文".repeat(200) }])).toBe(true);
 });

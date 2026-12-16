@@ -13,7 +13,7 @@ import { PDFiumDocument } from "./pdfium";
 import { renderPage } from "./render-page";
 import {
   addScanText,
-  hasNativeText,
+  hasBodyText,
   missingScanText,
   scannedDocument,
   textlessPages,
@@ -196,7 +196,7 @@ async function processPages() {
     // In a scan, every page without its own text is read from its pixels:
     // the render draws outlined glyphs as well as scanned images.
     const scanned =
-      scannedPDF && (!hasNativeText(spans) || missingScanText(regions, spans));
+      scannedPDF && (!hasBodyText(spans) || missingScanText(regions, spans));
     let recognized = false;
     let ocrSpans: ReadonlySet<TextSpan> | undefined;
     if (scanned && (engine === "system" || engine === "paddle")) {
