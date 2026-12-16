@@ -783,7 +783,10 @@ const PaperTopics = memo(function PaperTopics({
   });
   if (!topics.length) return null;
   return (
-    <nav className="paper-topics" aria-label={t("段落主题")}>
+    <nav
+      className="paper-topics min-h-0 overflow-y-auto"
+      aria-label={t("段落主题")}
+    >
       <h3 className="text-muted-foreground px-2 pt-5 pb-2 text-xs">
         {t("段落主题")}
       </h3>

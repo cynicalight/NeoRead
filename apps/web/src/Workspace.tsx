@@ -2127,7 +2127,10 @@ export function Workspace({
                   value="guide"
                   className="overflow-y-auto px-3 pt-14 pb-4"
                 >
-                  <div ref={setGuideHost} className="space-y-1" />
+                  <div
+                    ref={setGuideHost}
+                    className="flex h-full flex-col gap-1"
+                  />
                 </TabsContent>
               )}
               <TabsContent value="toc" className="min-h-0 flex-1">
