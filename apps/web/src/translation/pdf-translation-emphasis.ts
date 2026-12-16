@@ -194,12 +194,13 @@ export function pdfBlockEmphasis(
     matched.add(index);
     claimed.push({ start, end });
     for (const span of markedRuns(bold, start, end)) add(index, span);
+    // Split adjacent bold text at matched sentence boundaries before fallback.
+    bold.fill(false, start, end);
   }
 
   // A repaired formula can prevent a full anchor match. Only a single
   // remaining occurrence on each side can be identified without stream order.
   for (const span of markedRuns(bold, 0, words.length)) {
-    if (overlapsClaim(span.start, span.end)) continue;
     const phrase = words.slice(span.start, span.end);
     const pdfMentions = occurrences(words, phrase).filter(
       (start) => !overlapsClaim(start, start + phrase.length),

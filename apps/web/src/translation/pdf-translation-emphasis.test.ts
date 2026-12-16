@@ -125,6 +125,26 @@ describe("PDF translation emphasis", () => {
     ).toEqual(["all", "all"]);
   });
 
+  it("keeps a fallback term adjacent to a matched bold heading", () => {
+    const entry = translated(
+      { source: "Introduction.", target: "引言。" },
+      {
+        source: "Depth map $D_i$ relates to a pixel.",
+        anchor: "Depth map D i relates to a pixel.",
+        target: "深度图 $D_i$ 对应一个像素。",
+      },
+    );
+    const runs = textRuns(
+      ["Introduction.", true],
+      ["Depth map", true],
+      ["D relates to a pixel."],
+    );
+    expect(pdfBlockEmphasis(block, entry, runs)).toEqual([
+      "all",
+      [{ start: 0, end: 3 }],
+    ]);
+  });
+
   it("maps a known inline term even when the whole sentence's PDF anchor differs", () => {
     const entry = translated({
       source: "The depth map $D_i$ relates to a pixel.",
