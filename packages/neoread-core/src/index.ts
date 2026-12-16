@@ -405,6 +405,9 @@ export interface ReaderSelection {
   text: string;
   location: DocumentLocation;
 }
+/** Annotation tool modes: anything but "select" annotates text as it is selected. */
+export type AnnotationTool = "select" | "highlight" | "underline" | "note";
+export type AnnotationToolbarPosition = "top" | "bottom" | "left" | "right";
 export interface ReaderAnnotationTarget {
   ids: string[];
   anchor: SelectionAnchor;
@@ -524,6 +527,10 @@ export interface ReaderTheme {
   selectionToolbarOnContextMenu?: boolean;
   /** Tools left out of the text selection toolbar; tools added later show by default. */
   hiddenSelectionTools?: SelectionTool[];
+  /** Shows the floating annotation tool bar; hidden, selecting is the only tool. */
+  annotationToolbarShown?: boolean;
+  /** Edge of the reading area the floating annotation tool bar docks to. */
+  annotationToolbarPosition?: AnnotationToolbarPosition;
 }
 /** The text selection toolbar's tools, in toolbar order. */
 export const selectionTools = [
