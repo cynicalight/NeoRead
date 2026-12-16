@@ -353,6 +353,29 @@ export interface Annotation {
   resolved?: boolean;
   /** The reader's labels for filtering annotations. */
   tags?: string[];
+  /** Where the always-shown note card sits; absent → its default place. */
+  card?: AnnotationCard;
+}
+/** Order of a paragraph, used when its block ID no longer exists. */
+export type AnnotationCardOrder =
+  | { chapter: number; block: number }
+  | { page: number; block: number };
+/** Where an always-shown note card sits; every field is optional. */
+export interface AnnotationCard {
+  /** Resized box in card units, shared by every view; absent → fit text. */
+  w?: number;
+  h?: number;
+  /** Original PDF page: card top-left from the annotation end, card units. */
+  page?: { x: number; y: number };
+  /** Reflowed, translated and EPUB text: relative to one paragraph box. */
+  text?: {
+    blockId: string;
+    side: "source" | "translation";
+    /** 0,0 = box top-left, 1,1 = bottom-right; unclamped. */
+    u: number;
+    v: number;
+    order?: AnnotationCardOrder;
+  };
 }
 export interface SearchResult {
   id: string;
@@ -480,9 +503,10 @@ export interface ReaderTheme {
   /** Annotation note card opacity, 0.2–1. */
   annotationCardOpacity?: number;
   /**
-   * Per annotation, in card units (CSS px at 100% PDF zoom): the card's
-   * top-left from the end of its annotation on the PDF page, and an optional
-   * resized box shared by every view. Reflowed text stores no position.
+   * Legacy, read only: per annotation, in card units (CSS px at 100% PDF
+   * zoom), the card's top-left from the end of its annotation on the PDF page
+   * and an optional resized box. Cards now store `Annotation.card`; this
+   * applies only to annotations without one.
    */
   annotationCardLayouts?: Record<
     string,

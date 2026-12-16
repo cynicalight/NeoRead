@@ -42,6 +42,7 @@ import {
   resolveEPUBLocation,
 } from "./epub-web-location";
 import { EPUBBlockOverlay, epubBlockRect } from "./epub-block-focus";
+import { epubOrderKey } from "./card-blocks";
 import "./epub-web.css";
 import { t } from "../i18n";
 
@@ -377,6 +378,21 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       )) {
         element.dataset.epubFragment = element.id;
         element.removeAttribute("id");
+      }
+      // Publication order lets note cards find a paragraph again when its ID
+      // changes, in this view and in the translation pane alike.
+      const orders = new Map(
+        chapter.info.blocks.flatMap((block) =>
+          block.location.order
+            ? [[block.id, epubOrderKey(block.location.order)] as const]
+            : [],
+        ),
+      );
+      for (const element of template.content.querySelectorAll<HTMLElement>(
+        "[data-epub-block]",
+      )) {
+        const order = orders.get(element.dataset.epubBlock ?? "");
+        if (order) element.dataset.epubOrder = order;
       }
       for (const image of template.content.querySelectorAll("img")) {
         image.decoding = "async";
