@@ -207,6 +207,15 @@ type automationChatStart struct {
 func (job *automationChatStart) session(s *Store) (ChatSession, bool, error) {
 	if job.task.Target == "reuse" && job.task.SessionID != "" {
 		session, err := s.chatSession("", job.task.SessionID)
+		if errors.Is(err, sql.ErrNoRows) {
+			// Deleting the session clears the binding; a start queued before
+			// that still holds the old ID and gets a new session instead.
+			var bound string
+			if s.DB.QueryRow(`SELECT session_id FROM workbench_automations WHERE id=?`, job.task.ID).Scan(&bound) == nil && bound == "" {
+				job.task.SessionID = ""
+				return job.session(s)
+			}
+		}
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return session, false, errors.New("专用会话已不存在，未改用其他会话")

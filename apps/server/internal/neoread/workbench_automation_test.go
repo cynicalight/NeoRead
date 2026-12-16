@@ -518,3 +518,28 @@ func TestWorkbenchAutomationManagedTerminal(t *testing.T) {
 		t.Fatalf("deleting automation discarded committed artifact: %+v", artifacts)
 	}
 }
+
+func TestWorkbenchAutomationQueuedStartAfterSessionDelete(t *testing.T) {
+	s := testServer(t)
+	insertWorkbenchAutomationFixture(t, s, "reuse", workbenchAutomationRule{Kind: "daily", TimeZone: "UTC", Time: "09:30"}, time.Now(), nil)
+	start := func() (bool, error) {
+		job := &automationChatStart{task: workbenchAutomation{ID: "reuse", workbenchAutomationInput: workbenchAutomationInput{Target: "reuse"}}}
+		job.task.SessionID = "gone"
+		_, created, err := job.session(s.Store)
+		return created, err
+	}
+	// The binding still names the missing session: no silent replacement.
+	if _, err := s.Store.DB.Exec(`UPDATE workbench_automations SET session_id='gone' WHERE id='reuse'`); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := start(); err == nil || created {
+		t.Fatal("a missing bound session was replaced:", created, err)
+	}
+	// Deleting the session cleared the binding after this start was queued.
+	if _, err := s.Store.DB.Exec(`UPDATE workbench_automations SET session_id='' WHERE id='reuse'`); err != nil {
+		t.Fatal(err)
+	}
+	if created, err := start(); err != nil || !created {
+		t.Fatal("a start queued before the delete did not get a new session:", created, err)
+	}
+}
