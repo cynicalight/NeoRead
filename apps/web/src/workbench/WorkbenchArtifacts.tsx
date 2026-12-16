@@ -169,6 +169,17 @@ export function WorkbenchArtifacts({
   const [workspace, setWorkspace] = useState(() =>
     selectedId || !defaultWorkspace ? allWorkspaces : defaultWorkspace.id,
   );
+  // The default workspace can load after the page opens; it applies then
+  // unless the page opened on one output or the user already picked.
+  const [settled, setSettled] = useState(!!selectedId || !!defaultWorkspace);
+  if (!settled && defaultWorkspace) {
+    setSettled(true);
+    setWorkspace(defaultWorkspace.id);
+  }
+  const pickWorkspace = (key: string) => {
+    setSettled(true);
+    setWorkspace(key);
+  };
   const [kind, setKind] = useState<"all" | "markdown" | "file">("all");
   const [search, setSearch] = useState("");
   const [removing, setRemoving] = useState<WorkbenchArtifact>();
@@ -268,7 +279,7 @@ export function WorkbenchArtifacts({
               <WorkbenchWorkspaceMenu
                 groups={workspaces}
                 value={workspace}
-                onChange={setWorkspace}
+                onChange={pickWorkspace}
                 all={{ key: allWorkspaces, name: t("全部工作区") }}
               />
             </div>
