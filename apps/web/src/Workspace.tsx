@@ -174,6 +174,7 @@ import { AppearancePicker } from "./AppearancePicker";
 import { SearchInput } from "./SearchInput";
 import { t } from "./i18n";
 import { StatusAction } from "./StatusAction";
+import { panelKey, useScrollMemory } from "./panel-memory";
 function IconButton({
   label,
   children,
@@ -411,6 +412,9 @@ export function Workspace({
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [rightTab, setRightTab] = useState("ai");
   const [leftTab, setLeftTab] = useState("toc");
+  const searchScroller = useScrollMemory<HTMLDivElement>(
+    panelKey(doc.id, "search"),
+  );
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searchedQuery, setSearchedQuery] = useState("");
@@ -2248,7 +2252,10 @@ export function Workspace({
                     onClear={() => updateSearchQuery("")}
                   />
                 </form>
-                <ScrollArea className="min-h-0 flex-1">
+                <ScrollArea
+                  className="min-h-0 flex-1"
+                  viewportRef={searchScroller}
+                >
                   <div className="sidebar-search-results pb-12">
                     {results.map((result) => (
                       <Button

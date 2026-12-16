@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useReducer,
   useRef,
+  useState,
 } from "react";
 
 /**
@@ -50,63 +51,67 @@ export function usePanelState<T>(
 
 /**
  * Remembers a scroll container's `scrollTop` per key and restores it before
- * paint whenever the panel is shown or the key changes. Positions read while
- * the container is hidden (zero height) are ignored, since Chromium may reset
- * a hidden scroller to the top.
+ * paint whenever the container mounts, is shown again (an `<Activity>` turning
+ * visible) or the key changes. Positions read while the container is hidden
+ * (zero height) are ignored, since Chromium resets a scroller under
+ * `display: none` to the top.
  */
-export function useScrollMemory<E extends HTMLElement>(
-  key: string,
-  shown = true,
-) {
-  const ref = useRef<E>(null);
-  // Content that grows after mounting (late images) may clamp the first
-  // restore; keep the target until it is reached or the reader scrolls.
+export function useScrollMemoryOn(node: HTMLElement | null, key: string) {
+  // Content that grows after mounting (late images, a list still loading) may
+  // clamp the first restore; keep the target until it is reached or the
+  // reader scrolls.
   const pending = useRef<number | undefined>(undefined);
+  // Scroll events land after the commit that changed the key; save them under
+  // the key whose position the container now shows.
+  const shownKey = useRef(key);
 
   useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node || !shown) return;
+    if (!node) return;
+    shownKey.current = key;
     const target = scrolls.get(key) ?? 0;
     node.scrollTop = target;
     pending.current = node.scrollTop < target ? target : undefined;
-  }, [key, shown]);
+  }, [node, key]);
 
   useEffect(() => {
-    const node = ref.current;
-    if (!node || !shown) return;
+    if (!node) return;
     const visible = () => node.isConnected && node.clientHeight > 0;
     const onScroll = () => {
       if (!visible() || pending.current !== undefined) return;
-      scrolls.set(key, node.scrollTop);
+      scrolls.set(shownKey.current, node.scrollTop);
     };
     const release = () => {
       pending.current = undefined;
     };
-    const content = node.firstElementChild;
-    const resize =
-      content && typeof ResizeObserver !== "undefined"
-        ? new ResizeObserver(() => {
-            const target = pending.current;
-            if (target === undefined || !visible()) return;
-            node.scrollTop = target;
-            if (node.scrollTop >= target) pending.current = undefined;
-          })
-        : undefined;
-    if (content) resize?.observe(content);
-    const timer = window.setTimeout(release, 1500);
+    // Re-apply each frame while the content may still be growing.
+    const deadline = performance.now() + 1500;
+    let frame = 0;
+    const settle = () => {
+      const target = pending.current;
+      if (target === undefined) return;
+      if (performance.now() > deadline) return release();
+      if (visible()) node.scrollTop = target;
+      if (node.scrollTop >= target) release();
+      else frame = requestAnimationFrame(settle);
+    };
+    if (pending.current !== undefined) frame = requestAnimationFrame(settle);
     node.addEventListener("scroll", onScroll, { passive: true });
     node.addEventListener("wheel", release, { passive: true });
     node.addEventListener("pointerdown", release);
     node.addEventListener("keydown", release);
     return () => {
-      window.clearTimeout(timer);
-      resize?.disconnect();
+      cancelAnimationFrame(frame);
       node.removeEventListener("scroll", onScroll);
       node.removeEventListener("wheel", release);
       node.removeEventListener("pointerdown", release);
       node.removeEventListener("keydown", release);
     };
-  }, [key, shown]);
+  }, [node, key]);
+}
 
-  return ref;
+/** {@link useScrollMemoryOn} for a container that takes the returned ref. */
+export function useScrollMemory<E extends HTMLElement>(key: string) {
+  const [node, setNode] = useState<E | null>(null);
+  useScrollMemoryOn(node, key);
+  return setNode;
 }
