@@ -96,7 +96,7 @@ func (s *Server) requestReparseAndTranslation(w http.ResponseWriter, r *http.Req
 	}
 	defer lock.Unlock()
 	config := s.aiConfig()
-	providerReady := s.translationAgentReady(config)
+	providerReady := validAgent(config.Primary) && (primaryCapable(config, taskTranslation) || capable(config, "text-api", false))
 	if requireProvider && !providerReady {
 		fail(w, 409, "请先配置并检测翻译模型")
 		return

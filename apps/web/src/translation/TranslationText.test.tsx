@@ -753,29 +753,3 @@ it.each([
     expect(host.textContent).toContain(status === "complete" ? "(3)" : "(9)");
   },
 );
-
-it("says a pending paragraph waits for AI settings instead of translating", async () => {
-  const block = { ...base, label: "text", image: undefined, text: "Body." };
-  const pending: TranslationBlock = {
-    blockId: block.id,
-    sourceHash: "h",
-    status: "pending",
-    sentences: [],
-  };
-  const show = (waiting: boolean) =>
-    act(async () =>
-      root.render(
-        <TranslationText
-          block={block}
-          translation={pending}
-          documentId="doc"
-          retry={() => {}}
-          waiting={waiting}
-        />,
-      ),
-    );
-  await show(true);
-  expect(host.textContent).toContain("翻译待配置");
-  await show(false);
-  expect(host.textContent).toContain("翻译中…");
-});

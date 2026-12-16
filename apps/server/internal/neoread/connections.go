@@ -456,9 +456,6 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	if c.WebSearch != nil {
 		s.diagnosticEvent(slog.LevelInfo, "web.search.config_saved", "requestId", requestID(r.Context()), "searchProvider", c.WebSearch.Provider, "hasKey", c.WebSearch.Key != "")
 	}
-	if c.Primary != old.Primary {
-		s.retryFailedTextForNewAgent()
-	}
 	s.wakeProcessing()
 }
 func (s *Server) testConnection(w http.ResponseWriter, r *http.Request) {

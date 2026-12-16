@@ -232,7 +232,6 @@ function TranslationContent({
   translation,
   documentId,
   paused = false,
-  waiting = false,
   linked = [],
   formulaNumber,
   onCitation,
@@ -257,8 +256,6 @@ function TranslationContent({
   /** Redoes only a table's conversion, keeping its caption translation. */
   convertTable?: () => void;
   paused?: boolean;
-  /** The job waits for a usable agent; pending text says so instead of "translating". */
-  waiting?: boolean;
   linked?: number[];
   formulaNumber?: string;
   onCitation?: (blockId: string, label: string) => void;
@@ -439,9 +436,7 @@ function TranslationContent({
                 ? t("未翻译")
                 : halted
                   ? t("翻译已暂停")
-                  : waiting && translation?.status === "pending"
-                    ? t("翻译待配置")
-                    : t("翻译中…")}
+                  : t("翻译中…")}
           </span>
         </div>
       )}

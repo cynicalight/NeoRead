@@ -6,7 +6,6 @@ import type { Document, Processing } from "@neoread/core";
 import { AssistanceControls } from "./AssistanceControls";
 import { api } from "@neoread/api";
 import { toast } from "sonner";
-import { useAgentWaitRequest } from "../agent-wait-request";
 vi.mock("sonner", () => ({
   toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }),
 }));
@@ -238,20 +237,4 @@ it("retries paper parsing without labelling it as translation", async () => {
     host.querySelector<HTMLButtonElement>("button")!.click(),
   );
   expect(api.setAssistance).toHaveBeenCalledWith("book", "resume");
-});
-
-it("a paper waiting for a usable agent opens its fix instead of offering pause", async () => {
-  await render(1, {
-    ...paused,
-    enabled: true,
-    status: "waiting",
-    detail: "请选择主 Agent 并完成文字能力测试，随后继续翻译",
-  });
-  const button = host.querySelector<HTMLButtonElement>("button")!;
-  expect(button.textContent).toContain("需要先设置 AI");
-  expect(button.title).toContain("请选择主 Agent");
-  const before = useAgentWaitRequest.getState().count;
-  await act(async () => button.click());
-  expect(useAgentWaitRequest.getState().count).toBe(before + 1);
-  expect(api.setAssistance).not.toHaveBeenCalled();
 });

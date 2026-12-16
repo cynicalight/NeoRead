@@ -1,11 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  FileSearch,
-  Pause,
-  RotateCcw,
-  Languages,
-  Settings,
-} from "lucide-react";
+import { FileSearch, Pause, RotateCcw, Languages } from "lucide-react";
 import type { Document, Processing } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
@@ -20,7 +14,6 @@ import {
 } from "@neoread/ui/components/alert-dialog";
 import { toast } from "sonner";
 import { trackReparsePublication } from "../reparse-document";
-import { requestAgentWaitAction, waitsForAgent } from "../agent-wait-request";
 import { t } from "../i18n";
 
 type Action = "start" | "pause" | "resume";
@@ -81,26 +74,21 @@ export function AssistanceControls({
             : ["start", t("翻译", { context: "action" })]
           : ["start", t("翻译完成")];
   const finished = complete;
-  // Pausing a job that only waits on the agent hides why nothing translates.
-  const needsAgent =
-    !paperParsing && !!job?.enabled && action === "pause" && waitsForAgent(job);
-  const actionLabel = needsAgent
-    ? t("需要先设置 AI")
-    : paperParsing
-      ? job.status === "failed"
-        ? t("重试识别")
-        : job.status === "running"
-          ? t("识别中")
-          : t("等待识别")
-      : job?.reparsing
+  const actionLabel = paperParsing
+    ? job.status === "failed"
+      ? t("重试识别")
+      : job.status === "running"
+        ? t("识别中")
+        : t("等待识别")
+    : job?.reparsing
+      ? action === "pause"
+        ? t("暂停识别")
+        : t("继续识别")
+      : job?.retranslating
         ? action === "pause"
-          ? t("暂停识别")
-          : t("继续识别")
-        : job?.retranslating
-          ? action === "pause"
-            ? t("暂停重译")
-            : t("继续重译")
-          : label;
+          ? t("暂停重译")
+          : t("继续重译")
+        : label;
   const run = () => api.setAssistance(documentId, action);
   return (
     <div className="assistance-controls">
@@ -112,7 +100,6 @@ export function AssistanceControls({
           disabled={busy || !job || parsingPending}
           title={job?.enabled ? job.detail : t("翻译全文和公式")}
           onClick={async () => {
-            if (needsAgent) return requestAgentWaitAction();
             const operation = ++serial.current;
             setBusy(true);
             try {
@@ -126,9 +113,7 @@ export function AssistanceControls({
             }
           }}
         >
-          {needsAgent ? (
-            <Settings />
-          ) : paperParsing ? (
+          {paperParsing ? (
             <FileSearch />
           ) : action === "pause" ? (
             <Pause />

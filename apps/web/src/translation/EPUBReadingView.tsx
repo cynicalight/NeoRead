@@ -71,7 +71,6 @@ import { epubOrderKey } from "../readers/card-blocks";
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
 import { t } from "../i18n";
-import { waitsForAgent } from "../agent-wait-request";
 /** Scroll settling after a pinned jump or click does not move the anchor. */
 const pinHold = 800;
 /** Only what locates the chapter; offsets would refetch on every scroll. */
@@ -1138,7 +1137,6 @@ export function EPUBReadingView({
   });
   const paused =
     processing?.enabled === false || processing?.status === "paused";
-  const waiting = waitsForAgent(processing);
   return (
     <div
       ref={root}
@@ -1195,7 +1193,6 @@ export function EPUBReadingView({
                       processing?.enabled === false ||
                       processing?.status === "paused"
                     }
-                    waiting={waitsForAgent(processing)}
                     {...assets}
                     retry={() => retry(id)}
                     inlineTools={false}
@@ -1303,7 +1300,6 @@ export function EPUBReadingView({
                   focused={focusedBlock === block.id}
                   documentId={doc.id}
                   paused={paused}
-                  waiting={waiting}
                   formulaOriginal={assets.formulaOriginal}
                   tableOriginal={assets.tableOriginal}
                   events={rowEvents}
@@ -1338,7 +1334,6 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
   focused,
   documentId,
   paused,
-  waiting,
   formulaOriginal,
   tableOriginal,
   events,
@@ -1350,7 +1345,6 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
   focused: boolean;
   documentId: string;
   paused: boolean;
-  waiting: boolean;
   formulaOriginal: boolean;
   tableOriginal: boolean;
   events: EPUBRowEvents;
@@ -1384,7 +1378,6 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
           documentId={documentId}
           translation={translation}
           paused={paused}
-          waiting={waiting}
           formulaOriginal={formulaOriginal}
           tableOriginal={tableOriginal}
           retry={retry}

@@ -529,7 +529,6 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 		if len(batches) == 0 {
 			return nil
 		}
-		primary := s.aiConfig().Primary
 		config, waiting, err := s.translationAgentConfig(p, options)
 		if err != nil || waiting {
 			return err
@@ -598,16 +597,6 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 				return failure
 			}
 		}
-		// The user switched primary agents while this round still ran on the
-		// previous one: its failures landed after the switch's requeue.
-		if s.aiConfig().Primary != primary {
-			s.processingMu.Lock()
-			_, err = s.requeueFailedRows(p.DocumentID, m)
-			s.processingMu.Unlock()
-			if err != nil {
-				return err
-			}
-		}
 	}
 }
 
@@ -648,17 +637,15 @@ func translationCounts(items []TranslationBlock) (done, total int) {
 	return done, total
 }
 
-// Text and image work share the generation service's own routing check, so
-// the paragraph queue and the image queue never disagree about an agent.
-func (s *Server) translationAgentReady(c AIConfig) bool {
-	return s.taskGenerationService(c, taskTranslation).ValidateInput(AIInput{}, false) == nil
+func translationAgentReady(c AIConfig) bool {
+	return validAgent(c.Primary) && (primaryCapable(c, taskTranslation) || capable(c, "text-api", false))
 }
 
 // translationAgentConfig returns the config translation work should use. When
 // no agent can serve it (signed out, untested connection), the stage is saved
 // as waiting.
 func (s *Server) translationAgentConfig(p *Processing, options *translationRunOptions) (AIConfig, bool, error) {
-	return s.agentConfigOrWait(p, options, s.translationAgentReady, "text_capability", "请选择主 Agent 并完成文字能力测试，随后继续翻译")
+	return s.agentConfigOrWait(p, options, translationAgentReady, "text_capability", "请选择主 Agent 并完成文字能力测试，随后继续翻译")
 }
 
 // Formula images need a vision-capable primary or image-api, exactly as the
