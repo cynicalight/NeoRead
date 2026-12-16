@@ -162,14 +162,22 @@ func (s *Server) appendAnswerNote(documentID, annotationID string, answer append
 	if a.Kind == "question" || a.Kind == "bookmark" {
 		return "", "", "", 400, "这条标注不能追加回答"
 	}
-	if slices.Contains(a.AnswerIDs, answer.ID) {
+	// The record counts only while the note still holds the text: an edit
+	// saved over it, or a sync conflict resolved to the other side, may have
+	// dropped it, and then it can be appended again.
+	recorded := slices.Contains(a.AnswerIDs, answer.ID)
+	if recorded && strings.Contains(a.Note, text) {
 		return "", "", body, 0, ""
 	}
 	note = text
 	if previous := strings.TrimRight(a.Note, " \t\r\n"); strings.TrimSpace(previous) != "" {
 		note = previous + "\n\n" + text
 	}
-	encoded, _ := json.Marshal(append(slices.Clone(a.AnswerIDs), answer.ID))
+	answers := slices.Clone(a.AnswerIDs)
+	if !recorded {
+		answers = append(answers, answer.ID)
+	}
+	encoded, _ := json.Marshal(answers)
 	return note, string(encoded), "", 0, ""
 }
 

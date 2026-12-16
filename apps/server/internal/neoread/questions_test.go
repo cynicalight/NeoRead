@@ -236,6 +236,13 @@ func TestChatAnswerAppendsToAnnotationOnce(t *testing.T) {
 	if code, a := appendAnswer("session", note.ID, "later"); code != 200 || a.Note != "My thought.\n\n**Q**: Why?\n\n**A**: later" {
 		t.Fatalf("note: %d %+v", code, a)
 	}
+	// An edit saved over the appended text frees the answer to be appended again.
+	if w := request(t, s, "PATCH", "/api/documents/"+d.ID+"/annotations/"+note.ID, strings.NewReader(`{"note":"Rewritten."}`)); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	if code, a := appendAnswer("session", note.ID, "later"); code != 200 || a.Note != "Rewritten.\n\n**Q**: Why?\n\n**A**: later" || !slices.Equal(a.AnswerIDs, []string{"later"}) {
+		t.Fatalf("append after overwrite: %d %+v", code, a)
+	}
 	if code, _ := appendAnswer("session", note.ID, "missing"); code != 400 {
 		t.Fatalf("unknown answer: %d", code)
 	}
@@ -251,7 +258,7 @@ func TestChatAnswerAppendsToAnnotationOnce(t *testing.T) {
 	if code, _ := appendAnswer("session", highlight.ID, "later"); code != 404 {
 		t.Fatalf("deleted annotation: %d", code)
 	}
-	// One undo restores the note without the appended answer.
+	// One undo restores the note as it was before the latest append.
 	if w := undoRequest(t, s, "session", "POST", "/api/documents/"+d.ID+"/annotations/undo", nil); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
@@ -259,7 +266,37 @@ func TestChatAnswerAppendsToAnnotationOnce(t *testing.T) {
 	s.Store.DB.QueryRow("SELECT body FROM annotations WHERE id=?", note.ID).Scan(&body)
 	var restored Annotation
 	_ = json.Unmarshal([]byte(body), &restored)
-	if restored.Note != "My thought.  " || len(restored.AnswerIDs) != 0 {
+	if restored.Note != "Rewritten." {
 		t.Fatalf("undo: %s", body)
+	}
+}
+
+func TestAppendAnswerWithCard(t *testing.T) {
+	s := testServer(t)
+	d := organizationDoc(t, s)
+	if err := s.Store.saveMessage(Message{ID: "answer", DocumentID: d.ID, Role: "assistant", Content: "Because."}); err != nil {
+		t.Fatal(err)
+	}
+	w := request(t, s, "POST", "/api/documents/"+d.ID+"/annotations", strings.NewReader(`{"kind":"highlight","location":{"type":"pdf","page":1},"quote":"q","color":"#e6b94c"}`))
+	var a Annotation
+	_ = json.Unmarshal(w.Body.Bytes(), &a)
+	card := `{"w":200,"h":90}`
+	patch := func() map[string]json.RawMessage {
+		w := request(t, s, "PATCH", "/api/documents/"+d.ID+"/annotations/"+a.ID, strings.NewReader(`{"card":`+card+`,"appendAnswer":{"id":"answer","text":"**Q**: Why?\n\n**A**: Because."}}`))
+		if w.Code != 200 {
+			t.Fatal(w.Body.String())
+		}
+		var fields map[string]json.RawMessage
+		_ = json.Unmarshal(w.Body.Bytes(), &fields)
+		return fields
+	}
+	got := patch()
+	if string(got["card"]) != card || string(got["note"]) != `"**Q**: Why?\n\n**A**: Because."` || string(got["answerIds"]) != `["answer"]` {
+		t.Fatalf("append with card: %v", got)
+	}
+	// A repeat still saves the card and leaves the note alone.
+	card = `{"w":240,"h":90}`
+	if got := patch(); string(got["card"]) != card || strings.Count(string(got["note"]), "**Q**") != 1 {
+		t.Fatalf("repeat with card: %v", got)
 	}
 }

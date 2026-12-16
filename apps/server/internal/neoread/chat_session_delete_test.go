@@ -21,6 +21,7 @@ func TestDeleteChatSessionRemovesTranscriptAndKeepsOthers(t *testing.T) {
 	}{
 		{"INSERT INTO annotations VALUES(?,?,?)", []any{"note-gone", "doc", `{"id":"note-gone","text":"keep me","answerId":"gone-a"}`}},
 		{"INSERT INTO annotations VALUES(?,?,?)", []any{"note-kept", "doc", `{"id":"note-kept","answerId":"kept-a"}`}},
+		{"INSERT INTO annotations VALUES(?,?,?)", []any{"mark-mixed", "doc", `{"id":"mark-mixed","note":"Q/A","answerIds":["gone-a","kept-a"]}`}},
 		{"INSERT INTO chat_agent_runs VALUES(?,?,?)", []any{"agent-gone", "doc", `{"messageId":"gone-a"}`}},
 		{"INSERT INTO chat_agent_runs VALUES(?,?,?)", []any{"agent-kept", "doc", `{"messageId":"kept-a"}`}},
 		{"INSERT INTO chat_runs VALUES(?,?,?)", []any{"run-gone", gone.ID, `{}`}},
@@ -57,6 +58,8 @@ func TestDeleteChatSessionRemovesTranscriptAndKeepsOthers(t *testing.T) {
 		"SELECT count(*) FROM document_conversations WHERE provider LIKE 'session:" + kept.ID + ":%'":                                            1,
 		"SELECT count(*) FROM annotations WHERE id='note-gone' AND json_extract(body,'$.answerId')='' AND json_extract(body,'$.text')='keep me'": 1,
 		"SELECT count(*) FROM annotations WHERE id='note-kept' AND json_extract(body,'$.answerId')='kept-a'":                                     1,
+		// Appended answers of the deleted session drop out; the note text stays.
+		"SELECT count(*) FROM annotations WHERE id='mark-mixed' AND json_extract(body,'$.answerIds')='[\"kept-a\"]' AND json_extract(body,'$.note')='Q/A'": 1,
 	}
 	for q, want := range checks {
 		if got := count(q); got != want {

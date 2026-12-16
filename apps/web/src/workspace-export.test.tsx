@@ -724,7 +724,11 @@ it("appends answers asked from a saved annotation to its note", async () => {
     ...extra,
   });
   vi.mocked(api.annotations).mockResolvedValueOnce([
-    mark("highlight"),
+    // Appended before, but an edit elsewhere replaced the text since.
+    mark("highlight", {
+      note: "Rewritten.",
+      answerIds: ["from-highlight-answer"],
+    }),
     mark("deleted"),
     mark("question-note", {
       kind: "question",

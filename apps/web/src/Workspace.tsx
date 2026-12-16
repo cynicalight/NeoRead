@@ -1109,10 +1109,13 @@ export function Workspace({
       )
     )
       return undefined;
+    const text = chatAnswerNote(question.content, answer.content);
     const saved = annotations.find(
       (item) =>
         (item.kind === "note" && item.answerId === answer.id) ||
-        item.answerIds?.includes(answer.id),
+        // An edit or sync may have replaced the appended text; then it can
+        // be appended again.
+        (item.answerIds?.includes(answer.id) && item.note.includes(text)),
     );
     return {
       saved: !!saved,
