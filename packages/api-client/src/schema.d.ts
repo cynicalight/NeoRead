@@ -2276,6 +2276,8 @@ export interface paths {
                         color?: string;
                         /** @description Replaces the tags; trimmed and de-duplicated without regard to case */
                         tags?: string[];
+                        /** @description Replaces the whole note card; null clears it. Send without the undo session: card moves are not undoable edits. */
+                        card?: components["schemas"]["AnnotationCard"] | null;
                     };
                 };
             };
@@ -7853,6 +7855,36 @@ export interface components {
             /** @description Chat answers appended to the note, each once */
             answerIds?: string[];
             tags?: string[];
+            card?: components["schemas"]["AnnotationCard"];
+        };
+        /** @description Where an always-shown note card sits. Every field is optional; without one the card opens at its default place. */
+        AnnotationCard: {
+            /** @description Resized width in card units (CSS px at 100% PDF zoom), shared by every view; given with h */
+            w?: number;
+            h?: number;
+            /** @description Original PDF page: the card's top-left from the annotation end, in card units */
+            page?: {
+                x: number;
+                y: number;
+            };
+            /** @description Reflowed, translated and EPUB text: the card's top-left relative to one paragraph box */
+            text?: {
+                blockId: string;
+                /** @enum {unknown} */
+                side: "source" | "translation";
+                /** @description Fraction of the box width from its left edge; unclamped */
+                u: number;
+                /** @description Fraction of the box height from its top edge; unclamped */
+                v: number;
+                /** @description Finds a nearby paragraph when blockId is gone: EPUB chapter, or PDF page, and the block's index */
+                order?: {
+                    chapter: number;
+                    block: number;
+                } | {
+                    page: number;
+                    block: number;
+                };
+            };
         };
         SavedAnnotation: components["schemas"]["Annotation"] & {
             /** @description IDs removed when overlapping underlines were merged into the returned annotation. */

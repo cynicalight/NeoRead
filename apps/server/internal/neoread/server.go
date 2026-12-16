@@ -989,6 +989,8 @@ func (s *Server) saveAnnotation(w http.ResponseWriter, r *http.Request) {
 	a.DocumentID = d.ID
 	a.CreatedAt = now()
 	a.Resolved = false
+	// New cards open at their default place; the first drag stores one.
+	a.Card = nil
 	// A chat answer saved as a note links its answer in the same write.
 	// Questions link their answer later, when it is asked.
 	if a.AnswerID != "" {

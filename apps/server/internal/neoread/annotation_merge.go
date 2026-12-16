@@ -357,6 +357,10 @@ func compactDocumentMarks(tx *sql.Tx, documentID, incomingID string, loadBlocks 
 			if !ok {
 				continue
 			}
+			// The kept mark keeps its card; else the absorbed mark's.
+			if len(merged.Card) == 0 {
+				merged.Card = items[j].Card
+			}
 			aliases[items[j].ID] = items[i].ID
 			incomingID = items[i].ID
 			updated[incomingID] = true

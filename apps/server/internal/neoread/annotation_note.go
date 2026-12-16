@@ -21,6 +21,8 @@ func (s *Server) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
 		Resolved *bool           `json:"resolved"`
 		Color    *string         `json:"color"`
 		Tags     json.RawMessage `json:"tags"`
+		// Card replaces the whole note card; null clears it.
+		Card json.RawMessage `json:"card"`
 		// AppendAnswer adds a chat question and its answer to the end of the
 		// note, once per answer.
 		AppendAnswer *appendedAnswer `json:"appendAnswer"`
@@ -31,6 +33,17 @@ func (s *Server) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
 	if patch.AppendAnswer != nil && (patch.Note != nil || patch.AnswerID != nil) {
 		fail(w, 400, "追加回答时不能同时修改笔记")
 		return
+	}
+	var card *string
+	clearCard := string(patch.Card) == "null"
+	if len(patch.Card) > 0 && !clearCard {
+		normalized, ok := parseAnnotationCard(patch.Card)
+		if !ok {
+			fail(w, 400, "批注卡片位置无效")
+			return
+		}
+		text := string(normalized)
+		card = &text
 	}
 	if patch.Color != nil && !colorPattern.MatchString(*patch.Color) {
 		fail(w, 400, "颜色须为 #rrggbb")
@@ -47,7 +60,8 @@ func (s *Server) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
 		text := string(b)
 		tags = &text
 	}
-	if patch.Note == nil && patch.AnswerID == nil && patch.AppendAnswer == nil && patch.Resolved == nil && patch.Color == nil && tags == nil {
+	fields := patch.Note != nil || patch.AnswerID != nil || patch.AppendAnswer != nil || patch.Resolved != nil || patch.Color != nil || tags != nil
+	if !fields && card == nil && !clearCard {
 		fail(w, 400, "缺少笔记内容")
 		return
 	}
@@ -68,17 +82,26 @@ func (s *Server) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
 		case status != 0:
 			fail(w, status, message)
 			return
-		case current != "":
+		case current != "" && card == nil && !clearCard:
 			// Already appended: a repeated click or another window.
 			respond(w, 200, json.RawMessage(current))
 			return
+		case current == "":
+			patch.Note, answerIDs = &note, &ids
 		}
-		patch.Note, answerIDs = &note, &ids
 	}
+	fields = patch.Note != nil || patch.AnswerID != nil || patch.Resolved != nil || patch.Color != nil || tags != nil
 	// Update only the given fields in one statement. Concurrent underline merges
 	// cannot be overwritten by a stale copy of the original location or quote.
 	var body string
-	err := s.Store.DB.QueryRow(`UPDATE annotations SET body=json_set(body,
+	tx, err := s.Store.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		fail(w, 500, "笔记保存失败")
+		return
+	}
+	defer tx.Rollback()
+	if fields {
+		err = tx.QueryRow(`UPDATE annotations SET body=json_set(body,
   '$.note',COALESCE(?,json_extract(body,'$.note')),
   '$.color',COALESCE(?,json_extract(body,'$.color')),
   '$.answerId',COALESCE(?,json_extract(body,'$.answerId'),''),
@@ -86,6 +109,14 @@ func (s *Server) updateAnnotationNote(w http.ResponseWriter, r *http.Request) {
   '$.resolved',json(CASE WHEN ? IS NULL THEN (CASE WHEN json_extract(body,'$.resolved') THEN 'true' ELSE 'false' END) WHEN ? THEN 'true' ELSE 'false' END),
   '$.tags',json(COALESCE(?,json_extract(body,'$.tags'),'[]')))
   WHERE id=? AND document_id=? RETURNING body`, patch.Note, patch.Color, patch.AnswerID, answerIDs, patch.Resolved, patch.Resolved, tags, r.PathValue("annotation"), documentID).Scan(&body)
+	}
+	if err == nil && (card != nil || clearCard) {
+		err = tx.QueryRow(`UPDATE annotations SET body=CASE WHEN ? IS NULL THEN json_remove(body,'$.card') ELSE json_set(body,'$.card',json(?)) END
+  WHERE id=? AND document_id=? RETURNING body`, card, card, r.PathValue("annotation"), documentID).Scan(&body)
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		fail(w, 404, "标注不存在，请重新选择原文")
 		return
