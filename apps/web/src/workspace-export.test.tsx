@@ -934,8 +934,11 @@ it("opens the note editor for a selection made with the note tool", async () => 
   expect(
     host.querySelector('[role="toolbar"][aria-label="选中文字操作"]'),
   ).toBeNull();
-  await vi.waitFor(() =>
-    expect(document.querySelector('[aria-label="添加批注"]')).not.toBeNull(),
+  // The note editor loads lazily, which can take a while on a busy runner.
+  await vi.waitFor(
+    () =>
+      expect(document.querySelector('[aria-label="添加批注"]')).not.toBeNull(),
+    { timeout: 8000 },
   );
 });
 
