@@ -80,25 +80,43 @@ function useNearbyRows(pane: Pane, blocks: PDFBlock[]) {
   useEffect(() => {
     const host = pane.current;
     if (!host || typeof IntersectionObserver === "undefined") return;
+    const held = new Set<string>();
+    const releaseSelection = () => {
+      if (!held.size || !window.getSelection()?.isCollapsed) return;
+      const released = [...held];
+      held.clear();
+      restore.current = prepareLevelChange(host, undefined, false);
+      setNear((previous) => {
+        const next = new Set(previous);
+        for (const id of released) next.delete(id);
+        return next;
+      });
+    };
+    document.addEventListener("selectionchange", releaseSelection);
     const observer = new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting && entry.target.firstElementChild)
-            heights.current.set(
-              (entry.target as HTMLElement).dataset.reflowBlock!,
-              entry.boundingClientRect.height,
-            );
-        }
+        const selection = window.getSelection();
+        const range =
+          selection?.rangeCount && !selection.isCollapsed
+            ? selection.getRangeAt(0)
+            : undefined;
+        const changes = entries.map((entry) => {
+          const row = entry.target as HTMLElement;
+          const id = row.dataset.reflowBlock!;
+          if (!entry.isIntersecting && row.firstElementChild)
+            heights.current.set(id, entry.boundingClientRect.height);
+          const keep =
+            entry.isIntersecting ||
+            !!row.querySelector("[data-open],[data-quotes],:focus");
+          if (!keep && range?.intersectsNode(row)) held.add(id);
+          else held.delete(id);
+          return { id, visible: keep || held.has(id) };
+        });
         restore.current = prepareLevelChange(host, undefined, false);
         setNear((previous) => {
           const next = new Set(previous);
-          for (const entry of entries) {
-            const id = (entry.target as HTMLElement).dataset.reflowBlock!;
-            if (
-              entry.isIntersecting ||
-              entry.target.querySelector("[data-open],[data-quotes],:focus")
-            )
-              next.add(id);
+          for (const { id, visible } of changes) {
+            if (visible) next.add(id);
             else next.delete(id);
           }
           return next;
@@ -109,6 +127,7 @@ function useNearbyRows(pane: Pane, blocks: PDFBlock[]) {
     for (const el of host.querySelectorAll("[data-level-row]"))
       observer.observe(el);
     return () => {
+      document.removeEventListener("selectionchange", releaseSelection);
       observer.disconnect();
       stopLevelMotion(host);
     };
@@ -133,7 +152,10 @@ export function PaperLevelsView({
   translations,
   sourceMarks,
   targetMarks,
+  levelMarks,
   searchResults,
+  focusedHit,
+  clearHit,
   onCitation,
   renderBlock,
 }: {
@@ -151,7 +173,10 @@ export function PaperLevelsView({
   translations: Map<string, TranslationBlock>;
   sourceMarks: Set<string>;
   targetMarks: Set<string>;
+  levelMarks: Set<string>;
   searchResults: SearchResult[];
+  focusedHit?: SearchResult;
+  clearHit: () => void;
   onCitation: (blockId: string, label: string) => void;
   renderBlock: (block: PDFBlock, side: Side) => ReactNode;
 }) {
@@ -176,10 +201,17 @@ export function PaperLevelsView({
   );
   const canSwitch = !nativeLanguage && (translated || levels.saved.size > 0);
   const target = canSwitch && !original;
-  const matches = useMemo(
-    () => new Map(searchResults.map((r) => [r.blockId, r.side])),
-    [searchResults],
-  );
+  const matches = useMemo(() => {
+    const preferred = target ? "translation" : "source";
+    const sides = new Map<string, SearchResult["side"]>();
+    for (const { blockId, side } of searchResults) {
+      if (blockId && (!sides.has(blockId) || side === preferred))
+        sides.set(blockId, side);
+    }
+    if (focusedHit?.blockId && searchResults.includes(focusedHit))
+      sides.set(focusedHit.blockId, focusedHit.side);
+    return sides;
+  }, [searchResults, target, focusedHit]);
   const change = (next: Detail) => {
     if (levels.detail !== next) transition(pane, () => levels.change(next));
   };
@@ -195,7 +227,11 @@ export function PaperLevelsView({
             toggleCompare={toggleCompare}
             toggleLanguage={
               canSwitch
-                ? () => transition(pane, () => setOriginal(!original))
+                ? () =>
+                    transition(pane, () => {
+                      clearHit();
+                      setOriginal(!original);
+                    })
                 : undefined
             }
           />,
@@ -221,7 +257,14 @@ export function PaperLevelsView({
           const marked =
             side === "target" ? targetMarks.has(id) : sourceMarks.has(id);
           const p = levels.paragraphs.get(id);
-          if (p && near && !near.has(id) && !hit && !marked)
+          if (
+            p &&
+            near &&
+            !near.has(id) &&
+            !hit &&
+            !marked &&
+            !levelMarks.has(id)
+          )
             return (
               <section
                 key={id}
@@ -733,9 +776,20 @@ function FoldedParagraph({
       {view === "quotes" && (
         <div className="level-quotes">
           <div className="level-origin">{sourceLabel}</div>
-          <div className="reflow-source" data-reflow-source={paragraph.blockId}>
+          <div
+            className="reflow-source"
+            data-reflow-source={paragraph.blockId}
+            data-excerpts
+          >
             {evidence.map((q, i) => (
-              <div key={i}>{render(q)} </div>
+              <div
+                key={i}
+                data-source-sentence={paragraph.sentences.findIndex(
+                  (s) => s.trim() === q.trim(),
+                )}
+              >
+                {render(q)}{" "}
+              </div>
             ))}
           </div>
         </div>

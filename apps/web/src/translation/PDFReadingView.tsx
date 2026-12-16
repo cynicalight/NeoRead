@@ -417,6 +417,7 @@ export function PDFReadingView({
       ),
     [blocks, equationNumbers],
   );
+  const [focusedHit, setFocusedHit] = useState<SearchResult>();
   const searchBlockIds = useMemo(
     () => [
       ...new Set(
@@ -446,6 +447,17 @@ export function PDFReadingView({
     }
     return ids;
   }, [annotations, byId, layered]);
+  const levelMarks = useMemo(() => {
+    const ids = new Set<string>();
+    if (layered) {
+      for (const { location } of annotations) {
+        if (location.type !== "pdf") continue;
+        for (const range of location.level?.ranges ?? [])
+          ids.add(range.blockId);
+      }
+    }
+    return ids;
+  }, [annotations, layered]);
   const sourceMarks = useMemo(() => {
     const ids = new Set<string>();
     if (!layered) return ids;
@@ -770,6 +782,8 @@ export function PDFReadingView({
   // the first try. Jump close first, let the layout settle, then focus.
   const focusRequest = useRef(0);
   const focus = async (location: DocumentLocation) => {
+    if (layered)
+      setFocusedHit(searchResults.find((r) => r.location === location));
     const block = locationBlock(location);
     const request = ++focusRequest.current;
     if (block && !facade.current?.isNear?.(location)) {
@@ -1321,6 +1335,11 @@ export function PDFReadingView({
             { text: folded.text, location: folded.location },
             ...parts,
           ];
+          folded.text = selectedSideText(
+            pane.current,
+            range,
+            "[data-level-excerpt], [data-reflow-source], [data-translation-block]",
+          );
         }
         selection.current = folded;
         events.selection(folded);
@@ -1877,6 +1896,9 @@ export function PDFReadingView({
                   translations={byId}
                   sourceMarks={sourceMarks}
                   targetMarks={targetMarks}
+                  levelMarks={levelMarks}
+                  focusedHit={focusedHit}
+                  clearHit={() => setFocusedHit(undefined)}
                   searchResults={searchResults}
                   onCitation={rowEvents.citation}
                   renderBlock={renderBlock}
