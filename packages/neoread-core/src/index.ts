@@ -1253,7 +1253,7 @@ export interface ChatRun {
   };
 }
 export type ChatSessionMode = "chat" | "work";
-export type WorkPermission = "read-only" | "workspace-write" | "full-access";
+export type WorkPermission = "read-only" | "workspace-write" | "workspace-native" | "full-access";
 export interface DocumentChatSession {
   mode?: ChatSessionMode;
   workDirectory?: string;

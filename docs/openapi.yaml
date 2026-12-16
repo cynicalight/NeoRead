@@ -8501,6 +8501,10 @@
               "workPermission": {
                 "$ref": "#/components/schemas/WorkPermission"
               },
+              "trustedDirectory": {
+                "type": "string",
+                "description": "Canonical directory confirmed by the user for workspace-native or full-access."
+              },
               "workspaceId": {
                 "type": "string",
                 "description": "Select a registered workspace."
@@ -10867,7 +10871,7 @@
                   "isDefault": { "type": "boolean" },
                 },
             },
-          "WorkPermission": { "enum": ["read-only", "workspace-write", "full-access"] },
+          "WorkPermission": { "enum": ["read-only", "workspace-write", "workspace-native", "full-access"] },
           "UpdateDocumentChatSession":
             {
               "type": "object",
@@ -10878,6 +10882,10 @@
                   "provider": { "enum": ["api", "codex", "claude", "kimi"] },
                   "mode": { "enum": ["chat", "work"] },
                   "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
+                  "trustedDirectory": {
+                    "type": "string",
+                    "description": "Canonical directory confirmed by the user for workspace-native or full-access."
+                  },
                   "workspaceId":
                     {
                       "type": "string",

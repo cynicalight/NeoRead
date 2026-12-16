@@ -259,40 +259,57 @@ it("searches Work directories from the composer workspace control", async () => 
   }
 });
 
-it("sets one of the three permissions for the selected Work session", async () => {
-  const context = document.createElement("div");
-  document.body.append(context);
-  mocks.workspaces.mockResolvedValue([]);
-  try {
-    await renderWorkspaceSession(
-      {
-        ...session("permission", "方法问题"),
-        mode: "work",
-        workDirectory: "/tmp/Alpha",
-      },
-      context,
-    );
-    const trigger = context.querySelector<HTMLButtonElement>(
-      '[aria-label="Work 权限，当前为完全权限"]',
-    )!;
-    await act(async () => trigger.click());
-    const options = [
-      ...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
-    ];
-    expect(options.map((option) => option.textContent?.trim())).toEqual([
-      "仅可查看",
-      "工作区内修改",
-      "完全权限",
-    ]);
-    expect(options[2].getAttribute("aria-checked")).toBe("true");
-    await act(async () => options[1].click());
-    expect(mocks.update).toHaveBeenCalledExactlyOnceWith("doc", "permission", {
-      workPermission: "workspace-write",
-    });
-  } finally {
-    context.remove();
-  }
-});
+it.each([
+  ["工作区内修改（同完全权限）", "workspace-native"],
+  ["完全权限", "full-access"],
+])(
+  "does not grant %s until the Work directory is trusted",
+  async (name, workPermission) => {
+    const context = document.createElement("div");
+    document.body.append(context);
+    mocks.workspaces.mockResolvedValue([]);
+    try {
+      await renderWorkspaceSession(
+        {
+          ...session("permission", "方法问题"),
+          mode: "work",
+          workDirectory: "/tmp/Alpha",
+        },
+        context,
+      );
+      const trigger = context.querySelector<HTMLButtonElement>(
+        '[aria-label="Work 权限，当前为仅可查看"]',
+      )!;
+      const select = async () => {
+        await act(async () => trigger.click());
+        const item = Array.from(
+          document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+        ).find((item) => item.textContent === name);
+        await act(async () => item!.click());
+      };
+      await select();
+      const notice = document.querySelector(
+        '[role="alertdialog"]',
+      )?.textContent;
+      expect(notice).toContain("/tmp/Alpha");
+      expect(notice).toContain("读写工作区外的文件");
+      await act(async () => buttonWithText("取消").click());
+      expect(mocks.update).not.toHaveBeenCalled();
+      await select();
+      await act(async () => buttonWithText("信任此工作区").click());
+      expect(mocks.update).toHaveBeenCalledExactlyOnceWith(
+        "doc",
+        "permission",
+        {
+          workPermission,
+          trustedDirectory: "/tmp/Alpha",
+        },
+      );
+    } finally {
+      context.remove();
+    }
+  },
+);
 
 it("uses the local host folder chooser in the browser", async () => {
   const current = session("browser", "读取论文");
