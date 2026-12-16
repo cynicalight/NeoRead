@@ -132,6 +132,15 @@ it("calls a document a scan only when at least 80% of its pages lack text", asyn
   expect((await textless(pdf(pages(7, 10)))).scan).toBe(false);
   expect((await textless(pdf(pages(8, 10)))).scan).toBe(true);
   expect((await textless(pdf(pages(5, 5)))).scan).toBe(true);
+  // A text document is decided without reading every page.
+  const task = getDocument({ data: pdf(pages(0, 10)), useSystemFonts: true });
+  try {
+    const read: number[] = [];
+    await textlessPages(await task.promise, 1, 10, (n) => read.push(n));
+    expect(read).toEqual([1, 2, 3]);
+  } finally {
+    await task.destroy();
+  }
   expect(scannedDocument(0, 0)).toBe(false);
   expect(hasNativeText([{ ...number, text: " ·· " }])).toBe(false);
   expect(hasNativeText([number])).toBe(true);

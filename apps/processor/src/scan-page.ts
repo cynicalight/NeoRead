@@ -43,7 +43,9 @@ export function scannedDocument(textless: number, total: number) {
   return total > 0 && textless >= scanShare * total;
 }
 
-// Lists the pages in [from, to] without a text layer, reading only text.
+// Lists the pages in [from, to] without a text layer, reading only text. It
+// stops once enough pages have text that the range cannot be a scan, so a
+// text document costs about a fifth of its pages.
 export async function textlessPages(
   pdf: Pick<PDFDocumentProxy, "getPage">,
   from: number,
@@ -51,11 +53,14 @@ export async function textlessPages(
   onPage?: (page: number) => void,
 ) {
   const pages: number[] = [];
+  const total = to - from + 1;
   for (let number = from; number <= to; number++) {
     onPage?.(number);
     const page = await pdf.getPage(number);
     if (!hasNativeText(await extractTextSpans(page))) pages.push(number);
     page.cleanup();
+    // Even if every remaining page were textless, too few would be.
+    if (!scannedDocument(pages.length + to - number, total)) break;
   }
   return pages;
 }
