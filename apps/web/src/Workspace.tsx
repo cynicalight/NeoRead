@@ -66,6 +66,7 @@ import {
   type DocumentLocation,
   type ReaderAdapter,
   type ReaderSelection,
+  type AnnotationCard,
   type ReaderAnnotationTarget,
   type SelectionAnchor,
   type TOCItem,
@@ -948,6 +949,41 @@ export function Workspace({
     } catch (e) {
       toast.error((e as Error).message);
       return false;
+    }
+  };
+  // A card shows where it was dropped at once. Only the latest move of each
+  // card is sent; a failed save puts back the card it replaced.
+  const cardSaves = useRef(new Map<string, AbortController>());
+  const saveAnnotationCard = async (id: string, card: AnnotationCard) => {
+    const previous = annotations.find((item) => item.id === id)?.card;
+    setAnnotations((items) =>
+      items.map((item) => (item.id === id ? { ...item, card } : item)),
+    );
+    cardSaves.current.get(id)?.abort();
+    const controller = new AbortController();
+    cardSaves.current.set(id, controller);
+    try {
+      const saved = await api.updateAnnotationCard(
+        doc.id,
+        id,
+        card,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setAnnotations((items) => applySavedAnnotation(items, saved));
+    } catch (e) {
+      if (controller.signal.aborted) return;
+      setAnnotations((items) =>
+        items.map((item) =>
+          item.id === id && item.card === card
+            ? { ...item, card: previous }
+            : item,
+        ),
+      );
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (cardSaves.current.get(id) === controller)
+        cardSaves.current.delete(id);
     }
   };
   const recolor = async (annotation: Annotation, color: string) => {
@@ -2343,15 +2379,7 @@ export function Workspace({
         alwaysShow={active && theme.alwaysShowAnnotationCards !== false}
         opacity={theme.annotationCardOpacity ?? 0.8}
         layouts={theme.annotationCardLayouts}
-        onLayout={(id, layout) => {
-          const state = useReaderStore.getState();
-          state.setTheme({
-            annotationCardLayouts: {
-              ...state.theme.annotationCardLayouts,
-              [id]: layout,
-            },
-          });
-        }}
+        onCard={(id, card) => void saveAnnotationCard(id, card)}
       />
       <LinkPreviewPanel
         key={`link-preview-${doc.id}`}

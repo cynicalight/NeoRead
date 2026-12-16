@@ -10,6 +10,7 @@ import {
 } from "react";
 import type {
   Annotation,
+  AnnotationCard,
   ReaderAnnotationTarget,
   ReaderTheme,
   SelectionAnchor,
@@ -40,6 +41,14 @@ import {
   subscribeNoteAnchors,
   type NoteAnchorElement,
 } from "./readers/note-anchors";
+import {
+  fromUV,
+  nearestBlock,
+  resolveCardBlock,
+  storedCard,
+  toUV,
+  type CardText,
+} from "./readers/card-blocks";
 
 /** Adds or edits a note/question inside the annotation card. */
 export interface AnnotationNoteEditor {
@@ -63,8 +72,9 @@ export interface AnnotationNoteEditor {
 }
 
 /**
- * Card top-left from the end of its annotation on the PDF page, and an
- * optional resized box shared by every view of the annotation.
+ * Legacy layout from reading settings: card top-left from the end of its
+ * annotation on the PDF page, and an optional resized box. Read only, for
+ * annotations without a stored card.
  */
 export type AnnotationCardLayout = NonNullable<
   ReaderTheme["annotationCardLayouts"]
@@ -145,14 +155,31 @@ function CardButton({
 
 /**
  * Where a card opens: card units from the live end of its annotation on the
- * PDF page, scrolling with the page, above the annotation's first line, above
- * the right edge of its reflowed paragraph, or beside a hovered highlight.
+ * PDF page, scrolling with the page, above the annotation's first line, at
+ * (u, v) of a paragraph box in reflowed text, above the right edge of its
+ * reflowed paragraph, or beside a hovered highlight.
  */
 type Placement =
   | { element: NoteAnchorElement; x: number; y: number }
   | { above: NoteAnchorElement }
+  | { block: NoteAnchorElement; key: string; u: number; v: number }
   | { topRight: NoteAnchorElement }
   | { beside: SelectionAnchor };
+
+/**
+ * A reflowed card's place in the paragraph it refers to, read live; none
+ * when that paragraph is not rendered, so the card opens at its default place.
+ */
+function inParagraph(pane: HTMLElement, text: CardText): Placement | undefined {
+  const box = resolveCardBlock(pane, text);
+  if (!box) return;
+  return {
+    block: { contextElement: box.element, getBoundingClientRect: box.rect },
+    key: `${box.blockId}:${box.side}`,
+    u: text.u,
+    v: text.v,
+  };
+}
 
 const interactive = (target: EventTarget) =>
   target instanceof Element && !!target.closest("a, button, img");
@@ -237,8 +264,12 @@ function NoteCard({
   keepOpenWithin?: string;
   onEdit: (annotation: Annotation, card: DOMRect) => void;
   onDelete?: (annotation: Annotation) => void;
-  /** A pinned card was dragged or resized; hover cards keep no layout. */
-  onMoved?: (left: number, top: number, box?: CardBox) => void;
+  /**
+   * A pinned card was dragged or resized: its final viewport rectangle, the
+   * new box when resized, and whether it was moved rather than resized. Hover
+   * cards keep no layout.
+   */
+  onMoved?: (rect: DOMRect, box: CardBox | undefined, moved: boolean) => void;
   /** A drag, resize or menu began; hover cards then stay until dismissed. */
   onHold?: () => void;
   onDismiss?: () => void;
@@ -259,8 +290,9 @@ function NoteCard({
   // A new card opens above its annotation's first line, like a hover card.
   const above = "above" in place ? place.above : undefined;
   const pinned = above ?? element?.element;
-  // A card in reflowed text opens at its default place each time; a drag
-  // moves it from there while it stays mounted, and nothing stores it.
+  // A card in reflowed text sits at its place in a paragraph box, or at its
+  // default place until first dragged.
+  const block = "block" in place ? place : undefined;
   const topRight = "topRight" in place ? place.topRight : undefined;
   const at =
     "beside" in place
@@ -268,10 +300,12 @@ function NoteCard({
       : element
         ? { x: element.x, top: element.y, bottom: element.y }
         : { x: 0, top: 0, bottom: 0 };
-  // A stored size must not reset a reflowed card's drag.
+  // A stored size must not reset a default reflowed card's resize offset.
   const key = topRight
     ? "top-right"
-    : `${anchorKey(at)}:${scale}:${size?.w}:${size?.h}`;
+    : block
+      ? `block:${block.key}:${block.u}:${block.v}:${size?.w}:${size?.h}`
+      : `${anchorKey(at)}:${scale}:${size?.w}:${size?.h}`;
   const [placed, setPlaced] = useState(key);
   if (placed !== key) {
     setPlaced(key);
@@ -346,8 +380,9 @@ function NoteCard({
     const pointerId = event.pointerId;
     const trackButtons = (event.buttons & 1) === 1;
     const origin = { x: event.clientX, y: event.clientY };
-    // Reflowed cards add each gesture to the last; others start from zero.
-    const before = topRight ? delta : { x: 0, y: 0 };
+    // Default reflowed cards add each resize to the last; others start from
+    // zero.
+    const before = topRight || block ? delta : { x: 0, y: 0 };
     const start = card.getBoundingClientRect();
     const from = { w: start.width / scale, h: start.height / scale };
     let next: CardBox | undefined;
@@ -374,19 +409,21 @@ function NoteCard({
       if (captured.hasPointerCapture?.(pointerId))
         captured.releasePointerCapture?.(pointerId);
       if (!dragged.current) return;
+      // A drag translates the card; a resize does not.
+      const moved = !!offset;
       if (offset) translate();
       const rect = card.getBoundingClientRect();
       if (offset && positioner) {
         settling.current = settle(positioner);
         setDelta({ x: delta.x + offset.x, y: delta.y + offset.y });
       }
-      // Pinned and default cards keep their delta until the stored layout
-      // moves the offsets; other cards re-anchor where they landed.
-      if (!element && !above && !topRight) {
+      // Pinned, paragraph and default cards keep their delta until the stored
+      // card moves their offsets; other cards re-anchor where they landed.
+      if (!element && !above && !topRight && !block) {
         setDropped({ left: rect.left, top: rect.top });
         setDelta({ x: 0, y: 0 });
       }
-      onMoved?.(rect.left, rect.top, next);
+      onMoved?.(rect, next, moved);
     };
     gesture.current = {
       pointerId,
@@ -448,8 +485,14 @@ function NoteCard({
       }
       next = { w, h };
       setResized(next);
-      // A reflowed card hangs from its bottom-right corner.
-      if (topRight)
+      // A default reflowed card hangs from its bottom-right corner; a placed
+      // one keeps its top-left unless an upper or left edge moves.
+      if (block)
+        setDelta({
+          x: before.x + left - start.left,
+          y: before.y + top - start.top,
+        });
+      else if (topRight)
         setDelta({
           x: before.x + left + w * scale - start.right,
           y: before.y + top + h * scale - start.bottom,
@@ -504,38 +547,51 @@ function NoteCard({
         // Drags move the anchor or its offsets, so positioning and zoom stay
         // in step.
         anchor={
-          topRight
+          block
             ? {
-                contextElement: topRight.contextElement,
+                contextElement: block.block.contextElement,
                 getBoundingClientRect: () => {
-                  const rect = topRight.getBoundingClientRect();
+                  const rect = block.block.getBoundingClientRect();
                   return new DOMRect(
-                    rect.x + delta.x,
-                    rect.y + delta.y,
-                    rect.width,
-                    rect.height,
+                    rect.left + block.u * Math.max(1, rect.width) + delta.x,
+                    rect.top + block.v * Math.max(1, rect.height) + delta.y,
+                    0,
+                    0,
                   );
                 },
               }
-            : element || above
-              ? pinned!
-              : anchorRect({
-                  x: base.x + delta.x,
-                  top: base.top + delta.y,
-                  bottom: base.bottom + delta.y,
-                })
+            : topRight
+              ? {
+                  contextElement: topRight.contextElement,
+                  getBoundingClientRect: () => {
+                    const rect = topRight.getBoundingClientRect();
+                    return new DOMRect(
+                      rect.x + delta.x,
+                      rect.y + delta.y,
+                      rect.width,
+                      rect.height,
+                    );
+                  },
+                }
+              : element || above
+                ? pinned!
+                : anchorRect({
+                    x: base.x + delta.x,
+                    top: base.top + delta.y,
+                    bottom: base.bottom + delta.y,
+                  })
         }
         // A card pinned beside its page marker keeps that offset; a new one
         // opens above the annotation's first line, like a hover card, and one
         // in reflowed text ends at its paragraph's right edge.
-        side={element || dropped ? "right" : "top"}
+        side={element || dropped ? "right" : block ? "bottom" : "top"}
         align={topRight ? "end" : "start"}
         // A default card moves by its offsets while dragged, as a pinned one
         // does: up is away from its line, along is sideways.
         sideOffset={
           element
             ? element.x * scale + delta.x
-            : dropped
+            : dropped || block
               ? 0
               : above
                 ? CARD_GAP * scale - delta.y
@@ -547,7 +603,7 @@ function NoteCard({
         collisionAvoidance={
           // A shift keeps the card within its anchor's reach, so a dragged
           // default card stays put like a pinned one, which it becomes.
-          element || (above && (delta.x || delta.y))
+          element || block || (above && (delta.x || delta.y))
             ? atMarker
             : above || topRight
               ? // Default cards stay above their line and shift sideways, like
@@ -565,7 +621,7 @@ function NoteCard({
         // The popup's transition duration would otherwise animate `width`,
         // `height`, `zoom` and position, lagging behind resizes and PDF zoom.
         // Pinned cards mount as their marker scrolls into view; an open
-        className={`pointer-events-auto relative cursor-grab px-1 py-0.5 transition-none select-none active:cursor-grabbing ${element || topRight ? "data-open:animate-none" : ""} ${box ? "" : "max-h-[min(30rem,80vh)] w-max max-w-[min(18rem,calc(100vw-2rem))]"}`}
+        className={`pointer-events-auto relative cursor-grab px-1 py-0.5 transition-none select-none active:cursor-grabbing ${element || topRight || block ? "data-open:animate-none" : ""} ${box ? "" : "max-h-[min(30rem,80vh)] w-max max-w-[min(18rem,calc(100vw-2rem))]"}`}
         data-annotation-preview=""
         onPointerDown={press}
         onClick={click}
@@ -672,7 +728,7 @@ export function AnnotationHoverCard({
   alwaysShow = false,
   opacity = 0.8,
   layouts = {},
-  onLayout,
+  onCard,
 }: {
   target: ReaderAnnotationTarget | null;
   /**
@@ -687,17 +743,19 @@ export function AnnotationHoverCard({
   /** Removes the annotation a card's menu deletes. */
   onDelete?: (annotation: Annotation) => void;
   /**
-   * Show cards without hovering: pinned to the original PDF page, and at a
-   * default place in reflowed, translated and EPUB text.
+   * Show cards without hovering: pinned to the original PDF page, and beside
+   * a paragraph in reflowed, translated and EPUB text.
    */
   alwaysShow?: boolean;
   opacity?: number;
   /**
-   * Remembered card layouts; positions apply on the PDF page only. Older
-   * versions may have stored malformed or extra values.
+   * Legacy card layouts from reading settings, read only for annotations
+   * without a stored card. Older versions may have stored malformed or extra
+   * values.
    */
   layouts?: Record<string, AnnotationCardLayout>;
-  onLayout?: (id: string, layout: AnnotationCardLayout) => void;
+  /** Stores a dragged or resized card on its annotation. */
+  onCard?: (id: string, card: AnnotationCard) => void;
 }) {
   const [shown, setShown] = useState<ReaderAnnotationTarget | null>(null);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
@@ -800,17 +858,16 @@ export function AnnotationHoverCard({
   }
 
   // Only well-formed stored values apply; anything else falls back to the
-  // default place and size.
-  const stored = (id: string) => {
-    const layout: unknown = layouts?.[id];
-    const { x, y, w, h } = (
-      layout && typeof layout === "object" ? layout : {}
-    ) as Partial<Record<keyof AnnotationCardLayout, unknown>>;
-    const finite = (value: unknown): value is number =>
-      typeof value === "number" && Number.isFinite(value);
+  // default place and size. The annotation's card wins; legacy layouts fill
+  // in what it lacks.
+  const stored = (annotation: Annotation) => {
+    const card = storedCard(annotation.card);
+    const layout: unknown = layouts?.[annotation.id];
+    const legacy = storedCard(layout);
     return {
-      at: finite(x) && finite(y) ? { x, y } : undefined,
-      box: finite(w) && finite(h) && w > 0 && h > 0 ? { w, h } : undefined,
+      at: card.page ?? storedCard({ page: layout }).page,
+      box: card.box ?? legacy.box,
+      text: card.text,
     };
   };
   const always = alwaysShow
@@ -830,24 +887,53 @@ export function AnnotationHoverCard({
   // A clicked card replaces hover cards until it closes.
   const notes = clickedNotes.length ? [] : noted(shown);
 
-  // Layouts are stored in card units so they keep their place on the page
-  // across zoom levels. Reflowed text stores only a resize, keeping the
-  // position the PDF page remembers.
-  const moved = (id: string, left: number, top: number, size?: CardBox) => {
-    const found = noteAnchor(id);
+  // Page offsets are stored in card units so they keep their place on the
+  // page across zoom levels. Reflowed text stores the card's place in the
+  // nearest visible paragraph, found once on release; resizing a card still
+  // at its default place stores only the size. The PDF page and reflowed
+  // text keep their own positions on the same annotation.
+  const moved = (
+    annotation: Annotation,
+    rect: DOMRect,
+    size: CardBox | undefined,
+    dragged: boolean,
+  ) => {
+    const found = noteAnchor(annotation.id);
     if (!found) return;
-    const { at, box } = stored(id);
+    const { box, text } = stored(annotation);
     const kept = size ? { w: Math.round(size.w), h: Math.round(size.h) } : box;
+    const card: AnnotationCard = { ...annotation.card, ...kept };
     if (found.topRight) {
-      if (size) onLayout?.(id, { ...at, ...kept });
-      return;
+      // Only a move picks a paragraph; nothing to store when none is in view
+      // and the size is kept.
+      const near =
+        found.pane && dragged ? nearestBlock(found.pane, rect) : undefined;
+      if (dragged && !near && !size) return;
+      if (near) card.text = near;
+      else if (text && found.pane) {
+        // A resize keeps the stored paragraph. An upper or left edge moves the
+        // card within it, but only while it is shown at that very paragraph
+        // and side: a fallback (other side, or found by order) is temporary
+        // and is not written back.
+        const box = resolveCardBlock(found.pane, text);
+        if (box?.blockId === text.blockId && box.side === text.side) {
+          const now = box.rect();
+          const was = fromUV(text, now);
+          if (
+            Math.abs(was.left - rect.left) > 0.5 ||
+            Math.abs(was.top - rect.top) > 0.5
+          )
+            card.text = { ...text, ...toUV(rect, now) };
+        }
+      }
+    } else {
+      const unit = (px: number) => Math.round((px / found.scale) * 10) / 10;
+      card.page = {
+        x: unit(rect.left - found.rect.right),
+        y: unit(rect.top - found.rect.top),
+      };
     }
-    const unit = (px: number) => Math.round((px / found.scale) * 10) / 10;
-    onLayout?.(id, {
-      x: unit(left - found.rect.right),
-      y: unit(top - found.rect.top),
-      ...kept,
-    });
+    onCard?.(annotation.id, card);
   };
   const edit = (annotation: Annotation, card: DOMRect) => {
     close();
@@ -922,18 +1008,21 @@ export function AnnotationHoverCard({
   return (
     <>
       {always.map(
-        ({ annotation, scale, element, start, topRight, container }) => {
-          const { at, box } = stored(annotation.id);
+        ({ annotation, scale, element, start, topRight, pane, container }) => {
+          const { at, box, text } = stored(annotation);
+          const placed = topRight && pane && text && inParagraph(pane, text);
           return (
             <NoteCard
               key={annotation.id}
               notes={[annotation]}
               place={
-                topRight
-                  ? { topRight }
-                  : at
-                    ? { element, ...at }
-                    : { above: start ?? element }
+                placed
+                  ? placed
+                  : topRight
+                    ? { topRight }
+                    : at
+                      ? { element, ...at }
+                      : { above: start ?? element }
               }
               scale={scale}
               size={box}
@@ -942,8 +1031,8 @@ export function AnnotationHoverCard({
               dismissible={false}
               onEdit={edit}
               onDelete={onDelete}
-              onMoved={(left, top, size) =>
-                moved(annotation.id, left, top, size)
+              onMoved={(rect, size, dragged) =>
+                moved(annotation, rect, size, dragged)
               }
             />
           );

@@ -439,23 +439,6 @@ export function PDFReadingView({
     [searchResults],
   );
   const searchHits = useMemo(() => new Set(searchBlockIds), [searchBlockIds]);
-  // Paragraphs whose current translation carries a saved translation mark.
-  const annotatedIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const annotation of annotations) {
-      const mark =
-        annotation.location.type === "pdf"
-          ? annotation.location.translation
-          : undefined;
-      for (const range of mark ? (mark.ranges ?? [mark]) : [])
-        if (
-          range.sentenceIndexes.length &&
-          range.sourceHash === byId.get(range.blockId)?.sourceHash
-        )
-          ids.add(range.blockId);
-    }
-    return ids;
-  }, [annotations, byId]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),
     [annotations, blocks],
@@ -1719,7 +1702,6 @@ export function PDFReadingView({
                   showTranslation={!sourceOnly && !nativeLanguage}
                   focused={focusedBlock === block.id}
                   searchHit={searchHits.has(block.id)}
-                  annotated={annotatedIds.has(block.id)}
                   figureNotes={figures.get(block.id)?.join(" ")}
                   formulaNumber={equationNumbers.byFormula.get(block.id)}
                   documentId={doc.id}
@@ -1812,7 +1794,6 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   showTranslation,
   focused,
   searchHit,
-  annotated,
   figureNotes,
   formulaNumber,
   documentId,
@@ -1830,7 +1811,6 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   showTranslation: boolean;
   focused: boolean;
   searchHit: boolean;
-  annotated: boolean;
   /** Space-separated IDs of the notes on this image block. */
   figureNotes?: string;
   formulaNumber?: string;
@@ -1868,13 +1848,6 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   );
   const indicator = (
     <>
-      {annotated && (
-        <span
-          className="translation-note-indicator"
-          title={t("此段有批注")}
-          aria-label={t("此段有批注")}
-        />
-      )}
       {figureNotes && (
         <FigureNoteMarker
           ids={figureNotes}
@@ -1883,9 +1856,6 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       )}
     </>
   );
-  const rowClass = annotated
-    ? "pdf-translation-row translation-annotated"
-    : "pdf-translation-row";
   if (reflow)
     return (
       <section
@@ -1894,7 +1864,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
         data-block-kind={block.image ? "image" : "text"}
         data-label={block.label}
         data-search-hit={searchHit || undefined}
-        className={rowClass}
+        className="pdf-translation-row"
       >
         <div className="translation-body">
           {showsOriginal(block) ? (
@@ -1935,7 +1905,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       onPointerEnter={(event) => events.pointer(event, block.id)}
       onPointerMove={(event) => events.pointer(event, block.id)}
       onPointerLeave={events.leave}
-      className={rowClass}
+      className="pdf-translation-row"
     >
       <div className="translation-body">{text}</div>
       {indicator}
