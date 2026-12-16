@@ -1,4 +1,4 @@
-import type { PDFTextRun } from "@neoread/core";
+import { createOverprintFilter, pdfFontAscent, type PDFTextRun } from "@neoread/core";
 import type { PDFPageProxy } from "pdfjs-dist";
 import type { TextItem } from "pdfjs-dist/types/src/display/api";
 
@@ -61,9 +61,22 @@ export async function pdfTextRuns(page: PDFPageProxy): Promise<PDFTextRun[]> {
   if (![...weights.values()].some(Boolean)) return [];
 
   const viewport = page.getViewport({ scale: 1 });
+  const overprinted = createOverprintFilter();
   return text.flatMap((item) => {
     const [, angle, , , left, baseline] = item.transform;
     if (Math.abs(angle) > 0.01) return [];
+    const [originX, originY] = viewport.convertToViewportPoint(left, baseline);
+    const height = Math.hypot(item.transform[2], item.transform[3]) * page.userUnit;
+    if (
+      overprinted({
+        text: item.str,
+        x: originX,
+        y: originY - height * pdfFontAscent(styles[item.fontName]),
+        width: Math.abs(item.width),
+        height,
+      })
+    )
+      return [];
     const [x, y] = viewport.convertToViewportPoint(
       left + item.width / 2,
       baseline + item.height * 0.3,

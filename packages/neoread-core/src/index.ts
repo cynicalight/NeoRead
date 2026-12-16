@@ -1100,7 +1100,7 @@ export type ModelTask = "chat" | "translation" | "vision";
 
 export { isPDFPageDecoration } from "./pdf-content";
 
-export { pdfFontAscent } from "./pdf-text";
+export { createOverprintFilter, pdfFontAscent } from "./pdf-text";
 
 export interface TokenCounts {
   inputTokens: number;

@@ -12,6 +12,7 @@ function pageFixture(fontsLoaded: boolean) {
     bold: { name: "Subset+NimbusRomNo9L-Medi" },
   };
   const page = {
+    userUnit: 1,
     getTextContent: async () => ({
       items: [
         {
@@ -63,6 +64,29 @@ it.each([true, false])(
     expect(getOperatorList).toHaveBeenCalledTimes(loaded ? 0 : 1);
   },
 );
+
+it("drops overprinted headings but keeps actual repeats on the page", async () => {
+  const { page } = pageFixture(true);
+  const content = await page.getTextContent();
+  const heading = content.items[0];
+  const copy = (x: number, y: number) => ({
+    ...heading,
+    transform: [1, 0, 0, 10, x, y],
+  });
+  content.items = [
+    copy(10, 60),
+    copy(10.4, 60.1),
+    copy(50, 60),
+    copy(10, 40),
+  ];
+  page.getTextContent = async () => content;
+  const runs = await pdfTextRuns(page);
+  expect(runs.map(({ x, y }) => [x, y])).toEqual([
+    [0.15, 0.37],
+    [0.55, 0.37],
+    [0.15, 0.57],
+  ]);
+});
 
 it("waits for an embedded font that resolves after the operator list", async () => {
   const { page } = pageFixture(false);
