@@ -797,6 +797,8 @@ export function Workspace({
     annotationSaving.current = true;
     setNoteSaving(written);
     let savedCount = 0;
+    // The parts of a tool selection not yet saved, kept for a retry on failure.
+    let unsaved: ReaderSelection | undefined;
     try {
       const prepared =
         source && kind !== "bookmark" && !editingAnnotation
@@ -829,7 +831,10 @@ export function Workspace({
                 savedCount++;
               },
               (pending) => {
-                if (marked) return;
+                if (marked) {
+                  unsaved = pending;
+                  return;
+                }
                 if (written) setNoteSelection(pending);
                 else setSelection(pending);
               },
@@ -846,6 +851,8 @@ export function Workspace({
       setNote("");
       return a;
     } catch (e) {
+      // Without the toolbar, Enter retries the failed parts with the tool.
+      if (marked && unsaved) setSelection(unsaved);
       toast.error(
         savedCount
           ? t("部分高亮已保存，其余保存失败：{{message}}", {

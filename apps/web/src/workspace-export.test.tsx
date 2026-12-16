@@ -908,6 +908,53 @@ it("marks pointer selections with the chosen annotation tool without the selecti
   expect(api.annotate).toHaveBeenCalledTimes(4);
 });
 
+it("keeps the failed side of a tool selection for a retry with Enter", async () => {
+  useAnnotationTool.getState().setTool("highlight");
+  onTestFinished(() => useAnnotationTool.getState().setTool("select"));
+  const toolDoc = paper({ id: "annotation-tool-retry-doc" });
+  const saved = (input: object, id: string) => ({
+    ...(input as Annotation),
+    id,
+    documentId: toolDoc.id,
+    createdAt: "now",
+  });
+  vi.mocked(api.annotate)
+    .mockImplementationOnce(async (_id, input) => saved(input, "source"))
+    .mockRejectedValueOnce(new Error("save failed"))
+    .mockImplementationOnce(async (_id, input) => saved(input, "retried"));
+  await act(async () => render(0, defaultTheme, toolDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  const side = (text: string, page: number) => ({
+    text,
+    location: { type: "pdf" as const, page, quote: text },
+  });
+  window.dispatchEvent(new MouseEvent("pointerdown"));
+  window.dispatchEvent(new MouseEvent("pointerup"));
+  await act(async () =>
+    panels.reader!.events.selection({
+      ...side("source", 1),
+      anchor: { x: 10, top: 10, bottom: 20 },
+      parts: [side("source", 1), side("translated", 1)],
+    }),
+  );
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(2));
+  await act(async () =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })),
+  );
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(3));
+  expect(vi.mocked(api.annotate).mock.calls[2]?.[1]).toEqual(
+    expect.objectContaining({ kind: "highlight", quote: "translated" }),
+  );
+});
+
 it("opens the note editor for a selection made with the note tool", async () => {
   useAnnotationTool.getState().setTool("note");
   onTestFinished(() => useAnnotationTool.getState().setTool("select"));
