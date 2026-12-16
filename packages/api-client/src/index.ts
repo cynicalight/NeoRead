@@ -848,10 +848,12 @@ export const api = {
       >;
       readingStatus?: ReadingStatus;
     },
+    options: { signal?: AbortSignal } = {},
   ) =>
     request<Document>(`/api/documents/${id}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
+      signal: options.signal,
     }),
   saveCover: (id: string, image: Blob) =>
     request<void>(`/api/documents/${encodeURIComponent(id)}/cover`, {
@@ -1372,10 +1374,14 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   settings: () => request<Partial<ReaderTheme>>("/api/settings"),
-  saveSettings: (theme: ReaderTheme) =>
+  saveSettings: (
+    theme: ReaderTheme,
+    options: { signal?: AbortSignal } = {},
+  ) =>
     request<ReaderTheme>("/api/settings", {
       method: "PUT",
       body: JSON.stringify(theme),
+      signal: options.signal,
     }),
 };
 export async function chat(

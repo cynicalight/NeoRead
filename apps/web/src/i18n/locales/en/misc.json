@@ -295,5 +295,6 @@
   "与「{{name}}」冲突，请换一个。": "Conflicts with “{{name}}”. Choose another.",
   "尚未开始": "Not started",
   "章节进度 {{percent}}%": "Chapter progress {{percent}}%",
-  "翻译_action": "Translate"
+  "翻译_action": "Translate",
+  "阅读数据保存超时，请重试。": "Saving reading data timed out. Try again."
 }
