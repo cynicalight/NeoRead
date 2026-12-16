@@ -104,6 +104,10 @@ type layoutManifest struct {
 	Pages       int        `json:"pages"`
 	Blocks      []PDFBlock `json:"blocks"`
 	Warnings    []string   `json:"warnings"`
+	// untrimmedBlocks keeps the full block list when a scoped run trims
+	// Blocks, so virtual-join decisions still see every block that sits
+	// between two paragraphs in the manifest (#400). In-memory only.
+	untrimmedBlocks []PDFBlock
 }
 
 var blockIDPattern = regexp.MustCompile(`^p[1-9][0-9]*-b[1-9][0-9]*$`)

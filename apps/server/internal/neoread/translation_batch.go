@@ -53,6 +53,9 @@ type translationParagraph struct {
 	// What the model reads instead of Source, when set: the PDF paragraph with
 	// layout sub- and superscripts marked as _{…} and ^{…}.
 	Prompt string `json:"-"`
+	// members lists the original blocks of a virtually joined paragraph
+	// (issue #400); empty for an ordinary one-block paragraph.
+	members []translationParagraphMember
 }
 
 func (p translationParagraph) MarshalJSON() ([]byte, error) {
@@ -91,8 +94,12 @@ func translationBatches(m translationInput, items []TranslationBlock, target int
 		}
 		batch := translationBatch{Before: paragraphs[max(0, start-2):start], After: paragraphs[end:min(len(paragraphs), end+2)], Paragraphs: []translationParagraph{}}
 		for _, paragraph := range paragraphs[start:end] {
-			if pending[paragraph.BlockID+":"+paragraph.SourceHash] {
-				batch.Paragraphs = append(batch.Paragraphs, paragraph)
+			// A joined paragraph is pending while any member row is.
+			for _, unit := range paragraph.units() {
+				if pending[unit.BlockID+":"+unit.SourceHash] {
+					batch.Paragraphs = append(batch.Paragraphs, paragraph)
+					break
+				}
 			}
 		}
 		if len(batch.Paragraphs) > 0 {
@@ -292,19 +299,63 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 	if err != nil {
 		return nil, err
 	}
-	var replacements []TranslationBlock
+	// replacements holds rows held back until the provider confirms
+	// completion, each tagged with the paragraph it belongs to: a joined
+	// paragraph contributes one row per member block.
+	type replacementRow struct {
+		paragraphID string
+		item        TranslationBlock
+	}
+	var replacements []replacementRow
+	replacementParagraphs := map[string]bool{}
+	paragraphsByID := map[string]translationParagraph{}
+	for _, paragraph := range batch.Paragraphs {
+		paragraphsByID[paragraph.BlockID] = paragraph
+	}
 	a.decoder = newTranslationJSONL(batch, func(t TranslationBlock) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if previous[t.BlockID+":"+t.SourceHash] {
-			replacements = append(replacements, t)
+		paragraph := paragraphsByID[t.BlockID]
+		if !paragraph.joined() {
+			if previous[t.BlockID+":"+t.SourceHash] {
+				replacements = append(replacements, replacementRow{t.BlockID, t})
+				replacementParagraphs[t.BlockID] = true
+				return nil
+			}
+			if err := s.saveTranslation(doc.ID, t, m); err != nil {
+				return err
+			}
+			progress()
 			return nil
 		}
-		if err := s.saveTranslation(doc.ID, t, m); err != nil {
-			return err
+		// A joined paragraph is saved as one row per member block, each
+		// under the member's own source hash. When any member replaces a
+		// previous translation, every member waits for the provider to
+		// confirm completion, like a single replaced row does.
+		parts := splitJoinedSentences(paragraph, t.Sentences)
+		deferred := false
+		for _, unit := range paragraph.units() {
+			if previous[unit.BlockID+":"+unit.SourceHash] {
+				deferred = true
+			}
 		}
-		progress()
+		for _, unit := range paragraph.units() {
+			sentences := parts[unit.BlockID]
+			if sentences == nil {
+				sentences = []TranslationSentence{}
+			}
+			item := TranslationBlock{BlockID: unit.BlockID, SourceHash: unit.SourceHash, Status: "complete", Sentences: sentences}
+			if deferred {
+				replacements = append(replacements, replacementRow{t.BlockID, item})
+				replacementParagraphs[t.BlockID] = true
+				continue
+			}
+			if err := s.saveTranslation(doc.ID, item, m); err != nil {
+				return err
+			}
+			progress()
+		}
 		return nil
 	})
 	a.decoder.strictSource = doc.Type == "epub"
@@ -330,20 +381,34 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 	}
 	// Keep the previous translation until the provider confirms completion.
 	// Failed/cancelled streams must not replace it even with complete JSONL rows.
-	for _, item := range replacements {
-		delete(a.decoder.completed, item.BlockID)
+	for id := range replacementParagraphs {
+		delete(a.decoder.completed, id)
 	}
 	if a.err == nil && ctx.Err() == nil {
-		for _, item := range replacements {
+		// Save each replaced paragraph's rows together and mark the
+		// paragraph complete only once all of them are stored, so a
+		// cancelled confirmation never leaves a joined paragraph half
+		// marked. A single-block paragraph is a group of one.
+		groups := map[string][]TranslationBlock{}
+		order := []string{}
+		for _, row := range replacements {
+			if _, ok := groups[row.paragraphID]; !ok {
+				order = append(order, row.paragraphID)
+			}
+			groups[row.paragraphID] = append(groups[row.paragraphID], row.item)
+		}
+		for _, paragraphID := range order {
 			if err := ctx.Err(); err != nil {
 				a.err = err
 				break
 			}
-			if err := s.saveTranslation(doc.ID, item, m); err != nil {
-				return nil, err
+			for _, item := range groups[paragraphID] {
+				if err := s.saveTranslation(doc.ID, item, m); err != nil {
+					return nil, err
+				}
+				progress()
 			}
-			a.decoder.completed[item.BlockID] = true
-			progress()
+			a.decoder.completed[paragraphID] = true
 		}
 	}
 	return a, nil
@@ -384,8 +449,10 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 	// way; keep the paragraphs pending and let the job wait for the user.
 	if agentBlocked(first.err) && ctx.Err() == nil {
 		for _, paragraph := range unfinished() {
-			if err := s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}, m); err != nil {
-				return err
+			for _, unit := range paragraph.units() {
+				if err := s.saveTranslation(doc.ID, TranslationBlock{BlockID: unit.BlockID, SourceHash: unit.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}, m); err != nil {
+					return err
+				}
 			}
 		}
 		return agentBlockedError{first.err}
@@ -402,29 +469,32 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 	last := attempts[len(attempts)-1]
 	failed := []TranslationBlock{}
 	for _, paragraph := range unfinished() {
-		t := TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "failed", Sentences: []TranslationSentence{}, Error: last.reason(paragraph.BlockID)}
-		if len(attempts) > 1 {
-			t.Error = "补译后仍未完成：" + t.Error
-		}
-		if ctx.Err() != nil {
-			t.Status = "pending"
-			t.Error = ""
-		}
-		if err := s.saveTranslation(doc.ID, t, m); err != nil {
-			return err
-		}
-		if t.Status == "failed" {
-			failed = append(failed, t)
-			reason := "missing_output"
-			if last.err != nil {
-				reason = "provider_error"
-			} else if message := last.decoder.invalid[t.BlockID]; message != "" {
-				reason = "invalid_output"
-				if strings.Contains(message, "原文句子未完整对应") {
-					reason = "source_mismatch"
-				}
+		// A joined paragraph fails as one row per member block.
+		for _, unit := range paragraph.units() {
+			t := TranslationBlock{BlockID: unit.BlockID, SourceHash: unit.SourceHash, Status: "failed", Sentences: []TranslationSentence{}, Error: last.reason(paragraph.BlockID)}
+			if len(attempts) > 1 {
+				t.Error = "补译后仍未完成：" + t.Error
 			}
-			s.diagnosticEvent(slog.LevelError, "translation.item_failed", "documentId", doc.ID, "blockId", t.BlockID, "phase", "text", "reasonCode", reason)
+			if ctx.Err() != nil {
+				t.Status = "pending"
+				t.Error = ""
+			}
+			if err := s.saveTranslation(doc.ID, t, m); err != nil {
+				return err
+			}
+			if t.Status == "failed" {
+				failed = append(failed, t)
+				reason := "missing_output"
+				if last.err != nil {
+					reason = "provider_error"
+				} else if message := last.decoder.invalid[paragraph.BlockID]; message != "" {
+					reason = "invalid_output"
+					if strings.Contains(message, "原文句子未完整对应") {
+						reason = "source_mismatch"
+					}
+				}
+				s.diagnosticEvent(slog.LevelError, "translation.item_failed", "documentId", doc.ID, "blockId", t.BlockID, "phase", "text", "reasonCode", reason)
+			}
 		}
 	}
 	if len(failed) > 0 {
@@ -529,6 +599,9 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 		if len(batches) == 0 {
 			return nil
 		}
+		if err = s.snapshotBatchTranslations(p.DocumentID, batches); err != nil {
+			return err
+		}
 		config, waiting, err := s.translationAgentConfig(p, options)
 		if err != nil || waiting {
 			return err
@@ -563,7 +636,12 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 					s.processingMu.Lock()
 					var startErr error
 					for _, paragraph := range batch.Paragraphs {
-						startErr = s.saveTranslation(doc.ID, TranslationBlock{BlockID: paragraph.BlockID, SourceHash: paragraph.SourceHash, Status: "running", Sentences: []TranslationSentence{}})
+						for _, unit := range paragraph.units() {
+							startErr = s.saveTranslation(doc.ID, TranslationBlock{BlockID: unit.BlockID, SourceHash: unit.SourceHash, Status: "running", Sentences: []TranslationSentence{}})
+							if startErr != nil {
+								break
+							}
+						}
 						if startErr != nil {
 							break
 						}
@@ -598,6 +676,35 @@ func (s *Server) settleTranslations(ctx context.Context, p *Processing, m transl
 			}
 		}
 	}
+}
+
+// snapshotBatchTranslations preserves the last successful translation of
+// every row the coming batches are about to reset to running. A virtually
+// joined paragraph re-enters a batch while any member is pending, so a
+// completed member would otherwise lose its translation at the reset,
+// with no snapshot for the replacement protection or for a failed or
+// cancelled run to fall back to (#400). Rows that are not complete have
+// nothing to preserve, so the insert simply finds nothing for them.
+func (s *Server) snapshotBatchTranslations(documentID string, batches []translationBatch) error {
+	seen := map[string]bool{}
+	for _, batch := range batches {
+		for _, paragraph := range batch.Paragraphs {
+			for _, unit := range paragraph.units() {
+				key := unit.BlockID + ":" + unit.SourceHash
+				if seen[key] {
+					continue
+				}
+				seen[key] = true
+				if _, err := s.Store.DB.Exec(`INSERT INTO translation_previous(document_id,block_id,source_hash,body)
+SELECT document_id,block_id,source_hash,body FROM translations
+WHERE document_id=? AND block_id=? AND source_hash=? AND status='complete'
+ON CONFLICT(document_id,block_id,source_hash) DO UPDATE SET body=excluded.body`, documentID, unit.BlockID, unit.SourceHash); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // Text batches never reset or count the image conversions: rows are matched by

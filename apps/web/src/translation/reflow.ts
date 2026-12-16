@@ -59,10 +59,12 @@ export function reflowSourceParts(
   text: string,
   translation?: TranslationBlock,
 ): ReflowPart[] {
+  // A complete row with no sentences is a member block whose whole text
+  // was consumed by a sentence that starts in the previous block (#400):
+  // its text already shows inside that block's paragraph, so it must not
+  // fall back to the untranslated split and show a second time.
   const sentences =
-    translation?.status === "complete" && translation.sentences.length
-      ? translation.sentences
-      : undefined;
+    translation?.status === "complete" ? translation.sentences : undefined;
   if (!sentences)
     return segmentSentences(text).map((s) => ({ text: s.source }));
   const parts = sentences.map(sentenceAnchor);
