@@ -32,12 +32,17 @@ export function OCRSettings({ open }: { open: boolean }) {
       ? Math.min(100, (status.downloadedBytes / status.totalBytes) * 100)
       : null;
   return (
-    <section id="settings-ocr" tabIndex={-1} className="space-y-3 outline-none">
+    <section
+      id="settings-ocr"
+      tabIndex={-1}
+      className="space-y-3 outline-none"
+      data-settings-block
+    >
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 id="ocr-label" className="text-sm font-medium">
+          <h4 id="ocr-label" className="text-sm">
             {t("文字识别")}
-          </h3>
+          </h4>
           <p
             id="ocr-description"
             className="text-xs leading-5 text-muted-foreground"

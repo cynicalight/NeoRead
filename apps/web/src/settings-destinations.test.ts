@@ -1,4 +1,6 @@
+// @vitest-environment jsdom
 import { expect, it } from "vitest";
+import { setLanguage } from "./i18n";
 import {
   searchSettingsDestinations,
   settingsDestinations,
@@ -16,8 +18,16 @@ it("finds a block by its name and by an English term only settings use", () => {
 
 it("ranks blocks of a named tab after blocks that match the words", () => {
   const [first] = ids("阅读");
-  expect(first).toBe("settings-reading-interaction");
+  expect(first).toBe("settings-reading-interface");
   expect(ids("阅读")).not.toContain("settings-agent-connection");
+});
+
+it("finds regrouped settings in their new tabs", () => {
+  expect(ids("划词")[0]).toBe("settings-annotation");
+  expect(ids("首语言")[0]).toBe("settings-primary-language");
+  expect(ids("表格显示列")).toEqual(["settings-library-display"]);
+  expect(ids("ocr")[0]).toBe("settings-ocr");
+  expect(ids("gpu")[0]).toBe("settings-gpu");
 });
 
 it("ignores blank queries and unknown words", () => {
@@ -33,5 +43,22 @@ it("gives every destination a unique element id", () => {
 it("labels every tab", () => {
   for (const destination of settingsDestinations) {
     expect(settingsTabLabels[destination.tab]).toBeTruthy();
+  }
+});
+
+it("finds the merged library controls by their English names", async () => {
+  for (const query of ["Primary mode", "Bilingual titles", "Table columns"])
+    expect(ids(query)).toContain("settings-library-display");
+  await setLanguage("en");
+  try {
+    for (const query of [
+      "Primary mode",
+      "Bilingual titles",
+      "Table columns",
+      "Show author names",
+    ])
+      expect(ids(query)[0]).toBe("settings-library-display");
+  } finally {
+    await setLanguage("zh");
   }
 });
