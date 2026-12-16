@@ -56,3 +56,38 @@ it("keeps the copy icon when copying fails", async () => {
   expect(row().hasAttribute("data-copied")).toBe(false);
   expect(button().getAttribute("aria-label")).toBe("复制回答");
 });
+
+it("shows the turn total on one line without a cache hit rate", async () => {
+  const usage = {
+    inputTokens: 100,
+    outputTokens: 50,
+    totalTokens: 150,
+    cachedInputTokens: 25,
+    cacheWriteInputTokens: null,
+    reasoningOutputTokens: null,
+  };
+  for (const cachedInputTokens of [25, 0, null]) {
+    await act(async () =>
+      root.render(
+        <AnswerActions
+          content="answer"
+          timestamp={new Date(2026, 11, 14, 12, 30)}
+          usage={{ ...usage, cachedInputTokens }}
+        />,
+      ),
+    );
+    const time = row().querySelector("time")!;
+    expect(row().textContent).toBe(time.textContent + " · 150 tokens");
+    expect(row().textContent).not.toContain("命中");
+    const line = time.parentElement!;
+    expect(line.classList.contains("truncate")).toBe(true);
+    expect(line.querySelector("[title]:not(time)")?.getAttribute("title")).toBe(
+      "输入 100 · 输出 50" +
+        (cachedInputTokens === null ? "" : ` · 缓存读取 ${cachedInputTokens}`),
+    );
+  }
+  await act(async () =>
+    root.render(<AnswerActions content="answer" usage={usage} />),
+  );
+  expect(row().textContent).toBe("150 tokens");
+});

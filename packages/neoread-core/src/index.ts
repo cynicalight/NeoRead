@@ -879,6 +879,7 @@ export interface WorkbenchFolderPlan {
 }
 
 export interface Message {
+  usage?: TokenCounts;
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
   webSearch?: boolean;
