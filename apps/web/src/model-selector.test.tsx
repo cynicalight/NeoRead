@@ -469,3 +469,19 @@ it("retries a failed catalog on reopen without flashing the loading text", async
   expect(trigger().textContent).toContain("Model A");
   expect([...seen]).not.toContain("加载模型…");
 });
+it("shows the effort as an icon with a tooltip and an accessible description", async () => {
+  await render();
+  const trigger = host.querySelector<HTMLButtonElement>(
+    '[aria-label="选择模型和思考强度"]',
+  )!;
+  const visibleText = Array.from(trigger.querySelectorAll("span:not([hidden])"))
+    .map((span) => span.textContent)
+    .join("");
+  expect(visibleText).not.toContain("Medium");
+  expect(trigger.querySelector("svg.model-trigger-effort")).not.toBeNull();
+  expect(trigger.title).toBe("思考强度：Medium");
+  const description = document.getElementById(
+    trigger.getAttribute("aria-describedby")!,
+  );
+  expect(description?.textContent).toBe("Medium");
+});

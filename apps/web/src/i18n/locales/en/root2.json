@@ -157,6 +157,7 @@
   "{{error}}。关闭后重新打开可重试。": "{{error}}. Close and reopen to retry.",
   "暂无可用模型": "No models available",
   "思考强度": "Reasoning effort",
+  "思考强度：{{effort}}": "Reasoning effort: {{effort}}",
   "没有符合原文顺序的上级目录": "No parent entry fits the original order",
   "目录与书签": "Outline and bookmarks",
   "暂无目录": "No outline",

@@ -226,7 +226,9 @@ it("searches Work directories from the composer workspace control", async () => 
     const trigger = context.querySelector<HTMLButtonElement>(
       '[aria-label="切换工作区，当前为Alpha"]',
     )!;
-    expect(trigger.textContent).toContain("Alpha");
+    // Icon only: the name is in the accessible label and the tooltip.
+    expect(trigger.textContent).toBe("");
+    expect(trigger.title).toContain("Alpha");
     await act(async () => trigger.click());
     const query = document.querySelector<HTMLInputElement>(
       '[aria-label="搜索工作区"]',
@@ -239,7 +241,8 @@ it("searches Work directories from the composer workspace control", async () => 
       setValue.call(query, "beta");
       query.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(buttonWithText("Alpha")).toBe(trigger);
+    // The filter hides the Alpha row; the icon-only trigger has no text.
+    expect(buttonWithText("Alpha")).toBeUndefined();
     expect(buttonWithText("Beta")).toBeDefined();
     await act(async () => {
       query.dispatchEvent(
