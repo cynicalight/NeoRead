@@ -351,9 +351,21 @@ func TestOCRProbeOnLegacyOpen(t *testing.T) {
 	if page := cachedScanCandidate(m); page != 0 {
 		t.Fatalf("new layout requires no probe, got page %d", page)
 	}
-	m.ScanDetectionVersion, m.Blocks[0].Label = 0, "image"
+	m.ScanDetectionVersion, m.Blocks[0].Label = 0, "aside_text"
+	if page := cachedScanCandidate(m); page != 6 {
+		t.Fatalf("empty aside text was not probed from its page, got %d", page)
+	}
+	// Outlined text leaves only figures behind; any text makes it no scan.
+	m.Blocks[0].Label, m.Blocks[0].Image = "image", "p6-b1.png"
+	if page := cachedScanCandidate(m); page != 1 {
+		t.Fatalf("figure-only layout was not probed, got page %d", page)
+	}
+	m.Blocks = append(m.Blocks, PDFBlock{ID: "p1-b1", Label: "text", Page: 1, Text: "Introduction"})
 	if page := cachedScanCandidate(m); page != 0 {
-		t.Fatalf("image-only layout requires no probe, got page %d", page)
+		t.Fatalf("layout with text requires no probe, got page %d", page)
+	}
+	if page := cachedScanCandidate(layoutManifest{Pages: 3}); page != 0 {
+		t.Fatalf("empty layout requires no probe, got page %d", page)
 	}
 }
 

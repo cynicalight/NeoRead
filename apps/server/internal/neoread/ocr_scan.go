@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"neoread.local/server/internal/runtimeenv"
 )
@@ -26,21 +27,28 @@ type ocrProbes struct {
 // text converted to vector outlines went undetected.
 const currentScanDetection = 2
 
-// An empty archive or asset-only page is not evidence of a scan. Look for an
-// empty, substantial body region in an old layout before asking the worker to
-// verify the original PDF. This prefilter never generates a notice by itself.
+// An empty archive is not evidence of a scan. Look for an empty, substantial
+// body region in an old layout, or a layout of figures without any text, before
+// asking the worker to verify the original PDF. Text drawn as outlines leaves
+// only figure blocks. This prefilter never generates a notice by itself.
 func cachedScanCandidate(m layoutManifest) int {
-	if m.ScanDetectionVersion >= currentScanDetection {
+	if m.ScanDetectionVersion >= currentScanDetection || len(m.Blocks) == 0 {
 		return 0
 	}
-	page := 0
+	page, text := 0, false
 	for _, b := range m.Blocks {
+		if b.Image == "" && strings.IndexFunc(b.Text, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) >= 0 {
+			text = true
+		}
 		switch b.Label {
-		case "text", "vertical_text", "abstract", "content", "reference_content":
+		case "text", "vertical_text", "abstract", "content", "aside_text", "reference_content":
 			if b.Image == "" && strings.TrimSpace(b.Text) == "" && b.Bounds.Width*b.Bounds.Height >= .025 && (page == 0 || b.Page < page) {
 				page = b.Page
 			}
 		}
+	}
+	if page == 0 && !text {
+		return 1
 	}
 	return page
 }
