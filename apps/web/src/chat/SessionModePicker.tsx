@@ -236,7 +236,7 @@ export function SessionModePicker({
                         </span>
                       )}
                     </span>
-                    {selected && <Check className="size-3.5" />}
+                    {selected && <Check className="size-3.5 text-picked!" />}
                   </Button>
                 );
               })}

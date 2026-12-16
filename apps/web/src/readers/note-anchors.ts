@@ -1,10 +1,11 @@
 /**
  * Where readers show the end of each noted annotation, so always-shown cards
  * sit beside it, embedded in its scroll pane. On the original PDF page a card
- * keeps a remembered offset; reflowed, translated and EPUB text has no stable
- * geometry, so its cards open at a default place and remember only their
- * size. A source returns an anchor only while that end is near the visible
- * part of its scroll pane.
+ * keeps a remembered offset from that end; reflowed, translated and EPUB text
+ * has no stable geometry, so its cards remember a position relative to one
+ * paragraph box (card-blocks.ts) and open at a default place until dragged.
+ * A source returns an anchor only while that end, or the paragraph its card
+ * refers to, is near the visible part of its scroll pane.
  */
 /** A live annotation end that positioning reads on every update. */
 export interface NoteAnchorElement {
@@ -22,9 +23,12 @@ export interface NoteAnchor {
   start?: NoteAnchorElement;
   /**
    * Reflowed text only: the right edge of the annotation's paragraph on its
-   * first line. Cards open above it, right-aligned, and keep no position.
+   * first line. Cards without a stored text position open above it,
+   * right-aligned.
    */
   topRight?: NoteAnchorElement;
+  /** Reflowed text only: the scroll pane whose paragraphs place the card. */
+  pane?: HTMLElement;
   /**
    * The card layer inside the scroll pane: cards there are page content and
    * scroll with it on the compositor, clipped by the pane.

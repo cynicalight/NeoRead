@@ -492,7 +492,7 @@ export function DocumentTabs({
                         {doc.title}
                       </span>
                       {activeReader?.id === doc.id && (
-                        <Check className="size-3.5" />
+                        <Check className="size-3.5 text-picked!" />
                       )}
                     </DropdownMenuItem>
                   ))}
@@ -503,7 +503,9 @@ export function DocumentTabs({
                     >
                       <WorkbenchMascot size={16} />
                       <span className="flex-1">{t("工作台")}</span>
-                      {workbenchActive && <Check className="size-3.5" />}
+                      {workbenchActive && (
+                        <Check className="size-3.5 text-picked!" />
+                      )}
                     </DropdownMenuItem>
                   )}
                   {!!tabs.length && <DropdownMenuSeparator />}

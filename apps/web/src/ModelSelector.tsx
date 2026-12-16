@@ -25,6 +25,7 @@ import {
 } from "@neoread/ui/components/select";
 import { useReaderStore } from "./store";
 import { ProviderIcon } from "./ProviderIdentity";
+import { compactModelName } from "./model-name";
 import { toast } from "sonner";
 import { t } from "./i18n";
 
@@ -271,7 +272,11 @@ export function ModelSelector({
       >
         <ProviderIcon provider={provider} size={20} />
         <span className="model-trigger-name">
-          {current?.name ?? (loading ? t("加载模型…") : t("选择模型"))}
+          {current
+            ? compactModelName(current.name)
+            : loading
+              ? t("加载模型…")
+              : t("选择模型")}
         </span>
         <span className="model-trigger-effort">
           {fixedEffort ? t("自动") : effortLabel(currentEffort)}

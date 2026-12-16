@@ -53,6 +53,9 @@ type Annotation struct {
 	Resolved bool   `json:"resolved,omitempty"`
 	// Tags are the reader's own labels for filtering annotations.
 	Tags []string `json:"tags,omitempty"`
+	// Card is where the always-shown note card sits, stored as sent so every
+	// path that decodes and re-encodes a body keeps it (annotationCard).
+	Card json.RawMessage `json:"card,omitempty"`
 }
 type Message struct {
 	WebSearch       bool               `json:"webSearch,omitempty"`

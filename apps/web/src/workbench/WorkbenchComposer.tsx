@@ -300,7 +300,9 @@ export function WorkbenchComposer({
                           </span>
                         )}
                       </span>
-                      {selectedIds.has(document.id) && <Check />}
+                      {selectedIds.has(document.id) && (
+                        <Check className="text-picked!" />
+                      )}
                     </Button>
                   ))}
                 </div>

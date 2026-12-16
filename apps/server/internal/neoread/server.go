@@ -991,6 +991,8 @@ func (s *Server) saveAnnotation(w http.ResponseWriter, r *http.Request) {
 	a.DocumentID = d.ID
 	a.CreatedAt = now()
 	a.AnswerID, a.Resolved = "", false
+	// New cards open at their default place; the first drag stores one.
+	a.Card = nil
 	var location struct {
 		Translation *translationMark `json:"translation"`
 	}
