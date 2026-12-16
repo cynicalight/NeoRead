@@ -39,14 +39,16 @@ export function selectionKey(selection: ReaderSelection) {
   ]);
 }
 
-/** Readers may report one finished drag more than once in quick succession. */
-export function repeatedSelections(window = 1500) {
-  let last: { key: string; at: number } | undefined;
-  return (selection: ReaderSelection) => {
+/**
+ * Readers may report one finished drag more than once. A report repeats only
+ * within the same pointer gesture; a new drag over the same text counts again.
+ */
+export function repeatedSelections() {
+  let last: { key: string; gesture: number } | undefined;
+  return (selection: ReaderSelection, gesture: number) => {
     const key = selectionKey(selection);
-    const at = Date.now();
-    const repeated = last?.key === key && at - last.at < window;
-    last = { key, at };
+    const repeated = last?.key === key && last.gesture === gesture;
+    last = { key, gesture };
     return repeated;
   };
 }
@@ -57,22 +59,30 @@ export function repeatedSelections(window = 1500) {
  * it; only a finished pointer selection may be annotated on the spot.
  */
 export function trackSelectionInput(target: Window = window) {
-  const state = { pointer: false };
+  const state = { pointer: false, gesture: 0 };
+  const press = () => {
+    state.pointer = true;
+    state.gesture++;
+  };
   const pointer = () => {
     state.pointer = true;
   };
   const key = () => {
     state.pointer = false;
   };
-  target.addEventListener("pointerdown", pointer, true);
+  target.addEventListener("pointerdown", press, true);
   target.addEventListener("pointerup", pointer, true);
   target.addEventListener("keydown", key, true);
   return {
     get pointer() {
       return state.pointer;
     },
+    /** Counts pointer presses, so each drag can be told apart. */
+    get gesture() {
+      return state.gesture;
+    },
     dispose() {
-      target.removeEventListener("pointerdown", pointer, true);
+      target.removeEventListener("pointerdown", press, true);
       target.removeEventListener("pointerup", pointer, true);
       target.removeEventListener("keydown", key, true);
     },

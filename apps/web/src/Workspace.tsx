@@ -994,7 +994,8 @@ export function Workspace({
       annotationTool !== "select" &&
       selectionInput.current?.pointer
     ) {
-      if (!repeatedSelection(next)) applyTool(next);
+      if (!repeatedSelection(next, selectionInput.current.gesture))
+        applyTool(next);
       return;
     }
     if (next) {

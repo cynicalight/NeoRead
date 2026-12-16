@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import {
   annotationToolKey,
   annotationToolbarPosition,
+  repeatedSelections,
   selectionKey,
   trackSelectionInput,
 } from "./annotation-tool";
@@ -54,13 +55,25 @@ it("falls back to the top edge for unknown positions", () => {
 it("tells a finished pointer selection from a keyboard one", () => {
   const input = trackSelectionInput(window);
   expect(input.pointer).toBe(false);
+  window.dispatchEvent(new MouseEvent("pointerdown"));
   window.dispatchEvent(new MouseEvent("pointerup"));
   expect(input.pointer).toBe(true);
+  expect(input.gesture).toBe(1);
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" }));
   expect(input.pointer).toBe(false);
   input.dispose();
   window.dispatchEvent(new MouseEvent("pointerdown"));
   expect(input.pointer).toBe(false);
+});
+
+it("repeats a selection only within one pointer gesture", () => {
+  const repeated = repeatedSelections();
+  const one = { text: "a", location: { type: "pdf" as const, page: 1 } };
+  expect(repeated(one, 1)).toBe(false);
+  expect(repeated(one, 1)).toBe(true);
+  // A new drag over the same passage, say to underline it too, counts again.
+  expect(repeated(one, 2)).toBe(false);
+  expect(repeated({ ...one, text: "b" }, 2)).toBe(false);
 });
 
 it("keys a selection by its text and locations", () => {

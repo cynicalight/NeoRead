@@ -846,8 +846,10 @@ it("marks pointer selections with the chosen annotation tool without the selecti
     anchor: { x: 10, top: 10, bottom: 20 },
     location: { type: "pdf", page, quote: text },
   });
-  const pointer = () =>
+  const pointer = () => {
+    window.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
     window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+  };
   expect(tool("选择").getAttribute("aria-pressed")).toBe("true");
   await act(async () => tool("高亮").click());
   expect(tool("高亮").getAttribute("aria-pressed")).toBe("true");
@@ -865,9 +867,16 @@ it("marks pointer selections with the chosen annotation tool without the selecti
   await act(async () => pending[0]?.());
   await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(2));
   await act(async () => pending[1]?.());
+  // A new drag over the same passage, here to underline it, saves again.
+  await act(async () => tool("下划线").click());
+  pointer();
+  await act(async () => panels.reader!.events.selection(selected("one", 1)));
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(3));
+  await act(async () => pending[2]?.());
   expect(vi.mocked(api.annotate).mock.calls.map(([, input]) => input)).toEqual([
     expect.objectContaining({ kind: "highlight", quote: "one" }),
     expect.objectContaining({ kind: "highlight", quote: "two" }),
+    expect.objectContaining({ kind: "underline", quote: "one" }),
   ]);
 
   // A keyboard selection waits for Enter instead of saving at each step.
@@ -875,13 +884,13 @@ it("marks pointer selections with the chosen annotation tool without the selecti
     new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true }),
   );
   await act(async () => panels.reader!.events.selection(selected("three", 3)));
-  expect(api.annotate).toHaveBeenCalledTimes(2);
+  expect(api.annotate).toHaveBeenCalledTimes(3);
   expect(selectionBar()).toBeNull();
   await act(async () =>
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })),
   );
-  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(3));
-  await act(async () => pending[2]?.());
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(4));
+  await act(async () => pending[3]?.());
 
   // Escape returns to selecting, where a drag offers the selection toolbar.
   await act(async () =>
@@ -891,7 +900,7 @@ it("marks pointer selections with the chosen annotation tool without the selecti
   pointer();
   await act(async () => panels.reader!.events.selection(selected("four", 4)));
   expect(selectionBar()).not.toBeNull();
-  expect(api.annotate).toHaveBeenCalledTimes(3);
+  expect(api.annotate).toHaveBeenCalledTimes(4);
 });
 
 it("opens the note editor for a selection made with the note tool", async () => {
