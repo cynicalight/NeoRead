@@ -110,6 +110,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   private viewport: PDFViewport;
   private resizingViewport = false;
   private fitWidth = true;
+  private pendingFit = false;
   private sourceZoom?: {
     width: number;
     scale: number;
@@ -323,6 +324,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
         // A manual zoom is saved as the document's own before the panel
         // rescales it.
         this.settleZoom();
+        this.fitRevealedPane();
         this.resizingViewport = true;
         let result;
         try {
@@ -379,7 +381,8 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.links.setDocument(this.pdf);
     await initialized;
     if (this.disposed) return;
-    this.viewer.currentScaleValue = "page-width";
+    if (this.container.clientWidth)
+      this.viewer.currentScaleValue = "page-width";
     if (doc.progress?.type === "pdf") await this.goTo(doc.progress);
     else this.events.location(this.location, 1 / this.pdf.numPages);
   }
@@ -845,10 +848,15 @@ export class PDFReaderAdapter implements ReaderAdapter {
       this.zoomTarget = undefined;
       // A zoom chosen elsewhere replaces a manual one not reported yet.
       this.settleZoom(false);
-      this.viewer.currentScaleValue = this.fitWidth
-        ? "page-width"
-        : String(theme.zoom);
-      this.viewport.reset();
+      // A collapsed pane would give PDF.js a zero-width page. A scroll
+      // can then record the new pane size before the resize observer runs.
+      this.pendingFit = this.fitWidth && !this.container.clientWidth;
+      if (!this.pendingFit) {
+        this.viewer.currentScaleValue = this.fitWidth
+          ? "page-width"
+          : String(theme.zoom);
+        this.viewport.reset();
+      }
     }
     this.container.dataset.theme = theme.mode;
     this.container.dataset.darkContrast = theme.pdfDarkContrast ?? "soft";
@@ -983,8 +991,16 @@ export class PDFReaderAdapter implements ReaderAdapter {
     // zoom basis and reading point until the whole layout change has settled.
     this.viewport.remember();
   }
+  private fitRevealedPane() {
+    if (!this.pendingFit || !this.fitWidth || !this.container.clientWidth)
+      return;
+    this.pendingFit = false;
+    this.viewer.currentScaleValue = "page-width";
+    this.viewport.reset();
+  }
   followBlock(anchor: import("@neoread/core").PDFReadingAnchor) {
     this.settleZoom();
+    this.fitRevealedPane();
     return this.navigation.follow(anchor);
   }
   previewCitation(

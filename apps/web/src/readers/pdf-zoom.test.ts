@@ -164,6 +164,26 @@ const timed = async (run: () => unknown) => {
 const settle = () => vi.advanceTimersByTimeAsync(200);
 const preview = () =>
   host.querySelector<HTMLElement>(".pdfViewer")!.style.transform;
+it("defers fitting the original PDF until the comparison pane has a width", () =>
+  timed(async () => {
+    let width = 0;
+    Object.defineProperties(host, {
+      clientWidth: { get: () => width },
+      clientHeight: { value: 600 },
+    });
+    await adapter.setTheme({ ...defaultTheme, zoom: 1.25 });
+    await adapter.setTheme({ ...defaultTheme, zoom: "width" });
+    expect(state.scale).toBe(1.25);
+    width = 560;
+    // A scroll can record the new size before the resize observer commits.
+    host.dispatchEvent(new Event("scroll"));
+    await vi.advanceTimersByTimeAsync(32);
+    state.resize!();
+    await settle();
+    expect(state.scaleValue).toBe("page-width");
+    expect(state.scale).toBe(1);
+    expect(zoom).not.toHaveBeenCalled();
+  }));
 it.each(["+", "="])(
   "previews Cmd %s at once, lays the pages out at rest and consumes the browser shortcut",
   (value) =>
@@ -407,6 +427,7 @@ it("does not zoom while typing or interacting with a modal", () => {
 });
 it("keeps manual zoom across theme changes and resizing, then permits fit width", () =>
   timed(async () => {
+    Object.defineProperty(host, "clientWidth", { value: 600 });
     key("+");
     await settle();
     const manualScale = state.scale;
