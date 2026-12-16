@@ -1,7 +1,13 @@
 import { expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { reportDiagnostic } from "../diagnostics";
-import { chatFileInput, prepareChatFiles, type ChatFile } from "./chat-files";
+import {
+  canOpenChatFile,
+  chatFileInput,
+  chatUploadId,
+  prepareChatFiles,
+  type ChatFile,
+} from "./chat-files";
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), info: vi.fn() } }));
 vi.mock("../diagnostics", () => ({ reportDiagnostic: vi.fn() }));
@@ -63,4 +69,47 @@ it("logs the failed attachment stage without leaking the file or error message",
   expect(JSON.stringify(vi.mocked(reportDiagnostic).mock.calls)).not.toContain(
     "private",
   );
+});
+
+it("derives the same attachment ID as the server", async () => {
+  // sha256("1:笔记 a.txt\0hello"), as readChatFile hashes the upload.
+  expect(await chatUploadId(1, "笔记 a.txt", new Blob(["hello"]))).toBe(
+    "local-15f2847af32193c7d81689e2c2a062c458f2386af48d24e6f4212cd2989bc0c6",
+  );
+});
+
+it("links draft and sent attachments to the original file on desktop", async () => {
+  const rememberChatFile = vi.fn(async () => {});
+  vi.stubGlobal("window", {
+    neoreadDesktop: {
+      openChatFile: vi.fn(),
+      rememberChatFile,
+      chatFileHasPath: (file: File) => file.name !== "image.png",
+    },
+  });
+  try {
+    let files: ChatFile[] = [];
+    const original = new File(["hello"], "笔记 a.txt");
+    const pasted = new File(["png"], "image.png");
+    chatFileInput([], (next) => (files = next), false).add([original, pasted]);
+    const [draft, image] = files;
+    expect(rememberChatFile).toHaveBeenCalledWith([draft!.id], original);
+    expect(canOpenChatFile(draft!.id)).toBe(true);
+    expect(canOpenChatFile(image!.id)).toBe(false);
+    vi.stubGlobal("createImageBitmap", async () => ({
+      width: 1,
+      height: 1,
+      close() {},
+    }));
+    await prepareChatFiles(files);
+    expect(rememberChatFile).toHaveBeenLastCalledWith(
+      [draft!.id, await chatUploadId(0, "笔记 a.txt", new Blob(["hello"]))],
+      original,
+    );
+    expect(canOpenChatFile(await chatUploadId(1, "image.png", pasted))).toBe(
+      false,
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

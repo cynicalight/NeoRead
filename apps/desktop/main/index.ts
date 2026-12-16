@@ -52,6 +52,7 @@ import {
 import { startUpdateService } from "./update-service";
 import { devIsolation } from "./dev-isolation";
 import { documentArguments, documentFile } from "./open-files";
+import { ChatFileError, chatFileRegistry } from "./chat-files";
 import {
   migrateReaderData,
   detectReaderMigration,
@@ -1242,6 +1243,38 @@ app
         }
       },
     );
+    const chatFiles = chatFileRegistry(
+      join(app.getPath("userData"), "chat-file-paths.json"),
+      (path) => shell.openPath(path),
+    );
+    ipcMain.handle(
+      "neoread:chat-file-remember",
+      async (event, ids: unknown, path: unknown) => {
+        if (
+          event.sender !== window?.webContents ||
+          event.senderFrame !== window.webContents.mainFrame
+        )
+          throw new Error("Invalid sender");
+        await chatFiles.remember(ids, path);
+      },
+    );
+    ipcMain.handle("neoread:chat-file-open", async (event, id: unknown) => {
+      if (
+        event.sender !== window?.webContents ||
+        event.senderFrame !== window.webContents.mainFrame
+      )
+        throw new Error("Invalid sender");
+      try {
+        await chatFiles.open(id);
+      } catch (error) {
+        // Record only the failure kind; paths and names stay out of the logs.
+        diagnostics?.record(
+          "chat.files.open_failed",
+          new Error(error instanceof ChatFileError ? error.code : "error"),
+        );
+        throw error;
+      }
+    });
     ipcMain.handle("neoread:take-links", (event) => {
       if (
         event.sender !== window?.webContents ||

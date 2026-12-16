@@ -306,6 +306,7 @@
   "无法转换这张矢量图": "Couldn't convert this vector image",
   "查看附件：{{name}}": "View attachment: {{name}}",
   "移除附件：{{name}}": "Remove attachment: {{name}}",
+  "用默认应用打开：{{name}}": "Open with default app: {{name}}",
   "跳转 PDF 页码": "Go to PDF page",
   "关闭会丢弃未发送的内容和未保存的批注，已保存的记录不会受影响。": "Closing discards unsent text and unsaved annotations. Saved records are not affected.",
   "上一处（{{shortcut}}）": "Previous spot ({{shortcut}})",

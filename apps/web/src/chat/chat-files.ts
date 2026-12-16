@@ -20,6 +20,49 @@ const contextLimit = () => t("附件正文和引用合计不能超过 256000 字
 const rejectFile = (message: string) =>
   toast.error(message, { position: "top-center" });
 
+// Undefined outside the browser, as in unit tests.
+const desktop = () =>
+  typeof window === "undefined" ? undefined : window.neoreadDesktop;
+// Files the desktop app cannot open: pasted images have no path on disk.
+const pathless = new Set<string>();
+
+function rememberLocalFile(ids: string[], file: File) {
+  const app = desktop();
+  if (!app?.rememberChatFile) return;
+  if (app.chatFileHasPath?.(file))
+    void app.rememberChatFile(ids, file).catch(() => {});
+  else for (const id of ids) pathless.add(id);
+}
+
+/** Whether the desktop app can try to open this attachment's original file. */
+export const canOpenChatFile = (id: string) =>
+  !!desktop()?.openChatFile && !pathless.has(id);
+
+export function openChatFile(id: string) {
+  void desktop()
+    ?.openChatFile?.(id)
+    .catch((error: unknown) =>
+      toast.error(error instanceof Error ? error.message : String(error)),
+    );
+}
+
+/**
+ * The ID the server stores for an uploaded chat file. It must match
+ * readChatFile in apps/server/internal/neoread/chat_files.go.
+ */
+export async function chatUploadId(index: number, name: string, body: Blob) {
+  const prefix = new TextEncoder().encode(`${index}:${name}\0`);
+  const bytes = new Uint8Array(await body.arrayBuffer());
+  const data = new Uint8Array(prefix.length + bytes.length);
+  data.set(prefix);
+  data.set(bytes, prefix.length);
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return (
+    "local-" +
+    Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("")
+  );
+}
+
 export function chatFileInput(
   files: ChatFile[],
   change: (files: ChatFile[]) => void,
@@ -51,8 +94,10 @@ export function chatFileInput(
         return rejectFile(t("每个附件最大 16 MiB，合计最大 32 MiB。"));
       if (!image && ext !== "pdf" && file.size > maxContext)
         return rejectFile(contextLimit());
+      const id = "local-" + randomUUID();
+      rememberLocalFile([id], file);
       next.push({
-        id: "local-" + randomUUID(),
+        id,
         page: 0,
         label: image ? "image" : "file",
         caption: file.name,
@@ -182,5 +227,17 @@ export async function prepareChatFiles(files: ChatFile[], context = "") {
       );
     }
   }
+  // Sent messages come back with server IDs; link them to the original files.
+  if (desktop()?.rememberChatFile)
+    await Promise.all(
+      prepared.map(async (item, index) => {
+        const original = files.find((draft) => draft.id === item.id)?.file;
+        if (original)
+          rememberLocalFile(
+            [item.id, await chatUploadId(index, item.file.name, item.file)],
+            original,
+          );
+      }),
+    ).catch(() => {});
   return prepared;
 }

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { startupAppearanceFromArguments } from "../startup-appearance";
 import { flushErrorDetail } from "./flush-error";
 import type { CiteEvent } from "../../../packages/api-client/src/cite-events";
@@ -127,6 +127,15 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     proxyRequest("neoread:cite-plugin-install", kind),
   uninstallCitePlugin: (kind: "word" | "wps") =>
     proxyRequest("neoread:cite-plugin-uninstall", kind),
+  // Only files the user picked or dropped have a path; pasted images do not.
+  chatFileHasPath: (file: File) => !!webUtils.getPathForFile(file),
+  rememberChatFile: (ids: string[], file: File) => {
+    const path = webUtils.getPathForFile(file);
+    return path
+      ? ipcRenderer.invoke("neoread:chat-file-remember", ids, path)
+      : Promise.resolve();
+  },
+  openChatFile: (id: string) => proxyRequest("neoread:chat-file-open", id),
   openExternal: (url: string) =>
     ipcRenderer.invoke("neoread:open-external", url),
   onOpenLink: (callback: (target: unknown) => void) => {
