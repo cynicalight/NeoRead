@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
-import { Activity, act } from "react";
+import { Activity, act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { clearPanelMemory, useScrollMemory } from "./panel-memory";
+import {
+  clearPanelMemory,
+  useScrollMemory,
+  useScrollMemoryOn,
+} from "./panel-memory";
 
 let root: Root, host: HTMLDivElement;
 beforeEach(() => {
@@ -143,3 +147,24 @@ function ClampedList({ id, max }: { id: string; max: { value: number } }) {
     </div>
   );
 }
+
+function Outside({ shown }: { shown: boolean }) {
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  useScrollMemoryOn(node, "books", shown);
+  return (
+    <Activity mode={shown ? "visible" : "hidden"}>
+      <div ref={setNode} className="scroller">
+        <p>books</p>
+      </div>
+    </Activity>
+  );
+}
+
+it("restores when an activity outside the hook's component is shown again", async () => {
+  await act(async () => root.render(<Outside shown />));
+  scroll(400);
+  await act(async () => root.render(<Outside shown={false} />));
+  scroll(0, 0);
+  await act(async () => root.render(<Outside shown />));
+  expect(scroller().scrollTop).toBe(400);
+});

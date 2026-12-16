@@ -56,7 +56,13 @@ export function usePanelState<T>(
  * (zero height) are ignored, since Chromium resets a scroller under
  * `display: none` to the top.
  */
-export function useScrollMemoryOn(node: HTMLElement | null, key: string) {
+export function useScrollMemoryOn(
+  node: HTMLElement | null,
+  key: string,
+  /** Whether the container is on screen; pass it when the hook lives outside
+   * the `<Activity>` that hides the container. */
+  shown = true,
+) {
   // Content that grows after mounting (late images, a list still loading) may
   // clamp the first restore; keep the target until it is reached or the
   // reader moves the scroller away from where it was put (wheel, keys or a
@@ -69,16 +75,16 @@ export function useScrollMemoryOn(node: HTMLElement | null, key: string) {
   const shownKey = useRef(key);
 
   useLayoutEffect(() => {
-    if (!node) return;
+    if (!node || !shown) return;
     shownKey.current = key;
     const target = scrolls.get(key) ?? 0;
     node.scrollTop = target;
     pending.current =
       node.scrollTop < target ? { target, applied: node.scrollTop } : undefined;
-  }, [node, key]);
+  }, [node, key, shown]);
 
   useEffect(() => {
-    if (!node) return;
+    if (!node || !shown) return;
     const visible = () => node.isConnected && node.clientHeight > 0;
     const onScroll = () => {
       if (!visible()) return;
@@ -111,7 +117,7 @@ export function useScrollMemoryOn(node: HTMLElement | null, key: string) {
       cancelAnimationFrame(frame);
       node.removeEventListener("scroll", onScroll);
     };
-  }, [node, key]);
+  }, [node, key, shown]);
 }
 
 /** {@link useScrollMemoryOn} for a container that takes the returned ref. */

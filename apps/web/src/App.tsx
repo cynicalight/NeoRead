@@ -188,7 +188,12 @@ export function App() {
   const [libraryBody, setLibraryBody] = useState<HTMLDivElement | null>(null);
   const [bookPane, setBookPane] = useState<HTMLDivElement | null>(null);
   const bookScale = bookPrefs?.cardScale || 1;
-  useScrollMemoryOn(bookPane, `library:books:${bookView}:${libraryView}`);
+  // The hook sits outside the library's <Activity>: restore when it reappears.
+  useScrollMemoryOn(
+    bookPane,
+    `library:books:${bookView}:${libraryView}`,
+    libraryActive,
+  );
   useCardZoom(
     bookPane,
     libraryActive && !papers && libraryView === "grid" && bookView !== "trash",
