@@ -1571,9 +1571,15 @@ kbd {
   font-size: 9px;
   margin-right: 5px;
 }
-/* Dropdowns in one settings section share a width; long values truncate. */
+/* Settings dropdowns are at least three characters wide, grow with their
+   value up to a limit, then truncate it on one line. The extra width is the
+   trigger's padding, the gap and the chevron. */
 .settings-select {
-  width: 9rem;
+  width: auto;
+  min-width: calc(3em + 2.625rem);
+  max-width: 16rem;
+}
+.settings-select > :first-child {
   min-width: 0;
 }
 .setting-row {
