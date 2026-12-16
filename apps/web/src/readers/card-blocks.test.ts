@@ -72,7 +72,7 @@ it("falls back to the paragraph's other side when one is not shown", () => {
   );
   // Translation pane rows hold only the translation side.
   make(
-    `<section data-translation-block="b9"><div class="translation-body"></div><span class="translation-note-indicator"></span></section>`,
+    `<section data-translation-block="b9"><div class="translation-body"></div></section>`,
   );
   expect(blockBox(pane, "b9", "source")!.element).toBe($(".translation-body"));
 });
