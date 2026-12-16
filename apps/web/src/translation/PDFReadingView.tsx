@@ -149,11 +149,14 @@ export function PDFReadingView({
   const [levelJump, setLevelJump] = useState<{
     detail: LevelMark["detail"] | "full";
     side: LevelMark["side"];
-    blockId: string;
+    blockIds: Set<string>;
   }>();
   useEffect(() => {
     if (!layered) setLevelJump(undefined);
   }, [layered]);
+  useEffect(() => {
+    if (searchResults.length) setLevelJump(undefined);
+  }, [searchResults]);
   const [mapOpen, setMapOpen] = useState(false);
   const [comparePDF, setComparePDF] = useState(false);
   const comparing = layered && comparePDF;
@@ -755,7 +758,9 @@ export function PDFReadingView({
         detail: location.level?.detail ?? "full",
         side:
           location.level?.side ?? (location.translation ? "target" : "source"),
-        blockId: block.id,
+        blockIds: new Set(
+          location.level?.ranges?.map((range) => range.blockId) ?? [block.id],
+        ),
       });
       if (!layered) {
         recordReading({ blockId: block.id, fraction: 0.5 });
@@ -816,8 +821,11 @@ export function PDFReadingView({
   const focusRequest = useRef(0);
   const focus = async (location: DocumentLocation) => {
     setMapOpen(false);
-    if (layered)
-      setFocusedHit(searchResults.find((r) => r.location === location));
+    if (layered) {
+      const hit = searchResults.find((r) => r.location === location);
+      if (hit) setLevelJump(undefined);
+      setFocusedHit(hit);
+    }
     const block = locationBlock(location);
     const request = ++focusRequest.current;
     if (block && !facade.current?.isNear?.(location)) {

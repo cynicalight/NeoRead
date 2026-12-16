@@ -202,7 +202,7 @@ export function PaperLevelsView({
   comparing: boolean;
   toggleCompare: () => void;
   onCompare: (id: string) => void;
-  jump?: { detail: Detail; side: Side; blockId: string };
+  jump?: { detail: Detail; side: Side; blockIds: Set<string> };
   blocks: PDFBlock[];
   translations: Map<string, TranslationBlock>;
   sourceMarks: Set<string>;
@@ -445,7 +445,9 @@ export function PaperLevelsView({
         {blocks.map((block) => {
           const id = block.id;
           const tr = translations.get(id);
-          const hit = matches.has(id);
+          // A search hit expands the row, hiding the annotated excerpt.
+          const rowJump = jump?.blockIds.has(id) ? jump : undefined;
+          const hit = !rowJump && matches.has(id);
           const translatedBlock =
             tr?.status === "complete" &&
             tr.sentences.some((s) => s.target.trim());
@@ -578,11 +580,7 @@ export function PaperLevelsView({
                         landed ? destination.evidenceIndex : undefined
                       }
                       jump={
-                        landed && destination.fromMap
-                          ? destination
-                          : jump?.blockId === id
-                            ? jump
-                            : undefined
+                        landed && destination.fromMap ? destination : rowJump
                       }
                       pane={pane}
                       paragraph={p}
@@ -1059,6 +1057,25 @@ function FoldedParagraph({
     : brief
       ? !excerpts.length
       : !point;
+  const sourceExcerpts = () => (
+    <div
+      className="reflow-source"
+      data-reflow-source={paragraph.blockId}
+      data-excerpts
+    >
+      {evidence.map((q, i) => (
+        <div
+          key={i}
+          data-link-quote={i === evidenceIndex || undefined}
+          data-source-sentence={paragraph.sentences.findIndex(
+            (s) => s.trim() === q.trim(),
+          )}
+        >
+          {render(q)}{" "}
+        </div>
+      ))}
+    </div>
+  );
   if (absent)
     return (
       <div className="level-missing" data-open={expanded || undefined}>
@@ -1071,10 +1088,7 @@ function FoldedParagraph({
           {expanded ? <ChevronDown /> : <ChevronRight />}
           {expanded ? t("收起原文") : t("暂无对应译文，查看原文")}
         </Button>
-        {expanded &&
-          (missing
-            ? children
-            : evidence.map((q, i) => <div key={i}>{render(q)}</div>))}
+        {expanded && (missing ? children : sourceExcerpts())}
       </div>
     );
   const reason = ai
@@ -1172,23 +1186,7 @@ function FoldedParagraph({
       {view === "quotes" && (
         <div className="level-quotes">
           <div className="level-origin">{sourceLabel}</div>
-          <div
-            className="reflow-source"
-            data-reflow-source={paragraph.blockId}
-            data-excerpts
-          >
-            {evidence.map((q, i) => (
-              <div
-                key={i}
-                data-link-quote={i === evidenceIndex || undefined}
-                data-source-sentence={paragraph.sentences.findIndex(
-                  (s) => s.trim() === q.trim(),
-                )}
-              >
-                {render(q)}{" "}
-              </div>
-            ))}
-          </div>
+          {sourceExcerpts()}
         </div>
       )}
     </div>
