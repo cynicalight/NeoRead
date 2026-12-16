@@ -867,6 +867,96 @@
                 },
             },
         },
+      "/api/documents/{id}/reading-links":
+        {
+          "parameters":
+            [
+              {
+                "in": "path",
+                "name": "id",
+                "required": true,
+                "schema": { "type": "string" },
+              },
+              {
+                "in": "query",
+                "name": "lang",
+                "required": true,
+                "schema": { "type": "string", "enum": ["zh", "en"] },
+              },
+            ],
+          "get":
+            {
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Cached links or null if not generated for this map",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": ["array", "null"],
+                                  "items":
+                                    {
+                                      "$ref": "#/components/schemas/ReadingLink",
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+          "post":
+            {
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Connect map points using verified excerpt indexes",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "array",
+                                  "items":
+                                    {
+                                      "$ref": "#/components/schemas/ReadingLink",
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
       "/api/documents/{id}/reading-map":
         {
           "parameters":
@@ -8690,6 +8780,37 @@
                   "kind": { "type": "string", "enum": ["file", "link"] },
                   "size": { "type": "integer", "minimum": 0 },
                 },
+            },
+          "EvidenceAnchor":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "blockId": { "type": "string" },
+                  "index":
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Zero-based index into the saved paragraph evidence",
+                    },
+                },
+              "required": ["blockId", "index"],
+            },
+          "ReadingLink":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "from": { "$ref": "#/components/schemas/EvidenceAnchor" },
+                  "to": { "$ref": "#/components/schemas/EvidenceAnchor" },
+                  "kind":
+                    {
+                      "type": "string",
+                      "enum": ["support", "limit", "contrast", "extend"],
+                    },
+                  "reason": { "type": "string" },
+                },
+              "required": ["from", "to", "kind", "reason"],
             },
           "ReadingBranch":
             {

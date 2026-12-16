@@ -924,6 +924,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/reading-links": {
+        parameters: {
+            query: {
+                lang: "zh" | "en";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    lang: "zh" | "en";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Cached links or null if not generated for this map */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReadingLink"][] | null;
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post: {
+            parameters: {
+                query: {
+                    lang: "zh" | "en";
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Connect map points using verified excerpt indexes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ReadingLink"][];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/reading-map": {
         parameters: {
             query: {
@@ -7815,6 +7899,18 @@ export interface components {
             /** @enum {string} */
             kind: "file" | "link";
             size: number;
+        };
+        EvidenceAnchor: {
+            blockId: string;
+            /** @description Zero-based index into the saved paragraph evidence */
+            index: number;
+        };
+        ReadingLink: {
+            from: components["schemas"]["EvidenceAnchor"];
+            to: components["schemas"]["EvidenceAnchor"];
+            /** @enum {string} */
+            kind: "support" | "limit" | "contrast" | "extend";
+            reason: string;
         };
         ReadingBranch: {
             title: string;

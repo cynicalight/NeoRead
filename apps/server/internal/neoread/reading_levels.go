@@ -79,7 +79,8 @@ func (s *Server) readingLevels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sources := levelSources(layout)
-	isMap := strings.HasSuffix(r.URL.Path, "/reading-map")
+	links := strings.HasSuffix(r.URL.Path, "/reading-links")
+	isMap := links || strings.HasSuffix(r.URL.Path, "/reading-map")
 	if r.Method == http.MethodGet || isMap {
 		levels, err := s.savedReadingLevels(ctx, id, lang, sources)
 		if err != nil {
@@ -87,7 +88,7 @@ func (s *Server) readingLevels(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if isMap {
-			s.readingMap(w, ctx, id, lang, layout, levels, r.Method == http.MethodPost)
+			s.readingMap(w, ctx, id, lang, layout, levels, r.Method == http.MethodPost, links)
 			return
 		}
 		respond(w, 200, levels)

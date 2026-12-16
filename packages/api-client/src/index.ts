@@ -31,6 +31,7 @@ import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
 export type ReadingLevel = components["schemas"]["ReadingLevel"];
 export type ReadingBranch = components["schemas"]["ReadingBranch"];
+export type ReadingLink = components["schemas"]["ReadingLink"];
 export type ReadingLevelParagraph =
   components["schemas"]["ReadingLevelParagraph"];
 import type {
@@ -705,6 +706,16 @@ export const api = {
   ) =>
     request<ReadingBranch[]>(
       `/api/documents/${encodeURIComponent(id)}/reading-map?lang=${lang}`,
+      { method: generate ? "POST" : "GET", signal },
+    ),
+  readingLinks: (
+    id: string,
+    lang: "zh" | "en",
+    signal: AbortSignal,
+    generate = false,
+  ) =>
+    request<ReadingLink[] | null>(
+      `/api/documents/${encodeURIComponent(id)}/reading-links?lang=${lang}`,
       { method: generate ? "POST" : "GET", signal },
     ),
   overviewJobs: () => request<OverviewJob[]>("/api/overviews"),

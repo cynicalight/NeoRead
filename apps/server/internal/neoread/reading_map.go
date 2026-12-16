@@ -147,17 +147,25 @@ func parseReadingMap(raw string, levels []readingLevel, assign func(string) stri
 	return result, nil
 }
 
-func (s *Server) readingMap(w http.ResponseWriter, ctx context.Context, id, lang string, layout layoutManifest, levels []readingLevel, generate bool) {
+func (s *Server) readingMap(w http.ResponseWriter, ctx context.Context, id, lang string, layout layoutManifest, levels []readingLevel, generate, links bool) {
 	ordered := orderedInsights(layout, levels)
 	hash := sourceKey(jsonText(ordered))
 	var body string
 	err := s.Store.DB.QueryRowContext(ctx, "SELECT body FROM reading_maps WHERE document_id=? AND language=? AND source_hash=?", id, lang, hash).Scan(&body)
 	if err == nil {
+		if links {
+			s.readingLinks(w, ctx, id, lang, hash, body, ordered, generate)
+			return
+		}
 		respond(w, 200, json.RawMessage(body))
 		return
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		fail(w, 500, "无法读取智能导图")
+		return
+	}
+	if links {
+		fail(w, 409, "请先生成智能导图")
 		return
 	}
 	if !generate {
@@ -185,13 +193,7 @@ func (s *Server) readingMap(w http.ResponseWriter, ctx context.Context, id, lang
 		fail(w, 502, "导图格式或段落归属无效，请重试")
 		return
 	}
-	current, err := s.readLayout(id)
-	if err != nil {
-		fail(w, 409, "原文已变更，请重新打开论文")
-		return
-	}
-	saved, err := s.savedReadingLevels(ctx, id, lang, levelSources(current))
-	if err != nil || sourceKey(jsonText(orderedInsights(current, saved))) != hash {
+	if !s.readingInputsCurrent(ctx, id, lang, hash) {
 		fail(w, 409, "段落提炼已变更，请重新打开论文")
 		return
 	}
@@ -201,4 +203,13 @@ func (s *Server) readingMap(w http.ResponseWriter, ctx context.Context, id, lang
 		return
 	}
 	respond(w, 200, branches)
+}
+
+func (s *Server) readingInputsCurrent(ctx context.Context, id, lang, hash string) bool {
+	current, err := s.readLayout(id)
+	if err != nil {
+		return false
+	}
+	saved, err := s.savedReadingLevels(ctx, id, lang, levelSources(current))
+	return err == nil && sourceKey(jsonText(orderedInsights(current, saved))) == hash
 }
