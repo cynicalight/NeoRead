@@ -223,16 +223,71 @@ func TestSpeechProfilesAndLocalAudio(t *testing.T) {
 }
 
 func TestSpeechLocalBoundary(t *testing.T) {
+	if (speechConfig{Provider: "windows"}).valid() != (runtime.GOOS == "windows") {
+		t.Fatal("Windows system voice must only be available on Windows")
+	}
 	for _, cfg := range []speechConfig{
 		{Provider: "piper", BaseURL: "https://example.com/synthesize"},
 		{Provider: "kokoro", BaseURL: "https://localhost.example.org/v1", Voice: "af_heart", Model: "kokoro"},
 		{Provider: "macos", BaseURL: "https://example.com"},
 		{Provider: "macos", Voice: "-v"},
+		{Provider: "windows", BaseURL: "http://127.0.0.1:5000"},
+		{Provider: "windows", Model: "cloud-tts"},
+		{Provider: "windows", Voice: "voice\nname"},
 		{Provider: "elevenlabs", BaseURL: "https://api.elevenlabs.io", Voice: "../voices", Model: "test"},
 	} {
 		if cfg.valid() {
 			t.Errorf("unsafe %s configuration accepted", cfg.Provider)
 		}
+	}
+}
+
+func TestSpeechWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows system voice")
+	}
+	server := testServer(t)
+	initial, ok := server.readSpeechConfig(httptest.NewRecorder())
+	if !ok || initial.Provider != "windows" || initial.Revision != "" || initial.Key != "" {
+		t.Fatal("expected first use to offer unconfigured Windows speech")
+	}
+	for _, input := range []string{`{"provider":"windows","key":"not-allowed"}`, `{"provider":"windows","baseUrl":"https://example.org"}`} {
+		if request(t, server, "PUT", "/api/speech/config", strings.NewReader(input)).Code != 400 {
+			t.Fatal("Windows speech accepted external settings")
+		}
+	}
+	cloudKey := "private-key"
+	cloud := saveSpeech(t, server, speechConfig{Provider: "fish", BaseURL: "https://api.fish.audio", Model: "s3-pro"}, &cloudKey)
+	config := saveSpeech(t, server, speechConfig{Provider: "windows", Revision: cloud.Revision}, nil)
+	current, ok := server.readSpeechConfig(httptest.NewRecorder())
+	if !ok || current.Key != "" || current.Profiles["fish"].Key != cloudKey || config.Voice != "" || config.Model != "" || config.BaseURL != "" || config.Revision == cloud.Revision {
+		t.Fatal("invalid Windows speech profile")
+	}
+	if result := request(t, server, "POST", "/api/speech", speechText(cloud)); result.Code != 409 {
+		t.Fatal("old queue survived a provider change")
+	}
+	for _, text := range []string{"你好，欢迎使用朗读功能。", `Read <plain> text, "$voice" and [brackets].`} {
+		body, err := json.Marshal(map[string]string{"revision": config.Revision, "text": text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := request(t, server, "POST", "/api/speech", bytes.NewReader(body))
+		audio := result.Body.Bytes()
+		if result.Code != 200 || result.Header().Get("Content-Type") != "audio/wav" || result.Header().Get("Cache-Control") != "no-store" || len(audio) < 1024 || string(audio[:4]) != "RIFF" || string(audio[8:12]) != "WAVE" {
+			t.Fatalf("expected Windows WAV: status=%d bytes=%d", result.Code, len(audio))
+		}
+	}
+	config.Voice = "No such 'Windows' voice"
+	config = saveSpeech(t, server, config, nil)
+	result := request(t, server, "POST", "/api/speech", speechText(config))
+	if result.Code != 502 || !strings.Contains(result.Body.String(), "Windows") || strings.Contains(result.Body.String(), config.Voice) || strings.Contains(result.Body.String(), "你好 PDF") {
+		t.Fatalf("expected a redacted Windows voice error: %d", result.Code)
+	}
+}
+
+func TestSpeechSystemLanguage(t *testing.T) {
+	if speechLanguage("PDF 公式 [1]") != "zh" || speechLanguage("Read the PDF.") != "en" {
+		t.Fatal("expected automatic Chinese and English voice selection")
 	}
 }
 

@@ -65,6 +65,7 @@ func TestSpeechCatalog(t *testing.T) {
 	lookup("fish", "/v1", "draft-key", 400)
 	lookup("piper", "/synthesize", "", 400)
 	lookup("macos", "", "", 400)
+	lookup("windows", "", "", 400)
 	if current, ok := server.readSpeechConfig(httptest.NewRecorder()); !ok || current.Key != key || current.Revision != saved.Revision || len(current.Profiles) != 0 {
 		t.Fatal("lookup changed speech settings")
 	}
