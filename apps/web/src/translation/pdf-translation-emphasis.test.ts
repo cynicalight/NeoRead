@@ -35,6 +35,28 @@ function textRuns(...items: [text: string, bold?: boolean][]): PDFTextRun[] {
 
 describe("PDF translation emphasis", () => {
   it.each([
+    "abstract",
+    "aside_text",
+    "content",
+    "footnote",
+    "vertical_text",
+    "vision_footnote",
+  ])("preserves bold prose in %s blocks", (label) => {
+    const entry = translated({ source: "Our method.", target: "我们的方法。" });
+    const runs = textRuns(["Our method.", true]);
+    expect(pdfBlockEmphasis({ ...block, label }, entry, runs)).toEqual(["all"]);
+  });
+
+  it.each(["reference_content", "display_formula", "image", "header"])(
+    "does not infer prose emphasis for %s blocks",
+    (label) => {
+      const entry = translated({ source: "Figure 1.", target: "图 1。" });
+      const runs = textRuns(["Figure 1.", true]);
+      expect(pdfBlockEmphasis({ ...block, label }, entry, runs)).toBeUndefined();
+    },
+  );
+
+  it.each([
     ["Patchifying.", "We use patchifying in the model.", "图像分块。"],
     [
       "Differentiable BA.",

@@ -5,6 +5,12 @@ import type { MarkdownEmphasis, TextRange } from "../chat/remark-emphasis";
 export type BlockEmphasis = readonly (MarkdownEmphasis | undefined)[];
 
 const textLabels = new Set([
+  "abstract",
+  "aside_text",
+  "content",
+  "footnote",
+  "vertical_text",
+  "vision_footnote",
   "text",
   "paragraph_title",
   "title",
