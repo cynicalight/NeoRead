@@ -17,7 +17,7 @@ import {
 } from "react";
 import { useTranslations } from "./useTranslations";
 import { createPortal } from "react-dom";
-import { Crosshair } from "lucide-react";
+import { Crosshair, Layers } from "lucide-react";
 import type {
   Annotation,
   Document as ReaderDocument,
@@ -114,6 +114,7 @@ export function PDFReadingView({
   blocks,
   processing,
   toolbarHost,
+  guideHost,
   autoCenterHost,
   pageNavigation,
   searchResults = [],
@@ -132,6 +133,7 @@ export function PDFReadingView({
   blocks: PDFBlock[];
   processing?: Processing;
   toolbarHost?: HTMLElement | null;
+  guideHost?: HTMLElement | null;
   /** Where the sync toggle renders; null hides it, undefined keeps it in the toolbar. */
   autoCenterHost?: HTMLElement | null;
   pageNavigation?: ReactNode;
@@ -421,6 +423,7 @@ export function PDFReadingView({
       ),
     [blocks, equationNumbers],
   );
+  const [focusedHit, setFocusedHit] = useState<SearchResult>();
   const searchBlockIds = useMemo(
     () => [
       ...new Set(
@@ -450,6 +453,17 @@ export function PDFReadingView({
     }
     return ids;
   }, [annotations, byId, layered]);
+  const levelMarks = useMemo(() => {
+    const ids = new Set<string>();
+    if (layered) {
+      for (const { location } of annotations) {
+        if (location.type !== "pdf") continue;
+        for (const range of location.level?.ranges ?? [])
+          ids.add(range.blockId);
+      }
+    }
+    return ids;
+  }, [annotations, layered]);
   const sourceMarks = useMemo(() => {
     const ids = new Set<string>();
     if (!layered) return ids;
@@ -801,6 +815,8 @@ export function PDFReadingView({
   const focusRequest = useRef(0);
   const focus = async (location: DocumentLocation) => {
     setMapOpen(false);
+    if (layered)
+      setFocusedHit(searchResults.find((r) => r.location === location));
     const block = locationBlock(location);
     const request = ++focusRequest.current;
     if (block && !facade.current?.isNear?.(location)) {
@@ -1352,6 +1368,11 @@ export function PDFReadingView({
             { text: folded.text, location: folded.location },
             ...parts,
           ];
+          folded.text = selectedSideText(
+            pane.current,
+            range,
+            "[data-level-excerpt], [data-reflow-source], [data-translation-block]",
+          );
         }
         selection.current = folded;
         events.selection(folded);
@@ -1540,11 +1561,7 @@ export function PDFReadingView({
       )}
       <ReadingModeTabs
         value={readingMode}
-        modes={availableReadingModes(
-          "pdf",
-          nativeLanguage,
-          doc.library === "papers",
-        )}
+        modes={availableReadingModes("pdf", nativeLanguage)}
         iconOnly={theme.readingModeIconsOnly !== false}
         onChange={changeMode}
       />
@@ -1552,6 +1569,9 @@ export function PDFReadingView({
   );
   // Rows are memoized; their handlers must keep one identity across renders.
   const rowEvents = useStableHandlers({
+    visitBlock: (block: PDFBlock) => {
+      void focus(blockLocation(block));
+    },
     citation: (blockId: string, label: string) =>
       void visitCitation(blockId, label),
     retry: (blockId: string) => void translate(blockId),
@@ -1664,6 +1684,24 @@ export function PDFReadingView({
     >
       {autoCenterHost && createPortal(autoCenterButton, autoCenterHost)}
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
+      {guideHost &&
+        doc.library === "papers" &&
+        createPortal(
+          <Button
+            variant="ghost"
+            className="paper-guide-action"
+            aria-label={t("分层阅读")}
+            aria-pressed={layered}
+            onClick={() => changeMode("levels")}
+          >
+            <Layers />
+            <span>
+              {t("分层阅读")}
+              <small>{t("从主题逐层展开到全文")}</small>
+            </span>
+          </Button>,
+          guideHost,
+        )}
       {layered && <div className="level-toolbar-slot" ref={setLevelToolbar} />}
       {!mapOpen && (mode === "translation" || reflow) && (
         <div className="pdf-reading-controls">
@@ -1904,9 +1942,8 @@ export function PDFReadingView({
                   mapOpen={mapOpen}
                   setMapOpen={setMapOpen}
                   currentBlock={() => reading.current?.blockId}
-                  visitBlock={(block) => {
-                    void focus(blockLocation(block));
-                  }}
+                  guideHost={guideHost}
+                  visitBlock={rowEvents.visitBlock}
                   jump={levelJump}
                   comparing={comparing}
                   toggleCompare={() => {
@@ -1918,6 +1955,9 @@ export function PDFReadingView({
                   translations={byId}
                   sourceMarks={sourceMarks}
                   targetMarks={targetMarks}
+                  levelMarks={levelMarks}
+                  focusedHit={focusedHit}
+                  clearHit={() => setFocusedHit(undefined)}
                   searchResults={searchResults}
                   onCitation={rowEvents.citation}
                   renderBlock={renderBlock}
