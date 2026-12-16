@@ -637,15 +637,17 @@ func translationCounts(items []TranslationBlock) (done, total int) {
 	return done, total
 }
 
-func translationAgentReady(c AIConfig) bool {
-	return validAgent(c.Primary) && (primaryCapable(c, taskTranslation) || capable(c, "text-api", false))
+// Text and image work share the generation service's own routing check, so
+// the paragraph queue and the image queue never disagree about an agent.
+func (s *Server) translationAgentReady(c AIConfig) bool {
+	return s.taskGenerationService(c, taskTranslation).ValidateInput(AIInput{}, false) == nil
 }
 
 // translationAgentConfig returns the config translation work should use. When
 // no agent can serve it (signed out, untested connection), the stage is saved
 // as waiting.
 func (s *Server) translationAgentConfig(p *Processing, options *translationRunOptions) (AIConfig, bool, error) {
-	return s.agentConfigOrWait(p, options, translationAgentReady, "text_capability", "请选择主 Agent 并完成文字能力测试，随后继续翻译")
+	return s.agentConfigOrWait(p, options, s.translationAgentReady, "text_capability", "请选择主 Agent 并完成文字能力测试，随后继续翻译")
 }
 
 // Formula images need a vision-capable primary or image-api, exactly as the

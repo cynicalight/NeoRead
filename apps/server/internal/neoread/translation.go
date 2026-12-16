@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -256,6 +257,75 @@ func (s *Server) retryFailedTranslations(documentID string) error {
 		}
 	}
 	return nil
+}
+
+// retryFailedTextForNewAgent gives a newly selected primary agent one attempt
+// at the paragraphs the previous agent failed, in papers whose translation is
+// on: a network failure or output one model broke says nothing
+// about the next. Paused papers and image conversions keep their rows.
+func (s *Server) retryFailedTextForNewAgent() {
+	rows, err := s.Store.DB.Query(`SELECT p.document_id FROM document_processing p JOIN documents d ON d.id=p.document_id
+WHERE json_extract(p.body,'$.enabled')=1 AND d.type='pdf' AND d.library='papers' AND d.deleted_at=''`)
+	if err != nil {
+		log.Printf("cannot read translations to retry: %v", err)
+		return
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		log.Printf("cannot read translations to retry: %v", err)
+	}
+	for _, id := range ids {
+		if err = s.requeueFailedText(id); err != nil {
+			log.Printf("cannot retry failed translations of %s: %v", id, err)
+		}
+	}
+}
+
+func (s *Server) requeueFailedText(documentID string) error {
+	m, err := s.readTranslationSource(documentID)
+	if err != nil {
+		// Not parsed yet: nothing has failed.
+		return nil
+	}
+	s.processingMu.Lock()
+	defer s.processingMu.Unlock()
+	p, err := s.Store.processing(documentID)
+	if err != nil || !p.Enabled {
+		return err
+	}
+	items, err := s.textTranslations(documentID, m)
+	if err != nil {
+		return err
+	}
+	count := 0
+	for _, t := range items {
+		if t.Status != "failed" {
+			continue
+		}
+		t.Status, t.Error = "pending", ""
+		if err = s.saveTranslation(documentID, t); err != nil {
+			return err
+		}
+		count++
+	}
+	if count == 0 {
+		return nil
+	}
+	s.diagnosticEvent(slog.LevelInfo, "translation.failed_requeued", "documentId", documentID, "count", count, "reasonCode", "agent_changed")
+	if p.Phase == "ready" {
+		p.Phase = "translating"
+	}
+	p.Status, p.Detail = "queued", "等待继续处理"
+	p.queueTranslation = true
+	return s.Store.saveProcessing(p)
 }
 
 func (s *Server) saveTranslation(documentID string, t TranslationBlock, source ...translationInput) error {
