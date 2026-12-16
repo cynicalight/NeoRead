@@ -528,6 +528,58 @@ func (s *Store) deleteChatSession(documentID, sessionID string) error {
 	}
 	return tx.Commit()
 }
+// deleteGlobalChatSession permanently removes a workbench session and its
+// transcript. Running sessions are refused, like document sessions.
+func (s *Server) deleteGlobalChatSession(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	s.chatMu.Lock()
+	defer s.chatMu.Unlock()
+	v, err := s.Store.chatSession("", r.PathValue("session"))
+	if err != nil {
+		fail(w, 404, "会话不存在")
+		return
+	}
+	if s.chatRuns[v.ID] != nil || s.chatReservations[v.ID] {
+		fail(w, 409, "请等待当前会话运行结束后删除")
+		return
+	}
+	tx, err := s.Store.DB.BeginTx(ctx, nil)
+	if err == nil {
+		defer tx.Rollback()
+		err = deleteGlobalChatSessions(ctx, tx, []string{v.ID})
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		s.diagnosticEvent(slog.LevelWarn, "chat.session.delete_failed", "requestId", requestID(ctx), "sessionId", v.ID, "errorCode", errorKind(err))
+		fail(w, 500, "无法删除会话")
+		return
+	}
+	s.diagnosticEvent(slog.LevelInfo, "chat.session.deleted", "requestId", requestID(ctx), "sessionId", v.ID)
+	s.workWorkers.closeSession(v.ID)
+	respond(w, 200, map[string]bool{"ok": true})
+}
+
+// deleteGlobalChatSessions removes document-free sessions with their messages.
+// Runs, provider conversations, workspace, permission and sidebar rows follow
+// by cascade. Usage records, automation history and published outputs stay.
+func deleteGlobalChatSessions(ctx context.Context, tx *sql.Tx, ids []string) error {
+	const sessionMessages = "SELECT id FROM messages WHERE document_id IS NULL AND json_extract(body,'$.sessionId')=?"
+	for _, sessionID := range ids {
+		for _, q := range []string{
+			"UPDATE annotations SET body=json_set(body,'$.answerId','') WHERE json_extract(body,'$.answerId') IN (" + sessionMessages + ")",
+			"DELETE FROM messages WHERE document_id IS NULL AND json_extract(body,'$.sessionId')=?",
+			"DELETE FROM chat_sessions WHERE id=? AND document_id IS NULL",
+		} {
+			if _, err := tx.ExecContext(ctx, q, sessionID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Server) sessionMessages(w http.ResponseWriter, r *http.Request) {
 	v, err := s.Store.chatSession(r.PathValue("id"), r.PathValue("session"))
 	if err != nil {

@@ -76,7 +76,7 @@ export function LibraryModeSwitcher({
       {/* Remounts on each switch so the new name plays the scale-in. */}
       <span key={mode} className="library-mode-label">
         <LibraryIcon library={mode} className="size-5" />
-        {libraryModes[mode].short}
+        <span className="nav-label">{libraryModes[mode].short}</span>
       </span>
     </Button>
   );

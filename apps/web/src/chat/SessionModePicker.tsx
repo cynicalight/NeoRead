@@ -4,7 +4,7 @@ import { Check, ChevronDown, Folder, FolderPlus } from "lucide-react";
 import { api } from "@neoread/api";
 import type { DocumentChatSession } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import { Input } from "@neoread/ui/components/input";
+import { SearchInput } from "../SearchInput";
 import { WorkspacePermissionPicker } from "./WorkspacePermissionPicker";
 import {
   Popover,
@@ -183,12 +183,13 @@ export function SessionModePicker({
             {t("选择工作区")}
           </PopoverTitle>
           {workspaces.length > 1 && (
-            <Input
+            <SearchInput
               ref={search}
+              icon
               aria-label={t("搜索工作区")}
               placeholder={t("搜索工作区")}
-              className="h-8"
               value={query}
+              onClear={() => setQuery("")}
               onChange={(event) => setQuery(event.target.value)}
               onCompositionEnd={(event) => {
                 compositionEndedAt.current = event.timeStamp;

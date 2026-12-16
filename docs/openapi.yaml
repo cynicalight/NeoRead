@@ -7152,7 +7152,7 @@
               }
             },
             "409": {
-              "description": "Workspace is the default or still has a session bound to it, including archived and document sessions",
+              "description": "Workspace is the default or still has a session bound to it, including document sessions",
               "content": {
                 "application/json": {
                   "schema": {
@@ -7174,7 +7174,7 @@
           }
         }
       },
-      "/api/chat-workspaces/{workspace}/archive-sessions": {
+      "/api/chat-workspaces/{workspace}/sessions": {
         "parameters": [
           {
             "name": "workspace",
@@ -7185,20 +7185,21 @@
             }
           }
         ],
-        "post": {
-          "summary": "Archive all unarchived document-free sessions in a workspace, including sessions without a directory for the default workspace",
+        "delete": {
+          "summary": "Permanently delete all document-free sessions in a workspace, including sessions without a directory for the default workspace",
+          "description": "Transcripts, runs and provider conversations are removed. Usage records, automation history and published outputs stay.",
           "responses": {
             "200": {
-              "description": "Number of sessions newly archived",
+              "description": "Number of sessions deleted",
               "content": {
                 "application/json": {
                   "schema": {
                     "type": "object",
                     "required": [
-                      "archived"
+                      "deleted"
                     ],
                     "properties": {
-                      "archived": {
+                      "deleted": {
                         "type": "integer",
                         "minimum": 0
                       }
@@ -7218,7 +7219,7 @@
               }
             },
             "409": {
-              "description": "An unarchived session is running or reserved; no sessions archived",
+              "description": "A session in the workspace is running or reserved; nothing deleted",
               "content": {
                 "application/json": {
                   "schema": {
@@ -7355,6 +7356,59 @@
                 "application/json": {
                   "schema": {
                     "$ref": "#/components/schemas/DocumentChatSession"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "delete": {
+          "summary": "Permanently delete an idle document-free session with its transcript, runs and provider conversations",
+          "responses": {
+            "200": {
+              "description": "Deleted",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": [
+                      "ok"
+                    ],
+                    "properties": {
+                      "ok": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Session not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "The session is running or reserved",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
                   }
                 }
               }

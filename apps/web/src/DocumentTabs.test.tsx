@@ -7,7 +7,6 @@ import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import { paper } from "./papers/fixtures";
 import { useReaderStore } from "./store";
 import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
-import { WorkbenchLauncher } from "./workbench/WorkbenchLauncher";
 import { registerTabCloseGuard } from "./document-tab-guards";
 import { flushProgress } from "./progress";
 import { toast } from "sonner";
@@ -80,8 +79,11 @@ function Harness() {
         onLibrary={() => s.open(null)}
         onSettings={() => {}}
         onAbout={() => {}}
+        onQuickFind={() => {}}
       />
-      <WorkbenchLauncher onOpen={s.openWorkbench} />
+      <button type="button" onClick={() => useReaderStore.getState().openWorkbench()}>
+        打开工作台
+      </button>
     </TooltipProvider>
   );
 }
@@ -453,97 +455,17 @@ it("keeps the same global workbench when readers open, change or disappear", asy
   expect(draft().value).toBe("待发送");
 });
 
-it("opens the global workbench from the floating launcher with no open documents", async () => {
+it("opens the global workbench with no open documents", async () => {
   await act(async () => {
     useReaderStore.getState().open(null);
     useReaderStore.getState().setDocuments([]);
   });
   expect(host.querySelector(".document-tabbar")).toBeNull();
-  const cloud = host.querySelector<HTMLButtonElement>(
-    '[aria-label="工作台快捷入口"]',
-  )!;
-  await act(async () =>
-    cloud.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })),
-  );
-  expect(host.querySelector("#reader-workbench-panel")).toBeNull();
-  await act(async () =>
-    cloud.dispatchEvent(
-      new MouseEvent("dblclick", { bubbles: true, detail: 2 }),
-    ),
-  );
+  await click("打开工作台");
   const panel = host.querySelector<HTMLElement>("#reader-workbench-panel")!;
   expect(panel.querySelector('[aria-label="工作台草稿"]')).not.toBeNull();
   expect(useReaderStore.getState().active).toBeNull();
   expect(useReaderStore.getState().tabIds).toEqual([]);
   await click("关闭工作台");
   expect(host.querySelector("#reader-workbench-panel")).toBeNull();
-});
-
-it("moves the floating workbench launcher without opening it and keeps it within the window", async () => {
-  vi.stubGlobal("innerWidth", 800);
-  vi.stubGlobal("innerHeight", 600);
-  const cloud = host.querySelector<HTMLButtonElement>(
-    '[aria-label="工作台快捷入口"]',
-  )!;
-  const launcher = cloud.parentElement!;
-  const rect = vi.spyOn(launcher, "getBoundingClientRect").mockReturnValue(
-    new DOMRect(712, 512, 64, 64),
-  );
-  cloud.setPointerCapture = () => {};
-  const pointer = (type: string, x: number, y: number) => {
-    const event = new MouseEvent(type, {
-      bubbles: true,
-      button: 0,
-      clientX: x,
-      clientY: y,
-    });
-    Object.defineProperty(event, "pointerId", { value: 1 });
-    cloud.dispatchEvent(event);
-  };
-  const mouse = (type: string, detail: number) =>
-    cloud.dispatchEvent(new MouseEvent(type, { bubbles: true, detail }));
-  await act(async () => {
-    pointer("pointerdown", 744, 544);
-    pointer("pointermove", 742, 543);
-  });
-  expect(launcher.style.left).toBe("");
-  await act(async () => {
-    pointer("pointermove", 430, 210);
-    pointer("pointerup", 430, 210);
-    mouse("click", 1);
-    mouse("dblclick", 2);
-  });
-  expect(launcher.style.left).toBe("398px");
-  expect(launcher.style.top).toBe("178px");
-  expect(useReaderStore.getState().workbench).toBeNull();
-
-  await act(async () => {
-    vi.stubGlobal("innerWidth", 360);
-    vi.stubGlobal("innerHeight", 220);
-    window.dispatchEvent(new Event("resize"));
-  });
-  expect(launcher.style.left).toBe("288px");
-  expect(launcher.style.top).toBe("148px");
-
-  await act(async () => {
-    pointer("pointerdown", 320, 180);
-    mouse("click", 2);
-    mouse("dblclick", 2);
-  });
-  expect(useReaderStore.getState().workbench).toBeNull();
-  await act(async () => {
-    pointer("pointercancel", 320, 180);
-    pointer("pointerdown", 320, 180);
-    pointer("pointerup", 320, 180);
-    mouse("click", 1);
-    mouse("dblclick", 2);
-  });
-  expect(useReaderStore.getState().workbench?.active).toBe(true);
-  expect(launcher.style.left).toBe("288px");
-  rect.mockReturnValue(new DOMRect(288, 148, 64, 64));
-  await act(async () =>
-    cloud.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowLeft" })),
-  );
-  expect(launcher.style.left).toBe("272px");
-  expect(launcher.style.top).toBe("148px");
 });

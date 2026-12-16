@@ -186,6 +186,12 @@ func OpenStore(root string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// The workbench no longer archives sessions. Show previously archived
+	// sessions again instead of hiding or deleting their history.
+	if _, err = db.Exec(`UPDATE chat_session_sidebar SET archived=0 WHERE archived=1`); err != nil {
+		db.Close()
+		return nil, err
+	}
 	// A process restart cannot resume an in-flight provider call. Preserve the
 	// transcript; the UI may explicitly retry the unanswered question.
 	if _, err = db.Exec(`UPDATE chat_runs SET body=json_set(body,'$.status',CASE WHEN EXISTS(SELECT 1 FROM messages m WHERE m.document_id IS NULLIF(json_extract(chat_runs.body,'$.documentId'),'') AND json_extract(m.body,'$.sessionId')=chat_runs.session_id AND m.rowid>(SELECT rowid FROM messages WHERE id=json_extract(chat_runs.body,'$.userMessageId')) AND json_extract(m.body,'$.role')='assistant') THEN 'completed' ELSE 'interrupted' END,'$.error','应用已重启，请同步会话记录') WHERE json_extract(body,'$.status')='running'`); err != nil {

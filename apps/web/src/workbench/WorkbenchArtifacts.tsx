@@ -33,6 +33,7 @@ import {
 } from "@neoread/ui/components/alert-dialog";
 import { Badge } from "@neoread/ui/components/badge";
 import { Button } from "@neoread/ui/components/button";
+import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import {
   Dialog,
   DialogContent,
@@ -52,7 +53,7 @@ import { downloadBlob, downloadText } from "../download";
 import { SearchInput } from "../SearchInput";
 import { t } from "../i18n";
 import { StatusAction } from "../StatusAction";
-import { WorkbenchSelect } from "./WorkbenchSelect";
+import { WorkbenchWorkspaceMenu } from "./WorkbenchHome";
 import {
   artifactSourceLabel,
   deliveryTime,
@@ -72,10 +73,6 @@ const NoteEditor = lazy(() =>
 );
 const WorkbenchPDFPreview = lazy(() => import("./WorkbenchPDFPreview"));
 const artifactKindLabel = () => ({ markdown: t("报告"), file: t("文件") });
-const artifactSources = () =>
-  Object.entries(artifactSourceLabel()).flatMap(([id, label]) =>
-    label ? [[id, label] as const] : [],
-  );
 const artifactKinds = () =>
   [
     ["all", t("全部")],
@@ -83,6 +80,7 @@ const artifactKinds = () =>
     ["file", artifactKindLabel().file],
   ] as const;
 const unassignedWorkspace = "unassigned";
+const allWorkspaces = "all";
 const loadArtifact = (id: string, signal: AbortSignal) =>
   api.workbenchArtifact(id, signal);
 
@@ -156,6 +154,7 @@ export function WorkbenchArtifacts({
   onSelect,
   onDeleted,
   onOpenThread,
+  defaultWorkspace,
 }: {
   items?: WorkbenchArtifact[];
   error?: string;
@@ -164,9 +163,12 @@ export function WorkbenchArtifacts({
   onSelect: (id?: string) => void;
   onDeleted: (item: WorkbenchArtifact) => void;
   onOpenThread: (target: WorkbenchThreadTarget) => void;
+  /** Shown first; the page opens on it unless it was opened on one output. */
+  defaultWorkspace?: { id: string; name: string };
 }) {
-  const [workspace, setWorkspace] = useState("all");
-  const [source, setSource] = useState("all");
+  const [workspace, setWorkspace] = useState(() =>
+    selectedId || !defaultWorkspace ? allWorkspaces : defaultWorkspace.id,
+  );
   const [kind, setKind] = useState<"all" | "markdown" | "file">("all");
   const [search, setSearch] = useState("");
   const [removing, setRemoving] = useState<WorkbenchArtifact>();
@@ -178,17 +180,18 @@ export function WorkbenchArtifacts({
   const previewId = useId();
   const workspaces = useMemo(() => {
     const names = new Map<string, string>();
+    if (defaultWorkspace) names.set(defaultWorkspace.id, defaultWorkspace.name);
     for (const item of items ?? []) {
-      names.set(item.workspaceId ?? unassignedWorkspace, reportWorkspace(item));
+      const key = item.workspaceId ?? unassignedWorkspace;
+      if (!names.has(key)) names.set(key, reportWorkspace(item));
     }
-    return [...names];
-  }, [items]);
+    return [...names].map(([key, name]) => ({ key, name }));
+  }, [items, defaultWorkspace]);
   const query = search.trim().toLowerCase();
   const filtered = items?.filter(
     (item) =>
-      (workspace === "all" ||
+      (workspace === allWorkspaces ||
         workspace === (item.workspaceId ?? unassignedWorkspace)) &&
-      (source === "all" || source === item.source) &&
       (kind === "all" || kind === item.kind) &&
       (!query ||
         item.title.toLowerCase().includes(query) ||
@@ -203,14 +206,15 @@ export function WorkbenchArtifacts({
       onDeleted(removing);
       setRemoving(undefined);
       if (
-        workspace !== "all" &&
+        workspace !== allWorkspaces &&
+        workspace !== defaultWorkspace?.id &&
         !items?.some(
           (item) =>
             item.id !== removing.id &&
             (item.workspaceId ?? unassignedWorkspace) === workspace,
         )
       )
-        setWorkspace("all");
+        setWorkspace(allWorkspaces);
       requestAnimationFrame(() => searchInput.current?.focus());
     } catch {
       setDeleteError(t("无法删除报告，请重试。"));
@@ -234,56 +238,41 @@ export function WorkbenchArtifacts({
         <div className="workbench-catalog-content">
           <header className="workbench-catalog-heading">
             <h1>{t("产出")}</h1>
+            <div className="workbench-catalog-actions">
+              <SearchInput
+                ref={searchInput}
+                aria-label={t("搜索产出")}
+                placeholder={t("搜索产出")}
+                icon
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                onClear={() => setSearch("")}
+              />
+            </div>
           </header>
           <div className="workbench-artifact-filters">
-            <div
-              className="workbench-catalog-filters"
-              role="group"
-              aria-label={t("筛选产出类型")}
+            <Tabs
+              className="workbench-catalog-tabs"
+              value={kind}
+              onValueChange={(value: typeof kind) => setKind(value)}
             >
-              {artifactKinds().map(([id, label]) => (
-                <Button
-                  key={id}
-                  variant={id === kind ? "secondary" : "ghost"}
-                  size="sm"
-                  className="rounded-full"
-                  aria-pressed={kind === id}
-                  onClick={() => setKind(id)}
-                >
-                  {label}
-                </Button>
-              ))}
-            </div>
-            <div
-              className="workbench-catalog-filters"
-              role="group"
-              aria-label={t("筛选产出范围")}
-            >
-              <WorkbenchSelect
-                label={t("筛选工作区")}
-                size="sm"
+              <TabsList aria-label={t("筛选产出类型")}>
+                {artifactKinds().map(([id, label]) => (
+                  <TabsTrigger key={id} value={id}>
+                    {label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </Tabs>
+            <div className="workbench-catalog-filters">
+              <WorkbenchWorkspaceMenu
+                groups={workspaces}
                 value={workspace}
-                options={[["all", t("全部工作区")], ...workspaces]}
                 onChange={setWorkspace}
-              />
-              <WorkbenchSelect
-                label={t("筛选来源")}
-                size="sm"
-                value={source}
-                options={[["all", t("全部来源")], ...artifactSources()]}
-                onChange={setSource}
+                all={{ key: allWorkspaces, name: t("全部工作区") }}
               />
             </div>
           </div>
-          <SearchInput
-            ref={searchInput}
-            aria-label={t("搜索产出")}
-            placeholder={t("搜索产出")}
-            icon
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            onClear={() => setSearch("")}
-          />
           {error && <DeliveryError error={error} retry={retry} />}
           {!items && !error && <p role="status">{t("正在加载产出…")}</p>}
           {filtered?.length === 0 && (

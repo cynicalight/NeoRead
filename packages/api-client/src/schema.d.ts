@@ -6714,7 +6714,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Workspace is the default or still has a session bound to it, including archived and document sessions */
+                /** @description Workspace is the default or still has a session bound to it, including document sessions */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -6795,7 +6795,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/api/chat-workspaces/{workspace}/archive-sessions": {
+    "/api/chat-workspaces/{workspace}/sessions": {
         parameters: {
             query?: never;
             header?: never;
@@ -6806,8 +6806,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Archive all unarchived document-free sessions in a workspace, including sessions without a directory for the default workspace */
-        post: {
+        post?: never;
+        /**
+         * Permanently delete all document-free sessions in a workspace, including sessions without a directory for the default workspace
+         * @description Transcripts, runs and provider conversations are removed. Usage records, automation history and published outputs stay.
+         */
+        delete: {
             parameters: {
                 query?: never;
                 header?: never;
@@ -6818,14 +6822,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Number of sessions newly archived */
+                /** @description Number of sessions deleted */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
-                            archived: number;
+                            deleted: number;
                         };
                     };
                 };
@@ -6838,7 +6842,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description An unarchived session is running or reserved; no sessions archived */
+                /** @description A session in the workspace is running or reserved; nothing deleted */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -6858,7 +6862,6 @@ export interface paths {
                 };
             };
         };
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6972,7 +6975,58 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** Permanently delete an idle document-free session with its transcript, runs and provider conversations */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                        };
+                    };
+                };
+                /** @description Session not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The session is running or reserved */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         /** Rename or organize a document-free session, or change its backend, workspace or permission while idle */
