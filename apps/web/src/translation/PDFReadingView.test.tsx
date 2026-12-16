@@ -137,6 +137,7 @@ vi.mock("../ReaderView", () => ({
     return <div>PDF 原文</div>;
   },
 }));
+import { levelAnnotationRanges } from "./level-annotations";
 import { pdfSourceMarkRanges } from "./pdf-source-marks";
 import { PDFReadingView } from "./PDFReadingView";
 import { EPUBBlockOverlay } from "../readers/epub-block-focus";
@@ -3070,6 +3071,54 @@ it("keeps mixed folded and expanded selection text in reading order", async () =
     [first, last].map((node) => node.textContent!.trim()).join("\n\n"),
   );
   expect(selection.parts).toHaveLength(2);
+});
+
+it("restores every folded annotation range over search hits until search resumes", async () => {
+  await renderFoldablePaper();
+  await act(async () =>
+    fixture.push!({
+      event: "translation",
+      data: {
+        blockId: "p1-b2",
+        sourceHash: "hash2",
+        status: "complete",
+        sentences: [
+          {
+            source: "A second paragraph. Some other text.",
+            target: "第三句。",
+          },
+        ],
+      },
+    }),
+  );
+  await click("切换到原文");
+  await click("要点");
+  const rows = host.querySelectorAll("[data-level-excerpt]");
+  const { location } = await selectPaper(rows[0], rows[1]);
+  const hits = await fixture.ready!.search("句");
+  await renderFoldablePaper(hits);
+  await act(async () => fixture.ready!.focusLocation!(hits[0].location));
+  expect(host.querySelectorAll("[data-level-excerpt]")).toHaveLength(0);
+
+  await act(async () => fixture.ready!.jumpToAnnotation!(location));
+  const marks = levelAnnotationRanges(host, [
+    { kind: "highlight", location } as Parameters<
+      typeof levelAnnotationRanges
+    >[1][number],
+  ]);
+  expect(marks.map(({ range }) => range.toString())).toEqual(
+    Array.from(rows, (node) => node.textContent),
+  );
+  await act(async () => fixture.ready!.focusLocation!(hits[0].location));
+  expect(
+    host.querySelector('[data-reflow-block="p1-b1"]')?.textContent,
+  ).toContain("第一句。");
+  await act(async () => fixture.ready!.jumpToAnnotation!(location));
+  await renderFoldablePaper(await fixture.ready!.search("第三句"));
+  expect(host.querySelectorAll("[data-level-excerpt]")).toHaveLength(1);
+  expect(
+    host.querySelector('[data-reflow-block="p1-b2"]')?.textContent,
+  ).toContain("第三句。");
 });
 
 it("follows either bilingual search hit and allows manual language changes", async () => {

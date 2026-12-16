@@ -175,7 +175,7 @@ export function PaperLevelsView({
   comparing: boolean;
   toggleCompare: () => void;
   onCompare: (id: string) => void;
-  jump?: { detail: Detail; side: Side; blockId: string };
+  jump?: { detail: Detail; side: Side; blockIds: Set<string> };
   blocks: PDFBlock[];
   translations: Map<string, TranslationBlock>;
   sourceMarks: Set<string>;
@@ -277,7 +277,9 @@ export function PaperLevelsView({
         {blocks.map((block) => {
           const id = block.id;
           const tr = translations.get(id);
-          const hit = matches.has(id);
+          // A search hit expands the row, hiding the annotated excerpt.
+          const rowJump = jump?.blockIds.has(id) ? jump : undefined;
+          const hit = !rowJump && matches.has(id);
           const translatedBlock =
             tr?.status === "complete" &&
             tr.sentences.some((s) => s.target.trim());
@@ -388,7 +390,7 @@ export function PaperLevelsView({
                 <div className="translation-body">
                   {p && !hit ? (
                     <FoldedParagraph
-                      jump={jump?.blockId === id ? jump : undefined}
+                      jump={rowJump}
                       pane={pane}
                       paragraph={p}
                       detail={levels.detail}
