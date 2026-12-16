@@ -6,10 +6,8 @@ interface QuickChatState {
   /** Distance of the opening button's bottom-right corner from the viewport's. */
   anchor?: { right: number; bottom: number };
   trigger?: HTMLElement;
-  /** The conversation shown when the panel was last open. */
+  /** The conversation on the panel; it comes back when the panel remounts. */
   session?: { id: string; title: string };
-  /** The conversation the panel resumes with when it opens. */
-  resume?: string;
 }
 
 export const useQuickChat = create<QuickChatState>(() => ({ open: false }));
@@ -35,7 +33,6 @@ export function toggleQuickChat(trigger: HTMLElement) {
       right: window.innerWidth - rect.right,
       bottom: window.innerHeight - rect.bottom,
     },
-    resume: running ? session.id : undefined,
     session: running ? session : undefined,
   });
 }

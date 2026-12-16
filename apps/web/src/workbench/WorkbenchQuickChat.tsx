@@ -38,7 +38,7 @@ export function WorkbenchQuickChat({
   onAbout: () => void;
   onQuickFind: () => void;
 }) {
-  const { open, anchor, resume, session } = useQuickChat();
+  const { open, anchor, session } = useQuickChat();
   const activity = use(ActivityContext);
   const openWorkbench = useReaderStore((state) => state.openWorkbench);
   const width = useReaderStore((state) =>
@@ -133,7 +133,9 @@ export function WorkbenchQuickChat({
             compact
             active
             composerStore={composerStore}
-            initialSessionId={resume}
+            // Hiding the library unmounts the panel; it comes back on the
+            // same conversation.
+            initialSessionId={session?.id}
             onSessionChange={(next) => useQuickChat.setState({ session: next })}
             onSettings={onSettings}
             onAbout={onAbout}
