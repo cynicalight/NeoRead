@@ -40,6 +40,25 @@ func TestReadingLinksAnchorScope(t *testing.T) {
 	}
 }
 
+func TestReviewCannotInventOrRepeatPairs(t *testing.T) {
+	a, b := evidenceAnchor{"p1", 0}, evidenceAnchor{"p2", 0}
+	input := []readingLink[evidenceAnchor]{{a, b, "support", "model speculation"}, {a, b, "extend", "unverified"}}
+	prompt := reviewLinkPrompt("zh", input, []readingLevel{{BlockID: a.BlockID, Evidence: []string{"One."}}, {BlockID: b.BlockID, Evidence: []string{"Two."}}})
+	if strings.Contains(prompt, "speculation") || strings.Contains(prompt, "unverified") || !strings.Contains(prompt, "One.") || !strings.Contains(prompt, "Two.") {
+		t.Fatal("excerpts must be reviewed independently")
+	}
+	row := `{"id":1,"kind":"extend","reverse":true,"reason":"mechanism"}`
+	links, err := reviewedLinks("["+row+"]", input)
+	if err != nil || len(links) != 1 || links[0].From != b || links[0].To != a || links[0].Reason != "mechanism" {
+		t.Fatal(links, err)
+	}
+	for _, raw := range []string{"null", "[" + row + "," + row + "]", "[" + strings.Replace(row, "1", "3", 1) + "]", "[" + strings.Replace(row, "true", "null", 1) + "]", "[" + strings.Replace(row, "extend", "unknown", 1) + "]"} {
+		if _, err := reviewedLinks(raw, input); err == nil {
+			t.Fatal("invalid review")
+		}
+	}
+}
+
 func TestReadingLinksCacheTracksMapAndExcerpts(t *testing.T) {
 	s, _, m := translationFixture(t)
 	var calls atomic.Int32
@@ -49,8 +68,10 @@ func TestReadingLinksCacheTracksMapAndExcerpts(t *testing.T) {
 			writeAPIReply(w, `[{"title":"Claims","points":[{"title":"A","summary":"A","sources":[1]},{"title":"B","summary":"B","sources":[2]}]}]`)
 		case 2:
 			writeAPIReply(w, `[{"from":1,"to":9,"kind":"support","reason":"unverified"}]`)
-		default:
+		case 3:
 			writeAPIReply(w, `[{"from":2,"to":1,"kind":"support","reason":"a test"}]`)
+		default:
+			writeAPIReply(w, `[{"id":1,"kind":"limit","reverse":false,"reason":"reviewed"}]`)
 		}
 	}))
 	defer provider.Close()
@@ -90,7 +111,7 @@ func TestReadingLinksCacheTracksMapAndExcerpts(t *testing.T) {
 	}
 	for _, method := range []string{"POST", "GET", "POST"} {
 		var rows []readingLink[evidenceAnchor]
-		if json.Unmarshal([]byte(check(method, path, 200)), &rows) != nil || len(rows) != 1 || rows[0].From.BlockID != "p1-b2" || rows[0].To.BlockID != "p1-b1" || calls.Load() != 3 {
+		if json.Unmarshal([]byte(check(method, path, 200)), &rows) != nil || len(rows) != 1 || rows[0].From.BlockID != "p1-b2" || rows[0].To.BlockID != "p1-b1" || rows[0].Kind != "limit" || calls.Load() != 4 {
 			t.Fatal("wrong anchors or regenerating cached links")
 		}
 	}
