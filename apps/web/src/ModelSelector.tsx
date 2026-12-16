@@ -278,9 +278,12 @@ export function ModelSelector({
               ? t("加载模型…")
               : t("选择模型")}
         </span>
-        <span className="model-trigger-effort">
-          {fixedEffort ? t("自动") : effortLabel(currentEffort)}
-        </span>
+        {/* Effort means nothing until a model that takes one is chosen. */}
+        {current && !fixedEffort && (
+          <span className="model-trigger-effort">
+            {effortLabel(currentEffort)}
+          </span>
+        )}
       </PopoverTrigger>
       <PopoverContent
         className="effort-panel"
