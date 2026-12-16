@@ -651,7 +651,13 @@ export interface ReaderBlockTool {
   icon: unknown;
   run: () => void;
 }
+export interface SpeechAnchor {
+  side: "source" | "translation";
+  page: number;
+  blockId: string;
+}
 export interface ReaderEvents {
+  readParagraph?: (anchor: SpeechAnchor) => void;
   /** Show (or hide with null) a preview of an internal link's target. */
   linkPreview?: (preview: LinkPreview | null) => void;
   /** An internal link is about to move away from this location. */
@@ -701,6 +707,12 @@ export interface ReaderAdapter {
   open(document: Document): Promise<void>;
   getTOC(): Promise<TOCItem[]>;
   getPageCount?(): number;
+  getSpeechPage?(
+    page: number,
+    skipMath?: boolean,
+    side?: SpeechAnchor["side"],
+  ): Promise<{ blockId?: string; text: string }[]>;
+  setSpeechParagraph?(anchor?: SpeechAnchor): void;
   getLocation(): DocumentLocation;
   goTo(location: DocumentLocation): Promise<void>;
   next(): Promise<void>;
