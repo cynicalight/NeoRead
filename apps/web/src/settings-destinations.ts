@@ -70,6 +70,14 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "task 模型 model 翻译 视觉 检索",
   },
   {
+    id: "settings-agent-token-usage",
+    tab: "agent",
+    get title() {
+      return t("显示 Agent 回答消耗的 Token");
+    },
+    keywords: "tokens usage 用量",
+  },
+  {
     id: "settings-web-search",
     tab: "agent",
     get title() {

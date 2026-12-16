@@ -453,6 +453,29 @@ it("opens the API settings from an unconfigured card", async () => {
   expect(input("Base URL")).not.toBeNull();
   expect(api.saveAIConfig).not.toHaveBeenCalled();
 });
+it("keeps token usage off for older settings and toggles it in Agent", async () => {
+  const previous = useReaderStore.getState().theme;
+  useReaderStore.setState({
+    theme: { ...previous, showAgentTokenUsage: undefined },
+  });
+  try {
+    await act(async () =>
+      root.render(<Settings open onOpenChange={() => {}} />),
+    );
+    const toggle = host.querySelector<HTMLButtonElement>(
+      '#settings-agent-token-usage [role="switch"]',
+    )!;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    for (const enabled of [true, false]) {
+      await act(async () => toggle.click());
+      expect(useReaderStore.getState().theme.showAgentTokenUsage).toBe(enabled);
+      expect(toggle.getAttribute("aria-checked")).toBe(String(enabled));
+    }
+  } finally {
+    await act(async () => useReaderStore.setState({ theme: previous }));
+  }
+});
+
 it("keeps selection auto-copy opt-in and lets reading settings toggle it", async () => {
   vi.stubGlobal("PointerEvent", MouseEvent);
   const previous = useReaderStore.getState().theme;

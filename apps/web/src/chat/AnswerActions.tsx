@@ -74,6 +74,7 @@ export function AnswerActions({
       data-copied={copied ? "" : undefined}
       data-dismissed={dismissed ? "" : undefined}
       data-status={status ? "" : undefined}
+      data-usage={usage ? "" : undefined}
     >
       {userMessage && time}
       {content && (

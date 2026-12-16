@@ -1,4 +1,5 @@
 {
+  "显示 Agent 回答消耗的 Token": "Show token usage for Agent responses",
   "输入 {{value}}": "Input {{value}}",
   "输出 {{value}}": "Output {{value}}",
   "缓存读取 {{value}}": "Cache read {{value}}",
