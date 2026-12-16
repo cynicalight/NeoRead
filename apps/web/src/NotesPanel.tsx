@@ -51,6 +51,12 @@ import {
 } from "./annotations";
 import { useReaderStore } from "./store";
 import { SearchInput } from "./SearchInput";
+import {
+  panelKey,
+  panelMemory,
+  usePanelState,
+  useScrollMemory,
+} from "./panel-memory";
 
 export { documentOrder };
 
@@ -61,6 +67,12 @@ const filterLabels = (): Record<NotesFilter, string> => ({
   question: t("问题"),
   bookmark: t("书签"),
 });
+
+// The list's filters, remembered per document across tab switches.
+const filterMemory = panelMemory<NotesFilter>();
+const openOnlyMemory = panelMemory<boolean>();
+const colorMemory = panelMemory<string>();
+const searchMemory = panelMemory<string>();
 
 export const matchesFilter = (a: Annotation, filter: NotesFilter) =>
   filter === "highlight"
@@ -349,11 +361,12 @@ export function NotesPanel({
   outline: TOCItem[];
 }) {
   const navigation = useDocumentNavigation(doc.id);
-  const [filter, setFilter] = useState<NotesFilter>("highlight");
-  const [openOnly, setOpenOnly] = useState(false);
-  const [color, setColor] = useState("");
-  const [search, setSearch] = useState("");
-  useEffect(() => setSearch(""), [doc.id]);
+  const key = panelKey(doc.id, "notes");
+  const [filter, setFilter] = usePanelState(filterMemory, key, "highlight");
+  const [openOnly, setOpenOnly] = usePanelState(openOnlyMemory, key, false);
+  const [color, setColor] = usePanelState(colorMemory, key, "");
+  const [search, setSearch] = usePanelState(searchMemory, key, "");
+  const scroller = useScrollMemory<HTMLDivElement>(key);
   const query = search.trim().toLocaleLowerCase();
   const facets = annotationFacets(annotations);
   const palette = highlightPalette(useReaderStore((s) => s.theme));
@@ -409,7 +422,7 @@ export function NotesPanel({
           onClear={() => setSearch("")}
         />
       </div>
-      <ScrollArea className="min-h-0 flex-1">
+      <ScrollArea className="min-h-0 flex-1" viewportRef={scroller}>
         <div className="notes-list">
           {facets.colors.length > 0 && (
             <div className="notes-facets">

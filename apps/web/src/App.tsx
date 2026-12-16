@@ -97,6 +97,7 @@ import { applyDocumentTheme, useResolvedTheme } from "./appearance";
 import { LibraryFilterBar, LibraryTagFilters } from "./DocumentManagement";
 import { TagBoards } from "./TagBoards";
 import { LibraryDocuments } from "./LibraryDocuments";
+import { useScrollMemoryOn } from "./panel-memory";
 import { BookDetail, saveBookDetailWidth } from "./BookDetail";
 import { DetailSheet } from "./DetailSheet";
 import type { BookMenuActions } from "./BookMenu";
@@ -187,6 +188,12 @@ export function App() {
   const [libraryBody, setLibraryBody] = useState<HTMLDivElement | null>(null);
   const [bookPane, setBookPane] = useState<HTMLDivElement | null>(null);
   const bookScale = bookPrefs?.cardScale || 1;
+  // The hook sits outside the library's <Activity>: restore when it reappears.
+  useScrollMemoryOn(
+    bookPane,
+    `library:books:${bookView}:${libraryView}`,
+    libraryActive,
+  );
   useCardZoom(
     bookPane,
     libraryActive && !papers && libraryView === "grid" && bookView !== "trash",

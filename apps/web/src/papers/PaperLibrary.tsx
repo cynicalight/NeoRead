@@ -152,6 +152,7 @@ import { LibraryBatchButton } from "../LibraryBatchButton";
 import { LibraryWorkbenchButton } from "../LibraryWorkbenchButton";
 import { SearchInput } from "../SearchInput";
 import { locale, t } from "../i18n";
+import { useScrollMemoryOn } from "../panel-memory";
 const AttachmentPreview = lazy(() => import("./AttachmentPreview"));
 const PaperGraph = lazy(() => import("./PaperGraph"));
 
@@ -262,6 +263,7 @@ export function PaperLibrary({
   );
   const cardScale = prefs.cardScale || 1;
   const [listPane, setListPane] = useState<HTMLElement | null>(null);
+  useScrollMemoryOn(listPane, `library:papers:${view}:${layout}`);
   useCardZoom(
     listPane,
     !table && !graph && view !== "duplicates" && view !== "trash",
