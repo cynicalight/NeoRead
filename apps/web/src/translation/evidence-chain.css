@@ -87,16 +87,16 @@
   line-height: 1.65;
   font-weight: 400;
 }
-.evidence-chain [data-kind="support"] {
+:is(.paper-map, .level-link-list) [data-kind="support"] {
   --relation: #208878;
 }
-.evidence-chain [data-kind="contrast"] {
+:is(.paper-map, .level-link-list) [data-kind="contrast"] {
   --relation: #7a69ce;
 }
-.evidence-chain [data-kind="limit"] {
+:is(.paper-map, .level-link-list) [data-kind="limit"] {
   --relation: #b06d35;
 }
-.evidence-chain [data-kind="extend"] {
+:is(.paper-map, .level-link-list) [data-kind="extend"] {
   --relation: #4078bd;
 }
 .chain-lines {
@@ -240,6 +240,166 @@
   background: var(--primary-10);
   border-radius: 4px;
   box-shadow: 0 0 0 3px var(--primary-10);
+}
+.map-node .map-link-count,
+.level-paragraph .level-links {
+  border-radius: 999px;
+  justify-content: center;
+  font: 500 11px/1 var(--font-ui);
+  gap: 3px;
+  color: var(--muted-foreground);
+  background: var(--background);
+  min-height: 0;
+  height: 22px;
+  padding-inline: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.level-paragraph .level-links {
+  background: var(--muted);
+}
+.level-paper[data-detail="point"] .level-links {
+  position: absolute;
+  top: 2px;
+  right: 0;
+}
+.level-paper[data-detail="point"] .level-paragraph:has(.level-links) {
+  padding-right: 40px;
+}
+.map-node .map-link-count {
+  left: 215px;
+  width: 34px;
+  border: 1px solid var(--border);
+}
+.map-node .map-link-count svg,
+.level-links svg {
+  width: 12px;
+  height: 12px;
+}
+.map-node[data-linked] .map-section,
+.map-node[data-linked] .map-link-count,
+.map-node .map-link-count:hover,
+.level-links:is(:hover, [aria-expanded="true"]) {
+  border-color: var(--relation, var(--branch));
+  color: color-mix(
+    in srgb,
+    var(--relation, var(--branch, #7a69ce)) 78%,
+    var(--foreground)
+  );
+  background: color-mix(
+    in srgb,
+    var(--relation, var(--branch, #7a69ce)) 9%,
+    var(--background)
+  );
+}
+.map-graph .map-arc {
+  cursor: pointer;
+}
+.map-graph .map-arc path {
+  stroke: var(--relation);
+  opacity: 0.5;
+  stroke-width: 1.6;
+}
+.map-graph .map-arc:is([data-lit], :hover) path {
+  opacity: 1;
+  stroke-width: 2.6;
+}
+.map-graph .map-arc path.map-arc-hit {
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+}
+.map-arc-label rect {
+  fill: var(--background);
+  stroke: color-mix(in srgb, var(--relation) 50%, var(--border));
+}
+.map-arc-label text {
+  fill: color-mix(in srgb, var(--relation) 78%, var(--foreground));
+  font: 550 12px var(--font-ui);
+}
+.map-link-preview {
+  border-top: 1px solid var(--border);
+  padding: 10px 20px 12px;
+  max-height: 40%;
+  overflow: auto;
+}
+.map-link-actions,
+.map-link-pair,
+.level-link-list [data-kind] > div,
+:is(.map-link-pair, .level-link-list) strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+:is(.map-link-pair, .level-link-list) strong {
+  color: color-mix(in srgb, var(--relation) 76%, var(--foreground));
+  font: 550 12px/1.45 var(--font-ui);
+  flex: none;
+}
+:is(.map-link-pair, .level-link-list) strong svg {
+  width: 14px;
+  height: 14px;
+}
+.map-link-preview p,
+.level-link-list p {
+  line-height: 1.65;
+  margin: 5px 6px;
+  font-size: 13px;
+  user-select: text;
+}
+.level-link-list button:last-child {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  flex: none;
+}
+:is(.map-link-pair, .level-link-list) button:has(span) {
+  min-width: 0;
+  flex-shrink: 1;
+}
+:is(.map-link-pair, .level-link-list) button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:is(.map-link-pair, .level-link-list) small {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.map-link-actions {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.level-link-list [data-kind] {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.level-link-list p {
+  color: var(--muted-foreground);
+}
+.map-link-preview p {
+  padding-right: 64px;
+}
+.map-link-pair {
+  padding-right: 64px;
+}
+@container (max-width: 620px) {
+  .map-link-preview {
+    padding-inline: 8px;
+  }
+  .map-link-pair button:has(span) {
+    flex: 1 1 0;
+    height: auto;
+    flex-direction: column;
+    align-items: start;
+    gap: 2px;
+  }
+  .map-link-pair button span {
+    max-width: 100%;
+  }
+  .map-link-preview + .map-zoom {
+    position: static;
+    margin: 0 auto 8px;
+  }
 }
 @container (max-width: 760px) {
   .paper-map header .map-modes {

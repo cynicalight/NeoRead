@@ -523,6 +523,13 @@ export function PDFReadingView({
     },
     [comparing, engine, blocks],
   );
+  const previewBlock = useCallback(
+    (id: string) => {
+      if (mapOpen) mapPreview.current = id;
+      compareBlock(id);
+    },
+    [mapOpen, compareBlock],
+  );
 
   useEffect(() => {
     if (!layered || !engine || !active) return;
@@ -1897,10 +1904,7 @@ export function PDFReadingView({
                     setCompareZoom("width");
                     setComparePDF(!comparing);
                   }}
-                  onCompare={(id) => {
-                    if (mapOpen) mapPreview.current = id;
-                    compareBlock(id);
-                  }}
+                  onCompare={previewBlock}
                   blocks={visibleBlocks}
                   translations={byId}
                   sourceMarks={sourceMarks}

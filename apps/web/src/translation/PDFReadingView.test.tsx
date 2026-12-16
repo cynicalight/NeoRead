@@ -3193,7 +3193,93 @@ it("moves through all cached links and returns to the selected map point", async
   );
   await click("以另一端为中心");
   await click("在智能导图中查看");
+  expect(host.querySelector(".map-link-preview")?.textContent).toContain(
+    "复现结果",
+  );
+  expect(host.querySelectorAll(".map-node[data-linked]")).toHaveLength(2);
+  await click("关闭关联");
   expect(host.querySelector(".map-claim")?.textContent).toContain("消融结果");
+  expect(api.readingLinks).toHaveBeenCalledTimes(1);
+});
+
+it("connects visible claims and preserves the selected link and expanded tree on a round trip", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce(linkedBranches);
+  vi.mocked(api.readingLinks).mockResolvedValueOnce([linkedPair]);
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("智能导图");
+  expect(host.querySelectorAll(".map-link-count")).toHaveLength(2);
+  expect(host.querySelector(".map-arc")?.getAttribute("data-kind")).toBe(
+    "limit",
+  );
+  expect(host.querySelectorAll(".map-leaf")).toHaveLength(1);
+  await click("结论 · 1 条关联");
+  expect(host.querySelector(".map-link-preview")?.textContent).toContain(
+    linkedPair.reason,
+  );
+  await click("关联依据");
+  expect(host.querySelector(".chain-focus")?.textContent).toContain("实验结论");
+  await click("智能导图");
+  expect(host.querySelector(".map-link-preview")?.textContent).toContain(
+    linkedPair.reason,
+  );
+  await click("关闭关联");
+  expect(host.querySelectorAll(".map-leaf")).toHaveLength(1);
+  expect(api.readingLinks).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(api.readingLinks).mock.calls[0][3]).toBe(false);
+});
+
+it("exposes only cited paragraphs in Topics and Points and opens their exact map pair", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    ...allInsights,
+    {
+      ...levelExample,
+      blockId: "p1-b3",
+      source: "More evidence 3.",
+      evidence: ["More evidence 3."],
+    },
+  ]);
+  vi.mocked(api.readingMap).mockResolvedValueOnce([
+    {
+      title: "实验",
+      points: [
+        { ...linkedBranches[0].points[0], sources: ["p1-b1", "p1-b3"] },
+        linkedBranches[0].points[1],
+      ],
+    },
+  ]);
+  vi.mocked(api.readingLinks).mockResolvedValueOnce([linkedPair]);
+  await renderFoldablePaper([], "levels", 1);
+  await click("要点");
+  expect(host.querySelectorAll(".level-links")).toHaveLength(2);
+  expect(
+    host.querySelector('[data-reflow-block="p1-b3"] .level-links'),
+  ).toBeNull();
+  await click("1 条关联");
+  const popup = () => document.querySelector(".level-link-list")!;
+  expect(popup().textContent).toContain(linkedPair.reason);
+  await act(async () =>
+    popup().querySelector<HTMLButtonElement>("[data-kind] button")!.click(),
+  );
+  expect(
+    host
+      .querySelector("[data-map-destination]")
+      ?.getAttribute("data-reflow-block"),
+  ).toBe("p1-b2");
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "point",
+  );
+  await click("主题");
+  await click("1 条关联");
+  await act(async () =>
+    popup()
+      .querySelector<HTMLButtonElement>('[aria-label="在智能导图中查看"]')!
+      .click(),
+  );
+  expect(host.querySelector(".map-link-preview")?.textContent).toContain(
+    linkedPair.reason,
+  );
   expect(api.readingLinks).toHaveBeenCalledTimes(1);
 });
 

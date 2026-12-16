@@ -1,6 +1,7 @@
 import {
   lazy,
   Suspense,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -11,6 +12,8 @@ import {
 import { flushSync } from "react-dom";
 import {
   ArrowLeft,
+  ArrowLeftRight,
+  ArrowRight,
   BookOpen,
   ChevronLeft,
   ChevronRight,
@@ -25,6 +28,7 @@ import {
   Sigma,
   Sparkles,
   Table2,
+  X,
 } from "lucide-react";
 import type { PDFBlock, TOCItem, TranslationBlock } from "@neoread/core";
 import type {
@@ -52,6 +56,12 @@ import {
 import { t } from "../i18n";
 import { translatedText } from "./reflow";
 import { paragraphInsight } from "./reading-levels";
+import {
+  kindLabels,
+  type EvidenceGraph,
+  type LinkPosition,
+  type Edge,
+} from "./evidence";
 import {
   argumentTree,
   topicLabel,
@@ -85,6 +95,7 @@ export type MapMode = "structure" | "smart" | "links";
 
 export interface TopicPosition {
   open: Map<string, number>;
+  link?: LinkPosition;
   selected?: string;
   current?: string;
   focus?: number;
@@ -164,8 +175,97 @@ function Topic({
   );
 }
 
+function MapLink({
+  edge,
+  adjacent,
+  move,
+  preview,
+  visit,
+  details,
+  close,
+}: {
+  edge: Edge;
+  adjacent: Edge[];
+  move: (edge: Edge) => void;
+  preview?: (id: string) => void;
+  visit: (block: PDFBlock, index: number) => void;
+  details: () => void;
+  close: () => void;
+}) {
+  const kind = edge.link.kind;
+  const Arrow = kind === "contrast" ? ArrowLeftRight : ArrowRight;
+  const i = adjacent.indexOf(edge);
+  const end = ({ point, block, index, quote }: Edge["from"]) => (
+    <Button
+      variant="ghost"
+      size="xs"
+      title={quote}
+      onFocus={() => preview?.(block.id)}
+      onPointerEnter={() => preview?.(block.id)}
+      onClick={() => (preview ? preview(block.id) : visit(block, index))}
+    >
+      <span>{mapText(point.title)}</span>
+      <small>{t("第 {{page}} 页", { page: block.page })}</small>
+    </Button>
+  );
+  return (
+    <div className="map-link-preview" data-kind={kind}>
+      <div className="map-link-pair">
+        {end(edge.from)}
+        <strong>
+          {kindLabels()[kind]}
+          <Arrow />
+        </strong>
+        {end(edge.to)}
+      </div>
+      <p aria-live="polite">{mapText(edge.link.reason)}</p>
+      <div className="map-link-actions">
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label={t("关闭关联")}
+          title={t("关闭关联")}
+          onClick={close}
+        >
+          <X />
+        </Button>
+        <Button size="xs" variant="ghost" onClick={details}>
+          <GitFork />
+          {t("关联依据")}
+        </Button>
+        {adjacent.length > 1 && (
+          <>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("上一条关联")}
+              onClick={() =>
+                move(adjacent[(i + adjacent.length - 1) % adjacent.length])
+              }
+            >
+              <ChevronLeft />
+            </Button>
+            <span>
+              {i + 1} / {adjacent.length}
+            </span>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label={t("下一条关联")}
+              onClick={() => move(adjacent[(i + 1) % adjacent.length])}
+            >
+              <ChevronRight />
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function TopicMap({
   entry,
+  graph,
   branches,
   mode,
   compareButton,
@@ -186,12 +286,13 @@ export function TopicMap({
   onVisit,
 }: {
   branches?: ReadingBranch[];
-  entry?: string;
+  entry?: LinkPosition;
+  graph?: EvidenceGraph;
   mode: MapMode;
   compareButton: ReactNode;
   onPreview?: (id: string) => void;
   hasLinksTab: boolean;
-  onMode: (mode: MapMode, focus?: string) => void;
+  onMode: (mode: MapMode, selection?: LinkPosition) => void;
   prompt?: ReactNode;
   blocks: PDFBlock[];
   outline: TOCItem[];
@@ -203,7 +304,7 @@ export function TopicMap({
   current?: string;
   position: RefObject<TopicPosition | undefined>;
   onClose: () => void;
-  onVisit: (block: PDFBlock) => void;
+  onVisit: (block: PDFBlock, index?: number) => void;
 }) {
   const roots = useMemo(
     () =>
@@ -224,7 +325,7 @@ export function TopicMap({
   const [open, setOpen] = useState(() => {
     if (resume) return resume.open;
     const path =
-      topicPath(roots, entry ?? current) ?? new Map<string, number>();
+      topicPath(roots, entry?.focus ?? current) ?? new Map<string, number>();
     if (entry && path.size) return path;
     if (path.size && !path.has(roots[0]?.id)) return path;
     const heading = roots.find((node) => node.id === current);
@@ -237,8 +338,34 @@ export function TopicMap({
   const [focus, setFocus] = useState(resume?.focus);
   const [preview, setPreview] = useState<string>();
   const [selected, setSelected] = useState<string | undefined>(
-    resume ? resume.selected : entry && "point-" + entry,
+    resume ? resume.selected : entry && "point-" + entry.focus,
   );
+  const [link, setLink] = useState(resume ? resume.link : entry);
+  const [hovered, setHovered] = useState<string>();
+  const origin = link && graph?.points.get(link.focus);
+  const nearby = origin && graph?.neighbours.get(origin);
+  const candidate = graph?.edges[link?.edge ?? -1];
+  const active =
+    candidate && nearby?.includes(candidate) ? candidate : undefined;
+  const show = (edge: Edge, focus = edge.from.point.id) => {
+    if (graph) setLink({ focus, edge: graph.edges.indexOf(edge) });
+  };
+  const previewId =
+    active && (active.from.point === origin ? active.from : active.to).block.id;
+  useEffect(() => {
+    if (previewId) onPreview?.(previewId);
+  }, [previewId, onPreview]);
+  // Reveal the two paths without replacing the reader's expanded tree.
+  const visible = useMemo(() => {
+    if (!active) return open;
+    const paths = new Map<string, number>();
+    for (const end of [active.from, active.to]) {
+      topicPath(roots, "point-" + end.point.id)?.forEach((page, id) =>
+        paths.set(id, page),
+      );
+    }
+    return paths;
+  }, [open, roots, active]);
   const counts = useMemo(() => {
     if (!branches?.length) return;
     const points = branches.flatMap((b) => b.points);
@@ -247,7 +374,11 @@ export function TopicMap({
       paragraphs: points.reduce((n, p) => n + p.sources.length, 0),
     });
   }, [branches]);
-  const layout = useMemo(() => topicLayout(roots, open), [roots, open]);
+  const linkSpace = graph?.edges.length ? 120 : 0;
+  const layout = useMemo(
+    () => topicLayout(roots, visible, linkSpace),
+    [roots, visible, linkSpace],
+  );
   const claim =
     branches &&
     layout.nodes.find(
@@ -262,7 +393,11 @@ export function TopicMap({
   const view = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
-  const [zoom, setZoom] = useState(position.current?.zoom ?? 1);
+  const [treeZoom, setTreeZoom] = useState(position.current?.zoom ?? 1);
+  const [pairZoom, setPairZoom] = useState<number>();
+  const [pairFit, setPairFit] = useState(1);
+  const zoom = active ? (pairZoom ?? Math.min(treeZoom, pairFit)) : treeZoom;
+  const setZoom = active ? setPairZoom : setTreeZoom;
   const width = layout.width + 80,
     height = Math.max(210, layout.height + 80);
   const fit = () =>
@@ -274,7 +409,16 @@ export function TopicMap({
   const remember = () => {
     if (!roots.length) return;
     const { scrollLeft: left, scrollTop: top } = view.current!;
-    position.current = { left, top, open, zoom, current, focus, selected };
+    position.current = {
+      left,
+      top,
+      open,
+      zoom: treeZoom,
+      current,
+      focus,
+      selected,
+      link,
+    };
   };
   function resize(next: number, x?: number, y?: number) {
     const host = view.current!,
@@ -307,7 +451,7 @@ export function TopicMap({
     } else {
       // Fit a whole three-column tree on smaller windows. Tall papers can
       // scroll vertically instead of reducing every label to a few pixels.
-      setZoom(
+      setTreeZoom(
         position.current?.zoom ??
           Math.min(
             Math.max(0.7, host.clientWidth / width),
@@ -320,6 +464,10 @@ export function TopicMap({
         )
         ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     }
+  }, []);
+  useLayoutEffect(() => {
+    const host = view.current!;
+    if (!roots.length) return;
     const wheel = (event: WheelEvent) => {
       if (!event.ctrlKey && !event.metaKey) return;
       event.preventDefault();
@@ -336,10 +484,12 @@ export function TopicMap({
     };
     host.addEventListener("wheel", wheel, { passive: false });
     return () => host.removeEventListener("wheel", wheel);
-  }, []);
+  }, [setZoom]);
   function changeBranch(node: TopicNode, branch: number, page?: number) {
+    beforeLink.current = undefined;
+    setLink(undefined);
     setSelected(node.summary && page !== undefined ? node.id : undefined);
-    const next = new Map(open);
+    const next = new Map(visible);
     if (page === undefined) next.delete(node.id);
     else next.set(node.id, page);
     const slot = layout.nodes.find((n) => n.node === node)!;
@@ -366,12 +516,14 @@ export function TopicMap({
     )
       host.scrollTop = top - host.clientHeight / 2;
     const left = (slot.x + 40) * zoom;
-    const right = left + (open.has(slot.node.id) ? 542 : 228) * zoom;
+    const right =
+      left + ((open.has(slot.node.id) ? 542 : 228) + linkSpace) * zoom;
     if (right > host.scrollLeft + host.clientWidth)
       host.scrollLeft = right - host.clientWidth;
     else if (left < host.scrollLeft) host.scrollLeft = left - 16;
   }, [layout, open, zoom]);
   function locate() {
+    setLink(undefined);
     setSelected(undefined);
     const path = topicPath(roots, current);
     if (path)
@@ -391,7 +543,50 @@ export function TopicMap({
     remember();
     onClose();
   };
-  const centers = new Map(layout.nodes.map((n) => [n.node, n.y]));
+  const slots = useMemo(
+    () => new Map(layout.nodes.map((n) => [n.node.id, n])),
+    [layout],
+  );
+  const ends = (edge: Edge) => [
+    slots.get("point-" + edge.from.point.id),
+    slots.get("point-" + edge.to.point.id),
+  ];
+  const beforeLink = useRef<{ left: number; top: number }>(undefined);
+  useLayoutEffect(() => {
+    const host = view.current!;
+    if (!active) {
+      setPairZoom(undefined);
+      if (beforeLink.current) {
+        host.scrollLeft = beforeLink.current.left;
+        host.scrollTop = beforeLink.current.top;
+        beforeLink.current = undefined;
+      }
+      return;
+    }
+    beforeLink.current ??= { left: host.scrollLeft, top: host.scrollTop };
+    const [a, b] = ends(active);
+    if (!a || !b) return;
+    const center = () => {
+      // The divider moves after the comparison toggle. Fit both claim
+      // columns and the arc, keeping manual zoom separate from tree zoom.
+      if (host.clientWidth)
+        setPairFit(Math.max(0.7, Math.min(1, host.clientWidth / 672)));
+      host.scrollTop = ((a.y + b.y) / 2 + 40) * zoom - host.clientHeight / 2;
+      host.scrollLeft = (a.x + 40 + 344) * zoom - host.clientWidth + 16;
+    };
+    center();
+    const observer = new ResizeObserver(center);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, [active, layout, zoom]);
+  const connected = (node: TopicNode) =>
+    !!node.summary &&
+    active &&
+    [active.from, active.to].some((end) => end.point.id === node.block.id);
+  const muted = (node: TopicNode, branch: number) =>
+    (active
+      ? !visible.has(node.id) && !connected(node)
+      : focus !== undefined && focus !== branch) || undefined;
   return (
     <section
       className="paper-map"
@@ -401,7 +596,8 @@ export function TopicMap({
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
-          close();
+          if (active) setLink(undefined);
+          else close();
         }
       }}
     >
@@ -426,7 +622,10 @@ export function TopicMap({
           onValueChange={([next]) => {
             if (!next) return;
             remember();
-            onMode(next as MapMode, claim?.block.id);
+            onMode(
+              next as MapMode,
+              active ? link : claim && { focus: claim.block.id },
+            );
           }}
         >
           <ToggleGroupItem value="structure" aria-label={t("结构导图")}>
@@ -466,6 +665,7 @@ export function TopicMap({
               title={t("收起全部")}
               disabled={!open.size}
               onClick={() => {
+                setLink(undefined);
                 setSelected(undefined);
                 setOpen(new Map());
                 setFocus(undefined);
@@ -485,7 +685,7 @@ export function TopicMap({
             mode === "links" ||
             e.button !== 0 ||
             e.pointerType === "touch" ||
-            (e.target as Element).closest("button")
+            (e.target as Element).closest("button, .map-arc")
           )
             return;
           const host = e.currentTarget;
@@ -526,18 +726,85 @@ export function TopicMap({
               >
                 <svg aria-hidden width={layout.width} height={layout.height}>
                   {layout.nodes.map(({ node, x, y, branch, parent }) => {
-                    const px = parent ? x - 56 : 212,
-                      py = parent ? centers.get(parent)! : layout.center,
+                    const px = parent ? slots.get(parent.id)!.x + 212 : 212,
+                      py = parent ? slots.get(parent.id)!.y : layout.center,
                       mid = (px + x) / 2;
                     return (
                       <path
                         key={node.id}
                         data-branch={branch % 6}
-                        data-muted={
-                          (focus !== undefined && focus !== branch) || undefined
-                        }
+                        data-muted={muted(node, branch)}
                         d={["M", px, py, "C", mid, py, mid, y, x, y].join(" ")}
                       />
+                    );
+                  })}
+                  {graph?.edges.map((edge, i) => {
+                    const [a, b] = ends(edge);
+                    if (!a || !b || (active && active !== edge)) return null;
+                    const x = a.x + 247;
+                    const bend =
+                      x +
+                      (active
+                        ? 88
+                        : Math.min(108, 24 + Math.abs(b.y - a.y) * 0.25));
+                    const path = [
+                      "M",
+                      x,
+                      a.y,
+                      "C",
+                      bend,
+                      a.y,
+                      bend,
+                      b.y,
+                      x,
+                      b.y,
+                    ].join(" ");
+                    const lit =
+                      active === edge ||
+                      hovered === a.node.id ||
+                      hovered === b.node.id;
+                    return (
+                      <g
+                        key={i}
+                        className="map-arc"
+                        data-kind={edge.link.kind}
+                        data-lit={lit || undefined}
+                        onClick={() =>
+                          active ? setLink(undefined) : show(edge)
+                        }
+                      >
+                        <title>{edge.link.reason}</title>
+                        <path d={path} />
+                        <path d={path} className="map-arc-hit" />
+                        {active && (
+                          <g
+                            className="map-arc-label"
+                            transform={
+                              "translate(" +
+                              (x + 66) +
+                              " " +
+                              (a.y + b.y) / 2 +
+                              ")"
+                            }
+                          >
+                            <rect
+                              x="-39"
+                              y="-13"
+                              width="78"
+                              height="26"
+                              rx="13"
+                            />
+                            <text textAnchor="middle" y="4">
+                              {kindLabels()[edge.link.kind]}{" "}
+                              {edge.link.kind === "contrast"
+                                ? "↕"
+                                : a.y < b.y
+                                  ? "↓"
+                                  : "↑"}
+                            </text>
+                          </g>
+                        )}
+                      </g>
                     );
                   })}
                 </svg>
@@ -551,12 +818,20 @@ export function TopicMap({
                   {counts && <small>{counts}</small>}
                 </div>
                 {layout.nodes.map(({ node, x, y, branch }) => {
-                  const expanded = open.has(node.id);
+                  const expanded = visible.has(node.id);
+                  const point =
+                    node.summary && graph?.points.get(node.block.id);
+                  const links = point && graph?.neighbours.get(point);
+                  const linked = connected(node);
                   const inspect =
                     onPreview &&
                     (() => {
                       setPreview(node.id);
-                      onPreview(node.block.id);
+                      const end =
+                        linked &&
+                        active &&
+                        (active.from.point === point ? active.from : active.to);
+                      onPreview(end ? end.block.id : node.block.id);
                     });
                   const visit = () => {
                     if (inspect) return inspect();
@@ -570,12 +845,16 @@ export function TopicMap({
                       data-preview={
                         (!!inspect && preview === node.id) || undefined
                       }
-                      onPointerEnter={inspect}
+                      onPointerEnter={() => {
+                        if (links) setHovered(node.id);
+                        inspect?.();
+                      }}
+                      onPointerLeave={() => links && setHovered(undefined)}
                       onFocus={inspect}
                       data-branch={branch % 6}
-                      data-muted={
-                        (focus !== undefined && focus !== branch) || undefined
-                      }
+                      data-linked={linked || undefined}
+                      data-kind={linked ? active?.link.kind : undefined}
+                      data-muted={muted(node, branch)}
                       style={{
                         transform: "translate(" + x + "px," + y + "px)",
                       }}
@@ -621,6 +900,33 @@ export function TopicMap({
                           visit={visit}
                         />
                       )}
+                      {point && links && (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          className="map-link-count"
+                          title={t("{{count}} 条关联", { count: links.length })}
+                          aria-label={
+                            point.title +
+                            " · " +
+                            t("{{count}} 条关联", { count: links.length })
+                          }
+                          aria-pressed={linked || false}
+                          onClick={() => {
+                            if (linked && origin === point)
+                              return setLink(undefined);
+                            const edge =
+                              linked && active
+                                ? active
+                                : (links.find((e) => ends(e).every(Boolean)) ??
+                                  links[0]);
+                            show(edge, point.id);
+                          }}
+                        >
+                          <GitFork />
+                          {links.length}
+                        </Button>
+                      )}
                     </div>
                   );
                 })}
@@ -663,11 +969,26 @@ export function TopicMap({
           </div>
         )}
       </div>
-      {claim && (
-        <div className="map-claim" role="status">
-          <Sparkles />
-          <span>{mapText(claim.summary)}</span>
-        </div>
+      {active && nearby && origin ? (
+        <MapLink
+          edge={active}
+          adjacent={nearby}
+          move={(edge) => show(edge, origin.id)}
+          preview={onPreview}
+          visit={onVisit}
+          details={() => {
+            remember();
+            onMode("links", link);
+          }}
+          close={() => setLink(undefined)}
+        />
+      ) : (
+        claim && (
+          <div className="map-claim" role="status">
+            <Sparkles />
+            <span>{mapText(claim.summary)}</span>
+          </div>
+        )
       )}
       {!!roots.length && (
         <div className="map-zoom">

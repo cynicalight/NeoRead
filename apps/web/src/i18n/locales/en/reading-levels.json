@@ -16,6 +16,8 @@
   "对比": "Contrasts",
   "补充": "Extends",
   "关联依据": "Evidence for this link",
+  "{{count}} 条关联": "{{count}} links",
+  "关闭关联": "Close link",
   "AI 判断": "AI inference",
   "正在核对观点和原句": "Checking claims against excerpts",
   "原句或导图已变更，请重新打开论文。": "The excerpts or map changed. Reopen the paper.",

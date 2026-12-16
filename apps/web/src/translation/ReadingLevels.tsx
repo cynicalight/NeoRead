@@ -21,10 +21,11 @@ import {
   Columns2,
   Network,
 } from "lucide-react";
-import type {
-  ReadingBranch,
-  ReadingLevel,
-  ReadingLevelParagraph,
+import {
+  api,
+  type ReadingBranch,
+  type ReadingLevel,
+  type ReadingLevelParagraph,
 } from "@neoread/api";
 import type {
   PDFBlock,
@@ -58,8 +59,9 @@ import {
   type MapMode,
   type TopicPosition,
 } from "./TopicMap";
-import { EvidenceChain, type LinkPosition } from "./EvidenceChain";
-import { useReadingLevels } from "./useReadingLevels";
+import { EvidenceChain, ParagraphLinks } from "./EvidenceChain";
+import { connect, type Edge, type LinkPosition } from "./evidence";
+import { useReadingLevels, useReadingResult } from "./useReadingLevels";
 import { prepareLevelChange, stopLevelMotion } from "./level-motion";
 import "./reading-levels.css";
 
@@ -193,7 +195,7 @@ export function PaperLevelsView({
   const smart = mode !== "structure";
   const linkPosition = useRef<LinkPosition>(undefined);
   const [evidenceIndex, setEvidenceIndex] = useState<number>();
-  const [entry, setEntry] = useState<string>();
+  const [entry, setEntry] = useState<LinkPosition>();
   const [fromMap, setFromMap] = useState<PDFBlock>();
   useEffect(() => {
     if (!fromMap) return;
@@ -248,7 +250,7 @@ export function PaperLevelsView({
   const visitSource = (block: PDFBlock, index?: number) => {
     flushSync(() => {
       setMapOpen(false);
-      levels.change("key");
+      if (mapOpen) levels.change("key");
       if (index !== undefined) setOriginal(false);
       setEvidenceIndex(index);
       setFromMap(block);
@@ -256,6 +258,29 @@ export function PaperLevelsView({
     visitBlock(block);
   };
   const hasMap = levels.map.branches.length > 0;
+  const withLinks = levels.detail === "topic" || levels.detail === "point";
+  const links = useReadingResult(
+    documentId,
+    primary,
+    revision,
+    hasMap && (mapOpen ? smart : withLinks),
+    api.readingLinks,
+  );
+  const graph = useMemo(
+    () =>
+      connect(blocks, levels.map.branches, levels.saved, links.result ?? []),
+    [blocks, levels.map.branches, levels.saved, links.result],
+  );
+  useEffect(() => {
+    if ((!mapOpen || mode !== "links") && links.busy === "generating")
+      links.stop();
+  }, [mapOpen, mode, links.busy]);
+  const explore = (focus: string, edge?: Edge) => {
+    smartPosition.current = undefined;
+    setEntry({ focus, edge: edge && graph.edges.indexOf(edge) });
+    setMode("smart");
+    setMapOpen(true);
+  };
   const compareLabel = comparing ? t("关闭原文对照") : t("对照原文");
   const compareButton = (
     <Button
@@ -285,8 +310,10 @@ export function PaperLevelsView({
             compareButton={compareButton}
             onPreview={preview}
             hasLinksTab={hasMap}
-            onMode={(next, focus) => {
-              if (next === "links" && focus) linkPosition.current = { focus };
+            graph={mode === "smart" ? graph : undefined}
+            onMode={(next, selection) => {
+              if (next === "links" && selection)
+                linkPosition.current = selection;
               setMode(next);
             }}
             entry={smart ? entry : undefined}
@@ -294,20 +321,13 @@ export function PaperLevelsView({
               mode === "links" && hasMap ? (
                 <EvidenceChain
                   key={documentId + "|" + primary + "|" + revision}
-                  documentId={documentId}
-                  lang={primary}
-                  blocks={blocks}
-                  branches={levels.map.branches}
-                  saved={levels.saved}
+                  request={links}
+                  graph={graph}
                   translations={translations}
                   position={linkPosition}
                   onPreview={preview}
                   onVisit={visitSource}
-                  onExplore={(id) => {
-                    smartPosition.current = undefined;
-                    setEntry(id);
-                    setMode("smart");
-                  }}
+                  onExplore={explore}
                 />
               ) : (
                 smart && <SmartMapPrompt levels={levels} />
@@ -334,16 +354,7 @@ export function PaperLevelsView({
         createPortal(
           <ReadingLevels
             levels={levels}
-            explore={
-              !original && levels.map.branches.length
-                ? (blockId) => {
-                    smartPosition.current = undefined;
-                    setEntry(blockId);
-                    setMode("smart");
-                    setMapOpen(true);
-                  }
-                : undefined
-            }
+            explore={!original && hasMap ? explore : undefined}
             openMap={blocks.length ? () => setMapOpen(true) : undefined}
             aiAction={aiAction}
             change={change}
@@ -377,6 +388,7 @@ export function PaperLevelsView({
           const marked =
             side === "target" ? targetMarks.has(id) : sourceMarks.has(id);
           const p = levels.paragraphs.get(id);
+          const related = withLinks && graph.byBlock.get(id);
           if (
             p &&
             near &&
@@ -475,6 +487,16 @@ export function PaperLevelsView({
                 <div className="translation-body">
                   {p && !hit ? (
                     <FoldedParagraph
+                      related={
+                        related && (
+                          <ParagraphLinks
+                            id={id}
+                            links={related}
+                            follow={visitSource}
+                            explore={explore}
+                          />
+                        )
+                      }
                       evidenceIndex={
                         fromMap === block ? evidenceIndex : undefined
                       }
@@ -838,6 +860,7 @@ function ReadingLevels({
 }
 
 function FoldedParagraph({
+  related,
   evidenceIndex,
   paragraph,
   detail,
@@ -849,6 +872,7 @@ function FoldedParagraph({
   missing,
   jump,
 }: {
+  related?: ReactNode;
   evidenceIndex?: number;
   jump?: object;
   paragraph: ReadingLevelParagraph;
@@ -994,6 +1018,7 @@ function FoldedParagraph({
           </>
         )}
       </div>
+      {!expanded && related}
       {!expanded && (
         <Button
           className="level-evidence"

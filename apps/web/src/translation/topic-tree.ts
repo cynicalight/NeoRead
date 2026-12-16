@@ -221,7 +221,11 @@ export function topicPath(roots: TopicNode[], id?: string) {
 
 // One slot per visible leaf. Branches meet midway between the first and last
 // child. Collapsed sections cost one slot, regardless of the paper's length.
-export function topicLayout(roots: TopicNode[], open: Map<string, number>) {
+export function topicLayout(
+  roots: TopicNode[],
+  open: Map<string, number>,
+  linkSpace = 0,
+) {
   const pagers: {
     node: TopicNode;
     page: number;
@@ -245,10 +249,15 @@ export function topicLayout(roots: TopicNode[], open: Map<string, number>) {
     depth: number,
     parent?: TopicNode,
   ): number {
-    const x = 302 + depth * 268;
+    const x = 302 + depth * 268 + (depth > 1 ? linkSpace : 0);
     const slot = { node, x, y: 0, branch, parent };
     nodes.push(slot);
-    width = Math.max(width, x + (node.kind === "section" ? 212 : 254));
+    width = Math.max(
+      width,
+      x +
+        (node.kind === "section" ? 212 : 254) +
+        (node.summary ? linkSpace : 0),
+    );
     if (node.children.length && open.has(node.id)) {
       const total = groupCount(node);
       const page = Math.min(open.get(node.id)!, total - 1);
@@ -259,7 +268,14 @@ export function topicLayout(roots: TopicNode[], open: Map<string, number>) {
         .map((child) => place(child, branch, depth + 1, node));
       slot.y = (ys[0] + ys.at(-1)!) / 2;
       if (total > 1) {
-        pagers.push({ node, page, total, branch, x: x + 268, y: cursor + 2 });
+        pagers.push({
+          node,
+          page,
+          total,
+          branch,
+          x: x + 268 + (node.summary ? linkSpace : 0),
+          y: cursor + 2,
+        });
         cursor += 38;
       }
     } else {

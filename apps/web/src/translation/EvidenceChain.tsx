@@ -1,4 +1,4 @@
-import { useMemo, useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -15,12 +15,7 @@ import {
   Sparkles,
   Square,
 } from "lucide-react";
-import {
-  api,
-  type ReadingBranch,
-  type ReadingLevel,
-  type ReadingLink,
-} from "@neoread/api";
+import type { ReadingLink } from "@neoread/api";
 import type { PDFBlock, TranslationBlock } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
@@ -32,101 +27,125 @@ import {
 import { t } from "../i18n";
 import { mapText } from "./TopicMap";
 import { quoteTranslation } from "./reading-levels";
-import { useReadingResult } from "./useReadingLevels";
+import type { useReadingResult } from "./useReadingLevels";
 import "./evidence-chain.css";
 
-type Point = ReadingBranch["points"][number] & { branch: string; id: string };
-type End = { point: Point; block: PDFBlock; quote: string; index: number };
-type Edge = { from: End; to: End; link: ReadingLink };
+import {
+  kindLabels,
+  type Edge,
+  type EvidenceGraph,
+  type LinkPosition,
+  type Point,
+} from "./evidence";
 
-export interface LinkPosition {
-  focus: string;
-  edge?: number;
-}
-
-function connect(
-  blocks: PDFBlock[],
-  branches: ReadingBranch[],
-  saved: Map<string, ReadingLevel>,
-  links: ReadingLink[],
-) {
-  const points = new Map<string, Point>();
-  const byId = new Map(blocks.map((b) => [b.id, b]));
-  for (const branch of branches) {
-    for (const p of branch.points) {
-      const point = { ...p, id: p.sources[0], branch: branch.title };
-      for (const id of p.sources) points.set(id, point);
-    }
-  }
-  function resolve({ blockId, index }: ReadingLink["from"]): End | undefined {
-    const block = byId.get(blockId),
-      point = points.get(blockId),
-      level = saved.get(blockId);
-    const quote = level?.evidence[index];
-    if (
-      !block ||
-      !point ||
-      !quote ||
-      level?.source !== block.text ||
-      !block.text.includes(quote)
-    )
-      return;
-    return { block, point, quote, index };
-  }
-  const edges: Edge[] = [];
-  const neighbours = new Map<Point, Edge[]>();
-  for (const link of links) {
-    const from = resolve(link.from),
-      to = resolve(link.to);
-    if (!from || !to || from.point === to.point) continue;
-    const edge = { link, from, to };
-    edges.push(edge);
-    for (const end of [from, to]) {
-      const list = neighbours.get(end.point) ?? [];
-      list.push(edge);
-      neighbours.set(end.point, list);
-    }
-  }
-  const hubs = [...neighbours.keys()].sort(
-    (a, b) => neighbours.get(b)!.length - neighbours.get(a)!.length,
+export function ParagraphLinks({
+  id,
+  links,
+  follow,
+  explore,
+}: {
+  id: string;
+  links: Edge[];
+  follow: (block: PDFBlock) => void;
+  explore: (id: string, edge: Edge) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const label = t("{{count}} 条关联", { count: links.length });
+  const kinds = kindLabels();
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger
+        render={
+          <Button
+            size="xs"
+            variant="ghost"
+            className="level-links"
+            title={label}
+            aria-label={label}
+          />
+        }
+      >
+        <GitFork />
+        {links.length}
+      </PopoverTrigger>
+      <PopoverContent
+        className="level-link-list w-96 max-w-[90vw] max-h-[55vh] overflow-y-auto p-3"
+        finalFocus={false}
+      >
+        <PopoverTitle>{label}</PopoverTitle>
+        {links.map((edge) => {
+          const outgoing = edge.from.block.id === id;
+          const here = outgoing ? edge.from : edge.to;
+          const peer = outgoing ? edge.to : edge.from;
+          const Arrow =
+            edge.link.kind === "contrast"
+              ? ArrowLeftRight
+              : outgoing
+                ? ArrowRight
+                : ArrowLeft;
+          return (
+            <div key={peer.point.id} data-kind={edge.link.kind}>
+              <div>
+                <strong>
+                  {kinds[edge.link.kind]}
+                  <Arrow />
+                </strong>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  title={peer.quote}
+                  onClick={() => {
+                    setOpen(false);
+                    follow(peer.block);
+                  }}
+                >
+                  <span>{mapText(peer.point.title)}</span>
+                  <small>
+                    {t("第 {{page}} 页", { page: peer.block.page })}
+                  </small>
+                  <ArrowUpRight />
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={t("在智能导图中查看")}
+                  title={t("在智能导图中查看")}
+                  onClick={() => {
+                    setOpen(false);
+                    explore(here.point.id, edge);
+                  }}
+                >
+                  <Network />
+                </Button>
+              </div>
+              <p>{mapText(edge.link.reason)}</p>
+            </div>
+          );
+        })}
+      </PopoverContent>
+    </Popover>
   );
-  return { edges, neighbours, hubs };
 }
 
 export function EvidenceChain({
-  documentId,
-  lang,
-  blocks,
-  branches,
-  saved,
+  request,
+  graph,
   translations,
   position,
   onPreview,
   onVisit,
   onExplore,
 }: {
-  documentId: string;
-  lang: "zh" | "en";
-  blocks: PDFBlock[];
-  branches: ReadingBranch[];
-  saved: Map<string, ReadingLevel>;
+  request: ReturnType<typeof useReadingResult<ReadingLink[] | null>>;
+  graph: EvidenceGraph;
   translations: Map<string, TranslationBlock>;
   position: RefObject<LinkPosition | undefined>;
   onPreview?: (id: string) => void;
   onVisit: (block: PDFBlock, index: number) => void;
-  onExplore: (id: string) => void;
+  onExplore: (id: string, edge: Edge) => void;
 }) {
-  const { result, busy, error, generate, stop } = useReadingResult(
-    documentId,
-    lang,
-    undefined,
-    true,
-    api.readingLinks,
-  );
-  const { edges, neighbours, hubs } = useMemo(
-    () => connect(blocks, branches, saved, result ?? []),
-    [blocks, branches, saved, result],
-  );
+  const { result, busy, error, generate, stop } = request;
+  const { edges, neighbours, hubs } = graph;
   const [selection, setSelection] = useState(() => position.current);
   const [menu, setMenu] = useState(false);
   const [translated, setTranslated] = useState(false);
@@ -189,12 +208,7 @@ export function EvidenceChain({
       </div>
     );
   }
-  const kinds = {
-    support: t("支持"),
-    limit: t("限制"),
-    contrast: t("对比"),
-    extend: t("补充"),
-  };
+  const kinds = kindLabels();
   const other = (edge: Edge) =>
     edge.from.point === focus ? edge.to : edge.from;
   const move = (step: number) => {
@@ -296,7 +310,7 @@ export function EvidenceChain({
           className="chain-focus"
           variant="ghost"
           title={t("在智能导图中查看")}
-          onClick={() => onExplore(focus.id)}
+          onClick={() => onExplore(focus.id, active)}
         >
           <small>
             <Network />
@@ -421,7 +435,11 @@ export function EvidenceChain({
           ))}
         </div>
         <div className="chain-follow">
-          <Button variant="ghost" size="sm" onClick={() => onExplore(focus.id)}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => onExplore(focus.id, active)}
+          >
             <Network />
             {t("在智能导图中查看")}
           </Button>
