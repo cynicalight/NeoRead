@@ -5,8 +5,10 @@ const minThumb = 24;
  * width (see `scrollbars.css`), so the pages reach the pane's right edge and
  * never shift when the thumb appears. The thumb is a sibling placed after the
  * pane: it shows while the pane carries `data-neoread-scrolling`, on hover and
- * while dragged. `onDragStart` lets callers mark the pane as the one the user
- * is driving, as a press inside it would.
+ * while dragged. It is placed from the pane's offsets, so where panes can move
+ * without resizing (swapped split panes), make the pane's parent its
+ * containing block. `onDragStart` lets callers mark the pane as the one the
+ * user is driving, as a press inside it would.
  */
 export function installOverlayScrollbar(
   scroller: HTMLElement,
@@ -50,11 +52,25 @@ export function installOverlayScrollbar(
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(layout);
   };
+  // The scroll range also changes when content grows or reflows inside a
+  // pane of the same size (pages load, translations arrive), so watch the
+  // pane's children too.
   const resize = new ResizeObserver(schedule);
   resize.observe(scroller);
+  for (const child of scroller.children) resize.observe(child);
+  const children = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const node of record.addedNodes)
+        if (node instanceof Element) resize.observe(node);
+      for (const node of record.removedNodes)
+        if (node instanceof Element) resize.unobserve(node);
+    }
+    schedule();
+  });
+  children.observe(scroller, { childList: true });
   scroller.addEventListener("scroll", schedule, { passive: true });
-  // Content can grow without scrolling (pages load, translations arrive).
-  // Refresh before the pointer can reach the thumb.
+  // The pane can also move without resizing; refresh before the pointer
+  // reaches the thumb.
   scroller.addEventListener("pointerenter", schedule);
 
   // The thumb can sit inside a split divider's widened hit area, whose
@@ -68,6 +84,9 @@ export function installOverlayScrollbar(
   view.addEventListener("pointerdown", claim, true);
   const press = (event: PointerEvent) => {
     if (event.button !== 0) return;
+    // Measure now, so the drag maps against the current scroll range.
+    cancelAnimationFrame(frame);
+    layout();
     options.onDragStart?.();
     thumb.setPointerCapture(event.pointerId);
     drag = {
@@ -103,6 +122,7 @@ export function installOverlayScrollbar(
   return () => {
     cancelAnimationFrame(frame);
     resize.disconnect();
+    children.disconnect();
     scroller.removeEventListener("scroll", schedule);
     scroller.removeEventListener("pointerenter", schedule);
     view.removeEventListener("pointerdown", claim, true);

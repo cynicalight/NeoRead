@@ -1280,6 +1280,10 @@ kbd {
 .pdf-reading .translation-document::-webkit-scrollbar {
   width: 0;
 }
+/* The translation pane's thumb moves with its panel when the panes swap. */
+.pdf-reading .translation-pane-content {
+  position: relative;
+}
 .neoread-overlay-scrollbar {
   position: absolute;
   z-index: 4;

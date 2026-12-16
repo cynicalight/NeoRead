@@ -30,14 +30,15 @@ afterEach(() => {
   frames = [];
 });
 
-function pane(height: number, content: number) {
+function pane(height: number, initialContent: number) {
+  let content = initialContent;
   const host = document.createElement("div");
   const scroller = document.createElement("div");
   host.append(scroller);
   document.body.append(host);
   Object.defineProperties(scroller, {
     clientHeight: { value: height },
-    scrollHeight: { value: content },
+    scrollHeight: { get: () => content },
     clientWidth: { value: 600 },
     offsetTop: { value: 10 },
     offsetLeft: { value: 20 },
@@ -45,7 +46,10 @@ function pane(height: number, content: number) {
   scroller.scrollTo = vi.fn((options?: ScrollToOptions | number) => {
     if (typeof options === "object") scroller.scrollTop = options.top ?? 0;
   });
-  return scroller;
+  const grow = (height: number) => {
+    content = height;
+  };
+  return Object.assign(scroller, { grow });
 }
 
 it("places the thumb over the pane's right edge and follows the scroll position", () => {
@@ -70,6 +74,21 @@ it("places the thumb over the pane's right edge and follows the scroll position"
 
   remove();
   expect(scroller.nextElementSibling).toBeNull();
+});
+
+it("refreshes the thumb when content arrives without a scroll", async () => {
+  const scroller = pane(400, 400);
+  installOverlayScrollbar(scroller);
+  flush();
+  const track = scroller.nextElementSibling as HTMLElement;
+  expect(track.style.display).toBe("none");
+  scroller.grow(1600);
+  scroller.append(document.createElement("section"));
+  // MutationObserver callbacks run as microtasks.
+  await Promise.resolve();
+  flush();
+  expect(track.style.display).toBe("");
+  expect((track.firstElementChild as HTMLElement).style.height).toBe("100px");
 });
 
 it("hides the thumb when the pane does not overflow", () => {
