@@ -17,7 +17,7 @@ import {
 } from "react";
 import { useTranslations } from "./useTranslations";
 import { createPortal } from "react-dom";
-import { Crosshair, Layers } from "lucide-react";
+import { Crosshair, Layers, Network } from "lucide-react";
 import type {
   Annotation,
   Document as ReaderDocument,
@@ -155,9 +155,6 @@ export function PDFReadingView({
     if (!layered) setLevelJump(undefined);
   }, [layered]);
   const [mapOpen, setMapOpen] = useState(false);
-  useEffect(() => {
-    if (!layered) setMapOpen(false);
-  }, [layered]);
   const [comparePDF, setComparePDF] = useState(false);
   const comparing = layered && comparePDF;
   const [compareZoom, setCompareZoom] = useState<ReaderTheme["zoom"]>("width");
@@ -423,6 +420,9 @@ export function PDFReadingView({
       ),
     [blocks, equationNumbers],
   );
+  useEffect(() => {
+    if (!layered || !visibleBlocks.length) setMapOpen(false);
+  }, [layered, visibleBlocks.length]);
   const [focusedHit, setFocusedHit] = useState<SearchResult>();
   const searchBlockIds = useMemo(
     () => [
@@ -1687,19 +1687,45 @@ export function PDFReadingView({
       {guideHost &&
         doc.library === "papers" &&
         createPortal(
-          <Button
-            variant="ghost"
-            className="paper-guide-action"
-            aria-label={t("分层阅读")}
-            aria-pressed={layered}
-            onClick={() => changeMode("levels")}
-          >
-            <Layers />
-            <span>
-              {t("分层阅读")}
-              <small>{t("从主题逐层展开到全文")}</small>
-            </span>
-          </Button>,
+          <>
+            <Button
+              variant="ghost"
+              className="paper-guide-action"
+              aria-label={t("分层阅读")}
+              aria-pressed={layered && !mapOpen}
+              onClick={() => {
+                setMapOpen(false);
+                changeMode("levels");
+              }}
+            >
+              <Layers />
+              <span>
+                {t("分层阅读")}
+                <small>{t("从主题逐层展开到全文")}</small>
+              </span>
+            </Button>
+            <Button
+              variant="ghost"
+              className="paper-guide-action"
+              aria-label={t("思维导图")}
+              aria-pressed={layered && mapOpen}
+              disabled={!visibleBlocks.length}
+              onClick={() => {
+                setMapOpen(true);
+                changeMode("levels");
+              }}
+            >
+              <Network />
+              <span>
+                {t("思维导图")}
+                <small>
+                  {visibleBlocks.length
+                    ? t("章节结构、观点与证据链")
+                    : t("尚未识别正文")}
+                </small>
+              </span>
+            </Button>
+          </>,
           guideHost,
         )}
       {layered && <div className="level-toolbar-slot" ref={setLevelToolbar} />}

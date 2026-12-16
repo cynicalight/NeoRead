@@ -63,7 +63,6 @@
   color: var(--foreground);
 }
 .reading-levels .level-compare,
-.reading-levels .level-map,
 .reading-levels .level-language,
 .reading-levels .level-ai {
   justify-self: start;
@@ -184,7 +183,6 @@
   --role-color: #d67862;
 }
 @container (max-width: 800px) {
-  .level-map span,
   .level-compare span {
     display: none;
   }
@@ -216,7 +214,6 @@
   }
   .reading-levels .level-ai,
   .reading-levels .level-compare,
-  .reading-levels .level-map,
   .reading-levels .level-language {
     padding-inline: 4px;
   }

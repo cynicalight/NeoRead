@@ -20,7 +20,6 @@ import {
   TriangleAlert,
   Languages,
   Columns2,
-  Network,
 } from "lucide-react";
 import {
   api,
@@ -242,9 +241,11 @@ export function PaperLevelsView({
   }, [mapOpen]);
   const closeMap = () => {
     flushSync(() => setMapOpen(false));
-    toolbar
-      ?.querySelector<HTMLElement>(".level-map")
-      ?.focus({ preventScroll: true });
+    (
+      guideHost?.querySelector<HTMLElement>(
+        ".paper-guide-action[aria-pressed=true]",
+      ) ?? pane.current
+    )?.focus({ preventScroll: true });
   };
   const [revealed, setRevealed] = useState(new Set<string>());
   useLayoutEffect(() => {
@@ -390,7 +391,6 @@ export function PaperLevelsView({
           <ReadingLevels
             levels={levels}
             explore={!original && hasMap ? explore : undefined}
-            openMap={blocks.length ? () => setMapOpen(true) : undefined}
             aiAction={aiAction}
             change={change}
             target={target}
@@ -811,7 +811,6 @@ const PaperTopics = memo(function PaperTopics({
 function ReadingLevels({
   levels,
   explore,
-  openMap,
   aiAction,
   target,
   change,
@@ -820,7 +819,6 @@ function ReadingLevels({
 }: {
   compareButton: ReactNode;
   levels: ReturnType<typeof useReadingLevels>;
-  openMap?: () => void;
   explore?: (blockId: string) => void;
   aiAction: ReactNode;
   target: boolean;
@@ -914,22 +912,7 @@ function ReadingLevels({
           ))}
         </ToggleGroup>
       </div>
-      <div className="level-actions">
-        {openMap && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="level-map"
-            title={t("思维导图")}
-            aria-label={t("思维导图")}
-            onClick={openMap}
-          >
-            <Network />
-            <span>{t("思维导图")}</span>
-          </Button>
-        )}
-        {aiAction}
-      </div>
+      <div className="level-actions">{aiAction}</div>
       {detail !== "full" && detail !== "brief" && (
         <div className="level-legend">
           {Object.entries(roleNames()).map(([role, name]) => (

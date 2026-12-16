@@ -2995,6 +2995,41 @@ const mapExample = [
   },
 ];
 
+it("opens the map directly from the paper guide and keeps it in sync with the article", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  await renderFoldablePaper([], "source");
+  const original = fixture.ready;
+  const active = () =>
+    host
+      .querySelector(".paper-guide-action[aria-pressed=true]")
+      ?.getAttribute("aria-label");
+  expect(active()).toBeUndefined();
+  expect(api.readingLevels).not.toHaveBeenCalled();
+  await click("思维导图");
+  expect(active()).toBe("思维导图");
+  expect(host.querySelector(".paper-map")).not.toBeNull();
+  await click("分层阅读");
+  expect(active()).toBe("分层阅读");
+  expect(host.querySelector(".paper-map")).toBeNull();
+  expect(
+    host.querySelector(".reading-levels [aria-label=思维导图]"),
+  ).toBeNull();
+  await click("要点");
+  await click("思维导图");
+  await click("返回正文");
+  expect(host.querySelector(".level-paper")?.getAttribute("data-detail")).toBe(
+    "point",
+  );
+  expect(active()).toBe("分层阅读");
+  await click("思维导图");
+  await click("原文");
+  expect(active()).toBeUndefined();
+  expect(host.querySelector(".paper-map")).toBeNull();
+  expect(fixture.ready).toBe(original);
+  expect(api.readingLevels).toHaveBeenCalledTimes(1);
+  expect(api.translate).not.toHaveBeenCalled();
+});
+
 it("keeps the map open next to the same PDF while inspecting source blocks", async () => {
   vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
   vi.mocked(api.readingMap).mockResolvedValueOnce(mapExample);
