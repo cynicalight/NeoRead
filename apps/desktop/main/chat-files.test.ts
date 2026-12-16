@@ -81,7 +81,12 @@ it("never records executables, scripts or relative paths", async () => {
 
 it("keeps only the most recent attachments", async () => {
   const dir = await directory();
-  const files = chatFileRegistry(join(dir, "paths.json"), async () => "", 2);
+  const files = chatFileRegistry(
+    join(dir, "paths.json"),
+    async () => "",
+    () => {},
+    2,
+  );
   for (const id of ["local-1", "local-2", "local-3"]) {
     const file = join(dir, id + ".txt");
     await writeFile(file, "x");
@@ -91,4 +96,36 @@ it("keeps only the most recent attachments", async () => {
     code: "unknown",
   });
   await files.open("local-3");
+});
+
+it("reports a registry that cannot be read or saved", async () => {
+  const dir = await directory();
+  const store = join(dir, "paths.json");
+  await writeFile(store, "{broken");
+  const onError = vi.fn();
+  const files = chatFileRegistry(store, async () => "", onError);
+  const file = join(dir, "a.txt");
+  await writeFile(file, "x");
+  await files.remember(["local-1"], file);
+  expect(onError).toHaveBeenCalledWith(
+    "chat.files.load_failed",
+    expect.any(Error),
+  );
+  // A directory where the file should be makes the save fail.
+  const blocked = chatFileRegistry(
+    join(dir, "a.txt", "paths.json"),
+    async () => "",
+    onError,
+  );
+  await blocked.remember(["local-2"], file);
+  expect(onError).toHaveBeenCalledWith(
+    "chat.files.save_failed",
+    expect.any(Error),
+  );
+  // A missing registry is the normal first run, not an error.
+  onError.mockClear();
+  await chatFileRegistry(join(dir, "new.json"), async () => "", onError).known([
+    "local-1",
+  ]);
+  expect(onError).not.toHaveBeenCalled();
 });

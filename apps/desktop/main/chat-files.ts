@@ -37,6 +37,7 @@ export class ChatFileError extends Error {
 export function chatFileRegistry(
   file: string,
   openPath: (path: string) => Promise<string>,
+  onError: (event: string, error: unknown) => void = () => {},
   limit = 1000,
 ) {
   let paths: Promise<Map<string, string>> | undefined;
@@ -56,7 +57,15 @@ export function chatFileRegistry(
             : [],
         );
       })
-      .catch(() => new Map<string, string>()));
+      .catch((error: unknown) => {
+        if (!(
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "ENOENT"
+        ))
+          onError("chat.files.load_failed", error);
+        return new Map<string, string>();
+      }));
   return {
     async remember(input: unknown, path: unknown) {
       const ids: unknown[] = Array.isArray(input) ? input : [];
@@ -85,7 +94,7 @@ export function chatFileRegistry(
           await writeFile(file + ".tmp", text);
           await rename(file + ".tmp", file);
         })
-        .catch(() => {});
+        .catch((error: unknown) => onError("chat.files.save_failed", error));
       await saving;
     },
     /** Whether an original file was recorded for each ID; nothing is read. */

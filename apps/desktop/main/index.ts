@@ -1246,6 +1246,9 @@ app
     const chatFiles = chatFileRegistry(
       join(app.getPath("userData"), "chat-file-paths.json"),
       (path) => shell.openPath(path),
+      // Keep only the error type and Node code; messages name user files.
+      (event, error) =>
+        diagnostics?.record(event, new Error(event, { cause: error })),
     );
     ipcMain.handle(
       "neoread:chat-file-remember",
