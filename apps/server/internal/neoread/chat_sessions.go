@@ -60,10 +60,17 @@ func (s *Store) ensureDefaultChatSession(documentID, provider string) (string, e
 
 const chatSessionTitleLimit = 80
 
+// Older versions defaulted to full access, even in Chat. Only a separate
+// confirmation for this session and folder can enable native Work tools.
 const chatSessionColumns = `c.id,COALESCE(c.document_id,''),c.title,c.provider,c.created_at,c.updated_at,COALESCE(w.directory,''),` +
-	`COALESCE(p.permission,'` + workFullAccess + `'),COALESCE(b.pinned,0),COALESCE(b.archived,0),` +
+	`COALESCE(CASE p.permission WHEN 'full-access' THEN t.mode WHEN 'workspace-write' THEN p.permission END,'read-only'),
+	COALESCE(b.pinned,0),COALESCE(b.archived,0),` +
 	`CASE WHEN c.document_id IS NULL THEN EXISTS(SELECT 1 FROM workbench_automation_runs r WHERE r.session_id=c.id) ELSE 0 END`
-const chatSessionTables = " FROM chat_sessions c LEFT JOIN chat_workspaces w ON w.session_id=c.id LEFT JOIN chat_work_permissions p ON p.session_id=c.id LEFT JOIN chat_session_sidebar b ON b.session_id=c.id AND c.document_id IS NULL"
+const chatSessionTables = ` FROM chat_sessions c
+	LEFT JOIN chat_workspaces w ON w.session_id=c.id
+	LEFT JOIN chat_work_permissions p ON p.session_id=c.id
+	LEFT JOIN chat_work_trust t ON t.session_id=w.session_id AND t.directory=w.directory
+	LEFT JOIN chat_session_sidebar b ON b.session_id=c.id AND c.document_id IS NULL`
 
 func (v *ChatSession) scan(row interface{ Scan(...any) error }) error {
 	err := row.Scan(&v.ID, &v.DocumentID, &v.Title, &v.Provider, &v.CreatedAt, &v.UpdatedAt, &v.WorkDirectory, &v.WorkPermission, &v.Pinned, &v.Archived, &v.Automation)
@@ -223,7 +230,7 @@ func (s *Server) createChatSession(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, "无法迁移会话历史")
 			return
 		}
-		v.Mode, v.WorkPermission = "chat", workFullAccess
+		v.Mode, v.WorkPermission = "chat", workReadOnly
 		_, err = s.Store.DB.ExecContext(ctx, "INSERT INTO chat_sessions(id,document_id,title,provider,created_at,updated_at) VALUES(?,?,?,?,?,?)", v.ID, v.DocumentID, v.Title, v.Provider, v.CreatedAt, v.UpdatedAt)
 	} else {
 		directory, status, lookupErr := s.selectChatWorkspace(ctx, req.WorkspaceID, nil)
@@ -279,14 +286,15 @@ func (s *Store) createWorkbenchChatSession(ctx context.Context, v ChatSession, w
 }
 func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title          *string `json:"title"`
-		Provider       *string `json:"provider"`
-		Mode           *string `json:"mode"`
-		WorkspaceID    *string `json:"workspaceId"`
-		WorkDirectory  *string `json:"workDirectory"`
-		WorkPermission *string `json:"workPermission"`
-		Pinned         *bool   `json:"pinned"`
-		Archived       *bool   `json:"archived"`
+		Title            *string `json:"title"`
+		Provider         *string `json:"provider"`
+		Mode             *string `json:"mode"`
+		WorkspaceID      *string `json:"workspaceId"`
+		WorkDirectory    *string `json:"workDirectory"`
+		WorkPermission   *string `json:"workPermission"`
+		TrustedDirectory string  `json:"trustedDirectory"`
+		Pinned           *bool   `json:"pinned"`
+		Archived         *bool   `json:"archived"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -396,7 +404,15 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if oldDirectory != v.WorkDirectory {
+		v.WorkPermission = workReadOnly
+	}
 	if req.WorkPermission != nil {
+		if grantsNativeTools(*req.WorkPermission) && (v.WorkDirectory == "" || req.TrustedDirectory != v.WorkDirectory) {
+			s.diagnosticEvent(slog.LevelWarn, "chat.session.trust_required", "requestId", requestID(r.Context()), "sessionId", v.ID, "permission", *req.WorkPermission)
+			fail(w, 409, "请先确认信任当前工作区")
+			return
+		}
 		v.WorkPermission = *req.WorkPermission
 	}
 	v.UpdatedAt = now()
@@ -456,13 +472,21 @@ func (s *Store) updateChatSession(v ChatSession, oldDirectory, oldPermission str
 			return err
 		}
 	}
-	if permissionChanged {
-		if _, err = tx.Exec(`INSERT INTO chat_work_permissions(session_id,permission) VALUES(?,?)
-			ON CONFLICT(session_id) DO UPDATE SET permission=excluded.permission`, v.ID, v.WorkPermission); err != nil {
+	if workspaceChanged || permissionChanged {
+		permission := v.WorkPermission
+		if grantsNativeTools(permission) {
+			permission = workFullAccess
+			_, err = tx.Exec(`INSERT OR REPLACE INTO chat_work_trust(session_id,directory,mode) VALUES(?,?,?)`, v.ID, v.WorkDirectory, v.WorkPermission)
+		} else {
+			_, err = tx.Exec(`DELETE FROM chat_work_trust WHERE session_id=?`, v.ID)
+		}
+		if err != nil {
 			return err
 		}
-	}
-	if workspaceChanged || permissionChanged {
+		if _, err = tx.Exec(`INSERT INTO chat_work_permissions(session_id,permission) VALUES(?,?)
+			ON CONFLICT(session_id) DO UPDATE SET permission=excluded.permission`, v.ID, permission); err != nil {
+			return err
+		}
 		// A saved run cannot be reactivated across permission or workspace changes.
 		if _, err = tx.Exec("UPDATE chat_runs SET body=json_remove(body,'$.piCheckpoint','$.resumable') WHERE session_id=? AND json_type(body,'$.piCheckpoint') IS NOT NULL", v.ID); err != nil {
 			return err

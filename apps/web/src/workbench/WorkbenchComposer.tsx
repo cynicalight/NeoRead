@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { SearchInput } from "../SearchInput";
 import { ArrowUp, AtSign, Check, Square, X } from "lucide-react";
-import type { Document, LibraryMode, WorkPermission } from "@neoread/core";
+import type { Document, DocumentChatSession, LibraryMode, WorkPermission } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
   Popover,
@@ -80,7 +80,7 @@ export function WorkbenchComposer({
   onSend,
   onSendInstruction,
   onCancel,
-  workPermission,
+  workSession,
   onPermissionChange,
   onSettings,
   placeholder,
@@ -97,8 +97,8 @@ export function WorkbenchComposer({
   onSend: () => void;
   onSendInstruction?: () => void;
   onCancel?: () => void;
-  workPermission?: WorkPermission;
-  onPermissionChange?: (value: WorkPermission) => void;
+  workSession?: DocumentChatSession;
+  onPermissionChange?: (value: WorkPermission, trustedDirectory?: string) => void;
   onSettings: () => void;
   placeholder: string;
   /**
@@ -358,9 +358,11 @@ export function WorkbenchComposer({
               )}
             </PopoverContent>
           </Popover>
-          {onPermissionChange && (
+          {workSession?.workDirectory && onPermissionChange && (
             <WorkspacePermissionPicker
-              value={workPermission}
+              key={`${workSession.id}:${workSession.workDirectory}`}
+              directory={workSession.workDirectory}
+              value={workSession.workPermission}
               disabled={busy}
               onChange={onPermissionChange}
             />

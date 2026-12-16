@@ -453,6 +453,7 @@ func TestWorkbenchAutomationManagedTerminal(t *testing.T) {
 		t.Fatalf("manual follow-up changed task session identity or workspace access: %+v", sessions)
 	}
 	send("PATCH", sessionPath, `{"workPermission":"full-access"}`, 409, nil)
+	send("PATCH", sessionPath, `{"workPermission":"workspace-native","trustedDirectory":"/"}`, 409, nil)
 	send("PATCH", sessionPath, `{"workDirectory":"/"}`, 409, nil)
 	send("PATCH", sessionPath, `{"provider":"claude"}`, 409, nil)
 	send("PATCH", sessionPath, `{"title":"自动总结记录"}`, 200, nil)

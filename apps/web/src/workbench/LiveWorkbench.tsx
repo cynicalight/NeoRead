@@ -877,12 +877,12 @@ export function LiveWorkbench({
           ? () => session.cancel()
           : undefined
       }
-      workPermission={current?.workPermission}
+      workSession={current}
       onPermissionChange={
         current && !current.automation
-          ? (workPermission) =>
+          ? (workPermission, trustedDirectory) =>
               void withPreparation(() =>
-                saveSession(current, { workPermission }),
+                saveSession(current, { workPermission, trustedDirectory }),
               )
           : undefined
       }

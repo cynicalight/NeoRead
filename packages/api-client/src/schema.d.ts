@@ -7680,6 +7680,8 @@ export interface components {
             /** @enum {unknown} */
             provider?: "api" | "codex" | "claude" | "kimi";
             workPermission?: components["schemas"]["WorkPermission"];
+            /** @description Canonical directory confirmed by the user for workspace-native or full-access. */
+            trustedDirectory?: string;
             /** @description Select a registered workspace. */
             workspaceId?: string;
             /** @description An existing absolute directory selected by a native picker. Registers and selects it. */
@@ -8637,7 +8639,7 @@ export interface components {
             isDefault: boolean;
         };
         /** @enum {unknown} */
-        WorkPermission: "read-only" | "workspace-write" | "full-access";
+        WorkPermission: "read-only" | "workspace-write" | "workspace-native" | "full-access";
         UpdateDocumentChatSession: {
             title?: string;
             /** @enum {unknown} */
@@ -8645,6 +8647,8 @@ export interface components {
             /** @enum {unknown} */
             mode?: "chat" | "work";
             workPermission?: components["schemas"]["WorkPermission"];
+            /** @description Canonical directory confirmed by the user for workspace-native or full-access. */
+            trustedDirectory?: string;
             /** @description Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default. */
             workspaceId?: string;
             /** @description An existing absolute directory selected by a native picker. Registers and selects it in Work mode. */
