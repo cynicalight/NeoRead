@@ -17,6 +17,7 @@ import {
   ChevronsDownUp,
   FileImage,
   Focus,
+  GitFork,
   LocateFixed,
   Minus,
   Network,
@@ -79,6 +80,8 @@ export function mapText(text?: string) {
       ),
     );
 }
+
+export type MapMode = "structure" | "smart" | "links";
 
 export interface TopicPosition {
   open: Map<string, number>;
@@ -164,6 +167,8 @@ function Topic({
 export function TopicMap({
   entry,
   branches,
+  mode,
+  hasLinksTab,
   onMode,
   prompt,
   blocks,
@@ -180,7 +185,9 @@ export function TopicMap({
 }: {
   branches?: ReadingBranch[];
   entry?: string;
-  onMode: (smart: boolean) => void;
+  mode: MapMode;
+  hasLinksTab: boolean;
+  onMode: (mode: MapMode, focus?: string) => void;
   prompt?: ReactNode;
   blocks: PDFBlock[];
   outline: TOCItem[];
@@ -196,10 +203,12 @@ export function TopicMap({
 }) {
   const roots = useMemo(
     () =>
-      branches
-        ? argumentTree(blocks, branches)
-        : topicTree(blocks, outline, paragraphs, translations),
-    [branches, blocks, outline, paragraphs, translations],
+      mode === "links"
+        ? []
+        : branches
+          ? argumentTree(blocks, branches)
+          : topicTree(blocks, outline, paragraphs, translations),
+    [mode, branches, blocks, outline, paragraphs, translations],
   );
   const heading = blocks.find((b) => b.label === "doc_title");
   const name =
@@ -381,6 +390,7 @@ export function TopicMap({
   return (
     <section
       className="paper-map"
+      data-mode={mode}
       aria-label={t("思维导图")}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -399,11 +409,11 @@ export function TopicMap({
           className="map-modes"
           aria-label={t("思维导图")}
           size="sm"
-          value={[branches ? "smart" : "structure"]}
-          onValueChange={([mode]) => {
-            if (!mode) return;
+          value={[mode]}
+          onValueChange={([next]) => {
+            if (!next) return;
             remember();
-            onMode(mode === "smart");
+            onMode(next as MapMode, claim?.block.id);
           }}
         >
           <ToggleGroupItem value="structure" aria-label={t("结构导图")}>
@@ -414,33 +424,43 @@ export function TopicMap({
             <Sparkles />
             {t("智能")}
           </ToggleGroupItem>
+          {hasLinksTab && (
+            <ToggleGroupItem value="links" aria-label={t("证据链")}>
+              <GitFork />
+              {t("证据链")}
+            </ToggleGroupItem>
+          )}
         </ToggleGroup>
         <div>
           {aiAction}
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("定位阅读位置")}
-            title={t("定位阅读位置")}
-            disabled={!roots.length}
-            onClick={locate}
-          >
-            <LocateFixed />
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("收起全部")}
-            title={t("收起全部")}
-            disabled={!open.size}
-            onClick={() => {
-              setSelected(undefined);
-              setOpen(new Map());
-              setFocus(undefined);
-            }}
-          >
-            <ChevronsDownUp />
-          </Button>
+          {mode !== "links" && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("定位阅读位置")}
+              title={t("定位阅读位置")}
+              disabled={!roots.length}
+              onClick={locate}
+            >
+              <LocateFixed />
+            </Button>
+          )}
+          {mode !== "links" && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("收起全部")}
+              title={t("收起全部")}
+              disabled={!open.size}
+              onClick={() => {
+                setSelected(undefined);
+                setOpen(new Map());
+                setFocus(undefined);
+              }}
+            >
+              <ChevronsDownUp />
+            </Button>
+          )}
         </div>
       </header>
       <div
@@ -449,6 +469,7 @@ export function TopicMap({
         ref={view}
         onPointerDown={(e) => {
           if (
+            mode === "links" ||
             e.button !== 0 ||
             e.pointerType === "touch" ||
             (e.target as Element).closest("button")

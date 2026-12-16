@@ -6,7 +6,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { api, type ReadingBranch, type ReadingLevel } from "@neoread/api";
+import { api, type ReadingLevel } from "@neoread/api";
 import { toast } from "sonner";
 import type { PDFBlock } from "@neoread/core";
 import { t } from "../i18n";
@@ -124,14 +124,15 @@ export function useReadingLevels(
       if (request.current === controller) setBusy(undefined);
     }
   }
-  const map = useReadingMap(
+  const map = useReadingResult(
     documentId,
     lang,
     revision,
     available && !remaining && !busy,
+    api.readingMap,
   );
   return {
-    map,
+    map: { ...map, branches: map.result ?? [] },
     detail,
     change: setDetail,
     extras,
@@ -145,13 +146,19 @@ export function useReadingLevels(
   };
 }
 
-function useReadingMap(
+export function useReadingResult<T>(
   id: string,
   lang: "zh" | "en",
   revision: string | undefined,
   ready: boolean,
+  fetchResult: (
+    id: string,
+    lang: "zh" | "en",
+    signal: AbortSignal,
+    generate: boolean,
+  ) => Promise<T>,
 ) {
-  const [branches, setBranches] = useState<ReadingBranch[]>([]);
+  const [result, setResult] = useState<T>();
   const [busy, setBusy] = useState<"loading" | "generating">();
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
@@ -162,8 +169,8 @@ function useReadingMap(
     setBusy(generate ? "generating" : "loading");
     setError("");
     try {
-      const rows = await api.readingMap(id, lang, controller.signal, generate);
-      if (!controller.signal.aborted) setBranches(rows);
+      const rows = await fetchResult(id, lang, controller.signal, generate);
+      if (!controller.signal.aborted) setResult(rows);
     } catch (err) {
       if (!controller.signal.aborted) setError((err as Error).message);
     } finally {
@@ -174,7 +181,7 @@ function useReadingMap(
     }
   }
   useEffect(() => {
-    setBranches([]);
+    setResult(undefined);
     setBusy(undefined);
     setError("");
     if (ready) void load(false);
@@ -182,9 +189,9 @@ function useReadingMap(
       request.current?.abort();
       request.current = null;
     };
-  }, [id, lang, revision, ready]);
+  }, [id, lang, revision, ready, fetchResult]);
   return {
-    branches,
+    result,
     busy,
     error,
     generate: () => load(true),

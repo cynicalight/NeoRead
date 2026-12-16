@@ -44,6 +44,7 @@ vi.mock("@neoread/api", () => ({
   api: {
     readingLevels: vi.fn(async () => []),
     readingMap: vi.fn(async () => []),
+    readingLinks: vi.fn(async () => null),
     assistance: vi.fn(async () => undefined),
     translationStream: vi.fn(
       async (
@@ -3015,6 +3016,156 @@ it("generates only on request and navigates through the original block anchors",
     "key",
   );
   expect(api.readingMap).toHaveBeenCalledTimes(2);
+});
+
+const linkedBranches = [
+  {
+    title: "实验",
+    points: [
+      { title: "设置", summary: "实验条件", sources: ["p1-b1"] },
+      { title: "结论", summary: "实验结论", sources: ["p1-b2"] },
+    ],
+  },
+];
+const linkedPair = {
+  from: { blockId: "p1-b1", index: 0 },
+  to: { blockId: "p1-b2", index: 0 },
+  kind: "limit" as const,
+  reason: "实验条件限制结论的适用范围。",
+};
+it("opens a link on demand, swaps its focus and reveals the exact source excerpt", async () => {
+  fixture.translations.push({
+    blockId: "p1-b2",
+    sourceHash: "hash2",
+    status: "complete",
+    sentences: [
+      { source: "A second paragraph.", target: "第二段。" },
+      { source: "Some other text.", target: "其他内容。" },
+    ],
+  });
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce(linkedBranches);
+  vi.mocked(api.readingLinks)
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce([linkedPair]);
+  await renderFoldablePaper();
+  await act(async () =>
+    fixture.push!({ event: "snapshot", data: [...fixture.translations] }),
+  );
+  await click("思维导图");
+  expect(api.readingLinks).not.toHaveBeenCalled();
+  await click("证据链");
+  expect(api.readingLinks).toHaveBeenCalledTimes(1);
+  expect(api.readingLinks).toHaveBeenCalledWith(
+    "doc",
+    "zh",
+    expect.any(AbortSignal),
+    false,
+  );
+  await click("生成证据链");
+  expect(api.readingLinks).toHaveBeenLastCalledWith(
+    "doc",
+    "zh",
+    expect.any(AbortSignal),
+    true,
+  );
+  expect(host.querySelector(".chain-reason")?.textContent).toContain(
+    linkedPair.reason,
+  );
+  const quotes = () =>
+    Array.from(
+      host.querySelectorAll(".chain-quotes blockquote"),
+      (el) => el.textContent,
+    );
+  expect(quotes()).toEqual(["Second sentence.", "Some other text."]);
+  await click("查看译文");
+  expect(quotes()).toEqual(["第二句。", "其他内容。"]);
+  await click("查看原句");
+  expect(host.querySelector(".chain-peer")?.getAttribute("aria-label")).toBe(
+    "设置 限制 结论",
+  );
+  await click("以另一端为中心");
+  expect(host.querySelector(".chain-focus")?.textContent).toContain("实验结论");
+  expect(host.querySelector(".chain-peer")?.getAttribute("aria-label")).toBe(
+    "设置 限制 结论",
+  );
+  expect(quotes()).toEqual(["Second sentence.", "Some other text."]);
+  await act(async () =>
+    host
+      .querySelectorAll<HTMLButtonElement>(".chain-citation button")[1]
+      .click(),
+  );
+  expect(
+    host
+      .querySelector("[data-map-destination]")
+      ?.getAttribute("data-reflow-block"),
+  ).toBe("p1-b2");
+  expect(host.querySelector("[data-link-quote]")?.textContent?.trim()).toBe(
+    "Some other text.",
+  );
+  expect(api.readingLinks).toHaveBeenCalledTimes(2);
+});
+
+it("rejects stale link anchors and aborts generation when leaving the chain", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce(linkedBranches);
+  vi.mocked(api.readingLinks)
+    .mockResolvedValueOnce([
+      { ...linkedPair, to: { blockId: "p1-b2", index: 55 } },
+    ])
+    .mockResolvedValueOnce(null)
+    .mockImplementationOnce(() => new Promise(() => {}));
+  await renderFoldablePaper();
+  await click("思维导图");
+  await click("证据链");
+  expect(host.querySelector(".map-prompt")?.textContent).toContain("已变更");
+  expect(host.querySelector(".chain-peer")).toBeNull();
+  await click("结构导图");
+  await click("证据链");
+  await click("生成证据链");
+  await click("智能导图");
+  expect(vi.mocked(api.readingLinks).mock.calls[2][2].aborted).toBe(true);
+  expect(host.querySelector(".map-claim")?.textContent).toContain("实验条件");
+});
+
+it("moves through all cached links and returns to the selected map point", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    ...allInsights,
+    {
+      ...levelExample,
+      blockId: "p1-b3",
+      source: "More evidence 3.",
+      evidence: ["More evidence 3."],
+    },
+  ]);
+  vi.mocked(api.readingMap).mockResolvedValueOnce([
+    ...linkedBranches,
+    {
+      title: "补充实验",
+      points: [{ title: "消融", summary: "消融结果", sources: ["p1-b3"] }],
+    },
+  ]);
+  vi.mocked(api.readingLinks).mockResolvedValueOnce([
+    linkedPair,
+    {
+      ...linkedPair,
+      from: { blockId: "p1-b3", index: 0 },
+      kind: "support",
+      reason: "复现结果",
+    },
+  ]);
+  await renderFoldablePaper([], "levels", 1);
+  await click("思维导图");
+  await click("证据链");
+  expect(host.querySelectorAll(".chain-peer")).toHaveLength(2);
+  await click("下一条关联");
+  expect(host.querySelector(".chain-reason")?.textContent).toContain(
+    "复现结果",
+  );
+  await click("以另一端为中心");
+  await click("在智能导图中查看");
+  expect(host.querySelector(".map-claim")?.textContent).toContain("消融结果");
+  expect(api.readingLinks).toHaveBeenCalledTimes(1);
 });
 
 it("remembers the selected argument independently of the current reading location", async () => {

@@ -52,7 +52,13 @@ import {
   withoutPreprintStamp,
   type Detail,
 } from "./reading-levels";
-import { mapText, TopicMap, type TopicPosition } from "./TopicMap";
+import {
+  mapText,
+  TopicMap,
+  type MapMode,
+  type TopicPosition,
+} from "./TopicMap";
+import { EvidenceChain, type LinkPosition } from "./EvidenceChain";
 import { useReadingLevels } from "./useReadingLevels";
 import { prepareLevelChange, stopLevelMotion } from "./level-motion";
 import "./reading-levels.css";
@@ -183,7 +189,10 @@ export function PaperLevelsView({
   const { extras } = levels;
   const mapPosition = useRef<TopicPosition>(undefined);
   const smartPosition = useRef<TopicPosition>(undefined);
-  const [smart, setSmart] = useState(false);
+  const [mode, setMode] = useState<MapMode>("structure");
+  const smart = mode !== "structure";
+  const linkPosition = useRef<LinkPosition>(undefined);
+  const [evidenceIndex, setEvidenceIndex] = useState<number>();
   const [entry, setEntry] = useState<string>();
   const [fromMap, setFromMap] = useState<PDFBlock>();
   useEffect(() => {
@@ -194,7 +203,8 @@ export function PaperLevelsView({
   useLayoutEffect(() => {
     mapPosition.current = undefined;
     smartPosition.current = undefined;
-    setSmart(false);
+    setMode("structure");
+    linkPosition.current = undefined;
     setEntry(undefined);
   }, [documentId, revision, primary]);
   useEffect(() => {
@@ -235,6 +245,17 @@ export function PaperLevelsView({
   const change = (next: Detail) => {
     if (levels.detail !== next) transition(pane, () => levels.change(next));
   };
+  const visitSource = (block: PDFBlock, index?: number) => {
+    flushSync(() => {
+      setMapOpen(false);
+      levels.change("key");
+      if (index !== undefined) setOriginal(false);
+      setEvidenceIndex(index);
+      setFromMap(block);
+    });
+    visitBlock(block);
+  };
+  const hasMap = levels.map.branches.length > 0;
   return (
     <>
       {mapOpen &&
@@ -242,17 +263,37 @@ export function PaperLevelsView({
         toolbar?.parentElement &&
         createPortal(
           <TopicMap
-            key={
-              smart
-                ? levels.map.branches.length
-                  ? "smart"
-                  : "prepare"
-                : "structure"
-            }
+            key={smart && !hasMap ? "prepare" : mode}
             branches={smart ? levels.map.branches : undefined}
-            onMode={setSmart}
+            mode={mode}
+            hasLinksTab={hasMap}
+            onMode={(next, focus) => {
+              if (next === "links" && focus) linkPosition.current = { focus };
+              setMode(next);
+            }}
             entry={smart ? entry : undefined}
-            prompt={smart && <SmartMapPrompt levels={levels} />}
+            prompt={
+              mode === "links" && hasMap ? (
+                <EvidenceChain
+                  key={documentId + "|" + primary + "|" + revision}
+                  documentId={documentId}
+                  lang={primary}
+                  blocks={blocks}
+                  branches={levels.map.branches}
+                  saved={levels.saved}
+                  translations={translations}
+                  position={linkPosition}
+                  onVisit={visitSource}
+                  onExplore={(id) => {
+                    smartPosition.current = undefined;
+                    setEntry(id);
+                    setMode("smart");
+                  }}
+                />
+              ) : (
+                smart && <SmartMapPrompt levels={levels} />
+              )
+            }
             blocks={blocks}
             title={title}
             outline={outline}
@@ -265,14 +306,7 @@ export function PaperLevelsView({
             position={smart ? smartPosition : mapPosition}
             aiAction={aiAction}
             onClose={closeMap}
-            onVisit={(block) => {
-              flushSync(() => {
-                setMapOpen(false);
-                levels.change("key");
-                setFromMap(block);
-              });
-              visitBlock(block);
-            }}
+            onVisit={visitSource}
           />,
           toolbar.parentElement,
         )}
@@ -285,7 +319,7 @@ export function PaperLevelsView({
                 ? (blockId) => {
                     smartPosition.current = undefined;
                     setEntry(blockId);
-                    setSmart(true);
+                    setMode("smart");
                     setMapOpen(true);
                   }
                 : undefined
@@ -422,6 +456,9 @@ export function PaperLevelsView({
                 <div className="translation-body">
                   {p && !hit ? (
                     <FoldedParagraph
+                      evidenceIndex={
+                        fromMap === block ? evidenceIndex : undefined
+                      }
                       jump={
                         fromMap === block
                           ? fromMap
@@ -796,6 +833,7 @@ function ReadingLevels({
 }
 
 function FoldedParagraph({
+  evidenceIndex,
   paragraph,
   detail,
   ai,
@@ -806,6 +844,7 @@ function FoldedParagraph({
   missing,
   jump,
 }: {
+  evidenceIndex?: number;
   jump?: object;
   paragraph: ReadingLevelParagraph;
   missing: boolean;
@@ -816,15 +855,18 @@ function FoldedParagraph({
   children: ReactNode;
   pane: Pane;
 }) {
-  const [view, setView] = useState<"closed" | "quotes" | "full">("closed");
+  const initial = evidenceIndex !== undefined ? "quotes" : "closed";
+  const [view, setView] = useState<"closed" | "quotes" | "full">(initial);
+  const stateKey = detail + String(!!translation) + String(missing);
+  const [openedAt, setOpenedAt] = useState(stateKey);
   const [lastJump, setLastJump] = useState(jump);
   if (lastJump !== jump) {
     setLastJump(jump);
-    if (jump) setView("closed");
-  }
-  const stateKey = detail + String(!!translation) + String(missing);
-  const [openedAt, setOpenedAt] = useState(stateKey);
-  if (openedAt !== stateKey && view !== "closed") setView("closed");
+    if (jump) {
+      setOpenedAt(stateKey);
+      setView(initial);
+    }
+  } else if (openedAt !== stateKey && view !== "closed") setView("closed");
   const { evidence, point, subject, role, excerpts } = useMemo(
     () => paragraphInsight(paragraph.sentences, translation, ai),
     [ai, paragraph, translation],
@@ -971,7 +1013,9 @@ function FoldedParagraph({
           <div className="level-origin">{sourceLabel}</div>
           <div className="reflow-source" data-reflow-source={paragraph.blockId}>
             {evidence.map((q, i) => (
-              <div key={i}>{render(q)} </div>
+              <div key={i} data-link-quote={i === evidenceIndex || undefined}>
+                {render(q)}{" "}
+              </div>
             ))}
           </div>
         </div>
