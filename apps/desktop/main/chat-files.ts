@@ -88,6 +88,14 @@ export function chatFileRegistry(
         .catch(() => {});
       await saving;
     },
+    /** Whether an original file was recorded for each ID; nothing is read. */
+    async known(input: unknown) {
+      const ids: unknown[] = Array.isArray(input) ? input.slice(0, 64) : [];
+      const map = await load();
+      return ids.map(
+        (id) => typeof id === "string" && attachmentId.test(id) && map.has(id),
+      );
+    },
     async open(id: unknown) {
       const path =
         typeof id === "string" && attachmentId.test(id)

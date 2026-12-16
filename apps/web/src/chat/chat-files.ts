@@ -23,20 +23,49 @@ const rejectFile = (message: string) =>
 // Undefined outside the browser, as in unit tests.
 const desktop = () =>
   typeof window === "undefined" ? undefined : window.neoreadDesktop;
-// Files the desktop app cannot open: pasted images have no path on disk.
-const pathless = new Set<string>();
+// Whether the desktop app recorded an original file for each attachment ID.
+// Pasted images have no path on disk; messages from another device or from
+// before this feature have no record either.
+const openable = new Map<string, boolean>();
+const asked = new Set<string>();
+const listeners = new Set<() => void>();
+let version = 0;
+function markOpenable(ids: string[], value: boolean) {
+  for (const id of ids) openable.set(id, value);
+  version++;
+  for (const listener of listeners) listener();
+}
+export const chatFileStore = {
+  subscribe: (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+  version: () => version,
+  /** Asks the desktop app once about IDs this window has not seen. */
+  load: (ids: string[]) => {
+    const known = desktop()?.chatFilesKnown;
+    const unknown = ids.filter((id) => !openable.has(id) && !asked.has(id));
+    if (!known || !unknown.length) return;
+    for (const id of unknown) asked.add(id);
+    void known(unknown).then(
+      (result) =>
+        markOpenable(
+          unknown.filter((_, index) => result[index]),
+          true,
+        ),
+      () => {},
+    );
+  },
+  canOpen: (id: string) => openable.get(id) === true,
+};
 
-function rememberLocalFile(ids: string[], file: File) {
+async function rememberLocalFile(ids: string[], file: File) {
   const app = desktop();
   if (!app?.rememberChatFile) return;
-  if (app.chatFileHasPath?.(file))
-    void app.rememberChatFile(ids, file).catch(() => {});
-  else for (const id of ids) pathless.add(id);
+  if (!app.chatFileHasPath?.(file)) return markOpenable(ids, false);
+  await app.rememberChatFile(ids, file);
+  markOpenable(ids, true);
 }
-
-/** Whether the desktop app can try to open this attachment's original file. */
-export const canOpenChatFile = (id: string) =>
-  !!desktop()?.openChatFile && !pathless.has(id);
 
 export function openChatFile(id: string) {
   void desktop()
@@ -95,7 +124,7 @@ export function chatFileInput(
       if (!image && ext !== "pdf" && file.size > maxContext)
         return rejectFile(contextLimit());
       const id = "local-" + randomUUID();
-      rememberLocalFile([id], file);
+      void rememberLocalFile([id], file).catch(() => {});
       next.push({
         id,
         page: 0,
@@ -233,7 +262,7 @@ export async function prepareChatFiles(files: ChatFile[], context = "") {
       prepared.map(async (item, index) => {
         const original = files.find((draft) => draft.id === item.id)?.file;
         if (original)
-          rememberLocalFile(
+          await rememberLocalFile(
             [item.id, await chatUploadId(index, item.file.name, item.file)],
             original,
           );

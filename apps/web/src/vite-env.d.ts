@@ -67,6 +67,7 @@ interface Window {
     openDocumentFile: (id: string, type: "pdf" | "epub") => Promise<void>;
     chatFileHasPath?: (file: File) => boolean;
     rememberChatFile?: (ids: string[], file: File) => Promise<void>;
+    chatFilesKnown?: (ids: string[]) => Promise<boolean[]>;
     openChatFile?: (id: string) => Promise<void>;
     openExternal: (url: string) => Promise<void>;
     focusWindow?: () => Promise<void>;

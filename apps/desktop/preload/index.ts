@@ -69,8 +69,7 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
             null,
             result?.noteSaveDiscarded === true,
           ),
-        (error) =>
-          ipcRenderer.send("neoread:flushed", flushErrorDetail(error)),
+        (error) => ipcRenderer.send("neoread:flushed", flushErrorDetail(error)),
       );
     };
     ipcRenderer.on("neoread:flush", listener);
@@ -135,6 +134,8 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
       ? ipcRenderer.invoke("neoread:chat-file-remember", ids, path)
       : Promise.resolve();
   },
+  chatFilesKnown: (ids: string[]): Promise<boolean[]> =>
+    ipcRenderer.invoke("neoread:chat-file-known", ids),
   openChatFile: (id: string) => proxyRequest("neoread:chat-file-open", id),
   openExternal: (url: string) =>
     ipcRenderer.invoke("neoread:open-external", url),

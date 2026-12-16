@@ -1258,6 +1258,14 @@ app
         await chatFiles.remember(ids, path);
       },
     );
+    ipcMain.handle("neoread:chat-file-known", async (event, ids: unknown) => {
+      if (
+        event.sender !== window?.webContents ||
+        event.senderFrame !== window.webContents.mainFrame
+      )
+        throw new Error("Invalid sender");
+      return chatFiles.known(ids);
+    });
     ipcMain.handle("neoread:chat-file-open", async (event, id: unknown) => {
       if (
         event.sender !== window?.webContents ||

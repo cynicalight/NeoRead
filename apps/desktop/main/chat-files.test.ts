@@ -32,6 +32,12 @@ it("opens remembered attachments, including paths with spaces and Chinese", asyn
   const restarted = chatFileRegistry(store, open);
   await restarted.open("local-def");
   expect(open).toHaveBeenCalledWith(file);
+  expect(await restarted.known(["local-abc", "local-zzz", "../x", 1])).toEqual([
+    true,
+    false,
+    false,
+    false,
+  ]);
 });
 
 it("explains missing, unknown and failed attachments", async () => {
