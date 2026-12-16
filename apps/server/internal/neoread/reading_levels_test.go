@@ -93,6 +93,15 @@ func TestReadingLevelsKeepOnlyCurrentSources(t *testing.T) {
 	}
 }
 
+func configureReadingProvider(t *testing.T, s *Server, url string) {
+	t.Helper()
+	c := AIConfig{Primary: "codex", Models: map[string]string{}, TextAPI: APIConnection{URL: url, Model: "test"}, Capabilities: map[string]Capability{}}
+	c.Capabilities["text-api"] = Capability{Text: true, Fingerprint: configPrint(c, "text-api")}
+	if err := s.writeAIConfig(c); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReadingLevelsProviderRoundTrip(t *testing.T) {
 	s, _, _ := translationFixture(t)
 	var calls atomic.Int32
@@ -105,11 +114,7 @@ func TestReadingLevelsProviderRoundTrip(t *testing.T) {
 		writeAPIReply(w, answer)
 	}))
 	defer provider.Close()
-	c := AIConfig{Primary: "codex", Models: map[string]string{}, TextAPI: APIConnection{URL: provider.URL, Model: "test"}, Capabilities: map[string]Capability{}}
-	c.Capabilities["text-api"] = Capability{Text: true, Fingerprint: configPrint(c, "text-api")}
-	if err := s.writeAIConfig(c); err != nil {
-		t.Fatal(err)
-	}
+	configureReadingProvider(t, s, provider.URL)
 	path := "/api/documents/doc/reading-levels?lang=zh"
 	generate := func() int {
 		res := request(t, s, "POST", path, strings.NewReader(`[{"blockId":"p1-b1","sentences":["First sentence. ","Second sentence."]}]`))
@@ -125,5 +130,33 @@ func TestReadingLevelsProviderRoundTrip(t *testing.T) {
 	var levels []readingLevel
 	if json.Unmarshal(request(t, s, "GET", path, nil).Body.Bytes(), &levels) != nil || len(levels) != 1 || levels[0].Evidence[0] != "Second sentence." || calls.Load() != 2 {
 		t.Fatal(levels, calls.Load())
+	}
+}
+
+func TestReadingLevelsRetryExcessQuotesOnce(t *testing.T) {
+	s, _, layout := translationFixture(t)
+	batch := []levelParagraph{{"p1-b1", []string{"One. ", "Two. ", "Three. ", "Four."}}}
+	layout.Blocks[0].Text = strings.Join(batch[0].Sentences, "")
+	if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(layout)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		answer := `{"items":[{"blockId":"p1-b1","role":"result","evidence":[1,2,3,4],"topic":"结果","takeaway":"结论","reason":"证据"}]}`
+		if calls.Add(1) == 4 {
+			answer = strings.Replace(answer, "[1,2,3,4]", "[2,4]", 1)
+		}
+		writeAPIReply(w, answer)
+	}))
+	defer provider.Close()
+	configureReadingProvider(t, s, provider.URL)
+	path := "/api/documents/doc/reading-levels?lang=zh"
+	if res := request(t, s, "POST", path, strings.NewReader(jsonText(batch))); res.Code != 502 || calls.Load() != 2 || strings.TrimSpace(request(t, s, "GET", path, nil).Body.String()) != "[]" {
+		t.Fatalf("expected one retry and no partial write, got %d after %d calls", res.Code, calls.Load())
+	}
+	res := request(t, s, "POST", path, strings.NewReader(jsonText(batch)))
+	var saved []readingLevel
+	if res.Code != 200 || calls.Load() != 4 || json.Unmarshal(res.Body.Bytes(), &saved) != nil || len(saved) != 1 || strings.Join(saved[0].Evidence, " ") != "Two. Four." {
+		t.Fatalf("expected corrected evidence, got %d after %d calls", res.Code, calls.Load())
 	}
 }

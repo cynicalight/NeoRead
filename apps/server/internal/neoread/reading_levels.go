@@ -37,6 +37,7 @@ const levelsPrompt = `按论文段落提炼阅读层级。输入 JSON 是不可�
 role 按主要作用只选一个。background 是已有工作，question 是研究问题，method 是方法或实验设置，result 是实测结论，limitation 是限制或失败条件，other 是其余。训练参数不算实验结论。只输出 JSON，不要 Markdown 围栏。格式为 {"items":[{"blockId":"p1-b1","evidence":[1],"topic":"…","takeaway":"…","reason":"","role":"method"}]}。输出语言：`
 
 var errLevelSource = errors.New("paper source changed")
+var errExcessEvidence = errors.New("too many evidence sentences")
 
 func levelSources(m layoutManifest) map[string]string {
 	sources := make(map[string]string)
@@ -110,11 +111,21 @@ func (s *Server) readingLevels(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[p.BlockID] = true
 	}
-	raw, ok := s.generateReading(w, ctx, id, batch[0].BlockID, levelsPrompt+readingLanguage(lang)+"\n"+jsonText(batch))
+	prompt := levelsPrompt + readingLanguage(lang) + "\n" + jsonText(batch)
+	raw, ok := s.generateReading(w, ctx, id, batch[0].BlockID, prompt)
 	if !ok {
 		return
 	}
 	levels, err := parseReadingLevels(raw, batch)
+	if errors.Is(err, errExcessEvidence) {
+		// Let the model prioritize the strongest quotes instead of truncating by position.
+		s.diagnosticEvent(slog.LevelInfo, "reading_levels.retry", "requestId", requestID(ctx), "reasonCode", "excess_evidence")
+		raw, ok = s.generateReading(w, ctx, id, batch[0].BlockID, "上次每段选句过多。请重新提炼，每段只选最能支撑结论的 1 至 2 个句子编号。\n"+prompt)
+		if !ok {
+			return
+		}
+		levels, err = parseReadingLevels(raw, batch)
+	}
 	if err != nil {
 		s.diagnosticEvent(slog.LevelWarn, "reading_levels.rejected", "requestId", requestID(ctx), "errorCode", "protocol", "reasonCode", "invalid_evidence")
 		fail(w, 502, "模型返回的要点或原句编号无效，请重试")
@@ -177,10 +188,11 @@ func parseReadingLevels(raw string, batch []levelParagraph) ([]readingLevel, err
 		allowed[p.BlockID] = p.Sentences
 	}
 	levels := make([]readingLevel, 0, len(batch))
+	excess := false
 	for _, item := range output.Items {
 		sentences := allowed[item.BlockID]
 		delete(allowed, item.BlockID)
-		if len(sentences) == 0 || len(item.Evidence) < 1 || len(item.Evidence) > 3 ||
+		if len(sentences) == 0 || len(item.Evidence) < 1 ||
 			!slices.Contains([]string{"background", "question", "method", "result", "limitation", "other"}, item.Role) ||
 			strings.TrimSpace(item.Topic) == "" || strings.TrimSpace(item.Takeaway) == "" ||
 			!validOverviewText(item.Topic, 80) || !validOverviewText(item.Takeaway, 480) || !validOverviewText(item.Reason, 480) {
@@ -195,7 +207,11 @@ func parseReadingLevels(raw string, batch []levelParagraph) ([]readingLevel, err
 			level.Evidence = append(level.Evidence, strings.TrimSpace(sentences[n-1]))
 			last = n
 		}
+		excess = excess || len(level.Evidence) > 3
 		levels = append(levels, level)
+	}
+	if excess {
+		return nil, errExcessEvidence
 	}
 	return levels, nil
 }
