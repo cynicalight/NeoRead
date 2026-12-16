@@ -876,7 +876,8 @@ export const api = {
     annotation: Pick<
       Annotation,
       "kind" | "location" | "quote" | "note" | "color"
-    >,
+    > &
+      Pick<Partial<Annotation>, "answerId">,
   ) =>
     annotationRequest<components["schemas"]["SavedAnnotation"]>(
       `/api/documents/${id}/annotations`,
@@ -899,6 +900,8 @@ export const api = {
     patch: {
       note?: string;
       answerId?: string;
+      /** Appends a chat answer to the note once; not with note or answerId. */
+      appendAnswer?: { id: string; text: string };
       resolved?: boolean;
       color?: string;
       tags?: string[];

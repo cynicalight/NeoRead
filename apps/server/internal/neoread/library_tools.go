@@ -910,7 +910,8 @@ func (c *chatInput) libraryAnnotations(ctx context.Context, raw json.RawMessage,
 		value := item{Annotation: a}
 		value.Quote, value.Note = documentExcerpt(a.Quote, 1000), documentExcerpt(a.Note, 1500)
 		value.Location = json.RawMessage(jsonText(compactDocumentLocation(a.Location)))
-		if a.AnswerID != "" {
+		// A note saved from a chat answer already holds that answer.
+		if a.AnswerID != "" && a.Kind == "question" {
 			var answer string
 			err := store.DB.QueryRowContext(ctx, "SELECT COALESCE(json_extract(body,'$.content'),'') FROM messages WHERE id=? AND document_id=? AND json_extract(body,'$.role')='assistant'", a.AnswerID, d.ID).Scan(&answer)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {

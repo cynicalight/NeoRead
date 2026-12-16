@@ -495,7 +495,8 @@ func runAnnotations(c *client, f *options, args []string, out io.Writer) error {
 	for _, a := range all {
 		if f.kind == "" || a.Kind == f.kind {
 			list = append(list, a)
-			answers = answers || a.AnswerID != ""
+			// A note saved from a chat answer already holds that answer.
+			answers = answers || (a.AnswerID != "" && a.Kind == "question")
 		}
 	}
 	if answers {
@@ -511,7 +512,9 @@ func runAnnotations(c *client, f *options, args []string, out io.Writer) error {
 			content[m.ID] = m.Content
 		}
 		for i := range list {
-			list[i].Answer = content[list[i].AnswerID]
+			if list[i].Kind == "question" {
+				list[i].Answer = content[list[i].AnswerID]
+			}
 		}
 	}
 	if f.json {

@@ -51,6 +51,8 @@ type Annotation struct {
 	// AnswerID links a question to the chat message that answers it.
 	AnswerID string `json:"answerId,omitempty"`
 	Resolved bool   `json:"resolved,omitempty"`
+	// AnswerIDs are the chat answers appended to the note, each at most once.
+	AnswerIDs []string `json:"answerIds,omitempty"`
 	// Tags are the reader's own labels for filtering annotations.
 	Tags []string `json:"tags,omitempty"`
 	// Card is where the always-shown note card sits, stored as sent so every

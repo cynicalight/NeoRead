@@ -29,6 +29,16 @@ const panels = vi.hoisted(() => ({
 
 vi.mock("@neoread/api", () => ({
   randomUUID: () => crypto.randomUUID(),
+  RequestError: class extends Error {
+    constructor(
+      message: string,
+      readonly code?: string,
+      readonly pages?: number,
+      readonly status?: number,
+    ) {
+      super(message);
+    }
+  },
   api: {
     aiConfig: vi.fn(async () => ({
       primary: "",
@@ -37,6 +47,8 @@ vi.mock("@neoread/api", () => ({
     })),
     recoverAnnotations: vi.fn(async () => ({ checked: true })),
     annotations: vi.fn(async () => []),
+    annotate: vi.fn(),
+    updateAnnotation: vi.fn(),
     annotationStream: vi.fn(async (_id, signal, callback) => {
       callback("revision");
       await new Promise<void>((resolve) =>
@@ -533,4 +545,254 @@ it("asks about a saved annotation like a selection, and quotes it without asking
   );
   expectDraftUnchanged(draftedQuote.text + shortcutAnnotation.quote);
   resetShortcutMocks();
+});
+
+it.each([true, false])(
+  "focuses the question box after quoting a selection (Agent panel open: %s)",
+  async (assistantOpen) => {
+    const theme = {
+      ...defaultTheme,
+      readerLayout: { ...defaultTheme.readerLayout, assistantOpen },
+    };
+    await act(async () => render(0, theme));
+    const selection: ReaderSelection = {
+      text: "quoted passage",
+      location: { type: "pdf", page: 1 },
+      anchor: { x: 100, top: 100, bottom: 120 },
+    };
+    await act(async () => panels.reader!.events.selection(selection));
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="加入对话"]')!.click(),
+    );
+    await act(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    const input = panels.composer?.inputRef.current;
+    expect(input).toBeTruthy();
+    expect(document.activeElement).toBe(input);
+    expect(host.querySelector(".quote-chips")?.textContent).toBe(selection.text);
+  },
+);
+
+it("saves a quoted answer as one note, then jumps to it instead of saving again", async () => {
+  const noteDoc = paper({ id: "answer-note-doc" });
+  const location = { type: "pdf" as const, page: 2 };
+  vi.mocked(api.chatSessions).mockResolvedValue([
+    {
+      id: "notes",
+      documentId: noteDoc.id,
+      provider: "codex",
+      title: "",
+      createdAt: "now",
+      updatedAt: "now",
+    },
+  ]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([
+    {
+      id: "question",
+      documentId: noteDoc.id,
+      sessionId: "notes",
+      role: "user",
+      content: "Why?",
+      createdAt: "now",
+      references: [{ kind: "selection", text: "quoted passage", location }],
+    },
+    {
+      id: "answer",
+      documentId: noteDoc.id,
+      sessionId: "notes",
+      role: "assistant",
+      content: "Because.",
+      createdAt: "now",
+    },
+  ]);
+  let loaded!: () => void;
+  vi.mocked(api.annotations).mockImplementationOnce(
+    () => new Promise((resolve) => (loaded = () => resolve([]))),
+  );
+  let saved!: (value: unknown) => void;
+  vi.mocked(api.annotate)
+    .mockRejectedValueOnce(new Error("save failed"))
+    .mockImplementationOnce(
+      (_id, input) =>
+        new Promise((resolve) => {
+          saved = () =>
+            resolve({
+              ...input,
+              id: "note",
+              documentId: noteDoc.id,
+              createdAt: "now",
+            });
+        }),
+    );
+  await act(async () => render(0, defaultTheme, noteDoc));
+  const jump = vi.fn(async () => {});
+  await act(async () =>
+    panels.reader!.onReady(
+      { goTo: jump, jumpToAnnotation: jump } as never,
+      [],
+    ),
+  );
+  const noteButton = () =>
+    host.querySelector<HTMLButtonElement>(".chat-annotate-button")!;
+  // Until saved notes load, an existing note for this answer is unknown.
+  expect(noteButton().disabled).toBe(true);
+  await act(async () => loaded());
+  expect(noteButton().disabled).toBe(false);
+  expect(noteButton().getAttribute("aria-label")).toBe("记为批注");
+
+  // A failed save leaves the button ready to retry.
+  await act(async () => noteButton().click());
+  expect(noteButton().disabled).toBe(false);
+  expect(noteButton().getAttribute("aria-label")).toBe("记为批注");
+
+  await act(async () => noteButton().click());
+  // While the note is being saved, another click does not save it again.
+  expect(noteButton().disabled).toBe(true);
+  await act(async () => noteButton().click());
+  expect(api.annotate).toHaveBeenCalledTimes(2);
+  expect(api.annotate).toHaveBeenLastCalledWith(noteDoc.id, {
+    kind: "note",
+    location,
+    quote: "quoted passage",
+    note: "**Q**: Why?\n\n**A**: Because.",
+    color: expect.any(String),
+    answerId: "answer",
+  });
+  await act(async () => saved(undefined));
+  expect(noteButton().getAttribute("aria-label")).toBe("查看批注");
+  await act(async () => noteButton().click());
+  expect(api.annotate).toHaveBeenCalledTimes(2);
+  expect(jump).toHaveBeenCalledWith(location);
+});
+
+it("appends answers asked from a saved annotation to its note", async () => {
+  const noteDoc = paper({ id: "annotation-question-doc" });
+  const location = { type: "pdf" as const, page: 2 };
+  const message = (id: string, extra: Record<string, unknown>) => ({
+    id,
+    documentId: noteDoc.id,
+    sessionId: "notes",
+    createdAt: "now",
+    ...extra,
+  });
+  const fromAnnotation = (id: string, annotationId: string) =>
+    message(id, {
+      role: "user",
+      content: "解释一下这段内容。",
+      references: [
+        { kind: "selection", text: "noted", location, annotationId },
+      ],
+    });
+  vi.mocked(api.chatSessions).mockResolvedValue([
+    {
+      id: "notes",
+      documentId: noteDoc.id,
+      provider: "codex",
+      title: "",
+      createdAt: "now",
+      updatedAt: "now",
+    },
+  ]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([
+    // Asked AI from a highlight's popover.
+    fromAnnotation("from-highlight", "highlight"),
+    message("from-highlight-answer", {
+      role: "assistant",
+      content: "Noted answer.",
+    }),
+    // Quoted from a highlight that another window has since deleted.
+    fromAnnotation("from-deleted", "deleted"),
+    message("from-deleted-answer", { role: "assistant", content: "Gone." }),
+    // Answered a reading question, saved before quotes recorded their origin.
+    message("question", {
+      role: "user",
+      content: "回答一下我阅读时的这个问题：Why?",
+      references: [{ kind: "selection", text: "asked", location }],
+    }),
+    message("question-answer", { role: "assistant", content: "Because." }),
+  ] as never);
+  const mark = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    documentId: noteDoc.id,
+    kind: "highlight",
+    location,
+    quote: "noted",
+    note: "",
+    color: "#e6b94c",
+    createdAt: "now",
+    ...extra,
+  });
+  vi.mocked(api.annotations).mockResolvedValueOnce([
+    // Appended before, but an edit elsewhere replaced the text since.
+    mark("highlight", {
+      note: "Rewritten.",
+      answerIds: ["from-highlight-answer"],
+    }),
+    mark("deleted"),
+    mark("question-note", {
+      kind: "question",
+      quote: "asked",
+      note: "Why?",
+      answerId: "question-answer",
+    }),
+  ] as never);
+  const { RequestError } = await import("@neoread/api");
+  vi.mocked(api.updateAnnotation).mockImplementation(
+    async (_doc, annotation, patch) => {
+      if (annotation === "deleted")
+        throw new RequestError("标注不存在", undefined, undefined, 404);
+      return mark(annotation, {
+        note: patch.appendAnswer!.text,
+        answerIds: [patch.appendAnswer!.id],
+      }) as never;
+    },
+  );
+  vi.mocked(api.annotate).mockImplementation(
+    async (_doc, input) => ({
+      ...input,
+      id: "new-note",
+      documentId: noteDoc.id,
+      createdAt: "now",
+    }),
+  );
+  await act(async () => render(0, defaultTheme, noteDoc));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const button = (id: string) =>
+    host.querySelector<HTMLButtonElement>(
+      `[data-message-id="${id}"] .chat-annotate-button`,
+    );
+  // A reading question's answer already belongs to that question.
+  expect(button("question-answer")).toBeNull();
+  expect(button("from-highlight-answer")?.getAttribute("aria-label")).toBe(
+    "记为批注",
+  );
+
+  await act(async () => button("from-highlight-answer")!.click());
+  expect(api.updateAnnotation).toHaveBeenCalledWith(noteDoc.id, "highlight", {
+    appendAnswer: {
+      id: "from-highlight-answer",
+      text: "**Q**: 解释一下这段内容。\n\n**A**: Noted answer.",
+    },
+  });
+  expect(api.annotate).not.toHaveBeenCalled();
+  expect(button("from-highlight-answer")?.getAttribute("aria-label")).toBe(
+    "查看批注",
+  );
+
+  // The deleted highlight's answer becomes a new note on the same text.
+  await act(async () => button("from-deleted-answer")!.click());
+  expect(api.annotate).toHaveBeenCalledWith(noteDoc.id, {
+    kind: "note",
+    location,
+    quote: "noted",
+    note: "**Q**: 解释一下这段内容。\n\n**A**: Gone.",
+    color: expect.any(String),
+    answerId: "from-deleted-answer",
+  });
+  expect(button("from-deleted-answer")?.getAttribute("aria-label")).toBe(
+    "查看批注",
+  );
 });

@@ -1,22 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, Copy, RotateCcw } from "lucide-react";
+import { Check, Copy, RotateCcw, StickyNote } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import { locale, t } from "../i18n";
 import { copyText } from "./clipboard";
 
+// Questions and answers share one 12-hour time without date, e.g. "3:42 PM".
 const messageTimeFormat = new Intl.DateTimeFormat("en", {
   hour: "numeric",
   minute: "2-digit",
   hour12: true,
 });
-const userTimeFormat = new Intl.DateTimeFormat("zh-CN", {
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-// Chinese keeps the 24-hour clock on questions; English uses one 12-hour style.
-const timeFormat = (userMessage: boolean) =>
-  userMessage && locale() === "zh-CN" ? userTimeFormat : messageTimeFormat;
 export const COPIED_HOLD_MS = 3000;
 
 /** Copy, optional regenerate and time row. Only answers hide after the copy confirmation. */
@@ -26,6 +19,7 @@ export function AnswerActions({
   userMessage = false,
   onRegenerate,
   regenerateDisabled = false,
+  annotation,
   status,
 }: {
   content: string;
@@ -33,6 +27,8 @@ export function AnswerActions({
   userMessage?: boolean;
   onRegenerate?: () => void;
   regenerateDisabled?: boolean;
+  /** Saves a quoted question and this answer as a note, or shows the saved one. */
+  annotation?: { saved: boolean; busy?: boolean; onClick: () => void };
   /** Failure or recovery text shown after the buttons; keeps the row visible. */
   status?: ReactNode;
 }) {
@@ -65,7 +61,7 @@ export function AnswerActions({
       dateTime={timestamp.toISOString()}
       title={timestamp.toLocaleString(locale())}
     >
-      {timeFormat(userMessage).format(timestamp)}
+      {messageTimeFormat.format(timestamp)}
     </time>
   );
   return (
@@ -99,6 +95,19 @@ export function AnswerActions({
           ) : (
             <Copy aria-hidden="true" />
           )}
+        </Button>
+      )}
+      {annotation && (
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label={annotation.saved ? t("查看批注") : t("记为批注")}
+          title={annotation.saved ? t("查看批注") : t("记为批注")}
+          className="chat-annotate-button"
+          disabled={annotation.busy}
+          onClick={annotation.onClick}
+        >
+          <StickyNote aria-hidden="true" />
         </Button>
       )}
       {onRegenerate && (
