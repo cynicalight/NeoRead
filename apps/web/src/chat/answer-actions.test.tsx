@@ -57,7 +57,7 @@ it("keeps the copy icon when copying fails", async () => {
   expect(button().getAttribute("aria-label")).toBe("复制回答");
 });
 
-it("shows the turn total and distinguishes zero cache hits from missing metrics", async () => {
+it("shows the turn total on one line without a cache hit rate", async () => {
   const usage = {
     inputTokens: 100,
     outputTokens: 50,
@@ -77,14 +77,17 @@ it("shows the turn total and distinguishes zero cache hits from missing metrics"
       ),
     );
     const time = row().querySelector("time")!;
-    expect(row().textContent).toBe(
-      time.textContent +
-        " · 150 tokens" +
-        (cachedInputTokens === null ? "" : ` · 命中 ${cachedInputTokens}%`),
+    expect(row().textContent).toBe(time.textContent + " · 150 tokens");
+    expect(row().textContent).not.toContain("命中");
+    const line = time.parentElement!;
+    expect(line.classList.contains("truncate")).toBe(true);
+    expect(line.querySelector("[title]:not(time)")?.getAttribute("title")).toBe(
+      "输入 100 · 输出 50" +
+        (cachedInputTokens === null ? "" : ` · 缓存读取 ${cachedInputTokens}`),
     );
   }
   await act(async () =>
     root.render(<AnswerActions content="answer" usage={usage} />),
   );
-  expect(row().textContent).toBe("150 tokens · 命中 25%");
+  expect(row().textContent).toBe("150 tokens");
 });

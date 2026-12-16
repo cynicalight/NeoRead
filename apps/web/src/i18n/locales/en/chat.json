@@ -2,7 +2,6 @@
   "输入 {{value}}": "Input {{value}}",
   "输出 {{value}}": "Output {{value}}",
   "缓存读取 {{value}}": "Cache read {{value}}",
-  "命中 {{percent}}%": "Cache hit {{percent}}%",
   "已复制": "Copied",
   "复制消息": "Copy message",
   "复制回答": "Copy answer",

@@ -122,7 +122,7 @@ export function AnswerActions({
         </span>
       )}
       {!userMessage && (time || usage) && (
-        <span className="tabular-nums">
+        <span className="min-w-0 truncate tabular-nums">
           {time}
           {time && usage && " · "}
           {usage && <TurnUsage usage={usage} />}
@@ -134,26 +134,15 @@ export function AnswerActions({
 
 function TurnUsage({ usage }: { usage: TokenCounts }) {
   const { inputTokens, outputTokens, totalTokens, cachedInputTokens } = usage;
-  const cache =
-    cachedInputTokens != null &&
-    inputTokens > 0 &&
-    cachedInputTokens <= inputTokens;
   const count = (value: number) => value.toLocaleString(locale());
   const detail = [
     t("输入 {{value}}", { value: count(inputTokens) }),
     t("输出 {{value}}", { value: count(outputTokens) }),
-    cache && t("缓存读取 {{value}}", { value: count(cachedInputTokens) }),
+    cachedInputTokens != null &&
+      cachedInputTokens <= inputTokens &&
+      t("缓存读取 {{value}}", { value: count(cachedInputTokens) }),
   ]
     .filter(Boolean)
     .join(" · ");
-  return (
-    <span title={detail}>
-      {count(totalTokens)} tokens
-      {cache &&
-        " · " +
-          t("命中 {{percent}}%", {
-            percent: Math.round((cachedInputTokens / inputTokens) * 100),
-          })}
-    </span>
-  );
+  return <span title={detail}>{count(totalTokens)} tokens</span>;
 }
