@@ -1970,8 +1970,10 @@ body[data-resizing] .library-sidebar {
   overflow-wrap: anywhere;
 }
 .model-trigger-effort {
+  flex: none;
+  width: 16px;
+  height: 16px;
   color: var(--muted-foreground);
-  white-space: nowrap;
 }
 .effort-panel {
   --effort-blue: #5197f5;

@@ -117,7 +117,7 @@ import { ChatSession } from "./chat/chat-session";
 import { getChatSession } from "./chat/session-registry";
 import { SessionPicker } from "./chat/SessionPicker";
 import { ChatCommandInput } from "./chat/ChatCommandInput";
-import { AddChatFiles, ChatFileList } from "./chat/ChatFiles";
+import { ChatFileList } from "./chat/ChatFiles";
 import { chatFileInput, prepareChatFiles, type ChatFile } from "./chat/chat-files";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
@@ -2032,7 +2032,6 @@ export function Workspace({
           onSend={() => void sendComposer()}
         />
         <div className="compose-footer">
-          <AddChatFiles add={fileInput.add} disabled={sending} />
           <ModelSelector
             key={provider}
             disabled={sending || !currentSession}
