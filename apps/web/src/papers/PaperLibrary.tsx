@@ -28,6 +28,7 @@ import {
   Loader2,
   Languages,
   Merge,
+  MessageSquare,
   MoreHorizontal,
   PanelLeft,
   Search,
@@ -77,6 +78,7 @@ import {
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
 import { useReaderStore } from "../store";
+import { workbenchDocumentLimit } from "../workbench/composer-store";
 import { TrashView } from "../TrashView";
 import { BookCoverImage } from "../book-cover";
 import { CoverProcessing } from "../ProcessingStatus";
@@ -1128,6 +1130,29 @@ export function PaperLibrary({
             <DocumentBatchBar
               className="paper-batch-bar"
               docs={pickedDocs}
+              leading={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!pickedDocs.length}
+                  onClick={() => {
+                    if (pickedDocs.length > workbenchDocumentLimit) {
+                      toast.error(
+                        t("工作台一次最多可选 {{limit}} 篇论文，请减少选择。", {
+                          limit: workbenchDocumentLimit,
+                        }),
+                      );
+                      return;
+                    }
+                    const ids = [...picked].filter((id) => pickedById.has(id));
+                    useReaderStore.getState().openWorkbench(ids);
+                    ui.stopPicking();
+                  }}
+                >
+                  <MessageSquare />
+                  {t("向 AI 提问")}
+                </Button>
+              }
               allChecked={allPicked}
               onToggleAll={() =>
                 allPicked

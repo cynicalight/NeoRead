@@ -21,6 +21,7 @@ import { AddChatFiles, ChatFileList } from "../chat/ChatFiles";
 import { chatFileInput, type ChatFile } from "../chat/chat-files";
 import { WorkspacePermissionPicker } from "../chat/WorkspacePermissionPicker";
 import { pickedStyle } from "../picked";
+import { workbenchDocumentLimit } from "./composer-store";
 
 export interface WorkbenchDraft {
   files?: ChatFile[];
@@ -155,7 +156,10 @@ export function WorkbenchComposer({
   return (
     <div className="chat-compose workbench-compose">
       {selectedIds.size > 0 && (
-        <ul aria-label={t("已指定文档")} className="flex flex-wrap gap-1.5">
+        <ul
+          aria-label={t("已指定文档")}
+          className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto"
+        >
           {Array.from(selectedIds, (id) => {
             const document = selectedDocuments.get(id);
             const available =
@@ -267,7 +271,9 @@ export function WorkbenchComposer({
               initialFocus={search}
               className="w-72 max-w-[calc(100vw-2rem)]"
             >
-              <PopoverTitle>{t("指定文档（可选）")}</PopoverTitle>
+              <PopoverTitle>
+                {t("指定文档（最多 {{limit}} 份）", { limit: workbenchDocumentLimit })}
+              </PopoverTitle>
               <Input
                 ref={search}
                 aria-label={t("搜索文档")}
@@ -288,7 +294,11 @@ export function WorkbenchComposer({
                       variant="ghost"
                       className="h-auto min-h-8 min-w-0 justify-start px-2 py-1 text-left font-normal"
                       aria-pressed={selectedIds.has(document.id)}
-                      disabled={busy}
+                      disabled={
+                        busy ||
+                        (selectedIds.size >= workbenchDocumentLimit &&
+                          !selectedIds.has(document.id))
+                      }
                       onClick={() => toggleDocument(document.id)}
                     >
                       <LibraryIcon library={document.library} />

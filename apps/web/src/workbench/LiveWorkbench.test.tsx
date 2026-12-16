@@ -75,7 +75,7 @@ vi.mock("../chat/MessageMarkdown", () => ({
   MessageMarkdown: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 
-function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" | "activity") {
+function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" | "activity" | "papers") {
   vi.clearAllMocks();
   const previousReader = useReaderStore.getState();
   const sessionId = `global-ui-${scenario}`;
@@ -153,7 +153,7 @@ function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" 
       isDefault: false,
     },
   ];
-  if (scenario !== "create") {
+  if (scenario !== "create" && scenario !== "papers") {
     workspaceCatalog.push(research);
     const userMessageId = `question-${sessionId}`;
     const latestRun: ChatRun = {
@@ -1279,6 +1279,42 @@ it("keeps an unsent automation draft after a rejected save and opens the exact h
   }
 });
 
+it("keeps the picked papers and a draft attachment through a suggested prompt and waits for send", async () => {
+  const { host, click, mount, sessionId } = workbenchScenario("papers");
+  useReaderStore.setState({
+    documents: [paper({ id: "a", title: "First" }), paper({ id: "b", title: "Second" })],
+  });
+  await mount();
+  const file = new File(["notes"], "notes.txt");
+  Object.assign(file, { arrayBuffer: async () => new TextEncoder().encode("notes").buffer });
+  await act(async () => {
+    host.querySelector('[aria-label="新任务"].workbench-island')!.dispatchEvent(
+      Object.assign(new Event("drop", { bubbles: true }), {
+        dataTransfer: { types: ["Files"], files: [file] },
+      }),
+    );
+  });
+  await act(async () => useReaderStore.getState().openWorkbench(["b", "a"]));
+  const chips = host.querySelectorAll('[aria-label="已指定文档"] button');
+  expect(Array.from(chips, (chip) => chip.textContent)).toEqual(["Second", "First"]);
+  await click("对比所选论文的方法和实验");
+  expect(host.querySelector('[title="notes.txt"]')).not.toBeNull();
+  expect(api.createChatSession).not.toHaveBeenCalled();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  await click("发送");
+  expect(api.startChatRun).toHaveBeenCalledExactlyOnceWith(
+    "",
+    sessionId,
+    expect.objectContaining({
+      prompt: "对比所选论文的方法和实验",
+      libraries: ["papers"],
+      documentIds: ["b", "a"],
+    }),
+  );
+  const sent = vi.mocked(api.startChatRun).mock.calls[0]![2];
+  expect(sent.files).toHaveLength(1);
+});
+
 it("restores unsent new-task and thread drafts after either workbench close", async () => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -1294,6 +1330,7 @@ it("restores unsent new-task and thread drafts after either workbench close", as
   const previousReader = useReaderStore.getState();
   const documents = [
     paper({ id: "draft-paper", title: "Draft Paper" }),
+    paper({ id: "other-paper", title: "Other Paper" }),
     paper({ id: "draft-book", title: "Draft Book", library: "books" }),
   ];
   const theme = { ...defaultTheme, reducedMotion: true };
@@ -1377,9 +1414,19 @@ it("restores unsent new-task and thread drafts after either workbench close", as
       </TooltipProvider>,
     ));
     await reopen();
-    await draft("整理新任务", "图书库", "Draft Paper");
+    await draft("整理新任务", "图书库", "Other Paper");
     await click(thread.title);
     await draft("继续现有任务", "论文库", "Draft Book");
+
+    await act(async () => onLibrary());
+    await act(async () => useReaderStore.getState().openWorkbench(["draft-paper"]));
+    expectDraft("整理新任务", "图书库", "Draft Paper");
+    expect(button("移除《Other Paper》")).toBeUndefined();
+    await act(async () => onLibrary());
+    await reopen();
+    expectDraft("整理新任务", "图书库", "Draft Paper");
+    await click(thread.title);
+    expectDraft("继续现有任务", "论文库", "Draft Book");
 
     await click("关闭工作台");
     expectClosed();

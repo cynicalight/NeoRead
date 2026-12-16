@@ -498,7 +498,7 @@ export function DocumentTabs({
                   ))}
                   {workbench && (
                     <DropdownMenuItem
-                      onClick={openWorkbench}
+                      onClick={() => openWorkbench()}
                       aria-current={workbenchActive ? "page" : undefined}
                     >
                       <WorkbenchMascot size={16} />
