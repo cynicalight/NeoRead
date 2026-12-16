@@ -431,3 +431,41 @@ it("shows the model without its vendor prefix in the composer, but in full in th
     "Claude Sonnet 5.5",
   );
 });
+
+it("retries a failed catalog on reopen without flashing the loading text", async () => {
+  config = { ...config, primary: "neoread", models: {} };
+  useReaderStore.setState({ aiConfig: config });
+  vi.mocked(api.agentModels).mockRejectedValue(new Error("请先登录 NeoRead"));
+  await render();
+  const trigger = () =>
+    host.querySelector(
+      '[aria-label="选择模型和思考强度"]',
+    ) as HTMLButtonElement;
+  expect(trigger().textContent).toBe("选择模型");
+  let retry!: (models: AgentModel[]) => void;
+  vi.mocked(api.agentModels).mockReturnValueOnce(
+    new Promise((resolve) => (retry = resolve)),
+  );
+  const seen = new Set<string>();
+  const observer = new MutationObserver(() =>
+    seen.add(
+      host.querySelector('[aria-label="选择模型和思考强度"]')?.textContent ??
+        "",
+    ),
+  );
+  observer.observe(host, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+  });
+  await act(async () => trigger().click());
+  expect(api.agentModels).toHaveBeenCalledTimes(2);
+  expect(trigger().textContent).toBe("选择模型");
+  expect(
+    document.querySelector(".effort-model-trigger")?.textContent,
+  ).toContain("选择模型");
+  await act(async () => retry(models));
+  observer.disconnect();
+  expect(trigger().textContent).toContain("Model A");
+  expect([...seen]).not.toContain("加载模型…");
+});
