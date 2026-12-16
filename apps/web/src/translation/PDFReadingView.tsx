@@ -100,6 +100,7 @@ import { useStableHandlers } from "./useStableHandlers";
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
 import { t } from "../i18n";
+import { waitsForAgent } from "../agent-wait-request";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
 const noTranslations: TranslationBlock[] = [];
@@ -1433,6 +1434,7 @@ export function PDFReadingView({
   });
   const paused =
     processing?.enabled === false || processing?.status === "paused";
+  const waiting = waitsForAgent(processing);
   return (
     <div
       className="pdf-reading"
@@ -1678,6 +1680,7 @@ export function PDFReadingView({
                   renderImage={blockImages?.url}
                   imageTheme={imageKey}
                   paused={paused}
+                  waiting={waiting}
                   formulaOriginal={assets.formulaOriginal}
                   tableOriginal={assets.tableOriginal}
                   events={rowEvents}
@@ -1720,6 +1723,7 @@ export function PDFReadingView({
                   processing?.enabled === false ||
                   processing?.status === "paused"
                 }
+                waiting={waitsForAgent(processing)}
               />
               <Button
                 variant="ghost"
@@ -1768,6 +1772,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   renderImage,
   imageTheme,
   paused,
+  waiting,
   formulaOriginal,
   tableOriginal,
   events,
@@ -1785,6 +1790,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   renderImage: ComponentProps<typeof TranslationText>["renderImage"];
   imageTheme: string;
   paused: boolean;
+  waiting: boolean;
   formulaOriginal: boolean;
   tableOriginal: boolean;
   events: PDFRowEvents;
@@ -1806,6 +1812,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       retry={retry}
       convertTable={convertTable}
       paused={paused}
+      waiting={waiting}
       showTranslation={showTranslation}
       formulaOriginal={formulaOriginal}
       tableOriginal={tableOriginal}

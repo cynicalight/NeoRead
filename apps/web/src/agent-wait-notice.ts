@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
+import { useAgentWaitRequest } from "./agent-wait-request";
 import type { Processing } from "@neoread/core";
 import { providerLabel } from "./ProviderIdentity";
 import { useReaderStore } from "./store";
@@ -79,6 +80,16 @@ export function useAgentWaitNotice(
   );
   const key = waiting.map((job) => job.documentId).join("\n");
   const reason = waiting.find((job) => job.waitReason)?.waitReason;
+  useEffect(
+    () =>
+      useAgentWaitRequest.subscribe((state, previous) => {
+        if (state.count === previous.count) return;
+        toast.dismiss(toastId);
+        shown.current = false;
+        open.current();
+      }),
+    [],
+  );
   useEffect(() => {
     const ids = key ? key.split("\n") : [];
     const fresh = ids.filter((id) => !announced.current.has(id));

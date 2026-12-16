@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Processing } from "@neoread/core";
 import { toast } from "sonner";
 import { useAgentWaitNotice } from "./agent-wait-notice";
+import { requestAgentWaitAction } from "./agent-wait-request";
 import { useReaderStore } from "./store";
 
 vi.mock("sonner", () => ({ toast: { warning: vi.fn(), dismiss: vi.fn() } }));
@@ -73,6 +74,14 @@ describe("useAgentWaitNotice", () => {
     expect(lastTitle()).toBe("主 Agent 不可用");
     expect(lastOptions().description).toContain("Paper A");
     lastOptions().action.onClick();
+    expect(open).toHaveBeenCalled();
+  });
+
+  it("lets the reader reach the fix after the notice was closed", async () => {
+    const open = vi.fn();
+    await render([job("a", true)], open);
+    lastOptions().onDismiss();
+    await act(async () => requestAgentWaitAction());
     expect(open).toHaveBeenCalled();
   });
 
