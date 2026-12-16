@@ -24,12 +24,30 @@ export async function pdfTextRuns(page: PDFPageProxy): Promise<PDFTextRun[]> {
   // the fonts if the viewer has already rendered this page.
   if ([...names].some((name) => !page.commonObjs.has(name))) {
     await page.getOperatorList();
+    // Embedded fonts can finish binding after the operator list. Reject a
+    // stalled read so the page cache can retry instead of storing partial runs.
+    const pending = [...names].filter((name) => !page.commonObjs.has(name));
+    if (pending.length) {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error("PDF font loading timed out")),
+          2000,
+        );
+        let remaining = pending.length;
+        for (const name of pending) {
+          page.commonObjs.get(name, () => {
+            if (--remaining === 0) {
+              clearTimeout(timer);
+              resolve();
+            }
+          });
+        }
+      });
+    }
   }
   const weights = new Map<string, boolean>();
   for (const name of names) {
-    const font: TextFont | undefined = page.commonObjs.has(name)
-      ? page.commonObjs.get(name)
-      : undefined;
+    const font: TextFont | undefined = page.commonObjs.get(name);
     weights.set(
       name,
       Boolean(

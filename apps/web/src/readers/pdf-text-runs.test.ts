@@ -64,6 +64,34 @@ it.each([true, false])(
   },
 );
 
+it("waits for an embedded font that resolves after the operator list", async () => {
+  const { page } = pageFixture(false);
+  const { get, has } = page.commonObjs;
+  let loaded = false;
+  page.commonObjs.has = (name) => has(name) && (name !== "bold" || loaded);
+  page.commonObjs.get = (name, callback) => {
+    if (!callback) return get(name);
+    queueMicrotask(() => {
+      loaded = true;
+      callback(get(name));
+    });
+  };
+  expect((await pdfTextRuns(page)).map((run) => run.bold)).toEqual([true, false]);
+});
+
+it("rejects missing fonts so an incomplete page is not cached", async () => {
+  vi.useFakeTimers();
+  try {
+    const { page } = pageFixture(false);
+    page.commonObjs.has = () => false;
+    page.commonObjs.get = () => null;
+    const failed = expect(pdfTextRuns(page)).rejects.toThrow(/font/i);
+    await Promise.all([failed, vi.runAllTimersAsync()]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("reads bold and regular text from a real PDF page", async () => {
   const { PDFDocument, StandardFonts } = await import("pdf-lib");
   const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
