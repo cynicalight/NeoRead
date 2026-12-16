@@ -1,5 +1,6 @@
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -13,6 +14,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CircleHelp,
   LoaderCircle,
   Quote,
   Sparkles,
@@ -188,6 +190,20 @@ export function PaperLevelsView({
   const levels = useReadingLevels(documentId, revision, blocks, primary, pane);
   const { near, heights } = useNearbyRows(pane, blocks);
   const [original, setOriginal] = useState(false);
+  const [destination, setDestination] = useState<{ blockId: string }>();
+  useEffect(() => {
+    if (!destination) return;
+    const timer = setTimeout(() => setDestination(undefined), 2600);
+    return () => clearTimeout(timer);
+  }, [destination]);
+  const visitTopic = useCallback(
+    (block: PDFBlock) => {
+      // Materialize a distant row before the reader measures it for centering.
+      flushSync(() => setDestination({ blockId: block.id }));
+      visitBlock(block);
+    },
+    [visitBlock],
+  );
   const extras = useMemo(() => paperExtras(blocks), [blocks]);
   const [revealed, setRevealed] = useState(new Set<string>());
   useLayoutEffect(() => {
@@ -248,7 +264,8 @@ export function PaperLevelsView({
           <PaperTopics
             blocks={blocks}
             saved={levels.saved}
-            visit={visitBlock}
+            current={destination?.blockId}
+            visit={visitTopic}
           />,
           guideHost,
         )}
@@ -272,13 +289,15 @@ export function PaperLevelsView({
           const marked =
             side === "target" ? targetMarks.has(id) : sourceMarks.has(id);
           const p = levels.paragraphs.get(id);
+          const landed = destination?.blockId === id;
           if (
             p &&
             near &&
             !near.has(id) &&
             !hit &&
             !marked &&
-            !levelMarks.has(id)
+            !levelMarks.has(id) &&
+            !landed
           )
             return (
               <section
@@ -318,6 +337,8 @@ export function PaperLevelsView({
               key={id}
               data-reflow-block={id}
               data-label={block.label}
+              data-topic-destination={landed || undefined}
+              data-role={landed ? levels.saved.get(id)?.role : undefined}
               data-level-extra={collapsible || undefined}
               data-level-row={p ? "" : undefined}
               data-level-meta={
@@ -391,13 +412,24 @@ export function PaperLevelsView({
   );
 }
 
+function RoleLegend() {
+  return Object.entries(roleNames()).map(([role, name]) => (
+    <span data-role={role} key={role}>
+      <i className="level-dot" />
+      {name}
+    </span>
+  ));
+}
+
 const PaperTopics = memo(function PaperTopics({
   blocks,
   saved,
+  current,
   visit,
 }: {
   blocks: PDFBlock[];
   saved: Map<string, ReadingLevel>;
+  current?: string;
   visit: (block: PDFBlock) => void;
 }) {
   const topics = blocks.flatMap((block) => {
@@ -407,31 +439,51 @@ const PaperTopics = memo(function PaperTopics({
       : [];
   });
   if (!topics.length) return null;
+  const roles = roleNames();
   return (
     <nav
-      className="paper-topics min-h-0 overflow-y-auto"
+      className="paper-topics flex min-h-0 flex-col"
       aria-label={t("段落主题")}
     >
-      <h3 className="text-muted-foreground px-2 pt-5 pb-2 text-xs">
-        {t("段落主题")}
-      </h3>
-      {topics.map(({ block, level }) => (
-        <Button
-          key={block.id}
-          variant="ghost"
-          size="sm"
-          className="w-full justify-start font-normal"
-          title={level.takeaway}
-          data-role={level.role}
-          onClick={() => visit(block)}
-        >
-          <i className="level-dot shrink-0" />
-          <span className="truncate">{level.topic}</span>
-          <small className="text-muted-foreground ml-auto tabular-nums">
-            {block.page}
-          </small>
-        </Button>
-      ))}
+      <div className="text-muted-foreground flex items-center justify-between pt-3 pb-1 pl-2 text-xs">
+        <h3>{t("段落主题")}</h3>
+        <Popover>
+          <PopoverTrigger render={<Button variant="ghost" size="xs" />}>
+            <CircleHelp className="size-3.5" />
+            {t("颜色说明")}
+          </PopoverTrigger>
+          <PopoverContent side="right" align="start" className="w-60 p-3">
+            <PopoverTitle>{t("段落分类")}</PopoverTitle>
+            <PopoverDescription>
+              {t("颜色表示段落在论文中的作用，五种阅读层级通用。")}
+            </PopoverDescription>
+            <div className="topic-legend grid grid-cols-2 gap-2 text-xs">
+              <RoleLegend />
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
+      <div className="min-h-0 overflow-y-auto">
+        {topics.map(({ block, level }) => (
+          <Button
+            key={block.id}
+            variant="ghost"
+            size="sm"
+            className="w-full justify-start font-normal"
+            title={roles[level.role] + " · " + level.takeaway}
+            aria-current={current === block.id ? "location" : undefined}
+            data-role={level.role}
+            onClick={() => visit(block)}
+          >
+            <i className="level-dot shrink-0" />
+            <span className="sr-only">{roles[level.role]} </span>
+            <span className="truncate">{level.topic}</span>
+            <small className="text-muted-foreground ml-auto tabular-nums">
+              {block.page}
+            </small>
+          </Button>
+        ))}
+      </div>
     </nav>
   );
 });
@@ -627,12 +679,7 @@ function ReadingLevels({
       )}
       {detail !== "full" && detail !== "brief" && (
         <div className="level-legend">
-          {Object.entries(roleNames()).map(([role, name]) => (
-            <span data-role={role} key={role}>
-              <i className="level-dot" />
-              {name}
-            </span>
-          ))}
+          <RoleLegend />
         </div>
       )}
     </div>

@@ -2733,7 +2733,9 @@ it("keeps a single paragraph open in a folded paper, and uses original evidence 
   const row = () =>
     host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
   expect(row().textContent).toContain(levelExample.takeaway);
-  const topic = host.querySelector<HTMLButtonElement>(".paper-topics button")!;
+  const topic = host.querySelector<HTMLButtonElement>(
+    ".paper-topics button[data-role]",
+  )!;
   expect(topic.textContent).toContain(levelExample.topic);
   await act(async () => topic.click());
   await click("简述");
@@ -2771,6 +2773,69 @@ it("keeps a single paragraph open in a folded paper, and uses original evidence 
   expect(vi.mocked(api.readingLevels).mock.calls[0]).toHaveLength(3);
   expect(api.translate).not.toHaveBeenCalled();
 });
+it("explains all six paragraph colors from the sidebar in full and brief reading", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
+  await renderFoldablePaper();
+  for (const mode of ["全文", "简述"]) {
+    await click(mode);
+    expect(host.querySelector(".reading-levels .level-legend")).toBeNull();
+    await click("颜色说明");
+    expect(
+      Array.from(
+        document.querySelectorAll(".topic-legend [data-role]"),
+        (el) => el.textContent,
+      ),
+    ).toEqual(["背景", "研究问题", "方法", "结果", "局限", "其他"]);
+    await click("颜色说明");
+  }
+  expect(
+    host.querySelector(".paper-topics [data-role]")?.getAttribute("title"),
+  ).toContain("结果");
+});
+
+it("highlights only the selected topic and its paragraph, renewing the cue on repeated clicks", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    levelExample,
+    {
+      ...levelExample,
+      blockId: "p1-b2",
+      source: "A second paragraph. Some other text.",
+      role: "method",
+      topic: "实验分析",
+    },
+  ]);
+  await renderFoldablePaper();
+  await click("全文");
+  const topics = host.querySelectorAll<HTMLButtonElement>(
+    ".paper-topics button[data-role]",
+  );
+  const destination = () => host.querySelectorAll("[data-topic-destination]");
+  vi.useFakeTimers();
+  try {
+    await act(async () => topics[0].click());
+    expect(topics[0].getAttribute("aria-current")).toBe("location");
+    expect(destination()[0]?.getAttribute("data-reflow-block")).toBe("p1-b1");
+    await act(async () => topics[1].click());
+    expect(topics[0].hasAttribute("aria-current")).toBe(false);
+    expect(topics[1].getAttribute("aria-current")).toBe("location");
+    expect(destination()).toHaveLength(1);
+    expect(destination()[0].getAttribute("data-reflow-block")).toBe("p1-b2");
+    expect(destination()[0].getAttribute("data-role")).toBe("method");
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    await act(async () => topics[1].click());
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    expect(destination()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1600));
+    expect(destination()).toHaveLength(0);
+    expect(topics[1].hasAttribute("aria-current")).toBe(false);
+    expect(
+      host.querySelector(".level-paper")?.getAttribute("data-detail"),
+    ).toBe("full");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("ignores stale AI rows and keeps search matches visible without generation", async () => {
   vi.mocked(api.readingLevels).mockResolvedValueOnce([
     { ...levelExample, source: "Changed source." },
