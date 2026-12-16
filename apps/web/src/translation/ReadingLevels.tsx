@@ -1,5 +1,6 @@
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -13,6 +14,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CircleHelp,
   LoaderCircle,
   Quote,
   Sparkles,
@@ -221,14 +223,7 @@ export function PaperLevelsView({
   const [mode, setMode] = useState<MapMode>("structure");
   const smart = mode !== "structure";
   const linkPosition = useRef<LinkPosition>(undefined);
-  const [evidenceIndex, setEvidenceIndex] = useState<number>();
   const [entry, setEntry] = useState<LinkPosition>();
-  const [fromMap, setFromMap] = useState<PDFBlock>();
-  useEffect(() => {
-    if (!fromMap) return;
-    const id = setTimeout(() => setFromMap(undefined), 1800);
-    return () => clearTimeout(id);
-  }, [fromMap]);
   useLayoutEffect(() => {
     mapPosition.current = undefined;
     smartPosition.current = undefined;
@@ -247,6 +242,27 @@ export function PaperLevelsView({
       ) ?? pane.current
     )?.focus({ preventScroll: true });
   };
+  const [destination, setDestination] = useState<{
+    blockId: string;
+    fromMap?: boolean;
+    evidenceIndex?: number;
+  }>();
+  useEffect(() => {
+    if (!destination) return;
+    const timer = setTimeout(
+      () => setDestination(undefined),
+      destination.fromMap ? 1800 : 2600,
+    );
+    return () => clearTimeout(timer);
+  }, [destination]);
+  const visitTopic = useCallback(
+    (block: PDFBlock) => {
+      // Materialize a distant row before the reader measures it for centering.
+      flushSync(() => setDestination({ blockId: block.id }));
+      visitBlock(block);
+    },
+    [visitBlock],
+  );
   const [revealed, setRevealed] = useState(new Set<string>());
   useLayoutEffect(() => {
     if (jump) {
@@ -288,8 +304,11 @@ export function PaperLevelsView({
       setMapOpen(false);
       if (mapOpen) levels.change("key");
       if (index !== undefined) setOriginal(false);
-      setEvidenceIndex(index);
-      setFromMap(block);
+      setDestination({
+        blockId: block.id,
+        fromMap: true,
+        evidenceIndex: index,
+      });
     });
     visitBlock(block);
   };
@@ -413,7 +432,8 @@ export function PaperLevelsView({
           <PaperTopics
             blocks={blocks}
             saved={levels.saved}
-            visit={visitBlock}
+            current={destination?.blockId}
+            visit={visitTopic}
           />,
           guideHost,
         )}
@@ -438,6 +458,7 @@ export function PaperLevelsView({
             side === "target" ? targetMarks.has(id) : sourceMarks.has(id);
           const p = levels.paragraphs.get(id);
           const related = withLinks && graph.byBlock.get(id);
+          const landed = destination?.blockId === id;
           if (
             p &&
             near &&
@@ -445,7 +466,7 @@ export function PaperLevelsView({
             !hit &&
             !marked &&
             !levelMarks.has(id) &&
-            fromMap !== block
+            !landed
           )
             return (
               <section
@@ -485,7 +506,13 @@ export function PaperLevelsView({
               key={id}
               data-reflow-block={id}
               data-label={block.label}
-              data-map-destination={fromMap === block || undefined}
+              data-map-destination={
+                (landed && destination.fromMap) || undefined
+              }
+              data-topic-destination={
+                (landed && !destination.fromMap) || undefined
+              }
+              data-role={landed ? levels.saved.get(id)?.role : undefined}
               data-level-extra={collapsible || undefined}
               data-level-row={p ? "" : undefined}
               data-level-meta={
@@ -548,11 +575,11 @@ export function PaperLevelsView({
                         )
                       }
                       evidenceIndex={
-                        fromMap === block ? evidenceIndex : undefined
+                        landed ? destination.evidenceIndex : undefined
                       }
                       jump={
-                        fromMap === block
-                          ? fromMap
+                        landed && destination.fromMap
+                          ? destination
                           : jump?.blockId === id
                             ? jump
                             : undefined
@@ -766,13 +793,24 @@ function ArgumentIndex({
   );
 }
 
+function RoleLegend() {
+  return Object.entries(roleNames()).map(([role, name]) => (
+    <span data-role={role} key={role}>
+      <i className="level-dot" />
+      {name}
+    </span>
+  ));
+}
+
 const PaperTopics = memo(function PaperTopics({
   blocks,
   saved,
+  current,
   visit,
 }: {
   blocks: PDFBlock[];
   saved: Map<string, ReadingLevel>;
+  current?: string;
   visit: (block: PDFBlock) => void;
 }) {
   const topics = blocks.flatMap((block) => {
@@ -782,31 +820,51 @@ const PaperTopics = memo(function PaperTopics({
       : [];
   });
   if (!topics.length) return null;
+  const roles = roleNames();
   return (
     <nav
-      className="paper-topics min-h-0 overflow-y-auto"
+      className="paper-topics flex min-h-0 flex-col"
       aria-label={t("段落主题")}
     >
-      <h3 className="text-muted-foreground px-2 pt-5 pb-2 text-xs">
-        {t("段落主题")}
-      </h3>
-      {topics.map(({ block, level }) => (
-        <Button
-          key={block.id}
-          variant="ghost"
-          size="sm"
-          className="w-full justify-start font-normal"
-          title={level.takeaway}
-          data-role={level.role}
-          onClick={() => visit(block)}
-        >
-          <i className="level-dot shrink-0" />
-          <span className="truncate">{level.topic}</span>
-          <small className="text-muted-foreground ml-auto tabular-nums">
-            {block.page}
-          </small>
-        </Button>
-      ))}
+      <div className="text-muted-foreground flex items-center justify-between pt-3 pb-1 pl-2 text-xs">
+        <h3>{t("段落主题")}</h3>
+        <Popover>
+          <PopoverTrigger render={<Button variant="ghost" size="xs" />}>
+            <CircleHelp className="size-3.5" />
+            {t("颜色说明")}
+          </PopoverTrigger>
+          <PopoverContent side="right" align="start" className="w-60 p-3">
+            <PopoverTitle>{t("段落分类")}</PopoverTitle>
+            <PopoverDescription>
+              {t("颜色表示段落在论文中的作用，五种阅读层级通用。")}
+            </PopoverDescription>
+            <div className="topic-legend grid grid-cols-2 gap-2 text-xs">
+              <RoleLegend />
+            </div>
+          </PopoverContent>
+        </Popover>
+      </div>
+      <div className="min-h-0 overflow-y-auto">
+        {topics.map(({ block, level }) => (
+          <Button
+            key={block.id}
+            variant="ghost"
+            size="sm"
+            className="w-full justify-start font-normal"
+            title={roles[level.role] + " · " + level.takeaway}
+            aria-current={current === block.id ? "location" : undefined}
+            data-role={level.role}
+            onClick={() => visit(block)}
+          >
+            <i className="level-dot shrink-0" />
+            <span className="sr-only">{roles[level.role]} </span>
+            <span className="truncate">{level.topic}</span>
+            <small className="text-muted-foreground ml-auto tabular-nums">
+              {block.page}
+            </small>
+          </Button>
+        ))}
+      </div>
     </nav>
   );
 });
@@ -918,12 +976,7 @@ function ReadingLevels({
       <div className="level-actions">{aiAction}</div>
       {detail !== "full" && detail !== "brief" && (
         <div className="level-legend">
-          {Object.entries(roleNames()).map(([role, name]) => (
-            <span data-role={role} key={role}>
-              <i className="level-dot" />
-              {name}
-            </span>
-          ))}
+          <RoleLegend />
           {explore && (detail === "topic" || detail === "point") && (
             <ArgumentIndex
               branches={levels.map.branches}

@@ -127,7 +127,7 @@
   color: var(--muted-foreground);
   user-select: none;
 }
-.level-legend > span {
+:is(.level-legend, .topic-legend) > span {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -167,19 +167,24 @@
   border-radius: 50%;
   background: var(--role-color, #aaa6a0);
 }
-:is(.level-legend, .level-paper, .paper-map, .paper-topics) [data-role="background"] {
+:is(.level-legend, .topic-legend, .level-paper, .paper-map, .paper-topics)
+  [data-role="background"] {
   --role-color: #8596b4;
 }
-:is(.level-legend, .level-paper, .paper-map, .paper-topics) [data-role="question"] {
+:is(.level-legend, .topic-legend, .level-paper, .paper-map, .paper-topics)
+  [data-role="question"] {
   --role-color: #d39544;
 }
-:is(.level-legend, .level-paper, .paper-map, .paper-topics) [data-role="method"] {
+:is(.level-legend, .topic-legend, .level-paper, .paper-map, .paper-topics)
+  [data-role="method"] {
   --role-color: #7174da;
 }
-:is(.level-legend, .level-paper, .paper-map, .paper-topics) [data-role="result"] {
+:is(.level-legend, .topic-legend, .level-paper, .paper-map, .paper-topics)
+  [data-role="result"] {
   --role-color: #32a083;
 }
-:is(.level-legend, .level-paper, .paper-map, .paper-topics) [data-role="limitation"] {
+:is(.level-legend, .topic-legend, .level-paper, .paper-map, .paper-topics)
+  [data-role="limitation"] {
   --role-color: #d67862;
 }
 @container (max-width: 800px) {
@@ -262,6 +267,21 @@
   background: var(--primary-10);
   border-radius: 6px;
   box-shadow: 0 0 0 5px var(--primary-10);
+}
+.paper-topics [aria-current="location"],
+.level-paper [data-topic-destination] > .translation-body {
+  --topic-color: var(--role-color, #aaa6a0);
+  --topic-fill: color-mix(in srgb, var(--topic-color) 16%, transparent);
+  background-color: var(--topic-fill);
+}
+.paper-topics [aria-current="location"] {
+  font-weight: 550;
+}
+.level-paper [data-topic-destination] > .translation-body {
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 4px var(--topic-fill),
+    -7px 0 0 -1px var(--topic-color);
 }
 .level-paper section:first-child {
   margin-top: 0;
@@ -451,6 +471,14 @@
   }
 }
 @media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-motion="true"])
+    .level-paper
+    [data-level-row]
+    > .translation-body {
+    transition:
+      background-color 220ms ease-out,
+      box-shadow 220ms ease-out;
+  }
   :root:not([data-reduced-motion="true"]) .level-thumb {
     transition: transform 220ms cubic-bezier(0.22, 0.76, 0.24, 1);
   }
