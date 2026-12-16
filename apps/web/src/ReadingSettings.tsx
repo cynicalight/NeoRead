@@ -1,12 +1,31 @@
 import { t } from "./i18n";
 import { Slider } from "@neoread/ui/components/slider";
 import { Switch } from "@neoread/ui/components/switch";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@neoread/ui/components/select";
+import type { AnnotationToolbarPosition } from "@neoread/core";
+import {
+  annotationToolbarPosition,
+  annotationToolbarPositions,
+} from "./annotation-tool";
 import { ConcurrencySettings, OriginalImageSettings } from "./FormulaSettings";
 import { GPUSettings } from "./GPUSettings";
 import { HighlightColorsEditor } from "./HighlightColorsEditor";
 import { OCRSettings } from "./OCRSettings";
 import { SelectionToolsSetting } from "./SelectionToolsSetting";
 import { useReaderStore } from "./store";
+
+const positionLabels: Record<AnnotationToolbarPosition, () => string> = {
+  top: () => t("顶部"),
+  bottom: () => t("底部"),
+  left: () => t("左侧"),
+  right: () => t("右侧"),
+};
 
 /** The 阅读 tab of the settings dialog. */
 export function ReadingSettings({ open }: { open: boolean }) {
@@ -20,6 +39,50 @@ export function ReadingSettings({ open }: { open: boolean }) {
       >
         <h3 className="text-sm font-medium">{t("划词与批注")}</h3>
         <SelectionToolsSetting theme={theme} setTheme={setTheme} />
+        <div className="flex items-center justify-between gap-4 text-sm">
+          <span id="annotation-toolbar-shown-label">{t("显示标注工具栏")}</span>
+          <Switch
+            aria-labelledby="annotation-toolbar-shown-label"
+            checked={theme.annotationToolbarShown !== false}
+            onCheckedChange={(checked) =>
+              setTheme({ annotationToolbarShown: checked })
+            }
+          />
+        </div>
+        <div className="flex items-center justify-between gap-4 text-sm">
+          <span id="annotation-toolbar-position-label">
+            {t("标注工具栏位置")}
+          </span>
+          <Select
+            disabled={theme.annotationToolbarShown === false}
+            value={annotationToolbarPosition(theme.annotationToolbarPosition)}
+            onValueChange={(value) =>
+              value &&
+              setTheme({
+                annotationToolbarPosition: value,
+              })
+            }
+          >
+            <SelectTrigger
+              size="sm"
+              aria-labelledby="annotation-toolbar-position-label"
+              className="w-24"
+            >
+              <SelectValue>
+                {positionLabels[
+                  annotationToolbarPosition(theme.annotationToolbarPosition)
+                ]()}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {annotationToolbarPositions.map((position) => (
+                <SelectItem key={position} value={position}>
+                  {positionLabels[position]()}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         <div className="flex items-center justify-between gap-4 text-sm">
           <div>
             <span id="selection-toolbar-context-label">

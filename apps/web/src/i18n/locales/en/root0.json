@@ -414,5 +414,14 @@
   "《{{title}}》等 {{count}} 份文档_one": "{{count}} document, including “{{title}}”",
   "《{{title}}》等 {{count}} 份文档_other": "{{count}} documents, including “{{title}}”",
   "只看待回答（{{count}}）_one": "Only unanswered ({{count}})",
-  "只看待回答（{{count}}）_other": "Only unanswered ({{count}})"
+  "只看待回答（{{count}}）_other": "Only unanswered ({{count}})",
+  "选择": "Select",
+  "标注工具": "Annotation tools",
+  "标注颜色": "Annotation color",
+  "标注工具栏位置": "Annotation toolbar position",
+  "顶部": "Top",
+  "底部": "Bottom",
+  "左侧": "Left",
+  "右侧": "Right",
+  "显示标注工具栏": "Show annotation toolbar"
 }

@@ -1505,6 +1505,64 @@ kbd {
   z-index: 20;
   white-space: nowrap;
 }
+/* Floating annotation tools, docked to one edge of the reading area. */
+.annotation-tool-dock {
+  position: absolute;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: color-mix(in srgb, var(--popover) 70%, transparent);
+  backdrop-filter: blur(6px);
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-radius: 999px;
+  box-shadow: 0 6px 25px #00000015;
+  transform: translateX(-50%);
+}
+.annotation-tool-dock[data-position="left"],
+.annotation-tool-dock[data-position="right"],
+.annotation-tool-dock[data-position="left"] [data-slot="toggle-group"],
+.annotation-tool-dock[data-position="right"] [data-slot="toggle-group"] {
+  flex-direction: column;
+}
+.annotation-tool-dock[data-position="left"],
+.annotation-tool-dock[data-position="right"] {
+  transform: translateY(-50%);
+}
+.annotation-tool-dock .annotation-tool {
+  width: 28px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  background: transparent;
+}
+.annotation-tool-dock .annotation-tool:hover {
+  background: var(--muted);
+}
+.annotation-tool-dock .annotation-tool[data-pressed] {
+  background: var(--primary-10);
+  color: var(--primary);
+}
+.annotation-tool-divider {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--border);
+}
+.annotation-tool-dock[data-position="left"] .annotation-tool-divider,
+.annotation-tool-dock[data-position="right"] .annotation-tool-divider {
+  width: 16px;
+  height: 1px;
+  margin: 2px 0;
+}
+.annotation-tool-color {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%);
+}
 .selection-bar [data-slot="button"],
 .note-card-actions [data-slot="button"] {
   border-radius: 999px;
