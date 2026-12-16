@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { useMentions } from "./useMentions";
 import { ArrowUp, AtSign, Check, Square, X } from "lucide-react";
 import type { Document, LibraryMode, WorkPermission } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
@@ -96,6 +97,7 @@ export function WorkbenchComposer({
   onSettings: () => void;
   placeholder: string;
 }) {
+  const mentions = useMentions(documents, draft, onChange, busy);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
@@ -204,11 +206,12 @@ export function WorkbenchComposer({
         value={draft.prompt}
         aria-label={t("输入消息")}
         placeholder={placeholder}
-        onChange={(event) => onChange({ ...draft, prompt: event.target.value })}
+        {...mentions.field}
         onCompositionEnd={(event) => {
           compositionEndedAt.current = event.timeStamp;
         }}
         onKeyDown={(event) => {
+          if (event.timeStamp - compositionEndedAt.current >= 16) mentions.onKeyDown(event);
           if (
             event.key === "Enter" &&
             !event.shiftKey &&
@@ -224,6 +227,7 @@ export function WorkbenchComposer({
         }}
         className="w-full"
       />
+      {mentions.popup}
       <div className="compose-footer workbench-compose-footer">
         <div className="workbench-compose-tools flex min-w-0 items-center gap-1.5">
           <AddChatFiles add={fileInput.add} disabled={busy} />
@@ -254,7 +258,7 @@ export function WorkbenchComposer({
                   size="icon-sm"
                   className="rounded-full"
                   aria-label={t("指定文档")}
-                  title={t("指定书或论文（可选）")}
+                  title={t("指定文档，或输入 @ 选文档和分类、# 选标签")}
                   disabled={busy}
                 />
               }
