@@ -424,8 +424,20 @@ func TestDeleteGlobalChatSession(t *testing.T) {
 	workspaceRequest(t, s, "DELETE", path, "", 409)
 	delete(s.chatReservations, gone.ID)
 
+	if _, err := s.Store.DB.Exec(`INSERT INTO workbench_automations(id,body,status,session_id,created_at,updated_at)
+		VALUES('reuse-gone','{}','enabled',?,'c','u'),('reuse-keep','{}','enabled',?,'c','u')`, gone.ID, keep.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	workspaceRequest(t, s, "DELETE", workspaceGlobalChatsPath+"/"+document.ID, "", 404)
 	workspaceRequest(t, s, "DELETE", path, "", 200)
+	// A reusing automation starts a new session next time instead of failing.
+	for id, want := range map[string]string{"reuse-gone": "", "reuse-keep": keep.ID} {
+		var bound string
+		if err := s.Store.DB.QueryRow("SELECT session_id FROM workbench_automations WHERE id=?", id).Scan(&bound); err != nil || bound != want {
+			t.Fatalf("automation %s bound to %q after delete, want %q: %v", id, bound, want, err)
+		}
+	}
 	workspaceRequest(t, s, "DELETE", path, "", 404)
 	workspaceRequest(t, s, "GET", path+"/messages", "", 404)
 	if got := decodeBody[[]Message](t, workspaceRequest(t, s, "GET", workspaceGlobalChatsPath+"/"+keep.ID+"/messages", "", 200)); len(got) != 1 || got[0].ID != "keep-q" {

@@ -528,6 +528,7 @@ func (s *Store) deleteChatSession(documentID, sessionID string) error {
 	}
 	return tx.Commit()
 }
+
 // deleteGlobalChatSession permanently removes a workbench session and its
 // transcript. Running sessions are refused, like document sessions.
 func (s *Server) deleteGlobalChatSession(w http.ResponseWriter, r *http.Request) {
@@ -564,12 +565,14 @@ func (s *Server) deleteGlobalChatSession(w http.ResponseWriter, r *http.Request)
 // deleteGlobalChatSessions removes document-free sessions with their messages.
 // Runs, provider conversations, workspace, permission and sidebar rows follow
 // by cascade. Usage records, automation history and published outputs stay.
+// An automation that reused a deleted session starts a new one on its next run.
 func deleteGlobalChatSessions(ctx context.Context, tx *sql.Tx, ids []string) error {
 	const sessionMessages = "SELECT id FROM messages WHERE document_id IS NULL AND json_extract(body,'$.sessionId')=?"
 	for _, sessionID := range ids {
 		for _, q := range []string{
 			"UPDATE annotations SET body=json_set(body,'$.answerId','') WHERE json_extract(body,'$.answerId') IN (" + sessionMessages + ")",
 			"DELETE FROM messages WHERE document_id IS NULL AND json_extract(body,'$.sessionId')=?",
+			"UPDATE workbench_automations SET session_id='' WHERE session_id=?",
 			"DELETE FROM chat_sessions WHERE id=? AND document_id IS NULL",
 		} {
 			if _, err := tx.ExecContext(ctx, q, sessionID); err != nil {
