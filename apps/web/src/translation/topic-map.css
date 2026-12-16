@@ -1,10 +1,13 @@
-.pdf-reading:has(> .paper-map) > :not(.paper-map) {
+.translation-pane-content:has(> .paper-map) {
+  position: relative;
+}
+.translation-document:has(+ .paper-map) {
   visibility: hidden;
 }
 .paper-map {
   position: absolute;
   inset: 0;
-  z-index: 21;
+  z-index: 1;
   display: flex;
   flex-direction: column;
   background: var(--background);
@@ -49,6 +52,18 @@
 }
 .paper-map header button {
   font-size: 12px;
+}
+.paper-map .level-compare[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+@container (max-width: 840px) {
+  .paper-map header > div:first-child button span {
+    display: none;
+  }
+  .paper-map header > div:first-child button {
+    padding-inline: 7px;
+  }
 }
 @container (max-width: 630px) {
   .paper-map header {
@@ -334,7 +349,8 @@
   background: color-mix(in srgb, var(--branch) 16%, var(--background));
   color: var(--foreground);
 }
-.map-node [aria-current] {
+.map-node [aria-current],
+.map-node[data-preview] button {
   box-shadow: inset 0 0 0 1.5px var(--branch);
 }
 .map-zoom {

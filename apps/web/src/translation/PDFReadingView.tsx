@@ -495,6 +495,7 @@ export function PDFReadingView({
   // The folded article remains the reading surface. Highlight the actual PDF
   // block, scrolling the original only when that paragraph is out of view.
   const linkedRow = useRef<HTMLElement | undefined>(undefined);
+  const mapPreview = useRef<string>(undefined);
   const compareBlock = useCallback(
     (id: string) => {
       if (!comparing || !engine) return;
@@ -525,10 +526,17 @@ export function PDFReadingView({
 
   useEffect(() => {
     if (!layered || !engine || !active) return;
+    if (!mapOpen) mapPreview.current = undefined;
     let cancelled = false;
     void layoutSettled().then(() => {
       if (cancelled) return;
       const anchor = reading.current;
+      if (mapOpen) {
+        const id =
+          mapPreview.current ?? anchor?.blockId ?? visibleBlocks[0]?.id;
+        if (id) compareBlock(id);
+        return;
+      }
       if (anchor) followTranslation(anchor);
       else if (visibleBlocks[0]) compareBlock(visibleBlocks[0].id);
     });
@@ -540,6 +548,7 @@ export function PDFReadingView({
     };
   }, [
     layered,
+    mapOpen,
     comparing,
     engine,
     active,
@@ -1372,6 +1381,7 @@ export function PDFReadingView({
     return anchor;
   };
   const translatedScroll = () => {
+    if (mapOpen) return;
     const anchor = captureTranslatedReading();
     cancelAnimationFrame(scrollFrame.current);
     scrollFrame.current = 0;
@@ -1639,7 +1649,7 @@ export function PDFReadingView({
       {autoCenterHost && createPortal(autoCenterButton, autoCenterHost)}
       {toolbarHost ? createPortal(toolbar, toolbarHost) : toolbar}
       {layered && <div className="level-toolbar-slot" ref={setLevelToolbar} />}
-      {(mode === "translation" || reflow) && (
+      {!mapOpen && (mode === "translation" || reflow) && (
         <div className="pdf-reading-controls">
           <div className="pdf-page-navigation">{pageNavigation}</div>
         </div>
@@ -1772,6 +1782,7 @@ export function PDFReadingView({
             <div
               className="translation-document"
               ref={pane}
+              inert={mapOpen}
               tabIndex={0}
               aria-label={
                 layered
@@ -1886,7 +1897,10 @@ export function PDFReadingView({
                     setCompareZoom("width");
                     setComparePDF(!comparing);
                   }}
-                  onCompare={compareBlock}
+                  onCompare={(id) => {
+                    if (mapOpen) mapPreview.current = id;
+                    compareBlock(id);
+                  }}
                   blocks={visibleBlocks}
                   translations={byId}
                   sourceMarks={sourceMarks}

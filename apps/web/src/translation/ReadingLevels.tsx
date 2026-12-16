@@ -256,16 +256,34 @@ export function PaperLevelsView({
     visitBlock(block);
   };
   const hasMap = levels.map.branches.length > 0;
+  const compareLabel = comparing ? t("关闭原文对照") : t("对照原文");
+  const compareButton = (
+    <Button
+      className="level-compare"
+      variant="ghost"
+      size="sm"
+      title={compareLabel}
+      aria-label={compareLabel}
+      aria-pressed={comparing}
+      onClick={toggleCompare}
+    >
+      <Columns2 />
+      <span>{t("对照原文")}</span>
+    </Button>
+  );
+  const preview = comparing ? onCompare : undefined;
   return (
     <>
       {mapOpen &&
         blocks.length > 0 &&
-        toolbar?.parentElement &&
+        pane.current?.parentElement &&
         createPortal(
           <TopicMap
             key={smart && !hasMap ? "prepare" : mode}
             branches={smart ? levels.map.branches : undefined}
             mode={mode}
+            compareButton={compareButton}
+            onPreview={preview}
             hasLinksTab={hasMap}
             onMode={(next, focus) => {
               if (next === "links" && focus) linkPosition.current = { focus };
@@ -283,6 +301,7 @@ export function PaperLevelsView({
                   saved={levels.saved}
                   translations={translations}
                   position={linkPosition}
+                  onPreview={preview}
                   onVisit={visitSource}
                   onExplore={(id) => {
                     smartPosition.current = undefined;
@@ -308,9 +327,10 @@ export function PaperLevelsView({
             onClose={closeMap}
             onVisit={visitSource}
           />,
-          toolbar.parentElement,
+          pane.current.parentElement,
         )}
       {toolbar &&
+        !mapOpen &&
         createPortal(
           <ReadingLevels
             levels={levels}
@@ -325,11 +345,10 @@ export function PaperLevelsView({
                 : undefined
             }
             openMap={blocks.length ? () => setMapOpen(true) : undefined}
-            aiAction={!mapOpen && aiAction}
+            aiAction={aiAction}
             change={change}
             target={target}
-            comparing={comparing}
-            toggleCompare={toggleCompare}
+            compareButton={compareButton}
             toggleLanguage={
               canSwitch
                 ? () => transition(pane, () => setOriginal(!original))
@@ -683,11 +702,9 @@ function ReadingLevels({
   target,
   change,
   toggleLanguage,
-  comparing,
-  toggleCompare,
+  compareButton,
 }: {
-  comparing: boolean;
-  toggleCompare: () => void;
+  compareButton: ReactNode;
   levels: ReturnType<typeof useReadingLevels>;
   openMap?: () => void;
   explore?: (blockId: string) => void;
@@ -704,23 +721,11 @@ function ReadingLevels({
     point: t("要点"),
     topic: t("主题"),
   };
-  const compareLabel = comparing ? t("关闭原文对照") : t("对照原文");
   const drag = useRef<number | null>(null);
   return (
     <div className="reading-levels">
       <div className="level-tools">
-        <Button
-          className="level-compare"
-          variant="ghost"
-          size="sm"
-          title={compareLabel}
-          aria-label={compareLabel}
-          aria-pressed={comparing}
-          onClick={toggleCompare}
-        >
-          <Columns2 />
-          <span>{t("对照原文")}</span>
-        </Button>
+        {compareButton}
         {toggleLanguage && (
           <Button
             size="sm"

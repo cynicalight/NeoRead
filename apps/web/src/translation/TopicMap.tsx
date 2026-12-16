@@ -168,6 +168,8 @@ export function TopicMap({
   entry,
   branches,
   mode,
+  compareButton,
+  onPreview,
   hasLinksTab,
   onMode,
   prompt,
@@ -186,6 +188,8 @@ export function TopicMap({
   branches?: ReadingBranch[];
   entry?: string;
   mode: MapMode;
+  compareButton: ReactNode;
+  onPreview?: (id: string) => void;
   hasLinksTab: boolean;
   onMode: (mode: MapMode, focus?: string) => void;
   prompt?: ReactNode;
@@ -231,6 +235,7 @@ export function TopicMap({
     return path;
   });
   const [focus, setFocus] = useState(resume?.focus);
+  const [preview, setPreview] = useState<string>();
   const [selected, setSelected] = useState<string | undefined>(
     resume ? resume.selected : entry && "point-" + entry,
   );
@@ -401,10 +406,18 @@ export function TopicMap({
       }}
     >
       <header>
-        <Button variant="ghost" size="sm" onClick={close}>
-          <ArrowLeft />
-          {t("返回正文")}
-        </Button>
+        <div>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={close}
+            aria-label={t("返回正文")}
+          >
+            <ArrowLeft />
+            <span>{t("返回正文")}</span>
+          </Button>
+          {compareButton}
+        </div>
         <ToggleGroup
           className="map-modes"
           aria-label={t("思维导图")}
@@ -539,7 +552,14 @@ export function TopicMap({
                 </div>
                 {layout.nodes.map(({ node, x, y, branch }) => {
                   const expanded = open.has(node.id);
+                  const inspect =
+                    onPreview &&
+                    (() => {
+                      setPreview(node.id);
+                      onPreview(node.block.id);
+                    });
                   const visit = () => {
+                    if (inspect) return inspect();
                     remember();
                     onVisit(node.block);
                   };
@@ -547,6 +567,11 @@ export function TopicMap({
                     <div
                       className="map-node"
                       key={node.id}
+                      data-preview={
+                        (!!inspect && preview === node.id) || undefined
+                      }
+                      onPointerEnter={inspect}
+                      onFocus={inspect}
                       data-branch={branch % 6}
                       data-muted={
                         (focus !== undefined && focus !== branch) || undefined

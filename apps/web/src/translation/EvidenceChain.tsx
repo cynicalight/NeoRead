@@ -101,6 +101,7 @@ export function EvidenceChain({
   saved,
   translations,
   position,
+  onPreview,
   onVisit,
   onExplore,
 }: {
@@ -111,6 +112,7 @@ export function EvidenceChain({
   saved: Map<string, ReadingLevel>;
   translations: Map<string, TranslationBlock>;
   position: RefObject<LinkPosition | undefined>;
+  onPreview?: (id: string) => void;
   onVisit: (block: PDFBlock, index: number) => void;
   onExplore: (id: string) => void;
 }) {
@@ -388,7 +390,11 @@ export function EvidenceChain({
         </div>
         <div className="chain-quotes">
           {pair.map(({ point, block, quote, index }, i) => (
-            <div key={point.id}>
+            <div
+              key={point.id}
+              onPointerEnter={() => onPreview?.(block.id)}
+              onFocus={() => onPreview?.(block.id)}
+            >
               <div className="chain-citation">
                 <Quote />
                 <strong>{mapText(point.title)}</strong>

@@ -2973,6 +2973,35 @@ const mapExample = [
   },
 ];
 
+it("keeps the map open next to the same PDF while inspecting source blocks", async () => {
+  vi.mocked(api.readingLevels).mockResolvedValueOnce(allInsights);
+  vi.mocked(api.readingMap).mockResolvedValueOnce(mapExample);
+  await renderFoldablePaper();
+  const mounts = fixture.mounts;
+  await click("思维导图");
+  const map = host.querySelector(".paper-map")!;
+  expect(map.parentElement).toBe(
+    host.querySelector(".translation-document")!.parentElement,
+  );
+  expect(map.querySelector(".level-compare")).toBeTruthy();
+  await click("对照原文");
+  expect(
+    host.querySelector(".translation-panes")?.getAttribute("data-mode"),
+  ).toBe("parallel");
+  for (const mode of ["结构导图", "智能导图"]) {
+    await click(mode);
+    const leaf = host.querySelectorAll<HTMLButtonElement>(".map-leaf")[1];
+    await act(async () => leaf.focus());
+    expect(adapter.hoverBlock).toHaveBeenLastCalledWith("p1-b2");
+    await act(async () => leaf.click());
+    expect(host.querySelector(".paper-map")).toBeTruthy();
+  }
+  const canvas = host.querySelector(".map-canvas");
+  await click("关闭原文对照");
+  expect(host.querySelector(".map-canvas")).toBe(canvas);
+  expect(fixture.mounts).toBe(mounts);
+});
+
 it("keeps the structure usable while waiting for all paper insights", async () => {
   vi.mocked(api.readingLevels).mockResolvedValueOnce([levelExample]);
   await renderFoldablePaper();
