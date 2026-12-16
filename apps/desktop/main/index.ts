@@ -1268,10 +1268,13 @@ app
         await chatFiles.open(id);
       } catch (error) {
         // Record only the failure kind; paths and names stay out of the logs.
-        diagnostics?.record(
-          "chat.files.open_failed",
-          new Error(error instanceof ChatFileError ? error.code : "error"),
-        );
+        const reason = error instanceof ChatFileError ? error.code : "error";
+        diagnostics?.logs.record("desktop", {
+          level:
+            reason === "open_failed" || reason === "error" ? "error" : "warn",
+          event: "chat.files.open_failed",
+          detail: `reason=${reason}`,
+        });
         throw error;
       }
     });
