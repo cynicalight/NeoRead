@@ -3029,35 +3029,41 @@ async function selectPaper(first: Element, last = first) {
   return fixture.ready!.getSelection()!;
 }
 
-it("restores nonadjacent evidence sentences separately in the excerpt and original", async () => {
-  const source = "First sentence. Omitted sentence. Second sentence.";
-  const evidence = ["First sentence.", "Second sentence."];
-  vi.mocked(api.readingLevels).mockResolvedValueOnce([
-    { ...levelExample, source, evidence },
-  ]);
-  await renderFoldablePaper([], "levels", [], source);
-  await click("要点");
-  await click("看原句");
-  const selection = await selectPaper(
-    host.querySelector(".level-quotes [data-reflow-source]")!,
-  );
-  expect(selection.location).toMatchObject({
-    sourceAnchors: evidence.map((source) => ({ blockId: "p1-b1", source })),
-  });
-  const ranges = () =>
-    pdfSourceMarkRanges(
-      host,
-      { kind: "highlight", location: selection.location } as Parameters<
-        typeof pdfSourceMarkRanges
-      >[1],
-      [{ id: "p1-b1", page: 1, text: source } as PDFBlock],
-      adapter,
-    ).map((r) => r.toString().trim());
-  expect(ranges()).toEqual(evidence);
-  await click("切换到原文");
-  await click("全文");
-  expect(ranges()).toEqual(evidence);
-});
+it.each(["看原句", "暂无对应译文，查看原文"])(
+  "restores nonadjacent source marks from %s in the excerpt and original",
+  async (action) => {
+    const source = "First sentence. Omitted sentence. Second sentence.";
+    const evidence = ["First sentence.", "Second sentence."];
+    fixture.translations[0].sentences = [{ source, target: "合并译文。" }];
+    vi.mocked(api.readingLevels).mockResolvedValueOnce([
+      { ...levelExample, source, evidence },
+    ]);
+    await renderFoldablePaper([], "levels", [], source);
+    await click(action === "看原句" ? "要点" : "简述");
+    await click(action);
+    const excerpt = host.querySelector(
+      '[data-reflow-block="p1-b1"] [data-reflow-source]',
+    );
+    expect(excerpt).toBeTruthy();
+    const selection = await selectPaper(excerpt!);
+    expect(selection.location).toMatchObject({
+      sourceAnchors: evidence.map((source) => ({ blockId: "p1-b1", source })),
+    });
+    const ranges = () =>
+      pdfSourceMarkRanges(
+        host,
+        { kind: "highlight", location: selection.location } as Parameters<
+          typeof pdfSourceMarkRanges
+        >[1],
+        [{ id: "p1-b1", page: 1, text: source } as PDFBlock],
+        adapter,
+      ).map((r) => r.toString().trim());
+    expect(ranges()).toEqual(evidence);
+    await click("切换到原文");
+    await click("全文");
+    expect(ranges()).toEqual(evidence);
+  },
+);
 
 it("keeps mixed folded and expanded selection text in reading order", async () => {
   await renderFoldablePaper();

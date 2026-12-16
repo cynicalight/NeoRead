@@ -775,6 +775,24 @@ function FoldedParagraph({
     : brief
       ? !excerpts.length
       : !point;
+  const sourceExcerpts = () => (
+    <div
+      className="reflow-source"
+      data-reflow-source={paragraph.blockId}
+      data-excerpts
+    >
+      {evidence.map((q, i) => (
+        <div
+          key={i}
+          data-source-sentence={paragraph.sentences.findIndex(
+            (s) => s.trim() === q.trim(),
+          )}
+        >
+          {render(q)}{" "}
+        </div>
+      ))}
+    </div>
+  );
   if (absent)
     return (
       <div className="level-missing" data-open={expanded || undefined}>
@@ -787,10 +805,7 @@ function FoldedParagraph({
           {expanded ? <ChevronDown /> : <ChevronRight />}
           {expanded ? t("收起原文") : t("暂无对应译文，查看原文")}
         </Button>
-        {expanded &&
-          (missing
-            ? children
-            : evidence.map((q, i) => <div key={i}>{render(q)}</div>))}
+        {expanded && (missing ? children : sourceExcerpts())}
       </div>
     );
   const reason = ai ? ai.reason : excerpts.find((q) => q !== point);
@@ -885,22 +900,7 @@ function FoldedParagraph({
       {view === "quotes" && (
         <div className="level-quotes">
           <div className="level-origin">{sourceLabel}</div>
-          <div
-            className="reflow-source"
-            data-reflow-source={paragraph.blockId}
-            data-excerpts
-          >
-            {evidence.map((q, i) => (
-              <div
-                key={i}
-                data-source-sentence={paragraph.sentences.findIndex(
-                  (s) => s.trim() === q.trim(),
-                )}
-              >
-                {render(q)}{" "}
-              </div>
-            ))}
-          </div>
+          {sourceExcerpts()}
         </div>
       )}
     </div>
