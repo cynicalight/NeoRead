@@ -993,10 +993,10 @@ export const api = {
       `/api/chat-workspaces/${encodeURIComponent(id)}`,
       { method: "PATCH", body: JSON.stringify({ name }) },
     ),
-  archiveChatWorkspaceSessions: (id: string) =>
-    request<{ archived: number }>(
-      `/api/chat-workspaces/${encodeURIComponent(id)}/archive-sessions`,
-      { method: "POST" },
+  deleteChatWorkspaceSessions: (id: string) =>
+    request<{ deleted: number }>(
+      `/api/chat-workspaces/${encodeURIComponent(id)}/sessions`,
+      { method: "DELETE" },
     ),
   removeChatWorkspace: (id: string) =>
     request<{ ok: boolean }>(`/api/chat-workspaces/${encodeURIComponent(id)}`, {
@@ -1079,11 +1079,11 @@ export const api = {
       chatSessionPath(id, sessionId),
       { method: "PATCH", body: JSON.stringify(patch) },
     ),
-  deleteChatSession: (id: string, sessionId: string) =>
-    request<{ ok: boolean }>(
-      `/api/documents/${encodeURIComponent(id)}/chat-sessions/${encodeURIComponent(sessionId)}`,
-      { method: "DELETE" },
-    ),
+  /** An empty documentId deletes a workbench session. */
+  deleteChatSession: (documentId: string, sessionId: string) =>
+    request<{ ok: boolean }>(chatSessionPath(documentId, sessionId), {
+      method: "DELETE",
+    }),
   forkChatSession: (sessionId: string) =>
     request<DocumentChatSession>(`${chatSessionPath("", sessionId)}/fork`, { method: "POST" }),
   sessionMessages: (id: string, sessionId: string, signal?: AbortSignal) =>

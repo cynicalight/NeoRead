@@ -433,6 +433,10 @@ export interface ReaderTheme {
   autoCopySelection?: boolean;
   /** Remembered library navigation sidebar width, in CSS pixels. */
   librarySidebarWidth?: number;
+  /** Remembered workbench sidebar width, in CSS pixels. */
+  workbenchSidebarWidth?: number;
+  /** Remembered library quick chat panel width, in CSS pixels. */
+  quickChatWidth?: number;
   /** The language the reader reads natively: matching documents skip translation. */
   primaryLanguage?: "zh" | "en";
   autoTranslatePDF?: boolean;

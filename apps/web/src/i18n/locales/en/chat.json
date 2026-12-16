@@ -197,5 +197,6 @@
   "重置缩放": "Reset zoom",
   "重置缩放（当前 {{percent}}%）": "Reset zoom (currently {{percent}}%)",
   "全屏查看": "View full screen",
-  "按住 Ctrl 或 ⌘ 滚动滚轮缩放，拖动平移": "Hold Ctrl or ⌘ and scroll to zoom; drag to pan"
+  "按住 Ctrl 或 ⌘ 滚动滚轮缩放，拖动平移": "Hold Ctrl or ⌘ and scroll to zoom; drag to pan",
+  "当前页面无法复制图片，已复制文字。": "This page can't copy images, so the text was copied."
 }

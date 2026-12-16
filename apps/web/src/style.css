@@ -284,7 +284,9 @@ kbd {
   --tray-radius: 10px;
   background: var(--app-chrome);
 }
-.library-tab-panel {
+/* The workbench sets its own remembered width on its root. */
+.library-tab-panel,
+.global-workbench {
   --sidebar-width: var(--library-sidebar-width, 238px);
   position: relative;
 }
@@ -297,15 +299,73 @@ kbd {
   padding: 24px 16px 16px;
   background: transparent;
   transition:
-    margin-left 220ms cubic-bezier(0.32, 0.72, 0, 1),
-    transform 220ms cubic-bezier(0.32, 0.72, 0, 1),
-    opacity 160ms ease;
+    width 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    padding 220ms cubic-bezier(0.32, 0.72, 0, 1);
 }
-.library-sidebar.collapsed {
-  margin-left: calc(-1 * var(--sidebar-width));
-  transform: translateX(-16px);
-  opacity: 0;
-  pointer-events: none;
+/* Collapsed sidebars (library and workbench) narrow to a rail of icons:
+   labels stay for assistive technology, secondary sections hide. */
+.library-sidebar[data-collapsed] {
+  width: 60px;
+  padding-inline: 10px;
+}
+.library-sidebar[data-collapsed] .rail-hidden {
+  display: none;
+}
+.library-sidebar[data-collapsed] .nav-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.library-sidebar[data-collapsed] .nav-item {
+  justify-content: center;
+  gap: 0;
+  padding-inline: 0;
+}
+.library-sidebar[data-collapsed] :is(.nav-count, .nav-item > .lucide-pin) {
+  display: none;
+}
+.library-sidebar[data-collapsed] .sidebar-rail-button {
+  width: 40px;
+  padding: 0;
+  margin-inline: auto;
+  display: flex;
+}
+.library-sidebar[data-collapsed] .library-sidebar-header,
+.library-sidebar[data-collapsed] .library-sidebar-actions {
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.library-sidebar[data-collapsed] .library-sidebar-header {
+  margin-inline: 0;
+}
+/* An open sidebar is the resting state: the toggle looks like quick find. */
+.sidebar-toggle[aria-expanded="true"]:not(:hover) {
+  background: transparent;
+}
+/* In the rail the expand button leads the column, above the logo. */
+.library-sidebar[data-collapsed] .library-sidebar-actions {
+  display: contents;
+}
+.library-sidebar[data-collapsed] .sidebar-toggle {
+  order: -1;
+}
+.library-sidebar[data-collapsed] .library-mode-trigger {
+  width: 40px;
+  padding-inline: 0;
+  justify-content: center;
+}
+/* A dragged boundary follows the pointer without easing. */
+body[data-resizing] .library-sidebar {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-sidebar {
+    transition: none;
+  }
 }
 .library-sidebar-resizer {
   position: absolute;
@@ -387,6 +447,18 @@ kbd {
 .sidebar-bottom {
   margin-top: auto;
 }
+/* The content tray next to a sidebar casts its shadow onto the sidebar edge.
+   Shared by the library and the workbench. */
+:root {
+  --content-tray-shadow:
+    -4px 0 16px rgb(0 0 0 / 5%), 0 8px 28px rgb(0 0 0 / 6%),
+    0 0 0 1px rgb(0 0 0 / 3%);
+}
+.dark {
+  --content-tray-shadow:
+    -4px 0 18px rgb(0 0 0 / 18%), 0 8px 28px rgb(0 0 0 / 22%),
+    0 0 0 1px rgb(255 255 255 / 5%);
+}
 .library-main {
   transition: margin-left 220ms cubic-bezier(0.32, 0.72, 0, 1);
   flex: 1;
@@ -395,20 +467,8 @@ kbd {
   margin: var(--tray-gap) var(--tray-gap) var(--tray-gap) 0;
   border-radius: var(--tray-radius);
   background: var(--background);
-  box-shadow:
-    -4px 0 16px rgb(0 0 0 / 5%),
-    0 8px 28px rgb(0 0 0 / 6%),
-    0 0 0 1px rgb(0 0 0 / 3%);
+  box-shadow: var(--content-tray-shadow);
   position: relative;
-}
-.dark .library-main {
-  box-shadow:
-    -4px 0 18px rgb(0 0 0 / 18%),
-    0 8px 28px rgb(0 0 0 / 22%),
-    0 0 0 1px rgb(255 255 255 / 5%);
-}
-.library-sidebar.collapsed + .library-main {
-  margin-left: var(--tray-gap);
 }
 .library-topbar {
   transition: padding-left 220ms cubic-bezier(0.32, 0.72, 0, 1);
@@ -2024,8 +2084,9 @@ kbd {
 .search-input[data-icon] > svg {
   position: absolute;
   z-index: 1;
-  top: 8px;
+  top: 50%;
   left: 10px;
+  transform: translateY(-50%);
   width: 16px;
   height: 16px;
   color: var(--muted-foreground);
@@ -2185,7 +2246,8 @@ kbd {
   .library-content {
     padding: 35px 28px;
   }
-  .library-tab-panel {
+  .library-tab-panel,
+  .global-workbench {
     --sidebar-width: var(--library-sidebar-width, 210px);
   }
   .neoread-title {
@@ -2811,12 +2873,15 @@ kbd {
   :is(button, input, a, select, textarea, [role="button"]) {
   -webkit-app-region: no-drag;
 }
-.app[data-platform="darwin"] .neoread-toolbar,
+.app[data-platform="darwin"] .neoread-toolbar {
+  padding-left: 104px;
+}
+/* The traffic lights are wider than the collapsed rail. */
 .app[data-platform="darwin"]
-  .library-sidebar.collapsed
+  .library-sidebar[data-collapsed]
   + .library-main
   .library-topbar {
-  padding-left: 104px;
+  padding-left: 44px;
 }
 
 .reference-list {
@@ -3671,7 +3736,7 @@ kbd {
   overflow-y: auto;
   padding: 8px 20px 24px;
 }
-/* Batch actions float beside the batch button so entering batch mode never
+/* Batch actions float beside the workbench entry so entering batch mode never
    shifts the list; the pane's bottom padding keeps the last row uncovered. */
 .paper-batch-bar {
   position: absolute;
@@ -4092,29 +4157,27 @@ body[data-resizing] * {
 .book-library-body {
   position: relative;
 }
-/* Batch selection floats over the bottom-right of the list, below detail
+/* The workbench entry floats over the bottom-right of the list, below detail
    sheets; the list keeps room so its last row is never covered. */
-.library-batch-fab {
+.library-fab {
   position: absolute;
   z-index: 15;
   right: 20px;
   bottom: 20px;
   border-radius: 999px;
+  background: var(--background);
   box-shadow:
     0 8px 24px -8px rgb(0 0 0 / 0.28),
     0 1px 3px rgb(0 0 0 / 0.08);
 }
-.library-batch-fab[aria-pressed="false"] {
-  background: var(--background);
-}
-:root:not([data-reduced-motion="true"]) .library-batch-fab {
+:root:not([data-reduced-motion="true"]) .library-fab {
   transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
 }
-:root:not([data-reduced-motion="true"]) .library-batch-fab:active {
+:root:not([data-reduced-motion="true"]) .library-fab:active {
   transform: scale(0.95);
 }
-.paper-list-pane:has(+ .library-batch-fab),
-.book-list-pane:has(+ .library-batch-fab) {
+.paper-list-pane:has(+ .library-fab),
+.book-list-pane:has(+ .library-fab) {
   padding-bottom: 76px;
 }
 .detail-sheet {

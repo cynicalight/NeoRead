@@ -27,6 +27,8 @@ vi.mock("./shortcuts/shortcuts", () => ({
   isMac: () => false,
   useShortcut: vi.fn(),
   loadBindings: vi.fn().mockResolvedValue(undefined),
+  useBindings: () => ({ libraryLeft: { key: "l" } }),
+  label: () => "Ctrl + L",
 }));
 vi.mock("./ProcessingStatus", () => ({ useProcessing: () => ({ jobs: [] }) }));
 vi.mock("./update-progress", () => ({ useUpdateProgress: vi.fn() }));

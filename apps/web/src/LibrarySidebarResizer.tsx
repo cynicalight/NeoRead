@@ -8,9 +8,16 @@ const limits = { min: 208, max: 420 };
 const clamp = (width: number) =>
   Math.round(Math.max(limits.min, Math.min(limits.max, width)));
 
-/** The library keeps its floating main panel while its sidebar boundary moves. */
-export function LibrarySidebarResizer() {
-  const saved = useReaderStore((state) => state.theme.librarySidebarWidth);
+/** The library keeps its floating main panel while its sidebar boundary moves.
+ *  The workbench reuses it with its own remembered width; double-click resets. */
+export function LibrarySidebarResizer({
+  setting = "librarySidebarWidth",
+  label = t("调整书库侧栏宽度"),
+}: {
+  setting?: "librarySidebarWidth" | "workbenchSidebarWidth";
+  label?: string;
+}) {
+  const saved = useReaderStore((state) => state.theme[setting]);
   const handle = useRef<HTMLButtonElement>(null);
   const current = useRef(238);
   const endDrag = useRef<(() => void) | undefined>(undefined);
@@ -27,9 +34,20 @@ export function LibrarySidebarResizer() {
     if (typeof saved === "number" && Number.isFinite(saved)) resize(saved);
   }, [saved]);
   const save = () =>
-    useReaderStore
-      .getState()
-      .setTheme({ librarySidebarWidth: current.current });
+    useReaderStore.getState().setTheme({ [setting]: current.current });
+  const reset = () => {
+    const parent = handle.current?.parentElement;
+    if (!parent) return;
+    parent.style.removeProperty("--library-sidebar-width");
+    // The sidebar is still animating, so read the default from the variable.
+    current.current = clamp(
+      parseFloat(
+        getComputedStyle(parent).getPropertyValue("--sidebar-width"),
+      ) || current.current,
+    );
+    handle.current?.setAttribute("aria-valuenow", String(current.current));
+    useReaderStore.getState().setTheme({ [setting]: undefined });
+  };
   const measure = () =>
     (
       handle.current?.previousElementSibling as HTMLElement | null
@@ -39,7 +57,7 @@ export function LibrarySidebarResizer() {
       ref={handle}
       variant="ghost"
       role="separator"
-      aria-label={t("调整书库侧栏宽度")}
+      aria-label={label}
       aria-orientation="vertical"
       aria-valuemin={limits.min}
       aria-valuemax={limits.max}
@@ -58,6 +76,7 @@ export function LibrarySidebarResizer() {
           },
         );
       }}
+      onDoubleClick={reset}
       onKeyDown={(event) => {
         const width = measure();
         const next =

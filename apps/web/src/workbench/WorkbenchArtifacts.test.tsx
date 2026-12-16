@@ -291,3 +291,16 @@ it("does not expose the report editor for a workspace file", async () => {
   expect(button("编辑报告", preview())).toBeUndefined();
   expect(button("删除报告「研究报告」", host)).toBeUndefined();
 });
+
+it("switches to the default workspace when it loads after the page opens", async () => {
+  const elsewhere = { ...report, id: "elsewhere", title: "别处的报告", workspaceId: "other", workspaceName: "其他工作区" };
+  const render = (defaultWorkspace?: { id: string; name: string }) =>
+    act(async () => root.render(
+      <WorkbenchArtifacts items={[report, elsewhere]} retry={vi.fn()} onSelect={vi.fn()} onDeleted={vi.fn()} onOpenThread={vi.fn()} defaultWorkspace={defaultWorkspace} />,
+    ));
+  await render();
+  expect(button(elsewhere.title, host)).toBeDefined();
+  await render({ id: report.workspaceId, name: report.workspaceName });
+  expect(button(report.title, host)).toBeDefined();
+  expect(button(elsewhere.title, host)).toBeUndefined();
+});

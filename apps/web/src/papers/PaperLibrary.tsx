@@ -29,7 +29,6 @@ import {
   Languages,
   Merge,
   MoreHorizontal,
-  PanelLeft,
   Search,
   Star,
   StickyNote,
@@ -150,6 +149,7 @@ import {
   uploadAttachments,
 } from "./attachments";
 import { LibraryBatchButton } from "../LibraryBatchButton";
+import { LibraryWorkbenchButton } from "../LibraryWorkbenchButton";
 import { SearchInput } from "../SearchInput";
 import { locale, t } from "../i18n";
 const AttachmentPreview = lazy(() => import("./AttachmentPreview"));
@@ -163,8 +163,6 @@ export interface PaperLibraryProps {
   openDocument: (doc: Document) => void;
   openDocuments?: (docs: Document[]) => void;
   moveToBooks: (doc: Document) => void;
-  navOpen: boolean;
-  onToggleNav: () => void;
   onSettings?: () => void;
 }
 
@@ -179,8 +177,6 @@ export function PaperLibrary({
   openDocument,
   openDocuments,
   moveToBooks,
-  navOpen,
-  onToggleNav,
   onSettings,
 }: PaperLibraryProps) {
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
@@ -760,15 +756,6 @@ export function PaperLibrary({
     <main className="library-main paper-library" ref={mainRef}>
       <header className="library-topbar">
         <div className="flex min-w-0 items-center gap-3">
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={t("切换侧栏")}
-            aria-expanded={navOpen}
-            onClick={onToggleNav}
-          >
-            <PanelLeft />
-          </Button>
           <h1 className="library-title truncate">{title}</h1>
           {view !== "trash" && tagFilter.tags.length > 0 && (
             <div
@@ -891,6 +878,15 @@ export function PaperLibrary({
                 </TabsTrigger>
               </TabsList>
             </Tabs>
+            {!graph && (
+              <LibraryBatchButton
+                active={picking}
+                disabled={!visible.length && !picking}
+                onToggle={() =>
+                  picking ? ui.stopPicking() : ui.startPicking()
+                }
+              />
+            )}
           </div>
         )}
       </header>
@@ -1117,13 +1113,7 @@ export function PaperLibrary({
               emptyState
             )}
           </section>
-          {!graph && (
-            <LibraryBatchButton
-              active={picking}
-              disabled={!visible.length && !picking}
-              onToggle={() => (picking ? ui.stopPicking() : ui.startPicking())}
-            />
-          )}
+          <LibraryWorkbenchButton />
           {picking && (
             <DocumentBatchBar
               className="paper-batch-bar"

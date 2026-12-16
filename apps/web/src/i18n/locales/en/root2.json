@@ -36,7 +36,7 @@
   "官网": "Website",
   "正在检查更新…": "Checking for updates…",
   "检查更新": "Check for updates",
-  "搜索书库与设置，或打开常用操作。": "Search your library and settings, or open common actions.",
+  "搜索书库、会话与设置，或打开常用操作。": "Search your library, sessions and settings, or open common actions.",
   "搜索标题、作者、标签、设置…": "Search titles, authors, tags, settings…",
   "已加入 PATH，新打开的终端可以运行 reader。": "Added to PATH. Newly opened terminals can run reader.",
   "在终端运行 <code>reader</code>，让 Claude Code、Codex 等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。": "Run <code>reader</code> in a terminal to let tools like Claude Code and Codex search, read, and import documents in your library. NeoRead must stay open.",
@@ -328,5 +328,6 @@
   "{{count}} 个结果_one": "{{count}} result",
   "{{count}} 个结果_other": "{{count}} results",
   "加入对话": "Add to chat",
-  "划词翻译": "Translate selection"
+  "划词翻译": "Translate selection",
+  "切换侧栏（{{shortcut}}）": "Toggle sidebar ({{shortcut}})"
 }

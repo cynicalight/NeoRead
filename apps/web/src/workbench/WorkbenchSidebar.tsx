@@ -1,25 +1,22 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import {
-  Archive,
-  ArchiveRestore,
-  ArchiveX,
+  CalendarClock,
+  ChevronDown,
   ChevronRight,
   Folder,
   FolderMinus,
   FolderOpen,
   FolderPlus,
-  ListFilter,
   LoaderCircle,
   MessageCirclePlus,
-  MessagesSquare,
   MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
-  Search,
+  SquarePen,
+  Trash2,
 } from "lucide-react";
 import type { DocumentChatSession } from "@neoread/core";
-import { Badge } from "@neoread/ui/components/badge";
 import { Button } from "@neoread/ui/components/button";
 import {
   Collapsible,
@@ -35,9 +32,6 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
 import {
@@ -46,7 +40,11 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@neoread/ui/components/tooltip";
-import { SearchInput } from "../SearchInput";
+import { WorkbenchLogo } from "../LibraryWorkbenchButton";
+import { SidebarQuickFindButton } from "../SidebarQuickFindButton";
+import { SidebarToggleButton } from "../SidebarToggleButton";
+import { libraryModes } from "../LibraryModeSwitcher";
+import { libraryMode, useReaderStore } from "../store";
 import { t, locale } from "../i18n";
 import { relativeTime } from "../papers/format";
 import {
@@ -82,44 +80,32 @@ type WorkbenchSidebarProps = {
   loading: boolean;
   adding: boolean;
   workspaceChoices: WorkbenchSessionWorkspaceChoice[];
-  sessionFilter: SessionFilter;
-  onSessionFilterChange: (filter: SessionFilter) => void;
   sessionActions: WorkbenchSessionActions;
   busySessionId?: string;
   forking: boolean;
   onAddWorkspace: () => void;
   onRenameWorkspace: (group: WorkbenchWorkspaceGroup) => void;
-  onArchiveWorkspace: (group: WorkbenchWorkspaceGroup) => void;
+  onDeleteWorkspaceSessions: (group: WorkbenchWorkspaceGroup) => void;
   onRemoveWorkspace: (group: WorkbenchWorkspaceGroup) => void;
   onNew: (key: string) => void;
   onOpen: (session: DocumentChatSession) => void;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
+  onQuickFind: () => void;
+  onLibrary?: () => void;
   children?: ReactNode;
   footer: ReactNode;
 };
 
-export type SessionFilter = "hide" | "all" | "archived";
-
-const sessionFilters = (): Record<
-  SessionFilter,
-  { label: string; icon: typeof Archive }
-> => ({
-  hide: { label: t("隐藏已归档"), icon: ArchiveX },
-  all: { label: t("全部对话（显示已归档）"), icon: MessagesSquare },
-  archived: { label: t("仅显示已归档"), icon: Archive },
-});
-
 function isPinned(session: DocumentChatSession) {
-  return !!session.pinned && !session.archived;
+  return !!session.pinned;
 }
 
-function canArchiveWorkspaceSessions(sessions: DocumentChatSession[]) {
-  let hasUnarchived = false;
-  for (const session of sessions) {
-    if (session.archived) continue;
-    if (session.latestRun?.status === "running") return false;
-    hasUnarchived = true;
-  }
-  return hasUnarchived;
+function canDeleteWorkspaceSessions(sessions: DocumentChatSession[]) {
+  return (
+    sessions.length > 0 &&
+    !sessions.some((session) => session.latestRun?.status === "running")
+  );
 }
 
 type SessionRowProps = {
@@ -144,19 +130,13 @@ function SessionRow({
   forking,
 }: SessionRowProps) {
   const running = session.latestRun?.status === "running";
-  const archiveLabel = session.archived ? t("取消归档") : t("归档");
   const pinLabel = session.pinned ? t("取消置顶") : t("置顶");
-  const ArchiveIcon = session.archived ? ArchiveRestore : Archive;
   const PinIcon = session.pinned ? PinOff : Pin;
   const age = relativeTime(session.updatedAt, now);
   const pinned = isPinned(session);
 
   return (
-    <li
-      className="workbench-session-row"
-      data-selected={selected || undefined}
-      data-archived={session.archived || undefined}
-    >
+    <li className="workbench-session-row" data-selected={selected || undefined}>
       <ContextMenu>
         <ContextMenuTrigger
           render={
@@ -168,11 +148,9 @@ function SessionRow({
               aria-description={
                 [
                   session.automation && t("自动化任务会话"),
-                  session.archived
-                    ? t("已归档，取消归档后可打开")
-                    : [running && t("运行中"), pinned && t("已置顶"), age]
-                        .filter(Boolean)
-                        .join(" "),
+                  [running && t("运行中"), pinned && t("已置顶"), age]
+                    .filter(Boolean)
+                    .join(" "),
                 ]
                   .filter(Boolean)
                   .join(locale() === "en-US" ? ", " : "，") || undefined
@@ -186,29 +164,16 @@ function SessionRow({
           <span className="workbench-session-title min-w-0 truncate">
             {session.title}
           </span>
-          {session.automation && (
-            <Badge
-              variant="secondary"
-              className="h-4 shrink-0 rounded px-1 text-[10px] font-normal text-muted-foreground"
-            >
-              {t("自动化")}
-            </Badge>
-          )}
-          {pinned && <Pin className="size-3 text-primary" aria-hidden="true" />}
-          {!session.archived && running && (
-            <LoaderCircle
-              className="size-3.5 animate-spin motion-reduce:animate-none"
-              aria-hidden="true"
-            />
-          )}
-          {age && (
-            <time
-              className="workbench-session-age"
-              dateTime={session.updatedAt}
-            >
-              {age}
-            </time>
-          )}
+          <span className="workbench-session-status" aria-hidden="true">
+            {running ? (
+              <LoaderCircle className="animate-spin motion-reduce:animate-none" />
+            ) : pinned ? (
+              <Pin />
+            ) : session.automation ? (
+              <CalendarClock />
+            ) : null}
+          </span>
+          {session.automation && <span className="sr-only">{t("自动化")}</span>}
         </ContextMenuTrigger>
         <ContextMenuContent className="workbench-action-menu">
           <WorkbenchSessionMenuItems
@@ -263,38 +228,36 @@ function SessionRow({
                 variant="ghost"
                 size="icon-xs"
                 aria-label={t("{{action}}：{{title}}", {
-                  action: archiveLabel,
+                  action: t("删除"),
                   title: session.title,
                 })}
-                onClick={() => actions.onArchive(session)}
+                onClick={() => actions.onDelete(session)}
               />
             }
           >
-            <ArchiveIcon aria-hidden="true" />
+            <Trash2 aria-hidden="true" />
           </TooltipTrigger>
-          <TooltipContent {...actionTooltip}>{archiveLabel}</TooltipContent>
+          <TooltipContent {...actionTooltip}>{t("删除")}</TooltipContent>
         </Tooltip>
-        {!session.archived && (
-          <Tooltip disableHoverablePopup>
-            <TooltipTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t("{{action}}：{{title}}", {
-                    action: pinLabel,
-                    title: session.title,
-                  })}
-                  onClick={() => actions.onPin(session)}
-                />
-              }
-            >
-              <PinIcon aria-hidden="true" />
-            </TooltipTrigger>
-            <TooltipContent {...actionTooltip}>{pinLabel}</TooltipContent>
-          </Tooltip>
-        )}
+        <Tooltip disableHoverablePopup>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("{{action}}：{{title}}", {
+                  action: pinLabel,
+                  title: session.title,
+                })}
+                onClick={() => actions.onPin(session)}
+              />
+            }
+          >
+            <PinIcon aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent {...actionTooltip}>{pinLabel}</TooltipContent>
+        </Tooltip>
       </div>
     </li>
   );
@@ -309,32 +272,30 @@ export function WorkbenchSidebar({
   loading,
   adding,
   workspaceChoices,
-  sessionFilter: filter,
-  onSessionFilterChange: setFilter,
   sessionActions,
   busySessionId,
   forking,
   onAddWorkspace,
   onRenameWorkspace,
-  onArchiveWorkspace,
+  onDeleteWorkspaceSessions,
   onRemoveWorkspace,
   onNew,
   onOpen,
+  collapsed,
+  onToggleCollapsed,
+  onQuickFind,
+  onLibrary,
   children,
   footer,
 }: WorkbenchSidebarProps) {
   const headingId = useId();
-  const searchId = useId();
-  const searchToggle = useRef<HTMLButtonElement>(null);
-  const searchField = useRef<HTMLInputElement>(null);
-  const [searching, setSearching] = useState(false);
-  const [query, setQuery] = useState("");
-  const [collapsed, setCollapsed] = useState(() => new Set<string>());
-  const [searchCollapsed, setSearchCollapsed] = useState(
+  // The library the user was last in: papers or books.
+  const mode = useReaderStore((s) => libraryMode(s.libraryPreferences));
+  const { short: libraryName, icon: LibraryIcon } = libraryModes[mode];
+  const [listOpen, setListOpen] = useState(true);
+  const [collapsedGroups, setCollapsedGroups] = useState(
     () => new Set<string>(),
   );
-  const needle = query.trim().toLocaleLowerCase();
-  const collapsedGroups = needle ? searchCollapsed : collapsed;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!active) return;
@@ -344,23 +305,9 @@ export function WorkbenchSidebar({
     }, 0);
     return () => window.clearTimeout(timer);
   }, [active]);
-  useEffect(() => {
-    if (searching) searchField.current?.focus();
-  }, [searching]);
   const visibleGroups = groups.flatMap((group) => {
     const selected = group.key === workspaceKey;
-    const nameMatches =
-      !needle || group.name.toLocaleLowerCase().includes(needle);
-    const sessions = group.sessions.filter((session) => {
-      if (filter === "hide" && session.archived) return false;
-      if (filter === "archived" && !session.archived) return false;
-      return nameMatches || session.title.toLocaleLowerCase().includes(needle);
-    });
-    const showGroup =
-      filter === "archived"
-        ? sessions.length > 0
-        : nameMatches || sessions.length > 0;
-    if (!showGroup) return [];
+    const sessions = [...group.sessions];
     const expanded = !collapsedGroups.has(group.key);
     if (expanded)
       sessions.sort((a, b) => Number(isPinned(b)) - Number(isPinned(a)));
@@ -372,22 +319,9 @@ export function WorkbenchSidebar({
         : [];
     return [{ group, selected, expanded, sessions, moveChoices }];
   });
-  const hasMatches = visibleGroups.some(({ sessions }) => sessions.length > 0);
-  const emptyMessage =
-    needle && !visibleGroups.length
-      ? t("没有匹配的会话")
-      : !needle && filter === "archived"
-        ? t("没有已归档的会话")
-        : undefined;
-
-  function changeQuery(value: string) {
-    setQuery(value);
-    if (searchCollapsed.size) setSearchCollapsed(new Set());
-  }
 
   function setGroupExpanded(key: string, expanded: boolean) {
-    const update = needle ? setSearchCollapsed : setCollapsed;
-    update((previous) => {
+    setCollapsedGroups((previous) => {
       if (previous.has(key) === !expanded) return previous;
       const next = new Set(previous);
       if (expanded) next.delete(key);
@@ -401,76 +335,43 @@ export function WorkbenchSidebar({
     onNew(key);
   }
 
-  function closeSearch() {
-    setSearching(false);
-    changeQuery("");
-    searchToggle.current?.focus();
-  }
-
   const sidebar = (
     <aside
       className="library-sidebar workbench-sidebar"
+      data-collapsed={collapsed || undefined}
       aria-labelledby={headingId}
     >
-      {children}
-      <header className="workbench-workspace-header">
-        <h2 id={headingId}>{t("工作区")}</h2>
+      <div className="library-sidebar-header workbench-brand">
+        <span className="workbench-brand-title">
+          <WorkbenchLogo className="workbench-brand-logo" />
+          <span className="nav-label workbench-brand-name">{t("工作台")}</span>
+        </span>
         <div className="library-sidebar-actions">
+          <SidebarQuickFindButton onClick={onQuickFind} />
+          <SidebarToggleButton open={!collapsed} onToggle={onToggleCollapsed} />
+        </div>
+      </div>
+      <nav className="global-workbench-nav" aria-label={t("工作台页面")}>
+        {children}
+      </nav>
+      <header className="workbench-workspace-header rail-hidden">
+        <h2 id={headingId}>
           <Button
-            ref={searchToggle}
             type="button"
             variant="ghost"
-            size="icon-sm"
-            aria-label={t("搜索会话")}
-            aria-controls={searching ? searchId : undefined}
-            aria-expanded={searching}
-            title={t("搜索会话")}
-            onClick={() => (searching ? closeSearch() : setSearching(true))}
+            size="xs"
+            className="workbench-section-toggle"
+            aria-expanded={listOpen}
+            onClick={() => setListOpen(!listOpen)}
           >
-            <Search aria-hidden="true" />
+            {t("工作区")}
+            <ChevronDown
+              aria-hidden="true"
+              className={listOpen ? "" : "-rotate-90"}
+            />
           </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={t("筛选会话")}
-                  title={t("筛选会话：{{filter}}", {
-                    filter: sessionFilters()[filter].label,
-                  })}
-                  data-filtered={filter !== "hide" || undefined}
-                />
-              }
-            >
-              <ListFilter aria-hidden="true" />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="workbench-action-menu">
-              <DropdownMenuRadioGroup
-                value={filter}
-                onValueChange={(value: unknown) => {
-                  if (
-                    value === "all" ||
-                    value === "hide" ||
-                    value === "archived"
-                  ) {
-                    setFilter(value);
-                  }
-                }}
-              >
-                <DropdownMenuLabel>{t("筛选会话")}</DropdownMenuLabel>
-                {Object.entries(sessionFilters()).map(
-                  ([value, { label, icon: Icon }]) => (
-                    <DropdownMenuRadioItem key={value} value={value}>
-                      <Icon aria-hidden="true" />
-                      {label}
-                    </DropdownMenuRadioItem>
-                  ),
-                )}
-              </DropdownMenuRadioGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
+        </h2>
+        <div className="library-sidebar-actions">
           <Button
             type="button"
             variant="ghost"
@@ -491,28 +392,11 @@ export function WorkbenchSidebar({
           </Button>
         </div>
       </header>
-      {searching && (
-        <SearchInput
-          id={searchId}
-          icon
-          ref={searchField}
-          aria-label={t("搜索工作区或会话")}
-          placeholder={t("搜索工作区或会话")}
-          value={query}
-          onChange={(event) => changeQuery(event.target.value)}
-          onClear={() => changeQuery("")}
-          onKeyDown={(event) => {
-            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-              event.stopPropagation();
-              closeSearch();
-            }
-          }}
-        />
-      )}
       <nav
-        className="workbench-workspace-list"
+        className="workbench-workspace-list rail-hidden"
         aria-label={t("工作区会话")}
         aria-busy={loading}
+        hidden={!listOpen}
       >
         <ul>
           {visibleGroups.map(
@@ -583,13 +467,14 @@ export function WorkbenchSidebar({
                             {t("重命名工作区")}
                           </DropdownMenuItem>
                           <DropdownMenuItem
+                            variant="destructive"
                             disabled={
-                              !canArchiveWorkspaceSessions(group.sessions)
+                              !canDeleteWorkspaceSessions(group.sessions)
                             }
-                            onClick={() => onArchiveWorkspace(group)}
+                            onClick={() => onDeleteWorkspaceSessions(group)}
                           >
-                            <Archive />
-                            {t("归档所有会话")}
+                            <Trash2 />
+                            {t("删除全部会话")}
                           </DropdownMenuItem>
                           {!group.isDefault && (
                             <DropdownMenuItem
@@ -628,22 +513,19 @@ export function WorkbenchSidebar({
                   <CollapsibleContent
                     render={<ul className="workbench-workspace-sessions" />}
                   >
-                    {expanded &&
-                      selected &&
-                      draftActive &&
-                      filter !== "archived" && (
-                        <li
-                          className="workbench-session-row"
-                          data-selected="true"
+                    {expanded && selected && draftActive && (
+                      <li
+                        className="workbench-session-row"
+                        data-selected="true"
+                      >
+                        <span
+                          className="workbench-session-open flex items-center"
+                          aria-current="page"
                         >
-                          <span
-                            className="workbench-session-open flex items-center"
-                            aria-current="page"
-                          >
-                            {t("新会话")}
-                          </span>
-                        </li>
-                      )}
+                          {t("新会话")}
+                        </span>
+                      </li>
+                    )}
                     {expanded &&
                       sessions.map((session) => (
                         <SessionRow
@@ -667,24 +549,29 @@ export function WorkbenchSidebar({
             },
           )}
         </ul>
-        {loading ? (
+        {loading && (
           <p className="workbench-sidebar-message">{t("正在加载会话…")}</p>
-        ) : emptyMessage && !hasMatches ? (
-          <div className="workbench-sidebar-message">
-            <p role="status">{emptyMessage}</p>
-            {!needle && filter === "archived" && (
-              <Button
-                variant="ghost"
-                size="xs"
-                onClick={() => setFilter("hide")}
-              >
-                {t("返回未归档会话")}
-              </Button>
-            )}
-          </div>
-        ) : null}
+        )}
       </nav>
       <footer className="sidebar-bottom workbench-sidebar-footer">
+        {onLibrary && (
+          <Button
+            className="sidebar-rail-button mb-2 h-10 w-full gap-2 rounded-full"
+            title={collapsed ? libraryName : undefined}
+            onClick={onLibrary}
+          >
+            <LibraryIcon className="size-4" aria-hidden="true" />
+            <span className="nav-label">{libraryName}</span>
+          </Button>
+        )}
+        <Button
+          className="sidebar-rail-button mb-2 h-10 w-full gap-2 rounded-full"
+          title={collapsed ? t("新会话") : undefined}
+          onClick={() => startInGroup(workspaceKey)}
+        >
+          <SquarePen className="size-4" aria-hidden="true" />
+          <span className="nav-label">{t("新会话")}</span>
+        </Button>
         {footer}
       </footer>
     </aside>

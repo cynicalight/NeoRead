@@ -98,6 +98,7 @@ export function ModelSelector({
   const [animateEffort, setAnimateEffort] = useState(true);
   const effortQueue = useRef<ReasoningEffort | null>(null);
   const effortSaveRunning = useRef(false);
+  const catalogKey = useRef("");
   const [draftEffort, setDraftEffort] = useState<ReasoningEffort | null>(null);
   useEffect(() => {
     if (!provider) {
@@ -106,20 +107,28 @@ export function ModelSelector({
     }
     const controller = new AbortController();
     const update = ++catalogUpdate.current;
+    const key = `${provider}\n${revision}`;
     setLoading(true);
-    setCatalog({ provider: "", models: [] });
-    setError("");
+    // A retry on reopen keeps the last result on screen until the new one
+    // arrives, so the picker text does not flash through the loading state.
+    if (catalogKey.current !== key) {
+      catalogKey.current = key;
+      setCatalog({ provider: "", models: [] });
+      setError("");
+    }
     void api
       .agentModels(provider, controller.signal, false, true)
       .then((models) => {
-        if (!controller.signal.aborted && update === catalogUpdate.current)
-          setCatalog({
-            provider,
-            models: models.map((model) => ({
-              ...model,
-              name: modelDisplayName(model.id, model.name),
-            })),
-          });
+        if (controller.signal.aborted || update !== catalogUpdate.current)
+          return;
+        setCatalog({
+          provider,
+          models: models.map((model) => ({
+            ...model,
+            name: modelDisplayName(model.id, model.name),
+          })),
+        });
+        setError("");
       })
       .catch((error: Error) => {
         if (!controller.signal.aborted && update === catalogUpdate.current)
@@ -148,6 +157,8 @@ export function ModelSelector({
     [provider],
   );
   const models = catalog.provider === provider ? catalog.models : [];
+  // Only a first load without any result shows the loading text.
+  const pending = loading && !error && models.length === 0;
   const configuredModel = config?.models[provider] ?? "";
   const usable = usableModels(provider, models, "chat");
   const current = configuredModel
@@ -274,13 +285,16 @@ export function ModelSelector({
         <span className="model-trigger-name">
           {current
             ? compactModelName(current.name)
-            : loading
+            : pending
               ? t("加载模型…")
               : t("选择模型")}
         </span>
-        <span className="model-trigger-effort">
-          {fixedEffort ? t("自动") : effortLabel(currentEffort)}
-        </span>
+        {/* Effort means nothing until a model that takes one is chosen. */}
+        {current && !fixedEffort && (
+          <span className="model-trigger-effort">
+            {effortLabel(currentEffort)}
+          </span>
+        )}
       </PopoverTrigger>
       <PopoverContent
         className="effort-panel"
@@ -326,7 +340,7 @@ export function ModelSelector({
                 <ProviderIcon provider={provider} model={current} size={20} />
               )}
               <SelectValue>
-                {current?.name ?? (loading ? t("加载模型…") : t("选择模型"))}
+                {current?.name ?? (pending ? t("加载模型…") : t("选择模型"))}
               </SelectValue>
             </SelectTrigger>
             <SelectContent
@@ -347,17 +361,17 @@ export function ModelSelector({
                   <span className="model-select-name">{model.name}</span>
                 </SelectItem>
               ))}
-              {loading && (
+              {pending && (
                 <div className="model-select-status" role="status">
                   {t("正在获取模型…")}
                 </div>
               )}
-              {!loading && error && (
+              {!pending && error && (
                 <div className="model-select-status" role="alert">
                   {t("{{error}}。关闭后重新打开可重试。", { error })}
                 </div>
               )}
-              {!loading && !error && options.length === 0 && (
+              {!pending && !error && options.length === 0 && (
                 <div className="model-select-status">{t("暂无可用模型")}</div>
               )}
             </SelectContent>

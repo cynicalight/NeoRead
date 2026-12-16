@@ -403,7 +403,10 @@ export function AssistantPanel({
                           !["codex", "claude", "kimi", "api"].includes(
                             answer.input.provider,
                           ) ? (
-                          <LoaderCircle size={16} />
+                          <LoaderCircle
+                            size={16}
+                            className="motion-safe:animate-spin"
+                          />
                         ) : (
                           <ProviderGlyph
                             provider={answer.input.provider}
