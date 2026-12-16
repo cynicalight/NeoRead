@@ -1262,7 +1262,8 @@ it("keeps an unsent automation draft after a rejected save and opens the exact h
     else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
     vi.unstubAllGlobals();
   }
-});
+  // A long flow through two select menus; on loaded CI runners it nears 45s.
+}, 90_000);
 
 it("restores unsent new-task and thread drafts after either workbench close", async () => {
   vi.clearAllMocks();
