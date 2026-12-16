@@ -360,8 +360,7 @@ export interface Annotation {
 }
 /** Order of a paragraph, used when its block ID no longer exists. */
 export type AnnotationCardOrder =
-  | { chapter: number; block: number }
-  | { page: number; block: number };
+  { chapter: number; block: number } | { page: number; block: number };
 /** Where an always-shown note card sits; every field is optional. */
 export interface AnnotationCard {
   /** Resized box in card units, shared by every view; absent → fit text. */
@@ -532,6 +531,8 @@ export interface ReaderTheme {
   annotationToolbarShown?: boolean;
   /** Edge of the reading area the floating annotation tool bar docks to. */
   annotationToolbarPosition?: AnnotationToolbarPosition;
+  skipSpeechMath?: boolean;
+  showSpeechButtons?: boolean;
 }
 /** The text selection toolbar's tools, in toolbar order. */
 export const selectionTools = [
@@ -543,6 +544,7 @@ export const selectionTools = [
   "quote",
   "citeNote",
   "translate",
+  "readAloud",
 ] as const;
 export type SelectionTool = (typeof selectionTools)[number];
 export function validBrandColor(value: unknown): value is string {

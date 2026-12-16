@@ -13,6 +13,9 @@ import {
 } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "@neoread/api";
+import { mockClips } from "../speech/test-helpers";
+import { ReadAloud } from "../speech/ReadAloud";
 import {
   defaultTheme,
   type Document,
@@ -41,6 +44,15 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("@neoread/api", () => ({
   api: {
+    speechConfig: vi.fn(async () => ({
+      provider: "macos",
+      revision: "test",
+      model: "",
+      voice: "",
+      baseUrl: "",
+      hasKey: false,
+    })),
+    synthesizeSpeech: vi.fn(async () => new Blob(["sample"])),
     assistance: vi.fn(async () => undefined),
     translationStream: vi.fn(
       async (
@@ -59,6 +71,7 @@ vi.mock("@neoread/api", () => ({
     translate: vi.fn(async () => ({ queued: true })),
   },
   blockImageURL: () => "",
+  reportDiagnostic: vi.fn(),
 }));
 vi.mock("../chat/clipboard", () => ({
   copyText: vi.fn(async () => true),
@@ -138,7 +151,7 @@ vi.mock("../ReaderView", () => ({
 import { PDFReadingView } from "./PDFReadingView";
 import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 let root: Root, host: HTMLDivElement;
-const events = { location: vi.fn(), selection: vi.fn() };
+const events = { location: vi.fn(), selection: vi.fn(), readParagraph: vi.fn() };
 beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   fixture.setReadingMode = undefined;
@@ -238,6 +251,150 @@ async function renderView(
   if (requestedMode)
     await act(async () => fixture.setReadingMode!(requestedMode));
 }
+
+it("reads only the clicked side in parallel and reflow, without changing selected text", async () => {
+  const read = async (label: string) => {
+    const button = host.querySelector<HTMLButtonElement>(
+      `[aria-label="${label}"]`,
+    )!;
+    expect(button.textContent).toBe("");
+    await act(async () => button.click());
+  };
+  await click("对照");
+  expect(host.querySelector(".speech-paragraph")).toBeNull();
+  await renderView({ ...defaultTheme, showSpeechButtons: true });
+  expect(events.readParagraph).not.toHaveBeenCalled();
+  await read("朗读这段译文");
+  const target = { side: "translation" as const, blockId: "p1-b1", page: 1 };
+  expect(events.readParagraph).toHaveBeenCalledExactlyOnceWith(target);
+  const reader = fixture.ready!;
+  expect(await reader.getSpeechPage!(1, true, "translation")).toEqual([
+    { blockId: "p1-b1", text: "第一句。第二句。" },
+  ]);
+  await act(async () => reader.setSpeechParagraph!(target));
+  expect(
+    host.querySelector('[data-speaking="translation"] .translation-complete')
+      ?.textContent,
+  ).toBe("第一句。第二句。");
+  await act(async () => reader.setSpeechParagraph!());
+  expect(host.querySelector("[data-speaking]")).toBeNull();
+  await click("重排");
+  await read("朗读这段原文");
+  const source = { ...target, side: "source" as const };
+  expect(events.readParagraph).toHaveBeenLastCalledWith(source);
+  expect(await reader.getSpeechPage!(1, true, "source")).toEqual([
+    { blockId: "p1-b1", text: "First sentence. Second sentence." },
+  ]);
+  await act(async () => reader.setSpeechParagraph!(source));
+  expect(
+    host.querySelector('[data-speaking="source"] .reflow-source')?.textContent,
+  ).toBe("First sentence. Second sentence.");
+  await read("朗读这段译文");
+  expect(events.readParagraph).toHaveBeenCalledTimes(3);
+  await renderView({ ...defaultTheme, showSpeechButtons: false });
+  expect(host.querySelector(".speech-paragraph")).toBeNull();
+});
+
+it.each(["ready", "retry"])("translation page playback: %s", async (mode) => {
+  vi.stubGlobal("neoreadDesktop", { platform: "darwin" });
+  await click("译文");
+  if (mode === "retry")
+    await act(async () => fixture.push!({ event: "snapshot", data: [] }));
+  const controls = document.createElement("div");
+  const dock = createRoot(controls);
+  const savedPageCount = adapter.getPageCount;
+  adapter.getPageCount = () => 1;
+  mockClips();
+  try {
+    await act(async () =>
+      dock.render(
+        <ReadAloud
+          ref={null}
+          reader={fixture.ready}
+          pdf
+          page={1}
+          view="translation"
+          highlight={false}
+        />,
+      ),
+    );
+    const press = async (label: string) =>
+      act(async () =>
+        controls
+          .querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
+          .click(),
+      );
+    await press("朗读");
+    expect(controls.textContent).not.toContain("朗读原文");
+    await press("从第 1 页连续朗读译文");
+    if (mode === "retry") {
+      expect(controls.querySelector('[role="alert"]')?.textContent).toContain(
+        "没有可朗读的译文",
+      );
+      expect(host.querySelector("[data-speaking]")).toBeNull();
+      await act(async () =>
+        fixture.push!({ event: "translation", data: fixture.translations[0] }),
+      );
+      expect(api.synthesizeSpeech).not.toHaveBeenCalled();
+      await press("重试");
+      expect(controls.querySelector('[role="alert"]')).toBeNull();
+    }
+    expect(
+      vi.mocked(api.synthesizeSpeech).mock.calls.map(([input]) => input.text),
+    ).toEqual(["第一句。", "第二句。"]);
+    const highlighted = host.querySelector(
+      '.translation-document [data-speaking="translation"] .translation-complete',
+    );
+    expect(highlighted?.textContent).toBe("第一句。第二句。");
+    expect(highlighted!.closest("[inert],[hidden]")).toBeNull();
+    await press("停止朗读");
+    expect(host.querySelector("[data-speaking]")).toBeNull();
+  } finally {
+    await act(async () => dock.unmount());
+    adapter.getPageCount = savedPageCount;
+  }
+});
+
+it("never substitutes source prose for missing or failed translated paragraphs", async () => {
+  const block = {
+    id: "pending",
+    page: 2,
+    label: "text",
+    text: "never send this",
+    bounds: { x: 0.1, y: 0.3, width: 0.6, height: 0.2 },
+  };
+  await renderView({ ...defaultTheme, showSpeechButtons: true }, [
+    block,
+    { ...block, id: "last" },
+  ]);
+  await click("译文");
+  await act(async () =>
+    fixture.push!({
+      event: "snapshot",
+      data: [
+        ...fixture.translations,
+        {
+          blockId: "pending",
+          sourceHash: "hash",
+          status: "failed",
+          sentences: [{ source: "private", target: "old" }],
+        },
+        {
+          blockId: "last",
+          sourceHash: "hash",
+          status: "complete",
+          sentences: [{ source: "private", target: "下一页。" }],
+        },
+      ],
+    }),
+  );
+  expect(await fixture.ready!.getSpeechPage!(2, true, "translation")).toEqual([
+    { blockId: "last", text: "下一页。" },
+  ]);
+  expect(
+    host.querySelector('[data-translation-block="pending"] .speech-paragraph'),
+  ).toBeNull();
+});
 
 it("uses repaired text for search and focuses the matching block", async () => {
   const results = await fixture.ready!.search("第二句");

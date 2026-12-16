@@ -118,6 +118,20 @@
   content-visibility: auto;
   contain-intrinsic-block-size: auto 120px;
 }
+.translation-document[data-speech] {
+  padding-left: max(24px, var(--reading-margin, 32px));
+}
+.translation-document[data-speech] .translation-body {
+  margin-left: -23px;
+  padding-left: 23px;
+}
+.translation-document[data-speech] :is(.reflow-source, .translation-complete) {
+  position: relative;
+}
+.translation-document .speech-paragraph {
+  top: max(0px, calc(0.5lh - 10px));
+  left: -22px;
+}
 /*
  * Containment stops edge margins from collapsing into the section margin.
  * They were never larger than it, so dropping them keeps the old spacing.

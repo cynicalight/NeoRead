@@ -32,6 +32,7 @@ import type {
   ReaderSelection,
   ReaderTheme,
   SearchResult,
+  SpeechAnchor,
   TOCItem,
   TranslationBlock,
 } from "@neoread/core";
@@ -57,7 +58,8 @@ import {
   showsOriginal,
   TranslationText,
 } from "./TranslationText";
-import { reflowBlockText, restoredSource } from "./reflow";
+import { reflowBlockText, restoredSource, translatedText } from "./reflow";
+import { isSpeechParagraph, ParagraphButton } from "../speech/ParagraphButton";
 import { reflowSourceSelection } from "./reflow-selection";
 import { flashReflowReference } from "./reflow-reference";
 import { copyText } from "../chat/clipboard";
@@ -167,6 +169,9 @@ export function PDFReadingView({
   const [popup, setPopup] = useState<{ block: PDFBlock; rect: DOMRect }>();
   const [engine, setEngine] = useState<ReaderAdapter>();
   const [focusedBlock, setFocusedBlock] = useState<string>();
+  const [spoken, setSpoken] = useState<SpeechAnchor>();
+  const speechButtons =
+    active && theme.showSpeechButtons === true && !!events.readParagraph;
   const deferredFocus = useMemo(() => new DeferredBlockFocus(), []);
   const imageClicks = useMemo(() => new ImageDoubleClick(), []);
   useEffect(() => {
@@ -367,6 +372,30 @@ export function PDFReadingView({
     () => new Map(translations.map((t) => [t.blockId, t])),
     [translations],
   );
+  const speechPage: NonNullable<ReaderAdapter["getSpeechPage"]> = async (
+    page,
+    skipMath,
+    side = "source",
+  ) => {
+    if (side === "source" && !reflow)
+      return engine?.getSpeechPage?.(page, skipMath, side) ?? [];
+    if (side === "translation" && (nativeLanguage || mode === "source"))
+      return [];
+    return blocks.flatMap((block) => {
+      if (
+        block.page !== page ||
+        !isSpeechParagraph(block) ||
+        showsOriginal(block)
+      )
+        return [];
+      const translation = byId.get(block.id);
+      const text =
+        side === "translation"
+          ? translatedText(translation)
+          : restoredSource(block.text, translation);
+      return text ? [{ blockId: block.id, text }] : [];
+    });
+  };
   const selecting = useRef(false),
     selection = useRef<ReaderSelection | null>(null),
     scrollFrame = useRef(0);
@@ -668,8 +697,8 @@ export function PDFReadingView({
     if (block && pane.current)
       flashReflowReference(pane.current, block.id, location.quote || text);
   };
-  const actions = useRef({ go, focus, flash, startJump });
-  actions.current = { go, focus, flash, startJump };
+  const actions = useRef({ go, focus, flash, startJump, speechPage });
+  actions.current = { go, focus, flash, startJump, speechPage };
   useEffect(() => {
     if (!root.current || !engine) return;
     return installCitationHover(
@@ -781,6 +810,16 @@ export function PDFReadingView({
     setEngine(adapter);
     facade.current = new Proxy(adapter, {
       get(target, key) {
+        if (key === "getSpeechPage") return actions.current.speechPage;
+        if (key === "setSpeechParagraph")
+          return (anchor?: SpeechAnchor) => {
+            const inPane =
+              state.current.reflow ||
+              state.current.mode === "translation" ||
+              anchor?.side === "translation";
+            target.setSpeechParagraph?.(inPane ? undefined : anchor);
+            setSpoken(inPane ? anchor : undefined);
+          };
         if (key === "prepareAnnotation")
           return async (value: ReaderSelection) => {
             if (value.location.type !== "pdf") return value;
@@ -1132,6 +1171,23 @@ export function PDFReadingView({
     selection.current = value;
     events.selection(value);
   };
+  useLayoutEffect(() => {
+    if (!active || !spoken || !pane.current) return;
+    const row = targetNode(spoken.blockId);
+    if (!row) return;
+    const node =
+      row.querySelector<HTMLElement>(
+        spoken.side === "source" ? ".reflow-source" : ".translation-complete",
+      ) ?? row;
+    const rect = node.getBoundingClientRect();
+    const viewport = pane.current.getBoundingClientRect();
+    if (rect.top >= viewport.top && rect.bottom <= viewport.bottom) return;
+    input("translation", true);
+    pane.current.scrollTop +=
+      rect.top -
+      viewport.top -
+      Math.max(0, (viewport.height - rect.height) / 2);
+  }, [active, spoken]);
   const translatedSelection = () => {
     selecting.current = false;
     const selected = window.getSelection();
@@ -1358,6 +1414,7 @@ export function PDFReadingView({
   );
   // Rows are memoized; their handlers must keep one identity across renders.
   const rowEvents = useStableHandlers({
+    read: (anchor: SpeechAnchor) => events.readParagraph?.(anchor),
     citation: (blockId: string, label: string) =>
       void visitCitation(blockId, label),
     retry: (blockId: string) => void translate(blockId),
@@ -1576,6 +1633,7 @@ export function PDFReadingView({
           (reflow || mode !== "source") && (
             <div
               className="translation-document"
+              data-speech={speechButtons || undefined}
               ref={pane}
               tabIndex={0}
               aria-label={sourceOnly ? t("PDF 原文") : t("论文译文")}
@@ -1587,7 +1645,12 @@ export function PDFReadingView({
               onWheelCapture={() => input("translation")}
               onPointerDownCapture={(event) => {
                 // The paragraph toolbar handles its own presses.
-                if ((event.target as Element).closest(".block-actions")) return;
+                if (
+                  (event.target as Element).closest(
+                    ".block-actions, .speech-paragraph",
+                  )
+                )
+                  return;
                 const section = (event.target as Element).closest<HTMLElement>(
                   blockSelector,
                 );
@@ -1669,6 +1732,10 @@ export function PDFReadingView({
                   block={block}
                   translation={byId.get(block.id)}
                   reflow={reflow}
+                  speech={speechButtons}
+                  speaking={
+                    spoken?.blockId === block.id ? spoken.side : undefined
+                  }
                   showTranslation={!sourceOnly && !nativeLanguage}
                   focused={focusedBlock === block.id}
                   searchHit={searchHits.has(block.id)}
@@ -1740,6 +1807,7 @@ export function PDFReadingView({
 }
 
 type PDFRowEvents = {
+  read: (anchor: SpeechAnchor) => void;
   citation: (blockId: string, label: string) => void;
   retry: (blockId: string) => void;
   convertTable: (blockId: string) => void;
@@ -1759,6 +1827,8 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   block,
   translation,
   reflow,
+  speech,
+  speaking,
   showTranslation,
   focused,
   searchHit,
@@ -1775,6 +1845,8 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   block: PDFBlock;
   translation?: TranslationBlock;
   reflow: boolean;
+  speech: boolean;
+  speaking?: SpeechAnchor["side"];
   showTranslation: boolean;
   focused: boolean;
   searchHit: boolean;
@@ -1794,9 +1866,22 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
     () => events.convertTable(block.id),
     [events, block.id],
   );
+  const speakable = speech && isSpeechParagraph(block);
+  const target =
+    speakable && showTranslation ? translatedText(translation) : "";
   const text = (
     <TranslationText
       block={block}
+      speechButton={
+        target ? (
+          <ParagraphButton
+            id={block.id}
+            side="translation"
+            page={block.page}
+            read={events.read}
+          />
+        ) : null
+      }
       onCitation={events.citation}
       formulaNumber={formulaNumber}
       translation={translation}
@@ -1826,6 +1911,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
     return (
       <section
         data-reflow-block={block.id}
+        data-speaking={speaking}
         data-block-kind={block.image ? "image" : "text"}
         data-label={block.label}
         data-search-hit={searchHit || undefined}
@@ -1844,6 +1930,16 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
                 <ReflowSource
                   block={block}
                   translation={translation}
+                  speechButton={
+                    speakable ? (
+                      <ParagraphButton
+                        id={block.id}
+                        side="source"
+                        page={block.page}
+                        read={events.read}
+                      />
+                    ) : null
+                  }
                   onCitation={events.citation}
                 />
               }
@@ -1857,6 +1953,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   return (
     <section
       data-translation-block={block.id}
+      data-speaking={speaking}
       data-block-kind={block.image ? "image" : "text"}
       data-label={block.label}
       data-focused={focused || undefined}

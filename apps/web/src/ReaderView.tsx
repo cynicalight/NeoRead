@@ -109,6 +109,10 @@ export function ReaderView({
           if (!disposed && latest.current.active)
             latest.current.events.blockHover?.(block);
         },
+        readParagraph: (anchor) => {
+          if (!disposed && latest.current.active)
+            latest.current.events.readParagraph?.(anchor);
+        },
         blockAction: (block, action) => {
           if (!disposed && latest.current.active)
             latest.current.events.blockAction?.(block, action);

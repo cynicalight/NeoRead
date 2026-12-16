@@ -200,10 +200,12 @@ function sourceText(
 export function ReflowSource({
   block,
   translation,
+  speechButton,
   onCitation,
 }: {
   block: DisplayBlock;
   translation?: TranslationBlock;
+  speechButton?: ReactNode;
   /** Citation and figure links preview on hover and jump on click. */
   onCitation?: (blockId: string, label: string) => void;
 }) {
@@ -211,6 +213,7 @@ export function ReflowSource({
   if (!text.trim()) return null;
   return (
     <div className="reflow-source" data-reflow-source={block.id}>
+      {speechButton}
       {reflowSourceParts(text, translation).map(
         ({ text: part, display }, i) => (
           <span
@@ -239,6 +242,7 @@ function TranslationContent({
   renderImage,
   imageTheme,
   source,
+  speechButton,
   showTranslation = true,
   markTranslation = false,
   formulaOriginal = false,
@@ -266,6 +270,7 @@ function TranslationContent({
   imageTheme?: string;
   /** Reflowed source text, shown between the image and the translation. */
   source?: ReactNode;
+  speechButton?: ReactNode;
   /** Reflowed source-only reading hides the translation of text blocks. */
   showTranslation?: boolean;
   /**
@@ -406,6 +411,7 @@ function TranslationContent({
       ) : translation &&
         (translation.status === "complete" || preservedFailure) ? (
         <div className="translation-complete">
+          {speechButton}
           <div
             className="translation-sentences"
             data-translation-block={markTranslation ? block.id : undefined}
