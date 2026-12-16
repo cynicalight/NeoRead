@@ -174,6 +174,18 @@ it("distinguishes an offscreen quote from a nearby saved viewport", () => {
   expect(adapter.isNear({ ...location, y: 0.9 }, "point")).toBe(true);
 });
 
+it("checks both axes for a quote on a horizontally scrolled page", () => {
+  host.getBoundingClientRect = () => new DOMRect(50, 20, 600, 800);
+  state.pageNode = document.createElement("div");
+  state.pageNode.getBoundingClientRect = () =>
+    new DOMRect(-250, -400, 1200, 1600);
+  const location = { type: "pdf" as const, page: 6, y: 0.5 };
+  expect(adapter.isNear({ ...location, x: 0.1 }, "point")).toBe(false);
+  expect(adapter.isNear({ ...location, x: 0.5 }, "point")).toBe(true);
+  expect(adapter.isNear({ ...location, x: 0.9 }, "point")).toBe(false);
+  expect(adapter.isNear(location, "point")).toBe(true);
+});
+
 it("defers fitting the original PDF until the comparison pane has a width", () =>
   timed(async () => {
     let width = 0;

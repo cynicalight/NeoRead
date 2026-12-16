@@ -417,7 +417,12 @@ export class PDFReaderAdapter implements ReaderAdapter {
     if (!bounds?.height) return false;
     const view = this.container.getBoundingClientRect();
     const top = bounds.top + (location.y ?? 0) * bounds.height;
-    if (target === "point") return top >= view.top && top <= view.bottom;
+    if (target === "point") {
+      if (top < view.top || top > view.bottom) return false;
+      if (location.x === undefined) return true;
+      const x = bounds.left + location.x * bounds.width;
+      return x >= view.left && x <= view.right;
+    }
     const overlap =
       Math.min(view.bottom, top + view.height) - Math.max(view.top, top);
     return overlap > view.height / 2;

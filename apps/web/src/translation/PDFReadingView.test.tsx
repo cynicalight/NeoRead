@@ -3023,10 +3023,24 @@ it("shows the original PDF beside the active layer and follows the paragraph wit
     false,
   );
   const row = host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
-  await act(async () =>
-    row.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })),
-  );
-  expect(adapter.hoverBlock).toHaveBeenCalledWith("p1-b1");
+  const isNear = vi.fn(() => false);
+  adapter.isNear = isNear;
+  try {
+    await act(async () =>
+      row.dispatchEvent(new MouseEvent("pointerover", { bubbles: true })),
+    );
+    expect(adapter.hoverBlock).toHaveBeenCalledWith("p1-b1");
+    expect(isNear).toHaveBeenCalledWith(
+      { type: "pdf", page: 1, x: expect.closeTo(0.45), y: 0.35 },
+      "point",
+    );
+    expect(adapter.followBlock).toHaveBeenCalledWith({
+      blockId: "p1-b1",
+      fraction: 0.5,
+    });
+  } finally {
+    delete adapter.isNear;
+  }
   await click("关闭原文对照");
   expect(
     host.querySelector(".translation-panes")?.getAttribute("data-mode"),

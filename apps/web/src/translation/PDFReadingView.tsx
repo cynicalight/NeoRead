@@ -529,6 +529,7 @@ export function PDFReadingView({
           {
             type: "pdf",
             page: block.page,
+            x: block.bounds.x + block.bounds.width / 2,
             y: block.bounds.y + block.bounds.height / 2,
           },
           "point",
