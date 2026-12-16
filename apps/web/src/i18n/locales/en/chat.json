@@ -2,6 +2,8 @@
   "已复制": "Copied",
   "复制消息": "Copy message",
   "复制回答": "Copy answer",
+  "记为批注": "Save as note",
+  "原批注已删除，回答已另存为新批注": "The original note was deleted, so the answer was saved as a new note",
   "重新生成": "Regenerate",
   "正在加载对话…": "Loading conversation…",
   "正在等待回答…": "Waiting for an answer…",

@@ -357,6 +357,8 @@ export interface Annotation {
   answerId?: string;
   /** A question closed without an answer. */
   resolved?: boolean;
+  /** Chat answers appended to the note, each once. */
+  answerIds?: string[];
   /** The reader's labels for filtering annotations. */
   tags?: string[];
   /** Where the always-shown note card sits; absent → its default place. */
@@ -404,6 +406,8 @@ export interface ReaderSelection {
   context?: { before: string; after: string };
   /** Transient renderer viewport position; never persist as a document anchor. */
   anchor?: SelectionAnchor;
+  /** Set when the text was quoted from a saved annotation, not the reader. */
+  annotationId?: string;
   text: string;
   location: DocumentLocation;
 }
@@ -799,6 +803,8 @@ export interface SourceReference {
   text: string;
   location: DocumentLocation;
   kind?: "selection" | "section";
+  /** The saved annotation a selection was quoted from, if not the reader. */
+  annotationId?: string;
 }
 export interface ImageAttachment {
   id: string;

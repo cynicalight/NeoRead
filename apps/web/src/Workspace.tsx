@@ -58,7 +58,7 @@ import {
   Moon,
   CircleHelp,
 } from "lucide-react";
-import { api, blockImageURL } from "@neoread/api";
+import { api, blockImageURL, RequestError } from "@neoread/api";
 import {
   type DocumentChatSession,
   type Annotation,
@@ -78,6 +78,7 @@ import {
   type EPUBReadingBlock,
   type ImageAttachment,
   type LinkPreview,
+  type Message,
   neoreadLink,
 } from "@neoread/core";
 import { locationText } from "./location-label";
@@ -138,6 +139,9 @@ import {
   activeAnnotation,
   annotationRequests,
   applySavedAnnotation,
+  chatAnswerNote,
+  quotedSelection,
+  takesAnswerNote,
   saveAnnotationParts,
   highlightColors,
   highlightPalette,
@@ -430,6 +434,9 @@ export function Workspace({
     }
   };
   const [answering, setAnswering] = useState<Set<string>>(new Set());
+  const [annotatingAnswers, setAnnotatingAnswers] = useState<Set<string>>(
+    new Set(),
+  );
   const [exportingNotes, setExportingNotes] = useState(false);
   const [editingAnnotation, setEditingAnnotation] = useState<Annotation | null>(
     null,
@@ -932,6 +939,7 @@ export function Workspace({
   const annotationQuote = (annotation: Annotation) => ({
     text: annotation.quote,
     location: annotation.location,
+    annotationId: annotation.id,
   });
   const askAnnotationAI = (annotation: Annotation) =>
     askAboutText(annotationQuote(annotation));
@@ -1016,9 +1024,7 @@ export function Workspace({
     try {
       const answerId = await send(
         t("回答一下我阅读时的这个问题：{{note}}", { note: annotation.note }),
-        annotation.quote
-          ? [{ text: annotation.quote, location: annotation.location }]
-          : [],
+        annotation.quote ? [annotationQuote(annotation)] : [],
         !annotation.quote,
       );
       if (!answerId) return;
@@ -1035,6 +1041,91 @@ export function Workspace({
         return next;
       });
     }
+  };
+  /** The annotation a quoted question's answer is appended to, if any. */
+  const answerTarget = (question: Message) => {
+    const id = quotedSelection(question)?.annotationId;
+    const target = id && annotations.find((item) => item.id === id);
+    return target && takesAnswerNote(target) ? target : undefined;
+  };
+  /**
+   * Save a quoted question and its answer: appended to the annotation it
+   * quoted, otherwise as a new note on the quoted text.
+   */
+  const annotateAnswer = async (
+    question: Message,
+    answer: { id: string; content: string },
+  ) => {
+    const quoted = quotedSelection(question);
+    if (!quoted || annotatingAnswers.has(answer.id)) return;
+    setAnnotatingAnswers((ids) => new Set(ids).add(answer.id));
+    const text = chatAnswerNote(question.content, answer.content);
+    try {
+      const target = answerTarget(question);
+      if (target) {
+        try {
+          // The server appends each answer once, even from another window.
+          const updated = await api.updateAnnotation(doc.id, target.id, {
+            appendAnswer: { id: answer.id, text },
+          });
+          setAnnotations((items) => applySavedAnnotation(items, updated));
+          return;
+        } catch (e) {
+          if (!(e instanceof RequestError && e.status === 404)) throw e;
+          // Deleted elsewhere: keep the answer as a new note on its text.
+          setAnnotations((items) =>
+            items.filter((item) => item.id !== target.id),
+          );
+          toast.info(t("原批注已删除，回答已另存为新批注"));
+        }
+      }
+      const created = await api.annotate(doc.id, {
+        kind: "note",
+        location: quoted.location,
+        quote: quoted.text,
+        note: text,
+        color: markColor,
+        // The link marks the answer as saved, so it is not saved twice.
+        answerId: answer.id,
+      });
+      setAnnotations((items) => applySavedAnnotation(items, created));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAnnotatingAnswers((ids) => {
+        const next = new Set(ids);
+        next.delete(answer.id);
+        return next;
+      });
+    }
+  };
+  const answerAnnotation = (
+    question: Message,
+    answer: { id: string; content: string },
+  ) => {
+    // An answer to a reading question already belongs to that question.
+    if (
+      !quotedSelection(question) ||
+      annotations.some(
+        (item) => item.kind === "question" && item.answerId === answer.id,
+      )
+    )
+      return undefined;
+    const text = chatAnswerNote(question.content, answer.content);
+    const saved = annotations.find(
+      (item) =>
+        (item.kind === "note" && item.answerId === answer.id) ||
+        // An edit or sync may have replaced the appended text; then it can
+        // be appended again.
+        (item.answerIds?.includes(answer.id) && item.note.includes(text)),
+    );
+    return {
+      saved: !!saved,
+      // Until the saved notes load, a linked note cannot be found yet.
+      busy: !annotationsLoaded || annotatingAnswers.has(answer.id),
+      onClick: () =>
+        saved ? focusAnnotation(saved) : void annotateAnswer(question, answer),
+    };
   };
   const showAnswer = (messageId: string) => {
     setRight(true);
@@ -1092,6 +1183,7 @@ export function Workspace({
     if (selection) {
       addQuoteItem(selection);
       setSelection(null);
+      requestAnimationFrame(() => composeInput.current?.focus());
     }
   };
   const send = async (
@@ -1659,6 +1751,7 @@ export function Workspace({
         session={session}
         onRegenerate={() => void regenerate()}
         regenerateDisabled={aiModelSaving || sending}
+        answerAnnotation={answerAnnotation}
         renderAnswer={(message, content) => (
           <SourceReferences
             key={message.id}

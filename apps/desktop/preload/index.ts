@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { startupAppearanceFromArguments } from "../startup-appearance";
+import { flushErrorDetail } from "./flush-error";
 import type { CiteEvent } from "../../../packages/api-client/src/cite-events";
 import type { ProxySettings } from "../../../packages/neoread-core/src/proxy-settings";
 import type { UpdateProgress } from "../../../packages/neoread-core/src/update-progress";
@@ -68,7 +69,8 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
             null,
             result?.noteSaveDiscarded === true,
           ),
-        (error) => ipcRenderer.send("neoread:flushed", String(error)),
+        (error) =>
+          ipcRenderer.send("neoread:flushed", flushErrorDetail(error)),
       );
     };
     ipcRenderer.on("neoread:flush", listener);

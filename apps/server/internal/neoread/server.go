@@ -994,9 +994,42 @@ func (s *Server) saveAnnotation(w http.ResponseWriter, r *http.Request) {
 	a.ID = id()
 	a.DocumentID = d.ID
 	a.CreatedAt = now()
-	a.AnswerID, a.Resolved = "", false
+	a.Resolved = false
 	// New cards open at their default place; the first drag stores one.
 	a.Card = nil
+	// A chat answer saved as a note links its answer in the same write.
+	// Questions link their answer later, when it is asked.
+	if a.AnswerID != "" {
+		if a.Kind != "note" {
+			fail(w, 400, "只有批注可以关联回答")
+			return
+		}
+		var exists int
+		if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages WHERE id=? AND document_id=? AND json_extract(body,'$.role')='assistant'", a.AnswerID, d.ID).Scan(&exists); err != nil {
+			fail(w, 500, "无法读取回答")
+			return
+		} else if exists == 0 {
+			fail(w, 400, "回答不存在")
+			return
+		}
+		// Each answer becomes one note, even from another window or a repeated
+		// click; recordAnnotation holds annotationMu, so this check and the
+		// insert below cannot interleave.
+		var body string
+		switch err := s.Store.DB.QueryRow("SELECT body FROM annotations WHERE document_id=? AND json_extract(body,'$.kind')='note' AND json_extract(body,'$.answerId')=? ORDER BY rowid LIMIT 1", d.ID, a.AnswerID).Scan(&body); {
+		case err == nil:
+			var existing Annotation
+			if err := json.Unmarshal([]byte(body), &existing); err != nil {
+				fail(w, 500, "无法读取批注")
+				return
+			}
+			respond(w, 200, annotationSaveResult{Annotation: existing})
+			return
+		case !errors.Is(err, sql.ErrNoRows):
+			fail(w, 500, "无法读取批注")
+			return
+		}
+	}
 	var location struct {
 		Translation *translationMark `json:"translation"`
 	}

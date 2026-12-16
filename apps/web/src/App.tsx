@@ -104,6 +104,7 @@ import { GuideHost } from "./guide/GuideHost";
 import { SearchInput } from "./SearchInput";
 import { openExternalLink } from "./reading-links";
 import { t } from "./i18n";
+import { isExternalFileDrag } from "./external-file-drop";
 // Scan detection and GPU fallback may finish without changing processing
 // rows, so every poll re-reads their notices; both refreshes coalesce.
 const pollNotices = () => {
@@ -611,6 +612,7 @@ export function App() {
         }}
         onDrop={(e) => {
           e.preventDefault();
+          if (!isExternalFileDrag(e)) return;
           void importFiles(Array.from(e.dataTransfer.files));
         }}
       >

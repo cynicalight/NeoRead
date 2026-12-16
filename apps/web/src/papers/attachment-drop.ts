@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import type { Document } from "@neoread/core";
 import { uploadAttachments, useAttachments } from "./attachments";
 import { DOCUMENT_DRAG_TYPE } from "../LibrarySidebar";
+import { isExternalFileDrag } from "../external-file-drop";
 
 export const attachmentDwellMs = 700;
 const movementTolerance = 8;
 const fileDrag = (event: React.DragEvent) => {
   const types = Array.from(event.dataTransfer?.types || []);
-  return types.includes("Files") && !types.includes(DOCUMENT_DRAG_TYPE);
+  return isExternalFileDrag(event) && !types.includes(DOCUMENT_DRAG_TYPE);
 };
 
 /** PDF-only drops require dwell on collapsed papers; other files attach directly. */

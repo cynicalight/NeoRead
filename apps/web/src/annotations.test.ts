@@ -5,6 +5,8 @@ import {
   activeAnnotation,
   annotationRequests,
   applySavedAnnotation,
+  chatAnswerNote,
+  quotedSelection,
   saveAnnotationParts,
 } from "./annotations";
 const a: Annotation = {
@@ -250,4 +252,55 @@ it("keeps legacy and unresolved EPUB annotations after ordered marks with stable
     "unresolved",
     "z-old",
   ]);
+});
+
+it("writes a quoted chat question and its answer as one note on the quote", () => {
+  const selection = {
+    kind: "selection" as const,
+    text: "quoted",
+    location: { type: "pdf" as const, page: 3 },
+  };
+  expect(
+    quotedSelection({
+      id: "q",
+      documentId: "doc",
+      role: "user",
+      content: "Why?",
+      createdAt: "",
+      references: [
+        { kind: "section", text: "page", location: { type: "pdf", page: 3 } },
+        selection,
+      ],
+    }),
+  ).toBe(selection);
+  expect(
+    quotedSelection({
+      id: "q",
+      documentId: "doc",
+      role: "user",
+      content: "Why?",
+      createdAt: "",
+    }),
+  ).toBeUndefined();
+  // Text quoted from a saved annotation names it, for the answer to join.
+  const fromAnnotation = { ...selection, annotationId: "saved" };
+  const question = (references: (typeof selection)[]) => ({
+    id: "q",
+    documentId: "doc",
+    role: "user" as const,
+    content: "Why?",
+    createdAt: "",
+    references,
+  });
+  expect(quotedSelection(question([fromAnnotation]))).toBe(fromAnnotation);
+  expect(
+    quotedSelection(question([{ ...selection, text: " " }, fromAnnotation])),
+  ).toBe(fromAnnotation);
+  expect(chatAnswerNote(" Why? ", "Because.\n\nSecond paragraph.\n")).toBe(
+    "**Q**: Why?\n\n**A**: Because.\n\nSecond paragraph.",
+  );
+  // An answer that opens with a list keeps it a list below the label.
+  expect(chatAnswerNote("Why?", "- one\n- two")).toBe(
+    "**Q**: Why?\n\n**A**:\n\n- one\n- two",
+  );
 });

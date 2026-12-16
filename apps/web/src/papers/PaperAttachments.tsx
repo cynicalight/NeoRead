@@ -54,6 +54,7 @@ import {
   useLoadAttachments,
 } from "./attachments";
 import { t } from "../i18n";
+import { isExternalFileDrag } from "../external-file-drop";
 
 export function AttachmentUploads({ doc }: { doc: Document }) {
   const batch = useAttachments((s) => s.uploads[doc.id]);
@@ -274,7 +275,7 @@ export function PaperAttachments({
       aria-label={t("论文附件")}
       data-dragging={dragging || undefined}
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
+        if (!isExternalFileDrag(e)) return;
         e.preventDefault();
         e.stopPropagation();
         e.dataTransfer.dropEffect = uploading ? "none" : "copy";
@@ -288,7 +289,7 @@ export function PaperAttachments({
           setDragging(false);
       }}
       onDrop={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
+        if (!isExternalFileDrag(e)) return;
         e.preventDefault();
         e.stopPropagation();
         setDragging(false);

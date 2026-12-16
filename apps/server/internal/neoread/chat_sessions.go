@@ -503,6 +503,12 @@ func (s *Store) deleteChatSession(documentID, sessionID string) error {
 	}
 	defer tx.Rollback()
 	const sessionMessages = "SELECT id FROM messages WHERE document_id=? AND json_extract(body,'$.sessionId')=?"
+	if _, err = tx.Exec(`UPDATE annotations SET body=json_set(body,'$.answerIds',
+  json((SELECT json_group_array(value) FROM json_each(body,'$.answerIds') WHERE value NOT IN (`+sessionMessages+`))))
+  WHERE document_id=? AND EXISTS (SELECT 1 FROM json_each(body,'$.answerIds') WHERE value IN (`+sessionMessages+`))`,
+		documentID, sessionID, documentID, documentID, sessionID); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		"UPDATE annotations SET body=json_set(body,'$.answerId','') WHERE document_id=? AND json_extract(body,'$.answerId') IN (" + sessionMessages + ")",
 		"DELETE FROM chat_agent_runs WHERE document_id=? AND json_extract(body,'$.messageId') IN (" + sessionMessages + ")",
