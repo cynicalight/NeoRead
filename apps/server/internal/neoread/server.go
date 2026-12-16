@@ -314,6 +314,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/libraries/{library}/folders", s.changeLibraryLabels("folders"))
 	mux.HandleFunc("GET /api/preferences/{key}", s.preferences)
 	mux.HandleFunc("PUT /api/preferences/{key}", s.savePreferences)
+	mux.HandleFunc("GET /api/speech/config", s.getSpeechConfig)
+	mux.HandleFunc("PUT /api/speech/config", s.putSpeechConfig)
+	mux.HandleFunc("POST /api/speech/models", s.speechModels)
+	mux.HandleFunc("POST /api/speech", s.synthesizeSpeech)
 	mux.HandleFunc("GET /api/ocr", s.getOCR)
 	mux.HandleFunc("POST /api/ocr", s.updateOCR)
 	mux.HandleFunc("GET /api/gpu", s.getGPU)
@@ -413,7 +417,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' blob: 'unsafe-inline'; style-src 'self' blob: 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' blob: 'unsafe-inline'; style-src 'self' blob: 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' data: blob:; frame-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'")
 		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" {
 			provided := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 			if subtle.ConstantTimeCompare([]byte(provided), []byte(s.Token)) != 1 {

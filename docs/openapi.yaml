@@ -3029,6 +3029,42 @@
                 },
             },
         },
+      "/api/speech/config":
+        {
+          "get": {
+            "responses": {
+              "200": { "description": "Speech connection without its key", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SpeechConfig" } } } },
+              "default": { "description": "Error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+            },
+          },
+          "put": {
+            "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SpeechUpdate" } } } },
+            "responses": {
+              "200": { "description": "Saved speech connection", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SpeechConfig" } } } },
+              "default": { "description": "Error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+            },
+          },
+        },
+      "/api/speech/models":
+        {
+          "post": {
+            "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SpeechCatalogInput" } } } },
+            "responses": {
+              "200": { "description": "Available speech models without fetching voices or synthesizing text", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SpeechCatalog" } } } },
+              "default": { "description": "Error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+            },
+          },
+        },
+      "/api/speech":
+        {
+          "post": {
+            "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SpeechInput" } } } },
+            "responses": {
+              "200": { "description": "Synthesized audio", "content": { "audio/mpeg": { "schema": { "type": "string", "format": "binary" } }, "audio/wav": { "schema": { "type": "string", "format": "binary" } } } },
+              "default": { "description": "Error", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
+            },
+          },
+        },
       "/api/ocr":
         {
           "get":
@@ -9552,6 +9588,61 @@
                 },
               "required": ["id", "installed", "authenticated", "status"],
             },
+          "SpeechConnection": {
+            "type": "object",
+            "required": ["provider", "baseUrl", "model", "voice", "revision"],
+            "properties": {
+              "provider": { "type": "string", "enum": ["fish", "openai", "elevenlabs", "macos", "windows", "piper", "kokoro"] },
+              "baseUrl": { "type": "string" },
+              "model": { "type": "string" },
+              "voice": { "type": "string" },
+              "revision": { "type": "string", "description": "Empty until first save. Send back to prevent accidental provider changes." },
+            },
+          },
+          "SpeechOption": {
+            "type": "object", "required": ["id"],
+            "properties": { "id": { "type": "string" }, "name": { "type": "string" } },
+          },
+          "SpeechCatalogInput": {
+            "type": "object", "required": ["provider", "baseUrl", "revision"],
+            "properties": {
+              "provider": { "$ref": "#/components/schemas/SpeechConnection/properties/provider" },
+              "baseUrl": { "type": "string" }, "revision": { "type": "string" },
+              "key": { "type": "string", "description": "Optional draft credential. Never persisted by lookup." },
+            },
+          },
+          "SpeechCatalog": {
+            "type": "object", "required": ["models"],
+            "properties": {
+              "models": { "type": "array", "items": { "$ref": "#/components/schemas/SpeechOption" } },
+            },
+          },
+          "SpeechProfile": {
+            "allOf": [
+              { "$ref": "#/components/schemas/SpeechConnection" },
+              { "type": "object", "required": ["hasKey"], "properties": { "hasKey": { "type": "boolean" }, "recent": { "type": "array", "items": { "$ref": "#/components/schemas/SpeechOption" } } } },
+            ],
+          },
+          "SpeechConfig": {
+            "allOf": [
+              { "$ref": "#/components/schemas/SpeechProfile" },
+              { "type": "object", "properties": { "profiles": { "type": "object", "additionalProperties": { "$ref": "#/components/schemas/SpeechProfile" } } } },
+            ],
+          },
+          "SpeechUpdate": {
+            "allOf": [
+              { "$ref": "#/components/schemas/SpeechConnection" },
+              { "type": "object", "properties": { "key": { "type": "string", "description": "Omit to keep the key only for the same provider and URL; empty clears it." }, "voiceName": { "type": "string", "description": "Omit to keep the remembered name; an empty string clears it." } } },
+            ],
+          },
+          "SpeechInput": {
+            "type": "object",
+            "required": ["text", "revision"],
+            "properties": {
+              "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+              "revision": { "type": "string", "minLength": 1 },
+            },
+          },
           "OCRStatus":
             {
               "type": "object",

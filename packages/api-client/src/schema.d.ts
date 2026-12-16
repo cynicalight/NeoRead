@@ -2841,6 +2841,179 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/speech/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Speech connection without its key */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SpeechConfig"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SpeechUpdate"];
+                };
+            };
+            responses: {
+                /** @description Saved speech connection */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SpeechConfig"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/speech/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SpeechCatalogInput"];
+                };
+            };
+            responses: {
+                /** @description Available speech models without fetching voices or synthesizing text */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["SpeechCatalog"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/speech": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["SpeechInput"];
+                };
+            };
+            responses: {
+                /** @description Synthesized audio */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "audio/mpeg": string;
+                        "audio/wav": string;
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ocr": {
         parameters: {
             query?: never;
@@ -8076,6 +8249,48 @@ export interface components {
             authMethod?: "oauth";
             authenticated: boolean;
             status: string;
+        };
+        SpeechConnection: {
+            /** @enum {string} */
+            provider: "fish" | "openai" | "elevenlabs" | "macos" | "windows" | "piper" | "kokoro";
+            baseUrl: string;
+            model: string;
+            voice: string;
+            /** @description Empty until first save. Send back to prevent accidental provider changes. */
+            revision: string;
+        };
+        SpeechOption: {
+            id: string;
+            name?: string;
+        };
+        SpeechCatalogInput: {
+            provider: components["schemas"]["SpeechConnection"]["provider"];
+            baseUrl: string;
+            revision: string;
+            /** @description Optional draft credential. Never persisted by lookup. */
+            key?: string;
+        };
+        SpeechCatalog: {
+            models: components["schemas"]["SpeechOption"][];
+        };
+        SpeechProfile: components["schemas"]["SpeechConnection"] & {
+            hasKey: boolean;
+            recent?: components["schemas"]["SpeechOption"][];
+        };
+        SpeechConfig: components["schemas"]["SpeechProfile"] & {
+            profiles?: {
+                [key: string]: components["schemas"]["SpeechProfile"];
+            };
+        };
+        SpeechUpdate: components["schemas"]["SpeechConnection"] & {
+            /** @description Omit to keep the key only for the same provider and URL; empty clears it. */
+            key?: string;
+            /** @description Omit to keep the remembered name; an empty string clears it. */
+            voiceName?: string;
+        };
+        SpeechInput: {
+            text: string;
+            revision: string;
         };
         OCRStatus: {
             systemAvailable: boolean;
