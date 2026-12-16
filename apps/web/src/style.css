@@ -1265,10 +1265,51 @@ kbd {
   isolation: isolate;
   overflow: auto;
 }
-/* Both reading panes keep their gutter; the thumb shows while scrolling. */
+/* Both reading panes draw their vertical thumb over the pages
+   (overlay-scrollbar.ts), so the native one takes no width. Only the
+   WebKit pseudo-elements can drop one axis, and Chromium ignores them once
+   scrollbar-width or scrollbar-color is set; the horizontal bar of a zoomed
+   PDF keeps the shared style. */
 .neoread-engine.pdf-container,
 .pdf-reading .translation-document {
-  scrollbar-gutter: stable;
+  scrollbar-gutter: auto;
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.neoread-engine.pdf-container::-webkit-scrollbar,
+.pdf-reading .translation-document::-webkit-scrollbar {
+  width: 0;
+}
+.neoread-overlay-scrollbar {
+  position: absolute;
+  z-index: 4;
+  width: 8px;
+  translate: -100% 0;
+  pointer-events: none;
+}
+.neoread-overlay-scrollbar-thumb {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: auto;
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+.neoread-overlay-scrollbar-thumb::before {
+  position: absolute;
+  inset: 2px;
+  border-radius: 8px;
+  background: rgb(128 128 128 / 55%);
+  content: "";
+}
+[data-neoread-scrolling]
+  ~ .neoread-overlay-scrollbar
+  > .neoread-overlay-scrollbar-thumb,
+.neoread-overlay-scrollbar[data-dragging] > .neoread-overlay-scrollbar-thumb,
+.neoread-overlay-scrollbar-thumb:hover {
+  opacity: 1;
+}
+:root[data-reduced-motion="true"] .neoread-overlay-scrollbar-thumb {
+  transition: none;
 }
 .pdfViewer .page {
   margin: 20px auto !important;
