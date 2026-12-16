@@ -58,7 +58,7 @@ import {
   Moon,
   CircleHelp,
 } from "lucide-react";
-import { api, blockImageURL } from "@neoread/api";
+import { api, blockImageURL, RequestError } from "@neoread/api";
 import {
   type DocumentChatSession,
   type Annotation,
@@ -140,6 +140,7 @@ import {
   applySavedAnnotation,
   chatAnswerNote,
   quotedSelection,
+  takesAnswerNote,
   saveAnnotationParts,
   highlightColors,
   highlightPalette,
@@ -1003,7 +1004,16 @@ export function Workspace({
       });
     }
   };
-  /** Save a quoted question and its answer as a note on the quoted text. */
+  /** The annotation a quoted question's answer is appended to, if any. */
+  const answerTarget = (question: Message) => {
+    const id = quotedSelection(question)?.annotationId;
+    const target = id && annotations.find((item) => item.id === id);
+    return target && takesAnswerNote(target) ? target : undefined;
+  };
+  /**
+   * Save a quoted question and its answer: appended to the annotation it
+   * quoted, otherwise as a new note on the quoted text.
+   */
   const annotateAnswer = async (
     question: Message,
     answer: { id: string; content: string },
@@ -1011,12 +1021,31 @@ export function Workspace({
     const quoted = quotedSelection(question);
     if (!quoted || annotatingAnswers.has(answer.id)) return;
     setAnnotatingAnswers((ids) => new Set(ids).add(answer.id));
+    const text = chatAnswerNote(question.content, answer.content);
     try {
+      const target = answerTarget(question);
+      if (target) {
+        try {
+          // The server appends each answer once, even from another window.
+          const updated = await api.updateAnnotation(doc.id, target.id, {
+            appendAnswer: { id: answer.id, text },
+          });
+          setAnnotations((items) => applySavedAnnotation(items, updated));
+          return;
+        } catch (e) {
+          if (!(e instanceof RequestError && e.status === 404)) throw e;
+          // Deleted elsewhere: keep the answer as a new note on its text.
+          setAnnotations((items) =>
+            items.filter((item) => item.id !== target.id),
+          );
+          toast.info(t("原批注已删除，回答已另存为新批注"));
+        }
+      }
       const created = await api.annotate(doc.id, {
         kind: "note",
         location: quoted.location,
         quote: quoted.text,
-        note: chatAnswerNote(question.content, answer.content),
+        note: text,
         color: markColor,
         // The link marks the answer as saved, so it is not saved twice.
         answerId: answer.id,
@@ -1045,7 +1074,9 @@ export function Workspace({
     )
       return undefined;
     const saved = annotations.find(
-      (item) => item.kind === "note" && item.answerId === answer.id,
+      (item) =>
+        (item.kind === "note" && item.answerId === answer.id) ||
+        item.answerIds?.includes(answer.id),
     );
     return {
       saved: !!saved,

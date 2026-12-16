@@ -48,16 +48,18 @@ export function activeAnnotation(items: Annotation[], ids: string[]) {
 }
 
 /**
- * The text a chat question quoted from the reader, where its answer note goes.
- * Text quoted from a saved annotation already has that annotation there.
+ * The text a chat question quoted, where its answer note goes. Text quoted
+ * from a saved annotation names it, and the answer is appended there.
  */
 export function quotedSelection(question: Message) {
   return question.references?.find(
-    (reference) =>
-      reference.kind === "selection" &&
-      !reference.annotationId &&
-      reference.text.trim(),
+    (reference) => reference.kind === "selection" && reference.text.trim(),
   );
+}
+
+/** Whether a chat answer can be appended to this annotation's note. */
+export function takesAnswerNote(annotation: Annotation) {
+  return annotation.kind !== "question" && annotation.kind !== "bookmark";
 }
 
 /** One quoted question and its answer, written as a single note. */

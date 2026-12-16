@@ -53,7 +53,7 @@ func sameAnnotationBody(a, b string) bool {
 		return false
 	}
 	for _, fields := range []map[string]any{left, right} {
-		for key, value := range map[string]any{"answerId": "", "resolved": false, "tags": []any{}} {
+		for key, value := range map[string]any{"answerId": "", "answerIds": []any{}, "resolved": false, "tags": []any{}} {
 			if fields[key] == nil || reflect.DeepEqual(fields[key], value) {
 				delete(fields, key)
 			}

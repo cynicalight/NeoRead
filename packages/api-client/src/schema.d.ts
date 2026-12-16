@@ -2265,6 +2265,13 @@ export interface paths {
                         note?: string;
                         /** @description Message ID of this document; empty clears */
                         answerId?: string;
+                        /** @description Appends a chat answer to the note once; a repeat returns the annotation unchanged. Not with note or answerId. 404 when the annotation is gone. */
+                        appendAnswer?: {
+                            /** @description Assistant message ID of this document */
+                            id: string;
+                            /** @description Question and answer appended after a blank line */
+                            text: string;
+                        };
                         resolved?: boolean;
                         color?: string;
                         /** @description Replaces the tags; trimmed and de-duplicated without regard to case */
@@ -7843,6 +7850,8 @@ export interface components {
             answerId?: string;
             /** @description A question closed without an answer */
             resolved?: boolean;
+            /** @description Chat answers appended to the note, each once */
+            answerIds?: string[];
             tags?: string[];
         };
         SavedAnnotation: components["schemas"]["Annotation"] & {

@@ -3,6 +3,7 @@ package neoread
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -194,5 +195,71 @@ func TestLibraryAnnotationsAttachAnswersOnlyToQuestions(t *testing.T) {
 	}
 	if len(items) != 2 || answers["question"] != "ANSWER-TEXT" || answers["note"] != "" {
 		t.Fatalf("%s", result)
+	}
+}
+
+func TestChatAnswerAppendsToAnnotationOnce(t *testing.T) {
+	s := testServer(t)
+	d := organizationDoc(t, s)
+	if err := s.Store.saveMessage(Message{ID: "answer", DocumentID: d.ID, Role: "assistant", Content: "Because."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Store.saveMessage(Message{ID: "later", DocumentID: d.ID, Role: "assistant", Content: "Also."}); err != nil {
+		t.Fatal(err)
+	}
+	create := func(kind, note string) Annotation {
+		w := request(t, s, "POST", "/api/documents/"+d.ID+"/annotations", strings.NewReader(`{"kind":"`+kind+`","location":{"type":"pdf","page":1},"quote":"q","note":"`+note+`","color":"#e6b94c"}`))
+		if w.Code != 201 {
+			t.Fatal(w.Body.String())
+		}
+		var a Annotation
+		_ = json.Unmarshal(w.Body.Bytes(), &a)
+		return a
+	}
+	appendAnswer := func(session, annotation, answer string) (int, Annotation) {
+		w := undoRequest(t, s, session, "PATCH", "/api/documents/"+d.ID+"/annotations/"+annotation, map[string]any{"appendAnswer": map[string]any{"id": answer, "text": "**Q**: Why?\n\n**A**: " + answer}})
+		var a Annotation
+		_ = json.Unmarshal(w.Body.Bytes(), &a)
+		return w.Code, a
+	}
+	// A plain highlight takes the text as its note.
+	highlight := create("highlight", "")
+	if code, a := appendAnswer("session", highlight.ID, "answer"); code != 200 || a.Note != "**Q**: Why?\n\n**A**: answer" || a.Kind != "highlight" || !slices.Equal(a.AnswerIDs, []string{"answer"}) {
+		t.Fatalf("highlight: %d %+v", code, a)
+	}
+	// Repeating it, as from another window, changes nothing.
+	if code, a := appendAnswer("other", highlight.ID, "answer"); code != 200 || strings.Count(a.Note, "**Q**") != 1 || len(a.AnswerIDs) != 1 {
+		t.Fatalf("repeated append: %d %+v", code, a)
+	}
+	// A note keeps its text and gains the answer after a blank line.
+	note := create("note", "My thought.  ")
+	if code, a := appendAnswer("session", note.ID, "later"); code != 200 || a.Note != "My thought.\n\n**Q**: Why?\n\n**A**: later" {
+		t.Fatalf("note: %d %+v", code, a)
+	}
+	if code, _ := appendAnswer("session", note.ID, "missing"); code != 400 {
+		t.Fatalf("unknown answer: %d", code)
+	}
+	if code, _ := appendAnswer("session", create("question", "Why?").ID, "answer"); code != 400 {
+		t.Fatalf("question changed: %d", code)
+	}
+	if w := request(t, s, "PATCH", "/api/documents/"+d.ID+"/annotations/"+note.ID, strings.NewReader(`{"note":"x","appendAnswer":{"id":"answer","text":"y"}}`)); w.Code != 400 {
+		t.Fatalf("note and append together: %d", w.Code)
+	}
+	if w := request(t, s, "DELETE", "/api/documents/"+d.ID+"/annotations/"+highlight.ID, nil); w.Code/100 != 2 {
+		t.Fatal(w.Body.String())
+	}
+	if code, _ := appendAnswer("session", highlight.ID, "later"); code != 404 {
+		t.Fatalf("deleted annotation: %d", code)
+	}
+	// One undo restores the note without the appended answer.
+	if w := undoRequest(t, s, "session", "POST", "/api/documents/"+d.ID+"/annotations/undo", nil); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	var body string
+	s.Store.DB.QueryRow("SELECT body FROM annotations WHERE id=?", note.ID).Scan(&body)
+	var restored Annotation
+	_ = json.Unmarshal([]byte(body), &restored)
+	if restored.Note != "My thought.  " || len(restored.AnswerIDs) != 0 {
+		t.Fatalf("undo: %s", body)
 	}
 }

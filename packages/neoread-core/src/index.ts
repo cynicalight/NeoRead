@@ -351,6 +351,8 @@ export interface Annotation {
   answerId?: string;
   /** A question closed without an answer. */
   resolved?: boolean;
+  /** Chat answers appended to the note, each once. */
+  answerIds?: string[];
   /** The reader's labels for filtering annotations. */
   tags?: string[];
 }

@@ -228,7 +228,7 @@ func compatibleAnnotationMarks(a, b Annotation) bool {
 		slices.Sort(values)
 		return slices.Compact(values)
 	}
-	if !strings.EqualFold(a.Color, b.Color) || !slices.Equal(tags(a.Tags), tags(b.Tags)) || a.AnswerID != b.AnswerID || a.Resolved != b.Resolved {
+	if !strings.EqualFold(a.Color, b.Color) || !slices.Equal(tags(a.Tags), tags(b.Tags)) || a.AnswerID != b.AnswerID || !slices.Equal(a.AnswerIDs, b.AnswerIDs) || a.Resolved != b.Resolved {
 		return false
 	}
 	return true

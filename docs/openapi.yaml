@@ -2334,6 +2334,17 @@
                                       "type": "string",
                                       "description": "Message ID of this document; empty clears",
                                     },
+                                  "appendAnswer":
+                                    {
+                                      "type": "object",
+                                      "required": ["id", "text"],
+                                      "properties":
+                                        {
+                                          "id": { "type": "string", "description": "Assistant message ID of this document" },
+                                          "text": { "type": "string", "description": "Question and answer appended after a blank line" },
+                                        },
+                                      "description": "Appends a chat answer to the note once; a repeat returns the annotation unchanged. Not with note or answerId. 404 when the annotation is gone.",
+                                    },
                                   "resolved": { "type": "boolean" },
                                   "color":
                                     {
@@ -2348,7 +2359,7 @@
                                       "description": "Replaces the tags; trimmed and de-duplicated without regard to case",
                                     },
                                 },
-                              "description": "At least one of note, answerId, resolved, color or tags",
+                              "description": "At least one of note, answerId, appendAnswer, resolved, color or tags",
                             },
                         },
                     },
@@ -9042,6 +9053,12 @@
                     {
                       "type": "boolean",
                       "description": "A question closed without an answer",
+                    },
+                  "answerIds":
+                    {
+                      "type": "array",
+                      "items": { "type": "string" },
+                      "description": "Chat answers appended to the note, each once",
                     },
                   "tags": { "type": "array", "items": { "type": "string" } },
                 },

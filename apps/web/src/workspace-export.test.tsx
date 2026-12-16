@@ -29,6 +29,16 @@ const panels = vi.hoisted(() => ({
 
 vi.mock("@neoread/api", () => ({
   randomUUID: () => crypto.randomUUID(),
+  RequestError: class extends Error {
+    constructor(
+      message: string,
+      readonly code?: string,
+      readonly pages?: number,
+      readonly status?: number,
+    ) {
+      super(message);
+    }
+  },
   api: {
     aiConfig: vi.fn(async () => ({
       primary: "",
@@ -38,6 +48,7 @@ vi.mock("@neoread/api", () => ({
     recoverAnnotations: vi.fn(async () => ({ checked: true })),
     annotations: vi.fn(async () => []),
     annotate: vi.fn(),
+    updateAnnotation: vi.fn(),
     annotationStream: vi.fn(async (_id, signal, callback) => {
       callback("revision");
       await new Promise<void>((resolve) =>
@@ -655,7 +666,7 @@ it("saves a quoted answer as one note, then jumps to it instead of saving again"
   expect(jump).toHaveBeenCalledWith(location);
 });
 
-it("offers no note for answers asked from a saved annotation", async () => {
+it("appends answers asked from a saved annotation to its note", async () => {
   const noteDoc = paper({ id: "annotation-question-doc" });
   const location = { type: "pdf" as const, page: 2 };
   const message = (id: string, extra: Record<string, unknown>) => ({
@@ -665,6 +676,14 @@ it("offers no note for answers asked from a saved annotation", async () => {
     createdAt: "now",
     ...extra,
   });
+  const fromAnnotation = (id: string, annotationId: string) =>
+    message(id, {
+      role: "user",
+      content: "解释一下这段内容。",
+      references: [
+        { kind: "selection", text: "noted", location, annotationId },
+      ],
+    });
   vi.mocked(api.chatSessions).mockResolvedValue([
     {
       id: "notes",
@@ -676,15 +695,15 @@ it("offers no note for answers asked from a saved annotation", async () => {
     },
   ]);
   vi.mocked(api.sessionMessages).mockResolvedValue([
-    // Asked AI from a saved note's popover.
-    message("from-note", {
-      role: "user",
-      content: "解释一下这段内容。",
-      references: [
-        { kind: "selection", text: "noted", location, annotationId: "note" },
-      ],
+    // Asked AI from a highlight's popover.
+    fromAnnotation("from-highlight", "highlight"),
+    message("from-highlight-answer", {
+      role: "assistant",
+      content: "Noted answer.",
     }),
-    message("from-note-answer", { role: "assistant", content: "Noted answer." }),
+    // Quoted from a highlight that another window has since deleted.
+    fromAnnotation("from-deleted", "deleted"),
+    message("from-deleted-answer", { role: "assistant", content: "Gone." }),
     // Answered a reading question, saved before quotes recorded their origin.
     message("question", {
       role: "user",
@@ -692,34 +711,84 @@ it("offers no note for answers asked from a saved annotation", async () => {
       references: [{ kind: "selection", text: "asked", location }],
     }),
     message("question-answer", { role: "assistant", content: "Because." }),
-    // Quoted from the reader.
-    message("reader", {
-      role: "user",
-      content: "What?",
-      references: [{ kind: "selection", text: "read", location }],
-    }),
-    message("reader-answer", { role: "assistant", content: "This." }),
   ] as never);
+  const mark = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    documentId: noteDoc.id,
+    kind: "highlight",
+    location,
+    quote: "noted",
+    note: "",
+    color: "#e6b94c",
+    createdAt: "now",
+    ...extra,
+  });
   vi.mocked(api.annotations).mockResolvedValueOnce([
-    {
-      id: "question-note",
-      documentId: noteDoc.id,
+    mark("highlight"),
+    mark("deleted"),
+    mark("question-note", {
       kind: "question",
-      location,
       quote: "asked",
       note: "Why?",
-      color: "#e6b94c",
-      createdAt: "now",
       answerId: "question-answer",
-    },
+    }),
   ] as never);
+  const { RequestError } = await import("@neoread/api");
+  vi.mocked(api.updateAnnotation).mockImplementation(
+    async (_doc, annotation, patch) => {
+      if (annotation === "deleted")
+        throw new RequestError("标注不存在", undefined, undefined, 404);
+      return mark(annotation, {
+        note: patch.appendAnswer!.text,
+        answerIds: [patch.appendAnswer!.id],
+      }) as never;
+    },
+  );
+  vi.mocked(api.annotate).mockImplementation(
+    async (_doc, input) => ({
+      ...input,
+      id: "new-note",
+      documentId: noteDoc.id,
+      createdAt: "now",
+    }),
+  );
   await act(async () => render(0, defaultTheme, noteDoc));
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  const offered = [...host.querySelectorAll(".chat-annotate-button")].map(
-    (button) =>
-      button.closest<HTMLElement>("[data-message-id]")?.dataset.messageId,
+  const button = (id: string) =>
+    host.querySelector<HTMLButtonElement>(
+      `[data-message-id="${id}"] .chat-annotate-button`,
+    );
+  // A reading question's answer already belongs to that question.
+  expect(button("question-answer")).toBeNull();
+  expect(button("from-highlight-answer")?.getAttribute("aria-label")).toBe(
+    "记为批注",
   );
-  expect(offered).toEqual(["reader-answer"]);
+
+  await act(async () => button("from-highlight-answer")!.click());
+  expect(api.updateAnnotation).toHaveBeenCalledWith(noteDoc.id, "highlight", {
+    appendAnswer: {
+      id: "from-highlight-answer",
+      text: "**Q**: 解释一下这段内容。\n\n**A**: Noted answer.",
+    },
+  });
+  expect(api.annotate).not.toHaveBeenCalled();
+  expect(button("from-highlight-answer")?.getAttribute("aria-label")).toBe(
+    "查看批注",
+  );
+
+  // The deleted highlight's answer becomes a new note on the same text.
+  await act(async () => button("from-deleted-answer")!.click());
+  expect(api.annotate).toHaveBeenCalledWith(noteDoc.id, {
+    kind: "note",
+    location,
+    quote: "noted",
+    note: "**Q**: 解释一下这段内容。\n\n**A**: Gone.",
+    color: expect.any(String),
+    answerId: "from-deleted-answer",
+  });
+  expect(button("from-deleted-answer")?.getAttribute("aria-label")).toBe(
+    "查看批注",
+  );
 });

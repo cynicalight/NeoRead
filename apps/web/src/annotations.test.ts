@@ -282,7 +282,7 @@ it("writes a quoted chat question and its answer as one note on the quote", () =
       createdAt: "",
     }),
   ).toBeUndefined();
-  // Text quoted from a saved annotation is not where a new note goes.
+  // Text quoted from a saved annotation names it, for the answer to join.
   const fromAnnotation = { ...selection, annotationId: "saved" };
   const question = (references: (typeof selection)[]) => ({
     id: "q",
@@ -292,8 +292,10 @@ it("writes a quoted chat question and its answer as one note on the quote", () =
     createdAt: "",
     references,
   });
-  expect(quotedSelection(question([fromAnnotation]))).toBeUndefined();
-  expect(quotedSelection(question([fromAnnotation, selection]))).toBe(selection);
+  expect(quotedSelection(question([fromAnnotation]))).toBe(fromAnnotation);
+  expect(
+    quotedSelection(question([{ ...selection, text: " " }, fromAnnotation])),
+  ).toBe(fromAnnotation);
   expect(chatAnswerNote(" Why? ", "Because.\n\nSecond paragraph.\n")).toBe(
     "**Q**: Why?\n\n**A**: Because.\n\nSecond paragraph.",
   );
