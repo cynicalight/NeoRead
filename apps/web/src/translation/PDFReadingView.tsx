@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -78,6 +79,7 @@ import { installTranslationSelectionHighlight } from "./selection-highlight";
 import { sourceFont, translationFont } from "../appearance";
 import { selectSentence } from "../readers/sentence-selection";
 import { installCitationHover } from "../readers/citation-hover";
+import { installOverlayScrollbar } from "../overlay-scrollbar";
 import { numberedReference } from "../readers/pdf-citations";
 import "./translation.css";
 
@@ -1115,6 +1117,15 @@ export function PDFReadingView({
     side.current = active;
     control.current.input(active);
   };
+  // Dragging the overlay thumb drives the translation like a press inside it.
+  const translationShown = reflow || mode !== "source";
+  const scrollbarDragStart = useEffectEvent(() => input("translation"));
+  useEffect(() => {
+    if (!translationShown || !pane.current) return;
+    return installOverlayScrollbar(pane.current, {
+      onDragStart: scrollbarDragStart,
+    });
+  }, [translationShown]);
   const sourceSelection = (value: ReaderSelection | null) => {
     if (side.current !== "source") return;
     if (value) settled.cancel();
