@@ -259,6 +259,20 @@ it("uses repaired text for search and focuses the matching block", async () => {
   expect(adapter.flashReference).not.toHaveBeenCalled();
 });
 
+it("ignores PDF jumps beyond the last page before publishing progress", async () => {
+  adapter.getPageCount = () => 1;
+  try {
+    events.location.mockClear();
+    vi.mocked(adapter.goTo).mockClear();
+    await act(async () => fixture.ready!.next());
+    await act(async () => fixture.ready!.goTo({ type: "pdf", page: 192 }));
+    expect(events.location).not.toHaveBeenCalled();
+    expect(adapter.goTo).not.toHaveBeenCalled();
+  } finally {
+    delete adapter.getPageCount;
+  }
+});
+
 it("retains PDF.js search on pages without parsed blocks", async () => {
   adapter.getPageCount = () => 2;
   vi.mocked(adapter.search).mockResolvedValueOnce([

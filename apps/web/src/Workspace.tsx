@@ -1567,11 +1567,27 @@ export function Workspace({
           onSubmit={(e) => {
             e.preventDefault();
             const page = Number(pageInput);
-            if (Number.isInteger(page) && page > 0) move({ type: "pdf", page });
+            if (
+              !/^\d+$/.test(pageInput.trim()) ||
+              page < 1 ||
+              page > pageCount
+            ) {
+              setPageInput(
+                String(location?.type === "pdf" ? location.page : 1),
+              );
+              if (pageCount > 0)
+                toast.error(
+                  t("请输入 1 到 {{total}} 之间的页码", { total: pageCount }),
+                );
+              return;
+            }
+            move({ type: "pdf", page });
           }}
         >
           <Input
             aria-label={t("跳转 PDF 页码")}
+            inputMode="numeric"
+            onFocus={(e) => e.currentTarget.select()}
             value={pageInput}
             onChange={(e) => setPageInput(e.target.value)}
             className="text-center"

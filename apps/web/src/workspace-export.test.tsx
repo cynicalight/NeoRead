@@ -8,6 +8,7 @@ import {
   type Annotation,
   type PDFBlock,
   type Processing,
+  type ReaderAdapter,
   type ReaderSelection,
 } from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
@@ -78,7 +79,7 @@ vi.mock("./progress", () => ({
 vi.mock("./translation/PDFReadingView", () => ({
   PDFReadingView: (props: ComponentProps<typeof PDFReadingView>) => {
     panels.reader = props;
-    return null;
+    return props.pageNavigation;
   },
 }));
 vi.mock("./translation/EPUBReadingView", () => ({
@@ -222,6 +223,34 @@ it.each(["pdf", "epub"] as const)(
     expect(panels.reader!.theme.textReflow).toBe(false);
   },
 );
+
+it("rejects invalid PDF page input and keeps the current page until a valid jump", async () => {
+  await act(async () => render(0));
+  const goTo = vi.fn(async () => {});
+  await act(async () => {
+    const adapter: Partial<ReaderAdapter> = { getPageCount: () => 20, goTo };
+    panels.reader!.onReady(adapter as ReaderAdapter, []);
+    panels.reader!.events.location({ type: "pdf", page: 19 }, 0.95);
+  });
+  const input = host.querySelector<HTMLInputElement>(".page-number input")!;
+  const submit = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => input.form!.requestSubmit());
+  };
+  for (const invalid of ["192", "0", "-1", "1.5", "1e1", ""]) {
+    await submit(invalid);
+    expect(goTo).not.toHaveBeenCalled();
+    expect(input.value).toBe("19");
+  }
+  await submit("20");
+  expect(goTo).toHaveBeenCalledExactlyOnceWith({ type: "pdf", page: 20 });
+});
 
 it("saves one latest PDF paragraph across mode switches despite an old global reflow preference", async () => {
   await act(async () => render(0, { ...defaultTheme, textReflow: true }));

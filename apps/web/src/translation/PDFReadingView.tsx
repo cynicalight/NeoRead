@@ -711,10 +711,17 @@ export function PDFReadingView({
     input(mode === "translation" || reflow ? "translation" : "source");
   };
   const go = async (location: DocumentLocation, jump = false) => {
+    const total = engine?.getPageCount?.();
+    if (
+      location.type !== "pdf" ||
+      !Number.isInteger(location.page) ||
+      location.page < 1 ||
+      (total && location.page > total)
+    )
+      return;
     startJump();
     const operation = explicitFocus.current.operation;
-    if (location.type === "pdf") pinPage(location.page);
-    if (location.type !== "pdf") return;
+    pinPage(location.page);
     const block = locationBlock(location);
     if (
       block &&
@@ -758,11 +765,10 @@ export function PDFReadingView({
     } else {
       reading.current = undefined;
       progressSeeded.current = true;
+      // Parsed blocks can lag behind valid jumps to unparsed pages.
       state.current.events.location(
         location,
-        location.page /
-          (engine?.getPageCount?.() ||
-            Math.max(1, ...state.current.blocks.map((b) => b.page))),
+        location.page / (total || Math.max(location.page, pageCount)),
       );
     }
     if (!reflow) {
