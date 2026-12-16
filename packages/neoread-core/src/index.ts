@@ -411,8 +411,6 @@ export interface ReaderTheme {
   autoTranslatePDF?: boolean;
   /** 0 means manual only; otherwise auto translate papers up to this many pages. */
   autoTranslateMaxPages?: number;
-  /** Minimum layout score for figure panels, 0.2–0.5; lower finds more subfigures. */
-  figurePanelConfidence?: number;
   /** Concurrent formula and table image conversions, 1–5. */
   formulaConcurrency?: number;
   /** Concurrent text translation batches, 1–5. */
@@ -422,8 +420,6 @@ export interface ReaderTheme {
   /** Contrast used for PDF text and paper while the dark reading appearance is active. */
   pdfDarkContrast?: "high" | "soft";
   autoGenerateOverview?: boolean;
-  /** Estimated total document-agent context; output and history reserve is included. */
-  documentContextTokens?: number;
   appearance?: Appearance;
   /** Following the system: the palette used while the system is light. */
   systemLightMode?: "light" | "sepia";
@@ -463,6 +459,8 @@ export interface ReaderTheme {
   textReflow?: boolean;
   /** Show only reflowed source text in PDF original mode. */
   sourceReflow?: boolean;
+  /** The reading mode switch shows icons without labels; on unless false. */
+  readingModeIconsOnly?: boolean;
   /** Translation panes show formula images instead of their conversion. */
   formulaOriginal?: boolean;
   /** Translation panes show table images instead of their conversion; on unless false. */
@@ -492,7 +490,21 @@ export interface ReaderTheme {
   >;
   /** The text selection toolbar opens on right click instead of on selecting. */
   selectionToolbarOnContextMenu?: boolean;
+  /** Tools left out of the text selection toolbar; tools added later show by default. */
+  hiddenSelectionTools?: SelectionTool[];
 }
+/** The text selection toolbar's tools, in toolbar order. */
+export const selectionTools = [
+  "highlight",
+  "underline",
+  "note",
+  "question",
+  "askAI",
+  "quote",
+  "citeNote",
+  "translate",
+] as const;
+export type SelectionTool = (typeof selectionTools)[number];
 export function validBrandColor(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -524,7 +536,6 @@ export const defaultTheme: ReaderTheme = {
   pdfDarkImageMode: "adaptive",
   pdfDarkContrast: "soft",
   autoGenerateOverview: false,
-  documentContextTokens: 0,
   appearance: "system",
   mode: "light",
   fontSize: 1.15,
@@ -543,6 +554,7 @@ export const defaultTheme: ReaderTheme = {
   linkTranslationAnnotations: true,
   textReflow: false,
   sourceReflow: false,
+  readingModeIconsOnly: true,
   formulaOriginal: false,
   tableOriginal: true,
   blockFocus: true,
@@ -830,12 +842,37 @@ export type WorkTimelinePart =
   | { kind: "reasoning" | "commentary"; text: string }
   | { kind: "tool"; toolId: string };
 
+export interface WorkbenchFolderPlan {
+  library: LibraryMode;
+  create: string[];
+  assignments: {
+    documentId: string;
+    title: string;
+    to: string;
+    from?: string;
+    before: string[];
+  }[];
+  deleteFolders?: { path: string; documentCount: number }[];
+  trashPapers?: { documentId: string; title: string; createdAt: string }[];
+  appliedAt?: string;
+}
+
 export interface Message {
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
   webSearch?: boolean;
   tools?: ToolActivity[];
   workTimeline?: WorkTimelinePart[];
+  workbenchReportDraft?: {
+    title: string;
+    content: string;
+    published?: boolean;
+    resources?: LibraryResourceRef[];
+  };
+  workbenchFolderPlan?: WorkbenchFolderPlan;
+  chatRun?: ChatRun;
+  /** History-only applied instructions inherited by a fork, not a managed run. */
+  appliedInstructions?: ChatRunInstruction[];
   webSources?: WebSource[];
   sessionId?: string;
   /** Provider-returned thinking, displayed separately and never added to answer context. */
@@ -844,6 +881,8 @@ export interface Message {
   readingLocation?: DocumentLocation;
   attachments?: ImageAttachment[];
   context?: string;
+  libraries?: LibraryMode[];
+  documentIds?: string[];
   references?: SourceReference[];
   id: string;
   documentId: string;
@@ -1154,6 +1193,13 @@ export type {
 export type { UpdateProgress } from "./update-progress";
 export type { CommandLineStatus } from "./command-line";
 
+export interface ChatRunInstruction {
+  id: string;
+  text: string;
+  status: "queued" | "applied" | "not-applied";
+  createdAt?: string;
+}
+
 export interface ChatRun {
   id: string;
   sessionId: string;
@@ -1165,6 +1211,13 @@ export interface ChatRun {
   resumable?: boolean;
   startedAt: string;
   finishedAt?: string;
+  instructions?: ChatRunInstruction[];
+  stoppedOutput?: {
+    content?: string;
+    reasoning?: string;
+    tools?: ToolActivity[];
+    workTimeline?: WorkTimelinePart[];
+  };
 }
 export type ChatSessionMode = "chat" | "work";
 export type WorkPermission = "read-only" | "workspace-write" | "full-access";
@@ -1178,5 +1231,81 @@ export interface DocumentChatSession {
   provider: string;
   createdAt: string;
   updatedAt: string;
+  pinned?: boolean;
+  archived?: boolean;
+  automation?: boolean;
   latestRun?: ChatRun;
+}
+
+export interface WorkbenchArtifact {
+  id: string;
+  title: string;
+  kind: "markdown" | "file";
+  source: "manual" | "agent" | "automation";
+  createdAt: string;
+  sessionId: string;
+  messageId?: string;
+  chatRunId?: string;
+  automationId?: string;
+  automationRunId?: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  sessionTitle?: string;
+  filename?: string;
+  mediaType?: string;
+  size?: number;
+}
+
+export interface WorkbenchArtifactDetail extends WorkbenchArtifact {
+  content?: string;
+  revision?: string;
+  resources?: LibraryResourceRef[];
+  available: boolean;
+  changed?: boolean;
+  savedCopy?: boolean;
+}
+
+export interface WorkbenchAutomationRule {
+  kind: "once" | "daily" | "weekly" | "monthly" | "paper-import";
+  timeZone: string;
+  at?: string;
+  time?: string;
+  weekdays?: number[];
+  dayOfMonth?: number;
+}
+
+export interface WorkbenchAutomationInput {
+  name: string;
+  prompt: string;
+  workspaceId?: string;
+  provider: string;
+  model?: string;
+  libraries: LibraryMode[];
+  documentIds?: string[];
+  target: "reuse" | "new";
+  rule: WorkbenchAutomationRule;
+}
+
+export interface WorkbenchAutomationRun {
+  id: string;
+  automationId: string;
+  sessionId?: string;
+  chatRunId?: string;
+  userMessageId?: string;
+  status: "queued" | "running" | "completed" | "failed" | "interrupted";
+  trigger: "schedule" | "manual" | "paper-import";
+  scheduledAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  error?: string;
+}
+
+export interface WorkbenchAutomation extends WorkbenchAutomationInput {
+  id: string;
+  status: "enabled" | "paused" | "ended" | "deleted";
+  createdAt: string;
+  updatedAt: string;
+  nextAt?: string;
+  sessionId?: string;
+  lastRun?: WorkbenchAutomationRun;
 }

@@ -1,4 +1,8 @@
-import { createServer } from "node:http";
+import {
+  createServer as createHTTPServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { spawn, execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -7,7 +11,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, expect, test } from "vitest";
+import { afterEach, beforeAll, expect, test } from "vitest";
 import {
   SessionManager,
   type FileEntry,
@@ -21,6 +25,25 @@ const testImage = {
   data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC",
 };
 beforeAll(() => execFileSync(process.execPath, ["build.mjs"], { cwd: root }));
+
+const requestFailures: unknown[] = [];
+afterEach(() => {
+  if (requestFailures.length)
+    throw new AggregateError(requestFailures.splice(0), "Fixture server request failed");
+});
+
+function createServer(
+  handle: (request: IncomingMessage, response: ServerResponse) => unknown,
+) {
+  return createHTTPServer((request, response) => {
+    void Promise.resolve()
+      .then(() => handle(request, response))
+      .catch((error: unknown) => {
+        requestFailures.push(error);
+        response.destroy(error instanceof Error ? error : undefined);
+      });
+  });
+}
 
 test("Work trace summarizes image results without duplicating image bytes", () => {
   const trace = traceResult(
@@ -924,6 +947,135 @@ test("Responses carries search and fetch results through Pi with stable tool IDs
     upstream.closeAllConnections();
   }
 }, 20000);
+
+test.each([false, true])(
+  "Pi applies running input only after saving its checkpoint (reject=%s)",
+  async (rejectSteerCheckpoint) => {
+    const runId = "steering-run";
+    const instruction = "/skill:literal use the corrected value";
+    const requests: { input: unknown[] }[] = [];
+    let heldResponse: ServerResponse | undefined;
+    const upstream = createServer(async (req, res) => {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      requests.push(JSON.parse(raw));
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      if (requests.length === 1) {
+        heldResponse = res;
+        send({ type: "steer", runId: "previous-run", id: "stale", text: "stale" });
+        send({ type: "steer", runId, id: "correction", text: instruction });
+        send({ type: "steer", runId, id: "barrier", text: "" });
+      } else {
+        res.end(
+          responseEvents({
+            ...responseText,
+            id: "msg_corrected",
+            content: [
+              { type: "output_text", text: "已更正。", annotations: [] },
+            ],
+          }),
+        );
+      }
+    });
+    upstream.listen(0, "127.0.0.1");
+    await once(upstream, "listening");
+    const child = spawn(process.execPath, ["dist/main.mjs"], { cwd: root });
+    type WorkerEvent = { type: string; id?: string; entries?: FileEntry[] };
+    const events: WorkerEvent[] = [];
+    const send = (frame: object) =>
+      child.stdin.write(JSON.stringify(frame) + "\n");
+    let steerCheckpointIndex = -1;
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      const event: WorkerEvent = JSON.parse(line);
+      events.push(event);
+      if (event.type === "steer" && event.id === "barrier") {
+        // The worker has handled both controls before the held response can end.
+        heldResponse?.end(responseEvents(responseText));
+      }
+      if (event.type === "checkpoint") {
+        if (
+          steerCheckpointIndex === -1 &&
+          event.entries?.some(
+            (entry) =>
+              entry.type === "custom_message" &&
+              entry.details &&
+              typeof entry.details === "object" &&
+              "id" in entry.details &&
+              entry.details.id === "correction" &&
+              entry.content === instruction,
+          )
+        ) {
+          steerCheckpointIndex = events.length - 1;
+          send({
+            type: "checkpointAck",
+            runId,
+            id: event.id,
+            ...(rejectSteerCheckpoint ? { error: "storage" } : {}),
+          });
+        } else {
+          send({ type: "checkpointAck", runId, id: event.id });
+        }
+      }
+    });
+    try {
+      const address = upstream.address();
+      if (!address || typeof address === "string")
+        throw new Error("steering fixture has no TCP address");
+      const exited = once(child, "exit");
+      send({
+        type: "start",
+        input: {
+          ...responsesInput(`http://127.0.0.1:${address.port}/v1`),
+          runId,
+          durableCheckpoints: true,
+        },
+      });
+      const [code] = await bounded(exited, 10000, "steering worker did not exit");
+      expect(code).toBe(rejectSteerCheckpoint ? 1 : 0);
+      expect(steerCheckpointIndex).toBeGreaterThan(-1);
+      const statuses = events.filter((event) => event.type === "steer");
+      expect(statuses).toEqual([
+        {
+          version: 1,
+          runId,
+          type: "steer",
+          id: "barrier",
+          status: "not-applied",
+        },
+        {
+          version: 1,
+          runId,
+          type: "steer",
+          id: "correction",
+          status: rejectSteerCheckpoint ? "not-applied" : "applied",
+        },
+      ]);
+      expect(events.findIndex((event) => event === statuses[1])).toBeGreaterThan(steerCheckpointIndex);
+      expect(requests).toHaveLength(rejectSteerCheckpoint ? 1 : 2);
+      expect(JSON.stringify(requests[0])).not.toContain(instruction);
+      if (rejectSteerCheckpoint) {
+        expect(events.at(-1)).toMatchObject({
+          type: "error",
+          diagnostics: { reasonCode: "checkpoint_failed" },
+        });
+      } else {
+        expect(requests[1]?.input.at(-1)).toMatchObject({
+          role: "user",
+          content: [{ type: "input_text", text: instruction }],
+        });
+        expect(events.at(-1)).toMatchObject({
+          type: "complete",
+          text: "已更正。",
+        });
+      }
+    } finally {
+      child.kill("SIGKILL");
+      upstream.close();
+      upstream.closeAllConnections();
+    }
+  },
+  15000,
+);
 
 test.each([
   "truncated",

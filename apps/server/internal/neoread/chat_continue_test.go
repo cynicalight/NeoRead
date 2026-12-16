@@ -15,6 +15,60 @@ import (
 	"time"
 )
 
+func TestBYOKWorkbenchShowsContentPolicyRefusal(t *testing.T) {
+	piTestRuntime(t)
+	s, _ := prepareConversationFixture(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if continueTestModels(w, r) {
+			return
+		}
+		if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/messages") {
+			t.Errorf("unexpected provider request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"fixture\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"test\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n"+
+			"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":0}}\n\n"+
+			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	}))
+	defer upstream.Close()
+	config := AIConfig{
+		Primary:   "api",
+		API:       APIConnection{URL: upstream.URL, Key: "fixture", Protocol: "anthropic"},
+		Models:    map[string]string{"api": "test"},
+		APIModels: []string{"test"},
+	}
+	passModels(&config, map[string]bool{"test": false})
+	capability := config.Capabilities["api:test"]
+	capability.Tools = "passed"
+	capability.ToolSchemaVersion = documentToolSchemaVersion
+	config.Capabilities["api:test"] = capability
+	if err := s.writeAIConfig(config); err != nil {
+		t.Fatal(err)
+	}
+	const collection = "/api/chat-sessions"
+	out := request(t, s, "POST", collection, strings.NewReader(`{"provider":"api"}`))
+	var session ChatSession
+	if out.Code != http.StatusCreated || json.Unmarshal(out.Body.Bytes(), &session) != nil {
+		t.Fatal(out.Code, out.Body.String())
+	}
+	path := collection + "/" + session.ID
+	out = request(t, s, "POST", path+"/chat", strings.NewReader(`{"provider":"api","prompt":"Hello","context":""}`))
+	var run ChatRun
+	if out.Code != http.StatusAccepted || json.Unmarshal(out.Body.Bytes(), &run) != nil {
+		t.Fatal(out.Code, out.Body.String())
+	}
+	const want = "由于安全问题模型拒绝回答"
+	if failed := awaitRunTest(t, s, run); failed.Status != "failed" || failed.Error != want {
+		t.Fatalf("refusal not saved: %+v", failed.ChatRun)
+	}
+	replay := request(t, s, "GET", path+"/runs/"+run.ID+"/events", nil)
+	if body := replay.Body.String(); replay.Code != http.StatusOK || !strings.Contains(body, "event: error\n") || !strings.Contains(body, `"error":"`+want+`"`) || !strings.Contains(body, `"kind":"content_policy"`) {
+		t.Fatalf("unexpected refusal event: %d %s", replay.Code, body)
+	}
+}
+
 func TestBYOKFailedRunContinuesWithoutRepeatingTools(t *testing.T) {
 	piTestRuntime(t)
 	home := localSkillTestHome(t)

@@ -67,6 +67,7 @@ type Server struct {
 	piLogins               sync.Map
 	piWorker               piResidentWorker
 	workWorkers            piWorkWorkers
+	workbenchAutomation    workbenchAutomationRuntime
 	translationMu          sync.Mutex
 	translationSubscribers map[string]map[chan TranslationBlock]struct{}
 	// conversionMu guards conversionRuns, the image conversions in flight.
@@ -77,7 +78,7 @@ type Server struct {
 	// rejection can tell whether the user changed a connection meanwhile.
 	processingWakes        atomic.Uint64
 	bookLayout             bookLayoutState
-	layoutCPUOnly          atomic.Bool
+	gpuAbsenceLogged       atomic.Bool
 	ocrDownload            ocrDownload
 	ocrProbes              ocrProbes
 	processingControlMu    sync.Mutex
@@ -105,11 +106,18 @@ func respond(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func fail(w http.ResponseWriter, status int, message string) {
+	failWithCode(w, status, message, "")
+}
+func failWithCode(w http.ResponseWriter, status int, message, code string) {
 	if out, ok := w.(*diagnosticResponse); ok {
 		// UI explanations can contain private titles or bare hostnames.
 		out.server.diagnosticEvent(slog.LevelError, "http.failure", "requestId", out.requestID, "status", status, "errorCode", fmt.Sprintf("http_%d", status))
 	}
-	respond(w, status, map[string]string{"error": message})
+	body := map[string]string{"error": message}
+	if code != "" {
+		body["code"] = code
+	}
+	respond(w, status, body)
 }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
@@ -207,6 +215,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/translations", s.documentTranslations)
 	mux.HandleFunc("GET /api/documents/{id}/translations/export", s.exportTranslation)
 	mux.HandleFunc("POST /api/documents/{id}/translations/export", s.exportTranslation)
+	mux.HandleFunc("POST /api/documents/{id}/export/epub", s.exportEPUB)
 	mux.HandleFunc("GET /api/documents/{id}/translations/stream", s.streamTranslations)
 	mux.HandleFunc("POST /api/documents/{id}/translations", s.requestTranslation)
 	mux.HandleFunc("POST /api/documents/{id}/conversions", s.requestConversions)
@@ -247,7 +256,27 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/messages/{message}/sources/{source}", s.validateChatEvidence)
 	mux.HandleFunc("POST /api/documents/{id}/chat", s.chat)
 	mux.HandleFunc("GET /api/chat-workspaces", s.listChatWorkspaces)
+	mux.HandleFunc("POST /api/chat-workspaces", s.registerChatWorkspace)
 	mux.HandleFunc("POST /api/chat-workspaces/choose-directory", s.chooseChatWorkspaceDirectory)
+	mux.HandleFunc("PATCH /api/chat-workspaces/{workspace}", s.renameChatWorkspace)
+	mux.HandleFunc("POST /api/chat-workspaces/{workspace}/archive-sessions", s.archiveChatWorkspaceSessions)
+	mux.HandleFunc("DELETE /api/chat-workspaces/{workspace}", s.removeChatWorkspace)
+	mux.HandleFunc("GET /api/workbench/activity", s.listWorkbenchActivity)
+	mux.HandleFunc("DELETE /api/workbench/activity/{run}", s.dismissWorkbenchActivity)
+	mux.HandleFunc("GET /api/workbench/artifacts", s.listWorkbenchArtifacts)
+	mux.HandleFunc("POST /api/workbench/artifacts", s.saveWorkbenchArtifact)
+	mux.HandleFunc("GET /api/workbench/artifacts/{artifact}", s.getWorkbenchArtifact)
+	mux.HandleFunc("PATCH /api/workbench/artifacts/{artifact}", s.updateWorkbenchArtifact)
+	mux.HandleFunc("DELETE /api/workbench/artifacts/{artifact}", s.deleteWorkbenchReport)
+	mux.HandleFunc("GET /api/workbench/artifacts/{artifact}/file", s.downloadWorkbenchArtifact)
+	mux.HandleFunc("POST /api/workbench/artifacts/{artifact}/copy", s.copyWorkbenchArtifact)
+	mux.HandleFunc("GET /api/workbench/automations", s.listWorkbenchAutomations)
+	mux.HandleFunc("POST /api/workbench/automations", s.createWorkbenchAutomation)
+	mux.HandleFunc("PATCH /api/workbench/automations/{automation}", s.updateWorkbenchAutomation)
+	mux.HandleFunc("DELETE /api/workbench/automations/{automation}", s.deleteWorkbenchAutomation)
+	mux.HandleFunc("POST /api/workbench/automations/{automation}/run", s.runWorkbenchAutomation)
+	mux.HandleFunc("GET /api/workbench/automations/{automation}/runs", s.listWorkbenchAutomationRuns)
+	mux.HandleFunc("GET /api/workbench/automations/runs", s.listWorkbenchAutomationRunsForSession)
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions", s.listChatSessions)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions", s.createChatSession)
 	mux.HandleFunc("PATCH /api/documents/{id}/chat-sessions/{session}", s.updateChatSession)
@@ -258,6 +287,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/documents/{id}/chat-sessions/{session}/runs/{run}/read-sources/{attempt}/{source}", s.sessionRunReadSource)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/cancel", s.cancelSessionRun)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/continue", s.continueSessionRun)
+	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/steer", s.steerSessionRun)
+	mux.HandleFunc("GET /api/chat-sessions", s.listChatSessions)
+	mux.HandleFunc("POST /api/chat-sessions", s.createChatSession)
+	mux.HandleFunc("PATCH /api/chat-sessions/{session}", s.updateChatSession)
+	mux.HandleFunc("POST /api/chat-sessions/{session}/fork", s.forkChatSession)
+	mux.HandleFunc("GET /api/chat-sessions/{session}/messages", s.sessionMessages)
+	mux.HandleFunc("POST /api/chat-sessions/{session}/messages/{message}/folder-plan/apply", s.applyLibraryFolderPlan)
+	mux.HandleFunc("POST /api/chat-sessions/{session}/chat", s.chat)
+	mux.HandleFunc("GET /api/chat-sessions/{session}/runs/{run}/events", s.sessionRunEvents)
+	mux.HandleFunc("POST /api/chat-sessions/{session}/runs/{run}/cancel", s.cancelSessionRun)
+	mux.HandleFunc("POST /api/chat-sessions/{session}/runs/{run}/continue", s.continueSessionRun)
+	mux.HandleFunc("POST /api/chat-sessions/{session}/runs/{run}/steer", s.steerSessionRun)
 	mux.HandleFunc("GET /api/providers", s.providers)
 	mux.HandleFunc("POST /api/ai/auth/{provider}", s.loginPiProvider)
 	mux.HandleFunc("DELETE /api/ai/auth/{provider}", s.logoutPiProvider)
@@ -274,6 +315,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/preferences/{key}", s.savePreferences)
 	mux.HandleFunc("GET /api/ocr", s.getOCR)
 	mux.HandleFunc("POST /api/ocr", s.updateOCR)
+	mux.HandleFunc("GET /api/gpu", s.getGPU)
+	mux.HandleFunc("POST /api/gpu", s.updateGPU)
 	mux.HandleFunc("GET /api/settings", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("startup") == "1" && len(s.startupSettings) > 0 {
 			respond(w, 200, s.startupSettings)
@@ -291,13 +334,6 @@ func (s *Server) Handler() http.Handler {
 		var v map[string]any
 		if !decode(w, r, &v) {
 			return
-		}
-		if value, exists := v["documentContextTokens"]; exists {
-			n, ok := value.(float64)
-			if !ok || (n != 0 && n < 8192) || n > 1048576 || n != float64(int(n)) {
-				fail(w, 400, "文档上下文上限须为 0（自动）或 8192—1048576 的整数")
-				return
-			}
 		}
 		if value, exists := v["autoGenerateOverview"]; exists {
 			if _, ok := value.(bool); !ok {
@@ -325,17 +361,13 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-		// Confidence saved under the old key predates the 0.25 default.
+		// Figure confidence is tuned in the processor and no longer a setting.
 		delete(v, "layoutPanelConfidence")
+		delete(v, "figurePanelConfidence")
+		// The document context follows the model's window; the manual cap is gone.
+		delete(v, "documentContextTokens")
 		// Documents always open in tabs; the old switch is no longer read.
 		delete(v, "documentTabs")
-		if value, exists := v["figurePanelConfidence"]; exists {
-			n, ok := value.(float64)
-			if !ok || n < minLayoutPanelConfidence || n > maxLayoutPanelConfidence {
-				fail(w, 400, "子图置信度须在 0.2—0.5 之间")
-				return
-			}
-		}
 		if value, exists := v["formulaConcurrency"]; exists {
 			n, ok := value.(float64)
 			if !ok || n < minFormulaConcurrency || n > maxFormulaConcurrency || n != float64(int(n)) {
@@ -550,6 +582,9 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	}
 	docID := hex.EncodeToString(hash.Sum(nil))[:32]
 	if d, e := s.Store.Document(docID); e == nil {
+		if err := authorizeScopedLibraryImport(ctx, d); err != nil {
+			return Document{}, http.StatusForbidden, err
+		}
 		// Importing a file again brings it back from the trash.
 		if d, err = s.restore(docID); err != nil {
 			return failure(500, "restore", "document_restore_failed", "无法恢复回收站中的文档")
@@ -704,6 +739,9 @@ func (s *Server) importFileToCategory(ctx context.Context, temp, filename, libra
 	s.sealOriginal(dest)
 	if saved, e := s.Store.Document(d.ID); e == nil {
 		d = saved
+	}
+	if d.Library == "papers" {
+		s.onWorkbenchPaperImported(d.ID)
 	}
 	return d, 201, nil
 }
@@ -1143,7 +1181,7 @@ func (s *Store) saveMessage(m Message) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.Exec("INSERT INTO messages VALUES(?,?,?,?)", m.ID, m.DocumentID, string(b), m.CreatedAt)
+	_, err = s.DB.Exec("INSERT INTO messages VALUES(?,NULLIF(?,''),?,?)", m.ID, m.DocumentID, string(b), m.CreatedAt)
 	return err
 }
 

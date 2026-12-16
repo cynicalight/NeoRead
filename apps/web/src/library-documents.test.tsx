@@ -373,6 +373,66 @@ it("opens the selected documents together in tabs", async () => {
       }),
     ),
   );
-  await act(async () => button("在标签页中打开").click());
+  await act(async () => button("打开").click());
   expect(openMany).toHaveBeenCalledExactlyOnceWith(docs);
+});
+
+it("floats the batch bar in the library body like the paper library", async () => {
+  const body = document.createElement("div");
+  document.body.append(body);
+  const chosen = vi.fn();
+  await act(async () =>
+    root.render(
+      <LibraryDocuments
+        documents={docs}
+        libraryView="grid"
+        jobs={[]}
+        processingError=""
+        openDocument={open}
+        openDocuments={chosen}
+        favorite={() => {}}
+        onSettings={() => {}}
+        onOverview={overview}
+        onUsage={() => {}}
+        editing
+        onEditingChange={() => {}}
+        batchContainer={body}
+      />,
+    ),
+  );
+  const bar = body.querySelector(".paper-batch-bar");
+  expect(bar?.getAttribute("role")).toBe("toolbar");
+  expect(host.querySelector(".paper-batch-bar")).toBeNull();
+  const labels = [...bar!.querySelectorAll("button")].map(
+    (b) => b.getAttribute("aria-label") || b.textContent?.trim(),
+  );
+  expect(labels).toEqual(
+    expect.arrayContaining([
+      "重新解析",
+      "打开",
+      "导出",
+      "分类",
+      "星标",
+      "标签",
+    ]),
+  );
+  expect(bar!.textContent).toContain("全选");
+  expect(host.querySelector(".library-selection-bar")).toBeNull();
+  await act(async () =>
+    host.querySelector("article")!.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "a",
+        metaKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+  await act(async () =>
+    [...bar!.querySelectorAll("button")]
+      .find((b) => b.textContent === "打开")!
+      .click(),
+  );
+  expect(chosen).toHaveBeenCalledExactlyOnceWith(docs);
+  body.remove();
 });

@@ -5,22 +5,63 @@ import type {
   PDFBlock,
   EPUBReadingBlock,
 } from "@neoread/core";
-import { api, publicationURL } from "@neoread/api";
+import { randomUUID, api } from "@neoread/api";
 import { saveExportBlob, exportCancelled, fileTitle } from "./download";
 import { notesMarkdown, type ChatExportSession } from "./notes-export";
 import { reportDiagnostic } from "./diagnostics";
 import { annotatedPDFBlob } from "./annotated-pdf-export";
+import { originalEPUBBlob } from "./original-epub-export";
+import { t } from "./i18n";
 
-export const annotationExportKinds = {
-  note: "批注",
-  underline: "划线",
-  highlight: "高亮",
-  question: "问题",
-} as const;
-export type AnnotationExportKind = keyof typeof annotationExportKinds;
+export const annotationExportKinds = () =>
+  ({
+    note: t("批注"),
+    underline: t("划线"),
+    highlight: t("高亮"),
+    question: t("问题"),
+  }) as const;
+export type AnnotationExportKind = keyof ReturnType<
+  typeof annotationExportKinds
+>;
 export type ExportFormat = "markdown" | "pdf";
+/** An original is exported as itself (PDF or EPUB) or as Markdown. */
+export type OriginalFormat = ExportFormat | "epub";
 export type ExportTarget =
   "annotations" | "paperNote" | "chat" | "original" | "translation";
+/** A format the export dialog offers; ZIP bundles a document's selection. */
+export type ExportChoice = OriginalFormat | "zip";
+export interface ExportStep {
+  doc: Document;
+  target: ExportTarget;
+  format: ExportChoice;
+}
+
+/**
+ * The files one export produces, in order: each document's selected contents
+ * in each selected format. An original exports only as its own format or as
+ * Markdown, so EPUB applies to EPUB originals alone; a ZIP holds a document's
+ * whole selection once.
+ */
+export function exportPlan(
+  documents: Document[],
+  targets: ExportTarget[],
+  formats: ExportChoice[],
+): ExportStep[] {
+  const steps: ExportStep[] = [];
+  for (const doc of documents)
+    for (const target of targets)
+      for (const format of formats) {
+        if (format === "zip" && target !== targets[0]) continue;
+        if (
+          format === "epub"
+            ? target !== "original" || doc.type !== "epub"
+            : format === "pdf" && target === "original" && doc.type !== "pdf"
+        )
+          continue;
+        steps.push({ doc, target, format });
+      }
+  return steps;
+}
 
 export function selectedNotesMarkdown(
   doc: Document,
@@ -62,9 +103,9 @@ export function originalMarkdown(
     if (!block.text.trim() && !block.image) continue;
     if ("page" in block && block.page !== page) {
       page = block.page;
-      out.push(`## 第 ${page} 页`);
+      out.push(t("## 第 {{page}} 页", { page }));
     }
-    if (block.image) out.push("> [图片]");
+    if (block.image) out.push(t("> [图片]"));
     if (block.text.trim()) {
       const heading = ["doc_title", "paragraph_title"].includes(block.label)
         ? "### "
@@ -73,7 +114,7 @@ export function originalMarkdown(
     }
     count++;
   }
-  if (!count) throw new Error("正文尚未解析，暂时无法导出 Markdown");
+  if (!count) throw new Error(t("正文尚未解析，暂时无法导出 Markdown"));
   return out.join("\n\n") + "\n";
 }
 
@@ -92,7 +133,7 @@ export async function exportMarkdownFile(
     );
     return "download";
   }
-  const requestId = crypto.randomUUID();
+  const requestId = randomUUID();
   const started = performance.now();
   const report = (result: string) =>
     reportDiagnostic({
@@ -138,29 +179,33 @@ export async function exportMarkdownFile(
   }
 }
 
-async function originalPDF(doc: Document, signal: AbortSignal) {
-  const response = await fetch(publicationURL(doc.id, "original.pdf"), {
-    signal,
-  });
-  if (!response.ok) throw new Error("原文读取失败，请重试");
-  const blob = await response.blob();
-  signal.throwIfAborted();
-  return blob;
-}
-
-/** Exports the original; PDF copies carry NeoRead's annotations when `annotations` is set. */
+/**
+ * Exports the original as its own format or as Markdown. Own-format files
+ * carry the edited table of contents and bookmarks; PDF copies also carry
+ * NeoRead's annotations when `annotations` is set.
+ */
 export async function exportOriginal(
   doc: Document,
-  format: ExportFormat,
+  format: OriginalFormat,
   signal: AbortSignal,
   annotations: boolean,
 ) {
   signal.throwIfAborted();
-  if (doc.type === "pdf" && format === "pdf") {
-    const blob = annotations
-      ? await annotatedPDFBlob(doc, signal)
-      : await originalPDF(doc, signal);
-    await saveExportBlob(blob, `${fileTitle(doc.title)}-原文.pdf`, signal);
+  if (format !== "markdown") {
+    if (format !== doc.type)
+      throw new Error(
+        t("原件不是 {{format}}", { format: format.toUpperCase() }),
+      );
+    const blob =
+      doc.type === "pdf"
+        ? await annotatedPDFBlob(doc, signal, annotations)
+        : await originalEPUBBlob(doc, signal);
+    signal.throwIfAborted();
+    await saveExportBlob(
+      blob,
+      `${fileTitle(doc.title)}-${t("原文")}.${format}`,
+      signal,
+    );
     return "download" as const;
   }
   const blocks =
@@ -170,7 +215,7 @@ export async function exportOriginal(
   signal.throwIfAborted();
   return exportMarkdownFile(
     originalMarkdown(doc, blocks),
-    `${fileTitle(doc.title)}-原文`,
+    `${fileTitle(doc.title)}-${t("原文")}`,
     format,
     signal,
   );

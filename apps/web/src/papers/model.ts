@@ -11,6 +11,7 @@ import type {
   Processing,
   ReadingStatus,
 } from "@neoread/core";
+import { t } from "../i18n";
 import { matchTagBoard, sameTag, tagKey } from "../library";
 import {
   paperCreators,
@@ -44,15 +45,33 @@ export type PaperView =
 export type BookView = PaperView | "tags";
 
 export const viewLabels: Record<BuiltinView, string> = {
-  all: "全部论文",
-  reading: "在读",
-  unread: "未读",
-  done: "已读",
-  starred: "星标",
-  processing: "解析中",
-  questions: "待回答的问题",
-  unfiled: "未分类",
-  duplicates: "重复的论文",
+  get all() {
+    return t("全部论文");
+  },
+  get reading() {
+    return t("在读");
+  },
+  get unread() {
+    return t("未读");
+  },
+  get done() {
+    return t("已读");
+  },
+  get starred() {
+    return t("星标");
+  },
+  get processing() {
+    return t("解析中");
+  },
+  get questions() {
+    return t("待回答的问题");
+  },
+  get unfiled() {
+    return t("未分类");
+  },
+  get duplicates() {
+    return t("重复的论文");
+  },
 };
 /** Views the user can hide or pin; "all" is always shown. */
 export const managedViews: BuiltinView[] = [
@@ -65,43 +84,97 @@ export const managedViews: BuiltinView[] = [
 export const bookViews: BuiltinView[] = ["all", ...managedViews, "unfiled"];
 export const viewLabel = (library: LibraryMode, view: BuiltinView) =>
   library === "books" && view === "all"
-    ? "全部图书"
+    ? t("全部图书")
     : library === "books" && view === "starred"
-      ? "收藏"
+      ? t("收藏")
       : viewLabels[view];
 export const statusLabels: Record<ReadingStatus, string> = {
-  unread: "未读",
-  reading: "在读",
-  done: "已读",
+  get unread() {
+    return t("未读");
+  },
+  get reading() {
+    return t("在读");
+  },
+  get done() {
+    return t("已读");
+  },
 };
 export const sortLabels: Record<PaperSort, string> = {
-  opened: "最近打开",
-  added: "最近添加",
-  year: "年份",
-  published: "发表日期",
-  progress: "阅读进度",
-  size: "文件大小",
-  title: "标题",
-  author: "作者",
-  venue: "出处",
-  status: "阅读状态",
-  notes: "批注数",
+  get opened() {
+    return t("最近打开");
+  },
+  get added() {
+    return t("最近添加");
+  },
+  get year() {
+    return t("年份");
+  },
+  get published() {
+    return t("发表日期");
+  },
+  get progress() {
+    return t("阅读进度");
+  },
+  get size() {
+    return t("文件大小");
+  },
+  get title() {
+    return t("标题");
+  },
+  get author() {
+    return t("作者");
+  },
+  get venue() {
+    return t("出处");
+  },
+  get status() {
+    return t("阅读状态");
+  },
+  get notes() {
+    return t("批注数");
+  },
 };
 export const columnLabels: Record<PaperColumn, string> = {
-  tags: "标签",
-  authors: "作者",
-  year: "年份",
-  published: "发表日期",
-  venue: "出处",
-  progress: "阅读进度",
+  get tags() {
+    return t("标签");
+  },
+  get authors() {
+    return t("作者");
+  },
+  get year() {
+    return t("年份");
+  },
+  get published() {
+    return t("发表日期");
+  },
+  get venue() {
+    return t("出处");
+  },
+  get progress() {
+    return t("阅读进度");
+  },
   doi: "DOI",
-  arxiv: "arXiv 编号",
-  size: "文件大小",
-  added: "添加时间",
-  opened: "上次打开",
-  notes: "批注",
-  status: "状态",
-  remark: "备注",
+  get arxiv() {
+    return t("arXiv 编号");
+  },
+  get size() {
+    return t("文件大小");
+  },
+  get added() {
+    return t("添加时间");
+  },
+  get opened() {
+    return t("上次打开");
+  },
+  get notes() {
+    return t("批注");
+  },
+  get status() {
+    return t("状态");
+  },
+  get remark() {
+    return t("备注");
+  },
 };
 export const defaultColumnWidths: Record<PaperColumn, number> = {
   authors: 160,
@@ -502,15 +575,60 @@ export const validCategory = (name: string) =>
   !/[\u0000-\u001f\u007f]/.test(name);
 
 export const categoryColors = [
-  { value: "#e5534b", label: "红色" },
-  { value: "#e8883a", label: "橙色" },
-  { value: "#d9a520", label: "黄色" },
-  { value: "#4fae6a", label: "绿色" },
-  { value: "#3aa7a3", label: "青色" },
-  { value: "#4a8fe0", label: "蓝色" },
-  { value: "#9a6fdc", label: "紫色" },
-  { value: "#d562a6", label: "粉色" },
-  { value: "#8a8f98", label: "灰色" },
+  {
+    value: "#e5534b",
+    get label() {
+      return t("红色");
+    },
+  },
+  {
+    value: "#e8883a",
+    get label() {
+      return t("橙色");
+    },
+  },
+  {
+    value: "#d9a520",
+    get label() {
+      return t("黄色");
+    },
+  },
+  {
+    value: "#4fae6a",
+    get label() {
+      return t("绿色");
+    },
+  },
+  {
+    value: "#3aa7a3",
+    get label() {
+      return t("青色");
+    },
+  },
+  {
+    value: "#4a8fe0",
+    get label() {
+      return t("蓝色");
+    },
+  },
+  {
+    value: "#9a6fdc",
+    get label() {
+      return t("紫色");
+    },
+  },
+  {
+    value: "#d562a6",
+    get label() {
+      return t("粉色");
+    },
+  },
+  {
+    value: "#8a8f98",
+    get label() {
+      return t("灰色");
+    },
+  },
 ] as const;
 export const MAX_COLOR_CATEGORIES = 9;
 
@@ -596,9 +714,9 @@ export function categoryDrop(
   placement: CategoryPlacement,
 ) {
   if (!categories.includes(from) || !categories.includes(target))
-    throw new Error("分类已变更，请重新拖动");
+    throw new Error(t("分类已变更，请重新拖动"));
   if (withinCategory(target, from))
-    throw new Error("不能将分类移到自身或其子分类中");
+    throw new Error(t("不能将分类移到自身或其子分类中"));
   const parent = placement === "inside" ? target : categoryParent(target);
   const path = sameCategory(parent, categoryParent(from))
     ? from
@@ -608,12 +726,12 @@ export function categoryDrop(
   );
   const remaining = ordered.filter((name) => !withinCategory(name, from));
   if (remaining.some((name) => name.toLowerCase() === path.toLowerCase()))
-    throw new Error("目标位置已有同名分类");
+    throw new Error(t("目标位置已有同名分类"));
   const moved = ordered
     .filter((name) => withinCategory(name, from))
     .map((name) => (path === from ? name : path + name.slice(from.length)));
   if (!moved.every(validCategory))
-    throw new Error("移动后的分类路径超过 40 字符或名称无效");
+    throw new Error(t("移动后的分类路径超过 40 字符或名称无效"));
   let at = remaining.indexOf(target);
   if (placement !== "before") {
     while (at < remaining.length && withinCategory(remaining[at], target)) at++;

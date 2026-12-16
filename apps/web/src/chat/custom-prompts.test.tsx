@@ -8,6 +8,7 @@ let CustomPromptSettings: typeof import("../CustomPromptSettings").CustomPromptS
 let CustomPrompts: typeof import("./CustomPrompts").CustomPrompts;
 const transport = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn() }));
 vi.mock("@neoread/api", () => ({
+  randomUUID: () => crypto.randomUUID(),
   api: {
     customPromptPreferences: transport.read,
     saveCustomPromptPreferences: transport.write,
@@ -22,7 +23,7 @@ let host: HTMLDivElement, root: Root;
 const send = vi.fn();
 const button = (label: string) =>
   [...document.querySelectorAll("button")].find(
-    (b) => b.textContent === label,
+    (b) => b.textContent === label || b.title === label,
   )!;
 const click = async (label: string) => act(async () => button(label).click());
 async function type(tag: "input" | "textarea", value: string) {

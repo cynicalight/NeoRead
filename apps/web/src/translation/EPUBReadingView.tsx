@@ -33,7 +33,6 @@ import type {
   TranslationBlock,
 } from "@neoread/core";
 import { api, publicationURL } from "@neoread/api";
-import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import { Button } from "@neoread/ui/components/button";
 import { toast } from "sonner";
 import { ReaderView } from "../ReaderView";
@@ -50,6 +49,10 @@ import { animatePDFScroll } from "../readers/pdf-scroll";
 import { layoutSettled } from "../motion";
 import { isSelectionToolbar } from "../readers/selection-anchor";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
+import {
+  clearDoubleClickSelection,
+  ImageDoubleClick,
+} from "../readers/image-double-click";
 import { defaultTheme } from "@neoread/core";
 import { translationFont } from "../appearance";
 import "./translation.css";
@@ -64,7 +67,9 @@ import { figureNotes } from "../readers/figure-notes";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
 
-import type { ReadingMode } from "./reading-mode";
+import { availableReadingModes, type ReadingMode } from "./reading-mode";
+import { ReadingModeTabs } from "./ReadingModeTabs";
+import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the anchor. */
 const pinHold = 800;
 /** Only what locates the chapter; offsets would refetch on every scroll. */
@@ -128,6 +133,7 @@ export function EPUBReadingView({
   const engine = useRef<ReaderAdapter | undefined>(undefined);
   const selection = useRef<ReaderSelection | null>(null);
   const deferredFocus = useMemo(() => new DeferredBlockFocus(), []);
+  const imageClicks = useMemo(() => new ImageDoubleClick(), []);
   useEffect(() => {
     const cancel = () => deferredFocus.cancel();
     document.addEventListener("pointerdown", cancel, true);
@@ -840,24 +846,17 @@ export function EPUBReadingView({
         stale={chapterStale}
         onRequest={async (retranslate = false) => {
           const location = anchor ?? position.current;
-          if (!location.href) throw new Error("正文仍在加载，请稍后再试");
+          if (!location.href) throw new Error(t("正文仍在加载，请稍后再试"));
           await api.translateEPUBChapter(doc.id, location, retranslate);
         }}
         onChange={refreshChapter}
       />
-      <Tabs
+      <ReadingModeTabs
         value={readingMode}
-        onValueChange={(value) => changeMode(value as ReadingMode)}
-      >
-        <TabsList>
-          <TabsTrigger value="source">原文</TabsTrigger>
-          <TabsTrigger value="parallel" data-tour="parallel-mode">
-            对照
-          </TabsTrigger>
-          <TabsTrigger value="reflow">重排</TabsTrigger>
-          <TabsTrigger value="translation">译文</TabsTrigger>
-        </TabsList>
-      </Tabs>
+        modes={availableReadingModes("epub", false)}
+        iconOnly={theme.readingModeIconsOnly !== false}
+        onChange={changeMode}
+      />
     </div>
   );
   const sourceView = (
@@ -1064,10 +1063,33 @@ export function EPUBReadingView({
     click: (event: ReactMouseEvent<HTMLElement>, blockId: string) => {
       const pressed = pressedBlock.current;
       pressedBlock.current = undefined;
+      const control = (event.target as Element).closest(
+        "a, button, input, textarea, select, [role=button], [contenteditable=true]",
+      );
+      // A quick second click on an image opens the original instead.
+      const plain =
+        !control &&
+        pressed?.id === blockId &&
+        Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= 5;
+      const opened = control
+        ? imageClicks.cancel()
+        : imageClicks.click(
+            event,
+            plain && live.current.blocks.find((b) => b.id === blockId)?.image
+              ? blockId
+              : undefined,
+          );
+      const image = opened && live.current.blocks.find((b) => b.id === opened);
+      if (image) {
+        // The pane's own click would also open an annotation under the pointer.
+        event.stopPropagation();
+        deferredFocus.cancel();
+        clearDoubleClickSelection();
+        events.epubBlockAction?.(image, "preview");
+        return;
+      }
       if (
-        (event.target as Element).closest(
-          "a, button, input, textarea, select, [role=button], [contenteditable=true]",
-        ) ||
+        control ||
         window.getSelection()?.toString().trim() ||
         (event.detail > 0 &&
           (!pressed ||
@@ -1249,7 +1271,7 @@ export function EPUBReadingView({
                         .catch((e) => toast.error(e.message))
                     }
                   >
-                    重试翻译
+                    {t("重试翻译")}
                   </Button>
                 )}
               </div>
@@ -1257,8 +1279,8 @@ export function EPUBReadingView({
             {!blocks.length && (
               <p className="translation-warning">
                 {processing?.status === "complete"
-                  ? "这本书没有可翻译的正文"
-                  : "正在加载正文…"}
+                  ? t("这本书没有可翻译的正文")
+                  : t("正在加载正文…")}
               </p>
             )}
             {/* The pane is collapsed in source mode; skip its paragraphs. */}

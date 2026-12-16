@@ -35,7 +35,8 @@ func TestPiChatLibraryToolsWithoutCurrentCorpus(t *testing.T) {
 	s := textFixture(t)
 	// There is a layout fixture to read across the library, but no original
 	// for the active document, so its document-specific tools cannot start.
-	if _, err := s.Store.DB.Exec("UPDATE documents SET tags='[\"db\"]',folders='[\"systems/database\"]',metadata='{\"translatedTitle\":\"并发控制\",\"abstract\":\"A test abstract\"}' WHERE id='doc'"); err != nil {
+	const importedAt = "2026-12-06T09:12:34Z"
+	if _, err := s.Store.DB.Exec("UPDATE documents SET tags='[\"db\"]',folders='[\"systems/database\"]',metadata='{\"translatedTitle\":\"并发控制\",\"abstract\":\"A test abstract\",\"date\":\"2020-12-21\"}',created_at=? WHERE id='doc'", importedAt); err != nil {
 		t.Fatal(err)
 	}
 	otherID := "abcd1234"
@@ -84,6 +85,12 @@ func TestPiChatLibraryToolsWithoutCurrentCorpus(t *testing.T) {
 			last := payload.Messages[len(payload.Messages)-1]
 			if content, ok := last.Content.(string); last.Role != "tool" || !ok || !strings.Contains(content, steps[calls-1].result) {
 				t.Errorf("missing tool result for %s: %+v", steps[calls-1].tool, last)
+			}
+			if tool := steps[calls-1].tool; tool == "library_list" || tool == "library_show" {
+				content, _ := last.Content.(string)
+				if !strings.Contains(content, `"importedAt":"`+importedAt+`"`) || !strings.Contains(content, `"date":"2020-12-21"`) {
+					t.Errorf("%s did not distinguish library import time from the publication date: %s", tool, content)
+				}
 			}
 			if calls >= 2 && calls <= 6 {
 				if content, _ := last.Content.(string); !strings.Contains(content, `"resources":[{"id":"R`) {

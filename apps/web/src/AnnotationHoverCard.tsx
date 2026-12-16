@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import {
   useEffect,
   useLayoutEffect,
@@ -26,13 +27,14 @@ import {
   PopoverContent,
   PopoverTitle,
 } from "@neoread/ui/components/popover";
-import { PaperNoteRichEditor } from "./PaperNoteRichEditor";
+import { NoteEditor } from "./NoteEditor";
 import { MessageMarkdown } from "./chat/MessageMarkdown";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@neoread/ui/components/tooltip";
+import { activeAnnotation } from "./annotations";
 import {
   noteAnchor,
   subscribeNoteAnchors,
@@ -155,7 +157,8 @@ type Placement =
 const interactive = (target: EventTarget) =>
   target instanceof Element && !!target.closest("a, button, img");
 
-const MIN_BOX: CardBox = { w: 64, h: 16 };
+// Small enough for a one-character note, whose new card is about square.
+const MIN_BOX: CardBox = { w: 16, h: 16 };
 /** Card units between a card's bottom edge and the line it sits above. */
 const CARD_GAP = 5;
 // Edges and corners straddle the border so outer-edge presses stay inside the
@@ -176,6 +179,32 @@ const RESIZE_HANDLES = [
  * drags the card, edges resize it, and a double click edits the note under the
  * pointer. A resized card fits its text to the box.
  */
+/**
+ * Keeps a released drag's translation until the positioner moves to the
+ * committed place, then drops it before that frame paints; clearing it first
+ * would show the card back at the drag's start until positioning catches up.
+ * Returns a function that drops it at once.
+ */
+function settle(positioner: HTMLElement) {
+  const placed = positioner.style.transform;
+  let done = false;
+  const drop = () => {
+    if (done) return;
+    done = true;
+    observer.disconnect();
+    clearTimeout(timer);
+    positioner.style.translate = "";
+  };
+  // Mutation callbacks run right after the positioning commit, before paint.
+  const observer = new MutationObserver(() => {
+    if (positioner.style.transform !== placed) drop();
+  });
+  observer.observe(positioner, { attributeFilter: ["style"] });
+  // A committed place equal to the old one never changes the transform.
+  const timer = setTimeout(drop, 100);
+  return drop;
+}
+
 function NoteCard({
   notes,
   place,
@@ -184,6 +213,7 @@ function NoteCard({
   container,
   opacity,
   dismissible,
+  keepOpenWithin,
   onEdit,
   onDelete,
   onMoved,
@@ -203,6 +233,8 @@ function NoteCard({
   opacity: number;
   /** Hover cards close on outside press; always-shown cards stay. */
   dismissible: boolean;
+  /** Presses inside these elements do not dismiss the card. */
+  keepOpenWithin?: string;
   onEdit: (annotation: Annotation, card: DOMRect) => void;
   onDelete?: (annotation: Annotation) => void;
   /** A pinned card was dragged or resized; hover cards keep no layout. */
@@ -217,6 +249,10 @@ function NoteCard({
   // A dropped hover card stays where it landed.
   const [dropped, setDropped] = useState<{ left: number; top: number }>();
   const [resized, setResized] = useState<CardBox>();
+  // Fitting the font restyles the whole note about ten times; rich notes
+  // (formulas) make each pass costly, so a held resize keeps the current font
+  // and fits once on release.
+  const [resizing, setResizing] = useState(false);
   /** The note the open context menu acts on. */
   const [menuNote, setMenuNote] = useState<Annotation>();
   const element = "element" in place ? place : undefined;
@@ -245,16 +281,29 @@ function NoteCard({
   }
   const box = resized ?? size;
   const dragged = useRef(false);
-  const gesture = useRef<AbortController | null>(null);
+  /** The one pointer a drag or resize follows, and how to finish it. */
+  const gesture = useRef<{
+    pointerId: number;
+    end: () => void;
+    cancel: () => void;
+  } | null>(null);
+  /** Drops the last drag's translation once its place is committed. */
+  const settling = useRef<(() => void) | null>(null);
   const popup = useRef<HTMLDivElement>(null);
-  useEffect(() => () => gesture.current?.abort(), []);
+  useEffect(
+    () => () => {
+      gesture.current?.cancel();
+      settling.current?.();
+    },
+    [],
+  );
   // The popup mounts after this component, so fit once its content exists.
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const text = notes.map((note) => note.note).join("\n");
   // The largest font whose wrapped text still fits the box.
   useLayoutEffect(() => {
     const element = content;
-    if (!element) return;
+    if (!element || resizing) return;
     if (!box) {
       element.style.fontSize = "";
       return;
@@ -274,15 +323,19 @@ function NoteCard({
       else high = middle;
     }
     element.style.fontSize = `${low}px`;
-  }, [content, box?.w, box?.h, text]);
+  }, [content, box?.w, box?.h, text, resizing]);
 
   const press = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || interactive(event.target)) return;
     // Dragging replaces text selection in the card; editing still allows it.
     event.preventDefault();
-    gesture.current?.abort();
+    // One pointer at a time: another finger leaves the gesture alone, while a
+    // new press of the same pointer means its release went unnoticed.
+    if (gesture.current && gesture.current.pointerId !== event.pointerId)
+      return;
+    gesture.current?.end();
+    settling.current?.();
     const controller = new AbortController();
-    gesture.current = controller;
     const { signal } = controller;
     const card = event.currentTarget;
     const handle =
@@ -298,31 +351,60 @@ function NoteCard({
     const start = card.getBoundingClientRect();
     const from = { w: start.width / scale, h: start.height / scale };
     let next: CardBox | undefined;
+    // A drag only translates the positioner, one frame at a time; the delta
+    // is committed on release, so moving the card re-renders nothing.
+    const positioner = card.parentElement;
+    let offset: { x: number; y: number } | undefined;
+    let frame = 0;
+    const translate = () => {
+      frame = 0;
+      if (offset && positioner)
+        positioner.style.translate = `${offset.x}px ${offset.y}px`;
+    };
     let finished = false;
     dragged.current = false;
     const end = () => {
       if (finished) return;
       finished = true;
       controller.abort();
+      if (gesture.current?.end === end) gesture.current = null;
+      cancelAnimationFrame(frame);
+      if (edge) setResizing(false);
       const captured = handle ?? card;
       if (captured.hasPointerCapture?.(pointerId))
         captured.releasePointerCapture?.(pointerId);
       if (!dragged.current) return;
+      if (offset) translate();
       const rect = card.getBoundingClientRect();
-      // Pinned cards keep their delta until the stored layout moves the
-      // offsets; other cards re-anchor where they landed.
-      if (!element && !topRight) {
+      if (offset && positioner) {
+        settling.current = settle(positioner);
+        setDelta({ x: delta.x + offset.x, y: delta.y + offset.y });
+      }
+      // Pinned and default cards keep their delta until the stored layout
+      // moves the offsets; other cards re-anchor where they landed.
+      if (!element && !above && !topRight) {
         setDropped({ left: rect.left, top: rect.top });
         setDelta({ x: 0, y: 0 });
       }
       onMoved?.(rect.left, rect.top, next);
+    };
+    gesture.current = {
+      pointerId,
+      end,
+      cancel: () => {
+        controller.abort();
+        cancelAnimationFrame(frame);
+      },
+    };
+    const release = (pointer: PointerEvent) => {
+      if (pointer.pointerId === pointerId) end();
     };
     // Resize handles need no click disambiguation: capture immediately on the
     // handle so outward drags from the very edge keep the resize cursor and
     // never lose their release event outside the card.
     if (handle) {
       handle.setPointerCapture?.(pointerId);
-      handle.addEventListener("lostpointercapture", end, { signal });
+      handle.addEventListener("lostpointercapture", release, { signal });
     }
     const move = (pointer: PointerEvent) => {
       if (pointer.pointerId !== pointerId) return;
@@ -339,15 +421,17 @@ function NoteCard({
           if (Math.hypot(x, y) <= 3) return;
           dragged.current = true;
           card.setPointerCapture?.(pointerId);
-          card.addEventListener("lostpointercapture", end, { signal });
+          card.addEventListener("lostpointercapture", release, { signal });
           onHold?.();
         }
-        setDelta({ x: before.x + x, y: before.y + y });
+        offset = { x: before.x + x - delta.x, y: before.y + y - delta.y };
+        frame ||= requestAnimationFrame(translate);
         return;
       }
       if (!dragged.current) {
         if (x === 0 && y === 0) return;
         dragged.current = true;
+        setResizing(true);
         onHold?.();
       }
       let { w, h } = from,
@@ -370,13 +454,15 @@ function NoteCard({
           x: before.x + left + w * scale - start.right,
           y: before.y + top + h * scale - start.bottom,
         });
-      else if (element)
-        setDelta({ x: left - start.left, y: top - start.top });
+      else if (element) setDelta({ x: left - start.left, y: top - start.top });
       else setDropped({ left, top });
     };
     window.addEventListener("pointermove", move, { capture: true, signal });
-    window.addEventListener("pointerup", end, { capture: true, signal });
-    window.addEventListener("pointercancel", end, { capture: true, signal });
+    window.addEventListener("pointerup", release, { capture: true, signal });
+    window.addEventListener("pointercancel", release, {
+      capture: true,
+      signal,
+    });
     window.addEventListener("blur", end, { signal });
   };
   const click = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -399,9 +485,17 @@ function NoteCard({
   return (
     <Popover
       open
-      onOpenChange={(next) => {
-        if (next) return;
-        if (dismissible) onDismiss?.();
+      onOpenChange={(next, details) => {
+        if (next || !dismissible) return;
+        const pressed = details.event.target;
+        if (
+          keepOpenWithin &&
+          details.reason === "outside-press" &&
+          pressed instanceof Element &&
+          pressed.closest(keepOpenWithin)
+        )
+          return;
+        onDismiss?.();
       }}
     >
       <PopoverContent
@@ -436,12 +530,24 @@ function NoteCard({
         // in reflowed text ends at its paragraph's right edge.
         side={element || dropped ? "right" : "top"}
         align={topRight ? "end" : "start"}
+        // A default card moves by its offsets while dragged, as a pinned one
+        // does: up is away from its line, along is sideways.
         sideOffset={
-          element ? element.x * scale + delta.x : dropped ? 0 : CARD_GAP * scale
-        }
-        alignOffset={element ? element.y * scale + delta.y : 0}
-        collisionAvoidance={
           element
+            ? element.x * scale + delta.x
+            : dropped
+              ? 0
+              : above
+                ? CARD_GAP * scale - delta.y
+                : CARD_GAP * scale
+        }
+        alignOffset={
+          element ? element.y * scale + delta.y : above ? delta.x : 0
+        }
+        collisionAvoidance={
+          // A shift keeps the card within its anchor's reach, so a dragged
+          // default card stays put like a pinned one, which it becomes.
+          element || (above && (delta.x || delta.y))
             ? atMarker
             : above || topRight
               ? // Default cards stay above their line and shift sideways, like
@@ -466,7 +572,7 @@ function NoteCard({
         onPointerEnter={onPointerEnter}
         onPointerLeave={onPointerLeave}
       >
-        <PopoverTitle className="sr-only">批注</PopoverTitle>
+        <PopoverTitle className="sr-only">{t("批注")}</PopoverTitle>
         <ContextMenu
           onOpenChange={(open) => {
             if (open) onHold?.();
@@ -516,7 +622,7 @@ function NoteCard({
               }
             >
               <Pencil />
-              编辑
+              {t("编辑")}
             </ContextMenuItem>
             {onDelete && (
               <ContextMenuItem
@@ -524,7 +630,7 @@ function NoteCard({
                 onClick={() => menuNote && onDelete(menuNote)}
               >
                 <Trash2 />
-                删除
+                {t("删除")}
               </ContextMenuItem>
             )}
           </ContextMenuContent>
@@ -558,6 +664,7 @@ function alwaysShown(annotations: Annotation[], editing?: string) {
 // Floating cards preview notes on highlights and edit them in place.
 export function AnnotationHoverCard({
   target,
+  opened = null,
   annotations,
   editor,
   onEdit,
@@ -568,6 +675,12 @@ export function AnnotationHoverCard({
   onLayout,
 }: {
   target: ReaderAnnotationTarget | null;
+  /**
+   * The clicked annotations: the card of the one the toolbar acts on opens at
+   * once and stays until a press outside it or the toolbar, Escape, or a
+   * scroll closes it. Each click passes a new target.
+   */
+  opened?: ReaderAnnotationTarget | null;
   annotations: Annotation[];
   editor?: AnnotationNoteEditor | null;
   onEdit: (annotation: Annotation, anchor: SelectionAnchor) => void;
@@ -593,6 +706,18 @@ export function AnnotationHoverCard({
   // A dragged card stays until dismissed, not until pointer leave.
   const pinned = useRef(false);
   const cancel = () => clearTimeout(timer.current);
+  // Each click passes a new target, so a closed card stays closed only until
+  // the next click, even one on the same spot.
+  const openedKey = opened
+    ? `${opened.ids.join(",")}@${anchorKey(opened.anchor)}`
+    : "";
+  const [dismissed, setDismissed] = useState<ReaderAnnotationTarget | null>(
+    null,
+  );
+  const openedRef = useRef(opened);
+  useLayoutEffect(() => {
+    openedRef.current = opened;
+  }, [opened]);
   const close = () => {
     cancel();
     inside.current = false;
@@ -619,6 +744,7 @@ export function AnnotationHoverCard({
       )
         return;
       close();
+      setDismissed(openedRef.current);
     };
     window.addEventListener("scroll", interrupt, true);
     window.addEventListener("resize", interrupt);
@@ -692,13 +818,17 @@ export function AnnotationHoverCard({
     : [];
   shownIds.current = always.map(({ annotation }) => annotation.id).join(" ");
   const covered = new Set(always.map(({ annotation }) => annotation.id));
-  const notes =
-    !editor && shown
+  const noted = (card: ReaderAnnotationTarget | null) =>
+    !editor && card
       ? annotations.filter(
-          (a) =>
-            shown.ids.includes(a.id) && a.note.trim() && !covered.has(a.id),
+          (a) => card.ids.includes(a.id) && a.note.trim() && !covered.has(a.id),
         )
       : [];
+  const clicked = opened && opened !== dismissed ? opened : null;
+  const chosen = clicked && activeAnnotation(annotations, clicked.ids);
+  const clickedNotes = noted(chosen ? { ...clicked, ids: [chosen.id] } : null);
+  // A clicked card replaces hover cards until it closes.
+  const notes = clickedNotes.length ? [] : noted(shown);
 
   // Layouts are stored in card units so they keep their place on the page
   // across zoom levels. Reflowed text stores only a resize, keeping the
@@ -721,6 +851,7 @@ export function AnnotationHoverCard({
   };
   const edit = (annotation: Annotation, card: DOMRect) => {
     close();
+    setDismissed(opened);
     // Editing opens above the annotation's first line, like its hover card;
     // the card's own position is only a fallback (image notes, other panels).
     const start = noteAnchor(annotation.id)?.start?.getBoundingClientRect();
@@ -761,7 +892,7 @@ export function AnnotationHoverCard({
   };
   const grip = (
     <CardButton
-      label="拖动"
+      label={t("拖动")}
       onPointerDown={drag}
       className="cursor-grab touch-none active:cursor-grabbing"
     >
@@ -781,12 +912,12 @@ export function AnnotationHoverCard({
   const title = editor
     ? editor.kind === "question"
       ? editor.editing
-        ? "编辑问题"
-        : "提问"
+        ? t("编辑问题")
+        : t("提问")
       : editor.initial.trim()
-        ? "编辑批注"
-        : "添加批注"
-    : "批注";
+        ? t("编辑批注")
+        : t("添加批注")
+    : t("批注");
 
   return (
     <>
@@ -817,6 +948,22 @@ export function AnnotationHoverCard({
             />
           );
         },
+      )}
+      {clicked && clickedNotes.length > 0 && (
+        <NoteCard
+          key={`opened:${openedKey}`}
+          notes={clickedNotes}
+          place={{ beside: clicked.anchor }}
+          scale={1}
+          opacity={opacity}
+          dismissible
+          // The annotation toolbar opens with the card and acts on the same
+          // annotation.
+          keepOpenWithin=".selection-bar"
+          onEdit={edit}
+          onDelete={onDelete}
+          onDismiss={() => setDismissed(opened)}
+        />
       )}
       {shown && notes.length > 0 && (
         <NoteCard
@@ -901,13 +1048,15 @@ export function AnnotationHoverCard({
                 }
               }}
             >
-              <PaperNoteRichEditor
+              <NoteEditor
                 documentId={editor.documentId}
                 body={editor.value}
                 disabled={editor.saving}
                 ariaLabel={title}
                 placeholder={
-                  editor.kind === "question" ? "想弄清楚什么？" : "批注内容…"
+                  editor.kind === "question"
+                    ? t("想弄清楚什么？")
+                    : t("批注内容…")
                 }
                 autoFocus
                 className="annotation-markdown-editor"
@@ -915,12 +1064,12 @@ export function AnnotationHoverCard({
                 onChange={editor.onChange}
                 onUploadingChange={setUploading}
                 leading={grip}
-                toolbarPlacement="bottom"
+                compact
                 actions={
                   <>
                     {editor.kind === "question" && !editor.editing && (
                       <CardButton
-                        label="保存并让 AI 回答"
+                        label={t("保存并让 AI 回答")}
                         disabled={!canSave || !editor.canAnswer}
                         onClick={editor.onSaveAndAnswer}
                       >
@@ -928,7 +1077,7 @@ export function AnnotationHoverCard({
                       </CardButton>
                     )}
                     <CardButton
-                      label="保存"
+                      label={t("保存")}
                       variant="default"
                       className="rounded-full"
                       disabled={!canSave}

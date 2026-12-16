@@ -1,0 +1,200 @@
+/* CodeMirror live preview. Palette tokens and color classes live in
+   style.css, shared with read-only note rendering. */
+.note-editor .cm-editor {
+  flex: 1 0 auto;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+.note-editor .cm-editor.cm-focused {
+  outline: none;
+}
+.note-editor .cm-scroller {
+  font: inherit;
+  line-height: 1.8;
+}
+.note-editor .cm-content {
+  padding: 20px 24px;
+  caret-color: var(--foreground);
+}
+.note-editor .cm-line {
+  padding: 0;
+}
+.note-editor .cm-placeholder {
+  color: var(--muted-foreground);
+}
+.note-editor .cm-selectionBackground,
+.note-editor .cm-focused .cm-selectionBackground {
+  background: color-mix(in srgb, var(--primary) 18%, transparent) !important;
+}
+.note-editor .cm-cursor {
+  border-left-color: var(--foreground);
+}
+.note-editor .cm-searchMatch {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--note-yellow) 28%, transparent);
+}
+.note-editor .cm-searchMatch-selected {
+  background: color-mix(in srgb, var(--note-yellow) 55%, transparent);
+}
+
+.note-editor .cm-note-h {
+  font-weight: 600;
+  line-height: 1.5;
+}
+.note-editor .cm-note-h1 {
+  font-size: 1.5em;
+}
+.note-editor .cm-note-h2 {
+  font-size: 1.3em;
+}
+.note-editor .cm-note-h3 {
+  font-size: 1.15em;
+}
+.note-editor .cm-note-strong {
+  font-weight: 600;
+}
+.note-editor .cm-note-em {
+  font-style: italic;
+}
+.note-editor .cm-note-strike {
+  text-decoration: line-through;
+}
+.note-editor .cm-note-u {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.note-editor .cm-note-sup {
+  vertical-align: super;
+  font-size: 0.75em;
+}
+.note-editor .cm-note-sub {
+  vertical-align: sub;
+  font-size: 0.75em;
+}
+.note-editor .cm-note-code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.9em;
+  border-radius: 4px;
+  background: var(--muted);
+}
+.note-editor .cm-note-muted {
+  color: var(--muted-foreground);
+}
+.note-editor .cm-note-link {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.note-editor .cm-note-quote {
+  border-left: 3px solid var(--border);
+  padding-left: 12px !important;
+  color: color-mix(in srgb, var(--foreground) 82%, var(--muted-foreground));
+}
+/* A quote citing an annotation: a card edged in the annotation's color. */
+.note-editor .cm-note-citation {
+  border-left-color: var(--cite-color, var(--border));
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.note-editor .cm-note-citation + .cm-note-citation {
+  padding-top: 0;
+}
+/* Citation chip: muted label with a document icon; ⌘/Ctrl+click opens it. */
+.note-editor .cm-note-cite {
+  display: inline;
+  margin-inline: 2px;
+  padding: 1px 7px 1px 5px;
+  border-radius: 6px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 0.86em;
+  white-space: nowrap;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.note-editor .cm-note-cite[data-cite-missing] {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
+}
+.note-editor .cm-note-cite-icon {
+  display: inline-block;
+  width: 0.95em;
+  height: 0.95em;
+  margin-right: 4px;
+  vertical-align: -0.12em;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M10 9H8M16 13H8M16 17H8'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.note-editor .cm-note-codeblock {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.9em;
+  background: var(--muted);
+  padding-inline: 10px !important;
+}
+.note-editor .cm-note-bullet {
+  display: inline-block;
+  width: 1.1em;
+  color: var(--muted-foreground);
+}
+.note-editor .cm-note-task {
+  margin: 0 0.45em 0 0;
+  vertical-align: -0.1em;
+  accent-color: var(--picked);
+  cursor: pointer;
+}
+.note-editor .cm-note-rule {
+  display: inline-block;
+  width: 100%;
+  height: 1px;
+  vertical-align: middle;
+  background: var(--border);
+}
+.note-editor .cm-note-math {
+  cursor: pointer;
+  border-radius: 3px;
+}
+.note-editor .cm-note-math.display {
+  display: block;
+  padding: 4px 0;
+  overflow-x: auto;
+  text-align: center;
+}
+.note-editor .cm-note-math:hover,
+.note-editor .cm-note-table:hover {
+  background: color-mix(in srgb, var(--primary) 5%, transparent);
+}
+.note-editor .cm-note-table {
+  margin: 4px 0;
+  overflow-x: auto;
+  border-radius: 4px;
+  cursor: text;
+}
+.note-editor .cm-note-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+.note-editor .cm-note-table :is(td, th) {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+.note-editor .cm-note-table th {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--muted) 60%, transparent);
+}
+.note-editor .note-image-node img {
+  display: inline-block;
+}
+
+/* Find and replace in CodeMirror's top panel slot. */
+.note-editor .cm-panels {
+  border: 0;
+  background: color-mix(in srgb, var(--background) 92%, transparent);
+  backdrop-filter: blur(6px);
+  color: inherit;
+}
+.note-editor .cm-panels-top {
+  border-bottom: 0;
+}

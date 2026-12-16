@@ -1,15 +1,12 @@
+import { t } from "./i18n";
 import { RadioGroup, RadioGroupItem } from "@neoread/ui/components/radio-group";
+import {
+  primaryLanguageLabels,
+  primaryLanguages,
+  type PrimaryLanguage,
+} from "./primary-language";
 
-export const primaryLanguageLabels = {
-  zh: "中文",
-  en: "English",
-} as const;
-
-export type PrimaryLanguage = keyof typeof primaryLanguageLabels;
-
-export const primaryLanguages = ["zh", "en"] as const;
-
-/** The one-of-two choice of the reader's first language, shared by the first-run dialog and settings. */
+/** The one-of-two choice of the reader's first language in the first-run dialog. */
 export function PrimaryLanguagePicker({
   value,
   onChange,
@@ -19,7 +16,7 @@ export function PrimaryLanguagePicker({
 }) {
   return (
     <RadioGroup
-      aria-label="首语言"
+      aria-label={t("首语言")}
       value={value}
       className="grid-cols-2"
       onValueChange={(next) => {

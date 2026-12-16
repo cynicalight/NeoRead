@@ -283,6 +283,9 @@ func (s *Server) importEndnoteEntry(ctx context.Context, e *endnoteEntry, librar
 	}
 	s.sealOriginal(dest)
 	result.Status = "imported"
+	if d.Library == "papers" {
+		s.onWorkbenchPaperImported(d.ID)
+	}
 	return result, nil
 }
 

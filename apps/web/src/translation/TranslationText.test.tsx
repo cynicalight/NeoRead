@@ -174,6 +174,29 @@ it("inserts the formula-only Markdown at the formula block", async () => {
   expect(host.querySelector(".katex-error")).toBeNull();
   expect(host.querySelector("img")).toBeNull();
 });
+it("renders a block matrix with its rules and sized empty blocks", async () => {
+  await render(
+    { ...base, label: "display_formula" },
+    {
+      blockId: base.id,
+      sourceHash: "formula",
+      status: "complete",
+      sentences: [],
+      formulaMarkdown:
+        "$$\n\\mathbf{C}(\\mathbf{x}_k^{(-)}) = \\left[\\begin{array}{c|c|c}\n\\rule{0pt}{2em}\\hspace{2em} & \\mathbf{B}'^T & \\hspace{2em} \\\\ \\hline\n\\mathbf{B}' & \\mathbf{A}' & \\\\ \\hline\n\\rule{0pt}{4em} & &\n\\end{array}\\right]\n$$\n",
+    },
+  );
+  for (let i = 0; i < 80 && !host.querySelector(".katex-display"); i++) {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 25));
+    });
+  }
+  expect(host.querySelector(".katex-error")).toBeNull();
+  expect(host.querySelector("img")).toBeNull();
+  expect(host.querySelectorAll(".vertical-separator")).toHaveLength(2);
+  expect(host.querySelectorAll(".katex-hline")).toHaveLength(2);
+  expect(host.querySelectorAll(".katex-rule").length).toBeGreaterThanOrEqual(2);
+});
 it("retains the original formula image for invalid LaTeX", async () => {
   await render(
     { ...base, label: "display_formula" },
@@ -663,7 +686,10 @@ it("resizes one table column from its handle", async () => {
 });
 
 it.each([
-  ["complete", { source: "image", status: "complete", markdown: tableMarkdown }],
+  [
+    "complete",
+    { source: "image", status: "complete", markdown: tableMarkdown },
+  ],
   ["failed", { source: "image", status: "failed", error: "表格识别失败" }],
 ] as const)(
   "shows the %s table's original image when tables show originals",
@@ -676,7 +702,9 @@ it.each([
             blockId: base.id,
             sourceHash: "caption",
             status: "complete",
-            sentences: [{ source: "Table 2. Results.", target: "表 2. 结果。" }],
+            sentences: [
+              { source: "Table 2. Results.", target: "表 2. 结果。" },
+            ],
             table,
           }}
           documentId="doc"

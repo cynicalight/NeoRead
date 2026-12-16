@@ -1,44 +1,21 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  Check,
-  ChevronDown,
-  Folder,
-  FolderPlus,
-  ShieldAlert,
-  ShieldCheck,
-  ShieldHalf,
-} from "lucide-react";
+import { Check, ChevronDown, Folder, FolderPlus } from "lucide-react";
 import { api } from "@neoread/api";
-import type { DocumentChatSession, WorkPermission } from "@neoread/core";
+import type { DocumentChatSession } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Input } from "@neoread/ui/components/input";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@neoread/ui/components/dropdown-menu";
+import { WorkspacePermissionPicker } from "./WorkspacePermissionPicker";
 import {
   Popover,
   PopoverContent,
   PopoverTitle,
 } from "@neoread/ui/components/popover";
 import { toast } from "sonner";
+import { t } from "../i18n";
 
 type Workspace = Awaited<ReturnType<typeof api.chatWorkspaces>>[number];
 type ModePatch = Parameters<typeof api.updateChatSession>[2];
-
-const workPermissions = [
-  { value: "read-only", label: "仅可查看", icon: ShieldCheck },
-  { value: "workspace-write", label: "工作区内修改", icon: ShieldHalf },
-  { value: "full-access", label: "完全权限", icon: ShieldAlert },
-] satisfies {
-  value: WorkPermission;
-  label: string;
-  icon: typeof ShieldCheck;
-}[];
 
 export function SessionModePicker({
   session,
@@ -58,15 +35,12 @@ export function SessionModePicker({
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const mode = session.mode ?? "chat";
-  const permission =
-    workPermissions.find(({ value }) => value === session.workPermission) ??
-    workPermissions[2];
-  const PermissionIcon = permission.icon;
+  const compositionEndedAt = useRef(-Infinity);
   const directory = session.workDirectory;
   const workspaceName =
     workspaces.find((item) => item.directory === directory)?.name ??
     directory?.split(/[/\\]/).filter(Boolean).at(-1) ??
-    "工作区";
+    t("工作区");
   const chooseDirectory =
     window.neoreadDesktop?.chooseChatWorkDirectory ??
     (async () => (await api.chooseChatWorkDirectory()).directory);
@@ -136,7 +110,7 @@ export function SessionModePicker({
       <div
         className="pointer-events-auto inline-flex shrink-0 rounded-md border bg-background p-0.5"
         role="group"
-        aria-label="会话模式"
+        aria-label={t("会话模式")}
       >
         <Button
           type="button"
@@ -172,7 +146,9 @@ export function SessionModePicker({
               variant="ghost"
               size="xs"
               className="min-w-0 flex-1 justify-start gap-1.5 px-2 text-muted-foreground hover:text-foreground"
-              aria-label={`切换工作区，当前为${workspaceName}`}
+              aria-label={t("切换工作区，当前为{{workspace}}", {
+                workspace: workspaceName,
+              })}
               aria-haspopup="dialog"
               title={directory}
               disabled={disabled || busy}
@@ -182,50 +158,14 @@ export function SessionModePicker({
               <span className="min-w-0 truncate">{workspaceName}</span>
               <ChevronDown className="size-3 opacity-70" />
             </Button>
-            <DropdownMenu>
-              <DropdownMenuTrigger
-                render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
-                    aria-label={`Work 权限，当前为${permission.label}`}
-                    title={permission.label}
-                    disabled={disabled || busy}
-                  />
-                }
-              >
-                <PermissionIcon className="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent side="top" align="end" className="min-w-40">
-                <DropdownMenuRadioGroup
-                  value={permission.value}
-                  onValueChange={(value) => {
-                    const selected = workPermissions.find(
-                      (option) => option.value === value,
-                    );
-                    if (
-                      selected &&
-                      selected.value !== permission.value &&
-                      !disabled &&
-                      !busy
-                    ) {
-                      void perform(() =>
-                        save({ workPermission: selected.value }),
-                      );
-                    }
-                  }}
-                >
-                  {workPermissions.map(({ value, label, icon: Icon }) => (
-                    <DropdownMenuRadioItem key={value} value={value}>
-                      <Icon />
-                      {label}
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <WorkspacePermissionPicker
+              value={session.workPermission}
+              ariaPrefix={t("Work 权限")}
+              disabled={disabled || busy}
+              onChange={(workPermission) =>
+                void perform(() => save({ workPermission }))
+              }
+            />
           </div>,
           workContext,
         )}
@@ -240,21 +180,25 @@ export function SessionModePicker({
           finalFocus={() => anchor}
         >
           <PopoverTitle className="px-2 pt-1 text-xs text-muted-foreground">
-            选择工作区
+            {t("选择工作区")}
           </PopoverTitle>
           {workspaces.length > 1 && (
             <Input
               ref={search}
-              aria-label="搜索工作区"
-              placeholder="搜索工作区"
+              aria-label={t("搜索工作区")}
+              placeholder={t("搜索工作区")}
               className="h-8"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+              onCompositionEnd={(event) => {
+                compositionEndedAt.current = event.timeStamp;
+              }}
               onKeyDown={(event) => {
                 if (
                   event.key === "Enter" &&
                   !event.nativeEvent.isComposing &&
                   event.nativeEvent.keyCode !== 229 &&
+                  event.timeStamp - compositionEndedAt.current >= 16 &&
                   visible[0] &&
                   !disabled &&
                   !busy
@@ -292,7 +236,7 @@ export function SessionModePicker({
                         </span>
                       )}
                     </span>
-                    {selected && <Check className="size-3.5" />}
+                    {selected && <Check className="size-3.5 text-picked!" />}
                   </Button>
                 );
               })}
@@ -302,7 +246,7 @@ export function SessionModePicker({
               className="px-2 py-2 text-xs text-muted-foreground"
               role="status"
             >
-              没有匹配的工作区
+              {t("没有匹配的工作区")}
             </p>
           ) : null}
           <Button
@@ -318,7 +262,7 @@ export function SessionModePicker({
             }
           >
             <FolderPlus className="size-3.5" />
-            添加工作区
+            {t("添加工作区")}
           </Button>
         </PopoverContent>
       </Popover>

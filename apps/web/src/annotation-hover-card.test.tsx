@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import type { Annotation, ReaderAnnotationTarget } from "@neoread/core";
 import { api } from "@neoread/api";
+import { EditorView } from "@codemirror/view";
 import {
   AnnotationHoverCard,
   type AnnotationNoteEditor,
@@ -130,6 +131,20 @@ it("closes when reading scrolls so it cannot remain attached to an old position"
   expect(document.querySelector("[data-annotation-preview]")).toBeNull();
 });
 
+/** The live-preview editor inside the card, once its chunk has loaded. */
+const richInput = async () => {
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector("[data-annotation-preview] .cm-content"),
+      ).not.toBeNull(),
+    );
+  });
+  const content = document.querySelector<HTMLElement>(
+    "[data-annotation-preview] .cm-content",
+  )!;
+  return { content, view: EditorView.findFromDOM(content)! };
+};
 const editor = (value: string, initial = ""): AnnotationNoteEditor => ({
   anchor: target.anchor,
   documentId: "doc",
@@ -150,17 +165,14 @@ it("edits in the same card and keeps a typed draft on Escape only", async () => 
   const onSave = vi.mocked(draft.onSave);
   const onClose = vi.mocked(draft.onClose);
   await render(null, annotations, draft);
-  await act(async () =>
-    [...document.querySelectorAll<HTMLButtonElement>("button")]
-      .find((b) => b.textContent === "源码")!
-      .click(),
-  );
-  const input = document.querySelector<HTMLTextAreaElement>(
-    "[data-annotation-preview] textarea",
-  )!;
-  expect(input.value).toBe("新批注");
-  console.log("ACTIVE", document.activeElement?.outerHTML.slice(0, 200));
+  const { content: input, view } = await richInput();
+  expect(view.state.doc.toString()).toBe("新批注");
   expect(document.activeElement).toBe(input);
+  expect(
+    [...document.querySelectorAll("button")].some(
+      (b) => b.textContent === "源码",
+    ),
+  ).toBe(false);
   await act(async () =>
     document.querySelector<HTMLButtonElement>('[aria-label="保存"]')!.click(),
   );
@@ -304,6 +316,191 @@ it("resizes from an edge and keeps the box in card units", async () => {
     w: 164,
     h: 60,
   });
+});
+
+it("keeps the font while a resize is held and fits it once on release", async () => {
+  pinAt("a", 2);
+  await render(null, annotations.slice(0, 1), null, {
+    alwaysShow: true,
+    layouts: { a: { x: 51, y: -20, w: 144, h: 50 } },
+  });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  const content =
+    card.querySelector<HTMLElement>("[data-note-id]")!.parentElement!;
+  card.getBoundingClientRect = () => new DOMRect(260, 280, 288, 100);
+  const handle = card.querySelector('[data-resize="se"]')!;
+  await act(async () =>
+    handle.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        clientX: 10,
+        clientY: 10,
+      }),
+    ),
+  );
+  content.style.fontSize = "7px";
+  for (const x of [30, 50, 70])
+    await act(async () =>
+      card.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: x, clientY: 30 }),
+      ),
+    );
+  // Each step resizes the box without refitting the text.
+  expect(card.style.width).toBe("174px");
+  expect(content.style.fontSize).toBe("7px");
+  await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
+  expect(content.style.fontSize).not.toBe("7px");
+  expect(content.style.fontSize).not.toBe("");
+});
+
+/** A pointer event of one finger; jsdom has no PointerEvent. */
+const finger = (type: string, pointerId: number, init: MouseEventInit = {}) => {
+  const event = new MouseEvent(type, { bubbles: true, button: 0, ...init });
+  Object.defineProperty(event, "pointerId", { value: pointerId });
+  return event;
+};
+
+/** A pinned card at 2x with its content and south-east resize handle. */
+const resizable = async () => {
+  pinAt("a", 2);
+  await render(null, annotations.slice(0, 1), null, {
+    alwaysShow: true,
+    layouts: { a: { x: 51, y: -20, w: 144, h: 50 } },
+  });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  card.getBoundingClientRect = () => new DOMRect(260, 280, 288, 100);
+  const content =
+    card.querySelector<HTMLElement>("[data-note-id]")!.parentElement!;
+  const handle = card.querySelector<HTMLElement>('[data-resize="se"]')!;
+  return { card, content, handle };
+};
+
+it("follows one pointer: another finger neither takes over nor ends a resize", async () => {
+  const { card, content, handle } = await resizable();
+  const note = card.querySelector<HTMLElement>("[data-note-id]")!;
+  await act(async () =>
+    handle.dispatchEvent(
+      finger("pointerdown", 1, { clientX: 10, clientY: 10 }),
+    ),
+  );
+  await act(async () =>
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 30, clientY: 30 }),
+    ),
+  );
+  content.style.fontSize = "7px";
+  // A second finger presses the note text, moves and lifts first.
+  await act(async () =>
+    note.dispatchEvent(finger("pointerdown", 2, { clientX: 100, clientY: 40 })),
+  );
+  await act(async () =>
+    window.dispatchEvent(
+      finger("pointermove", 2, { clientX: 160, clientY: 90 }),
+    ),
+  );
+  await act(async () => window.dispatchEvent(finger("pointerup", 2)));
+  expect(content.style.fontSize).toBe("7px");
+  expect(card.parentElement!.style.translate).toBe("");
+  expect(move).not.toHaveBeenCalled();
+  // The first finger still resizes, and its release fits and saves once.
+  await act(async () =>
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 50, clientY: 30 }),
+    ),
+  );
+  expect(card.style.width).toBe("164px");
+  await act(async () => window.dispatchEvent(finger("pointerup", 1)));
+  expect(content.style.fontSize).not.toBe("7px");
+  expect(move).toHaveBeenCalledOnce();
+  expect(move.mock.lastCall?.[1]).toMatchObject({ w: 164 });
+});
+
+it.each(["drag", "resize"] as const)(
+  "ignores another finger's lost capture during a %s",
+  async (gesture) => {
+    const { card, content, handle } = await resizable();
+    card.setPointerCapture = () => {};
+    const note = card.querySelector<HTMLElement>("[data-note-id]")!;
+    const pressed = gesture === "drag" ? note : handle;
+    await act(async () =>
+      pressed.dispatchEvent(
+        finger("pointerdown", 1, { clientX: 10, clientY: 10 }),
+      ),
+    );
+    await act(async () =>
+      window.dispatchEvent(
+        finger("pointermove", 1, { clientX: 30, clientY: 30 }),
+      ),
+    );
+    content.style.fontSize = "7px";
+    // A second finger presses the handle and lifts; its implicit capture
+    // ends with a lost capture that bubbles from the handle to the card.
+    await act(async () =>
+      handle.dispatchEvent(
+        finger("pointerdown", 2, { clientX: 200, clientY: 90 }),
+      ),
+    );
+    await act(async () => window.dispatchEvent(finger("pointerup", 2)));
+    await act(async () =>
+      handle.dispatchEvent(finger("lostpointercapture", 2)),
+    );
+    expect(move).not.toHaveBeenCalled();
+    // The first finger still moves the card, and only its release saves.
+    await act(async () =>
+      window.dispatchEvent(
+        finger("pointermove", 1, { clientX: 50, clientY: 30 }),
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    if (gesture === "resize") expect(card.style.width).toBe("164px");
+    else expect(card.parentElement!.style.translate).toBe("40px 20px");
+    expect(move).not.toHaveBeenCalled();
+    await act(async () => window.dispatchEvent(finger("pointerup", 1)));
+    expect(move).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
+  ["pointercancel", () => window.dispatchEvent(finger("pointercancel", 1))],
+  [
+    "lostpointercapture",
+    (handle: HTMLElement) =>
+      handle.dispatchEvent(finger("lostpointercapture", 1)),
+  ],
+  ["blur", () => window.dispatchEvent(new Event("blur"))],
+] as const)("finishes a resize once on %s", async (_, finish) => {
+  const { content, handle } = await resizable();
+  await act(async () =>
+    handle.dispatchEvent(
+      finger("pointerdown", 1, { clientX: 10, clientY: 10 }),
+    ),
+  );
+  await act(async () =>
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 30, clientY: 30 }),
+    ),
+  );
+  content.style.fontSize = "7px";
+  await act(async () => finish(handle));
+  expect(content.style.fontSize).not.toBe("7px");
+  content.style.fontSize = "7px";
+  // Later releases and moves belong to no gesture.
+  await act(async () => window.dispatchEvent(finger("pointerup", 1)));
+  await act(async () => window.dispatchEvent(new Event("blur")));
+  await act(async () =>
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 90, clientY: 90 }),
+    ),
+  );
+  expect(content.style.fontSize).toBe("7px");
+  expect(move).toHaveBeenCalledOnce();
 });
 
 /** A reflowed note whose paragraph ends at x = 500 on its first line, y = 300. */
@@ -599,16 +796,11 @@ it("renders saved Markdown in the hover preview", async () => {
 it("focuses the rich editor and saves Markdown with the keyboard shortcut", async () => {
   const draft = editor("# 标题\n\n**内容**", "# 标题\n\n**内容**");
   await render(null, annotations, draft);
-  await act(async () => {
-    await vi.waitFor(() =>
-      expect(
-        document.querySelector(".ProseMirror[aria-label='编辑批注']"),
-      ).not.toBeNull(),
-    );
-  });
-  const rich = document.querySelector<HTMLElement>(".ProseMirror")!;
+  const { content: rich, view } = await richInput();
+  expect(rich.getAttribute("aria-label")).toBe("编辑批注");
   expect(document.activeElement).toBe(rich);
-  expect(rich.querySelector("h1")?.textContent).toBe("标题");
+  expect(view.state.doc.toString()).toBe("# 标题\n\n**内容**");
+  expect(rich.querySelector(".cm-note-h1")?.textContent).toBe("# 标题");
   expect(draft.onChange).not.toHaveBeenCalled();
   await act(async () =>
     rich.dispatchEvent(
@@ -634,22 +826,14 @@ it("focuses the rich editor and saves Markdown with the keyboard shortcut", asyn
   expect(draft.onSave).toHaveBeenCalledOnce();
 });
 
-it("preserves unsupported annotation content in editable source and reports its own fallback", async () => {
+it("edits unsupported annotation HTML as literal text without a fallback", async () => {
   const draft = editor("<section>保留原内容</section>");
   await render(null, annotations, draft);
-  await act(async () => {
-    await vi.waitFor(() =>
-      expect(document.body.textContent).toContain("暂不支持的格式"),
-    );
-  });
-  const source = document.querySelector<HTMLTextAreaElement>("textarea")!;
-  expect(reportDiagnostic).toHaveBeenCalledWith({
-    level: "warn",
-    event: "annotation_note.editor.initialize_fallback",
-    detail: "unsupported_format",
-  });
-  expect(source.value).toBe(draft.value);
-  expect(source.disabled).toBe(false);
+  const { content, view } = await richInput();
+  expect(view.state.doc.toString()).toBe(draft.value);
+  expect(content.querySelector("section")).toBeNull();
+  expect(content.textContent).toContain("<section>保留原内容</section>");
+  expect(reportDiagnostic).not.toHaveBeenCalled();
   expect(draft.onChange).not.toHaveBeenCalled();
 });
 
@@ -708,14 +892,8 @@ it("keeps saving disabled until a pasted image is in the draft", async () => {
   vi.setSystemTime(new Date(2026, 10, 18, 9, 5, 7));
   const draft = editor("前后");
   await render(null, annotations, draft);
-  const sourceTab = [
-    ...document.querySelectorAll<HTMLButtonElement>('[role="tab"]'),
-  ].find((tab) => tab.textContent === "源码")!;
-  await act(async () => sourceTab.click());
-  const input = document.querySelector<HTMLTextAreaElement>(
-    "[data-annotation-preview] textarea",
-  )!;
-  input.setSelectionRange(1, 1);
+  const { content: input, view } = await richInput();
+  await act(async () => view.dispatch({ selection: { anchor: 1 } }));
   const file = new File(["png"], "image.png", { type: "image/png" });
   const event = new Event("paste", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "clipboardData", {
@@ -805,4 +983,313 @@ it("edits or deletes the right-clicked note from the card's menu", async () => {
   await open();
   await act(async () => item("编辑").click());
   expect(edit).toHaveBeenCalledWith(annotations[1], expect.anything());
+});
+
+// Whatever the card's size (a one-character note opens about square) and
+// wherever an edge is dragged, the box follows the pointer: it never jumps on
+// the first move, and it shrinks down to 16 × 16 card units.
+it("resizes cards of any size continuously from any edge", async () => {
+  let seed = 11;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const edges = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
+  for (let run = 0; run < 60; run++) {
+    const id = `r${run}`;
+    const scale = [1, 1.5, 2][run % 3] ?? 1;
+    pinAt(id, scale);
+    await render(null, [{ id, note: "1" } as Annotation], null, {
+      alwaysShow: true,
+      layouts: { [id]: { x: 10, y: 10 } },
+    });
+    const card = document.querySelector<HTMLElement>(
+      "[data-annotation-preview]",
+    )!;
+    // Size in card units, from a one-character note's square up to wide cards.
+    const from = { w: 18 + random() * 150, h: 18 + random() * 60 };
+    card.getBoundingClientRect = () =>
+      new DOMRect(300, 300, from.w * scale, from.h * scale);
+    card.setPointerCapture = () => {};
+    const edge = edges[Math.floor(random() * edges.length)] ?? "e";
+    const dx = Math.round((random() - 0.5) * 80),
+      dy = Math.round((random() - 0.5) * 80);
+    move.mockClear();
+    await act(async () =>
+      card.querySelector(`[data-resize="${edge}"]`)!.dispatchEvent(
+        new MouseEvent("pointerdown", {
+          bubbles: true,
+          button: 0,
+          clientX: 0,
+          clientY: 0,
+        }),
+      ),
+    );
+    await act(async () =>
+      card.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: dx, clientY: dy }),
+      ),
+    );
+    await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
+    if (!dx && !dy) continue;
+    const [[, layout]] = move.mock.calls as [
+      [string, { w: number; h: number }],
+    ];
+    // The pointer's pull on each axis: outward grows, inward shrinks.
+    const pull = {
+      w: edge.includes("e") ? dx / scale : edge.includes("w") ? -dx / scale : 0,
+      h: edge.includes("s") ? dy / scale : edge.includes("n") ? -dy / scale : 0,
+    };
+    for (const axis of ["w", "h"] as const) {
+      const want = Math.max(16, from[axis] + pull[axis]);
+      expect(layout[axis], `${run} ${edge} ${axis}`).toBeCloseTo(want, -0.5);
+      // Never larger than the pointer pulled it: no jump.
+      expect(layout[axis]).toBeLessThanOrEqual(
+        Math.round(from[axis] + Math.max(0, pull[axis])) + 1,
+      );
+    }
+  }
+});
+
+// A new card has no stored layout and sits above its line; the first drag
+// must move it with the pointer, not only from the second drag on.
+it("moves a new card with the pointer on its first drag", async () => {
+  pinAt("a", 1);
+  // jsdom's viewport is zero-sized, which would clamp any shift.
+  for (const [key, value] of [
+    ["clientWidth", 1200],
+    ["clientHeight", 900],
+  ] as const)
+    Object.defineProperty(document.documentElement, key, {
+      value,
+      configurable: true,
+    });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document.documentElement, "clientWidth");
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
+  });
+  await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  card.setPointerCapture = () => {};
+  // The positioner places the card with `transform: translate(x, y)`; a drag
+  // adds the CSS `translate` property until release.
+  const numbers = (value: string) =>
+    (value.match(/-?[\d.]+/g) ?? []).map(Number);
+  const place = () => {
+    const [x = NaN, y = NaN] = numbers(card.parentElement!.style.transform);
+    const [dx = 0, dy = 0] = numbers(card.parentElement!.style.translate);
+    return { x: x + dx, y: y + dy };
+  };
+  const placed = () => card.parentElement!.style.transform;
+  const start = place();
+  const before = placed();
+  await act(async () =>
+    card.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        bubbles: true,
+        button: 0,
+        clientX: 10,
+        clientY: 10,
+      }),
+    ),
+  );
+  for (const [dx, dy] of [
+    [40, 20],
+    [-120, 60],
+    [300, -45],
+  ] as const) {
+    await act(async () =>
+      card.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: 10 + dx, clientY: 10 + dy }),
+      ),
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    const { x, y } = place();
+    expect([x - start.x, y - start.y]).toEqual([dx, dy]);
+    // Moving re-renders nothing, so the positioner keeps its placement.
+    expect(placed()).toBe(before);
+  }
+  await act(async () => card.dispatchEvent(new MouseEvent("pointerup")));
+  expect(move).toHaveBeenCalledOnce();
+  // Release commits the delta to the placement and drops the translation.
+  expect(card.parentElement!.style.translate).toBe("");
+  const { x, y } = place();
+  expect([x - start.x, y - start.y]).toEqual([300, -45]);
+});
+
+it("lands a fast drag released before its next frame without a frame at the start", async () => {
+  pinAt("a", 1);
+  for (const [key, value] of [
+    ["clientWidth", 1200],
+    ["clientHeight", 900],
+  ] as const)
+    Object.defineProperty(document.documentElement, key, {
+      value,
+      configurable: true,
+    });
+  onTestFinished(() => {
+    Reflect.deleteProperty(document.documentElement, "clientWidth");
+    Reflect.deleteProperty(document.documentElement, "clientHeight");
+  });
+  await render(null, annotations.slice(0, 1), null, { alwaysShow: true });
+  const card = document.querySelector<HTMLElement>(
+    "[data-annotation-preview]",
+  )!;
+  card.setPointerCapture = () => {};
+  const positioner = card.parentElement!;
+  const numbers = (value: string) =>
+    (value.match(/-?[\d.]+/g) ?? []).map(Number);
+  /** Where the card shows: the placement plus any drag translation. */
+  const shown = (transform: string, translate: string): [number, number] => {
+    const [x = NaN, y = NaN] = numbers(transform);
+    const [dx = 0, dy = 0] = numbers(translate);
+    return [x + dx, y + dy];
+  };
+  const [x0, y0] = shown(positioner.style.transform, "");
+  // Every state the positioner settles in after the press, read once the
+  // other mutation callbacks have run, as a paint would see it.
+  const states: number[][] = [];
+  const observer = new MutationObserver(() =>
+    queueMicrotask(() =>
+      states.push(
+        shown(positioner.style.transform, positioner.style.translate),
+      ),
+    ),
+  );
+  observer.observe(positioner, { attributeFilter: ["style"] });
+  onTestFinished(() => observer.disconnect());
+  await act(async () =>
+    card.dispatchEvent(finger("pointerdown", 1, { clientX: 10, clientY: 10 })),
+  );
+  // Two moves and the release land before any animation frame runs.
+  await act(async () => {
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 60, clientY: 40 }),
+    );
+    window.dispatchEvent(
+      finger("pointermove", 1, { clientX: 160, clientY: 70 }),
+    );
+    window.dispatchEvent(finger("pointerup", 1));
+  });
+  expect(positioner.style.translate).toBe("");
+  expect(shown(positioner.style.transform, "")).toEqual([x0 + 150, y0 + 60]);
+  expect(move).toHaveBeenCalledOnce();
+  // The card goes from its start to its end without showing either the start
+  // again after the press or any other place.
+  expect(states.length).toBeGreaterThan(0);
+  for (const state of states) expect(state).toEqual([x0 + 150, y0 + 60]);
+});
+
+const clicked = (x: number): ReaderAnnotationTarget => ({
+  ids: ["b"],
+  anchor: { x, top: 80, bottom: 100 },
+});
+const press = (target: EventTarget) =>
+  act(async () => {
+    for (const type of [
+      "pointerdown",
+      "mousedown",
+      "pointerup",
+      "mouseup",
+      "click",
+    ])
+      target.dispatchEvent(
+        new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }),
+      );
+    await vi.advanceTimersByTimeAsync(50);
+  });
+const cards = () => [
+  ...document.querySelectorAll<HTMLElement>("[data-annotation-preview]"),
+];
+
+it("opens a clicked annotation's card at once and keeps it over hovering", async () => {
+  await act(async () =>
+    root.render(
+      <AnnotationHoverCard
+        target={null}
+        opened={clicked(100)}
+        annotations={annotations}
+        onEdit={edit}
+      />,
+    ),
+  );
+  // No hover delay: the card is there right after the click.
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0]!.textContent).toContain("第二条批注");
+  expect(cards()[0]!.textContent).not.toContain("具体批注内容");
+  // Leaving the mark and hovering another keeps only the clicked card.
+  await render(target, annotations, null, { opened: clicked(100) });
+  await act(async () =>
+    cards()[0]!.dispatchEvent(new MouseEvent("pointerout", { bubbles: true })),
+  );
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(800);
+  });
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0]!.textContent).toContain("第二条批注");
+});
+
+it("closes a clicked card on an outside press but not on the annotation toolbar", async () => {
+  const toolbar = document.createElement("div");
+  toolbar.className = "selection-bar";
+  document.body.append(toolbar);
+  onTestFinished(() => toolbar.remove());
+  await render(null, annotations, null, { opened: clicked(100) });
+  await press(toolbar);
+  expect(cards()).toHaveLength(1);
+  await press(document.body);
+  expect(cards()).toHaveLength(0);
+  // The same open target stays closed; the next click reopens it, even on
+  // the same spot.
+  const open = clicked(100);
+  await render(null, annotations, null, { opened: open });
+  await press(document.body);
+  await render(null, annotations, null, { opened: open });
+  expect(cards()).toHaveLength(0);
+  await render(null, annotations, null, { opened: clicked(100) });
+  expect(cards()).toHaveLength(1);
+});
+
+it("closes a clicked card on Escape and on scroll", async () => {
+  await render(null, annotations, null, { opened: clicked(100) });
+  await act(async () =>
+    cards()[0]!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ),
+  );
+  expect(cards()).toHaveLength(0);
+  await render(null, annotations, null, { opened: clicked(130) });
+  expect(cards()).toHaveLength(1);
+  await act(async () => window.dispatchEvent(new Event("scroll")));
+  expect(cards()).toHaveLength(0);
+});
+
+it("opens no extra card for a clicked mark without a note or with an always-shown card", async () => {
+  await render(null, [{ ...annotations[1]!, note: " " }], null, {
+    opened: clicked(100),
+  });
+  expect(cards()).toHaveLength(0);
+  pinAt("b", 1);
+  await render(null, annotations, null, {
+    opened: clicked(100),
+    alwaysShow: true,
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(50);
+  });
+  expect(cards()).toHaveLength(1);
+});
+
+it("opens only the newest of overlapping clicked notes", async () => {
+  const dated = [
+    { ...annotations[0]!, createdAt: "2026-02-01T00:00:00Z" },
+    { ...annotations[1]!, createdAt: "2026-01-01T00:00:00Z" },
+  ];
+  await render(null, dated, null, {
+    opened: { ...clicked(100), ids: ["a", "b"] },
+  });
+  expect(cards()).toHaveLength(1);
+  expect(cards()[0]!.textContent).toContain("具体批注内容");
+  expect(cards()[0]!.textContent).not.toContain("第二条批注");
 });

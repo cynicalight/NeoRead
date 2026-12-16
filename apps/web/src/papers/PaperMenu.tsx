@@ -58,6 +58,7 @@ import {
   statusLabels,
   togglePinned,
 } from "./model";
+import { t } from "../i18n";
 
 const kits = {
   context: {
@@ -112,7 +113,7 @@ export function CategorySubmenu({
   );
   return (
     <K.Sub>
-      <K.SubTrigger>分类</K.SubTrigger>
+      <K.SubTrigger>{t("分类")}</K.SubTrigger>
       <K.SubContent className="max-h-80 min-w-44">
         {flattenCategories(categoryTree(categories)).map((node) => {
           const { name } = node;
@@ -141,7 +142,7 @@ export function CategorySubmenu({
         {categories.length > 0 && <K.Separator />}
         <K.Item onClick={onNew}>
           <FolderPlus />
-          新建分类并放入…
+          {t("新建分类并放入…")}
         </K.Item>
       </K.SubContent>
     </K.Sub>
@@ -161,7 +162,7 @@ export function ReadingStatusSubmenu({
     : "";
   return (
     <K.Sub>
-      <K.SubTrigger>阅读状态</K.SubTrigger>
+      <K.SubTrigger>{t("阅读状态")}</K.SubTrigger>
       <K.SubContent>
         <K.RadioGroup
           value={status}
@@ -210,12 +211,12 @@ export function PaperMenuItems({
           {one && (
             <K.Item onClick={() => actions.open(one)}>
               <BookOpen />
-              打开阅读
+              {t("打开阅读")}
             </K.Item>
           )}
           <K.Item onClick={() => void setStarred(docs, !starred)}>
             <Star />
-            {starred ? "取消星标" : "加星标"}
+            {starred ? t("取消星标") : t("加星标")}
           </K.Item>
           {one && (
             <K.Item
@@ -224,7 +225,7 @@ export function PaperMenuItems({
               }
             >
               <Pin />
-              {prefs.pinned?.includes(pinKey) ? "取消置顶" : "置顶到侧栏"}
+              {prefs.pinned?.includes(pinKey) ? t("取消置顶") : t("置顶到侧栏")}
             </K.Item>
           )}
           <K.Separator />
@@ -238,7 +239,7 @@ export function PaperMenuItems({
             onNew={() => actions.newCategory(docs)}
           />
           <K.Sub>
-            <K.SubTrigger>标签</K.SubTrigger>
+            <K.SubTrigger>{t("标签")}</K.SubTrigger>
             <K.SubContent className="max-h-80 min-w-44">
               {tags.map((tag) => {
                 const on = docs.every((d) => hasTag(d, tag));
@@ -255,7 +256,7 @@ export function PaperMenuItems({
               {tags.length > 0 && <K.Separator />}
               <K.Item onClick={() => actions.newTag(docs)}>
                 <Tag />
-                新标签…
+                {t("新标签…")}
               </K.Item>
             </K.SubContent>
           </K.Sub>
@@ -266,14 +267,14 @@ export function PaperMenuItems({
         <K.Sub>
           <K.SubTrigger>
             <Paperclip />
-            添加附件
+            {t("添加附件")}
           </K.SubTrigger>
           <K.SubContent>
             <K.Item onClick={() => actions.addAttachment?.(one, "file")}>
-              添加文件…
+              {t("添加文件…")}
             </K.Item>
             <K.Item onClick={() => actions.addAttachment?.(one, "link")}>
-              添加链接…
+              {t("添加链接…")}
             </K.Item>
           </K.SubContent>
         </K.Sub>
@@ -287,22 +288,25 @@ export function PaperMenuItems({
           <K.Separator />
           <K.Item onClick={() => void reparseDocument(one)}>
             <RefreshCw />
-            重新识别
+            {t("重新识别")}
           </K.Item>
           {kind === "dropdown" && (
             <>
               <K.Item
                 onClick={() =>
-                  void copyText(neoreadLink({ id: one.id }), "已复制阅读链接")
+                  void copyText(
+                    neoreadLink({ id: one.id }),
+                    t("已复制阅读链接"),
+                  )
                 }
               >
                 <Link2 />
-                复制阅读链接
+                {t("复制阅读链接")}
               </K.Item>
               {link && (
                 <K.Item onClick={() => openLink(link)}>
                   <ExternalLink />
-                  打开论文主页
+                  {t("打开论文主页")}
                 </K.Item>
               )}
             </>
@@ -311,24 +315,26 @@ export function PaperMenuItems({
             <K.Item onClick={() => revealFile(one)}>
               <FolderOpen />
               {window.neoreadDesktop.platform === "darwin"
-                ? "在 Finder 中显示"
-                : "在文件夹中显示"}
+                ? t("在 Finder 中显示")
+                : t("在文件夹中显示")}
             </K.Item>
           )}
           <K.Item onClick={() => actions.export(one)}>
             <FileDown />
-            导出…
+            {t("导出…")}
           </K.Item>
           <K.Item onClick={() => actions.move(one)}>
             <ArrowRightLeft />
-            移到图书库
+            {t("移到图书库")}
           </K.Item>
         </>
       )}
       {(kind === "dropdown" || one || extra) && <K.Separator />}
       <K.Item variant="destructive" onClick={() => actions.trash(docs)}>
         <Trash2 />
-        {docs.length > 1 ? `将 ${docs.length} 篇移到回收站` : "移到回收站"}
+        {docs.length > 1
+          ? t("将 {{count}} 篇移到回收站", { count: docs.length })
+          : t("移到回收站")}
       </K.Item>
     </>
   );

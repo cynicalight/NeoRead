@@ -1,10 +1,13 @@
+import { t, locale } from "./i18n";
 import type { CSSProperties } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import katex from "katex";
 import { remarkLatex } from "./chat/remark-latex";
+import { renderTeX } from "./chat/tex-render";
+import { remarkNoteHtml } from "./note-editor/remark-note-html";
+import { noteColorName } from "./note-editor/note-html";
 
 // A self-contained print document: no app theme, reader zoom, scripts or remote assets.
 const embeddedImage =
@@ -12,11 +15,18 @@ const embeddedImage =
 // The translation export writes marks on translated text as fragment links.
 const translationMark =
   /^#neoread-mark-(\d+)-(highlight|underline|note|question)-([0-9a-f]{6})$/;
-export function markdownPrintHTML(markdown: string, title = "导出"): string {
+// Note colors print as their palette hex; the app's theme tokens are absent.
+const paletteCSS = ["#e6b94c", "#6cc58c", "#5b9fe8", "#e8746b"]
+  .map((hex) => {
+    const name = noteColorName(hex);
+    return `mark[data-note-color="${name}"] { background: color-mix(in srgb, ${hex} 38%, transparent); } span[data-note-color="${name}"] { color: ${hex}; }`;
+  })
+  .join("\n");
+export function markdownPrintHTML(markdown: string, title = t("导出")): string {
   const body = renderToStaticMarkup(
     <ReactMarkdown
       skipHtml
-      remarkPlugins={[remarkGfm, remarkMath, remarkLatex]}
+      remarkPlugins={[remarkGfm, remarkMath, remarkLatex, remarkNoteHtml]}
       urlTransform={(url) =>
         /^(https?:\/\/|mailto:|#)/i.test(url) || embeddedImage.test(url)
           ? url
@@ -49,7 +59,7 @@ export function markdownPrintHTML(markdown: string, title = "导出"): string {
           typeof src === "string" && embeddedImage.test(src) ? (
             <img src={src} alt={alt || ""} />
           ) : (
-            <span>[图片：{alt || "未包含"}]</span>
+            <span>{t("[图片：{{alt}}]", { alt: alt || t("未包含") })}</span>
           ),
         code: ({ className, children }) => {
           if (
@@ -59,13 +69,11 @@ export function markdownPrintHTML(markdown: string, title = "导出"): string {
             return (
               <span
                 dangerouslySetInnerHTML={{
-                  __html: katex.renderToString(String(children).trimEnd(), {
-                    output: "mathml",
-                    displayMode: className.includes("math-display"),
-                    throwOnError: false,
-                    trust: false,
-                    maxExpand: 1000,
-                  }),
+                  __html: renderTeX(
+                    String(children).trimEnd(),
+                    className.includes("math-display"),
+                    { output: "mathml", maxExpand: 1000, maxSize: Infinity },
+                  ).html,
                 }}
               />
             );
@@ -77,7 +85,7 @@ export function markdownPrintHTML(markdown: string, title = "导出"): string {
       {markdown}
     </ReactMarkdown>,
   );
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+  return `<!doctype html><html lang="${locale()}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 ${renderToStaticMarkup(<title>{title}</title>)}<style>
 @page { size: A4; margin: 20mm; }
@@ -91,6 +99,8 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 code { font-family: ui-monospace, monospace; font-size: .95em; }
 a { color: inherit; } math[display="block"] { margin: 1em 0; }
 mark { color: inherit; background: color-mix(in srgb, var(--mark) 35%, transparent); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+mark.note-highlight { background: color-mix(in srgb, #e6b94c 38%, transparent); }
+${paletteCSS}
 mark.underline { background: none; text-decoration: underline 2px var(--mark); text-underline-offset: .2em; }
 sup { font-size: .7em; line-height: 0; color: #555; }
 table { border-collapse: collapse; width: 100%; table-layout: fixed; }
@@ -103,7 +113,7 @@ a { color: inherit; } math[display="block"] { margin: 1em 0; }
 export async function printMarkdownInBrowser(
   html: string,
   signal: AbortSignal,
-  filename = "导出",
+  filename = t("导出"),
 ): Promise<void> {
   signal.throwIfAborted();
   const frame = document.createElement("iframe");
@@ -114,9 +124,10 @@ export async function printMarkdownInBrowser(
     "position:fixed;left:-10000px;width:800px;height:600px;border:0";
   try {
     await new Promise<void>((resolve, reject) => {
-      const abort = () => finish(new DOMException("已取消导出", "AbortError"));
+      const abort = () =>
+        finish(new DOMException(t("已取消导出"), "AbortError"));
       const timer = setTimeout(
-        () => finish(new Error("打印页面加载超时")),
+        () => finish(new Error(t("打印页面加载超时"))),
         30_000,
       );
       const finish = (error?: Error) => {
@@ -130,7 +141,7 @@ export async function printMarkdownInBrowser(
       document.body.append(frame);
     });
     signal.throwIfAborted();
-    if (!frame.contentWindow) throw new Error("无法打开打印页面");
+    if (!frame.contentWindow) throw new Error(t("无法打开打印页面"));
     await frame.contentDocument?.fonts.ready;
     signal.throwIfAborted();
     // afterprint closes preview; it does not prove that a file was saved.
@@ -141,7 +152,7 @@ export async function printMarkdownInBrowser(
       };
       const abort = () => {
         signal.removeEventListener("abort", abort);
-        reject(new DOMException("已取消导出", "AbortError"));
+        reject(new DOMException(t("已取消导出"), "AbortError"));
       };
       frame.contentWindow!.addEventListener("afterprint", cleanup, {
         once: true,

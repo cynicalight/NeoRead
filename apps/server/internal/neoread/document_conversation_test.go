@@ -35,7 +35,6 @@ func writeConversationReply(w http.ResponseWriter, text, continuation string) {
 }
 func TestPiConversationPersistsAndRestarts(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
-	_, _ = s.Store.DB.Exec(`INSERT INTO settings VALUES('neoread','{"documentContextTokens":8192}')`)
 	answerCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {

@@ -1,4 +1,6 @@
 import type { Plugin } from "unified";
+import type { Root, RootContent } from "mdast";
+import { visit } from "unist-util-visit";
 import type { Extension, State, Tokenizer } from "micromark-util-types";
 import type {
   Extension as MarkdownExtension,
@@ -87,6 +89,51 @@ function latexTokenizer(block: boolean): Tokenizer {
   };
 }
 
+type MathNode = Extract<RootContent, { type: "math" }>;
+
+function displayMath(value: string): MathNode {
+  return {
+    type: "math",
+    meta: null,
+    value,
+    data: {
+      hName: "pre",
+      hChildren: [
+        {
+          type: "element",
+          tagName: "code",
+          properties: { className: ["language-math", "math-display"] },
+          children: [{ type: "text", value }],
+        },
+      ],
+    },
+  };
+}
+
+// remark-math parses single-line `$$…$$` as text math. When it is the whole
+// paragraph the author meant a display equation (often with `\tag`).
+function promoteDollarDisplay(tree: Root, source: string) {
+  visit(tree, "paragraph", (node, index, parent) => {
+    if (!parent || index === undefined) return;
+    const children = node.children.filter(
+      (child) => !(child.type === "text" && !child.value.trim()),
+    );
+    const only = children.length === 1 ? children[0] : undefined;
+    const start = only?.position?.start.offset;
+    if (
+      !only ||
+      only.type !== "inlineMath" ||
+      start === undefined ||
+      !source.startsWith("$$", start)
+    )
+      return;
+    parent.children[index] = {
+      ...displayMath(only.value),
+      position: node.position,
+    };
+  });
+}
+
 const syntax: Extension = {
   flow: { 92: { tokenize: latexTokenizer(true), concrete: true } },
   text: { 92: { tokenize: latexTokenizer(false) } },
@@ -96,25 +143,7 @@ const enterLatex: Handle = function (token) {
   const value = raw.slice(2, -2).trim();
   const display = raw[1] === "[";
   if (token.type === "readerLatexFlow") {
-    this.enter(
-      {
-        type: "math",
-        meta: null,
-        value,
-        data: {
-          hName: "pre",
-          hChildren: [
-            {
-              type: "element",
-              tagName: "code",
-              properties: { className: ["language-math", "math-display"] },
-              children: [{ type: "text", value }],
-            },
-          ],
-        },
-      },
-      token,
-    );
+    this.enter(displayMath(value), token);
   } else {
     this.enter(
       {
@@ -145,8 +174,9 @@ const markdown: MarkdownExtension = {
   exit: { readerLatex: exitLatex, readerLatexFlow: exitLatex },
 };
 
-export const remarkLatex: Plugin = function () {
+export const remarkLatex: Plugin<[], Root> = function () {
   const data = this.data();
   (data.micromarkExtensions ??= []).push(syntax);
   (data.fromMarkdownExtensions ??= []).push(markdown);
+  return (tree, file) => promoteDollarDisplay(tree, String(file.value));
 };

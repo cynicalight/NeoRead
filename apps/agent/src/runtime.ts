@@ -69,6 +69,10 @@ export interface AgentCheckpoint {
   entries: FileEntry[];
   canContinue: boolean;
 }
+export interface AgentSteering {
+  receive?: (id: string, text: string) => void;
+}
+
 export class AgentRunError extends Error {
   constructor(
     message: string,
@@ -194,6 +198,7 @@ export async function runAgent(
   diagnostics = new RunDiagnostics(),
   workDir = process.cwd(),
   keep = false,
+  steering?: AgentSteering,
 ) {
   if (
     input.version !== 1 ||
@@ -271,13 +276,18 @@ export async function runAgent(
   };
   const checkpoint = (
     canContinue = !signal.aborted && canContinueSession(manager),
+    onSaved?: () => void,
   ) => {
-    if (!input.durableCheckpoints || !saveCheckpoint || run.checkpointFailure)
+    if (!input.durableCheckpoints || !saveCheckpoint) {
+      onSaved?.();
       return;
+    }
+    if (run.checkpointFailure) return;
     const value = { entries: snapshot(), canContinue };
-    run.checkpointBarrier = run.checkpointBarrier.then(() =>
-      saveCheckpoint(value),
-    );
+    run.checkpointBarrier = run.checkpointBarrier.then(() => {
+      const saved = saveCheckpoint(value);
+      return onSaved ? saved.then(onSaved) : saved;
+    });
     void run.checkpointBarrier.catch(() => {
       if (!signal.aborted)
         run.checkpointFailure = new Error("会话进度保存失败");
@@ -302,7 +312,11 @@ export async function runAgent(
     tool.name.startsWith("library_"),
   );
   const lastToolPreview = new Map<string, number>();
+  let acceptingSteering = false;
+  let pendingSteering: Map<object, string> | undefined;
   const unsubscribe = session.subscribe((event) => {
+    if (event.type === "agent_start") acceptingSteering = true;
+    if (event.type === "agent_end") acceptingSteering = false;
     if (
       workspace &&
       !signal.aborted &&
@@ -370,8 +384,22 @@ export async function runAgent(
     if (
       event.type === "message_end" &&
       (event.message.role === "user" || event.message.role === "custom")
-    )
-      queueMicrotask(() => checkpoint());
+    ) {
+      const message = event.message;
+      const id = pendingSteering?.get(message);
+      queueMicrotask(() => {
+        checkpoint(
+          undefined,
+          id === undefined
+            ? undefined
+            : () => {
+                if (signal.aborted) return;
+                pendingSteering?.delete(message);
+                emit({ type: "steer", id, status: "applied" });
+              },
+        );
+      });
+    }
     if (
       event.type === "turn_end" ||
       (event.type === "compaction_end" && event.result)
@@ -450,6 +478,25 @@ export async function runAgent(
       emit({ type: "activity", message: "正在整理对话上下文" });
   });
   try {
+    if (steering) {
+      steering.receive = (id, text) => {
+        if (!acceptingSteering || !session.isStreaming || signal.aborted) {
+          emit({ type: "steer", id, status: "not-applied" });
+          return;
+        }
+        // Pi projects custom messages as user text, without expanding commands or templates.
+        const message = {
+          role: "custom" as const,
+          customType: "neoread_steer",
+          content: text,
+          details: { id, runId: input.runId },
+          display: false,
+          timestamp: Date.now(),
+        };
+        (pendingSteering ??= new Map()).set(message, id);
+        session.agent.steer(message);
+      };
+    }
     signal.throwIfAborted();
     if (!state.connected)
       await state.modelRuntime.setRuntimeApiKey(
@@ -563,6 +610,13 @@ export async function runAgent(
       canContinue && !run.checkpointFailure && !signal.aborted,
     );
   } finally {
+    if (steering) steering.receive = undefined;
+    if (pendingSteering?.size) {
+      // An aborted Pi loop can leave steering in its queue. Never carry it into another run.
+      session.agent.clearSteeringQueue();
+      for (const id of pendingSteering.values())
+        emit({ type: "steer", id, status: "not-applied" });
+    }
     signal.removeEventListener("abort", stop);
     unsubscribe();
     state.binding.run = undefined;

@@ -1,20 +1,17 @@
+import { locale, t } from "./i18n";
 import {
-  locationLabel,
   type Annotation,
   type Document,
   type DocumentChatSession,
   type Message,
 } from "@neoread/core";
+import { locationText } from "./location-label";
 import { documentOrder } from "./annotations";
 import { paperByline, paperLink } from "./papers/format";
+import { citationBlock, citationChip } from "./note-editor/note-citation-format";
 
 type ExportPart =
-  | "info"
-  | "paperNote"
-  | "notes"
-  | "highlights"
-  | "questions"
-  | "bookmarks";
+  "info" | "paperNote" | "notes" | "highlights" | "questions" | "bookmarks";
 
 const quote = (text: string) =>
   text
@@ -54,30 +51,31 @@ export function notesMarkdown(
     if (info.length) out.push(info.map((line) => `> ${line}`).join("\n"));
   }
   if (parts.has("paperNote") && data.paperNote.trim())
-    out.push("## 论文笔记", data.paperNote.trim());
+    out.push(`## ${t("论文笔记")}`, data.paperNote.trim());
   const messages = new Map(data.messages.map((m) => [m.id, m]));
   const marks = data.annotations
     .filter((a) => includes(a, parts))
     .sort(documentOrder);
   if (marks.length) {
-    out.push("## 批注");
+    out.push(`## ${t("批注")}`);
     for (const a of marks) {
       const label = {
-        highlight: "高亮",
-        underline: "划线",
-        note: "批注",
-        question: "问题",
-        bookmark: "书签",
+        highlight: t("高亮"),
+        underline: t("划线", { context: "kind" }),
+        note: t("批注", { context: "kind" }),
+        question: t("问题", { context: "kind" }),
+        bookmark: t("书签", { context: "kind" }),
       }[a.kind];
-      const heading = `### ${locationLabel(a.location)} · ${label}`;
+      const heading = `### ${locationText(a.location)} · ${label}`;
       const target = link?.(a);
       const block = [target ? `${heading} [↗](${target})` : heading];
       if (a.quote) block.push(quote(a.quote));
       if (a.kind === "question") {
-        block.push(`**问：** ${a.note.trim()}`);
+        block.push(`**${t("问：")}** ${a.note.trim()}`);
         const answer = a.answerId ? messages.get(a.answerId) : undefined;
-        if (answer) block.push(`**AI 答：**\n\n${answer.content.trim()}`);
-        else if (a.resolved) block.push("（已解决）");
+        if (answer)
+          block.push(`**${t("AI 答：")}**\n\n${answer.content.trim()}`);
+        else if (a.resolved) block.push(t("（已解决）"));
       } else if (a.note.trim()) block.push(a.note.trim());
       if (a.tags?.length) block.push(a.tags.map((tag) => `#${tag}`).join(" "));
       out.push(block.join("\n\n"));
@@ -88,17 +86,17 @@ export function notesMarkdown(
     : [];
   if (bookmarks.length)
     out.push(
-      "## 书签",
+      `## ${t("书签")}`,
       bookmarks
         .map((a) => {
           const target = link?.(a);
-          const label = locationLabel(a.location);
+          const label = locationText(a.location);
           return `- ${target ? `[${label}](${target})` : label}`;
         })
         .join("\n"),
     );
   if (data.chat?.length) {
-    out.push("## Agent 对话");
+    out.push(`## ${t("Agent 对话")}`);
     for (const session of data.chat) {
       const title = session.title.replace(/\s+/g, " ").trim();
       const date = session.createdAt.slice(0, 10);
@@ -118,29 +116,33 @@ export type ChatExportSession = Pick<
 
 function chatMessageMarkdown(message: Message) {
   const content = message.content.trim();
-  const out = [`**${message.role === "user" ? "我" : "Agent"}：**`, content];
+  const out = [
+    `**${message.role === "user" ? t("我：") : t("Agent：")}**`,
+    content,
+  ];
   if (message.role === "assistant") {
     // The server saves validated document references used in the answer.
     for (const ref of message.references ?? []) {
       const id = ref.sourceId ?? ref.blockId;
       if (id && ref.text.trim())
-        out.push(`[${id}] ${locationLabel(ref.location)}\n\n${quote(ref.text)}`);
+        out.push(`[${id}] ${locationText(ref.location)}\n\n${quote(ref.text)}`);
     }
   }
   return out.join("\n\n");
 }
 
 /**
- * Annotations not yet quoted in `note`, as a Markdown list in reading order.
- * Each item links back to its place, which also marks it as quoted.
+ * Annotations not yet quoted in `note`, as citation blocks in reading order:
+ * `> “quote” ([label](href))`, then the annotation's own text. `link(a)` is
+ * the prefix of `cite(a).href` that marks an annotation as already quoted.
  */
 export function annotationDigest(
   annotations: Annotation[],
   note: string,
   link: (annotation: Annotation) => string,
+  cite: (annotation: Annotation) => { href: string; label: string },
   date = new Date(),
 ) {
-  const flat = (text: string) => text.replace(/\s+/g, " ").trim();
   const marks = annotations
     .filter(
       (a) =>
@@ -150,17 +152,17 @@ export function annotationDigest(
     )
     .sort(documentOrder);
   if (!marks.length) return "";
-  const lines = marks.map((a) => {
-    const where = `[${locationLabel(a.location)}](${link(a)})`;
-    const quoted = a.quote.trim() ? `“${flat(a.quote)}”` : "";
-    if (a.kind === "question")
-      return `- ${where} 问题：${flat(a.note)}${quoted ? `（关于${quoted}）` : ""}`;
-    const body = a.note.trim()
-      ? `\n  ${a.note.trim().replace(/\n/g, "\n  ")}`
-      : "";
-    return `- ${where}${quoted ? `：${quoted}` : ""}${body}`;
+  const blocks = marks.map((a) => {
+    const { href, label } = cite(a);
+    const head = a.quote.trim()
+      ? citationBlock(a.quote, label, href)
+      : citationChip(label, href);
+    const text = a.note.trim();
+    if (!text) return head;
+    return `${head}\n\n${a.kind === "question" ? t("问题：{{note}}", { note: text }) : text}`;
   });
-  return [`### 批注摘录 · ${date.toLocaleDateString("zh-CN")}`, ...lines].join(
-    "\n",
-  );
+  return [
+    `### ${t("批注摘录")} · ${date.toLocaleDateString(locale())}`,
+    ...blocks,
+  ].join("\n\n");
 }

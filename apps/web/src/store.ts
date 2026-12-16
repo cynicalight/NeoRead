@@ -13,11 +13,16 @@ import { api } from "@neoread/api";
 import { readingSession } from "./reading-session";
 import { forgetProgress } from "./progress";
 import { trayTransition } from "./tray-transition";
+import { t } from "./i18n";
 let openRevision = 0;
 type ClosedTabGroup = {
   tabs: { id: string; index: number }[];
   activeId: string;
 };
+type WorkbenchTab = { active: boolean };
+
+const leaveWorkbench = (tab: WorkbenchTab | null) =>
+  tab?.active ? { active: false } : tab;
 
 function sessionPatch(
   theme: ReaderTheme,
@@ -41,12 +46,19 @@ function sessionPatch(
 export const documentTabsShown = (state: {
   tabIds: string[];
   closedTabGroups: ClosedTabGroup[];
-}) => state.tabIds.length > 0 || state.closedTabGroups.length > 0;
+  workbench: WorkbenchTab | null;
+}) =>
+  !!state.workbench ||
+  state.tabIds.length > 0 ||
+  state.closedTabGroups.length > 0;
 export const useReaderStore = create<{
   documents: Document[];
   active: Document | null;
   tabIds: string[];
   visitedTabs: string[];
+  workbench: WorkbenchTab | null;
+  openWorkbench: () => void;
+  closeWorkbench: () => void;
   sessionReady: boolean;
   restoreSession: () => void;
   openMany: (documents: Document[]) => void;
@@ -76,6 +88,16 @@ export const useReaderStore = create<{
   active: null,
   tabIds: [],
   visitedTabs: [],
+  workbench: null,
+  openWorkbench: () => {
+    if (get().workbench?.active) return;
+    ++openRevision;
+    set({ workbench: { active: true } });
+  },
+  closeWorkbench: () => {
+    ++openRevision;
+    set({ workbench: null });
+  },
   sessionReady: false,
   closedTabGroups: [],
   restoreSession: () =>
@@ -104,6 +126,7 @@ export const useReaderStore = create<{
           [...new Set([...state.tabIds, ...documents.map((d) => d.id)])],
           active,
         ),
+        workbench: leaveWorkbench(state.workbench),
         visitedTabs: [...new Set([...state.visitedTabs, active.id])],
         sessionReady: true,
       };
@@ -161,6 +184,7 @@ export const useReaderStore = create<{
       });
     // Closing every tab from the reader returns to the library.
     if (
+      !before.workbench?.active &&
       before.active &&
       requested.includes(before.active.id) &&
       before.tabIds.every((id) => requested.includes(id))
@@ -189,6 +213,7 @@ export const useReaderStore = create<{
         opened = state.documents.find((doc) => doc.id === selected)!;
         return {
           ...sessionPatch(state.theme, ids, opened),
+          workbench: leaveWorkbench(state.workbench),
           visitedTabs: [...new Set([...state.visitedTabs, selected])],
           closedTabGroups: groups,
         };
@@ -247,6 +272,7 @@ export const useReaderStore = create<{
         active ? [...new Set([...state.tabIds, active.id])] : state.tabIds,
         active,
       ),
+      workbench: leaveWorkbench(state.workbench),
       visitedTabs: active
         ? [...new Set([...state.visitedTabs, active.id])]
         : state.visitedTabs,
@@ -341,7 +367,11 @@ export async function refreshTrash() {
   const trash = await api.trash(libraryMode(state.libraryPreferences));
   if (revision === trashRevision) useReaderStore.getState().setTrash(trash);
 }
-type ReaderLinkTarget = NeoReadLinkTarget & { location?: DocumentLocation };
+type ReaderLinkTarget = NeoReadLinkTarget & {
+  location?: DocumentLocation;
+  /** A citation clicked in a note: the note stays in the side panel. */
+  fromNote?: boolean;
+};
 
 /** Check the persisted parsing stage before entering a paper reader. */
 export async function openLibraryDocument(
@@ -354,7 +384,7 @@ export async function openLibraryDocument(
     if (revision !== openRevision) return false;
     const job = jobs.find((job) => job.documentId === doc.id);
     if (!job || job.phase === "learning" || job.incomplete)
-      throw new Error("论文飞速解析中，请稍等");
+      throw new Error(t("论文飞速解析中，请稍等"));
   }
   const state = useReaderStore.getState();
   if (target && libraryMode(state.libraryPreferences) !== doc.library)
@@ -396,12 +426,12 @@ export async function openWhenParsed(id: string, onWaiting: () => void) {
     if (job && job.phase !== "learning") {
       if (job.incomplete)
         throw new Error(
-          job.warning || job.detail || "论文正文不完整，无法打开",
+          job.warning || job.detail || t("论文正文不完整，无法打开"),
         );
       break;
     }
     if (job && ["failed", "waiting", "paused"].includes(job.status))
-      throw new Error(job.detail || "论文解析没有完成，无法打开");
+      throw new Error(job.detail || t("论文解析没有完成，无法打开"));
     if (!waiting) {
       waiting = true;
       onWaiting();

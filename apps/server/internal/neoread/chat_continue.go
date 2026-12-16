@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"time"
 )
 
 // piCheckpoint 只写本地运行记录，不作为回答或已接受的对话发布。
@@ -23,6 +22,11 @@ type piCheckpoint struct {
 	Tools               []ToolActivity              `json:"tools,omitempty"`
 	WebSources          []WebSource                 `json:"webSources,omitempty"`
 	WorkTimeline        []WorkTimelinePart          `json:"workTimeline,omitempty"`
+	ReportDraft         *workbenchReportDraft       `json:"workbenchReportDraft,omitempty"`
+	ReportPublish       bool                        `json:"reportPublish,omitempty"`
+	FileArtifacts       []workbenchFileDraft        `json:"workbenchFileArtifacts,omitempty"`
+	FileArtifactScope   string                      `json:"workbenchFileArtifactScope,omitempty"`
+	FolderPlan          *libraryFolderPlan          `json:"workbenchFolderPlan,omitempty"`
 	CanContinue         bool                        `json:"canContinue"`
 }
 type chatRunInput struct {
@@ -61,6 +65,9 @@ func (s *Server) checkpointChat(run *chatRun, checkpoint *piCheckpoint) error {
 	next.Checkpoint = checkpoint
 	next.Resumable = checkpoint.CanContinue
 	next.Events = append([]chatRunEvent(nil), run.events...)
+	// Settle steering in the same write as the checkpoint. A restart after
+	// saving but before acknowledging it must not claim the input was lost.
+	steered := next.checkpointInstructions(checkpoint.Entries)
 	saved, err := s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(next), next.ID, next.SessionID)
 	if err != nil {
 		return generationError(ErrorSave, "无法保存继续位置，当前生成已停止")
@@ -72,6 +79,11 @@ func (s *Server) checkpointChat(run *chatRun, checkpoint *piCheckpoint) error {
 	run.record.Checkpoint = checkpoint
 	run.record.Resumable = checkpoint.CanContinue
 	run.record.Events = next.Events
+	if steered {
+		run.record.Instructions = next.Instructions
+		run.events = next.Events
+		run.notify()
+	}
 	return nil
 }
 
@@ -89,12 +101,17 @@ func (s *Server) invalidateChatCheckpoint(run *chatRun) {
 func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
-	document, err := s.Store.Document(r.PathValue("id"))
-	if err != nil || document.DeletedAt != "" {
-		fail(w, 404, "文档不存在")
-		return
+	var document Document
+	documentID := r.PathValue("id")
+	if documentID != "" {
+		var err error
+		document, err = s.Store.Document(documentID)
+		if err != nil || document.DeletedAt != "" {
+			fail(w, 404, "文档不存在")
+			return
+		}
 	}
-	session, err := s.Store.chatSession(document.ID, r.PathValue("session"))
+	session, err := s.Store.chatSession(documentID, r.PathValue("session"))
 	if err != nil {
 		fail(w, 404, "会话不存在")
 		return
@@ -112,8 +129,16 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "运行不存在")
 		return
 	}
+	if record.AutomationRunID != "" {
+		fail(w, 409, "自动化运行不支持继续，请在任务中运行")
+		return
+	}
 	latest, err := s.Store.latestChatRun(session.ID)
 	if err != nil || latest.ID != record.ID || record.Status == "completed" || record.Checkpoint == nil || !record.Checkpoint.CanContinue || record.Input == nil {
+		fail(w, 409, "此运行没有可继续的位置，请重新生成")
+		return
+	}
+	if documentID == "" && session.WorkDirectory == "" && !session.Automation {
 		fail(w, 409, "此运行没有可继续的位置，请重新生成")
 		return
 	}
@@ -147,16 +172,18 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	fingerprint, fingerprintErr := s.corpusFingerprint(document)
-	if fingerprintErr != nil || fingerprint != record.Checkpoint.DocumentFingerprint {
-		fail(w, 409, "文档内容已改变，无法继续旧的工具结果")
-		return
-	}
-	if record.Checkpoint.Revision != "" {
-		corpus, err := s.documentCorpus(r.Context(), document.ID, nil)
-		if err != nil || corpus.Revision != record.Checkpoint.Revision {
+	if documentID != "" {
+		fingerprint, fingerprintErr := s.corpusFingerprint(document)
+		if fingerprintErr != nil || fingerprint != record.Checkpoint.DocumentFingerprint {
 			fail(w, 409, "文档内容已改变，无法继续旧的工具结果")
 			return
+		}
+		if record.Checkpoint.Revision != "" {
+			corpus, err := s.documentCorpus(r.Context(), documentID, nil)
+			if err != nil || corpus.Revision != record.Checkpoint.Revision {
+				fail(w, 409, "文档内容已改变，无法继续旧的工具结果")
+				return
+			}
 		}
 	}
 	if config.Models == nil {
@@ -170,8 +197,9 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	} else {
 		config.Models[record.Provider] = record.Checkpoint.Model
 	}
-	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context())), time.Hour)
-	ctx, finish, err := s.beginDocumentTask(ctx, document.ID)
+	parent := context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context()))
+	ctx, cancel := chatRunContext(parent, documentID)
+	ctx, finish, err := s.beginChatTask(ctx, documentID)
 	if err != nil {
 		cancel()
 		fail(w, 409, "文档不可用")
@@ -195,6 +223,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	s.chatRuns[session.ID] = run
 	// Continuation reuses the original prompt from the checkpoint.
 	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
+	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs
 	chat.timeline.parts = append([]WorkTimelinePart(nil), checkpoint.WorkTimeline...)
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }

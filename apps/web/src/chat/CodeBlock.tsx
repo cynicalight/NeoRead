@@ -1,15 +1,22 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { CopyButton } from "../CopyButton";
 import { copyText } from "./clipboard";
 import type { ThemedToken } from "shiki";
+import { t } from "../i18n";
 // Fine-grained bundle: only these grammars/themes and the engine ship offline.
 
 export default memo(function CodeBlock({
   content,
   language,
+  actions,
+  notice,
 }: {
   content: string;
   language: string;
+  /** Extra toolbar buttons placed before the copy button. */
+  actions?: ReactNode;
+  /** A short status line shown above the code. */
+  notice?: string;
 }) {
   const [result, setResult] = useState<{
     content: string;
@@ -46,11 +53,15 @@ export default memo(function CodeBlock({
     <div className="markdown-code">
       <div className="code-toolbar">
         <span>{language}</span>
-        <CopyButton
-          label="复制代码"
-          onCopy={() => copyText(content.replace(/\n$/, ""))}
-        />
+        <span className="code-toolbar-actions">
+          {actions}
+          <CopyButton
+            label={t("复制代码")}
+            onCopy={() => copyText(content.replace(/\n$/, ""))}
+          />
+        </span>
       </div>
+      {notice ? <p className="code-notice">{notice}</p> : null}
       <pre>
         <code>
           {result?.content === content

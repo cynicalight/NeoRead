@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import { useId, useState } from "react";
 import { Plus } from "lucide-react";
 import type { AIConfig, APIProfile } from "@neoread/core";
@@ -20,6 +21,7 @@ import {
   SelectValue,
 } from "@neoread/ui/components/select";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
+import { randomUUID } from "@neoread/api";
 const protocols = {
   openai: "OpenAI Chat Completions",
   responses: "OpenAI Responses",
@@ -43,9 +45,9 @@ const emptyProfile: APIProfile = { id: "", name: "", url: "", hasKey: false };
 
 function defaultProfileName(url: string) {
   try {
-    return new URL(url).host || "API 连接";
+    return new URL(url).host || t("API 连接");
   } catch {
-    return "API 连接";
+    return t("API 连接");
   }
 }
 
@@ -85,7 +87,10 @@ export function APIProfilesForm({
                 );
             }}
           >
-            <SelectTrigger aria-label="API 连接模板" className="min-w-0 flex-1">
+            <SelectTrigger
+              aria-label={t("API 连接模板")}
+              className="min-w-0 flex-1"
+            >
               <SelectValue className="truncate">{active.name}</SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -103,7 +108,7 @@ export function APIProfilesForm({
               disabled={disabled}
               onClick={() => setAdding(false)}
             >
-              取消新增
+              {t("取消新增")}
             </Button>
           ) : (
             <>
@@ -114,7 +119,7 @@ export function APIProfilesForm({
                 onClick={() => setAdding(true)}
               >
                 <Plus />
-                新增模板
+                {t("新增模板")}
               </Button>
               <AlertDialog open={confirming} onOpenChange={setConfirming}>
                 <AlertDialogTrigger
@@ -122,13 +127,17 @@ export function APIProfilesForm({
                     <Button type="button" variant="ghost" disabled={disabled} />
                   }
                 >
-                  删除
+                  {t("删除")}
                 </AlertDialogTrigger>
                 <AlertDialogContent showCloseButton>
                   <AlertDialogHeader>
-                    <AlertDialogTitle>删除 API 连接模板？</AlertDialogTitle>
+                    <AlertDialogTitle>
+                      {t("删除 API 连接模板？")}
+                    </AlertDialogTitle>
                     <AlertDialogDescription>
-                      将删除「{active.name}」及其保存的 API Key。
+                      {t("将删除「{{name}}」及其保存的 API Key。", {
+                        name: active.name,
+                      })}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter variant="action">
@@ -150,7 +159,7 @@ export function APIProfilesForm({
                         if (saved) setConfirming(false);
                       }}
                     >
-                      删除模板
+                      {t("删除模板")}
                     </Button>
                   </AlertDialogFooter>
                 </AlertDialogContent>
@@ -164,13 +173,13 @@ export function APIProfilesForm({
         profile={profile}
         disabled={disabled}
         onSave={async (edited) => {
-          const id = profile.id || `profile-${crypto.randomUUID()}`;
+          const id = profile.id || `profile-${randomUUID()}`;
           const next = { ...edited, id };
           const saved = await onSave(
             (latest) => {
               const profiles = latest.apiProfiles ?? [];
               if (profile.id && !profiles.some((item) => item.id === id))
-                throw new Error("所选 API 连接模板不存在");
+                throw new Error(t("所选 API 连接模板不存在"));
               return {
                 apiProfiles: profile.id
                   ? profiles.map((item) => (item.id === id ? next : item))
@@ -238,14 +247,14 @@ export function APIAgentForm({
     <form
       className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2"
       method="post"
-      aria-label="API 连接"
+      aria-label={t("API 连接")}
       onSubmit={(event) => {
         event.preventDefault();
         if (!disabled && !saving && changed) void save();
       }}
     >
       <label htmlFor={`${id}-name`} className="text-sm">
-        模板名称
+        {t("模板名称")}
       </label>
       <Input
         id={`${id}-name`}
@@ -272,7 +281,7 @@ export function APIAgentForm({
         onChange={(event) => setURL(event.target.value)}
       />
       <span id={`${id}-protocol`} className="text-sm">
-        API 格式
+        {t("API 格式")}
       </span>
       <Tabs
         value={protocol}
@@ -282,12 +291,7 @@ export function APIAgentForm({
       >
         <TabsList aria-labelledby={`${id}-protocol`} className="w-full">
           {Object.entries(protocols).map(([value, label]) => (
-            <TabsTrigger
-              key={value}
-              value={value}
-              type="button"
-              title={label}
-            >
+            <TabsTrigger key={value} value={value} type="button" title={label}>
               {tabLabels[value as Protocol]}
             </TabsTrigger>
           ))}
@@ -306,20 +310,16 @@ export function APIAgentForm({
           placeholder={
             profile.hasKey
               ? sameAddress
-                ? "已保存，留空保持不变"
-                : "地址已更改，请重新填写 API Key"
+                ? t("已保存，留空保持不变")
+                : t("地址已更改，请重新填写 API Key")
               : "API Key"
           }
           value={key}
           readOnly={busy}
           onChange={(event) => setKey(event.target.value)}
         />
-        <Button
-          type="submit"
-          variant="outline"
-          disabled={busy || !changed}
-        >
-          保存
+        <Button type="submit" variant="outline" disabled={busy || !changed}>
+          {t("保存")}
         </Button>
       </div>
     </form>
@@ -350,8 +350,8 @@ export function APIModelForm({
       }}
     >
       <Input
-        aria-label="添加模型 ID"
-        placeholder="手动添加模型 ID"
+        aria-label={t("添加模型 ID")}
+        placeholder={t("手动添加模型 ID")}
         autoComplete="off"
         spellCheck={false}
         value={id}
@@ -362,8 +362,8 @@ export function APIModelForm({
         type="submit"
         size="icon"
         variant="outline"
-        aria-label="添加模型 ID"
-        title="添加模型 ID"
+        aria-label={t("添加模型 ID")}
+        title={t("添加模型 ID")}
         disabled={disabled || saving || !id.trim()}
       >
         <Plus />

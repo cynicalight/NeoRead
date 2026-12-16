@@ -17,6 +17,7 @@ vi.mock("@neoread/api", () => ({
   },
 }));
 import { NavigationTree } from "./NavigationTree";
+import { clearNavigationCache } from "./navigation-state";
 let root: Root, host: HTMLDivElement;
 const go = vi.fn();
 const removeBookmark = vi.fn();
@@ -64,6 +65,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  clearNavigationCache();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

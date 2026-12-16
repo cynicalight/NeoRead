@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type {
   DocumentLocation,
   Message,
@@ -19,7 +20,8 @@ export function referenceLabel(
   location: DocumentLocation,
   toc: TOCItem[],
 ): string {
-  if (location.type === "pdf") return `第 ${location.page} 页`;
+  if (location.type === "pdf")
+    return t("第 {{page}} 页", { page: location.page });
   const find = (items: TOCItem[]): TOCItem | undefined => {
     for (const item of items) {
       if (
@@ -31,10 +33,10 @@ export function referenceLabel(
       if (child) return child;
     }
   };
-  return find(toc)?.label || "章节原文";
+  return find(toc)?.label || t("章节原文");
 }
 export function referenceCards(
-  message: Pick<Message, "references" | "context">,
+  message: Pick<Message, "references" | "context" | "attachments">,
   toc: TOCItem[],
 ): ReferenceCard[] {
   const refs = message.references || [];
@@ -43,11 +45,14 @@ export function referenceCards(
       ...card(
         ref.text,
         index,
-        `${ref.sourceId ? `[${ref.sourceId}] · ` : ""}${referenceLabel(ref.location, toc)}${ref.kind === "section" ? "" : " · 重点句"}`,
+        `${ref.sourceId ? `[${ref.sourceId}] · ` : ""}${referenceLabel(ref.location, toc)}${ref.kind === "section" ? "" : t(" · 重点句")}`,
         ref.location,
       ),
       sourceId: ref.sourceId ?? ref.blockId,
     }));
+  // Local file text belongs to the model context, not the open book.
+  if (message.attachments?.some((item) => item.id.startsWith("local-")))
+    return [];
   // Older conversations stored only the raw context. Keep excerpts searchable;
   // never assign today's reading position to historical text.
   const parts: string[] = [];
@@ -64,7 +69,9 @@ export function referenceCards(
     }
     if (part.trim()) parts.push(part.trim());
   }
-  return parts.map((text, i) => card(text, i, `原文条目 ${i + 1}`));
+  return parts.map((text, i) =>
+    card(text, i, t("原文条目 {{n}}", { n: i + 1 })),
+  );
 }
 function card(
   text: string,

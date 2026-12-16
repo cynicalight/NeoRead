@@ -165,7 +165,7 @@ type ChatStreamEvent =
     }
   | { event: "delta"; data: { text: string } }
   | { event: "fallback"; data: { message: string } }
-  | { event: "error"; data: { error: string } }
+  | { event: "error"; data: { error: string; kind?: string } }
   | { event: "done"; data: { ok: true } };
 ```
 
@@ -177,6 +177,8 @@ type ChatStreamEvent =
 | `fallback` | 主 Agent 未输出文字便失败，已切换到通过能力测试的备用 API。 | 可以显示提示；不要将提示写入回答正文。                 |
 | `error`    | 本次请求失败。流建立后 HTTP 仍然为 200。                    | 结束生成状态，显示错误；不要继续等待 `done`。          |
 | `done`     | 完整回答已经成功保存到后端数据库。                          | 将本次请求标记完成，读取消息列表与已保存记录对齐。     |
+
+`error.kind` 是可选的错误分类。例如 `content_policy` 表示模型明确因安全策略拒答；前端仍使用 `error.error` 显示说明。
 
 `delta.text` 是原始回答文本，可能包含 Markdown。它不是累计全文，不保证是一个 token、一个字、一句话或完整的 Markdown 节点。后台不会把推理内容、工具输出、CLI 日志或重复的最终全文放入 `delta`。目前没有 message ID、序号、usage、心跳或断点续传事件。
 
@@ -333,3 +335,13 @@ Work 按流中顺序交错显示提供方可见的思考、普通过程说明和
 ChatRun新增可选resumable。POST `/api/documents/{id}/chat-sessions/{session}/runs/{run}/continue` 无需重新提供问题正文，成功返回202 ChatRun；沿用原run ID及问题ID，不能并发继续或跨 API 配置、模型配置、文档版本和后续问题恢复。该恢复尝试重新开始事件序列，客户端明确继续时清理未完成文本并保留已完成工具，之后按同run事件流接收。普通断线重连不重置序列，核对并跳过完整重放前缀。
 
 worker的checkpoint/ACK是Go与Pi之间的私有协议，不直接出现在UI事件或公共ChatRun中。保存确认失败禁止下一次模型或工具调用；工具执行中恢复点不可继续，避免重跑状态不明的工具。模型连接失败自动恢复仍使用Pi自身的会话重试与压缩机制。
+
+## 工作台会话
+
+工作台可用 `/api/chat-sessions` 创建不绑定当前文档的本地会话；每轮可限制到选定书库或文档。它沿用应用已配置的模型和联网设置，不依赖额外账号。`library_list` 和 `library_show` 还返回 `importedAt`（UTC 入库时间），与书目日期 `date` 分开。
+
+工作台支持本地定时任务和报告产出。定时任务用只读工作区执行。成功提交的 Markdown 报告可在产出视图中修改；工作区文件产出在交付前核对源文件，失败或取消不发布。
+
+运行中可用原输入框提交补充指令；`run_instruction` 事件回报排队、已应用或未应用，不改变原问题或开启第二轮。重建模型上下文时包含已应用的补充指令，未送达的不重放。工作台会话可分叉或归档。
+
+`library_folders` 按本轮范围查看目录及文档数量，包括整个书库范围内已保存的空目录。手动工作台对话可用 `library_plan_folder_changes` 拟定新建目录和批量归类。先选用合适的已有目录；只有明确要求或没有合适目录才新建。方案随完成的回答保存，只有用户在界面确认后才按原清单整批写入；默认不移除其他目录归属，目录或文档状态已变化时不写入。

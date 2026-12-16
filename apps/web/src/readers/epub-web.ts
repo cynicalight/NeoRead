@@ -31,6 +31,7 @@ import type {
 import { toast } from "sonner";
 import { openExternalLink } from "../reading-links";
 import { sourceFont } from "../appearance";
+import { epubTOC } from "../navigation-model";
 import { defaultTheme } from "@neoread/core";
 import { isSelectionToolbar, selectionAnchor } from "./selection-anchor";
 import { sentenceBounds } from "./sentence-selection";
@@ -42,6 +43,7 @@ import {
 } from "./epub-web-location";
 import { EPUBBlockOverlay, epubBlockRect } from "./epub-block-focus";
 import "./epub-web.css";
+import { t } from "../i18n";
 
 let sequence = 0;
 const focusRule = "background-color: #3b82f666; color: inherit";
@@ -89,6 +91,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private followOperation = 0;
   private restoring = false;
   private anchor?: { node: HTMLElement; top: number; range?: Range };
+  // A navigation target stays where the jump placed it while the chapters and
+  // images around it load and change height, until something else scrolls.
+  private pin?: { node: HTMLElement; top: number; scroll: number };
   private unresolved = "";
   private disposed = false;
   private opening = true;
@@ -102,7 +107,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   ) {
     container.classList.add("epub-web-reader");
     container.tabIndex = 0;
-    container.setAttribute("aria-label", "EPUB 正文");
+    container.setAttribute("aria-label", t("EPUB 正文"));
     document.head.append(this.style);
     this.blockOverlay = new EPUBBlockOverlay(
       container,
@@ -137,6 +142,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
           if (name === "pointerdown") this.selecting = true;
           if (name === "wheel") this.clearSelection();
           this.interacted = true;
+          this.pin = undefined;
           this.events.epubInteraction?.();
         },
         {
@@ -250,7 +256,10 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       const node = document.createElement("section");
       node.className = "epub-web-chapter";
       node.dataset.chapter = info.href;
-      node.setAttribute("aria-label", info.title || `第 ${info.index + 1} 章`);
+      node.setAttribute(
+        "aria-label",
+        info.title || t("第 {{number}} 章", { number: info.index + 1 }),
+      );
       node.style.height = `${this.estimate(info)}px`;
       node.setAttribute("aria-busy", "true");
       this.container.append(node);
@@ -261,7 +270,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
         loaded: false,
       };
     });
-    if (!this.chapters.length) throw new Error("这本 EPUB 没有可阅读的章节");
+    if (!this.chapters.length) throw new Error(t("这本 EPUB 没有可阅读的章节"));
     const initial =
       doc.progress?.type === "epub"
         ? doc.progress
@@ -414,6 +423,21 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   private rememberAnchor() {
     if (this.restoring || !this.container.clientHeight) return;
     const top = this.container.getBoundingClientRect().top;
+    // Layout can shift in the same frame as the scroll event, before the
+    // resize observer runs. Restore the pin to its place instead of measuring
+    // the shifted one; only a scroll from elsewhere releases it.
+    const pin = this.pin;
+    if (
+      pin?.node.isConnected &&
+      Math.abs(this.container.scrollTop - pin.scroll) <= 1
+    ) {
+      const delta = pin.node.getBoundingClientRect().top - pin.top;
+      if (Math.abs(delta) > 0.5) this.container.scrollTop += delta;
+      pin.scroll = this.container.scrollTop;
+      this.anchor = { node: pin.node, top: pin.top };
+      return;
+    }
+    this.pin = undefined;
     const nodes = Array.from(
       this.container.querySelectorAll<HTMLElement>("[data-epub-block]"),
     );
@@ -456,6 +480,8 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       (this.anchor.range?.getClientRects()[0]?.top ??
         this.anchor.node.getBoundingClientRect().top) - this.anchor.top;
     if (Math.abs(delta) > 0.5) this.container.scrollTop += delta;
+    if (this.pin?.node === this.anchor.node)
+      this.pin.scroll = this.container.scrollTop;
   }
   private onScroll = () => {
     cancelAnimationFrame(this.frame);
@@ -603,14 +629,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     );
   }
   async getTOC(): Promise<TOCItem[]> {
-    const map = (links: EPUBChapterLink[], prefix = ""): TOCItem[] =>
-      links.map((link, i) => ({
-        id: `${prefix}${i}`,
-        label: link.title || `第 ${i + 1} 章`,
-        location: { type: "epub", href: link.href },
-        children: map(link.children ?? [], `${prefix}${i}-`),
-      }));
-    return map(this.toc.length ? this.toc : this.chapters.map((c) => c.info));
+    return epubTOC(
+      this.toc.length ? this.toc : this.chapters.map((c) => c.info),
+    );
   }
   getLocation() {
     return this.location;
@@ -619,10 +640,11 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     this.cancelBlockFocus();
     if (location.type !== "epub" || this.disposed) return;
     const chapter = this.chapter(location.href);
-    if (!chapter) throw new Error("该章节不属于当前书籍");
+    if (!chapter) throw new Error(t("该章节不属于当前书籍"));
     const revision = ++this.navigation;
     this.clearSelection();
     this.restoring = true;
+    this.pin = undefined;
     try {
       await this.load(chapter);
       if (this.disposed || revision !== this.navigation) return;
@@ -688,8 +710,10 @@ export class EPUBReaderAdapter implements ReaderAdapter {
         !slices.length &&
         (location.unresolved || location.blockId || location.quote)
       )
-        throw new Error("未能唯一定位这段原文，笔记已保留。请使用书内搜索。");
-      if (fragment && !target) throw new Error("未能定位此目录条目");
+        throw new Error(
+          t("未能唯一定位这段原文，笔记已保留。请使用书内搜索。"),
+        );
+      if (fragment && !target) throw new Error(t("未能定位此目录条目"));
       const fragmentNode =
         target &&
         (target.closest<HTMLElement>("[data-epub-block]") ??
@@ -720,6 +744,14 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       if (!slices.length && !target && progression)
         this.container.scrollTop +=
           chapter.node.getBoundingClientRect().height * progression;
+      else {
+        const node = element ?? target ?? chapter.node;
+        this.pin = {
+          node,
+          top: node.getBoundingClientRect().top,
+          scroll: this.container.scrollTop,
+        };
+      }
       const anchor =
         fragmentBlock ??
         slices[0]?.block ??
@@ -794,10 +826,12 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     return nodes.find((n) => n.getClientRects().length) ?? nodes[0];
   }
   async next() {
+    this.pin = undefined;
     this.container.scrollTop += this.container.clientHeight * 0.85;
     this.onScroll();
   }
   async previous() {
+    this.pin = undefined;
     this.container.scrollTop -= this.container.clientHeight * 0.85;
     this.onScroll();
   }
@@ -947,35 +981,40 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     );
   };
   private click = (event: MouseEvent) => {
+    // A click the reader handles itself also ends a pending image double-click.
+    if (!this.blockClick(event)) this.blockOverlay.claim();
+  };
+  /** Handles a reader click; whether it reached the block overlay. */
+  private blockClick(event: MouseEvent) {
     // Annotation cards sit in the reader's scroll pane and handle their own
     // input, links included.
     if (
       event.target instanceof Element &&
       event.target.closest("[data-annotation-preview]")
     )
-      return;
+      return false;
     const link =
       event.target instanceof Element ? event.target.closest("a") : null;
     if (link && this.container.contains(link)) {
       event.preventDefault();
       event.stopPropagation();
       const href = link.getAttribute("href");
-      if (!href) return;
+      if (!href) return false;
       if (/^(https?:|mailto:)/i.test(href)) {
         openExternalLink(href);
-        return;
+        return false;
       }
       if (!this.chapter(href)) {
-        toast.error("此链接未指向可阅读的章节");
-        return;
+        toast.error(t("此链接未指向可阅读的章节"));
+        return false;
       }
       this.events.internalLink?.(this.location);
       void this.goTo({ type: "epub", href }).catch((e) =>
         toast.error(e.message),
       );
-      return;
+      return false;
     }
-    if (window.getSelection()?.toString().trim()) return;
+    if (window.getSelection()?.toString().trim()) return false;
     const hits = this.marks.filter((mark) =>
       Array.from(mark.range.getClientRects()).some(
         (r) =>
@@ -998,8 +1037,10 @@ export class EPUBReaderAdapter implements ReaderAdapter {
         : null,
     );
     // Marked text opens its annotation; any other click focuses the block.
-    if (!hits.length) this.blockOverlay.click(event);
-  };
+    if (hits.length) return false;
+    this.blockOverlay.click(event);
+    return true;
+  }
   async highlight(annotations: Annotation[]) {
     this.annotations = annotations;
     this.paint();
@@ -1062,7 +1103,9 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     const key = [...new Set(unresolved)].sort().join(",");
     if (key && key !== this.unresolved)
       toast.error(
-        `${new Set(unresolved).size} 条批注暂时无法定位，已保留在笔记中。`,
+        t("{{count}} 条批注暂时无法定位，已保留在笔记中。", {
+          count: new Set(unresolved).size,
+        }),
       );
     this.unresolved = key;
   }
@@ -1198,6 +1241,7 @@ export class EPUBReaderAdapter implements ReaderAdapter {
   }
   async followBlock(anchor: ReadingAnchor) {
     const operation = ++this.followOperation;
+    this.pin = undefined;
     this.blockOverlay.cancel();
     const block = this.blocks.find((b) => b.id === anchor.blockId);
     const chapter = block && this.chapter(block.location.href);

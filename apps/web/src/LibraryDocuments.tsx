@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   BookOpen,
   FileText,
@@ -25,11 +26,17 @@ import { toggleDocumentSelection, trashWithUndo } from "./library-actions";
 import { BookCoverImage } from "./book-cover";
 import { BookMenuItems } from "./BookMenu";
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
+import { DocumentBatchBar } from "./DocumentBatchBar";
+import { CategoryDialog } from "./papers/CategoryDialog";
+import { addTags } from "./papers/actions";
+import { hasTag, paperCategories, paperTags } from "./papers/model";
+import { useBookUI } from "./papers/state";
 import { useClickIntent } from "./DetailSheet";
 import { useReaderStore } from "./store";
 import { displayTitleTranslation } from "./library";
 import { DOCUMENT_DRAG_TYPE } from "./LibrarySidebar";
 import { setPaperDragImage } from "./papers/paper-drag-image";
+import { t } from "./i18n";
 
 function BookTitleTranslation({ doc }: { doc: Document }) {
   const translated = displayTitleTranslation(doc);
@@ -56,6 +63,7 @@ export function LibraryDocuments({
   onEditingChange,
   activeId,
   onActivate,
+  batchContainer,
 }: {
   documents: Document[];
   libraryView: "grid" | "list";
@@ -74,6 +82,8 @@ export function LibraryDocuments({
   activeId?: string | null;
   /** Single click shows details and double click opens; without it, click opens. */
   onActivate?: (id: string | null) => void;
+  /** Hosts the floating batch capsule, as in the paper library; without it the bar sits inline. */
+  batchContainer?: HTMLElement | null;
 }) {
   const showAuthors = useReaderStore(
     (state) => state.libraryPreferences.papers?.showAuthors !== false,
@@ -84,7 +94,17 @@ export function LibraryDocuments({
   const overviewJobs = useOverviewJobs();
   const [selection, setSelection] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState(false);
-  const [exportDocument, setExportDocument] = useState<Document | null>(null);
+  const [exportDocuments, setExportDocuments] = useState<Document[] | null>(
+    null,
+  );
+  const [tagging, setTagging] = useState<string[] | null>(null);
+  const allDocuments = useReaderStore((state) => state.documents);
+  const bookPrefs = useReaderStore((state) => state.libraryPreferences.books);
+  const view = useBookUI((state) => state.view);
+  const category = view.startsWith("folder:") ? view.slice(7) : "";
+  const books = allDocuments.filter((doc) => doc.library === "books");
+  const categories = paperCategories(bookPrefs || {}, books);
+  const tags = paperTags(books);
   const clickIntent = useClickIntent(activeId);
   const pending = useRef(false);
   const dragImage = useRef<() => void>(undefined);
@@ -100,6 +120,7 @@ export function LibraryDocuments({
       anchor.current = null;
     }
   }, [selecting]);
+  const selectedDocs = documents.filter((d) => selected.has(d.id));
   const all = documents.length > 0 && selected.size === documents.length;
   const toggle = (id: string, range = false) => {
     setSelection(
@@ -130,9 +151,24 @@ export function LibraryDocuments({
     void trash([...selected]).then((result) => {
       if (result && !result.failed.length) changeEditing(false);
     });
+  const toggleButton = !onEditingChange && (
+    <Button
+      variant={selecting ? "secondary" : "ghost"}
+      size="icon-sm"
+      aria-label={selecting ? t("完成") : t("批量")}
+      title={selecting ? t("完成") : t("批量")}
+      aria-pressed={selecting}
+      onClick={() => changeEditing(!selecting)}
+    >
+      {selecting ? <Check /> : <CheckSquare />}
+    </Button>
+  );
+  const floating = !!onEditingChange && !!batchContainer;
+  const floatBar = (bar: React.ReactNode) =>
+    floating ? createPortal(bar, batchContainer) : bar;
   return (
     <section
-      aria-label="文档列表"
+      aria-label={t("文档列表")}
       onKeyDown={(e) => {
         if (
           (e.target as Element).closest(
@@ -155,66 +191,40 @@ export function LibraryDocuments({
         }
       }}
     >
-      {(!onEditingChange || selecting) && (
-        <div className="library-selection-bar">
-          {!onEditingChange && (
-            <Button
-              variant={selecting ? "secondary" : "ghost"}
-              size="icon-sm"
-              aria-label={selecting ? "完成" : "批量"}
-              title={selecting ? "完成" : "批量"}
-              aria-pressed={selecting}
-              onClick={() => changeEditing(!selecting)}
-            >
-              {selecting ? <Check /> : <CheckSquare />}
-            </Button>
-          )}
-          {selecting && (
-            <>
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={all}
-                  indeterminate={selected.size > 0 && !all}
-                  onCheckedChange={() =>
-                    setSelection(
-                      all ? new Set() : new Set(documents.map((d) => d.id)),
-                    )
-                  }
-                />
-                全选当前结果
-              </label>
-              <span className="text-sm text-muted-foreground" role="status">
-                已选 {selected.size} 份
-              </span>
-              {openDocuments && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!selected.size}
-                  onClick={() =>
-                    openDocuments(
-                      documents.filter((doc) => selected.has(doc.id)),
-                    )
-                  }
-                >
-                  <BookOpen />
-                  在标签页中打开
-                </Button>
-              )}
-              <Button
-                size="sm"
-                variant="destructive"
-                className="ml-auto"
-                disabled={!selected.size}
-                onClick={removeSelected}
-              >
-                <Trash2 />
-                移到回收站
-              </Button>
-            </>
-          )}
-        </div>
+      {!onEditingChange && !selecting && (
+        <div className="library-selection-bar">{toggleButton}</div>
       )}
+      {selecting &&
+        floatBar(
+          <DocumentBatchBar
+            className={floating ? "paper-batch-bar" : "library-selection-bar"}
+            leading={toggleButton}
+            docs={selectedDocs}
+            allChecked={all}
+            onToggleAll={() =>
+              setSelection(
+                all ? new Set() : new Set(documents.map((d) => d.id)),
+              )
+            }
+            countLabel={t("已选 {{count}} 份", { count: selected.size })}
+            categories={categories}
+            tags={tags}
+            category={category}
+            onOpen={
+              openDocuments &&
+              ((docs) => {
+                openDocuments(docs);
+                changeEditing(false);
+              })
+            }
+            onExport={setExportDocuments}
+            onNewCategory={(docs) =>
+              useBookUI.getState().setNaming(docs.map((d) => d.id))
+            }
+            onNewTag={(docs) => setTagging(docs.map((d) => d.id))}
+            onTrash={removeSelected}
+          />,
+        )}
       <div
         className={`book-grid ${libraryView === "list" ? "book-list" : ""}`}
         data-bilingual-titles={showBilingualTitles || undefined}
@@ -242,7 +252,7 @@ export function LibraryDocuments({
                   e.dataTransfer,
                   doc.title,
                   ids.length,
-                  "本书",
+                  t("本书"),
                 );
               }}
               onDragEnd={() => {
@@ -305,7 +315,7 @@ export function LibraryDocuments({
                 <div className="book-select" data-document-action>
                   <Checkbox
                     checked={selected.has(doc.id)}
-                    aria-label={`选择 ${doc.title}`}
+                    aria-label={t("选择 {{title}}", { title: doc.title })}
                     onCheckedChange={() => toggle(doc.id)}
                   />
                 </div>
@@ -316,8 +326,8 @@ export function LibraryDocuments({
                   title={doc.title}
                   aria-label={
                     onActivate
-                      ? `查看 ${doc.title} 的详情`
-                      : `打开 ${doc.title}`
+                      ? t("查看 {{title}} 的详情", { title: doc.title })
+                      : t("打开 {{title}}", { title: doc.title })
                   }
                   className={`book-cover cover-${i % 4}`}
                   onClick={onActivate ? undefined : () => openDocument(doc)}
@@ -387,7 +397,7 @@ export function LibraryDocuments({
                           .catch((e) => toast.error(e.message))
                       }
                     >
-                      分析文档
+                      {t("分析文档")}
                     </Button>
                   ))
                 )}
@@ -406,7 +416,7 @@ export function LibraryDocuments({
                   size="icon-xs"
                   variant="ghost"
                   data-document-action
-                  aria-label={doc.favorite ? "取消收藏" : "收藏文档"}
+                  aria-label={doc.favorite ? t("取消收藏") : t("收藏文档")}
                   onClick={() => void favorite(doc)}
                 >
                   <Star
@@ -425,8 +435,10 @@ export function LibraryDocuments({
               </div>
               <p className="book-status">
                 {doc.percentage > 0
-                  ? `已读 ${Math.round(doc.percentage * 100)}%`
-                  : "还未开始阅读"}
+                  ? t("已读 {{percent}}%", {
+                      percent: Math.round(doc.percentage * 100),
+                    })
+                  : t("还未开始阅读")}
                 <span>{(doc.size / 1024 / 1024).toFixed(1)} MB</span>
               </p>
             </ContextMenuTrigger>
@@ -438,25 +450,45 @@ export function LibraryDocuments({
                   overview: onOverview,
                   usage: onUsage,
                   move: onMove,
-                  export: setExportDocument,
+                  export: (doc) => setExportDocuments([doc]),
                   trash: (d) => void trash([d.id]),
                 }}
               />
               {selecting && selected.has(doc.id) && selected.size > 1 && (
                 <ContextMenuItem variant="destructive" onClick={removeSelected}>
                   <Trash2 />
-                  将所选 {selected.size} 份移到回收站
+                  {t("将所选 {{count}} 份移到回收站", { count: selected.size })}
                 </ContextMenuItem>
               )}
             </ContextMenuContent>
           </ContextMenu>
         ))}
       </div>
-      {exportDocument && (
+      {exportDocuments && (
         <ExportDocumentDialog
-          key={exportDocument.id}
-          documents={[exportDocument]}
-          onClose={() => setExportDocument(null)}
+          key={exportDocuments.map((doc) => doc.id).join()}
+          documents={exportDocuments}
+          onClose={() => setExportDocuments(null)}
+        />
+      )}
+      {tagging && (
+        <CategoryDialog
+          kind="tag"
+          itemLabel={t("本图书")}
+          count={tagging.length}
+          suggestions={tags.filter((tag) =>
+            documents.some(
+              (doc) => tagging.includes(doc.id) && !hasTag(doc, tag),
+            ),
+          )}
+          onClose={() => setTagging(null)}
+          onSave={async (names) => {
+            await addTags(
+              documents.filter((d) => tagging.includes(d.id)),
+              names,
+            );
+            return true;
+          }}
         />
       )}
     </section>

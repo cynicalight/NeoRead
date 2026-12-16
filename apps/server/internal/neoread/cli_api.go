@@ -255,6 +255,7 @@ type librarySearchCoverage struct {
 	Failed      int            `json:"failed"`
 	Reasons     map[string]int `json:"failureCounts,omitempty"`
 	lastFailure error
+	matched     int
 }
 
 // searchLibrary scans the text of every document in reading order. Documents
@@ -295,6 +296,9 @@ func (s *Server) searchLibrary(ctx context.Context, docs []Document, terms []str
 			for _, side := range []struct{ name, text string }{{"source", b.Text}, {"translation", b.Translation}} {
 				if side.text == "" || !matchesAll(side.text, terms) {
 					continue
+				}
+				if coverage != nil {
+					coverage.matched++
 				}
 				if offset > 0 {
 					offset--

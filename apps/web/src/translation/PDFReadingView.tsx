@@ -37,7 +37,6 @@ import type {
 import { defaultTheme, isPDFPageDecoration } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
-import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import {
   Tooltip,
   TooltipContent,
@@ -63,6 +62,10 @@ import { flashReflowReference } from "./reflow-reference";
 import { copyText } from "../chat/clipboard";
 import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
+import {
+  clearDoubleClickSelection,
+  ImageDoubleClick,
+} from "../readers/image-double-click";
 import { blockImageCache } from "./block-images";
 import { useSentenceMarks } from "./useSentenceMarks";
 import { usePdfTranslationEmphasis } from "./usePdfTranslationEmphasis";
@@ -94,7 +97,9 @@ import { originalAssets, paragraphTools } from "./paragraph-tools";
 import type { BlockTool } from "../BlockActions";
 import { useStableHandlers } from "./useStableHandlers";
 
-import type { ReadingMode } from "./reading-mode";
+import { availableReadingModes, type ReadingMode } from "./reading-mode";
+import { ReadingModeTabs } from "./ReadingModeTabs";
+import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
 const noTranslations: TranslationBlock[] = [];
@@ -181,6 +186,7 @@ export function PDFReadingView({
   const [engine, setEngine] = useState<ReaderAdapter>();
   const [focusedBlock, setFocusedBlock] = useState<string>();
   const deferredFocus = useMemo(() => new DeferredBlockFocus(), []);
+  const imageClicks = useMemo(() => new ImageDoubleClick(), []);
   useEffect(() => {
     const cancel = () => deferredFocus.cancel();
     document.addEventListener("pointerdown", cancel, true);
@@ -803,7 +809,10 @@ export function PDFReadingView({
     try {
       if (label.startsWith("figure:")) {
         const block = figureTarget(blocks, label.slice(7));
-        if (!block) throw new Error(`未找到图 ${label.slice(7)} 的位置`);
+        if (!block)
+          throw new Error(
+            t("未找到图 {{label}} 的位置", { label: label.slice(7) }),
+          );
         if (facade.current) events.internalLink?.(facade.current.getLocation());
         focusBlock(block, "translation");
         return;
@@ -811,7 +820,8 @@ export function PDFReadingView({
       const target =
         (await engine?.resolveCitation?.(blockId, label)) ??
         numberedReference(blocks, label);
-      if (!target) throw new Error(`未找到参考论文 [${label}] 的位置`);
+      if (!target)
+        throw new Error(t("未找到参考论文 [{{label}}] 的位置", { label }));
       if (facade.current) events.internalLink?.(facade.current.getLocation());
       await go(target);
     } catch (e) {
@@ -1033,7 +1043,8 @@ export function PDFReadingView({
           // Keep the usual fit-width path when there was no source snapshot.
           events.zoom?.("width");
           await engine.setTheme({ ...state.current.theme, zoom: "width" });
-          if (cancelled || operation !== explicitFocus.current.operation) return;
+          if (cancelled || operation !== explicitFocus.current.operation)
+            return;
         }
       }
       if (anchor && !blocks.some((block) => block.id === anchor.blockId))
@@ -1077,7 +1088,9 @@ export function PDFReadingView({
         frame = requestAnimationFrame(() => {
           if (cancelled) return;
           if (restoringSource) sourceReturnOperation.current = undefined;
-          if ((sourceOperation ?? operation) === explicitFocus.current.operation)
+          if (
+            (sourceOperation ?? operation) === explicitFocus.current.operation
+          )
             apply();
           else if (restoringSource && sourceView.current) {
             engine.discardSourceZoom?.();
@@ -1303,7 +1316,7 @@ export function PDFReadingView({
           <Button
             variant={syncEnabled ? "default" : "outline"}
             size="icon-sm"
-            aria-label={syncEnabled ? "关闭同步滚动" : "开启同步滚动"}
+            aria-label={syncEnabled ? t("关闭同步滚动") : t("开启同步滚动")}
             aria-pressed={syncEnabled}
             disabled={reflow}
             onClick={toggleSync}
@@ -1313,7 +1326,7 @@ export function PDFReadingView({
         <Crosshair />
       </TooltipTrigger>
       <TooltipContent>
-        {syncEnabled ? "关闭同步滚动" : "开启同步滚动"}
+        {syncEnabled ? t("关闭同步滚动") : t("开启同步滚动")}
       </TooltipContent>
     </Tooltip>
   );
@@ -1366,7 +1379,7 @@ export function PDFReadingView({
               bookChapter.toPage,
               retranslate,
             );
-            if (result.parsing) toast("正在识别本章，完成后开始翻译");
+            if (result.parsing) toast(t("正在识别本章，完成后开始翻译"));
           }}
           onChange={refreshChapter}
         />
@@ -1378,23 +1391,12 @@ export function PDFReadingView({
           showTranslation={!sourceOnly && !nativeLanguage}
         />
       )}
-      <Tabs
+      <ReadingModeTabs
         value={readingMode}
-        onValueChange={(value) => changeMode(value as ReadingMode)}
-      >
-        <TabsList>
-          <TabsTrigger value="source">原文</TabsTrigger>
-          {!nativeLanguage && (
-            <TabsTrigger value="parallel" data-tour="parallel-mode">
-              对照
-            </TabsTrigger>
-          )}
-          <TabsTrigger value="reflow">重排</TabsTrigger>
-          {!nativeLanguage && (
-            <TabsTrigger value="translation">译文</TabsTrigger>
-          )}
-        </TabsList>
-      </Tabs>
+        modes={availableReadingModes("pdf", nativeLanguage)}
+        iconOnly={theme.readingModeIconsOnly !== false}
+        onChange={changeMode}
+      />
     </div>
   );
   // Rows are memoized; their handlers must keep one identity across renders.
@@ -1410,10 +1412,28 @@ export function PDFReadingView({
     click: (event: ReactMouseEvent<HTMLElement>, block: PDFBlock) => {
       const pressed = pressedBlock.current;
       pressedBlock.current = undefined;
+      const control = (event.target as Element).closest(
+        "a, button, input, textarea, select, [role=button], [contenteditable=true]",
+      );
+      // A quick second click on an image opens the original instead.
+      const plain =
+        !control &&
+        pressed?.id === block.id &&
+        Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= 5;
+      const opened = control
+        ? imageClicks.cancel()
+        : imageClicks.click(event, plain && block.image ? block.id : undefined);
+      const image = opened && blocks.find((b) => b.id === opened);
+      if (image) {
+        // The pane's own click would also open an annotation under the pointer.
+        event.stopPropagation();
+        deferredFocus.cancel();
+        clearDoubleClickSelection();
+        events.blockAction?.(image, "preview");
+        return;
+      }
       if (
-        (event.target as Element).closest(
-          "a, button, input, textarea, select, [role=button], [contenteditable=true]",
-        ) ||
+        control ||
         window.getSelection()?.toString().trim() ||
         (event.detail > 0 &&
           (!pressed ||
@@ -1601,7 +1621,7 @@ export function PDFReadingView({
               className="translation-document"
               ref={pane}
               tabIndex={0}
-              aria-label={sourceOnly ? "PDF 原文" : "论文译文"}
+              aria-label={sourceOnly ? t("PDF 原文") : t("论文译文")}
               onScroll={(event) => {
                 measureTranslationPage(event.currentTarget);
                 hover("translation");
@@ -1634,6 +1654,7 @@ export function PDFReadingView({
               }}
               onPointerUp={translatedSelection}
               onDoubleClick={(event) => {
+                if (imageClicks.opens(event.nativeEvent)) return;
                 // Select the translated sentence; untranslated text falls
                 // back to the sentence around the word.
                 const target = event.target as Element;
@@ -1682,8 +1703,8 @@ export function PDFReadingView({
               {!visibleBlocks.length && (
                 <p role="status">
                   {doc.library === "books" && !reflow
-                    ? "还没有译文，点上方按钮开始翻译。"
-                    : "正在识别正文，完成后会显示在这里。"}
+                    ? t("还没有译文，点上方按钮开始翻译。")
+                    : t("正在识别正文，完成后会显示在这里。")}
                 </p>
               )}
               {visibleBlocks.map((block) => (
@@ -1755,7 +1776,7 @@ export function PDFReadingView({
                   changeMode("parallel");
                 }}
               >
-                进入双栏对照
+                {t("进入双栏对照")}
               </Button>
             </>
           )}
@@ -1848,8 +1869,8 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       {annotated && (
         <span
           className="translation-note-indicator"
-          title="此段有批注"
-          aria-label="此段有批注"
+          title={t("此段有批注")}
+          aria-label={t("此段有批注")}
         />
       )}
       {figureNotes && (

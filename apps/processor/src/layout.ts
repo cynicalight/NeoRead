@@ -300,6 +300,28 @@ function spacedStarts(lines: TextSpan[][], height: number) {
   const count = wide.filter(Boolean).length;
   return count && count * 2 < gaps.length ? [true, ...wide] : undefined;
 }
+/**
+ * The height of body text: the median over the width spans cover, not over
+ * spans. PDF.js returns prose in long runs but an inline formula's scripts
+ * glyph by glyph, so in a formula-dense line most spans can be scripts. A
+ * median over spans then takes the script height as body and the scripts lose
+ * their place. Script glyphs are also narrower than body glyphs.
+ */
+function bodyHeight(spans: TextSpan[]) {
+  const sized = spans
+    .map((s) => ({
+      height: s.bounds.height,
+      width: Math.max(s.bounds.width, 1e-6),
+    }))
+    .sort((a, b) => a.height - b.height);
+  const total = sized.reduce((sum, s) => sum + s.width, 0);
+  let seen = 0;
+  for (const s of sized) {
+    seen += s.width;
+    if (seen * 2 > total) return s.height;
+  }
+  return 0;
+}
 const sameLine = (a: TextSpan, b: TextSpan) =>
   Math.abs(a.bounds.y - b.bounds.y) <
   Math.min(a.bounds.height, b.bounds.height) * 0.45;
@@ -310,8 +332,7 @@ const sameLine = (a: TextSpan, b: TextSpan) =>
  * end of the line.
  */
 function readingLines(spans: TextSpan[]): TextSpan[][] {
-  const heights = spans.map((s) => s.bounds.height).sort((a, b) => a - b);
-  const body = heights[Math.floor(heights.length / 2)] ?? 0;
+  const body = bodyHeight(spans);
   const small = (s: TextSpan) => s.bounds.height < body * 0.85;
   // PDF content streams can list columns out of order. Sort only inside one
   // detected region.
@@ -398,11 +419,7 @@ function splitEnclosing(line: TextSpan[]) {
  * form that the PDF text layer matches.
  */
 function scriptText(lines: TextSpan[][]) {
-  const heights = lines
-    .flat()
-    .map((s) => s.bounds.height)
-    .sort((a, b) => a - b);
-  const body = heights[Math.floor(heights.length / 2)] ?? 0;
+  const body = bodyHeight(lines.flat());
   const small = (s: TextSpan) => s.bounds.height < body * 0.85;
   const centre = (s: TextSpan) => s.bounds.y + s.bounds.height / 2;
   return lines
@@ -770,7 +787,7 @@ function mergeFigurePanels(regions: Region[], captions: Box[]) {
       (r) => intersection(r.bounds, box) > 0.1 * area(r.bounds),
     );
   };
-  for (let joined = true; joined; ) {
+  for (let joined = true; joined;) {
     joined = false;
     search: for (const a of figures)
       for (const b of figures) {
@@ -819,7 +836,7 @@ export function readingRegions(
     )
       return;
     let box = caption.bounds;
-    for (let grown = true; grown; ) {
+    for (let grown = true; grown;) {
       grown = false;
       kept.forEach((r, j) => {
         const b = r.bounds;
@@ -993,10 +1010,9 @@ export function readingRegions(
   }
   const composed = attachFormulaNumbers(
     orderPageBlocks(
-      [
-        ...entries.filter((r) => !consumed.has(r)),
-        ...merged,
-      ].sort((a, b) => a.order - b.order),
+      [...entries.filter((r) => !consumed.has(r)), ...merged].sort(
+        (a, b) => a.order - b.order,
+      ),
     ),
     spans,
   );

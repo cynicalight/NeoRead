@@ -14,6 +14,7 @@ import {
   closeKeptSession,
   modelFetchScope,
   AgentRunError,
+  type AgentSteering,
   type AgentRequest,
   type ToolResult,
 } from "./runtime";
@@ -135,14 +136,15 @@ function runAccountOperation(
   );
 }
 
+type RunControl =
+  | { type: "steer"; id: string; text: string }
+  | { type: "checkpointAck"; id: string; error?: string }
+  | { type: "toolResult"; id: string; content: ToolResult["content"] }
+  | { type: "cancel" };
+
 type Run = {
   id: string;
-  receive: (message: {
-    type: string;
-    id: string;
-    error?: boolean;
-    content: ToolResult["content"];
-  }) => void;
+  receive: (message: RunControl) => void;
   cancel: () => void;
   done: Promise<void>;
 };
@@ -162,6 +164,7 @@ function startAgent(
     { resolve: () => void; reject: (error: Error) => void }
   >();
   let checkpointCounter = 0;
+  const steering: AgentSteering = {};
   const send = sender(input.runId);
   const cancel = () => {
     controller.abort();
@@ -343,6 +346,7 @@ function startAgent(
           diagnostics,
           workDir,
           work,
+          steering,
         ),
       );
       return { type: "complete", ...result };
@@ -368,7 +372,13 @@ function startAgent(
     cancel,
     done,
     receive(message) {
-      if (message.type === "checkpointAck") {
+      if (message.type === "steer") {
+        if (!message.text.trim() || !steering.receive) {
+          send({ type: "steer", id: message.id, status: "not-applied" });
+        } else {
+          steering.receive(message.id, message.text);
+        }
+      } else if (message.type === "checkpointAck") {
         const ack = checkpointAcks.get(message.id);
         if (!ack) throw new Error("进度确认编号不匹配");
         checkpointAcks.delete(message.id);
@@ -413,7 +423,14 @@ lines.on("line", (line) => {
   if (closing) return;
   try {
     const message = JSON.parse(line);
-    if (active) {
+    if (message.type === "steer") {
+      // A late instruction must not settle or terminate a newer resident run.
+      if (active && message.runId === active.id) {
+        if (typeof message.id !== "string" || !message.id || typeof message.text !== "string")
+          throw new Error("无效的补充指令");
+        active.receive(message);
+      }
+    } else if (active) {
       if (message.runId !== active.id) throw new Error("运行编号不匹配");
       active.receive(message);
     } else if (!account && message.type === "start") {
