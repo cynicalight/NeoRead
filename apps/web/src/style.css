@@ -1750,20 +1750,25 @@ body[data-resizing] .library-sidebar {
   color: var(--muted-foreground);
   font-size: 11px;
   line-height: 1;
-  opacity: 0;
+  --action-opacity: 0;
   pointer-events: none;
+}
+/* Keep opted-in turn totals readable while the buttons wait for hover. */
+.chat-message-actions:not([data-usage]),
+.chat-message-actions[data-usage] > button {
+  opacity: var(--action-opacity);
   transition: opacity 150ms ease;
 }
 .chat-message.assistant:hover .chat-message-actions,
 .chat-message.assistant:focus-within .chat-message-actions,
 .chat-message-actions[data-copied],
 .chat-message-actions[data-status] {
-  opacity: 1;
+  --action-opacity: 1;
   pointer-events: auto;
 }
 @media (hover: none) {
   .chat-message-actions {
-    opacity: 1;
+    --action-opacity: 1;
     pointer-events: auto;
   }
 }
@@ -1771,7 +1776,7 @@ body[data-resizing] .library-sidebar {
 @media (hover: hover) {
   .chat-message.assistant
     .chat-message-actions[data-dismissed]:not([data-status]) {
-    opacity: 0;
+    --action-opacity: 0;
     pointer-events: none;
   }
 }
@@ -1806,6 +1811,7 @@ body[data-resizing] .library-sidebar {
   .paper-column-resizer::after,
   .paper-detail-resizer::after,
   .chat-message-actions,
+  .chat-message-actions[data-usage] > button,
   .chat-copy-button,
   .chat-annotate-button {
     transition: none;
@@ -1836,7 +1842,7 @@ body[data-resizing] .library-sidebar {
   background: var(--muted);
 }
 .chat-message.user > .chat-message-actions {
-  opacity: 1;
+  --action-opacity: 1;
   pointer-events: auto;
   padding-bottom: 0;
   font-variant-numeric: tabular-nums;

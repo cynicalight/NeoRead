@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import type { ChatRun, ChatRunInstruction, Message } from "@neoread/core";
 import { AssistantPanel } from "./AssistantPanel";
+import { useReaderStore } from "../store";
 import {
   ChatSession,
   type ChatInput,
@@ -1044,6 +1045,69 @@ it("adds no empty answer row for a settled turn without output", async () => {
     "later",
     "later-answer",
   ]);
+});
+
+it("toggles saved totals per answer without inventing missing usage", async () => {
+  const previous = useReaderStore.getState().theme;
+  const answer = (id: string, totalTokens?: number): Message => ({
+    id,
+    documentId: "doc",
+    role: "assistant",
+    content: id,
+    createdAt: "2026-12-01T10:00:00Z",
+    usage: totalTokens
+      ? {
+          inputTokens: totalTokens - 5,
+          outputTokens: 5,
+          totalTokens,
+          cachedInputTokens: 10,
+          cacheWriteInputTokens: null,
+          reasoningOutputTokens: null,
+        }
+      : undefined,
+  });
+  session = new ChatSession("doc", {
+    messages: async () => [
+      answer("one", 123),
+      answer("old"),
+      answer("two", 456),
+    ],
+    stream: vi.fn(),
+  });
+  await session.load();
+  const footer = (id: string) =>
+    host.querySelector(`[data-message-id="${id}"] .chat-message-actions`)!;
+  try {
+    await act(async () =>
+      root.render(
+        <AssistantPanel
+          session={session}
+          empty={null}
+          extras={() => null}
+          references={() => null}
+          onRegenerate={() => {}}
+        />,
+      ),
+    );
+    expect(host.textContent).not.toContain("tokens");
+    const setUsage = (showAgentTokenUsage: boolean) =>
+      act(async () =>
+        useReaderStore.getState().setTheme({ showAgentTokenUsage }),
+      );
+    await setUsage(true);
+    expect(footer("one").textContent).toContain(" · 123 tokens");
+    expect(footer("two").textContent).toContain(" · 456 tokens");
+    expect(footer("old").textContent).toBe(
+      footer("old").querySelector("time")!.textContent,
+    );
+    await setUsage(false);
+    expect(host.textContent).not.toContain("tokens");
+    expect(footer("one").textContent).toBe(
+      footer("one").querySelector("time")!.textContent,
+    );
+  } finally {
+    await act(async () => useReaderStore.setState({ theme: previous }));
+  }
 });
 
 it("shows old and new questions' and answers' times in one format", async () => {

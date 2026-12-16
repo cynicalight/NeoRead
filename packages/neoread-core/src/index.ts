@@ -486,6 +486,7 @@ export interface ReaderTheme {
   /** AI conversation font: "sans-serif" keeps the interface font. */
   assistantFontFamily?: string;
   assistantFontWeight?: "normal" | "bold";
+  showAgentTokenUsage?: boolean;
   /** "sans-serif", "serif" or an installed font family name. */
   translationFontFamily?: string;
   linkTranslationAnnotations?: boolean;
@@ -588,6 +589,7 @@ export const defaultTheme: ReaderTheme = {
   assistantFontScale: 1,
   assistantFontFamily: "sans-serif",
   assistantFontWeight: "normal",
+  showAgentTokenUsage: false,
   translationFontFamily: "serif",
   translationFontWeight: "bold",
   linkTranslationAnnotations: true,
