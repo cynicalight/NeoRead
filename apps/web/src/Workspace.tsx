@@ -44,6 +44,7 @@ import {
   ListTree,
   Search,
   BookmarkPlus,
+  Volume2,
   Sparkles,
   Settings2,
   Underline,
@@ -73,6 +74,7 @@ import {
   type TOCItem,
   type SearchResult,
   type ReaderTheme,
+  type SpeechProgress,
   type Processing,
   type PDFBlock,
   type PDFBlockAction,
@@ -132,6 +134,8 @@ import { readingContext } from "./chat/reading-context";
 import { referenceLabel } from "./references";
 import { ReferenceNavigation } from "./reference-navigation";
 import { SelectionToolbar } from "./SelectionToolbar";
+import { ReadAloud, type ReadAloudHandle } from "./speech/ReadAloud";
+import { speechSelection } from "./speech/text";
 import { shownSelectionTools } from "./selection-tools";
 import { AnnotationToolbar, annotationLabels } from "./AnnotationToolbar";
 import { useAnnotationUndo } from "./useAnnotationUndo";
@@ -226,6 +230,28 @@ export function Workspace({
   const storedReadingMode = useReaderStore(
     (state) => state.theme.documentReadingModes?.[doc.id] ?? "source",
   );
+  const speechProgress = useReaderStore(
+    (state) => state.theme.documentSpeechProgress?.[doc.id],
+  );
+  const setSpeechProgress = (next: SpeechProgress) => {
+    const state = useReaderStore.getState();
+    const current = state.theme.documentSpeechProgress?.[doc.id];
+    if (
+      current?.page === next.page &&
+      current.side === next.side &&
+      current.blockId === next.blockId &&
+      current.sentence === next.sentence &&
+      current.skipMath === next.skipMath &&
+      current.layoutRevision === next.layoutRevision
+    )
+      return;
+    state.setTheme({
+      documentSpeechProgress: {
+        ...state.theme.documentSpeechProgress,
+        [doc.id]: next,
+      },
+    });
+  };
   const setReadingMode = (mode: ReadingMode) => {
     const state = useReaderStore.getState();
     state.setTheme({
@@ -240,7 +266,14 @@ export function Workspace({
     setTheme,
     onZoom,
   } = useDocumentTheme(sharedTheme, doc, active);
-  const [blocks, setBlocks] = useState<PDFBlock[]>([]);
+  const layoutRevision = processing?.layoutRevision ?? "";
+  const [blockLayout, setBlockLayout] = useState<{
+    blocks: PDFBlock[];
+    revision: string;
+  }>({ blocks: [], revision: "" });
+  const { blocks } = blockLayout;
+  const speechLayoutReady =
+    doc.type !== "pdf" || blockLayout.revision === layoutRevision;
   // A document in the reader's first language has nothing to compare with a
   // translation, so its translation-only modes stay out of reach.
   const nativeLanguage = useDocumentLanguage(doc, processing);
@@ -254,15 +287,47 @@ export function Workspace({
     readingMode === "source" &&
     documentTheme.sourceReflow === true;
   const reflow = readingMode === "reflow" || sourceReflow;
+  const [speechEnabled, setSpeechEnabled] = useState(false);
+  const [speechHost, setSpeechHost] = useState<HTMLDivElement | null>(null);
+  const [speechToggleHost, setSpeechToggleHost] =
+    useState<HTMLSpanElement | null>(null);
   const theme = useMemo(
     () => ({ ...documentTheme, textReflow: reflow }),
     [documentTheme, reflow],
   );
+  const readerThemeRef = useRef<ReaderTheme | undefined>(undefined);
+  const readerTheme = useMemo(() => {
+    const {
+      speechRate: _speechRate,
+      documentSpeechProgress: _speechProgress,
+      ...visual
+    } = theme;
+    const next: ReaderTheme = {
+      ...visual,
+      showSpeechButtons:
+        active &&
+        speechEnabled &&
+        speechLayoutReady &&
+        theme.showSpeechButtons !== false,
+    };
+    const previous = readerThemeRef.current;
+    if (previous) {
+      const keys = Object.keys(next) as (keyof ReaderTheme)[];
+      if (
+        keys.length === Object.keys(previous).length &&
+        keys.every((key) => Object.is(previous[key], next[key]))
+      )
+        return previous;
+    }
+    readerThemeRef.current = next;
+    return next;
+  }, [active, speechEnabled, speechLayoutReady, theme]);
   const assistantSize = theme.assistantFontScale ?? 1;
   const assistantFamily = theme.assistantFontFamily ?? "sans-serif";
   const linkTarget = useReaderStore((s) => s.linkTarget);
   const [annotationsLoaded, setAnnotationsLoaded] = useState(false);
   const [adapter, setAdapter] = useState<ReaderAdapter>();
+  const speech = useRef<ReadAloudHandle>(null);
   const [readingToolbar, setReadingToolbar] = useState<HTMLDivElement | null>(
     null,
   );
@@ -335,6 +400,9 @@ export function Workspace({
   const [translationSelection, setTranslationSelection] =
     useState<ReaderSelection | null>(null);
   const [selection, setSelection] = useState<ReaderSelection | null>(null);
+  useLayoutEffect(() => {
+    setSelection(null);
+  }, [layoutRevision]);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const navigation = useDocumentNavigation(doc.id);
   useEffect(() => loadNavigation(doc.id), [doc.id]);
@@ -693,7 +761,7 @@ export function Workspace({
     void api
       .blocks(doc.id)
       .then((value) => {
-        if (alive) setBlocks(value);
+        if (alive) setBlockLayout({ blocks: value, revision: layoutRevision });
       })
       .catch((e) => toast.error(e.message));
     return () => {
@@ -704,7 +772,7 @@ export function Workspace({
     doc.type,
     processing?.phase,
     processing?.status,
-    processing?.layoutRevision,
+    layoutRevision,
     // Book pages parsed in the background add blocks as they arrive.
     processing?.bookLayout?.pagesDone,
   ]);
@@ -1031,6 +1099,7 @@ export function Workspace({
   // a right click recaptures the selection, so match it by text, not identity.
   const contextToolbar = theme.selectionToolbarOnContextMenu === true;
   const selectionToolsShown = shownSelectionTools(theme);
+  if (!speechLayoutReady) selectionToolsShown.delete("readAloud");
   const selectionTranslateShown =
     selectionToolsShown.has("translate") && !sourceReflow && !nativeLanguage;
   const selectionToolCount =
@@ -1794,6 +1863,7 @@ export function Workspace({
         </Button>
       )}
       <div ref={setReadingToolbar} data-tour="reading-modes" />
+      <span ref={setSpeechToggleHost} className="contents" />
       <IconButton
         label={t("添加书签")}
         onClick={() => void annotate("bookmark")}
@@ -2094,6 +2164,32 @@ export function Workspace({
   );
   return (
     <div className="workspace">
+      <ReadAloud
+        ref={speech}
+        active={active}
+        toggleHost={speechToggleHost}
+        host={speechHost}
+        onEnabledChange={setSpeechEnabled}
+        view={sourceReflow ? "source-reflow" : readingMode}
+        layoutRevision={layoutRevision}
+        layoutReady={speechLayoutReady}
+        reader={doc.type === "pdf" ? adapter : undefined}
+        pdf={doc.type === "pdf"}
+        highlight={!reflow && readingMode !== "translation"}
+        page={location?.type === "pdf" ? location.page : 1}
+        skipMath={theme.skipSpeechMath !== false}
+        rate={theme.speechRate}
+        onRateChange={(speechRate) =>
+          useReaderStore.getState().setTheme({ speechRate })
+        }
+        progress={doc.type === "pdf" ? speechProgress : undefined}
+        onProgressChange={doc.type === "pdf" ? setSpeechProgress : undefined}
+        selection={
+          speechLayoutReady && selection
+            ? speechSelection(selection)
+            : undefined
+        }
+      />
       {tabsShown ? (
         <>
           {/* Background readers keep their controls mounted but out of layout,
@@ -2333,7 +2429,7 @@ export function Workspace({
                   onReadingModeChange={setReadingMode}
                   sidebarsOpen={{ left, right }}
                   document={doc}
-                  theme={theme}
+                  theme={readerTheme}
                   annotations={annotations}
                   blocks={blocks}
                   processing={processing}
@@ -2350,6 +2446,7 @@ export function Workspace({
                     zoom: onZoom,
                     location: saveLocation,
                     selection: selectText,
+                    readParagraph: (anchor) => speech.current?.read(anchor),
                     annotation: selectAnnotation,
                     annotationHover: (target) =>
                       setHoveredAnnotation((current) =>
@@ -2382,6 +2479,7 @@ export function Workspace({
                 onColor={chooseColor}
               />
             )}
+            <div ref={setSpeechHost} className="speech-host" />
             {!selection && annotationTarget && selectedAnnotation && (
               <AnnotationToolbar
                 annotation={selectedAnnotation}
@@ -2401,6 +2499,14 @@ export function Workspace({
 
             {toolbarAnchor && selection && selectionToolCount > 0 && (
               <SelectionToolbar anchor={toolbarAnchor} pane={readingPane}>
+                {selectionToolsShown.has("readAloud") && (
+                  <IconButton
+                    label={t("朗读选中内容")}
+                    onClick={() => speech.current?.read(speechSelection(selection))}
+                  >
+                    <Volume2 />
+                  </IconButton>
+                )}
                 {selectionToolsShown.has("highlight") && (
                   <ColorSwatches
                     action={t("高亮")}

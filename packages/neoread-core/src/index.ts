@@ -360,8 +360,7 @@ export interface Annotation {
 }
 /** Order of a paragraph, used when its block ID no longer exists. */
 export type AnnotationCardOrder =
-  | { chapter: number; block: number }
-  | { page: number; block: number };
+  { chapter: number; block: number } | { page: number; block: number };
 /** Where an always-shown note card sits; every field is optional. */
 export interface AnnotationCard {
   /** Resized box in card units, shared by every view; absent → fit text. */
@@ -426,6 +425,19 @@ export interface ReaderLayout {
   /** Parallel mode stacks source and translation top and bottom. */
   stacked: boolean;
 }
+/** Last continuous PDF read-aloud position for a document. */
+export interface SpeechProgress {
+  page: number;
+  side: "source" | "translation";
+  blockId?: string;
+  /** Zero-based sentence index within the starting block or unparsed page. */
+  sentence?: number;
+  /** Whether formula/symbol filtering was active when `sentence` was recorded. */
+  skipMath?: boolean;
+  /** Layout revision when `blockId`/`sentence` was recorded; mismatch restarts at the page start. */
+  layoutRevision?: string;
+}
+
 export interface ReaderTheme {
   /** Ordered open documents and the selected document; null selects the library. */
   readingSession?: { documentIds: string[]; activeId: string | null };
@@ -532,6 +544,12 @@ export interface ReaderTheme {
   annotationToolbarShown?: boolean;
   /** Edge of the reading area the floating annotation tool bar docks to. */
   annotationToolbarPosition?: AnnotationToolbarPosition;
+  skipSpeechMath?: boolean;
+  showSpeechButtons?: boolean;
+  /** Preferred read-aloud playback speed. */
+  speechRate?: number;
+  /** Last continuous PDF read-aloud position per document, restored when reopened. */
+  documentSpeechProgress?: Record<string, SpeechProgress>;
 }
 /** The text selection toolbar's tools, in toolbar order. */
 export const selectionTools = [
@@ -543,6 +561,7 @@ export const selectionTools = [
   "quote",
   "citeNote",
   "translate",
+  "readAloud",
 ] as const;
 export type SelectionTool = (typeof selectionTools)[number];
 export function validBrandColor(value: unknown): value is string {
@@ -651,7 +670,13 @@ export interface ReaderBlockTool {
   icon: unknown;
   run: () => void;
 }
+export interface SpeechAnchor {
+  side: "source" | "translation";
+  page: number;
+  blockId: string;
+}
 export interface ReaderEvents {
+  readParagraph?: (anchor: SpeechAnchor) => void;
   /** Show (or hide with null) a preview of an internal link's target. */
   linkPreview?: (preview: LinkPreview | null) => void;
   /** An internal link is about to move away from this location. */
@@ -701,6 +726,14 @@ export interface ReaderAdapter {
   open(document: Document): Promise<void>;
   getTOC(): Promise<TOCItem[]>;
   getPageCount?(): number;
+  getSpeechPage?(
+    page: number,
+    skipMath?: boolean,
+    side?: SpeechAnchor["side"],
+  ): Promise<{ blockId?: string; text: string }[]>;
+  /** Stable layout block IDs on a PDF page in reading order, regardless of translation status. */
+  getSpeechBlockOrder?(page: number): string[];
+  setSpeechParagraph?(anchor?: SpeechAnchor): void;
   getLocation(): DocumentLocation;
   goTo(location: DocumentLocation): Promise<void>;
   next(): Promise<void>;

@@ -96,6 +96,25 @@ it("clears the displayed selection after clicking blank PDF space", () => {
   expect(adapter.getSelection()).toBeNull();
   expect(changed).toHaveBeenLastCalledWith(null);
 });
+it("uses parsed OCR in reading order and omits page numbers and running headers for speech", async () => {
+  const bounds = { x: 0.1, y: 0.1, width: 0.3, height: 0.1 };
+  adapter.setBlocks([
+    { id: "head", label: "header", page: 1, bounds, text: "Journal" },
+    { id: "one", label: "text", page: 1, bounds, text: "第一段", ocr: true },
+    { id: "math", label: "display_formula", page: 1, bounds, text: "x+y" },
+    { id: "two", label: "text", page: 1, bounds, text: "第二段" },
+    { id: "foot", label: "number", page: 1, bounds, text: "1" },
+    { id: "three", label: "text", page: 2, bounds, text: "下一页" },
+  ]);
+  expect(await adapter.getSpeechPage(1)).toEqual([
+    { blockId: "one", text: "第一段" },
+    { blockId: "two", text: "第二段" },
+  ]);
+  expect(await adapter.getSpeechPage(1, false)).toContainEqual({
+    blockId: "math",
+    text: "x+y",
+  });
+});
 it("keeps unknown PDF language independent of the app language after viewer resets", async () => {
   const previousLanguage = document.documentElement.lang;
   document.documentElement.lang = "zh-CN";

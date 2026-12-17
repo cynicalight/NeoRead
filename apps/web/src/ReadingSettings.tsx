@@ -157,6 +157,24 @@ export function ReadingSettings({ open }: { open: boolean }) {
       >
         <h3 className="text-sm font-medium">{t("阅读界面")}</h3>
         <div className="flex items-center justify-between gap-4 text-sm">
+          <span>{t("朗读模式下显示 PDF 段首耳机")}</span>
+          <Switch
+            aria-label={t("朗读模式下显示 PDF 段首耳机")}
+            checked={theme.showSpeechButtons !== false}
+            onCheckedChange={(checked) =>
+              setTheme({ showSpeechButtons: checked })
+            }
+          />
+        </div>
+        <div className="flex items-center justify-between gap-4 text-sm">
+          <span>{t("朗读时跳过公式和特殊符号")}</span>
+          <Switch
+            aria-label={t("朗读时跳过公式和特殊符号")}
+            checked={theme.skipSpeechMath !== false}
+            onCheckedChange={(checked) => setTheme({ skipSpeechMath: checked })}
+          />
+        </div>
+        <div className="flex items-center justify-between gap-4 text-sm">
           <span>{t("点击段落聚焦")}</span>
           <Switch
             aria-label={t("点击段落聚焦")}

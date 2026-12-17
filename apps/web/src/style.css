@@ -1262,6 +1262,42 @@ body[data-resizing] .library-sidebar {
 .reading-pane {
   height: 100%;
   position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.reading-pane > :is(.pdf-reading, .epub-reading) {
+  flex: 1 1 0;
+}
+.speech-host {
+  flex: none;
+  max-height: 35%;
+  overflow: auto;
+  container-type: inline-size;
+}
+.speech-host:empty {
+  display: none;
+}
+.speech-controls {
+  -webkit-app-region: no-drag;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--background);
+  color: var(--foreground);
+}
+@container (max-width: 480px) {
+  .speech-controls .speech-provider {
+    display: none;
+  }
+}
+@container (max-width: 350px) {
+  .speech-controls .speech-action-label {
+    display: none;
+  }
 }
 .neoread-stage {
   position: absolute;
@@ -2420,6 +2456,46 @@ body[data-resizing] .library-sidebar {
 }
 .processing-progress[data-indeterminate] [data-slot="progress-indicator"] {
   width: 26%;
+}
+.pdf-speech-highlight {
+  position: absolute;
+  pointer-events: none;
+  z-index: 3;
+}
+.pdf-speech-highlight,
+.translation-document [data-speaking="translation"] .translation-complete,
+.translation-document
+  [data-speaking="source"]
+  :is(.reflow-source, .reflow-original) {
+  border-radius: 4px;
+  background-color: rgb(54 166 128 / 18%);
+  box-shadow: inset 3px 0 rgb(35 150 112 / 65%);
+}
+.pdf-speech-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+.speech-paragraph {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  pointer-events: auto;
+  user-select: none;
+  color: inherit;
+  opacity: 0.55;
+}
+.pdf-container .speech-paragraph {
+  color: #374151;
+}
+.pdf-container[data-theme="dark"] .speech-paragraph {
+  color: var(--pdf-dark-ink);
+}
+.speech-paragraph:is(:hover, :focus-visible) {
+  opacity: 1;
+  color: var(--primary);
+  background: var(--background);
 }
 .neoread-block-hover {
   position: absolute;
