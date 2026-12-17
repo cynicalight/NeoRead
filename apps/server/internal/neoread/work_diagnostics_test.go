@@ -62,15 +62,15 @@ func TestPiWorkerLogKeepsStderrAndMCPMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := filepath.Join(root, "fixture.mjs")
-	script := `import {createInterface} from 'node:readline';
+	script := piFixture + `import {createInterface} from 'node:readline';
 import {writeFileSync} from 'node:fs';
 const lines=createInterface({input:process.stdin});
-lines.once('line', line=>{
- const {input}=JSON.parse(line);
+onRPC(lines, (f)=>{
+ const {input}=f.params;
  process.stderr.write('[pi extension] load failed /Users/me/work/.pi/extensions/broken.ts: Error: extension-load Bearer sk-fixture-secret\n');
  process.stderr.write('[pi warning] MCP servers need attention:\n  local: failed: spawn ENOENT\n');
  writeFileSync('mcp.log', '2026-12-05T00:00:00.000Z [local] error mcp-server-message\n');
- process.stdout.write(JSON.stringify({version:1,runId:input.runId,type:'complete',text:'answer',entries:[{type:'session'}]})+'\n');
+ process.stdout.write(rpcEvent({type:'complete',text:'answer',entries:[{type:'session'}]})+'\n');
  process.stderr.write('last line without newline');
  lines.close(); process.stdin.destroy();
 });`

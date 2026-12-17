@@ -18,23 +18,39 @@ type piOutputFrame struct {
 type piOutputReader struct {
 	mu      sync.Mutex
 	pending []piOutputFrame
+	live    chan piOutputFrame
 	ready   chan struct{}
 	done    chan struct{}
 }
 
-func newPiOutputReader(output io.Reader) *piOutputReader {
-	r := &piOutputReader{ready: make(chan struct{}, 1), done: make(chan struct{})}
+func newPiProcessReader(ctx context.Context, output io.Reader, resident bool) *piOutputReader {
+	r := &piOutputReader{done: make(chan struct{})}
+	// Resident workers always have a dedicated dispatcher. Hand off directly
+	// so slow consumers cannot move their backlog to an unbounded stdout queue.
+	if resident {
+		r.live = make(chan piOutputFrame)
+	} else {
+		r.ready = make(chan struct{}, 1)
+	}
 	go func() {
 		defer close(r.done)
 		reader := bufio.NewReader(output)
 		for {
 			line, err := reader.ReadBytes('\n')
-			r.mu.Lock()
-			r.pending = append(r.pending, piOutputFrame{line, err})
-			r.mu.Unlock()
-			select {
-			case r.ready <- struct{}{}:
-			default:
+			if resident {
+				select {
+				case r.live <- piOutputFrame{line, err}:
+				case <-ctx.Done():
+					return
+				}
+			} else {
+				r.mu.Lock()
+				r.pending = append(r.pending, piOutputFrame{line, err})
+				r.mu.Unlock()
+				select {
+				case r.ready <- struct{}{}:
+				default:
+				}
 			}
 			if err != nil {
 				return
@@ -45,6 +61,14 @@ func newPiOutputReader(output io.Reader) *piOutputReader {
 }
 
 func (r *piOutputReader) next(ctx context.Context) ([]byte, error) {
+	if r.live != nil {
+		select {
+		case frame := <-r.live:
+			return frame.line, frame.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err

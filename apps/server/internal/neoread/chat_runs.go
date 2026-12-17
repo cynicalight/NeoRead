@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -19,32 +20,35 @@ var (
 )
 
 type ChatRun struct {
-	Resumable     bool                 `json:"resumable,omitempty"`
-	ID            string               `json:"id"`
-	SessionID     string               `json:"sessionId"`
-	DocumentID    string               `json:"documentId"`
-	UserMessageID string               `json:"userMessageId"`
-	Provider      string               `json:"provider"`
-	Status        string               `json:"status"`
-	Error         string               `json:"error,omitempty"`
-	StartedAt     string               `json:"startedAt"`
-	FinishedAt    string               `json:"finishedAt,omitempty"`
-	Instructions  []chatRunInstruction `json:"instructions,omitempty"`
-	StoppedOutput *chatStoppedOutput   `json:"stoppedOutput,omitempty"`
+	ApprovalPolicy string               `json:"approvalPolicy,omitempty"`
+	Resumable      bool                 `json:"resumable,omitempty"`
+	ID             string               `json:"id"`
+	SessionID      string               `json:"sessionId"`
+	DocumentID     string               `json:"documentId"`
+	UserMessageID  string               `json:"userMessageId"`
+	Provider       string               `json:"provider"`
+	Status         string               `json:"status"`
+	Error          string               `json:"error,omitempty"`
+	StartedAt      string               `json:"startedAt"`
+	FinishedAt     string               `json:"finishedAt,omitempty"`
+	Instructions   []chatRunInstruction `json:"instructions,omitempty"`
+	StoppedOutput  *chatStoppedOutput   `json:"stoppedOutput,omitempty"`
 }
 type chatRunEvent struct {
 	Event string          `json:"event"`
 	Data  json.RawMessage `json:"data"`
 }
 type chatRunRecord struct {
+	Prior []chatRunEvent `json:"prior,omitempty"`
 	ChatRun
-	Events           []chatRunEvent       `json:"events"`
-	Checkpoint       *piCheckpoint        `json:"piCheckpoint,omitempty"`
-	Input            *chatRunInput        `json:"input,omitempty"`
-	ReadSourceScope  *chatReadSourceScope `json:"readSourceScope,omitempty"`
+	Events          []chatRunEvent       `json:"events"`
+	Checkpoint      *piCheckpoint        `json:"piCheckpoint,omitempty"`
+	Input           *chatRunInput        `json:"input,omitempty"`
+	ReadSourceScope *chatReadSourceScope `json:"readSourceScope,omitempty"`
 	AutomationRunID string               `json:"automationRunId,omitempty"`
 }
 type chatRun struct {
+	approvals     map[string]piApproval
 	ctx           context.Context
 	mu            sync.Mutex
 	record        chatRunRecord
@@ -220,6 +224,7 @@ func (s *Server) startManagedSessionChat(admission, parent context.Context, sess
 	if automation != nil {
 		record.AutomationRunID = automation.run.ID
 	} else {
+		record.ApprovalPolicy, _ = admission.Value(approvalPolicyKey{}).(string)
 		record.Input = &chatRunInput{QuestionKey: chatRunQuestionKey(user), Text: text, Images: images, Skill: user.Skill, ConfigKey: chatRunConfigKey(config)}
 	}
 	tx, err := s.Store.DB.BeginTx(ctx, nil)
@@ -362,7 +367,19 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 		run = nil
 	}
 	s.chatMu.Unlock()
-	var events []chatRunEvent
+	items := r.URL.Query().Get("items") == "1"
+	var after int
+	if v := r.URL.Query().Get("after"); v != "" {
+		after, err = strconv.Atoi(v)
+		if err != nil || after < 0 || !items {
+			fail(w, 400, "无效的事件序号")
+			return
+		}
+	}
+	var events, prior []chatRunEvent
+	if run != nil {
+		prior = run.record.Prior
+	}
 	if run == nil {
 		record, e := s.Store.readChatRun(session.ID, r.PathValue("run"))
 		if e != nil {
@@ -370,6 +387,7 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		events = record.Events
+		prior = record.Prior
 		if len(events) == 0 || (events[len(events)-1].Event != "done" && events[len(events)-1].Event != "error") {
 			event := "error"
 			message := "运行已中断，可重新生成"
@@ -390,8 +408,21 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 	controller := http.NewResponseController(w)
+	seq := 0
 	send := func(e chatRunEvent) error {
+		if !items && (e.Event == "item" || e.Event == "approval") {
+			return nil
+		}
+		seq++
+		if seq <= after {
+			return nil
+		}
 		_ = controller.SetWriteDeadline(time.Now().Add(15 * time.Second))
+		if items {
+			if _, err := fmt.Fprintf(w, "id: %d\n", seq); err != nil {
+				return err
+			}
+		}
 		_, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.Event, e.Data)
 		if err == nil {
 			err = controller.Flush()
@@ -399,6 +430,13 @@ func (s *Server) sessionRunEvents(w http.ResponseWriter, r *http.Request) {
 		return err
 	}
 	defer controller.SetWriteDeadline(time.Time{})
+	if items {
+		for _, e := range prior {
+			if send(e) != nil {
+				return
+			}
+		}
+	}
 	if run == nil {
 		for _, e := range events {
 			if send(e) != nil {

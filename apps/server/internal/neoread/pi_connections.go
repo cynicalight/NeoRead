@@ -427,7 +427,7 @@ func (a piProviderAdapter) Stream(ctx context.Context, req GenerateRequest, emit
 	if req.Input.Chat != nil {
 		return streamPiChat(ctx, c, completion, req.Input, emit)
 	}
-	return a.server.streamPiPrompt(ctx, c, completion, req.Input, emit)
+	return a.server.streamPiPrompt(ctx, c, completion, req.Input, a.task, emit)
 }
 
 type piAPIAdapter struct {
@@ -456,12 +456,13 @@ func (a piAPIAdapter) Stream(ctx context.Context, req GenerateRequest, emit func
 		}
 		return streamPiChat(ctx, a.conn, completion, req.Input, emit)
 	}
-	return a.server.streamPiPrompt(ctx, a.conn, completion, req.Input, emit)
+	return a.server.streamPiPrompt(ctx, a.conn, completion, req.Input, a.task, emit)
 }
 
 type piFallbackAdapter struct {
 	server *Server
 	conn   APIConnection
+	task   modelTask
 }
 
 func (a piFallbackAdapter) Stream(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
@@ -472,5 +473,5 @@ func (a piFallbackAdapter) Stream(ctx context.Context, req GenerateRequest, emit
 	if req.Input.Chat != nil {
 		return streamPiChat(ctx, a.conn, completion, req.Input, emit)
 	}
-	return a.server.streamPiPrompt(ctx, a.conn, completion, req.Input, emit)
+	return a.server.streamPiPrompt(ctx, a.conn, completion, req.Input, a.task, emit)
 }

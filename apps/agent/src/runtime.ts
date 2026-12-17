@@ -1,25 +1,20 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { RunDiagnostics } from "./run-diagnostics";
-import { connectionRuntime, type PiConnection } from "./connections";
-import {
-  createAgentSession,
-  type AgentSession,
-  createCodemodeExtension,
-  createMcpExtension,
-  createToolSearchExtension,
-  DefaultResourceLoader,
-  type ExtensionFactory,
-  createExtensionRuntime,
+import { connectionRuntime } from "./connections";
+import type {
+  AgentSession,
+  ExtensionFactory,
   ModelRuntime,
   SessionManager,
-  SettingsManager,
-  type ResourceLoader,
-  type ToolDefinition,
-  type FileEntry,
+  ResourceLoader,
+  ToolDefinition,
+  FileEntry,
 } from "@earendil-works/pi-coding-agent";
 import {
   createProvider,
+  normalizeContext,
+  type AuthResult,
   InMemoryCredentialStore,
   InMemoryModelsStore,
   isRetryableAssistantError,
@@ -38,31 +33,8 @@ import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generati
 import { Type } from "typebox";
 import { traceJSON, traceResult } from "./work-trace";
 
-export interface AgentRequest {
-  version: 1;
-  runId: string;
-  prompt: string;
-  mode?: "prompt" | "continue";
-  durableCheckpoints?: boolean;
-  workspace?: { directory: string; agentDir: string };
-  workTrace?: boolean;
-  disableRetry?: boolean;
-  system: string;
-  model: Model<Api>;
-  key: string;
-  connection?: PiConnection;
-  payload?: Record<string, unknown>;
-  endpoint?: string;
-  effort: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-  entries?: FileEntry[];
-  images?: ImageContent[];
-  tools: {
-    name: string;
-    description: string;
-    schema: Record<string, unknown>;
-  }[];
-}
-export type ToolResult = {
+import type { AgentRequest } from "./protocol";
+type ToolResult = {
   content: ({ type: "text"; text: string } | ImageContent)[];
   details: undefined;
 };
@@ -135,7 +107,12 @@ type RunBinding = {
   reportedCacheRead?: boolean;
   checkpointBarrier: Promise<void>;
   checkpointFailure?: Error;
-  beforeTool?: (abort?: AbortSignal) => Promise<void>;
+  beforeTool?: (
+    id: string,
+    name: string,
+    args: unknown,
+    abort?: AbortSignal,
+  ) => Promise<void>;
 };
 
 // Pi normalizes an absent cache count to zero. Check the original protocol
@@ -165,9 +142,136 @@ function reportsCacheRead(raw: unknown) {
   return typeof value === "number" && value >= 0;
 }
 
-function reportedUsage(run: RunBinding, usage: Usage) {
+function reportedUsage(run: StreamObservation, usage: Usage) {
   if (run.reportedCacheRead || usage.cacheRead > 0) return usage;
   return { ...usage, cacheRead: undefined };
+}
+
+type StreamObservation = {
+  diagnostics: RunDiagnostics;
+  reportedCacheRead?: boolean;
+};
+
+function nativeApi(api: AgentRequest["model"]["api"]) {
+  switch (api) {
+    case "anthropic-messages":
+      return anthropicMessagesApi();
+    case "google-generative-ai":
+      return googleGenerativeAIApi();
+    case "openai-responses":
+      return openAIResponsesApi();
+    case "openai-completions":
+      return openAICompletionsApi();
+  }
+}
+
+function observeProvider(current: StreamObservation, api: Api, event: unknown) {
+  current.diagnostics.provider(event);
+  if (
+    current.diagnostics.rejected ||
+    current.diagnostics.reasonCode === "provider_cancelled"
+  )
+    throw new Error("模型未完成请求");
+  current.reportedCacheRead ||= reportsCacheRead(event);
+  if (
+    api === "openai-responses" &&
+    current.diagnostics.reasonCode === "invalid_completion_status"
+  )
+    throw new Error("Responses 未返回有效完成状态");
+}
+
+// A translation owns just one normalized prompt and stream. OAuth resolution
+// stays in Pi's per-connection storage, including its refresh lock and headers.
+export async function runTranslation(
+  input: AgentRequest,
+  emit: (event: AgentEvent) => void,
+  signal: AbortSignal,
+  diagnostics: RunDiagnostics,
+) {
+  const { model, connection } = input;
+  signal.throwIfAborted();
+  let auth: AuthResult;
+  if (connection) {
+    const { runtime, provider } = await connectionRuntime(connection, signal);
+    if (
+      !(await runtime.listCredentials({ signal })).some(
+        (c) => c.providerId === provider.id && c.type === "oauth",
+      )
+    )
+      throw new Error("请先连接模型服务");
+    const resolution = await runtime.getAuth(model, { signal });
+    if (!resolution) throw new Error("请重新连接模型服务");
+    auth = resolution;
+  } else auth = { auth: { apiKey: input.key || "neoread-keyless" } };
+  signal.throwIfAborted();
+  const state: StreamObservation = { diagnostics };
+  const context = normalizeContext({
+    systemPrompt: input.system,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: input.prompt },
+          ...(input.images ?? []),
+        ],
+        timestamp: Date.now(),
+      },
+    ],
+  });
+  const stream = nativeApi(model.api).streamSimple(model, context, {
+    apiKey: auth.auth.apiKey,
+    headers: auth.auth.headers,
+    env: auth.env,
+    signal,
+    maxRetries: 0,
+    onProviderStreamEvent: (event) => observeProvider(state, model.api, event),
+  });
+  for await (const event of stream) {
+    signal.throwIfAborted();
+    if (event.type === "text_delta" || event.type === "thinking_delta") {
+      if (event.delta) {
+        diagnostics.partialOutput = true;
+        emit({
+          type: event.type === "text_delta" ? "draft" : "reasoning",
+          text: event.delta,
+        });
+      }
+      continue;
+    }
+    if (event.type !== "error" && event.type !== "done") continue;
+    const message = event.type === "error" ? event.error : event.message;
+    diagnostics.assistant(
+      message.stopReason,
+      isContextOverflow(message),
+      message.rawStopReason,
+    );
+    const complete =
+      event.type === "done" &&
+      event.reason === "stop" &&
+      message.stopReason === "stop" &&
+      diagnostics.reasonCode === "agent_failed" &&
+      (model.api !== "openai-responses" ||
+        (diagnostics.providerEvent === "response.completed" &&
+          diagnostics.providerStatus === "completed"));
+    emit({
+      type: "usage",
+      model: message.model,
+      usage: reportedUsage(state, message.usage),
+      status: complete ? "complete" : "failed",
+    });
+    if (!complete) throw new Error("模型未正常完成翻译");
+    const text = message.content
+      .filter((p) => p.type === "text")
+      .map((p) => p.text)
+      .join("");
+    if (!text.trim()) {
+      diagnostics.failure("empty_answer");
+      throw new Error("模型未返回译文");
+    }
+    return { text };
+  }
+  diagnostics.failure("missing_assistant");
+  throw new Error("翻译流缺少终态");
 }
 
 type AgentState = {
@@ -186,12 +290,14 @@ type AgentState = {
 // A Work process keeps its Pi session between runs, as an interactive pi does,
 // so extensions and MCP connections stay up. A run continues it while the
 // host's saved entries still end where the previous run left the session.
-let kept: AgentState | undefined;
+export interface WorkSlot {
+  kept?: AgentState;
+}
 
 /** Ends the kept Work session; its extensions close their MCP servers. */
-export async function closeKeptSession() {
-  const state = kept;
-  kept = undefined;
+export async function closeKeptSession(slot: WorkSlot) {
+  const state = slot.kept;
+  slot.kept = undefined;
   if (state) await disposeState(state);
 }
 
@@ -231,27 +337,11 @@ export async function runAgent(
   saveCheckpoint?: (checkpoint: AgentCheckpoint) => Promise<void>,
   diagnostics = new RunDiagnostics(),
   workDir = process.cwd(),
-  keep = false,
+  slot?: WorkSlot,
   steering?: AgentSteering,
+  approve?: (id: string, name: string, args: unknown) => Promise<void>,
 ) {
-  if (
-    input.version !== 1 ||
-    !input.runId ||
-    !input.model ||
-    (!input.prompt && input.mode !== "continue") ||
-    (input.mode !== undefined && !["prompt", "continue"].includes(input.mode))
-  )
-    throw new Error("不兼容的 Agent 请求");
   const model = input.model;
-  if (
-    ![
-      "openai-completions",
-      "openai-responses",
-      "anthropic-messages",
-      "google-generative-ai",
-    ].includes(model.api)
-  )
-    throw new Error("不支持的模型协议");
   const run: RunBinding = {
     input,
     emit,
@@ -261,21 +351,23 @@ export async function runAgent(
     checkpointBarrier: Promise.resolve(),
   };
   const reuse =
-    keep && input.workspace && input.mode !== "continue"
+    slot && input.workspace && input.mode !== "continue"
       ? reuseKey(input)
       : undefined;
   let state: AgentState;
+  const kept = slot?.kept;
   if (
+    slot &&
     kept &&
     reuse === kept.reuse &&
     kept.manager.getLeafId() === kept.leaf &&
     JSON.stringify(input.entries ?? []) === kept.entries
   ) {
     state = kept;
-    kept = undefined;
+    slot.kept = undefined;
     state.binding.run = run;
   } else {
-    await closeKeptSession();
+    if (slot) await closeKeptSession(slot);
     state = await createState(run, workDir);
   }
   const { session, manager } = state;
@@ -328,12 +420,17 @@ export async function runAgent(
       void session.abort();
     });
   };
-  run.beforeTool = async (abort?: AbortSignal) => {
+  run.beforeTool = async (id, name, args, abort) => {
     // Invalidate the saved position before executing anything that might have side effects.
     checkpoint(false);
     await run.checkpointBarrier;
     signal.throwIfAborted();
     abort?.throwIfAborted();
+    if (approve) {
+      await approve(id, name, args);
+      signal.throwIfAborted();
+      abort?.throwIfAborted();
+    }
   };
   const maxToolRounds = 255;
   let rounds = 0;
@@ -612,6 +709,7 @@ export async function runAgent(
     const entries = snapshot();
     // Redacted entries are authoritative; don't retain an unredacted session.
     if (
+      slot &&
       reuse &&
       !entries.some(
         (entry) =>
@@ -623,7 +721,7 @@ export async function runAgent(
       state.reuse = reuse;
       state.entries = JSON.stringify(entries);
       state.leaf = manager.getLeafId();
-      kept = state;
+      slot.kept = state;
     }
     return { text, entries };
   } catch (error) {
@@ -665,7 +763,7 @@ export async function runAgent(
     signal.removeEventListener("abort", stop);
     unsubscribe();
     state.binding.run = undefined;
-    if (kept !== state) await disposeState(state);
+    if (slot?.kept !== state) await disposeState(state);
   }
 }
 
@@ -673,7 +771,19 @@ async function createState(
   run: RunBinding,
   workDir: string,
 ): Promise<AgentState> {
+  const {
+    createAgentSession,
+    createCodemodeExtension,
+    createMcpExtension,
+    createToolSearchExtension,
+    DefaultResourceLoader,
+    createExtensionRuntime,
+    ModelRuntime,
+    SessionManager,
+    SettingsManager,
+  } = await import("@earendil-works/pi-coding-agent");
   const { input, signal } = run;
+  signal.throwIfAborted();
   const model = input.model;
   const connected = input.connection
     ? await connectionRuntime(input.connection, signal)
@@ -696,14 +806,7 @@ async function createState(
     current.signal.throwIfAborted();
     return current;
   };
-  const native =
-    model.api === "anthropic-messages"
-      ? anthropicMessagesApi()
-      : model.api === "google-generative-ai"
-        ? googleGenerativeAIApi()
-        : model.api === "openai-responses"
-          ? openAIResponsesApi()
-          : openAICompletionsApi();
+  const native = nativeApi(model.api);
   // SDK 在自己的重试/压缩循环中发起下一次请求；只在请求边界等待宿主持久化。
   const withCheckpoint = <T extends StreamOptions>(
     current: RunBinding,
@@ -712,30 +815,7 @@ async function createState(
     ...options,
     ...(model.api === "openai-responses" && { maxRetries: 0 }),
     onProviderStreamEvent: async (event: unknown, currentModel: Model<Api>) => {
-      current.diagnostics.provider(event);
-      if (
-        current.diagnostics.rejected ||
-        current.diagnostics.reasonCode === "provider_cancelled"
-      )
-        throw new Error("模型未完成请求");
-      current.reportedCacheRead ||= reportsCacheRead(event);
-      // NeoRead only accepts an explicit, matching Responses terminal status.
-      if (model.api === "openai-responses") {
-        const value = event as {
-          type?: string;
-          response?: { status?: string };
-        };
-        if (
-          value.type === "response.completed" &&
-          value.response?.status !== "completed"
-        )
-          throw new Error("Responses 未返回有效完成状态");
-        if (
-          value.type === "response.incomplete" &&
-          value.response?.status !== "incomplete"
-        )
-          throw new Error("Responses 返回无效中止状态");
-      }
+      observeProvider(current, model.api, event);
       await options?.onProviderStreamEvent?.(event, currentModel);
     },
     onPayload: async (payload: unknown, currentModel: Model<Api>) => {
@@ -830,7 +910,7 @@ async function createState(
       try {
         const beforeTool = currentRun().beforeTool;
         if (!beforeTool) throw new Error("运行尚未开始");
-        await beforeTool();
+        await beforeTool(event.toolCallId, event.toolName, event.input);
       } catch {
         return { block: true, reason: "工作区工具已取消或无法保存运行进度" };
       }
@@ -885,7 +965,7 @@ async function createState(
     execute: async (id, args, abort) => {
       const current = currentRun();
       if (!current.beforeTool) throw new Error("运行尚未开始");
-      await current.beforeTool(abort);
+      await current.beforeTool(id, tool.name, args, abort);
       return current.callTool(tool.name, args, abort, id);
     },
   }));

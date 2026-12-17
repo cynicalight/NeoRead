@@ -171,6 +171,10 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 		in.Prompt = in.Chat.legacyPrompt() + readingLocationPrompt(in.Chat.ReadingLocation) + contextWarning
 	}
 	service := s.generationService(config)
+	if local, ok := ctx.Value(agentRunKey{}).(*agentAPI); ok {
+		service.recheck = nil
+		service.connections["api"] = local.connection()
+	}
 
 	if documentID != "" {
 		if _, err := s.Store.DB.Exec("INSERT OR IGNORE INTO chat_usage_coverage(document_id,history_complete) VALUES(?,1)", documentID); err != nil {

@@ -23,7 +23,6 @@ func awaitResidentPi(t *testing.T, worker *piResidentWorker, previous *piWorkerP
 	for {
 		p := worker.acquire()
 		if p != nil {
-			worker.release(p)
 			if p != previous {
 				return p
 			}
@@ -43,16 +42,16 @@ func TestPiResidentWorkerParallelRunCancellationAndCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := filepath.Join(root, "resident.mjs")
-	if err := os.WriteFile(worker, []byte(`
+	if err := os.WriteFile(worker, []byte(piFixture+`
 import { createInterface } from 'node:readline';
 import { existsSync } from 'node:fs';
 const resident = process.argv.includes('--resident');
 const lines = createInterface({input: process.stdin});
 const send = (runId, event, callback) =>
-  process.stdout.write(JSON.stringify({version: 1, runId, ...event})+'\n', callback);
-if (resident) send('', {type: 'ready'});
-lines.on('line', line => {
-  const {input, workDir} = JSON.parse(line);
+  process.stdout.write(rpcEvent(event)+'\n', callback);
+
+onRPC(lines, (f)=>{
+  const {input, workDir} = f.params;
   if (resident && (!workDir || !existsSync(workDir))) process.exit(2);
   if (input.prompt === 'crash') process.exit(3);
   if (input.prompt === 'wait') {
@@ -71,7 +70,7 @@ lines.on('line', line => {
 	t.Cleanup(s.piWorker.close)
 	first := awaitResidentPi(t, &s.piWorker, nil)
 	generate := func(ctx context.Context, prompt string, onEvent func(piEvent) error) (piEvent, error) {
-		return s.runPiGeneration(ctx, piRequest{Version: 1, RunID: id(), Prompt: prompt}, onEvent, nil)
+		return s.runPiGeneration(ctx, piRequest{RunID: id(), Prompt: prompt}, onEvent, nil)
 	}
 	assertPID := func(expected string) {
 		t.Helper()
@@ -106,8 +105,8 @@ lines.on('line', line => {
 	spillCtx, stopSpill := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stopSpill()
 	spill, err := generate(spillCtx, "answer", nil)
-	if err != nil || spill.Text == firstPID || spill.Text == "" {
-		t.Fatalf("parallel run did not start a private worker: pid=%q err=%v", spill.Text, err)
+	if err != nil || spill.Text != firstPID || spill.Text == "" {
+		t.Fatalf("parallel run did not use the shared process: pid=%q err=%v", spill.Text, err)
 	}
 	cancel()
 	select {
@@ -118,7 +117,10 @@ lines.on('line', line => {
 	case <-time.After(5 * time.Second):
 		t.Fatal("cancelled worker did not exit")
 	}
-	afterCancel := awaitResidentPi(t, &s.piWorker, first)
+	afterCancel := awaitResidentPi(t, &s.piWorker, nil)
+	if afterCancel != first {
+		t.Fatal("cancel killed the shared process")
+	}
 	assertPID(strconv.Itoa(afterCancel.cmd.Process.Pid))
 	crashCtx, stopCrash := context.WithTimeout(t.Context(), 5*time.Second)
 	defer stopCrash()
@@ -151,8 +153,6 @@ func TestPiResidentWorkerReusesRealRuntime(t *testing.T) {
 		assertRealResidentPiRun(t, s, tc.key, tc.prompt, tc.rejected, nil)
 		if p := s.piWorker.acquire(); p != worker {
 			t.Fatal("a settled model request replaced the resident process")
-		} else {
-			s.piWorker.release(p)
 		}
 	}
 	assertRealResidentPiRun(t, s, "key-work", "private-prompt-work", false, &piWorkspace{
@@ -161,8 +161,6 @@ func TestPiResidentWorkerReusesRealRuntime(t *testing.T) {
 	})
 	if reused := s.piWorker.acquire(); reused != worker {
 		t.Fatal("a Work run replaced the resident process")
-	} else {
-		s.piWorker.release(reused)
 	}
 }
 

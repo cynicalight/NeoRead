@@ -14,12 +14,12 @@ func TestPiCompletePreservesLargeToolHistoryAndAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := filepath.Join(root, "large.mjs")
-	script := `import {createInterface} from 'node:readline';const rl=createInterface({input:process.stdin});rl.once('line',line=>{const m=JSON.parse(line);process.stdout.write(JSON.stringify({version:1,runId:m.input.runId,type:'complete',text:'x'.repeat(1024*1024+1),entries:[{type:'message',payload:'y'.repeat(41*1024*1024)}]})+'\n',()=>{rl.close();process.stdin.destroy()})});`
+	script := piFixture + `import {createInterface} from 'node:readline';const rl=createInterface({input:process.stdin});onRPC(rl, (f)=>{const m=f.params??f.result;process.stdout.write(rpcEvent({type:'complete',text:'x'.repeat(1024*1024+1),entries:[{type:'message',payload:'y'.repeat(41*1024*1024)}]})+'\n',()=>{rl.close();process.stdin.destroy()})});`
 	if err := os.WriteFile(worker, []byte(script), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("NEOREAD_AGENT", worker)
-	result, err := runPiWorker(t.Context(), root, piRequest{Version: 1, RunID: "large"}, nil, nil)
+	result, err := runPiWorker(t.Context(), root, piRequest{RunID: "large"}, nil, nil)
 	if err != nil || len(result.Text) != 1<<20+1 || len(result.Entries) < 41<<20 {
 		t.Fatalf("large complete rejected: text=%d entries=%d err=%v", len(result.Text), len(result.Entries), err)
 	}

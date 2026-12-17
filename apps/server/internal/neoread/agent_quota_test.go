@@ -65,13 +65,13 @@ func quotaWorkerFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := filepath.Join(t.TempDir(), "quota.mjs")
-	err = os.WriteFile(worker, []byte(`
+	err = os.WriteFile(worker, []byte(piFixture+`
 import { createInterface } from "node:readline";
 import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 const lines = createInterface({input:process.stdin});
-lines.once("line", line => {
-  const { type, input } = JSON.parse(line);
+onRPC(lines, (f)=>{
+  const {input}=f.params;const type=f.method.split("/")[1];
   if (type !== "quota") throw new Error("Unexpected model operation");
   const credential = JSON.parse(readFileSync(input.connection.authPath, "utf8"));
   if (credential.expectedProvider && credential.expectedProvider !== input.connection.provider)
@@ -83,7 +83,7 @@ lines.once("line", line => {
   const event = credential.errorCode
     ? {type:"error",errorCode:credential.errorCode,upstreamStatus:401,message:"FIXTURE_SECRET_NEVER_EXPOSE"}
     : {type:"complete",quota:credential.quota};
-  process.stdout.write(JSON.stringify({version:1,runId:input.runId,...event})+"\n");
+  process.stdout.write(rpcEvent(event)+"\n");
   lines.close();
   process.stdin.destroy();
 });

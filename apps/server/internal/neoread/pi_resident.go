@@ -2,18 +2,17 @@ package neoread
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"log/slog"
 	"sync"
 	"time"
 )
 
-// A resident worker runs one generation at a time. Concurrent requests can
-// start a private process immediately, so they never queue behind a long turn.
+// The trusted process multiplexes independent attempts. Work never joins it.
 type piResidentWorker struct {
 	mu      sync.Mutex
 	process *piWorkerProcess
-	busy    bool
+	ready   chan struct{}
 	cancel  context.CancelFunc
 	done    chan struct{}
 }
@@ -29,9 +28,6 @@ func (s *Server) StartPiWorker(ctx context.Context) {
 }
 
 func (s *Server) runPiGeneration(ctx context.Context, request piRequest, event func(piEvent) error, tool piToolHandler) (piEvent, error) {
-	if err := ctx.Err(); err != nil {
-		return piEvent{}, err
-	}
 	if request.Workspace != nil {
 		// Work can load project code and launch MCP servers. Keep it out of the shared process.
 		if request.workSession != "" {
@@ -39,12 +35,41 @@ func (s *Server) runPiGeneration(ctx context.Context, request piRequest, event f
 		}
 		return runPiWorker(ctx, s.Store.Root, request, event, tool)
 	}
+	if err := ctx.Err(); err != nil {
+		return piEvent{}, err
+	}
 	process := s.piWorker.acquire()
 	if process == nil {
-		return runPiWorker(ctx, s.Store.Root, request, event, tool)
+		s.piWorker.mu.Lock()
+		ready, done := s.piWorker.ready, s.piWorker.done
+		s.piWorker.mu.Unlock()
+		if done == nil {
+			return runPiWorker(ctx, s.Store.Root, request, event, tool)
+		}
+		select {
+		case <-ctx.Done():
+			return piEvent{}, ctx.Err()
+		case <-ready:
+		case <-done:
+		case <-time.After(15 * time.Second):
+		}
+		process = s.piWorker.acquire()
+		if process == nil {
+			return piEvent{}, generationError(ErrorUpstream, "Pi Agent Server 尚未就绪")
+		}
 	}
-	defer s.piWorker.release(process)
-	return exchangePiOperation(ctx, s.Store.Root, "start", request.RunID, request, request.DurableCheckpoints, event, tool, process)
+	return runResidentPi(ctx, s.Store.Root, request, event, tool, process)
+}
+
+func runResidentPi(ctx context.Context, root string, request piRequest, event func(piEvent) error, tool piToolHandler, process *piWorkerProcess) (piEvent, error) {
+	run := func() (piEvent, error) {
+		return exchangePiOperation(ctx, root, "start", request.RunID, request, request.DurableCheckpoints, event, tool, process)
+	}
+	result, err := run()
+	if errors.Is(err, errPiHistoryMiss) {
+		return run()
+	}
+	return result, err
 }
 
 func (r *piResidentWorker) start(parent context.Context, root string) {
@@ -55,6 +80,7 @@ func (r *piResidentWorker) start(parent context.Context, root string) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	r.cancel, r.done = cancel, make(chan struct{})
+	r.ready = make(chan struct{})
 	go r.supervise(ctx, root, r.done)
 }
 
@@ -72,23 +98,14 @@ func (r *piResidentWorker) acquire() *piWorkerProcess {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	p := r.process
-	if p == nil || r.busy || p.ctx.Err() != nil {
+	if p == nil || p.ctx.Err() != nil {
 		return nil
 	}
 	select {
 	case <-p.frames.done:
 		return nil
 	default:
-		r.busy = true
 		return p
-	}
-}
-
-func (r *piResidentWorker) release(p *piWorkerProcess) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.process == p {
-		r.busy = false
 	}
 }
 
@@ -100,12 +117,12 @@ func (r *piResidentWorker) supervise(ctx context.Context, root string, done chan
 		p, err := startPiWorkerProcess(ctx, root, nil, "--resident")
 		if err == nil {
 			readyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			line, readErr := p.frames.next(readyCtx)
+			readErr := p.initialize(readyCtx, true)
 			cancel()
-			var event piEvent
-			if readErr == nil && json.Unmarshal(line, &event) == nil && event.Version == 1 && event.Type == "ready" && event.RunID == "" {
+			if readErr == nil {
 				r.mu.Lock()
-				r.process, r.busy = p, false
+				r.process = p
+				close(r.ready)
 				r.mu.Unlock()
 				slog.Info("pi.resident.ready", "pid", p.cmd.Process.Pid, "durationMs", time.Since(started).Milliseconds())
 				select {
@@ -114,15 +131,12 @@ func (r *piResidentWorker) supervise(ctx context.Context, root string, done chan
 				}
 				r.mu.Lock()
 				r.process = nil
+				r.ready = make(chan struct{})
 				r.mu.Unlock()
 				cancelled := p.ctx.Err() != nil
 				p.abort()
 				_ = p.wait()
 				slog.Info("pi.resident.exit", "pid", p.cmd.Process.Pid, "cancelled", cancelled, "exitCode", p.cmd.ProcessState.ExitCode())
-				if cancelled {
-					delay = time.Second
-					continue
-				}
 				if time.Since(started) >= time.Minute {
 					delay = time.Second
 				}

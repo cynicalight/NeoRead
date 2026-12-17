@@ -1,8 +1,4 @@
 import {
-  ModelRuntime,
-  readStoredCredential,
-} from "@earendil-works/pi-coding-agent";
-import {
   InMemoryModelsStore,
   type AuthInteraction,
   type Provider,
@@ -46,6 +42,7 @@ export async function connectionRuntime(
   signal: AbortSignal,
 ) {
   if (!connection.authPath) throw new Error("缺少 Pi 凭据存储位置");
+  const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
   const runtime = await ModelRuntime.create({
     authPath: connection.authPath,
     modelsPath: null,
@@ -72,6 +69,8 @@ export async function loginConnection(
     agentName: "NeoRead",
     getDeviceId: () => deviceId,
   });
+  const { readStoredCredential } =
+    await import("@earendil-works/pi-coding-agent");
   if (readStoredCredential(provider.id, connection.authPath)?.type !== "oauth")
     throw new Error("无法保存本地凭据");
 }

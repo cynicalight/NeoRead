@@ -181,12 +181,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 
 func TestWorkWorkerClosesOnSessionChanges(t *testing.T) {
 	worker := filepath.Join(t.TempDir(), "resident.mjs")
-	if err := os.WriteFile(worker, []byte(`
+	if err := os.WriteFile(worker, []byte(piFixture+`
 import { createInterface } from "node:readline";
-const send = (runId, event) => console.log(JSON.stringify({ version: 1, runId, ...event }));
-send("", { type: "ready" });
-createInterface({ input: process.stdin }).on("line", (line) => {
-  const { input } = JSON.parse(line);
+const send = (runId, event) => console.log(rpcEvent(event));
+
+onRPC(createInterface({input:process.stdin}),f=>{
+  const { input } = f.params;
   send(input.runId, { type: "complete", text: "answer", entries: [] });
 });
 `), 0600); err != nil {
@@ -210,7 +210,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			_, err := s.runPiGeneration(ctx, piRequest{
-				Version: 1, RunID: id(), Prompt: "test",
+				RunID: id(), Prompt: "test",
 				Workspace:   &piWorkspace{Directory: directory, AgentDir: t.TempDir()},
 				workSession: chat.ID, workDocument: "doc",
 			}, nil, nil)
