@@ -23,3 +23,11 @@ pnpm -s agent:bench --samples 2 > bench.json
 Go 保留 SQLite 会话、运行记录、检查点、权限和凭据的最终决定权。进程之间只用私有 stdio JSONL，先 `initialize` 协商版本 2 和能力。`turn/start` 的请求 ID 是本次执行尝试，`threadId`、`turnId` 分别对应 ChatSession、ChatRun；继续沿用逻辑运行但使用新尝试。每个事件带序号和项目 ID。`turn/interrupt`、`turn/steer` 按三重身份路由；工具、审批和检查点是反向请求，回复必须同时匹配请求 ID 与路由。工具执行前先保存不可继续的检查点并等待确认；旧缓存、历史分叉和配置变更不能触发模型或工具重试。普通会话复用进程，原生 Work 由独立进程持有；空闲缓存默认五分钟过期。
 
 原有带本机认证的 `.../chat-sessions/{session}/runs/{run}/events` 保持原 SSE 输出。加 `?items=1` 获取扩展的 `item`、`approval` 事件及 SSE `id`，以 `&after=N` 从上次已处理序号后重放。继续时上次终态投影为 `attempt_end`。审批事件含 `id`、工具名、参数及截止时间；向同一运行的 `POST .../approvals/{id}` 发送 `{"decision":"approve"}`、`deny` 或 `cancel`。重复、过期及错会话回复返回 409。缺席默认 45 秒后不执行；停止整轮用原 `/cancel`。批准只放行当前调用，不增加目录或工具权限。仅在模型完成且本地保存成功后返回 `done`。
+
+## 无头翻译
+
+运行 `pnpm -s translation:test` 进行离线验收，或 `pnpm -s translation:bench --samples 5 --warm 8 > bench.json` 重测。可用 `--scenario selection|single|chapter|parallel|chat|mixed` 只跑一项。每个样本在独立临时书库和 Go 进程冷启动一个 Pi Server，首轮计为冷，后续为热。导入真实合成 EPUB，走单段或章节接口、队列与 SQLite，模型为本地固定 SSE 响应；不读取原有登录。出现错误、意外重试、串话或译文不一致则非零退出。
+
+`readyMs` 是启动至握手，冷轮时间不包含它。`firstTextMs` 是 Pi 首个非空正文增量，`firstUsableMs` 是 SQLite 提交后的首条完成通知（划词为 HTTP 返回），`totalMs` 到翻译处理结束；混跑另记 Chat 的 SSE 首文。模块名来自 Node 加载钩子；`translationEntries` 不计 Chat。RSS 是 Go 宿主和后代实测和，采样间隔 30 ms，末轮后 250 ms 取空闲值。IPC 含换行不含握手。短小夹具吞吐不是远端速度或 token 节约。
+
+翻译只发送当次输入；自配 API 的翻译不加载 coding-agent。使用 Pi 账号时由 SDK 按需加载连接凭据和刷新逻辑，不创建 AgentSession；首次聊天也会按需加载完整模块，因此 ready 后第一次混跑可能明显变慢。
