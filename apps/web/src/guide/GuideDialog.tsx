@@ -11,6 +11,7 @@ import {
   MousePointerClick,
 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
+import { ScrollArea } from "@neoread/ui/components/scroll-area";
 import {
   Dialog,
   DialogContent,
@@ -270,7 +271,7 @@ export function ReleaseNotesDialog({
             {items.length ? t("本次更新的主要变化") : t("已更新到新版本。")}
           </DialogDescription>
         </DialogHeader>
-        <div className="release-body">
+        <ScrollArea className="release-body">
           {items.length > 0 && (
             <ul className="space-y-4">
               {items.map((item) => (
@@ -300,7 +301,7 @@ export function ReleaseNotesDialog({
               "如果 NeoRead 对你有帮助，欢迎在 GitHub 点个 Star。遇到问题或有建议，也欢迎提交 Issue。",
             )}
           </p>
-        </div>
+        </ScrollArea>
         <DialogFooter variant="action" className="release-actions">
           <Button
             autoFocus

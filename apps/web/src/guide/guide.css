@@ -13,15 +13,15 @@
   height: min(520px, calc(100dvh - 2rem));
 }
 .release-body {
-  display: grid;
   flex: 1;
+  min-height: 0;
+}
+.release-body [data-slot="scroll-area-viewport"] {
+  display: grid;
   align-content: start;
   gap: 16px;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: none;
 }
-.release-body::-webkit-scrollbar {
+.release-body [data-slot="scroll-area-scrollbar"] {
   display: none;
 }
 div.release-actions {

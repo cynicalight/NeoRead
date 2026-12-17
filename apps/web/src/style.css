@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "../../../packages/ui/src/styles/shimmer.css";
 @import "../../../packages/ui/src/styles/sonner.css";
+@import "../../../packages/ui/src/styles/scroll-area.css";
 @source "../../../packages/ui/src";
 @custom-variant dark (&:is(.dark *));
 @custom-variant motion-reduce (&:where([data-reduced-motion="true"], [data-reduced-motion="true"] *));
@@ -191,11 +192,7 @@
     margin: 0;
     /* The UI font; annotation cards inside reading text reset to it. */
     --font-ui:
-      Inter,
-      -apple-system,
-      BlinkMacSystemFont,
-      "Segoe UI",
-      "PingFang SC",
+      Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
       sans-serif;
     font-family: var(--font-ui);
     color: var(--foreground);
@@ -823,8 +820,7 @@ body[data-resizing] .library-sidebar {
     0 0 0 1px rgb(255 255 255 / 5%),
     0 1px 3px rgb(0 0 0 / 18%);
 }
-.neoread-panels
-  > [data-slot="resizable-panel"]:has(> * > [data-open="false"]) {
+.neoread-panels > [data-slot="resizable-panel"]:has(> * > [data-open="false"]) {
   box-shadow: none;
 }
 .neoread-panels[data-toggling] > [data-slot="resizable-panel"] {
@@ -1101,10 +1097,7 @@ body[data-resizing] .library-sidebar {
   background: var(--popover);
 }
 .navigation-drag-layer {
-  transform: translate(
-    calc(var(--depth) * 4px),
-    calc(var(--depth) * 4px)
-  );
+  transform: translate(calc(var(--depth) * 4px), calc(var(--depth) * 4px));
 }
 .navigation-drag-card {
   display: flex;
@@ -1684,15 +1677,9 @@ body[data-resizing] .library-sidebar {
   color: var(--foreground);
 }
 .chat-scroll {
+  --scroll-fade: 32px;
   flex: 1;
   min-height: 0;
-}
-.chat-scroll [data-slot="scroll-area-viewport"][data-overflow-y-end] {
-  mask-image: linear-gradient(
-    to bottom,
-    #000 calc(100% - min(32px, var(--scroll-area-overflow-y-end, 32px))),
-    transparent 100%
-  );
 }
 .chat-messages {
   padding: 0 18px;
@@ -3678,8 +3665,12 @@ body[data-resizing] .library-sidebar {
   border-radius: 2px;
   background: var(--primary);
 }
-.paper-nav-node[data-placement="before"]::after { top: 0; }
-.paper-nav-node[data-placement="after"]::after { bottom: 0; }
+.paper-nav-node[data-placement="before"]::after {
+  top: 0;
+}
+.paper-nav-node[data-placement="after"]::after {
+  bottom: 0;
+}
 .paper-nav-node > .nav-item.paper-nav-item {
   width: 100%;
   padding-left: calc(12px + var(--depth, 0) * 14px);

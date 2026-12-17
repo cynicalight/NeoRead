@@ -1,0 +1,49 @@
+/*
+ * Scrollable content never ends in a hard cut. While there is more content
+ * above or below, that edge fades out and blurs; at the top or bottom the
+ * edge is sharp, so the first and last lines are fully visible at rest.
+ */
+[data-slot="scroll-area"] {
+  --scroll-fade: 24px;
+}
+[data-slot="scroll-area-viewport"] {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 min(var(--scroll-fade), var(--scroll-area-overflow-y-start, 0px)),
+    #000
+      calc(
+        100% - min(var(--scroll-fade), var(--scroll-area-overflow-y-end, 0px))
+      ),
+    transparent
+  );
+}
+[data-slot="scroll-area"]::before,
+[data-slot="scroll-area"]::after {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  left: 0;
+  height: var(--scroll-fade);
+  backdrop-filter: blur(3px);
+  content: "";
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease-out;
+}
+[data-slot="scroll-area"]::before {
+  top: 0;
+  mask-image: linear-gradient(to bottom, #000, transparent);
+}
+[data-slot="scroll-area"]::after {
+  bottom: 0;
+  mask-image: linear-gradient(to top, #000, transparent);
+}
+[data-slot="scroll-area"][data-overflow-y-start]::before,
+[data-slot="scroll-area"][data-overflow-y-end]::after {
+  opacity: 1;
+}
+:root[data-reduced-motion="true"] [data-slot="scroll-area"]::before,
+:root[data-reduced-motion="true"] [data-slot="scroll-area"]::after {
+  transition: none;
+}
