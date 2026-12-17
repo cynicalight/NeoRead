@@ -37,7 +37,11 @@ try {
     NEOREAD_NODE: process.execPath,
   };
   const proc = spawn(bin, process.argv.slice(2), { env, stdio: "inherit" });
-  process.on("SIGINT", () => proc.kill("SIGINT"));
+  process.on("SIGINT", () => {
+    // Windows delivers console Ctrl+C to both processes. kill() there would
+    // forcibly terminate the child before it can restore the console mode.
+    if (process.platform !== "win32") proc.kill("SIGINT");
+  });
   process.on("SIGTERM", () => proc.kill("SIGTERM"));
   const [code] = await once(proc, "exit");
   process.exitCode = code ?? 1;

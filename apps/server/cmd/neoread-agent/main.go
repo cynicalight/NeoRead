@@ -43,18 +43,6 @@ func confirm(ctx context.Context, message string) bool {
 		return false
 	}
 }
-func readSecret(prompt string) (string, error) {
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return "", errors.New("需要交互终端")
-	}
-	fmt.Fprint(os.Stderr, prompt)
-	raw, err := term.ReadPassword(int(os.Stdin.Fd()))
-	fmt.Fprintln(os.Stderr)
-	if err != nil {
-		return "", errors.New("已取消输入")
-	}
-	return strings.TrimSpace(string(raw)), nil
-}
 func failure(out io.Writer, start time.Time, err error) {
 	_ = json.NewEncoder(out).Encode(map[string]any{"event": "error", "error": err.Error(), "durationMs": time.Since(start).Milliseconds()})
 }
@@ -114,14 +102,11 @@ func run(ctx context.Context, args []string) error {
 	}
 	var key string
 	if keyIn {
-		if term.IsTerminal(int(os.Stdin.Fd())) {
-			key, err = readSecret("API 密钥：")
-		} else {
-			var raw []byte
-			raw, err = io.ReadAll(io.LimitReader(os.Stdin, 8193))
-			key = strings.TrimSpace(string(raw))
+		key, err = readSecret(ctx, "API 密钥：")
+		if err != nil {
+			return err
 		}
-		if err != nil || len(key) == 0 || len(key) > 8192 || strings.ContainsAny(key, "\r\n") {
+		if len(key) == 0 || len(key) > 8192 || strings.ContainsAny(key, "\r\n") {
 			return errors.New("需要单个有效 API 密钥")
 		}
 	}
