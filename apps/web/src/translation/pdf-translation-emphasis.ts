@@ -98,8 +98,11 @@ function targetRange(target: string, phrase: string): TextRange | undefined {
   for (const candidate of candidates) {
     const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const roman = /^[\x00-\x7f]+$/.test(candidate);
+    // Source tokenization folds hyphens into spaces. Match the original
+    // target directly to preserve offsets and detect ambiguous variants.
+    const literalPattern = escaped.replaceAll(" ", "[- ‐‑]");
     const pattern = roman
-      ? `(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`
+      ? `(?<![A-Za-z0-9])${literalPattern}(?![A-Za-z0-9])`
       : escaped;
     for (const match of target.matchAll(new RegExp(pattern, "giu"))) {
       const start = match.index;

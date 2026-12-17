@@ -125,6 +125,29 @@ describe("PDF translation emphasis", () => {
     ).toEqual(["all", "all"]);
   });
 
+  it.each(["GPT-4", "self-attention", "GPT‑4"])(
+    "keeps original target offsets for %s",
+    (term) => {
+      const entry = translated({
+        source: `We use ${term} for this task.`,
+        target: `使用 ${term} 完成任务。`,
+      });
+      const runs = textRuns(["We use"], [term, true], ["for this task."]);
+      expect(pdfBlockEmphasis(block, entry, runs)?.[0]).toEqual([
+        { start: 3, end: 3 + term.length },
+      ]);
+    },
+  );
+
+  it("does not choose between equivalent literal spellings", () => {
+    const entry = translated({
+      source: "We use GPT-4.",
+      target: "使用 GPT-4 或 GPT 4。",
+    });
+    const runs = textRuns(["We use"], ["GPT-4", true]);
+    expect(pdfBlockEmphasis(block, entry, runs)).toBeUndefined();
+  });
+
   it("keeps a fallback term adjacent to a matched bold heading", () => {
     const entry = translated(
       { source: "Introduction.", target: "引言。" },
