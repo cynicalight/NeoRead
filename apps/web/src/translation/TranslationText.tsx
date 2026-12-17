@@ -21,6 +21,7 @@ import {
 } from "../reading-links";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { t } from "../i18n";
+import { translationDetail } from "./failure";
 const FormulaFragment = lazy(() => import("./FormulaFragment"));
 const Markdown = lazy(() =>
   import("../chat/MessageMarkdown").then((module) => ({
@@ -335,7 +336,7 @@ function TranslationContent({
     (translation.sentences.length > 0 || translation.formulaMarkdown) ? (
       <div className="translation-pending" role="status">
         <span>
-          {translation.error ||
+          {translationDetail(translation.error) ||
             (formula ? t("公式识别失败") : t("此段翻译失败"))}
         </span>
       </div>
@@ -431,7 +432,7 @@ function TranslationContent({
         <div className="translation-pending" role="status">
           <span>
             {translation?.status === "failed"
-              ? translation.error || t("此段翻译失败")
+              ? translationDetail(translation.error) || t("此段翻译失败")
               : idle
                 ? t("未翻译")
                 : halted

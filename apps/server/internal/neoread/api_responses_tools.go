@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
-	"unicode/utf8"
 )
 
 // responsesToolCompletion 是文档工具轮次的 Responses 版本：消息记录换成 input 条目，
@@ -125,41 +124,23 @@ func readResponsesToolStream(ctx context.Context, r io.Reader, c APIConnection, 
 	seen := map[string]bool{}
 	invalid := func() error { return generationError(ErrorProtocol, "Responses API 工具流无效或未完成") }
 	err := consumeCompletionFrames(ctx, r, func(data string) (bool, error) {
-		var v struct {
-			Type  string          `json:"type"`
-			Delta string          `json:"delta"`
-			Error json.RawMessage `json:"error"`
-			Item  struct {
-				Type      string `json:"type"`
-				CallID    string `json:"call_id"`
-				Name      string `json:"name"`
-				Arguments string `json:"arguments"`
-			} `json:"item"`
-			Response struct {
-				Status string          `json:"status"`
-				Model  string          `json:"model"`
-				Usage  *responsesUsage `json:"usage"`
-			} `json:"response"`
-		}
-		if !utf8.ValidString(data) || json.Unmarshal([]byte(data), &v) != nil {
-			return false, invalid()
-		}
-		if len(v.Error) > 0 && string(v.Error) != "null" {
-			return false, providerFailure(ctx, c, 200, nil, []byte(data), "stream")
+		var v responseFrame
+		delta, err := v.decode(ctx, c, data)
+		if err != nil {
+			return false, err
 		}
 		switch v.Type {
 		case "response.output_text.delta":
-			result.Text += v.Delta
+			result.Text += delta
 			if !calling && callback.Draft != nil {
-				return false, callback.Draft(v.Delta, false)
+				return false, callback.Draft(delta, false)
 			}
 		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
-			result.Reasoning += v.Delta
+			result.Reasoning += delta
 			if callback.Reasoning != nil {
-				return false, callback.Reasoning(v.Delta)
+				return false, callback.Reasoning(delta)
 			}
-		case "response.refusal.delta":
-			return false, generationError(ErrorUpstream, "API 拒绝读取")
+
 		case "response.output_item.added":
 			if v.Item.Type == "function_call" && !calling {
 				calling = true
@@ -202,10 +183,7 @@ func readResponsesToolStream(ctx context.Context, r io.Reader, c APIConnection, 
 				result.Tokens = v.Response.Usage.tokens()
 			}
 			return true, nil
-		case "response.incomplete":
-			return false, generationError(ErrorLimit, "API 回答达到输出限制")
-		case "response.failed", "error":
-			return false, providerFailure(ctx, c, 200, nil, []byte(data), "stream")
+
 		}
 		return false, nil
 	})

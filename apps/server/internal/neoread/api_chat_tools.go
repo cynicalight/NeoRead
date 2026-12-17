@@ -139,8 +139,11 @@ func readToolCompletionWithConnection(ctx context.Context, r io.Reader, c APICon
 				return false, generationError(ErrorProtocol, "API 重复或迟到工具事件")
 			}
 			selected = true
+			if reason := choice.Finish; reason != nil && (*reason == "content_filter" || *reason == "length") {
+				return false, providerStop(*reason)
+			}
 			if choice.Delta.Refusal != nil && *choice.Delta.Refusal != "" {
-				return false, generationError(ErrorUpstream, "API 拒绝读取")
+				return false, providerStop("refusal")
 			}
 			if len(choice.Delta.Legacy) > 0 && string(choice.Delta.Legacy) != "null" {
 				return false, generationError(ErrorCapability, "API 仅支持旧式函数协议")

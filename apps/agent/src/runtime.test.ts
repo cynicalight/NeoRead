@@ -654,7 +654,7 @@ test.each(["truncated", "anthropic", "refusal"])(
         expect(
           events.find((e) => e.type === "error").diagnostics,
         ).toMatchObject({
-          reasonCode: "content_policy",
+          reasonCode: "refusal",
           providerStopReason: "refusal",
           upstreamStatus: 200,
           partialOutput: true,

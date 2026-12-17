@@ -300,7 +300,8 @@ function startAgent(
       }
       body = JSON.stringify(payload);
     }
-    diagnostics.request();
+    if (diagnostics.rejected) throw new Error("模型已拒绝请求");
+    diagnostics.request(input.model.api);
     let response: Response;
     try {
       response = await fetch(input.endpoint || url, {
@@ -315,7 +316,7 @@ function startAgent(
     }
     diagnostics.response(response.status);
     errorCode = upstreamError(response.status);
-    return response;
+    return diagnostics.observe(response);
   };
   async function execute(): Promise<WireEvent> {
     const scope: { request?: typeof fetch } = { request: fetchModel };
@@ -349,7 +350,13 @@ function startAgent(
           steering,
         ),
       );
-      return { type: "complete", ...result };
+      return {
+        type: "complete",
+        ...result,
+        ...(diagnostics.unknownEventCount && {
+          diagnostics: diagnostics.snapshot(),
+        }),
+      };
     } catch (error) {
       const text = error instanceof Error ? error.message : "Agent 运行失败";
       return {
@@ -412,9 +419,7 @@ const close = () => {
   if (!work) exit();
   // Let the kept Pi session close its MCP servers; the host kills what remains.
   setTimeout(exit, 2000);
-  void Promise.resolve(running?.done)
-    .then(closeKeptSession)
-    .finally(exit);
+  void Promise.resolve(running?.done).then(closeKeptSession).finally(exit);
 };
 process.on("SIGINT", close);
 process.on("SIGTERM", close);
@@ -426,7 +431,11 @@ lines.on("line", (line) => {
     if (message.type === "steer") {
       // A late instruction must not settle or terminate a newer resident run.
       if (active && message.runId === active.id) {
-        if (typeof message.id !== "string" || !message.id || typeof message.text !== "string")
+        if (
+          typeof message.id !== "string" ||
+          !message.id ||
+          typeof message.text !== "string"
+        )
           throw new Error("无效的补充指令");
         active.receive(message);
       }

@@ -154,11 +154,15 @@ ZIP 包含：
 
 ## Pi 模型失败诊断
 
+`generation.start.operation` 区分 `translation`、`chat` 和其他生成。按 `requestId` 关联同一翻译批次的重试，按 `attemptId` 对照 `generation.finish` 和 `pi.worker.failed`，`requestCount` 是该 worker 内的请求数，不等于失败段数。`protocol` 标识模型协议。未知事件保留原有 `providerEvent=unrecognized` 语义，另记首个 `unknownSseEvent` 和 `unknownJsonType`，只允许协议词组成的有限长度名称；其他值仍为 `unrecognized`。`unknownEventCount` 分别累计两种字段，最多 10000。正常完成但含扩展事件时查看 `pi.worker.unknown_event`；直连协议查看 `api.finish`。
+
+`content_policy` 表示有明确内容过滤证据；`refusal` 仅表示模型拒绝，不推断具体原因。`incomplete_response` 表示未取得完整结果，包括 Responses 在处理中提前结束。HTTP 200、未知事件名或 `in_progress` 均不足以判断安全拒绝。翻译失败文件不再保存原始模型输出；历史缺失事件无法恢复。
+
 `pi.worker.failed` 记录一次 Pi 生成 worker 的失败或取消，覆盖聊天和非聊天生成；登录、模型目录和额度继续使用各自已有事件。它通过 `attemptId` 关联 `generation.start / finish`，通过 `runId` 关联 worker，并保留可用的 HTTP `requestId`。后台聊天及继续请求只传递起源请求 ID，仍独立于 HTTP 连接取消。
 
 事件包含失败阶段 `phase`、细分原因 `reasonCode`、Pi 停止原因 `stopReason`、提供方停止原因 `providerStopReason`、最后收到的协议事件 `providerEvent`、提供方状态 `providerStatus`、白名单提供方错误码 `providerErrorCode`、上游 HTTP 状态、受限网络错误码、模型请求次数、是否已有可见文字或思考，以及 worker 报告的可续接状态。不逐片段写日志；HTTP 200、部分输出和可续接均不表示回答已完成或保存成功。
 
-例如，HTTP 错误为 `http_error`；发起请求失败为 `fetch_failed`；流内失败为 `provider_error`；输出达到限制为 `output_limit`；提供方拒绝为 `content_policy`；Responses 完成状态不合法为 `invalid_completion_status`；空回答为 `empty_answer`；进度保存失败为 `checkpoint_failed`。进程异常退出、无效 worker 事件及缺失完成结果也有各自原因。请求次数包括 Pi 的重试和工具后续请求，阶段和上游状态对应最后一次模型请求，`partialOutput` 覆盖整个运行。
+例如，HTTP 错误为 `http_error`；发起请求失败为 `fetch_failed`；流内失败为 `provider_error`；输出达到限制为 `output_limit`；明确内容过滤为 `content_policy`；Responses 完成状态不合法为 `invalid_completion_status`；空回答为 `empty_answer`；进度保存失败为 `checkpoint_failed`。进程异常退出、无效 worker 事件及缺失完成结果也有各自原因。请求次数包括 Pi 的重试和工具后续请求，阶段和上游状态对应最后一次模型请求，`partialOutput` 覆盖整个运行。
 
 Worker 只提取固定枚举和计数，Go 接收端再次白名单校验；未知值归为 `unrecognized`，缺失值为 `none` 或 0。原始错误文案、错误栈、任意模型名、地址、工具参数和正文均不进入该事件。旧 worker 没有诊断字段时仍记录通用原因及 Go 侧观察到的部分输出。这些字段用于缩小故障范围：SDK 未暴露的底层原因仍可能需要上游日志，不能仅凭 `provider_error` 判定断网或某种具体服务故障；旧诊断包中已经丢失的信息无法补回。
 
