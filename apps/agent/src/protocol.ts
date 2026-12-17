@@ -160,6 +160,26 @@ export const Frame = z.union([
         .optional(),
     }),
   }),
+  z.strictObject({
+    method: z.literal("translation/start"),
+    id: runId,
+    params: z.strictObject({
+      ...identity,
+      input: AgentRequest.refine(
+        (input) =>
+          input.tools.length === 0 &&
+          !input.workspace &&
+          !input.workTrace &&
+          !input.mode &&
+          !input.entries &&
+          !input.durableCheckpoints &&
+          !input.approvalPolicy &&
+          (!input.connection ||
+            input.connection.provider === input.model.provider),
+        "翻译请求不允许会话、工具或工作区状态",
+      ),
+    }),
+  }),
   Account,
   z.strictObject({
     method: z.literal("turn/interrupt"),

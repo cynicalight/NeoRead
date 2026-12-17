@@ -11,6 +11,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createInterface } from "node:readline";
 import {
   runAgent,
+  runTranslation,
   closeKeptSession,
   modelFetchScope,
   AgentRunError,
@@ -132,7 +133,7 @@ function runAccountOperation(
 
 function startAgent(
   input: AgentRequest,
-  workDir: string,
+  workDir: string | undefined,
   channel: Channel,
   finish: (event: WireEvent) => void,
 ) {
@@ -153,7 +154,7 @@ function startAgent(
   if (input.endpoint && new URL(input.endpoint).origin !== upstream.origin)
     throw new Error("模型端点不匹配");
   const fetch = nativeFetch;
-  const cwd = `\n<cwd>\n${workDir}\n</cwd>`;
+  const cwd = workDir ? `\n<cwd>\n${workDir}\n</cwd>` : "";
   const diagnostics = new RunDiagnostics();
   let errorCode = "";
   const fetchModel: typeof fetch = async (url, init) => {
@@ -180,27 +181,31 @@ function startAgent(
     let body = init?.body;
     if (input.payload && typeof body === "string") {
       const payload = JSON.parse(body);
-      if (typeof payload.instructions === "string")
+      if (cwd && typeof payload.instructions === "string")
         payload.instructions = payload.instructions.replace(cwd, "").trimEnd();
-      for (const item of payload.messages ?? payload.input ?? []) {
-        if (item.role !== "system" && item.role !== "developer") continue;
-        if (typeof item.content === "string")
-          item.content = item.content.replace(cwd, "").trimEnd();
-        else
-          for (const part of item.content ?? []) {
-            if (typeof part.text === "string")
-              part.text = part.text.replace(cwd, "").trimEnd();
-          }
-      }
-      for (const part of Array.isArray(payload.system) ? payload.system : []) {
-        if (typeof part.text === "string")
-          part.text = part.text.replace(cwd, "").trimEnd();
-      }
-      for (const part of Array.isArray(payload.systemInstruction?.parts)
-        ? payload.systemInstruction.parts
-        : []) {
-        if (typeof part.text === "string")
-          part.text = part.text.replace(cwd, "").trimEnd();
+      if (cwd) {
+        for (const item of payload.messages ?? payload.input ?? []) {
+          if (item.role !== "system" && item.role !== "developer") continue;
+          if (typeof item.content === "string")
+            item.content = item.content.replace(cwd, "").trimEnd();
+          else
+            for (const part of item.content ?? []) {
+              if (typeof part.text === "string")
+                part.text = part.text.replace(cwd, "").trimEnd();
+            }
+        }
+        for (const part of Array.isArray(payload.system)
+          ? payload.system
+          : []) {
+          if (typeof part.text === "string")
+            part.text = part.text.replace(cwd, "").trimEnd();
+        }
+        for (const part of Array.isArray(payload.systemInstruction?.parts)
+          ? payload.systemInstruction.parts
+          : []) {
+          if (typeof part.text === "string")
+            part.text = part.text.replace(cwd, "").trimEnd();
+        }
       }
       for (const field of [
         "reasoning_effort",
@@ -295,55 +300,58 @@ function startAgent(
     const scope: { request?: typeof fetch } = { request: fetchModel };
     try {
       const result = await fetchScope.run(scope, () =>
-        runAgent(
-          input,
-          send,
-          async (name, args, signal, id) => {
-            signal?.throwIfAborted();
-            controller.signal.throwIfAborted();
-            if (!id) throw new Error("工具调用编号无效");
-            const kind = name === "present_artifact" ? "artifact" : "tool";
-            send({ type: "started", kind, id, name });
-            const result = await channel.call("item/tool", {
-              kind,
-              id,
-              name,
-              args,
-            });
-            if (!result.content) throw new Error("工具结果无效");
-            send({ type: "completed", kind, id, name });
-            return { content: result.content, details: undefined };
-          },
-          controller.signal,
-          input.durableCheckpoints
-            ? (checkpoint) =>
-                awaitHostAck("thread/checkpoint", { ...checkpoint })
-            : undefined,
-          diagnostics,
-          workDir,
-          workSlot,
-          steering,
-          input.approvalPolicy === "each"
-            ? async (id, name, args) => {
+        workDir === undefined
+          ? runTranslation(input, send, controller.signal, diagnostics)
+          : runAgent(
+              input,
+              send,
+              async (name, args, signal, id) => {
+                signal?.throwIfAborted();
                 controller.signal.throwIfAborted();
-                send({ type: "started", kind: "approval", id, name });
-                const { decision } = await channel.call("item/approval", {
-                  kind: "approval",
+                if (!id) throw new Error("工具调用编号无效");
+                const kind = name === "present_artifact" ? "artifact" : "tool";
+                send({ type: "started", kind, id, name });
+                const result = await channel.call("item/tool", {
+                  kind,
                   id,
                   name,
                   args,
                 });
-                send({
-                  type: "completed",
-                  kind: "approval",
-                  id,
-                  name,
-                  status: decision,
-                });
-                if (decision !== "approve") throw new Error("工具执行未获批准");
-              }
-            : undefined,
-        ),
+                if (!result.content) throw new Error("工具结果无效");
+                send({ type: "completed", kind, id, name });
+                return { content: result.content, details: undefined };
+              },
+              controller.signal,
+              input.durableCheckpoints
+                ? (checkpoint) =>
+                    awaitHostAck("thread/checkpoint", { ...checkpoint })
+                : undefined,
+              diagnostics,
+              workDir,
+              workSlot,
+              steering,
+              input.approvalPolicy === "each"
+                ? async (id, name, args) => {
+                    controller.signal.throwIfAborted();
+                    send({ type: "started", kind: "approval", id, name });
+                    const { decision } = await channel.call("item/approval", {
+                      kind: "approval",
+                      id,
+                      name,
+                      args,
+                    });
+                    send({
+                      type: "completed",
+                      kind: "approval",
+                      id,
+                      name,
+                      status: decision,
+                    });
+                    if (decision !== "approve")
+                      throw new Error("工具执行未获批准");
+                  }
+                : undefined,
+            ),
       );
       return {
         type: "complete",
@@ -391,6 +399,7 @@ const active = new Map<string, Run>();
 let account: AbortController | undefined;
 let closing = false;
 let initialized = false;
+let translations = false;
 let workThread: string | undefined;
 function close() {
   if (closing) return;
@@ -461,7 +470,16 @@ lines.on("line", (line) => {
       return;
     }
     initialized = true;
-    writeFrame({ id: m.id, result: { version: 2, capabilities } });
+    translations = m.params.capabilities.includes("translation");
+    writeFrame({
+      id: m.id,
+      result: {
+        version: 2,
+        capabilities: translations
+          ? [...capabilities, "translation"]
+          : capabilities,
+      },
+    });
     return;
   }
   const channel = new Channel(m);
@@ -475,7 +493,7 @@ lines.on("line", (line) => {
   };
   if (!initialized) return fail("initialize_required");
   if (account || (!resident && active.size)) return fail("busy");
-  if (m.method !== "turn/start") {
+  if (m.method !== "turn/start" && m.method !== "translation/start") {
     if (resident) return fail("account_isolation_required");
     account = new AbortController();
     const operation =
@@ -494,9 +512,16 @@ lines.on("line", (line) => {
     return;
   }
   const { threadId, input } = m.params;
-  const workDir = resident ? m.params.workDir : process.cwd();
+  if (m.method === "translation/start" && !translations)
+    return fail("incompatible_protocol");
+  const workDir =
+    m.method === "turn/start"
+      ? resident
+        ? m.params.workDir
+        : process.cwd()
+      : undefined;
   if (
-    !workDir ||
+    (m.method === "turn/start" && !workDir) ||
     (resident && Boolean(input.workspace) !== work) ||
     (workThread && workThread !== threadId)
   )

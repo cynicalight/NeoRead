@@ -2,24 +2,19 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { RunDiagnostics } from "./run-diagnostics";
 import { connectionRuntime } from "./connections";
-import {
-  createAgentSession,
-  type AgentSession,
-  createCodemodeExtension,
-  createMcpExtension,
-  createToolSearchExtension,
-  DefaultResourceLoader,
-  type ExtensionFactory,
-  createExtensionRuntime,
+import type {
+  AgentSession,
+  ExtensionFactory,
   ModelRuntime,
   SessionManager,
-  SettingsManager,
-  type ResourceLoader,
-  type ToolDefinition,
-  type FileEntry,
+  ResourceLoader,
+  ToolDefinition,
+  FileEntry,
 } from "@earendil-works/pi-coding-agent";
 import {
   createProvider,
+  normalizeContext,
+  type AuthResult,
   InMemoryCredentialStore,
   InMemoryModelsStore,
   isRetryableAssistantError,
@@ -147,9 +142,136 @@ function reportsCacheRead(raw: unknown) {
   return typeof value === "number" && value >= 0;
 }
 
-function reportedUsage(run: RunBinding, usage: Usage) {
+function reportedUsage(run: StreamObservation, usage: Usage) {
   if (run.reportedCacheRead || usage.cacheRead > 0) return usage;
   return { ...usage, cacheRead: undefined };
+}
+
+type StreamObservation = {
+  diagnostics: RunDiagnostics;
+  reportedCacheRead?: boolean;
+};
+
+function nativeApi(api: AgentRequest["model"]["api"]) {
+  switch (api) {
+    case "anthropic-messages":
+      return anthropicMessagesApi();
+    case "google-generative-ai":
+      return googleGenerativeAIApi();
+    case "openai-responses":
+      return openAIResponsesApi();
+    case "openai-completions":
+      return openAICompletionsApi();
+  }
+}
+
+function observeProvider(current: StreamObservation, api: Api, event: unknown) {
+  current.diagnostics.provider(event);
+  if (
+    current.diagnostics.rejected ||
+    current.diagnostics.reasonCode === "provider_cancelled"
+  )
+    throw new Error("模型未完成请求");
+  current.reportedCacheRead ||= reportsCacheRead(event);
+  if (
+    api === "openai-responses" &&
+    current.diagnostics.reasonCode === "invalid_completion_status"
+  )
+    throw new Error("Responses 未返回有效完成状态");
+}
+
+// A translation owns just one normalized prompt and stream. OAuth resolution
+// stays in Pi's per-connection storage, including its refresh lock and headers.
+export async function runTranslation(
+  input: AgentRequest,
+  emit: (event: AgentEvent) => void,
+  signal: AbortSignal,
+  diagnostics: RunDiagnostics,
+) {
+  const { model, connection } = input;
+  signal.throwIfAborted();
+  let auth: AuthResult;
+  if (connection) {
+    const { runtime, provider } = await connectionRuntime(connection, signal);
+    if (
+      !(await runtime.listCredentials({ signal })).some(
+        (c) => c.providerId === provider.id && c.type === "oauth",
+      )
+    )
+      throw new Error("请先连接模型服务");
+    const resolution = await runtime.getAuth(model, { signal });
+    if (!resolution) throw new Error("请重新连接模型服务");
+    auth = resolution;
+  } else auth = { auth: { apiKey: input.key || "neoread-keyless" } };
+  signal.throwIfAborted();
+  const state: StreamObservation = { diagnostics };
+  const context = normalizeContext({
+    systemPrompt: input.system,
+    messages: [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: input.prompt },
+          ...(input.images ?? []),
+        ],
+        timestamp: Date.now(),
+      },
+    ],
+  });
+  const stream = nativeApi(model.api).streamSimple(model, context, {
+    apiKey: auth.auth.apiKey,
+    headers: auth.auth.headers,
+    env: auth.env,
+    signal,
+    maxRetries: 0,
+    onProviderStreamEvent: (event) => observeProvider(state, model.api, event),
+  });
+  for await (const event of stream) {
+    signal.throwIfAborted();
+    if (event.type === "text_delta" || event.type === "thinking_delta") {
+      if (event.delta) {
+        diagnostics.partialOutput = true;
+        emit({
+          type: event.type === "text_delta" ? "draft" : "reasoning",
+          text: event.delta,
+        });
+      }
+      continue;
+    }
+    if (event.type !== "error" && event.type !== "done") continue;
+    const message = event.type === "error" ? event.error : event.message;
+    diagnostics.assistant(
+      message.stopReason,
+      isContextOverflow(message),
+      message.rawStopReason,
+    );
+    const complete =
+      event.type === "done" &&
+      event.reason === "stop" &&
+      message.stopReason === "stop" &&
+      diagnostics.reasonCode === "agent_failed" &&
+      (model.api !== "openai-responses" ||
+        (diagnostics.providerEvent === "response.completed" &&
+          diagnostics.providerStatus === "completed"));
+    emit({
+      type: "usage",
+      model: message.model,
+      usage: reportedUsage(state, message.usage),
+      status: complete ? "complete" : "failed",
+    });
+    if (!complete) throw new Error("模型未正常完成翻译");
+    const text = message.content
+      .filter((p) => p.type === "text")
+      .map((p) => p.text)
+      .join("");
+    if (!text.trim()) {
+      diagnostics.failure("empty_answer");
+      throw new Error("模型未返回译文");
+    }
+    return { text };
+  }
+  diagnostics.failure("missing_assistant");
+  throw new Error("翻译流缺少终态");
 }
 
 type AgentState = {
@@ -649,7 +771,19 @@ async function createState(
   run: RunBinding,
   workDir: string,
 ): Promise<AgentState> {
+  const {
+    createAgentSession,
+    createCodemodeExtension,
+    createMcpExtension,
+    createToolSearchExtension,
+    DefaultResourceLoader,
+    createExtensionRuntime,
+    ModelRuntime,
+    SessionManager,
+    SettingsManager,
+  } = await import("@earendil-works/pi-coding-agent");
   const { input, signal } = run;
+  signal.throwIfAborted();
   const model = input.model;
   const connected = input.connection
     ? await connectionRuntime(input.connection, signal)
@@ -672,14 +806,7 @@ async function createState(
     current.signal.throwIfAborted();
     return current;
   };
-  const native =
-    model.api === "anthropic-messages"
-      ? anthropicMessagesApi()
-      : model.api === "google-generative-ai"
-        ? googleGenerativeAIApi()
-        : model.api === "openai-responses"
-          ? openAIResponsesApi()
-          : openAICompletionsApi();
+  const native = nativeApi(model.api);
   // SDK 在自己的重试/压缩循环中发起下一次请求；只在请求边界等待宿主持久化。
   const withCheckpoint = <T extends StreamOptions>(
     current: RunBinding,
@@ -688,30 +815,7 @@ async function createState(
     ...options,
     ...(model.api === "openai-responses" && { maxRetries: 0 }),
     onProviderStreamEvent: async (event: unknown, currentModel: Model<Api>) => {
-      current.diagnostics.provider(event);
-      if (
-        current.diagnostics.rejected ||
-        current.diagnostics.reasonCode === "provider_cancelled"
-      )
-        throw new Error("模型未完成请求");
-      current.reportedCacheRead ||= reportsCacheRead(event);
-      // NeoRead only accepts an explicit, matching Responses terminal status.
-      if (model.api === "openai-responses") {
-        const value = event as {
-          type?: string;
-          response?: { status?: string };
-        };
-        if (
-          value.type === "response.completed" &&
-          value.response?.status !== "completed"
-        )
-          throw new Error("Responses 未返回有效完成状态");
-        if (
-          value.type === "response.incomplete" &&
-          value.response?.status !== "incomplete"
-        )
-          throw new Error("Responses 返回无效中止状态");
-      }
+      observeProvider(current, model.api, event);
       await options?.onProviderStreamEvent?.(event, currentModel);
     },
     onPayload: async (payload: unknown, currentModel: Model<Api>) => {

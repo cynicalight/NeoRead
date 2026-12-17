@@ -23,6 +23,7 @@ type piWorkspace struct {
 	AgentDir  string `json:"agentDir"`
 }
 type piRequest struct {
+	translation        bool
 	Workspace          *piWorkspace  `json:"workspace,omitempty"`
 	WorkTrace          bool          `json:"workTrace,omitempty"`
 	DisableRetry       bool          `json:"disableRetry,omitempty"`
@@ -158,6 +159,9 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 	method := "account/" + operation
 	if operation == "start" {
 		method = "turn/start"
+		if req.translation {
+			method = "translation/start"
+		}
 	}
 	message := piFrame{Method: method, ID: route.Attempt, Params: params}
 	resident := process != nil
@@ -166,12 +170,14 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 	base := req.Entries
 	incremental := false
 	if resident {
-		work, err := os.MkdirTemp(process.work, "run-")
-		if err != nil {
-			return piEvent{}, generationError(ErrorConfiguration, "无法创建 pi 工作目录")
+		if !req.translation {
+			work, err := os.MkdirTemp(process.work, "run-")
+			if err != nil {
+				return piEvent{}, generationError(ErrorConfiguration, "无法创建 pi 工作目录")
+			}
+			defer os.RemoveAll(work)
+			params["workDir"] = work
 		}
-		defer os.RemoveAll(work)
-		params["workDir"] = work
 		if req.thread != "" && req.binding != "" && req.Mode != "continue" {
 			input, history := process.history(req)
 			params["input"] = input
@@ -291,7 +297,12 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			slog.InfoContext(ctx, "pi.rpc.history_miss", "runId", runID)
 			return piEvent{}, errPiHistoryMiss
 		}
-		if operation == "start" && (e.Type == "checkpoint" || e.Type == "complete") {
+		if req.translation {
+			// A stateless request cannot authorize a callback or return continuation state.
+			if e.rpcID != "" || len(e.Entries) != 0 || e.Base != 0 || e.Revision != "" || e.CanContinue {
+				return piEvent{}, reject("invalid_event", "翻译返回了会话状态或工具请求")
+			}
+		} else if operation == "start" && (e.Type == "checkpoint" || e.Type == "complete") {
 			e.Entries, err = piEntries(base, e.Entries, e.Base)
 			if err != nil {
 				return piEvent{}, reject("invalid_checkpoint", "pi 会话增量无效")
@@ -363,11 +374,13 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			if e.Diagnostics != nil {
 				e.Diagnostics.logUnknown(ctx, runID)
 			}
-			if operation == "start" && (strings.TrimSpace(e.Text) == "" || len(e.Entries) == 0 || !json.Valid(e.Entries)) {
+			if operation == "start" && strings.TrimSpace(e.Text) == "" {
 				return piEvent{}, reject("invalid_completion", "pi 未返回完整回答和会话状态")
 			}
 			if resident {
-				process.remember(req, e)
+				if !req.translation {
+					process.remember(req, e)
+				}
 				settled = true
 				return e, nil
 			}
@@ -1011,8 +1024,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 }
 
 // Non-document calls use the same worker without session checkpoints or tools.
-func (s *Server) streamPiPrompt(ctx context.Context, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (GenerateResult, error) {
+func (s *Server) streamPiPrompt(ctx context.Context, c APIConnection, req completionRequest, in AIInput, task modelTask, emit func(ProviderEvent) error) (GenerateResult, error) {
 	request, _, _ := newPiRequest(c, req)
+	request.translation = task == taskTranslation
 	request.Prompt, request.System = in.Prompt, in.systemPrompt()
 	request.DisableRetry = true
 	for _, image := range in.images() {

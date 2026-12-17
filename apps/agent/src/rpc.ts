@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Account, AgentRequest, Frame } from "./protocol";
 
-type Start = Extract<Frame, { method: "turn/start" }>;
+type Start = Extract<Frame, { method: "turn/start" | "translation/start" }>;
 type Entries = NonNullable<AgentRequest["entries"]>;
 type Result = Extract<Frame, { result: unknown }>["result"];
 type Event = Record<string, unknown> & { entries?: Entries };

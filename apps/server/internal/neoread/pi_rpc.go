@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-var piCapabilities = []string{"multiplex", "checkpoints", "history", "approval", "items"}
+var piCapabilities = []string{"multiplex", "checkpoints", "history", "approval", "items", "translation"}
 var errPiHistoryMiss = errors.New("pi history cache miss")
 var errInvalidPiFrame = generationError(ErrorProtocol, "Pi Agent Server 返回无效帧")
 

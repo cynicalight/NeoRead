@@ -40,6 +40,30 @@ const goStart = () => ({
   },
 });
 
+test("translation cannot inherit a session, native directory or tools", () => {
+  const { input } = goStart().params;
+  const request = (extra: object) =>
+    Frame.safeParse({
+      method: "translation/start",
+      id: "first",
+      params: {
+        threadId: "batch",
+        turnId: "first",
+        input: { ...input, tools: [], ...extra },
+      },
+    }).success;
+  expect(request({})).toBe(true);
+  for (const extra of [
+    { tools: input.tools },
+    { entries: [{ type: "session" }] },
+    { mode: "continue" },
+    { workspace: { directory: "/tmp", agentDir: "/tmp/config" } },
+    { approvalPolicy: "each" },
+    { durableCheckpoints: true },
+    { connection: { provider: "openai", authPath: "/unused" } },
+  ])
+    expect(request(extra)).toBe(false);
+});
 test("negotiates strict routed requests and results", () => {
   const frame = goStart();
   expect(Frame.safeParse(frame).success).toBe(true);
