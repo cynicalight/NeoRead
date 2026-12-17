@@ -2334,6 +2334,17 @@
                                       "type": "string",
                                       "description": "Message ID of this document; empty clears",
                                     },
+                                  "appendAnswer":
+                                    {
+                                      "type": "object",
+                                      "required": ["id", "text"],
+                                      "properties":
+                                        {
+                                          "id": { "type": "string", "description": "Assistant message ID of this document" },
+                                          "text": { "type": "string", "description": "Question and answer appended after a blank line" },
+                                        },
+                                      "description": "Appends a chat answer to the note once; a repeat returns the annotation unchanged. Not with note or answerId. 404 when the annotation is gone.",
+                                    },
                                   "resolved": { "type": "boolean" },
                                   "color":
                                     {
@@ -2347,8 +2358,17 @@
                                       "maxItems": 10,
                                       "description": "Replaces the tags; trimmed and de-duplicated without regard to case",
                                     },
+                                  "card":
+                                    {
+                                      "oneOf":
+                                        [
+                                          { "$ref": "#/components/schemas/AnnotationCard" },
+                                          { "type": "null" },
+                                        ],
+                                      "description": "Replaces the whole note card; null clears it. Send without the undo session: card moves are not undoable edits.",
+                                    },
                                 },
-                              "description": "At least one of note, answerId, resolved, color or tags",
+                              "description": "At least one of note, answerId, appendAnswer, resolved, color, tags or card",
                             },
                         },
                     },
@@ -6278,6 +6298,7 @@
                   "required": true,
                   "content":
                     {
+                      "multipart/form-data": { "schema": { "$ref": "#/components/schemas/ChatFileUpload" } },
                       "application/json":
                         {
                           "schema":
@@ -6297,7 +6318,7 @@
                                       "items":
                                         {
                                           "type": "string",
-                                          "pattern": "^p[1-9][0-9]*-b[1-9][0-9]*$",
+                                          "pattern": "^(p[1-9][0-9]*-b[1-9][0-9]*|e-[0-9a-f]{32}|local-[0-9a-f]{64})$",
                                         },
                                     },
                                   "userMessageId":
@@ -6572,6 +6593,24 @@
                 },
             },
         },
+      "/api/workbench/activity": {
+        "get": {
+          "summary": "Running and unseen completed Workbench turns, newest first",
+          "responses": {
+            "200": {
+              "description": "Active inbox entries",
+              "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/WorkbenchActivity" } } } }
+            }
+          }
+        }
+      },
+      "/api/workbench/activity/{run}": {
+        "delete": {
+          "summary": "Mark a completed Workbench turn as viewed without deleting its history",
+          "parameters": [{ "in": "path", "name": "run", "required": true, "schema": { "type": "string" } }],
+          "responses": { "204": { "description": "No unseen completion for this run" } }
+        }
+      },
       "/api/workbench/artifacts": {
         "get": {
           "summary": "List local output metadata without loading payloads",
@@ -6683,6 +6722,14 @@
             "default": {
               "$ref": "#/components/responses/WorkbenchError"
             }
+          }
+        },
+        "delete": {
+          "summary": "Delete one saved Markdown report without changing its source",
+          "responses": {
+            "204": {"description": "Report deleted"},
+            "404": {"$ref": "#/components/responses/WorkbenchError"},
+            "default": {"$ref": "#/components/responses/WorkbenchError"}
           }
         },
         "patch": {
@@ -7105,7 +7152,7 @@
               }
             },
             "409": {
-              "description": "Workspace is the default or still has a session bound to it, including archived and document sessions",
+              "description": "Workspace is the default or still has a session bound to it, including document sessions",
               "content": {
                 "application/json": {
                   "schema": {
@@ -7127,7 +7174,7 @@
           }
         }
       },
-      "/api/chat-workspaces/{workspace}/archive-sessions": {
+      "/api/chat-workspaces/{workspace}/sessions": {
         "parameters": [
           {
             "name": "workspace",
@@ -7138,20 +7185,21 @@
             }
           }
         ],
-        "post": {
-          "summary": "Archive all unarchived document-free sessions in a workspace, including sessions without a directory for the default workspace",
+        "delete": {
+          "summary": "Permanently delete all document-free sessions in a workspace, including sessions without a directory for the default workspace",
+          "description": "Transcripts, runs and provider conversations are removed. Usage records, automation history and published outputs stay.",
           "responses": {
             "200": {
-              "description": "Number of sessions newly archived",
+              "description": "Number of sessions deleted",
               "content": {
                 "application/json": {
                   "schema": {
                     "type": "object",
                     "required": [
-                      "archived"
+                      "deleted"
                     ],
                     "properties": {
-                      "archived": {
+                      "deleted": {
                         "type": "integer",
                         "minimum": 0
                       }
@@ -7171,7 +7219,7 @@
               }
             },
             "409": {
-              "description": "An unarchived session is running or reserved; no sessions archived",
+              "description": "A session in the workspace is running or reserved; nothing deleted",
               "content": {
                 "application/json": {
                   "schema": {
@@ -7308,6 +7356,59 @@
                 "application/json": {
                   "schema": {
                     "$ref": "#/components/schemas/DocumentChatSession"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "delete": {
+          "summary": "Permanently delete an idle document-free session with its transcript, runs and provider conversations",
+          "responses": {
+            "200": {
+              "description": "Deleted",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": [
+                      "ok"
+                    ],
+                    "properties": {
+                      "ok": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Session not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "The session is running or reserved",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
                   }
                 }
               }
@@ -7480,6 +7581,7 @@
           "requestBody": {
             "required": true,
             "content": {
+              "multipart/form-data": { "schema": { "$ref": "#/components/schemas/ChatFileUpload" } },
               "application/json": {
                 "schema": {
                   "type": "object",
@@ -7510,8 +7612,8 @@
                       "maxItems": 0
                     },
                     "attachments": {
-                      "type": "array",
-                      "maxItems": 0
+                      "type": "array", "maxItems": 4,
+                      "items": { "type": "string", "pattern": "^local-[0-9a-f]{64}$" }
                     },
                     "userMessageId": {
                       "type": "string",
@@ -7848,6 +7950,13 @@
       },
       "schemas":
         {
+          "ChatFileUpload": {
+            "type": "object", "required": ["input", "files"],
+            "properties": {
+              "input": { "type": "string", "description": "The JSON request for this endpoint. At most four attachments including reader figures. Local IDs are only for regenerating an unanswered turn." },
+              "files": { "type": "array", "minItems": 1, "maxItems": 4, "items": { "type": "string", "format": "binary" }, "description": "PNG, JPEG, GIF, WebP or UTF-8 text (including extracted PDF text), 16 MiB each, 32 MiB total. Attachment text plus quotes must fit 256000 bytes." }
+            }
+          },
           "ChatLibraries": {
             "type": "array",
             "minItems": 1,
@@ -7980,6 +8089,20 @@
               }
             }
           },
+          "WorkbenchActivity": {
+            "type": "object",
+            "required": ["runId", "sessionId", "questionId", "title", "workspace", "directory", "startedAt", "completed"],
+            "properties": {
+              "runId": { "type": "string" },
+              "sessionId": { "type": "string" },
+              "questionId": { "type": "string" },
+              "title": { "type": "string" },
+              "workspace": { "type": "string" },
+              "directory": { "type": "string" },
+              "startedAt": { "type": "string", "format": "date-time" },
+              "completed": { "type": "boolean" }
+            }
+          },
           "WorkbenchArtifact": {
             "type": "object",
             "required": [
@@ -8029,6 +8152,9 @@
                 "type": "string"
               },
               "workspaceId": {
+                "type": "string"
+              },
+              "sessionTitle": {
                 "type": "string"
               },
               "workspaceName": {
@@ -8374,6 +8500,10 @@
               },
               "workPermission": {
                 "$ref": "#/components/schemas/WorkPermission"
+              },
+              "trustedDirectory": {
+                "type": "string",
+                "description": "Canonical directory confirmed by the user for workspace-native or full-access."
               },
               "workspaceId": {
                 "type": "string",
@@ -8991,7 +9121,14 @@
                       "type": "boolean",
                       "description": "A question closed without an answer",
                     },
+                  "answerIds":
+                    {
+                      "type": "array",
+                      "items": { "type": "string" },
+                      "description": "Chat answers appended to the note, each once",
+                    },
                   "tags": { "type": "array", "items": { "type": "string" } },
+                  "card": { "$ref": "#/components/schemas/AnnotationCard" },
                 },
               "required":
                 [
@@ -9004,6 +9141,83 @@
                   "color",
                   "createdAt",
                 ],
+            },
+          "AnnotationCard":
+            {
+              "type": "object",
+              "description": "Where an always-shown note card sits. Every field is optional; without one the card opens at its default place.",
+              "properties":
+                {
+                  "w":
+                    {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "maximum": 10000,
+                      "description": "Resized width in card units (CSS px at 100% PDF zoom), shared by every view; given with h",
+                    },
+                  "h": { "type": "number", "exclusiveMinimum": 0, "maximum": 10000 },
+                  "page":
+                    {
+                      "type": "object",
+                      "description": "Original PDF page: the card's top-left from the annotation end, in card units",
+                      "required": ["x", "y"],
+                      "properties":
+                        {
+                          "x": { "type": "number" },
+                          "y": { "type": "number" },
+                        },
+                    },
+                  "text":
+                    {
+                      "type": "object",
+                      "description": "Reflowed, translated and EPUB text: the card's top-left relative to one paragraph box",
+                      "required": ["blockId", "side", "u", "v"],
+                      "properties":
+                        {
+                          "blockId": { "type": "string", "minLength": 1, "maxLength": 256 },
+                          "side": { "enum": ["source", "translation"] },
+                          "u":
+                            {
+                              "type": "number",
+                              "minimum": -1000,
+                              "maximum": 1000,
+                              "description": "Fraction of the box width from its left edge; unclamped",
+                            },
+                          "v":
+                            {
+                              "type": "number",
+                              "minimum": -1000,
+                              "maximum": 1000,
+                              "description": "Fraction of the box height from its top edge; unclamped",
+                            },
+                          "order":
+                            {
+                              "description": "Finds a nearby paragraph when blockId is gone: EPUB chapter, or PDF page, and the block's index",
+                              "oneOf":
+                                [
+                                  {
+                                    "type": "object",
+                                    "required": ["chapter", "block"],
+                                    "properties":
+                                      {
+                                        "chapter": { "type": "integer", "minimum": 0 },
+                                        "block": { "type": "integer", "minimum": 0 },
+                                      },
+                                  },
+                                  {
+                                    "type": "object",
+                                    "required": ["page", "block"],
+                                    "properties":
+                                      {
+                                        "page": { "type": "integer", "minimum": 0 },
+                                        "block": { "type": "integer", "minimum": 0 },
+                                      },
+                                  },
+                                ],
+                            },
+                        },
+                    },
+                },
             },
           "SavedAnnotation":
             {
@@ -9179,6 +9393,7 @@
               "type": "object",
               "properties":
                 {
+                  "usage": { "$ref": "#/components/schemas/TokenCounts" },
                   "workbenchReportDraft": {
                     "type": "object",
                     "description": "Standalone report submitted by a completed Workbench turn, separate from the chat reply.",
@@ -10656,7 +10871,7 @@
                   "isDefault": { "type": "boolean" },
                 },
             },
-          "WorkPermission": { "enum": ["read-only", "workspace-write", "full-access"] },
+          "WorkPermission": { "enum": ["read-only", "workspace-write", "workspace-native", "full-access"] },
           "UpdateDocumentChatSession":
             {
               "type": "object",
@@ -10667,6 +10882,10 @@
                   "provider": { "enum": ["api", "codex", "claude", "kimi"] },
                   "mode": { "enum": ["chat", "work"] },
                   "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
+                  "trustedDirectory": {
+                    "type": "string",
+                    "description": "Canonical directory confirmed by the user for workspace-native or full-access."
+                  },
                   "workspaceId":
                     {
                       "type": "string",

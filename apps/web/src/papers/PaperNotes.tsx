@@ -12,6 +12,7 @@ import { useAnnotationUpdates } from "../useAnnotationUpdates";
 import { readPaperNote } from "../paper-note-state";
 import { ExpandToggle } from "../ExpandToggle";
 import { t } from "../i18n";
+import { MessageMarkdown } from "../chat/MessageMarkdown";
 
 const PAGE = 20;
 /** The kinds counted by `noteCount` and `highlightCount`. */
@@ -73,7 +74,9 @@ function PaperNotesList({ doc }: { doc: Document }) {
     <div className="paper-notes-list">
       {note && (
         <div className="paper-notes-document">
-          <p data-open={noteOpen}>{note}</p>
+          <div className="paper-notes-note" data-open={noteOpen}>
+            <MessageMarkdown content={note} literalHtml noteImages />
+          </div>
           {longNote && (
             <ExpandToggle open={noteOpen} onOpenChange={setNoteOpen} />
           )}

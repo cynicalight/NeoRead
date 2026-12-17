@@ -21,8 +21,8 @@ import { TooltipProvider } from "@neoread/ui/components/tooltip";
 import { DocumentTabs, ReadingWorkspaces } from "../DocumentTabs";
 import { paper } from "../papers/fixtures";
 import { useReaderStore } from "../store";
-import { WorkbenchLauncher } from "./WorkbenchLauncher";
 import { LiveWorkbench } from "./LiveWorkbench";
+import { WorkbenchActivityProvider, WorkbenchTaskList } from "./WorkbenchActivity";
 import { createWorkbenchComposerStore } from "./composer-store";
 
 vi.mock("@neoread/api", async (importOriginal) => {
@@ -44,12 +44,16 @@ vi.mock("@neoread/api", async (importOriginal) => {
       chooseChatWorkDirectory: vi.fn(),
       registerChatWorkspace: vi.fn(),
       renameChatWorkspace: vi.fn(),
-      archiveChatWorkspaceSessions: vi.fn(),
+      deleteChatWorkspaceSessions: vi.fn(),
+      deleteChatSession: vi.fn(),
       removeChatWorkspace: vi.fn(),
+      workbenchActivity: vi.fn(),
+      dismissWorkbenchActivity: vi.fn(),
       workbenchArtifacts: vi.fn(async () => []),
       workbenchArtifact: vi.fn(),
       workbenchArtifactFile: vi.fn(),
       saveWorkbenchArtifact: vi.fn(),
+      deleteWorkbenchReport: vi.fn(),
       workbenchAutomations: vi.fn(async () => []),
       createWorkbenchAutomation: vi.fn(),
       workbenchAutomationRuns: vi.fn(async () => []),
@@ -71,7 +75,7 @@ vi.mock("../chat/MessageMarkdown", () => ({
   MessageMarkdown: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 
-function workbenchScenario(scenario: "create" | "report" | "sidebar") {
+function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" | "activity") {
   vi.clearAllMocks();
   const previousReader = useReaderStore.getState();
   const sessionId = `global-ui-${scenario}`;
@@ -185,16 +189,12 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar") {
     workspaceCatalog = workspaceCatalog.filter((item) => item.id !== id);
     return { ok: true };
   });
-  vi.mocked(api.archiveChatWorkspaceSessions).mockImplementation(async (id) => {
+  vi.mocked(api.deleteChatWorkspaceSessions).mockImplementation(async (id) => {
     const workspace = workspaceCatalog.find((item) => item.id === id)!;
-    let archived = 0;
-    for (const [index, session] of catalog.entries()) {
-      if (session.workDirectory !== workspace.directory || session.archived)
-        continue;
-      catalog[index] = { ...session, archived: true };
-      archived++;
-    }
-    return { archived };
+    const kept = catalog.filter((session) => session.workDirectory !== workspace.directory);
+    const deleted = catalog.length - kept.length;
+    catalog.splice(0, catalog.length, ...kept);
+    return { deleted };
   });
   const initialDraft = { title: "初版检查报告", content: "初稿的检查结果" };
   const revisedDraft = { title: "工作区检查报告", content: "修订后的检查结果" };
@@ -222,6 +222,23 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar") {
       return report;
     });
   vi.mocked(api.workbenchArtifact).mockResolvedValue(report);
+  if (scenario === "resave") {
+    transcript.push({
+      id: "revised-report", documentId: "", sessionId, role: "assistant",
+      content: "请审阅报告。", workbenchReportDraft: revisedDraft, createdAt: "",
+    });
+    const other = { ...report, id: "other", title: "另一份报告", messageId: "global-answer" };
+    const list = vi.mocked(api.workbenchArtifacts).mockResolvedValue([other]);
+    let saves = 0;
+    vi.mocked(api.saveWorkbenchArtifact).mockReset().mockImplementation(async () => {
+      const saved = { ...report, id: `saved-${++saves}` };
+      list.mockResolvedValue([saved, other]);
+      return saved;
+    });
+    vi.mocked(api.deleteWorkbenchReport).mockReset()
+      .mockRejectedValueOnce(new Error("删除失败"))
+      .mockImplementation(async () => { list.mockResolvedValue([other]); });
+  }
   vi.mocked(api.updateChatSession).mockImplementation(
     async (_id, sessionId, patch) => updateCatalogSession(sessionId, (current) => ({
       ...current,
@@ -314,12 +331,11 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar") {
     expect(item, name).toBeDefined();
     await act(async () => item!.click());
   };
-  const selectArchiveFilter = async (name: string) => {
-    await click("筛选会话");
-    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
-      .find((el) => el.textContent.trim() === name);
-    expect(item, name).toBeDefined();
-    await act(async () => item!.click());
+  // The outputs page opens on the default workspace; these reports live in others.
+  const openArtifacts = async () => {
+    await click("产出");
+    await click("选择工作区：默认工作区");
+    await clickMenuItem("全部工作区");
   };
   const typeInput = async (input: HTMLInputElement, text: string) => {
     await act(async () => {
@@ -332,12 +348,6 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar") {
     [...host.querySelectorAll('[aria-label="工作区会话"] [aria-current="page"]')].find(
       (item) => item.textContent.trim() === "新会话",
     );
-  const searchFor = async (text: string) => {
-    const search = host.querySelector<HTMLInputElement>(
-      'input[aria-label="搜索工作区或会话"]',
-    )!;
-    await typeInput(search, text);
-  };
   const composerInput = () =>
     host.querySelector<HTMLTextAreaElement>('textarea[aria-label="输入消息"]')!;
   const typeMessage = async (text: string) => {
@@ -388,18 +398,168 @@ function workbenchScenario(scenario: "create" | "report" | "sidebar") {
             composerStore={createWorkbenchComposerStore()}
             onSettings={openSettings}
             onAbout={openAbout}
+            onQuickFind={() => {}}
           />
         </TooltipProvider>,
       ),
     );
   };
-  return { host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
+  return { root, transcript, host, button, click, clickMenuItem, openArtifacts, typeInput, activeDraftRow, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
 }
+
+it("acknowledges only visible saved turns after sidebar scroll and a historical task jump", async () => {
+  const { root, host, sessionId, transcript, catalog, click, send } =
+    workbenchScenario("activity");
+  const latest = catalog[0]!.latestRun!;
+  transcript[0]!.chatRun = latest;
+  const earlier = ["first", "second", "third"].map((id) => ({
+    ...latest,
+    id,
+    userMessageId: "question-" + id,
+  }));
+  transcript.unshift(
+    ...earlier.flatMap((chatRun): Message[] => [
+      { ...transcript[0]!, id: chatRun.userMessageId, chatRun },
+      { ...transcript[1]!, id: "answer-" + chatRun.id, content: chatRun.id },
+    ]),
+  );
+  const dismissed = new Set<string>();
+  const dismiss = vi
+    .mocked(api.dismissWorkbenchActivity)
+    .mockImplementation(async (id) => {
+      dismissed.add(id);
+      return undefined;
+    });
+  vi.mocked(api.workbenchActivity).mockImplementation(async () => {
+    const runs = [...earlier, latest];
+    const current = catalog[0]!.latestRun!;
+    if (current.id !== latest.id) runs.push(current);
+    return runs
+      .filter((run) => !dismissed.has(run.id))
+      .map((run) => ({
+        runId: run.id,
+        questionId: run.userMessageId,
+        sessionId,
+        title: run.id,
+        workspace: "research",
+        directory: "",
+        startedAt: "2026-01-01T00:00:00Z",
+        completed: run.status === "completed",
+      }));
+  });
+  const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  vi.useFakeTimers();
+  const previous = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollIntoView",
+  );
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value: vi.fn(),
+  });
+  onTestFinished(() => {
+    vi.useRealTimers();
+    focus.mockRestore();
+    hidden.mockRestore();
+    if (previous)
+      Object.defineProperty(Element.prototype, "scrollIntoView", previous);
+    else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+  const observed = new Map<Element, IntersectionObserverCallback>();
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe(row: Element) {
+        observed.set(row, this.callback);
+      }
+      unobserve(row: Element) {
+        observed.delete(row);
+      }
+      disconnect() {
+        for (const [row, callback] of observed) {
+          if (callback === this.callback) observed.delete(row);
+        }
+      }
+    },
+  );
+  const intersect = (id: string, visible: boolean) => {
+    const row = host.querySelector('[data-message-id="' + id + '"]')!;
+    observed.get(row)?.(
+      [
+        {
+          target: row,
+          isIntersecting: visible,
+          intersectionRatio: visible ? 1 : 0,
+        } as IntersectionObserverEntry,
+      ],
+      {} as IntersectionObserver,
+    );
+  };
+  const show = async (id: string) => {
+    intersect(id, true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300);
+    });
+  };
+  await act(async () =>
+    root.render(
+      <TooltipProvider>
+        <WorkbenchActivityProvider enabled>
+          <WorkbenchTaskList onOpen={() => {}} />
+          <LiveWorkbench
+            active
+            composerStore={createWorkbenchComposerStore()}
+            onSettings={() => {}}
+            onAbout={() => {}}
+            onQuickFind={() => {}}
+          />
+        </WorkbenchActivityProvider>
+      </TooltipProvider>,
+    ),
+  );
+  expect(dismiss).not.toHaveBeenCalled();
+  await click("查看工作区");
+  intersect("answer-first", true);
+  intersect("answer-first", false);
+  await show("global-answer");
+  expect([...dismissed]).toEqual([latest.id]);
+  focus.mockReturnValue(false);
+  await show("answer-second");
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  focus.mockReturnValue(true);
+  intersect("answer-second", true);
+  hidden.mockReturnValue(true);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(dismiss).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event("visibilitychange"));
+  await show("answer-second");
+  expect([...dismissed]).toEqual([latest.id, "second"]);
+
+  const jump = host.querySelector<HTMLButtonElement>('button[title="first"]')!;
+  await act(async () => jump.click());
+  await show("answer-first");
+  expect([...dismissed]).toEqual([latest.id, "second", "first"]);
+  await send("起草检查报告");
+  await show("initial-report");
+  expect([...dismissed]).toEqual([
+    latest.id,
+    "second",
+    "first",
+    catalog[0]!.latestRun!.id,
+  ]);
+  expect(host.querySelector('button[title="third"]')).not.toBeNull();
+});
 
 it("registers a workspace independently and sends a global task in its group", async () => {
   const { host, button, click, clickMenuItem, activeDraftRow, send, openSettings, openAbout, sessionId, mount } = workbenchScenario("create");
   await mount();
-  expect(host.textContent).toContain("要做什么？");
+  expect(host.textContent).toContain("今天我们来做点什么？");
   const workspaceHeading = host.querySelector("aside h2")!;
   for (const name of ["自动化任务", "产出"]) {
     expect(button(name)?.compareDocumentPosition(workspaceHeading)).toBe(
@@ -408,11 +568,17 @@ it("registers a workspace independently and sends a global task in its group", a
   }
   const footer = host.querySelector("aside footer");
   expect(footer?.contains(button("设置")!)).toBe(true);
+  expect(footer?.contains(button("指南")!)).toBe(true);
   expect(footer?.contains(button("关于 NeoRead")!)).toBe(true);
   await click("设置");
   await click("关于 NeoRead");
   expect(openSettings).toHaveBeenCalledTimes(1);
   expect(openAbout).toHaveBeenCalledTimes(1);
+  await click("指南");
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("工作台指南");
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
   await click("工作区操作：empty");
   await clickMenuItem("移除工作区");
   await click("移除工作区");
@@ -447,7 +613,7 @@ it("registers a workspace independently and sends a global task in its group", a
     sessionId,
     expect.objectContaining({
       prompt: "查看工作区",
-      libraries: ["books", "papers"],
+      libraries: ["papers"],
       documentIds: undefined,
     }),
   );
@@ -461,7 +627,7 @@ it("registers a workspace independently and sends a global task in its group", a
 });
 
 it("steers an active report revision and only saves the latest approved draft", async () => {
-  const { host, button, click, typeMessage, composerInput, enter, send, review, approval, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount } = workbenchScenario("report");
+  const { host, button, click, openArtifacts, typeMessage, composerInput, enter, send, review, approval, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount } = workbenchScenario("report");
   await mount();
   await click("查看工作区");
   await send("起草检查报告");
@@ -474,7 +640,10 @@ it("steers an active report revision and only saves the latest approved draft", 
   await click("查看工作区");
   expect(button("继续修改")).toBeUndefined();
 
-  await click("论文库");
+  // The task reads the library the user was last in.
+  await act(async () =>
+    useReaderStore.setState({ libraryPreferences: { mode: "books" } }),
+  );
   await send("补充检查结果");
   expect(approval("initial-report")?.disabled).toBe(true);
   expect(api.startChatRun).toHaveBeenLastCalledWith(
@@ -484,8 +653,6 @@ it("steers an active report revision and only saves the latest approved draft", 
   );
   expect(button("停止生成")).toBeDefined();
   expect(button("发送")).toBeUndefined();
-  await click("论文库");
-  expect(button("论文库")?.getAttribute("aria-pressed")).toBe("false");
   const watches = vi.mocked(watchChatRun).mock.calls.length;
   await typeMessage("  请核对第二项  ");
   await enter({ isComposing: true });
@@ -509,7 +676,6 @@ it("steers an active report revision and only saves the latest approved draft", 
   await enter();
   expect(composerInput().value).toBe("");
   expect(button("停止生成")).toBeDefined();
-  expect(button("论文库")?.getAttribute("aria-pressed")).toBe("false");
   expect(api.startChatRun).toHaveBeenCalledTimes(2);
   expect(watchChatRun).toHaveBeenCalledTimes(watches);
   await act(async () => finishRevision());
@@ -529,7 +695,7 @@ it("steers an active report revision and only saves the latest approved draft", 
   await act(async () => finishSave());
   expect(review("revised-report").textContent).toContain("已保存报告");
   expect(button("确认保存")).toBeUndefined();
-  await click("产出");
+  await openArtifacts();
   expect(host.querySelector('[aria-label="产出预览"]')).toBeNull();
   expect(button("工作区检查报告")?.textContent).not.toContain("保存");
   await click("工作区检查报告");
@@ -540,8 +706,45 @@ it("steers an active report revision and only saves the latest approved draft", 
   expect(host.querySelector('[aria-label="产出预览"]')?.textContent).not.toContain("保存");
 });
 
-it("preserves workspace navigation and report provenance through archive and restore", async () => {
-  const { host, button, click, clickMenuItem, selectArchiveFilter, typeInput, activeDraftRow, searchFor, sessionId, mount } = workbenchScenario("sidebar");
+it("allows saving the same draft again only after its report is deleted without reloading", async () => {
+  const { button, click, openArtifacts, approval, review, sessionId, mount } = workbenchScenario("resave");
+  await mount();
+  await click("查看工作区");
+  await click("确认保存");
+  expect(review("revised-report").textContent).toContain("已保存报告");
+  await openArtifacts();
+  await click("删除报告「工作区检查报告」");
+  await click("取消");
+  expect(api.deleteWorkbenchReport).not.toHaveBeenCalled();
+  await click("删除报告「工作区检查报告」");
+  await click("删除报告");
+  expect(document.querySelector('[role="alertdialog"] [role="alert"]')?.textContent).toContain("无法删除报告");
+  await click("取消");
+  await click("查看工作区");
+  expect(approval("revised-report")).toBeUndefined();
+  expect(review("revised-report").textContent).toContain("已保存报告");
+
+  await openArtifacts();
+  await click("删除报告「工作区检查报告」");
+  await click("删除报告");
+  expect(button("工作区检查报告")).toBeUndefined();
+  expect(button("另一份报告")).toBeDefined();
+  await click("查看工作区");
+  const saveAgain = approval("revised-report")!;
+  await act(async () => {
+    saveAgain.click();
+    saveAgain.click();
+  });
+  expect(api.saveWorkbenchArtifact).toHaveBeenCalledTimes(2);
+  expect(api.saveWorkbenchArtifact).toHaveBeenLastCalledWith(sessionId, "revised-report");
+  expect(review("revised-report").textContent).toContain("已保存报告");
+  await openArtifacts();
+  expect(button("工作区检查报告")).toBeDefined();
+  expect(button("另一份报告")).toBeDefined();
+});
+
+it("preserves workspace navigation and report provenance through deleting all workspace sessions", async () => {
+  const { host, button, click, openArtifacts, clickMenuItem, typeInput, activeDraftRow, sessionId, mount } = workbenchScenario("sidebar");
   await mount();
   await click("查看工作区");
   expect(button("查看工作区")?.getAttribute("aria-current")).toBe("page");
@@ -553,12 +756,6 @@ it("preserves workspace navigation and report provenance through archive and res
   expect(
     host.querySelector('[data-message-id="global-answer"]'),
   ).not.toBeNull();
-  await click("搜索会话");
-  await searchFor("查看工作区");
-  expect(button("查看工作区")).toBeDefined();
-  await click("搜索会话");
-  expect(button("research")?.getAttribute("aria-expanded")).toBe("false");
-  expect(button("查看工作区")).toBeUndefined();
   await click("research");
   expect(button("查看工作区")?.getAttribute("aria-current")).toBe("page");
   const openTooltip = () =>
@@ -568,7 +765,7 @@ it("preserves workspace navigation and report provenance through archive and res
   try {
     for (const [name, label] of [
       ["在research新建会话", "新建会话"],
-      ["归档：查看工作区", "归档"],
+      ["删除：查看工作区", "删除"],
       ["置顶：查看工作区", "置顶"],
       ["会话操作：查看工作区", "更多操作"],
     ] as const) {
@@ -604,39 +801,12 @@ it("preserves workspace navigation and report provenance through archive and res
     pinned: true,
   });
   expect(button("取消置顶：查看工作区")).toBeDefined();
-  await click("归档：查看工作区");
-  expect(api.updateChatSession).toHaveBeenCalledWith("", sessionId, {
-    archived: true,
-  });
-  expect(button("查看工作区")).toBeUndefined();
-  expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
-  expect(activeDraftRow()).toBeUndefined();
-  await selectArchiveFilter("全部对话（显示已归档）");
-  expect(button("查看工作区")?.getAttribute("aria-description")).toContain(
-    "已归档",
-  );
-  expect(button("取消置顶：查看工作区")).toBeUndefined();
-  await click("查看工作区");
-  expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
-  await click("产出");
-  await click("工作区检查报告");
-  await click("来源对话");
-  expect(host.querySelector('[aria-label="产出预览"]')).not.toBeNull();
-  expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
-  await selectArchiveFilter("仅显示已归档");
-  expect(button("查看工作区")).toBeDefined();
-  await click("搜索会话");
-  await searchFor("没有这个标题");
-  expect(button("查看工作区")).toBeUndefined();
-  await click("搜索会话");
-  await click("取消归档：查看工作区");
-  expect(api.updateChatSession).toHaveBeenCalledWith("", sessionId, {
-    archived: false,
-  });
-  expect(button("查看工作区")).toBeUndefined();
-  await click("返回未归档会话");
-  expect(button("取消置顶：查看工作区")).toBeDefined();
-  await click("查看工作区");
+  expect(
+    host.querySelector('[data-message-id="global-answer"]')?.textContent,
+  ).toContain("读取了工作区文件");
+  expect(
+    host.querySelector('aside[aria-label="任务上下文"]')?.textContent,
+  ).toContain("参考资料");
   await click("工作区操作：research");
   await clickMenuItem("重命名工作区");
   await typeInput(
@@ -650,26 +820,31 @@ it("preserves workspace navigation and report provenance through archive and res
   );
   expect(button("研究资料")).toBeDefined();
   await click("工作区操作：研究资料");
-  await clickMenuItem("归档所有会话");
-  await click("归档所有会话");
-  expect(api.archiveChatWorkspaceSessions).toHaveBeenCalledExactlyOnceWith(
+  await clickMenuItem("删除全部会话");
+  const dialog = document.querySelector('[role="alertdialog"]');
+  expect(dialog?.textContent).toContain("删除全部会话？");
+  expect(dialog?.textContent).toContain("无法恢复");
+  await click("删除全部会话");
+  expect(api.deleteChatWorkspaceSessions).toHaveBeenCalledExactlyOnceWith(
     "research",
   );
+  expect(api.updateChatSession).not.toHaveBeenCalledWith(
+    "",
+    sessionId,
+    expect.objectContaining({ archived: expect.anything() }),
+  );
+  await vi.waitFor(() => expect(button("查看工作区")).toBeUndefined());
   expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
-  await selectArchiveFilter("仅显示已归档");
-  await click("会话操作：查看工作区");
-  await clickMenuItem("取消归档");
-  await click("返回未归档会话");
-  await click("查看工作区");
-  expect(
-    host.querySelector('[data-message-id="global-answer"]')?.textContent,
-  ).toContain("读取了工作区文件");
-  expect(
-    host.querySelector('aside[aria-label="任务上下文"]')?.textContent,
-  ).toContain("参考资料");
+  expect(activeDraftRow()).toBeUndefined();
+  expect(host.querySelector(".workbench-trash-nav")).toBeNull();
+  await openArtifacts();
+  await click("工作区检查报告");
+  await click("来源对话");
+  expect(host.querySelector('[aria-label="产出预览"]')).not.toBeNull();
+  expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
 });
 
-it("copies and forks an archived session, and offers archive instead of deletion", async () => {
+it("copies, forks and permanently deletes sessions after confirmation", async () => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class {
@@ -685,22 +860,20 @@ it("copies and forks an archived session, and offers archive instead of deletion
   const root = createRoot(host);
   const workspace = { id: "session-menu-workspace", name: "会话资料", directory: "/tmp/session-menu", isDefault: true };
   const original: DocumentChatSession = {
-    id: "archived-session-menu-source-a1",
+    id: "session-menu-source-a1",
     documentId: "",
-    title: "已归档的来源会话",
+    title: "来源会话",
     provider: "api",
     workDirectory: workspace.directory,
     createdAt: "2026-12-01T00:00:00Z",
     updatedAt: "2026-12-01T00:00:00Z",
-    archived: true,
     automation: true,
   };
   const fork: DocumentChatSession = {
     ...original,
     id: "session-menu-independent-fork-b2",
-    title: "已归档的来源会话（分叉）",
+    title: "来源会话（分叉）",
     updatedAt: "2026-12-02T00:00:00Z",
-    archived: false,
     automation: false,
   };
   const catalog = [original];
@@ -713,10 +886,9 @@ it("copies and forks an archived session, and offers archive instead of deletion
   vi.mocked(api.forkChatSession)
     .mockRejectedValueOnce(new Error("此会话尚无已完成的回复"))
     .mockReturnValueOnce(pendingFork);
-  vi.mocked(api.updateChatSession).mockImplementation(async (_documentId, id, patch) => {
-    const session = catalog.find((item) => item.id === id)!;
-    if (patch.archived !== undefined) session.archived = patch.archived;
-    return { ...session };
+  vi.mocked(api.deleteChatSession).mockImplementation(async (_documentId, id) => {
+    catalog.splice(catalog.findIndex((item) => item.id === id), 1);
+    return { ok: true };
   });
 
   const button = (name: string, scope: ParentNode = host) =>
@@ -742,16 +914,11 @@ it("copies and forks an archived session, and offers archive instead of deletion
           composerStore={createWorkbenchComposerStore()}
           onSettings={() => {}}
           onAbout={() => {}}
+          onQuickFind={() => {}}
         />
       </TooltipProvider>,
     ));
-    expect(button(original.title)).toBeUndefined();
-    await click(button("筛选会话"));
-    await click(menuItem("仅显示已归档"));
-    if (menuItem("仅显示已归档"))
-      await act(async () => menu().dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
-      ));
+    expect(host.querySelector(".workbench-trash-nav")).toBeNull();
     const archivedButton = await vi.waitFor(() => {
       const item = button(original.title);
       expect(item).toBeDefined();
@@ -797,19 +964,31 @@ it("copies and forks an archived session, and offers archive instead of deletion
     );
 
     await openOriginalActions();
-    expect(menuItem("取消归档")).toBeDefined();
-    expect(menuItem("删除会话")).toBeUndefined();
+    expect(menuItem("删除")).toBeDefined();
+    expect(menuItem("移到回收站")).toBeUndefined();
     await act(async () => menu().dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
     ));
 
+    // Cancelling the confirmation keeps the session.
+    await click(button(`删除：${original.title}`));
+    const dialog = () => document.querySelector('[role="alertdialog"]');
+    expect(dialog()?.textContent).toContain("删除会话？");
+    expect(dialog()?.textContent).toContain(`“${original.title}”中的所有对话将被删除，且无法恢复。`);
+    await act(async () => dialog()!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    ));
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect(api.deleteChatSession).not.toHaveBeenCalled();
+
     await click(button("更多会话操作"));
-    expect(menuItem("删除会话")).toBeUndefined();
-    await click(menuItem("归档会话"));
-    expect(api.updateChatSession).toHaveBeenCalledExactlyOnceWith("", fork.id, { archived: true });
-    expect(button(fork.title)?.getAttribute("aria-description")).toContain("已归档");
-    await click(button(`取消归档：${fork.title}`));
-    expect(api.updateChatSession).toHaveBeenLastCalledWith("", fork.id, { archived: false });
+    await click(menuItem("删除"));
+    await click(button("删除", document));
+    expect(api.deleteChatSession).toHaveBeenCalledExactlyOnceWith("", fork.id);
+    expect(api.updateChatSession).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(button(fork.title)).toBeUndefined());
+    expect(button(original.title)).toBeDefined();
+    expect(host.querySelector('[aria-current="page"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -956,6 +1135,7 @@ it("keeps an unsent automation draft after a rejected save and opens the exact h
             composerStore={createWorkbenchComposerStore()}
             onSettings={() => {}}
             onAbout={() => {}}
+            onQuickFind={() => {}}
           />
         </TooltipProvider>,
       ),
@@ -976,15 +1156,30 @@ it("keeps an unsent automation draft after a rejected save and opens the exact h
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(prompt, "整理新导入论文");
       prompt.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await click("从当前草稿创建自动化任务");
+    await click("自动化任务");
+    await click("新建任务");
     expect(editor()).not.toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    await click("触发方式", editor());
-    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find((item) => item.textContent === "导入论文时")!;
-    await act(async () => {
-      option.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
-      option.click();
-    });
+    const fill = async (selector: string, value: string, type: typeof HTMLInputElement | typeof HTMLTextAreaElement) => {
+      const field = editor().querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(type.prototype, "value")!.set!.call(field, value);
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    await fill('input[aria-label="任务名称"]', "整理新导入论文", HTMLInputElement);
+    await fill('textarea[aria-label="任务指令"]', "整理新导入论文", HTMLTextAreaElement);
+    const choose = async (field: string, name: string) => {
+      await click(field, editor());
+      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find((item) => item.textContent === name)!;
+      expect(option, name).toBeDefined();
+      await act(async () => {
+        option.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+        option.click();
+      });
+    };
+    await choose("工作区", workspace.name);
+    await choose("触发方式", "导入论文时");
     await click("保存", editor());
     await click("产出");
     await click("自动化任务");
@@ -1001,18 +1196,14 @@ it("keeps an unsent automation draft after a rejected save and opens the exact h
     });
     expect(host.textContent).toContain("等待导入论文");
     await click("关闭任务详情");
-    const search = host.querySelector<HTMLInputElement>('input[aria-label="搜索任务"]')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!
-        .set!.call(search, "不存在的自动化");
-      search.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    expect(host.querySelector('input[aria-label="搜索任务"]')).toBeNull();
+    await click("已暂停");
     expect(findButton("整理新导入论文")).toBeUndefined();
-    await click("清空搜索");
+    await click("已启用");
     await click("整理新导入论文");
-    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("规则");
+    expect(host.querySelector('[aria-label="自动化任务详情"] [role="tab"][aria-selected="true"]')?.textContent).toBe("规则");
     await taskAction("立即运行");
-    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("运行记录");
+    expect(host.querySelector('[aria-label="自动化任务详情"] [role="tab"][aria-selected="true"]')?.textContent).toBe("运行记录");
     expect(host.querySelector('[aria-label="运行记录"]')?.textContent).toContain("已完成");
     await taskAction("删除任务");
     await click("删除任务", document.querySelector('[role="alertdialog"]')!);
@@ -1071,7 +1262,8 @@ it("keeps an unsent automation draft after a rejected save and opens the exact h
     else Reflect.deleteProperty(Element.prototype, "scrollIntoView");
     vi.unstubAllGlobals();
   }
-});
+  // A long flow through two select menus; on loaded CI runners it nears 45s.
+}, 90_000);
 
 it("restores unsent new-task and thread drafts after either workbench close", async () => {
   vi.clearAllMocks();
@@ -1088,7 +1280,7 @@ it("restores unsent new-task and thread drafts after either workbench close", as
   const previousReader = useReaderStore.getState();
   const documents = [
     paper({ id: "draft-paper", title: "Draft Paper" }),
-    paper({ id: "draft-book", title: "Draft Book", library: "books" }),
+    paper({ id: "draft-book", title: "Draft Book" }),
   ];
   const theme = { ...defaultTheme, reducedMotion: true };
   const config = { primary: "api", models: {}, capabilities: {} } as AIConfig;
@@ -1140,23 +1332,21 @@ it("restores unsent new-task and thread drafts after either workbench close", as
     await act(async () => el!.click());
   };
   const prompt = () => host.querySelector<HTMLTextAreaElement>('[aria-label="输入消息"]')!;
-  const draft = async (text: string, omitLibrary: string, documentTitle: string) => {
+  const draft = async (text: string, documentTitle: string) => {
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!
         .set!.call(prompt(), text);
       prompt().dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await click(omitLibrary);
     await click("指定文档");
     await click(documentTitle, document.querySelector('[aria-label="可选文档"]')!);
     await click("指定文档");
   };
-  const expectDraft = (text: string, omitLibrary: string, documentTitle: string) => {
+  const expectDraft = (text: string, documentTitle: string) => {
     expect(prompt().value).toBe(text);
-    expect(button(omitLibrary)?.getAttribute("aria-pressed")).toBe("false");
     expect(button(`移除《${documentTitle}》`)).toBeDefined();
   };
-  const reopen = () => click("工作台快捷入口");
+  const reopen = () => click("打开工作台");
   const expectClosed = () => {
     expect(host.querySelector("#reader-workbench-tab")).toBeNull();
     expect(host.querySelector("#reader-workbench-panel")).toBeNull();
@@ -1166,21 +1356,23 @@ it("restores unsent new-task and thread drafts after either workbench close", as
     await act(async () => root.render(
       <TooltipProvider>
         <DocumentTabs onSelect={useReaderStore.getState().open} onLibrary={onLibrary} onNew={onLibrary} />
-        <ReadingWorkspaces theme={theme} jobs={[]} onLibrary={onLibrary} onSettings={() => {}} onAbout={() => {}} />
-        <WorkbenchLauncher onOpen={useReaderStore.getState().openWorkbench} />
+        <ReadingWorkspaces theme={theme} jobs={[]} onLibrary={onLibrary} onSettings={() => {}} onAbout={() => {}} onQuickFind={() => {}} />
+        <button type="button" onClick={() => useReaderStore.getState().openWorkbench()}>
+        打开工作台
+      </button>
       </TooltipProvider>,
     ));
     await reopen();
-    await draft("整理新任务", "图书库", "Draft Paper");
+    await draft("整理新任务", "Draft Paper");
     await click(thread.title);
-    await draft("继续现有任务", "论文库", "Draft Book");
+    await draft("继续现有任务", "Draft Book");
 
     await click("关闭工作台");
     expectClosed();
     await reopen();
-    expectDraft("整理新任务", "图书库", "Draft Paper");
+    expectDraft("整理新任务", "Draft Paper");
     await click(thread.title);
-    expectDraft("继续现有任务", "论文库", "Draft Book");
+    expectDraft("继续现有任务", "Draft Book");
 
     const close = new KeyboardEvent("keydown", {
       key: "w",
@@ -1192,9 +1384,9 @@ it("restores unsent new-task and thread drafts after either workbench close", as
     expect(close.defaultPrevented).toBe(true);
     expectClosed();
     await reopen();
-    expectDraft("整理新任务", "图书库", "Draft Paper");
+    expectDraft("整理新任务", "Draft Paper");
     await click(thread.title);
-    expectDraft("继续现有任务", "论文库", "Draft Book");
+    expectDraft("继续现有任务", "Draft Book");
 
     await click("发送");
     expect(api.startChatRun).toHaveBeenCalledExactlyOnceWith(
@@ -1202,15 +1394,15 @@ it("restores unsent new-task and thread drafts after either workbench close", as
       thread.id,
       expect.objectContaining({
         prompt: "继续现有任务",
-        libraries: ["books"],
+        libraries: ["papers"],
         documentIds: ["draft-book"],
       }),
     );
     await click("关闭工作台");
     await reopen();
-    expectDraft("整理新任务", "图书库", "Draft Paper");
+    expectDraft("整理新任务", "Draft Paper");
     await click(thread.title);
-    expectDraft("", "论文库", "Draft Book");
+    expectDraft("", "Draft Book");
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -1307,7 +1499,7 @@ it.each(["folders", "paper trash"] as const)("only applies the reviewed Workbenc
   const review = () => host.querySelector('[data-message-id="folder-review-answer"] section')!;
   const render = (key: string) => act(async () => root.render(
     <TooltipProvider>
-      <LiveWorkbench key={key} active composerStore={composerStore} onSettings={() => {}} onAbout={() => {}} />
+      <LiveWorkbench key={key} active composerStore={composerStore} onSettings={() => {}} onAbout={() => {}} onQuickFind={() => {}} />
     </TooltipProvider>,
   ));
   try {

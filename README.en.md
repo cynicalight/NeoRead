@@ -68,44 +68,49 @@ Desktop installers are available on [neoread.app](https://neoread.app/) and [Git
 
 All original books and articles are stored as plain files in your local folder, while reading progress, annotations, notes, and conversations live in a SQLite database in the same directory (defaulting on macOS to `~/Library/Application Support/NeoRead/library/` for installed builds, `NeoRead Dev/library/` for `pnpm desktop`, and `.neoread/` at the repo root for `pnpm dev`). You can relocate the data directory under **Settings → Library location** ([migration notes (Chinese)](docs/neoread-migration.md)); to back up, quit the app and copy the entire folder.
 
-## Development & architecture
+## Build from Source
 
-Start the Go service and Vite dev server with hot reload:
+Building locally requires **Node.js 22+, pnpm 10.30.3, and Go 1.26.5+**.
 
 ```sh
-pnpm dev
+git clone https://github.com/cynicalight/NeoRead.git
+cd NeoRead
+pnpm install
+pnpm desktop
 ```
 
-Open the full `http://127.0.0.1:5173/#token=…` URL printed in the terminal (do not share URLs containing the token). Set `NEOREAD_DEV_CONNECTOR=1` or `NEOREAD_DEV_PROTOCOL=1` to enable the connector port or `neoread://` protocol in development.
+`pnpm desktop` builds the app and opens the desktop window (the local service listens only on a random loopback port and exits when the window closes; if the Electron binary failed to download during install, run `node apps/desktop/node_modules/electron/install.js` and try again). The first build or dev command automatically downloads a ~67 MB local layout model and the PDF rendering component for your platform; for offline builds, point `NEOREAD_BUILD_LAYOUT_MODEL` and `NEOREAD_BUILD_PDFIUM` to local copies.
 
-The first `pnpm dev`, `pnpm desktop`, or `pnpm build` downloads the pinned ~67 MB layout model into `apps/processor/models/` and the platform's native PDFium library into `apps/processor/pdfium/` (both gitignored). For offline builds, set `NEOREAD_BUILD_LAYOUT_MODEL` and `NEOREAD_BUILD_PDFIUM` to the absolute paths of local copies.
+Common commands for development and checks:
 
 ```sh
+pnpm dev           # Start the local service and hot-reloading UI (open the full URL with the token printed in the terminal)
 pnpm typecheck     # TypeScript type checking
-pnpm test          # Go integration tests and Vitest
-pnpm build         # Build Agent, Processor, Go, Web, Electron, and Connector
-pnpm api:generate  # Regenerate client types from OpenAPI
+pnpm test          # Run frontend and backend tests
+pnpm build         # Build the desktop app, server, web UI, and browser extension
 ```
 
-The frontend uses React, TypeScript, Vite, Tailwind CSS, shadcn/ui (Base UI), and Zustand. Electron manages windows, updates, and service lifecycle. Go manages local storage, SQLite, search, and AI orchestration. PDF page rendering and layout analysis run locally in Node via native PDFium and ONNX Runtime.
+Repository layout:
 
 ```text
 apps/
-├── desktop/       # Electron main / preload
-├── web/           # React UI, PDF.js, and EPUB reader adapters
-├── server/        # Go local server and neoread CLI
-├── processor/     # Native PDFium rendering, PDF layout analysis, local model, and OCR
-├── agent/         # Built-in Pi runtime and worker
-├── connector/     # NeoRead Connector browser extension
-└── cite-plugins/  # Word citation plugin
+├── desktop/       # Electron desktop window and lifecycle
+├── web/           # React reading UI and Books / Articles views
+├── server/        # Go local service and neoread CLI
+├── processor/     # Local PDF rendering, layout analysis, and OCR
+├── agent/         # Built-in reading assistant Agent runtime
+├── connector/     # NeoRead Connector browser extension (Chrome / Edge)
+└── cite-plugins/  # Word / WPS citation plugin
 packages/
-├── ui/            # shadcn/ui + Base UI components
-├── neoread-core/  # Document, Location, TOC, Annotation, ReaderAdapter
-└── api-client/    # OpenAPI types and API client
-docs/              # Specs, roadmap, API contract, and verification notes
+├── ui/            # UI primitives
+├── neoread-core/  # Core definitions for documents, locations, TOC, and annotations
+└── api-client/    # Local API types and client
+docs/              # Feature notes, API docs, and roadmap
 website/           # Static project website and README screenshots
-assets/            # Logo sources and app icons
+assets/            # App icons and community QR code
 ```
+
+**Current limitations**: NeoRead currently targets DRM-free EPUBs and PDFs with horizontal, left-to-right text. Password-protected PDFs, a PDF page-thumbnail sidebar, background library-wide PDF full-text indexing, dedicated Ollama integration, and reading statistics are not yet supported; complex cross-page PDF selections do not create highlights yet. Fixed-layout EPUBs, vertical text, right-to-left layouts, and complex footnotes are still being refined against more real-world books. See the [roadmap (Chinese)](docs/roadmap.md) for upcoming work.
 
 ## Performance
 
@@ -131,12 +136,6 @@ pnpm bench:pdf-engine --pdf paper.pdf --rounds 5 \
   --engine neoread=apps/web/node_modules/pdfjs-dist
 ```
 
-## Current limitations
-
-Currently focused on DRM-free, horizontal left-to-right reflowable EPUBs and PDFs. Password-protected PDF input, a PDF page-thumbnail sidebar, background library-wide PDF full-text indexing, dedicated Ollama integration, and reading statistics are not yet supported; complex cross-page PDF selections do not create highlights. Fixed-layout EPUBs, vertical text, RTL, and complex footnotes still need more real-world testing.
-
-See the [roadmap (Chinese)](docs/roadmap.md) for upcoming work.
-
 ## Star History
 
 <a href="https://www.star-history.com/?repos=cynicalight%2FNeoRead&amp;type=date&amp;legend=top-left">
@@ -151,6 +150,13 @@ See the [roadmap (Chinese)](docs/roadmap.md) for upcoming work.
 Thanks to [Readium](https://github.com/readium), [PDF.js](https://github.com/mozilla/pdf.js), [shadcn/ui](https://github.com/shadcn-ui/ui), and [Base UI](https://github.com/mui/base-ui). The shadcn components live in `packages/ui` under [packages/ui/LICENSE.md](packages/ui/LICENSE.md). See [third-party sources (Chinese)](docs/sources.md) for further attribution.
 
 [Project scope](docs/spec.md) · [Roadmap](docs/roadmap.md) · [OpenAPI](docs/openapi.yaml) · [Verification notes](docs/verification.md)
+
+## Community
+
+Join the group to chat, share feedback, nudge us for updates, and follow the latest news.
+
+WeChat group:
+<img width="360" alt="NeoRead WeChat group QR code" src="assets/community/wechat-group.png" />
 
 ---
 

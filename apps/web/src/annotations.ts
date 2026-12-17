@@ -3,6 +3,7 @@ import type {
   Annotation,
   DocumentLocation,
   HighlightColor,
+  Message,
   ReaderSelection,
   ReaderTheme,
 } from "@neoread/core";
@@ -28,13 +29,45 @@ export function annotationRequests(
 }
 
 export function activeAnnotation(items: Annotation[], ids: string[]) {
-  const matches = items.filter((item) => ids.includes(item.id));
+  // Overlapping marks open the newest; among equal times the later item wins.
+  const matches = items
+    .filter((item) => ids.includes(item.id))
+    .map((item, index) => ({ item, index }))
+    .sort(
+      (a, b) =>
+        (Date.parse(b.item.createdAt) || 0) -
+          (Date.parse(a.item.createdAt) || 0) || b.index - a.index,
+    )
+    .map(({ item }) => item);
   // Prefer an existing note when different kinds mark the same passage.
   return (
     matches.find((item) => item.note.trim()) ??
     matches.find((item) => item.kind === "note") ??
     matches[0]
   );
+}
+
+/**
+ * The text a chat question quoted, where its answer note goes. Text quoted
+ * from a saved annotation names it, and the answer is appended there.
+ */
+export function quotedSelection(question: Message) {
+  return question.references?.find(
+    (reference) => reference.kind === "selection" && reference.text.trim(),
+  );
+}
+
+/** Whether a chat answer can be appended to this annotation's note. */
+export function takesAnswerNote(annotation: Annotation) {
+  return annotation.kind !== "question" && annotation.kind !== "bookmark";
+}
+
+/** One quoted question and its answer, written as a single note. */
+export function chatAnswerNote(question: string, answer: string) {
+  const text = answer.trim();
+  // A leading heading, list, quote, table or code block keeps its own block.
+  const block = /^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```|~~~|\$\$)/.test(text);
+  return `**Q**: ${question.trim()}\n\n**A**:${block ? "\n\n" : " "}${text}`;
 }
 
 export function applySavedAnnotation(

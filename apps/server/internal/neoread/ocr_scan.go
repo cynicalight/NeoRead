@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"neoread.local/server/internal/runtimeenv"
 )
@@ -21,23 +22,61 @@ type ocrProbes struct {
 	gate   sync.Mutex
 }
 
-// An empty archive or asset-only page is not evidence of a scan. Look for an
-// empty, substantial body region in an old layout before asking the worker to
-// verify the original PDF. This prefilter never generates a notice by itself.
+// currentScanDetection is the worker's rule: a PDF is a scan when at least 80%
+// of its pages have no text layer. Version 1 also required painted images, so
+// text converted to vector outlines went undetected.
+const currentScanDetection = 2
+
+// The worker's thresholds: a page has body text from this many letters and
+// digits, and a document is a scan when this share of its pages has none.
+const (
+	scanBodyCharacters = 200
+	scanShare          = 0.8
+)
+
+// An empty archive is not evidence of a scan. Look for an empty, substantial
+// body region in an old layout, or a layout where most pages lack body text,
+// before asking the worker to verify the original PDF. Text drawn as outlines
+// leaves only figures, page numbers and running heads. The page and document
+// thresholds mirror the worker's. This prefilter never generates a notice.
 func cachedScanCandidate(m layoutManifest) int {
-	if m.ScanDetectionVersion >= 1 {
+	if m.ScanDetectionVersion >= currentScanDetection || len(m.Blocks) == 0 {
 		return 0
 	}
-	page := 0
+	page, pages := 0, m.Pages
+	characters := map[int]int{}
 	for _, b := range m.Blocks {
+		pages = max(pages, b.Page)
+		if b.Image == "" {
+			for _, r := range b.Text {
+				if unicode.IsLetter(r) || unicode.IsDigit(r) {
+					characters[b.Page]++
+				}
+			}
+		}
 		switch b.Label {
-		case "text", "vertical_text", "abstract", "content", "reference_content":
+		case "text", "vertical_text", "abstract", "content", "aside_text", "reference_content":
 			if b.Image == "" && strings.TrimSpace(b.Text) == "" && b.Bounds.Width*b.Bounds.Height >= .025 && (page == 0 || b.Page < page) {
 				page = b.Page
 			}
 		}
 	}
-	return page
+	if page != 0 {
+		return page
+	}
+	first, textless := 0, 0
+	for n := 1; n <= pages; n++ {
+		if characters[n] < scanBodyCharacters {
+			textless++
+			if first == 0 {
+				first = n
+			}
+		}
+	}
+	if float64(textless) >= scanShare*float64(pages) {
+		return first
+	}
+	return 0
 }
 
 func (s *Server) probeCachedScan(d Document, from int) {

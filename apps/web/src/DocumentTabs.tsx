@@ -1,7 +1,7 @@
 import { t } from "./i18n";
 import { reducedMotion } from "./motion";
 import { useEffect, useRef, useState } from "react";
-import { Plus, RotateCcw, X, Check, ChevronDown } from "lucide-react";
+import { Plus, RotateCcw, X, Check, ChevronDown, Hammer } from "lucide-react";
 import { documentTabCommand, type Document } from "@neoread/core";
 import type { Processing, ReaderTheme } from "@neoread/core";
 import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
@@ -41,9 +41,11 @@ import { tabCloseWarning } from "./document-tab-guards";
 import { Workspace } from "./Workspace";
 import { useTabReorder } from "./useTabReorder";
 import { LibraryIcon, libraryModes } from "./LibraryModeSwitcher";
-import { WorkbenchMascot } from "./workbench/WorkbenchMascot";
 import { LiveWorkbench } from "./workbench/LiveWorkbench";
-import { createWorkbenchComposerStore } from "./workbench/composer-store";
+import {
+  createWorkbenchComposerStore,
+  type WorkbenchComposerStore,
+} from "./workbench/composer-store";
 import { revealFile } from "./papers/actions";
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import "./document-tabs.css";
@@ -312,6 +314,31 @@ export function DocumentTabs({
           >
             <LibraryIcon library={mode} className="size-3.5" />
           </TabsTrigger>
+          {workbench && (
+            // Pinned beside the library tab; it never scrolls with documents.
+            <div className="document-workbench-tab">
+              <TabsTrigger
+                value="workbench"
+                id="reader-workbench-tab"
+                aria-controls="reader-workbench-panel"
+                aria-label={t("工作台")}
+                title={t("工作台")}
+                className="document-library-tab"
+              >
+                <Hammer className="size-3.5" />
+              </TabsTrigger>
+              <Button
+                className="document-workbench-close"
+                variant="ghost"
+                size="icon-xs"
+                aria-label={t("关闭工作台")}
+                title={t("关闭工作台")}
+                onClick={dismissWorkbench}
+              >
+                <X />
+              </Button>
+            </div>
+          )}
           {/* The active reader portals its contents toggle here. */}
           <div id="document-tabbar-nav" className="document-tabbar-nav" />
           <div
@@ -419,33 +446,6 @@ export function DocumentTabs({
                 </ContextMenuContent>
               </ContextMenu>
             ))}
-            {workbench && (
-              <div
-                className="document-tab"
-                data-active={workbenchActive || undefined}
-              >
-                <TabsTrigger
-                  value="workbench"
-                  id="reader-workbench-tab"
-                  aria-controls="reader-workbench-panel"
-                  aria-label={t("工作台")}
-                  title={t("工作台")}
-                  className="document-tab-trigger"
-                >
-                  <WorkbenchMascot size={16} />
-                  <span>{t("工作台")}</span>
-                </TabsTrigger>
-                <Button
-                  className="document-tab-close"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={t("关闭工作台")}
-                  onClick={dismissWorkbench}
-                >
-                  <X className="size-3" />
-                </Button>
-              </div>
-            )}
             <div className="document-tab-new">
               <Button
                 variant="ghost"
@@ -492,7 +492,7 @@ export function DocumentTabs({
                         {doc.title}
                       </span>
                       {activeReader?.id === doc.id && (
-                        <Check className="size-3.5" />
+                        <Check className="size-3.5 text-picked!" />
                       )}
                     </DropdownMenuItem>
                   ))}
@@ -501,9 +501,11 @@ export function DocumentTabs({
                       onClick={openWorkbench}
                       aria-current={workbenchActive ? "page" : undefined}
                     >
-                      <WorkbenchMascot size={16} />
+                      <Hammer className="size-4" />
                       <span className="flex-1">{t("工作台")}</span>
-                      {workbenchActive && <Check className="size-3.5" />}
+                      {workbenchActive && (
+                        <Check className="size-3.5 text-picked!" />
+                      )}
                     </DropdownMenuItem>
                   )}
                   {!!tabs.length && <DropdownMenuSeparator />}
@@ -592,17 +594,23 @@ export function ReadingWorkspaces({
   onLibrary,
   onSettings,
   onAbout,
+  onQuickFind,
+  composerStore: sharedComposerStore,
 }: {
   theme: ReaderTheme;
   jobs: Processing[];
   onLibrary: () => void;
   onSettings: () => void;
   onAbout: () => void;
+  onQuickFind: () => void;
+  /** Unsent drafts, shared with the library's quick chat. */
+  composerStore?: WorkbenchComposerStore;
 }) {
   const { documents, tabIds, visitedTabs, active, workbench } =
     useReaderStore();
   // Closing the workbench unmounts its panel, not its unsent drafts.
-  const [composerStore] = useState(createWorkbenchComposerStore);
+  const [ownComposerStore] = useState(createWorkbenchComposerStore);
+  const composerStore = sharedComposerStore ?? ownComposerStore;
   const workbenchActive = workbench?.active === true;
   const readers = tabIds.map((id) => {
     const doc = documents.find((item) => item.id === id);
@@ -649,6 +657,8 @@ export function ReadingWorkspaces({
             composerStore={composerStore}
             onSettings={onSettings}
             onAbout={onAbout}
+            onQuickFind={onQuickFind}
+            onLibrary={onLibrary}
             active={workbenchActive}
           />
         </div>

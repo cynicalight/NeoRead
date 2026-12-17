@@ -60,10 +60,17 @@ func (s *Store) ensureDefaultChatSession(documentID, provider string) (string, e
 
 const chatSessionTitleLimit = 80
 
+// Older versions defaulted to full access, even in Chat. Only a separate
+// confirmation for this session and folder can enable native Work tools.
 const chatSessionColumns = `c.id,COALESCE(c.document_id,''),c.title,c.provider,c.created_at,c.updated_at,COALESCE(w.directory,''),` +
-	`COALESCE(p.permission,'` + workFullAccess + `'),COALESCE(b.pinned,0),COALESCE(b.archived,0),` +
+	`COALESCE(CASE p.permission WHEN 'full-access' THEN t.mode WHEN 'workspace-write' THEN p.permission END,'read-only'),
+	COALESCE(b.pinned,0),COALESCE(b.archived,0),` +
 	`CASE WHEN c.document_id IS NULL THEN EXISTS(SELECT 1 FROM workbench_automation_runs r WHERE r.session_id=c.id) ELSE 0 END`
-const chatSessionTables = " FROM chat_sessions c LEFT JOIN chat_workspaces w ON w.session_id=c.id LEFT JOIN chat_work_permissions p ON p.session_id=c.id LEFT JOIN chat_session_sidebar b ON b.session_id=c.id AND c.document_id IS NULL"
+const chatSessionTables = ` FROM chat_sessions c
+	LEFT JOIN chat_workspaces w ON w.session_id=c.id
+	LEFT JOIN chat_work_permissions p ON p.session_id=c.id
+	LEFT JOIN chat_work_trust t ON t.session_id=w.session_id AND t.directory=w.directory
+	LEFT JOIN chat_session_sidebar b ON b.session_id=c.id AND c.document_id IS NULL`
 
 func (v *ChatSession) scan(row interface{ Scan(...any) error }) error {
 	err := row.Scan(&v.ID, &v.DocumentID, &v.Title, &v.Provider, &v.CreatedAt, &v.UpdatedAt, &v.WorkDirectory, &v.WorkPermission, &v.Pinned, &v.Archived, &v.Automation)
@@ -223,7 +230,7 @@ func (s *Server) createChatSession(w http.ResponseWriter, r *http.Request) {
 			fail(w, 500, "无法迁移会话历史")
 			return
 		}
-		v.Mode, v.WorkPermission = "chat", workFullAccess
+		v.Mode, v.WorkPermission = "chat", workReadOnly
 		_, err = s.Store.DB.ExecContext(ctx, "INSERT INTO chat_sessions(id,document_id,title,provider,created_at,updated_at) VALUES(?,?,?,?,?,?)", v.ID, v.DocumentID, v.Title, v.Provider, v.CreatedAt, v.UpdatedAt)
 	} else {
 		directory, status, lookupErr := s.selectChatWorkspace(ctx, req.WorkspaceID, nil)
@@ -279,14 +286,15 @@ func (s *Store) createWorkbenchChatSession(ctx context.Context, v ChatSession, w
 }
 func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Title          *string `json:"title"`
-		Provider       *string `json:"provider"`
-		Mode           *string `json:"mode"`
-		WorkspaceID    *string `json:"workspaceId"`
-		WorkDirectory  *string `json:"workDirectory"`
-		WorkPermission *string `json:"workPermission"`
-		Pinned         *bool   `json:"pinned"`
-		Archived       *bool   `json:"archived"`
+		Title            *string `json:"title"`
+		Provider         *string `json:"provider"`
+		Mode             *string `json:"mode"`
+		WorkspaceID      *string `json:"workspaceId"`
+		WorkDirectory    *string `json:"workDirectory"`
+		WorkPermission   *string `json:"workPermission"`
+		TrustedDirectory string  `json:"trustedDirectory"`
+		Pinned           *bool   `json:"pinned"`
+		Archived         *bool   `json:"archived"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -396,7 +404,15 @@ func (s *Server) updateChatSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if oldDirectory != v.WorkDirectory {
+		v.WorkPermission = workReadOnly
+	}
 	if req.WorkPermission != nil {
+		if grantsNativeTools(*req.WorkPermission) && (v.WorkDirectory == "" || req.TrustedDirectory != v.WorkDirectory) {
+			s.diagnosticEvent(slog.LevelWarn, "chat.session.trust_required", "requestId", requestID(r.Context()), "sessionId", v.ID, "permission", *req.WorkPermission)
+			fail(w, 409, "请先确认信任当前工作区")
+			return
+		}
 		v.WorkPermission = *req.WorkPermission
 	}
 	v.UpdatedAt = now()
@@ -456,13 +472,21 @@ func (s *Store) updateChatSession(v ChatSession, oldDirectory, oldPermission str
 			return err
 		}
 	}
-	if permissionChanged {
-		if _, err = tx.Exec(`INSERT INTO chat_work_permissions(session_id,permission) VALUES(?,?)
-			ON CONFLICT(session_id) DO UPDATE SET permission=excluded.permission`, v.ID, v.WorkPermission); err != nil {
+	if workspaceChanged || permissionChanged {
+		permission := v.WorkPermission
+		if grantsNativeTools(permission) {
+			permission = workFullAccess
+			_, err = tx.Exec(`INSERT OR REPLACE INTO chat_work_trust(session_id,directory,mode) VALUES(?,?,?)`, v.ID, v.WorkDirectory, v.WorkPermission)
+		} else {
+			_, err = tx.Exec(`DELETE FROM chat_work_trust WHERE session_id=?`, v.ID)
+		}
+		if err != nil {
 			return err
 		}
-	}
-	if workspaceChanged || permissionChanged {
+		if _, err = tx.Exec(`INSERT INTO chat_work_permissions(session_id,permission) VALUES(?,?)
+			ON CONFLICT(session_id) DO UPDATE SET permission=excluded.permission`, v.ID, permission); err != nil {
+			return err
+		}
 		// A saved run cannot be reactivated across permission or workspace changes.
 		if _, err = tx.Exec("UPDATE chat_runs SET body=json_remove(body,'$.piCheckpoint','$.resumable') WHERE session_id=? AND json_type(body,'$.piCheckpoint') IS NOT NULL", v.ID); err != nil {
 			return err
@@ -503,6 +527,12 @@ func (s *Store) deleteChatSession(documentID, sessionID string) error {
 	}
 	defer tx.Rollback()
 	const sessionMessages = "SELECT id FROM messages WHERE document_id=? AND json_extract(body,'$.sessionId')=?"
+	if _, err = tx.Exec(`UPDATE annotations SET body=json_set(body,'$.answerIds',
+  json((SELECT json_group_array(value) FROM json_each(body,'$.answerIds') WHERE value NOT IN (`+sessionMessages+`))))
+  WHERE document_id=? AND EXISTS (SELECT 1 FROM json_each(body,'$.answerIds') WHERE value IN (`+sessionMessages+`))`,
+		documentID, sessionID, documentID, documentID, sessionID); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		"UPDATE annotations SET body=json_set(body,'$.answerId','') WHERE document_id=? AND json_extract(body,'$.answerId') IN (" + sessionMessages + ")",
 		"DELETE FROM chat_agent_runs WHERE document_id=? AND json_extract(body,'$.messageId') IN (" + sessionMessages + ")",
@@ -522,6 +552,61 @@ func (s *Store) deleteChatSession(documentID, sessionID string) error {
 	}
 	return tx.Commit()
 }
+
+// deleteGlobalChatSession permanently removes a workbench session and its
+// transcript. Running sessions are refused, like document sessions.
+func (s *Server) deleteGlobalChatSession(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	s.chatMu.Lock()
+	defer s.chatMu.Unlock()
+	v, err := s.Store.chatSession("", r.PathValue("session"))
+	if err != nil {
+		fail(w, 404, "会话不存在")
+		return
+	}
+	if s.chatRuns[v.ID] != nil || s.chatReservations[v.ID] {
+		fail(w, 409, "请等待当前会话运行结束后删除")
+		return
+	}
+	tx, err := s.Store.DB.BeginTx(ctx, nil)
+	if err == nil {
+		defer tx.Rollback()
+		err = deleteGlobalChatSessions(ctx, tx, []string{v.ID})
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err != nil {
+		s.diagnosticEvent(slog.LevelWarn, "chat.session.delete_failed", "requestId", requestID(ctx), "sessionId", v.ID, "errorCode", errorKind(err))
+		fail(w, 500, "无法删除会话")
+		return
+	}
+	s.diagnosticEvent(slog.LevelInfo, "chat.session.deleted", "requestId", requestID(ctx), "sessionId", v.ID)
+	s.workWorkers.closeSession(v.ID)
+	respond(w, 200, map[string]bool{"ok": true})
+}
+
+// deleteGlobalChatSessions removes document-free sessions with their messages.
+// Runs, provider conversations, workspace, permission and sidebar rows follow
+// by cascade. Usage records, automation history and published outputs stay.
+// An automation that reused a deleted session starts a new one on its next run.
+func deleteGlobalChatSessions(ctx context.Context, tx *sql.Tx, ids []string) error {
+	const sessionMessages = "SELECT id FROM messages WHERE document_id IS NULL AND json_extract(body,'$.sessionId')=?"
+	for _, sessionID := range ids {
+		for _, q := range []string{
+			"UPDATE annotations SET body=json_set(body,'$.answerId','') WHERE json_extract(body,'$.answerId') IN (" + sessionMessages + ")",
+			"DELETE FROM messages WHERE document_id IS NULL AND json_extract(body,'$.sessionId')=?",
+			"UPDATE workbench_automations SET session_id='' WHERE session_id=?",
+			"DELETE FROM chat_sessions WHERE id=? AND document_id IS NULL",
+		} {
+			if _, err := tx.ExecContext(ctx, q, sessionID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Server) sessionMessages(w http.ResponseWriter, r *http.Request) {
 	v, err := s.Store.chatSession(r.PathValue("id"), r.PathValue("session"))
 	if err != nil {
@@ -590,7 +675,7 @@ func (s *Store) saveChatAnswer(ctx context.Context, chat *chatInput, text, reaso
 		}
 		return err
 	}
-	message := Message{ID: id(), CreatedAt: now(), DocumentID: chat.DocumentID, SessionID: chat.SessionID, Role: "assistant", Content: text, Reasoning: visibleReasoning(reasoning), Tools: chat.toolSnapshot(), WebSources: chat.webSourcesSnapshot(), WorkTimeline: chat.workTimelineSnapshot()}
+	message := Message{Usage: chat.usageSnapshot(), ID: id(), CreatedAt: now(), DocumentID: chat.DocumentID, SessionID: chat.SessionID, Role: "assistant", Content: text, Reasoning: visibleReasoning(reasoning), Tools: chat.toolSnapshot(), WebSources: chat.webSourcesSnapshot(), WorkTimeline: chat.workTimelineSnapshot()}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err

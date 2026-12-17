@@ -46,6 +46,7 @@ import { pdfObjectColors } from "./pdf-dark-mode";
 import { defaultTheme, installPDFMathFontText } from "@neoread/core";
 import { pdfCanvasDocument } from "../pdf-canvas-options";
 import { t } from "../i18n";
+import { installOverlayScrollbar } from "../overlay-scrollbar";
 pdfjs.GlobalWorkerOptions.workerSrc = workerURL;
 /** Milliseconds without zoom input before the pages take the previewed scale. */
 const zoomSettle = 200;
@@ -104,6 +105,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   private locationHighlight: PDFLocationHighlight;
   private linkPreview: PDFLinkPreview;
   private removeExternalLinks: () => void;
+  private removeScrollbar: () => void;
   private texts = new Map<number, string>();
   private resize: PDFResizeObserver;
   private viewportFrame = 0;
@@ -145,6 +147,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
   ) {
     container.classList.add("pdf-container");
     this.removeExternalLinks = installPDFExternalLinks(container);
+    this.removeScrollbar = installOverlayScrollbar(container);
     this.figureLinks = new PDFFigureLinks(
       container,
       () => this.blockData,
@@ -1091,6 +1094,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.locationHighlight.clear();
     this.linkPreview.destroy();
     this.removeExternalLinks();
+    this.removeScrollbar();
     this.figureLinks.destroy();
     this.disposed = true;
     this.resize.disconnect();

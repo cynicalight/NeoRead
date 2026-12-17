@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Check, ChevronDown, Folder, FolderPlus } from "lucide-react";
+import { Check, Folder, FolderPlus } from "lucide-react";
 import { api } from "@neoread/api";
 import type { DocumentChatSession } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import { Input } from "@neoread/ui/components/input";
+import { SearchInput } from "../SearchInput";
 import { WorkspacePermissionPicker } from "./WorkspacePermissionPicker";
 import {
   Popover,
@@ -144,28 +144,32 @@ export function SessionModePicker({
             <Button
               type="button"
               variant="ghost"
-              size="xs"
-              className="min-w-0 flex-1 justify-start gap-1.5 px-2 text-muted-foreground hover:text-foreground"
+              size="icon-xs"
+              className="text-muted-foreground hover:text-foreground"
               aria-label={t("切换工作区，当前为{{workspace}}", {
                 workspace: workspaceName,
               })}
               aria-haspopup="dialog"
-              title={directory}
+              title={
+                directory ? `${workspaceName}\n${directory}` : workspaceName
+              }
               disabled={disabled || busy}
               onClick={(event) => openWork(event.currentTarget)}
             >
               <Folder className="size-3.5" />
-              <span className="min-w-0 truncate">{workspaceName}</span>
-              <ChevronDown className="size-3 opacity-70" />
             </Button>
-            <WorkspacePermissionPicker
-              value={session.workPermission}
-              ariaPrefix={t("Work 权限")}
-              disabled={disabled || busy}
-              onChange={(workPermission) =>
-                void perform(() => save({ workPermission }))
-              }
-            />
+            {directory && (
+              <WorkspacePermissionPicker
+                key={directory}
+                directory={directory}
+                value={session.workPermission}
+                ariaPrefix={t("Work 权限")}
+                disabled={disabled || busy}
+                onChange={(workPermission, trustedDirectory) =>
+                  void perform(() => save({ workPermission, trustedDirectory }))
+                }
+              />
+            )}
           </div>,
           workContext,
         )}
@@ -183,12 +187,13 @@ export function SessionModePicker({
             {t("选择工作区")}
           </PopoverTitle>
           {workspaces.length > 1 && (
-            <Input
+            <SearchInput
               ref={search}
+              icon
               aria-label={t("搜索工作区")}
               placeholder={t("搜索工作区")}
-              className="h-8"
               value={query}
+              onClear={() => setQuery("")}
               onChange={(event) => setQuery(event.target.value)}
               onCompositionEnd={(event) => {
                 compositionEndedAt.current = event.timeStamp;
@@ -236,7 +241,7 @@ export function SessionModePicker({
                         </span>
                       )}
                     </span>
-                    {selected && <Check className="size-3.5" />}
+                    {selected && <Check className="size-3.5 text-picked!" />}
                   </Button>
                 );
               })}

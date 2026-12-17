@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { EditorView } from "@codemirror/view";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -16,6 +17,7 @@ vi.mock("@neoread/api", async (importOriginal) => {
       ...original.api,
       workbenchArtifact: vi.fn(),
       updateWorkbenchArtifact: vi.fn(),
+      deleteWorkbenchReport: vi.fn(),
     },
   };
 });
@@ -35,6 +37,7 @@ const report = {
   chatRunId: "source-run",
   workspaceId: "research",
   workspaceName: "研究工作区",
+  sessionTitle: "论文整理",
   available: true,
   content: "初版报告正文",
   revision: "initial-revision",
@@ -47,6 +50,15 @@ const update = vi.mocked(api.updateWorkbenchArtifact);
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  // jsdom has no layout; CodeMirror measures text through ranges.
+  Object.defineProperty(Range.prototype, "getClientRects", {
+    configurable: true,
+    value: () => [],
+  });
+  Object.defineProperty(Range.prototype, "getBoundingClientRect", {
+    configurable: true,
+    value: () => new DOMRect(),
+  });
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
     unobserve() {}
@@ -67,7 +79,18 @@ afterEach(async () => {
 const preview = () => host.querySelector('article[aria-label="产出预览"]')!;
 const editor = () => document.querySelector('[data-slot="dialog-content"]')!;
 const confirm = () => document.querySelector('[role="alertdialog"]')!;
-const source = () => editor().querySelector<HTMLTextAreaElement>('textarea[aria-label="编辑报告正文"]')!;
+const sourceContent = () =>
+  editor().querySelector<HTMLElement>('.cm-content[aria-label="编辑报告正文"]')!;
+/** The report editor's text, read and driven as the user would. */
+const source = () => {
+  const content = sourceContent();
+  const view = EditorView.findFromDOM(content)!;
+  return {
+    value: view.state.doc.toString(),
+    view,
+    dispatchEvent: (event: Event) => content.dispatchEvent(event),
+  };
+};
 
 function button(label: string, within: ParentNode) {
   return Array.from(within.querySelectorAll("button")).find(
@@ -89,6 +112,7 @@ async function openOutput(output: WorkbenchArtifactDetail) {
         retry={() => {}}
         selectedId={output.id}
         onSelect={() => {}}
+        onDeleted={() => {}}
         onOpenThread={onOpenThread}
       />,
     );
@@ -98,17 +122,16 @@ async function openOutput(output: WorkbenchArtifactDetail) {
 }
 async function editSource() {
   await click("编辑报告", preview());
-  await vi.waitFor(() => expect(button("源码", editor())).toBeDefined());
-  // Base UI renders tab triggers as buttons; selecting one exercises the real editor.
-  await click("源码", editor());
-  expect(source()).not.toBeNull();
+  await vi.waitFor(() => expect(sourceContent()).not.toBeNull());
+  expect(button("源码", editor())).toBeUndefined();
 }
 async function changeText(body: string) {
-  const field = source();
+  const { view } = source();
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!
-      .set!.call(field, body);
-    field.dispatchEvent(new Event("input", { bubbles: true }));
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: body },
+      userEvent: "input.type",
+    });
   });
 }
 
@@ -125,7 +148,8 @@ it("keeps the saved preview during a failed save and exports the saved response 
     value: { files: [new File(["image"], "test.png", { type: "image/png" })], getData: () => "" },
   });
   await act(async () => { source().dispatchEvent(imagePaste); });
-  expect(imagePaste.defaultPrevented).toBe(false);
+  // Reports have no attachment to upload into: the image is not inserted.
+  expect(source().value).toBe(report.content);
 
   await changeText("修改后的报告正文");
   await act(async () => {
@@ -219,6 +243,41 @@ it("preserves a conflicting automation draft until a confirmed reload succeeds",
   expect(preview().textContent).toContain("基于最新版本编辑");
 });
 
+it("shows the two origin names separately from the automation badge and keeps missing sources visible", async () => {
+  const automated = { ...report, id: "auto", source: "automation" as const, title: "每日简报", sessionTitle: "每天阅读" };
+  const missing = { ...report, id: "old", title: "旧报告", sessionTitle: undefined, workspaceId: undefined, workspaceName: undefined };
+  await act(async () => root.render(
+    <WorkbenchArtifacts items={[report, automated, missing]} retry={vi.fn()} onSelect={vi.fn()} onDeleted={vi.fn()} onOpenThread={vi.fn()} />,
+  ));
+  expect(button(report.title, host)?.textContent).toContain("研究工作区 / 论文整理");
+  expect(button(report.title, host)?.textContent).not.toContain("自动任务");
+  expect(button(automated.title, host)?.textContent).toContain("研究工作区 / 每天阅读自动任务");
+  expect(button(automated.title, host)?.querySelector("time")?.dateTime).toBe(report.createdAt);
+  expect(button(missing.title, host)?.textContent).toContain("未关联工作区 / 来源对话不可用");
+});
+
+it("leaves the preview intact on cancel or failure, and reports only the confirmed deletion", async () => {
+  const onDeleted = vi.fn();
+  const remove = vi.mocked(api.deleteWorkbenchReport);
+  remove.mockRejectedValueOnce(new Error("storage")).mockResolvedValueOnce(undefined);
+  detail.mockResolvedValue(report);
+  await act(async () => root.render(
+    <WorkbenchArtifacts items={[report]} selectedId={report.id} retry={vi.fn()} onSelect={vi.fn()} onDeleted={onDeleted} onOpenThread={vi.fn()} />,
+  ));
+  await vi.waitFor(() => expect(preview().textContent).toContain(report.content));
+  await click("删除报告「研究报告」", host);
+  await click("取消", confirm());
+  expect(remove).not.toHaveBeenCalled();
+  await click("删除报告「研究报告」", host);
+  await click("删除报告", confirm());
+  expect(confirm().querySelector('[role="alert"]')?.textContent).toContain("无法删除报告");
+  expect(preview().textContent).toContain(report.content);
+  expect(onDeleted).not.toHaveBeenCalled();
+  await click("删除报告", confirm());
+  expect(remove.mock.calls).toEqual([[report.id], [report.id]]);
+  expect(onDeleted).toHaveBeenCalledExactlyOnceWith(report);
+});
+
 it("does not expose the report editor for a workspace file", async () => {
   await openOutput({
     ...report,
@@ -230,4 +289,18 @@ it("does not expose the report editor for a workspace file", async () => {
   });
   expect(button("保存文件副本", preview())).toBeDefined();
   expect(button("编辑报告", preview())).toBeUndefined();
+  expect(button("删除报告「研究报告」", host)).toBeUndefined();
+});
+
+it("switches to the default workspace when it loads after the page opens", async () => {
+  const elsewhere = { ...report, id: "elsewhere", title: "别处的报告", workspaceId: "other", workspaceName: "其他工作区" };
+  const render = (defaultWorkspace?: { id: string; name: string }) =>
+    act(async () => root.render(
+      <WorkbenchArtifacts items={[report, elsewhere]} retry={vi.fn()} onSelect={vi.fn()} onDeleted={vi.fn()} onOpenThread={vi.fn()} defaultWorkspace={defaultWorkspace} />,
+    ));
+  await render();
+  expect(button(elsewhere.title, host)).toBeDefined();
+  await render({ id: report.workspaceId, name: report.workspaceName });
+  expect(button(report.title, host)).toBeDefined();
+  expect(button(elsewhere.title, host)).toBeUndefined();
 });

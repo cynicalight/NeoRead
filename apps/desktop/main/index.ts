@@ -52,6 +52,8 @@ import {
 import { startUpdateService } from "./update-service";
 import { devIsolation } from "./dev-isolation";
 import { documentArguments, documentFile } from "./open-files";
+import { ChatFileError, chatFileRegistry } from "./chat-files";
+import { paperAttachmentFiles } from "./paper-attachment-files";
 import {
   migrateReaderData,
   detectReaderMigration,
@@ -1239,6 +1241,83 @@ app
         else {
           const error = await shell.openPath(file);
           if (error) throw new Error(error);
+        }
+      },
+    );
+    const chatFiles = chatFileRegistry(
+      join(app.getPath("userData"), "chat-file-paths.json"),
+      (path) => shell.openPath(path),
+      // Keep only the error type and Node code; messages name user files.
+      (event, error) =>
+        diagnostics?.record(event, new Error(event, { cause: error })),
+    );
+    ipcMain.handle(
+      "neoread:chat-file-remember",
+      async (event, ids: unknown, path: unknown) => {
+        if (
+          event.sender !== window?.webContents ||
+          event.senderFrame !== window.webContents.mainFrame
+        )
+          throw new Error("Invalid sender");
+        await chatFiles.remember(ids, path);
+      },
+    );
+    ipcMain.handle("neoread:chat-file-known", async (event, ids: unknown) => {
+      if (
+        event.sender !== window?.webContents ||
+        event.senderFrame !== window.webContents.mainFrame
+      )
+        throw new Error("Invalid sender");
+      return chatFiles.known(ids);
+    });
+    ipcMain.handle("neoread:chat-file-open", async (event, id: unknown) => {
+      if (
+        event.sender !== window?.webContents ||
+        event.senderFrame !== window.webContents.mainFrame
+      )
+        throw new Error("Invalid sender");
+      try {
+        await chatFiles.open(id);
+      } catch (error) {
+        // Record only the failure kind; paths and names stay out of the logs.
+        const reason = error instanceof ChatFileError ? error.code : "error";
+        diagnostics?.logs.record("desktop", {
+          level:
+            reason === "open_failed" || reason === "error" ? "error" : "warn",
+          event: "chat.files.open_failed",
+          detail: `reason=${reason}`,
+        });
+        throw error;
+      }
+    });
+    const paperFiles = paperAttachmentFiles(
+      join(app.getPath("userData"), "attachment-cache"),
+      (path) =>
+        fetch(serverURL + path, {
+          headers: { Authorization: `Bearer ${serverToken}` },
+        }),
+      (path) => shell.openPath(path),
+    );
+    ipcMain.handle(
+      "neoread:paper-attachment-open",
+      async (event, documentId: unknown, attachmentId: unknown) => {
+        if (
+          event.sender !== window?.webContents ||
+          event.senderFrame !== window.webContents.mainFrame
+        )
+          throw new Error("Invalid sender");
+        try {
+          return await paperFiles.open(documentId, attachmentId);
+        } catch (error) {
+          // Record only the failure kind; paths and names stay out of the logs.
+          const reason = error instanceof ChatFileError ? error.code : "error";
+          diagnostics?.logs.record("desktop", {
+            level:
+              reason === "open_failed" || reason === "error" ? "error" : "warn",
+            event: "paper.attachment.open_failed",
+            detail: `reason=${reason}`,
+          });
+          throw error;
         }
       },
     );

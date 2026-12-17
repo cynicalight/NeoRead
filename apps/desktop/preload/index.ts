@@ -1,5 +1,6 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { startupAppearanceFromArguments } from "../startup-appearance";
+import { flushErrorDetail } from "./flush-error";
 import type { CiteEvent } from "../../../packages/api-client/src/cite-events";
 import type { ProxySettings } from "../../../packages/neoread-core/src/proxy-settings";
 import type { UpdateProgress } from "../../../packages/neoread-core/src/update-progress";
@@ -68,7 +69,7 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
             null,
             result?.noteSaveDiscarded === true,
           ),
-        (error) => ipcRenderer.send("neoread:flushed", String(error)),
+        (error) => ipcRenderer.send("neoread:flushed", flushErrorDetail(error)),
       );
     };
     ipcRenderer.on("neoread:flush", listener);
@@ -125,6 +126,22 @@ contextBridge.exposeInMainWorld("neoreadDesktop", {
     proxyRequest("neoread:cite-plugin-install", kind),
   uninstallCitePlugin: (kind: "word" | "wps") =>
     proxyRequest("neoread:cite-plugin-uninstall", kind),
+  // Only files the user picked or dropped have a path; pasted images do not.
+  chatFileHasPath: (file: File) => !!webUtils.getPathForFile(file),
+  rememberChatFile: (ids: string[], file: File) => {
+    const path = webUtils.getPathForFile(file);
+    return path
+      ? ipcRenderer.invoke("neoread:chat-file-remember", ids, path)
+      : Promise.resolve();
+  },
+  chatFilesKnown: (ids: string[]): Promise<boolean[]> =>
+    ipcRenderer.invoke("neoread:chat-file-known", ids),
+  openChatFile: (id: string) => proxyRequest("neoread:chat-file-open", id),
+  openPaperAttachment: (
+    documentId: string,
+    attachmentId: string,
+  ): Promise<"opened" | "unsupported"> =>
+    proxyRequest("neoread:paper-attachment-open", documentId, attachmentId),
   openExternal: (url: string) =>
     ipcRenderer.invoke("neoread:open-external", url),
   onOpenLink: (callback: (target: unknown) => void) => {

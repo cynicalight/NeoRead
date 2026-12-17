@@ -7,6 +7,8 @@ import type { Annotation, Message } from "@neoread/core";
 import { NotesPanel, documentOrder } from "./NotesPanel";
 import { paper } from "./papers/fixtures";
 import { tabCloseWarning } from "./document-tab-guards";
+import { noteEditorIn } from "./note-editor/test-editor";
+import { clearPanelMemory } from "./panel-memory";
 vi.mock("@neoread/api", () => ({
   api: {
     epubBlocks: vi.fn(),
@@ -91,6 +93,7 @@ beforeEach(async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.clearAllMocks();
+  clearPanelMemory();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -121,13 +124,6 @@ const button = (label: string) =>
     (b) => b.textContent?.trim().startsWith(label) || b.ariaLabel === label,
   )!;
 const tab = (label: string) => act(async () => button(label).click());
-const type = (el: HTMLTextAreaElement, value: string) => {
-  Object.getOwnPropertyDescriptor(
-    HTMLTextAreaElement.prototype,
-    "value",
-  )!.set!.call(el, value);
-  el.dispatchEvent(new Event("input", { bubbles: true }));
-};
 
 it("lists each kind of record in reading order, highlights first", async () => {
   expect(cards()).toEqual(["page two"]);
@@ -275,9 +271,8 @@ it("searches quoted text and note content within the active filter", async () =>
 it("edits a note in place", async () => {
   await tab("批注");
   await act(async () => button("编辑批注").click());
-  await act(async () => button("源码").click());
-  const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
-  await act(async () => type(field, "Checked twice"));
+  const field = await noteEditorIn(host);
+  await field.type("Checked twice");
   expect(host.querySelector('[aria-label="标签"]')).toBeNull();
   expect(host.querySelector('[aria-label="按标签筛选"]')).toBeNull();
   expect(host.textContent).not.toContain("existing-tag");
@@ -292,9 +287,9 @@ it("edits a note in place", async () => {
 it("warns before closing the tab with an unsaved inline note", async () => {
   await act(async () => button("编辑批注").click());
   expect(tabCloseWarning("p")).toBeNull();
-  await act(async () => button("源码").click());
-  const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
-  await act(async () => type(field, "Unsaved thought"));
+  const editor = await noteEditorIn(host);
+  const field = editor.content;
+  await editor.type("Unsaved thought");
   expect(tabCloseWarning("p")?.message).toContain("批注尚未保存");
   await act(async () =>
     field.dispatchEvent(
@@ -387,15 +382,14 @@ it("retains the Markdown draft and close warning when saving fails", async () =>
   handlers.onSave.mockResolvedValueOnce(false);
   await tab("批注");
   await act(async () => button("编辑批注").click());
-  await act(async () => button("源码").click());
-  const field = host.querySelector<HTMLTextAreaElement>("textarea")!;
-  await act(async () => type(field, "# 尚未保存\n\n**草稿**"));
+  const field = await noteEditorIn(host);
+  await field.type("# 尚未保存\n\n**草稿**");
   await act(async () => button("保存").click());
   expect(handlers.onSave).toHaveBeenCalledWith(annotations[3], {
     note: "# 尚未保存\n\n**草稿**",
     tags: ["existing-tag"],
   });
-  expect(host.querySelector("textarea")?.value).toBe("# 尚未保存\n\n**草稿**");
+  expect(field.value()).toBe("# 尚未保存\n\n**草稿**");
   expect(tabCloseWarning("p")?.message).toContain("批注尚未保存");
 });
 
@@ -460,4 +454,66 @@ it("shows a figure note as its image and note, without the caption quote", async
     card.querySelector("img")!.dispatchEvent(new Event("error"));
   });
   expect(card.querySelector(".note-quote")?.textContent).toBe("图");
+});
+
+const renderPanel = (id: string) =>
+  act(async () =>
+    root.render(
+      <NotesPanel
+        key={id}
+        document={paper({ id })}
+        annotations={annotations}
+        messages={messages}
+        deleting={new Set()}
+        answering={new Set()}
+        {...handlers}
+      />,
+    ),
+  );
+const viewport = () =>
+  host.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+const scrollTo = (top: number) => {
+  const node = viewport();
+  Object.defineProperty(node, "clientHeight", {
+    configurable: true,
+    value: 200,
+  });
+  node.scrollTop = top;
+  node.dispatchEvent(new Event("scroll"));
+};
+
+it("restores filters, search and scroll per document after remounting", async () => {
+  await act(async () => button("问题").click());
+  await act(async () => button("只看待回答").click());
+  scrollTo(120);
+  await act(async () => root.unmount());
+  root = createRoot(host);
+
+  await renderPanel("p");
+  expect(cards()).toEqual(["Why?"]);
+  expect(button("只看待回答（1）").getAttribute("aria-pressed")).toBe("true");
+  expect(viewport().scrollTop).toBe(120);
+
+  await renderPanel("other");
+  expect(cards()).toEqual(["page two"]);
+  expect(viewport().scrollTop).toBe(0);
+  scrollTo(40);
+
+  await renderPanel("p");
+  expect(cards()).toEqual(["Why?"]);
+  expect(viewport().scrollTop).toBe(120);
+  await renderPanel("other");
+  expect(viewport().scrollTop).toBe(40);
+});
+
+it("ignores scroll positions reported while the panel is hidden", async () => {
+  scrollTo(80);
+  const node = viewport();
+  Object.defineProperty(node, "clientHeight", { configurable: true, value: 0 });
+  node.scrollTop = 0;
+  node.dispatchEvent(new Event("scroll"));
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await renderPanel("p");
+  expect(viewport().scrollTop).toBe(80);
 });

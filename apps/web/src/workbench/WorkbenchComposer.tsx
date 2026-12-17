@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
+import { SearchInput } from "../SearchInput";
 import { ArrowUp, AtSign, Check, Square, X } from "lucide-react";
-import type { Document, LibraryMode, WorkPermission } from "@neoread/core";
+import type { Document, DocumentChatSession, LibraryMode, WorkPermission } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import { Input } from "@neoread/ui/components/input";
 import {
   Popover,
   PopoverContent,
@@ -17,14 +17,18 @@ import {
 import { LibraryIcon, libraryModes } from "../LibraryModeSwitcher";
 import { t } from "../i18n";
 import { ModelSelector } from "../ModelSelector";
+import { AddChatFiles, ChatFileList } from "../chat/ChatFiles";
+import { chatFileInput, type ChatFile } from "../chat/chat-files";
 import { WorkspacePermissionPicker } from "../chat/WorkspacePermissionPicker";
 import { pickedStyle } from "../picked";
 
 export interface WorkbenchDraft {
+  files?: ChatFile[];
   prompt: string;
-  libraries: LibraryMode[];
   documentIds: string[];
 }
+
+export type WorkbenchSuggestion = { title: string };
 
 export function WorkbenchScopePicker({
   value,
@@ -68,6 +72,7 @@ export function WorkbenchScopePicker({
 
 export function WorkbenchComposer({
   documents,
+  libraries,
   draft,
   onChange,
   canSend,
@@ -75,12 +80,16 @@ export function WorkbenchComposer({
   onSend,
   onSendInstruction,
   onCancel,
-  workPermission,
+  workSession,
   onPermissionChange,
   onSettings,
   placeholder,
+  suggestions,
+  modelOutside = false,
 }: {
   documents: Document[];
+  /** The libraries the workbench reads: the one the user is in. */
+  libraries: LibraryMode[];
   draft: WorkbenchDraft;
   onChange: (draft: WorkbenchDraft) => void;
   canSend: boolean;
@@ -88,15 +97,27 @@ export function WorkbenchComposer({
   onSend: () => void;
   onSendInstruction?: () => void;
   onCancel?: () => void;
-  workPermission?: WorkPermission;
-  onPermissionChange?: (value: WorkPermission) => void;
+  workSession?: DocumentChatSession;
+  onPermissionChange?: (value: WorkPermission, trustedDirectory?: string) => void;
   onSettings: () => void;
   placeholder: string;
+  /**
+   * Shown in turn as the placeholder while the prompt is empty and unfocused;
+   * Tab fills in the one shown.
+   */
+  suggestions?: WorkbenchSuggestion[];
+  /** The new-task page shows the model beside the workspace instead. */
+  modelOutside?: boolean;
 }) {
   const [chooserOpen, setChooserOpen] = useState(false);
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
   const compositionEndedAt = useRef<number>(-Infinity);
+  const [focused, setFocused] = useState(false);
+  const [suggestionIndex, setSuggestionIndex] = useState(0);
+  const suggestion = suggestions?.length
+    ? suggestions[suggestionIndex % suggestions.length]
+    : undefined;
   const selectedIds = new Set(draft.documentIds);
   const selectedDocuments = new Map<string, Document>();
   const matches: Document[] = [];
@@ -110,7 +131,7 @@ export function WorkbenchComposer({
       if (
         !chooserOpen ||
         document.deletedAt ||
-        !draft.libraries.includes(document.library)
+        !libraries.includes(document.library)
       )
         continue;
       if (terms.length) {
@@ -121,24 +142,19 @@ export function WorkbenchComposer({
       matches.push(document);
     }
   }
-  const changeLibraries = (libraries: LibraryMode[]) => {
-    const documentIds = draft.documentIds.filter((id) => {
-      const document = selectedDocuments.get(id);
-      return (
-        !document ||
-        !draft.libraries.includes(document.library) ||
-        libraries.includes(document.library)
-      );
-    });
-    onChange({ ...draft, libraries, documentIds });
-  };
   const toggleDocument = (id: string) => {
     const documentIds = selectedIds.has(id)
       ? draft.documentIds.filter((selected) => selected !== id)
       : [...draft.documentIds, id];
     onChange({ ...draft, documentIds });
   };
-  const hasPrompt = !!draft.prompt.trim();
+  const files = draft.files ?? [];
+  const fileInput = chatFileInput(
+    files,
+    (next) => onChange({ ...draft, files: next }),
+    busy,
+  );
+  const hasPrompt = !!draft.prompt.trim() || files.length > 0;
   const sendable = canSend && !busy && hasPrompt;
   const enterAction =
     hasPrompt && (busy ? onSendInstruction : sendable ? onSend : undefined);
@@ -152,7 +168,7 @@ export function WorkbenchComposer({
             const available =
               document &&
               !document.deletedAt &&
-              draft.libraries.includes(document.library);
+              libraries.includes(document.library);
             const title = document?.title || t("已移除文档");
             return (
               <li key={id} className="min-w-0 max-w-full">
@@ -177,45 +193,93 @@ export function WorkbenchComposer({
           })}
         </ul>
       )}
-      <Textarea
-        rows={2}
-        value={draft.prompt}
-        aria-label={t("输入消息")}
-        placeholder={placeholder}
-        onChange={(event) => onChange({ ...draft, prompt: event.target.value })}
-        onCompositionEnd={(event) => {
-          compositionEndedAt.current = event.timeStamp;
-        }}
-        onKeyDown={(event) => {
-          if (
-            event.key === "Enter" &&
-            !event.shiftKey &&
-            !event.nativeEvent.isComposing &&
-            // Safari can report the IME confirmation Enter after compositionend.
-            event.timeStamp - compositionEndedAt.current >= 16 &&
-            !event.defaultPrevented &&
-            enterAction
-          ) {
-            event.preventDefault();
-            if (!event.repeat) enterAction();
-          }
-        }}
-        className="w-full"
+      <ChatFileList
+        items={files}
+        remove={
+          busy
+            ? undefined
+            : (id) =>
+                onChange({
+                  ...draft,
+                  files: files.filter((item) => item.id !== id),
+                })
+        }
       />
+      <div className="workbench-compose-input">
+        <Textarea
+          rows={2}
+          onPaste={fileInput.onPaste}
+          value={draft.prompt}
+          aria-label={t("输入消息")}
+          placeholder={suggestion?.title ?? placeholder}
+          data-suggesting={suggestion ? true : undefined}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onChange={(event) =>
+            onChange({ ...draft, prompt: event.target.value })
+          }
+          onCompositionEnd={(event) => {
+            compositionEndedAt.current = event.timeStamp;
+          }}
+          onKeyDown={(event) => {
+            if (
+              suggestion &&
+              event.key === "Tab" &&
+              !event.shiftKey &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.nativeEvent.isComposing &&
+              !draft.prompt
+            ) {
+              event.preventDefault();
+              // Documents picked with @ stay; the suggestion only fills the text.
+              onChange({ ...draft, prompt: suggestion.title });
+              return;
+            }
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              // Safari can report the IME confirmation Enter after compositionend.
+              event.timeStamp - compositionEndedAt.current >= 16 &&
+              !event.defaultPrevented &&
+              enterAction
+            ) {
+              event.preventDefault();
+              if (!event.repeat) enterAction();
+            } else if (
+              suggestion &&
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              !draft.prompt
+            ) {
+              // Enter neither sends the suggestion nor hides it behind a newline.
+              event.preventDefault();
+            }
+          }}
+          className="w-full"
+        />
+        {suggestion && !draft.prompt && (
+          // The textarea keeps the text as its placeholder for assistive
+          // technology; this copy only draws it so it can fade between turns.
+          <span
+            className="workbench-compose-suggestion"
+            aria-hidden="true"
+            data-paused={focused || undefined}
+            onAnimationIteration={() =>
+              setSuggestionIndex((index) => index + 1)
+            }
+          >
+            <span className="truncate">{suggestion.title}</span>
+            {focused && <kbd>Tab</kbd>}
+          </span>
+        )}
+      </div>
       <div className="compose-footer workbench-compose-footer">
         <div className="workbench-compose-tools flex min-w-0 items-center gap-1.5">
-          {onPermissionChange && (
-            <WorkspacePermissionPicker
-              value={workPermission ?? "read-only"}
-              disabled={busy}
-              onChange={onPermissionChange}
-            />
-          )}
-          <WorkbenchScopePicker
-            value={draft.libraries}
-            onChange={changeLibraries}
-            disabled={busy}
-          />
+          <AddChatFiles add={fileInput.add} disabled={busy} />
           <Popover
             open={chooserOpen}
             onOpenChange={(open) => {
@@ -245,12 +309,14 @@ export function WorkbenchComposer({
               className="w-72 max-w-[calc(100vw-2rem)]"
             >
               <PopoverTitle>{t("指定文档（可选）")}</PopoverTitle>
-              <Input
+              <SearchInput
                 ref={search}
+                icon
                 aria-label={t("搜索文档")}
                 placeholder={t("搜索标题、作者或标签")}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
+                onClear={() => setQuery("")}
               />
               {matches.length ? (
                 <div
@@ -277,7 +343,9 @@ export function WorkbenchComposer({
                           </span>
                         )}
                       </span>
-                      {selectedIds.has(document.id) && <Check />}
+                      {selectedIds.has(document.id) && (
+                        <Check className="text-picked!" />
+                      )}
                     </Button>
                   ))}
                 </div>
@@ -285,14 +353,25 @@ export function WorkbenchComposer({
                 <p className="text-xs text-muted-foreground" role="status">
                   {terms.length
                     ? t("没有匹配的文档")
-                    : t("所选资料库中没有文档")}
+                    : t("当前资料库中没有文档")}
                 </p>
               )}
             </PopoverContent>
           </Popover>
+          {workSession?.workDirectory && onPermissionChange && (
+            <WorkspacePermissionPicker
+              key={`${workSession.id}:${workSession.workDirectory}`}
+              directory={workSession.workDirectory}
+              value={workSession.workPermission}
+              disabled={busy}
+              onChange={onPermissionChange}
+            />
+          )}
         </div>
         <div className="workbench-compose-actions ml-auto flex min-w-0 items-center gap-1">
-          <ModelSelector disabled={busy} onSettings={onSettings} />
+          {!modelOutside && (
+            <ModelSelector disabled={busy} onSettings={onSettings} />
+          )}
           {busy && onCancel ? (
             <Button
               type="button"

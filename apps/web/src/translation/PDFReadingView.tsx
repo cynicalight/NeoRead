@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -37,7 +38,6 @@ import type {
 import { defaultTheme, isPDFPageDecoration } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Button } from "@neoread/ui/components/button";
-import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import {
   Tooltip,
   TooltipContent,
@@ -63,6 +63,10 @@ import { flashReflowReference } from "./reflow-reference";
 import { copyText } from "../chat/clipboard";
 import { EPUBBlockOverlay } from "../readers/epub-block-focus";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
+import {
+  clearDoubleClickSelection,
+  ImageDoubleClick,
+} from "../readers/image-double-click";
 import { blockImageCache } from "./block-images";
 import { useSentenceMarks } from "./useSentenceMarks";
 import { figureNotes } from "../readers/figure-notes";
@@ -75,6 +79,7 @@ import { installTranslationSelectionHighlight } from "./selection-highlight";
 import { sourceFont, translationFont } from "../appearance";
 import { selectSentence } from "../readers/sentence-selection";
 import { installCitationHover } from "../readers/citation-hover";
+import { installOverlayScrollbar } from "../overlay-scrollbar";
 import { numberedReference } from "../readers/pdf-citations";
 import "./translation.css";
 
@@ -92,7 +97,8 @@ import { originalAssets, paragraphTools } from "./paragraph-tools";
 import type { BlockTool } from "../BlockActions";
 import { useStableHandlers } from "./useStableHandlers";
 
-import type { ReadingMode } from "./reading-mode";
+import { availableReadingModes, type ReadingMode } from "./reading-mode";
+import { ReadingModeTabs } from "./ReadingModeTabs";
 import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
@@ -162,6 +168,7 @@ export function PDFReadingView({
   const [engine, setEngine] = useState<ReaderAdapter>();
   const [focusedBlock, setFocusedBlock] = useState<string>();
   const deferredFocus = useMemo(() => new DeferredBlockFocus(), []);
+  const imageClicks = useMemo(() => new ImageDoubleClick(), []);
   useEffect(() => {
     const cancel = () => deferredFocus.cancel();
     document.addEventListener("pointerdown", cancel, true);
@@ -395,23 +402,6 @@ export function PDFReadingView({
     [searchResults],
   );
   const searchHits = useMemo(() => new Set(searchBlockIds), [searchBlockIds]);
-  // Paragraphs whose current translation carries a saved translation mark.
-  const annotatedIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const annotation of annotations) {
-      const mark =
-        annotation.location.type === "pdf"
-          ? annotation.location.translation
-          : undefined;
-      for (const range of mark ? (mark.ranges ?? [mark]) : [])
-        if (
-          range.sentenceIndexes.length &&
-          range.sourceHash === byId.get(range.blockId)?.sourceHash
-        )
-          ids.add(range.blockId);
-    }
-    return ids;
-  }, [annotations, byId]);
   const figures = useMemo(
     () => figureNotes(annotations, blocks),
     [annotations, blocks],
@@ -1127,6 +1117,15 @@ export function PDFReadingView({
     side.current = active;
     control.current.input(active);
   };
+  // Dragging the overlay thumb drives the translation like a press inside it.
+  const translationShown = reflow || mode !== "source";
+  const scrollbarDragStart = useEffectEvent(() => input("translation"));
+  useEffect(() => {
+    if (!translationShown || !pane.current) return;
+    return installOverlayScrollbar(pane.current, {
+      onDragStart: scrollbarDragStart,
+    });
+  }, [translationShown]);
   const sourceSelection = (value: ReaderSelection | null) => {
     if (side.current !== "source") return;
     if (value) settled.cancel();
@@ -1349,23 +1348,12 @@ export function PDFReadingView({
           showTranslation={!sourceOnly && !nativeLanguage}
         />
       )}
-      <Tabs
+      <ReadingModeTabs
         value={readingMode}
-        onValueChange={(value) => changeMode(value as ReadingMode)}
-      >
-        <TabsList>
-          <TabsTrigger value="source">{t("原文")}</TabsTrigger>
-          {!nativeLanguage && (
-            <TabsTrigger value="parallel" data-tour="parallel-mode">
-              {t("对照")}
-            </TabsTrigger>
-          )}
-          <TabsTrigger value="reflow">{t("重排")}</TabsTrigger>
-          {!nativeLanguage && (
-            <TabsTrigger value="translation">{t("译文")}</TabsTrigger>
-          )}
-        </TabsList>
-      </Tabs>
+        modes={availableReadingModes("pdf", nativeLanguage)}
+        iconOnly={theme.readingModeIconsOnly !== false}
+        onChange={changeMode}
+      />
     </div>
   );
   // Rows are memoized; their handlers must keep one identity across renders.
@@ -1381,10 +1369,28 @@ export function PDFReadingView({
     click: (event: ReactMouseEvent<HTMLElement>, block: PDFBlock) => {
       const pressed = pressedBlock.current;
       pressedBlock.current = undefined;
+      const control = (event.target as Element).closest(
+        "a, button, input, textarea, select, [role=button], [contenteditable=true]",
+      );
+      // A quick second click on an image opens the original instead.
+      const plain =
+        !control &&
+        pressed?.id === block.id &&
+        Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= 5;
+      const opened = control
+        ? imageClicks.cancel()
+        : imageClicks.click(event, plain && block.image ? block.id : undefined);
+      const image = opened && blocks.find((b) => b.id === opened);
+      if (image) {
+        // The pane's own click would also open an annotation under the pointer.
+        event.stopPropagation();
+        deferredFocus.cancel();
+        clearDoubleClickSelection();
+        events.blockAction?.(image, "preview");
+        return;
+      }
       if (
-        (event.target as Element).closest(
-          "a, button, input, textarea, select, [role=button], [contenteditable=true]",
-        ) ||
+        control ||
         window.getSelection()?.toString().trim() ||
         (event.detail > 0 &&
           (!pressed ||
@@ -1604,6 +1610,7 @@ export function PDFReadingView({
               }}
               onPointerUp={translatedSelection}
               onDoubleClick={(event) => {
+                if (imageClicks.opens(event.nativeEvent)) return;
                 // Select the translated sentence; untranslated text falls
                 // back to the sentence around the word.
                 const target = event.target as Element;
@@ -1665,7 +1672,6 @@ export function PDFReadingView({
                   showTranslation={!sourceOnly && !nativeLanguage}
                   focused={focusedBlock === block.id}
                   searchHit={searchHits.has(block.id)}
-                  annotated={annotatedIds.has(block.id)}
                   figureNotes={figures.get(block.id)?.join(" ")}
                   formulaNumber={equationNumbers.byFormula.get(block.id)}
                   documentId={doc.id}
@@ -1756,7 +1762,6 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   showTranslation,
   focused,
   searchHit,
-  annotated,
   figureNotes,
   formulaNumber,
   documentId,
@@ -1773,7 +1778,6 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   showTranslation: boolean;
   focused: boolean;
   searchHit: boolean;
-  annotated: boolean;
   /** Space-separated IDs of the notes on this image block. */
   figureNotes?: string;
   formulaNumber?: string;
@@ -1810,13 +1814,6 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   );
   const indicator = (
     <>
-      {annotated && (
-        <span
-          className="translation-note-indicator"
-          title={t("此段有批注")}
-          aria-label={t("此段有批注")}
-        />
-      )}
       {figureNotes && (
         <FigureNoteMarker
           ids={figureNotes}
@@ -1832,7 +1829,6 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
         data-block-kind={block.image ? "image" : "text"}
         data-label={block.label}
         data-search-hit={searchHit || undefined}
-        className={annotated ? "translation-annotated" : ""}
       >
         <div className="translation-body">
           {showsOriginal(block) ? (
@@ -1872,7 +1868,6 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       onPointerEnter={(event) => events.pointer(event, block.id)}
       onPointerMove={(event) => events.pointer(event, block.id)}
       onPointerLeave={events.leave}
-      className={annotated ? "translation-annotated" : ""}
     >
       <div className="translation-body">{text}</div>
       {indicator}

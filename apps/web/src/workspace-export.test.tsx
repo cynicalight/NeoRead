@@ -1,24 +1,53 @@
 // @vitest-environment jsdom
 import { act, type ReactNode, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { defaultTheme, type Processing } from "@neoread/core";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
+import {
+  defaultTheme,
+  selectionTools,
+  type Annotation,
+  type PDFBlock,
+  type Processing,
+  type ReaderAdapter,
+  type ReaderSelection,
+} from "@neoread/core";
 import { TooltipProvider } from "@neoread/ui/components/tooltip";
-import { api } from "@neoread/api";
+import { api, watchChatRun } from "@neoread/api";
 import { Workspace } from "./Workspace";
 import { paper } from "./papers/fixtures";
 import { useReaderStore } from "./store";
+import { useAnnotationTool } from "./annotation-tool";
 import type { ResizablePanelGroup } from "@neoread/ui/components/resizable";
 import type { PDFReadingView } from "./translation/PDFReadingView";
 import { scheduleProgress } from "./progress";
+import type { ChatCommandInput } from "./chat/ChatCommandInput";
 type GroupProps = ComponentProps<typeof ResizablePanelGroup>;
 
 const panels = vi.hoisted(() => ({
   props: undefined as GroupProps | undefined,
   reader: undefined as ComponentProps<typeof PDFReadingView> | undefined,
+  composer: undefined as ComponentProps<typeof ChatCommandInput> | undefined,
 }));
 
 vi.mock("@neoread/api", () => ({
+  randomUUID: () => crypto.randomUUID(),
+  RequestError: class extends Error {
+    constructor(
+      message: string,
+      readonly code?: string,
+      readonly pages?: number,
+      readonly status?: number,
+    ) {
+      super(message);
+    }
+  },
   api: {
     aiConfig: vi.fn(async () => ({
       primary: "",
@@ -27,6 +56,8 @@ vi.mock("@neoread/api", () => ({
     })),
     recoverAnnotations: vi.fn(async () => ({ checked: true })),
     annotations: vi.fn(async () => []),
+    annotate: vi.fn(),
+    updateAnnotation: vi.fn(),
     annotationStream: vi.fn(async (_id, signal, callback) => {
       callback("revision");
       await new Promise<void>((resolve) =>
@@ -41,7 +72,9 @@ vi.mock("@neoread/api", () => ({
     chatSessions: vi.fn(async () => []),
     skills: vi.fn(async () => []),
     sessionMessages: vi.fn(async () => []),
+    startChatRun: vi.fn(),
   },
+  watchChatRun: vi.fn(),
   setDiagnosticReporter: vi.fn(),
   reportDiagnostic: vi.fn(),
   blockImageURL: vi.fn(),
@@ -67,6 +100,12 @@ vi.mock("./chat/MessageMarkdown", () => ({
   MessageMarkdown: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 vi.mock("./ModelSelector", () => ({ ModelSelector: () => null }));
+vi.mock("./chat/ChatCommandInput", () => ({
+  ChatCommandInput: (props: ComponentProps<typeof ChatCommandInput>) => {
+    panels.composer = props;
+    return <textarea ref={props.inputRef} value={props.value} readOnly />;
+  },
+}));
 vi.mock("./DocumentOverview", () => ({ DocumentOverviewDialog: () => null }));
 vi.mock("./ProcessingUsage", () => ({ ProcessingUsageDialog: () => null }));
 vi.mock("./PaperNote", () => ({
@@ -345,4 +384,639 @@ it("activates the independent note tab separately from annotations", async () =>
   expect(note()?.getAttribute("data-active")).toBe("true");
   await act(async () => tab("批注").click());
   expect(note()?.getAttribute("data-active")).toBe("false");
+});
+
+it.each(["pdf", "epub"] as const)(
+  "leaves hidden tools out of the %s selection toolbar",
+  async (type) => {
+    const document = { ...doc, type, id: `selection-tools-${type}` };
+    const selection: ReaderSelection = {
+      text: "selected text",
+      location: { type: "pdf", page: 1 },
+      anchor: { x: 100, top: 100, bottom: 120 },
+    };
+    const toolbar = () =>
+      host.querySelector<HTMLElement>('[role="toolbar"].selection-bar');
+    const hiddenQuestion = {
+      ...defaultTheme,
+      hiddenSelectionTools: ["question" as const],
+    };
+    await act(async () => render(0, hiddenQuestion, document));
+    await act(async () => panels.reader!.events.selection(selection));
+    expect(toolbar()?.querySelector('[aria-label="提问"]')).toBeNull();
+    expect(toolbar()?.querySelector('[aria-label="问 AI"]')).not.toBeNull();
+    await act(async () => render(1, defaultTheme, document));
+    expect(toolbar()?.querySelector('[aria-label="提问"]')).not.toBeNull();
+    const hiddenAll = {
+      ...defaultTheme,
+      hiddenSelectionTools: [...selectionTools],
+    };
+    await act(async () => render(2, hiddenAll, document));
+    expect(toolbar()).toBeNull();
+  },
+);
+
+const shortcutAnnotation = {
+  id: "saved-highlight",
+  documentId: "shortcut-draft-doc",
+  kind: "highlight",
+  location: { type: "pdf", page: 3 },
+  quote: "highlighted passage",
+  note: "",
+  color: "#e6b94c",
+  createdAt: "now",
+} satisfies Annotation;
+const draftedQuote: ReaderSelection = {
+  text: "drafted quote",
+  location: { type: "pdf", page: 1 },
+  anchor: { x: 100, top: 100, bottom: 120 },
+};
+const clickIn = (toolbar: string, label: string) => {
+  const control = host.querySelector<HTMLButtonElement>(
+    `[role="toolbar"][aria-label="${toolbar}"] [aria-label="${label}"]`,
+  );
+  if (!control) throw new Error(`Missing ${label} in ${toolbar}`);
+  control.click();
+};
+/** Mounts a reader whose composer holds unsent text, a skill, a figure and a quote. */
+async function mountWithDraft() {
+  const readerDoc = paper({ id: "shortcut-draft-doc" });
+  vi.mocked(api.annotations).mockResolvedValueOnce([shortcutAnnotation]);
+  vi.mocked(api.aiConfig).mockResolvedValueOnce({
+    ...(await api.aiConfig()),
+    primary: "codex",
+  });
+  vi.mocked(api.chatSessions).mockResolvedValue([
+    {
+      id: "shortcuts",
+      documentId: readerDoc.id,
+      provider: "codex",
+      title: "",
+      createdAt: "now",
+      updatedAt: "now",
+    },
+  ]);
+  const start = vi.mocked(api.startChatRun).mockImplementation(
+    async (documentId, sessionId, input) => ({
+      id: "shortcut-run",
+      documentId,
+      sessionId,
+      userMessageId: input.userMessageId ?? "",
+      provider: input.provider,
+      status: "running",
+      startedAt: "now",
+    }),
+  );
+  vi.mocked(watchChatRun).mockImplementation(
+    async (_doc, _session, _run, _signal, emit) => {
+      emit({ event: "done", data: { ok: true } });
+    },
+  );
+  await act(async () => render(0, defaultTheme, readerDoc));
+  const reader = panels.reader;
+  if (!reader) throw new Error("Reader is not mounted");
+  await vi.waitFor(() =>
+    expect(panels.composer?.sessionId).toBe("shortcuts"),
+  );
+  await act(async () => panels.composer!.onChange("unsent draft"));
+  await act(async () => panels.composer!.onSkillChange("summarize"));
+  const figure = {
+    id: "figure-1",
+    page: 2,
+    image: "figure-1.png",
+    label: "Figure 1",
+    caption: "",
+    text: "",
+    bounds: [0, 0, 1, 1],
+  } as unknown as PDFBlock;
+  await act(async () => reader.events.blockAction?.(figure, "attach"));
+  await act(async () => reader.events.selection(draftedQuote));
+  await act(async () => clickIn("选中文字操作", "加入对话"));
+  expectDraftUnchanged();
+  return { readerDoc, reader, start };
+}
+function expectDraftUnchanged(quotes = draftedQuote.text) {
+  expect(panels.composer!.value).toBe("unsent draft");
+  expect(panels.composer!.skill).toBe("summarize");
+  expect(host.querySelectorAll(".image-attachments img")).toHaveLength(1);
+  expect(host.querySelector(".quote-chips")?.textContent).toBe(quotes);
+}
+const shortcutRequest = (text: string) =>
+  expect.objectContaining({
+    prompt: "解释一下这段内容。",
+    skill: undefined,
+    attachments: [],
+    references: [expect.objectContaining({ text })],
+  });
+const resetShortcutMocks = () => {
+  vi.mocked(api.startChatRun).mockReset();
+  vi.mocked(watchChatRun).mockReset();
+  vi.mocked(api.chatSessions).mockResolvedValue([]);
+};
+
+it("asks about a selection with only that passage and keeps the composer draft", async () => {
+  const { readerDoc, reader, start } = await mountWithDraft();
+  const selected: ReaderSelection = {
+    text: "selected passage",
+    location: { type: "pdf", page: 2 },
+    anchor: { x: 100, top: 100, bottom: 120 },
+  };
+  await act(async () => reader.events.selection(selected));
+  await act(async () => clickIn("选中文字操作", "问 AI"));
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+  expect(start).toHaveBeenCalledWith(
+    readerDoc.id,
+    "shortcuts",
+    shortcutRequest(selected.text),
+  );
+  expectDraftUnchanged();
+  resetShortcutMocks();
+});
+
+it("asks about a saved annotation like a selection, and quotes it without asking", async () => {
+  const { readerDoc, reader, start } = await mountWithDraft();
+  await act(async () => reader.events.selection(null));
+  await act(async () =>
+    reader.events.annotation?.({
+      ids: [shortcutAnnotation.id],
+      anchor: { x: 100, top: 100, bottom: 120 },
+    }),
+  );
+  await act(async () => clickIn("批注操作", "加入对话"));
+  expect(start).not.toHaveBeenCalled();
+  expectDraftUnchanged(draftedQuote.text + shortcutAnnotation.quote);
+  await act(async () => clickIn("批注操作", "问 AI"));
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(1));
+  expect(start).toHaveBeenCalledWith(
+    readerDoc.id,
+    "shortcuts",
+    shortcutRequest(shortcutAnnotation.quote),
+  );
+  expectDraftUnchanged(draftedQuote.text + shortcutAnnotation.quote);
+  resetShortcutMocks();
+});
+
+it.each([true, false])(
+  "focuses the question box after quoting a selection (Agent panel open: %s)",
+  async (assistantOpen) => {
+    const theme = {
+      ...defaultTheme,
+      readerLayout: { ...defaultTheme.readerLayout, assistantOpen },
+    };
+    await act(async () => render(0, theme));
+    const selection: ReaderSelection = {
+      text: "quoted passage",
+      location: { type: "pdf", page: 1 },
+      anchor: { x: 100, top: 100, bottom: 120 },
+    };
+    await act(async () => panels.reader!.events.selection(selection));
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="加入对话"]')!.click(),
+    );
+    await act(
+      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
+    );
+    const input = panels.composer?.inputRef.current;
+    expect(input).toBeTruthy();
+    expect(document.activeElement).toBe(input);
+    expect(host.querySelector(".quote-chips")?.textContent).toBe(selection.text);
+  },
+);
+
+it("saves a quoted answer as one note, then jumps to it instead of saving again", async () => {
+  const noteDoc = paper({ id: "answer-note-doc" });
+  const location = { type: "pdf" as const, page: 2 };
+  vi.mocked(api.chatSessions).mockResolvedValue([
+    {
+      id: "notes",
+      documentId: noteDoc.id,
+      provider: "codex",
+      title: "",
+      createdAt: "now",
+      updatedAt: "now",
+    },
+  ]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([
+    {
+      id: "question",
+      documentId: noteDoc.id,
+      sessionId: "notes",
+      role: "user",
+      content: "Why?",
+      createdAt: "now",
+      references: [{ kind: "selection", text: "quoted passage", location }],
+    },
+    {
+      id: "answer",
+      documentId: noteDoc.id,
+      sessionId: "notes",
+      role: "assistant",
+      content: "Because.",
+      createdAt: "now",
+    },
+  ]);
+  let loaded!: () => void;
+  vi.mocked(api.annotations).mockImplementationOnce(
+    () => new Promise((resolve) => (loaded = () => resolve([]))),
+  );
+  let saved!: (value: unknown) => void;
+  vi.mocked(api.annotate)
+    .mockRejectedValueOnce(new Error("save failed"))
+    .mockImplementationOnce(
+      (_id, input) =>
+        new Promise((resolve) => {
+          saved = () =>
+            resolve({
+              ...input,
+              id: "note",
+              documentId: noteDoc.id,
+              createdAt: "now",
+            });
+        }),
+    );
+  await act(async () => render(0, defaultTheme, noteDoc));
+  const jump = vi.fn(async () => {});
+  await act(async () =>
+    panels.reader!.onReady(
+      { goTo: jump, jumpToAnnotation: jump } as never,
+      [],
+    ),
+  );
+  const noteButton = () =>
+    host.querySelector<HTMLButtonElement>(".chat-annotate-button")!;
+  // Until saved notes load, an existing note for this answer is unknown.
+  expect(noteButton().disabled).toBe(true);
+  await act(async () => loaded());
+  expect(noteButton().disabled).toBe(false);
+  expect(noteButton().getAttribute("aria-label")).toBe("记为批注");
+
+  // A failed save leaves the button ready to retry.
+  await act(async () => noteButton().click());
+  expect(noteButton().disabled).toBe(false);
+  expect(noteButton().getAttribute("aria-label")).toBe("记为批注");
+
+  await act(async () => noteButton().click());
+  // While the note is being saved, another click does not save it again.
+  expect(noteButton().disabled).toBe(true);
+  await act(async () => noteButton().click());
+  expect(api.annotate).toHaveBeenCalledTimes(2);
+  expect(api.annotate).toHaveBeenLastCalledWith(noteDoc.id, {
+    kind: "note",
+    location,
+    quote: "quoted passage",
+    note: "**Q**: Why?\n\n**A**: Because.",
+    color: expect.any(String),
+    answerId: "answer",
+  });
+  await act(async () => saved(undefined));
+  expect(noteButton().getAttribute("aria-label")).toBe("查看批注");
+  await act(async () => noteButton().click());
+  expect(api.annotate).toHaveBeenCalledTimes(2);
+  expect(jump).toHaveBeenCalledWith(location);
+});
+
+it("appends answers asked from a saved annotation to its note", async () => {
+  const noteDoc = paper({ id: "annotation-question-doc" });
+  const location = { type: "pdf" as const, page: 2 };
+  const message = (id: string, extra: Record<string, unknown>) => ({
+    id,
+    documentId: noteDoc.id,
+    sessionId: "notes",
+    createdAt: "now",
+    ...extra,
+  });
+  const fromAnnotation = (id: string, annotationId: string) =>
+    message(id, {
+      role: "user",
+      content: "解释一下这段内容。",
+      references: [
+        { kind: "selection", text: "noted", location, annotationId },
+      ],
+    });
+  vi.mocked(api.chatSessions).mockResolvedValue([
+    {
+      id: "notes",
+      documentId: noteDoc.id,
+      provider: "codex",
+      title: "",
+      createdAt: "now",
+      updatedAt: "now",
+    },
+  ]);
+  vi.mocked(api.sessionMessages).mockResolvedValue([
+    // Asked AI from a highlight's popover.
+    fromAnnotation("from-highlight", "highlight"),
+    message("from-highlight-answer", {
+      role: "assistant",
+      content: "Noted answer.",
+    }),
+    // Quoted from a highlight that another window has since deleted.
+    fromAnnotation("from-deleted", "deleted"),
+    message("from-deleted-answer", { role: "assistant", content: "Gone." }),
+    // Answered a reading question, saved before quotes recorded their origin.
+    message("question", {
+      role: "user",
+      content: "回答一下我阅读时的这个问题：Why?",
+      references: [{ kind: "selection", text: "asked", location }],
+    }),
+    message("question-answer", { role: "assistant", content: "Because." }),
+  ] as never);
+  const mark = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    documentId: noteDoc.id,
+    kind: "highlight",
+    location,
+    quote: "noted",
+    note: "",
+    color: "#e6b94c",
+    createdAt: "now",
+    ...extra,
+  });
+  vi.mocked(api.annotations).mockResolvedValueOnce([
+    // Appended before, but an edit elsewhere replaced the text since.
+    mark("highlight", {
+      note: "Rewritten.",
+      answerIds: ["from-highlight-answer"],
+    }),
+    mark("deleted"),
+    mark("question-note", {
+      kind: "question",
+      quote: "asked",
+      note: "Why?",
+      answerId: "question-answer",
+    }),
+  ] as never);
+  const { RequestError } = await import("@neoread/api");
+  vi.mocked(api.updateAnnotation).mockImplementation(
+    async (_doc, annotation, patch) => {
+      if (annotation === "deleted")
+        throw new RequestError("标注不存在", undefined, undefined, 404);
+      return mark(annotation, {
+        note: patch.appendAnswer!.text,
+        answerIds: [patch.appendAnswer!.id],
+      }) as never;
+    },
+  );
+  vi.mocked(api.annotate).mockImplementation(
+    async (_doc, input) => ({
+      ...input,
+      id: "new-note",
+      documentId: noteDoc.id,
+      createdAt: "now",
+    }),
+  );
+  await act(async () => render(0, defaultTheme, noteDoc));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  const button = (id: string) =>
+    host.querySelector<HTMLButtonElement>(
+      `[data-message-id="${id}"] .chat-annotate-button`,
+    );
+  // A reading question's answer already belongs to that question.
+  expect(button("question-answer")).toBeNull();
+  expect(button("from-highlight-answer")?.getAttribute("aria-label")).toBe(
+    "记为批注",
+  );
+
+  await act(async () => button("from-highlight-answer")!.click());
+  expect(api.updateAnnotation).toHaveBeenCalledWith(noteDoc.id, "highlight", {
+    appendAnswer: {
+      id: "from-highlight-answer",
+      text: "**Q**: 解释一下这段内容。\n\n**A**: Noted answer.",
+    },
+  });
+  expect(api.annotate).not.toHaveBeenCalled();
+  expect(button("from-highlight-answer")?.getAttribute("aria-label")).toBe(
+    "查看批注",
+  );
+
+  // The deleted highlight's answer becomes a new note on the same text.
+  await act(async () => button("from-deleted-answer")!.click());
+  expect(api.annotate).toHaveBeenCalledWith(noteDoc.id, {
+    kind: "note",
+    location,
+    quote: "noted",
+    note: "**Q**: 解释一下这段内容。\n\n**A**: Gone.",
+    color: expect.any(String),
+    answerId: "from-deleted-answer",
+  });
+  expect(button("from-deleted-answer")?.getAttribute("aria-label")).toBe(
+    "查看批注",
+  );
+});
+
+it("marks pointer selections with the chosen annotation tool without the selection toolbar", async () => {
+  useAnnotationTool.getState().setTool("select");
+  onTestFinished(() => useAnnotationTool.getState().setTool("select"));
+  const toolDoc = paper({ id: "annotation-tool-doc" });
+  const pending: (() => void)[] = [];
+  vi.mocked(api.annotate).mockImplementation(
+    (_id, input) =>
+      new Promise((resolve) =>
+        pending.push(() =>
+          resolve({
+            ...input,
+            id: `mark-${pending.length}`,
+            documentId: toolDoc.id,
+            createdAt: "now",
+          }),
+        ),
+      ),
+  );
+  await act(async () => render(0, defaultTheme, toolDoc));
+  const clearSelection = vi.fn();
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection,
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  const tool = (label: string) =>
+    host.querySelector<HTMLButtonElement>(
+      `[role="toolbar"][aria-label="标注工具"] [aria-label="${label}"]`,
+    )!;
+  const selectionBar = () =>
+    host.querySelector('[role="toolbar"][aria-label="选中文字操作"]');
+  const selected = (text: string, page: number): ReaderSelection => ({
+    text,
+    anchor: { x: 10, top: 10, bottom: 20 },
+    location: { type: "pdf", page, quote: text },
+  });
+  const pointer = () => {
+    window.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+  };
+  expect(tool("选择").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => tool("高亮").click());
+  expect(tool("高亮").getAttribute("aria-pressed")).toBe("true");
+
+  // Two quick drags both save, one after the other; a repeated report of
+  // the same drag does not save twice, and a word widened to its sentence by
+  // a double click saves the sentence.
+  pointer();
+  await act(async () => panels.reader!.events.selection(selected("one", 1)));
+  await act(async () => panels.reader!.events.selection(selected("one", 1)));
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(1));
+  pointer();
+  await act(async () => {
+    panels.reader!.events.selection(selected("tw", 2));
+    panels.reader!.events.selection(selected("two", 2));
+  });
+  expect(selectionBar()).toBeNull();
+  await vi.waitFor(() => expect(clearSelection).toHaveBeenCalledTimes(2));
+  expect(api.annotate).toHaveBeenCalledTimes(1);
+  await act(async () => pending[0]?.());
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(2));
+  await act(async () => pending[1]?.());
+  // A new drag over the same passage, here to underline it, saves again.
+  await act(async () => tool("下划线").click());
+  pointer();
+  await act(async () => panels.reader!.events.selection(selected("one", 1)));
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(3));
+  await act(async () => pending[2]?.());
+  expect(vi.mocked(api.annotate).mock.calls.map(([, input]) => input)).toEqual([
+    expect.objectContaining({ kind: "highlight", quote: "one" }),
+    expect.objectContaining({ kind: "highlight", quote: "two" }),
+    expect.objectContaining({ kind: "underline", quote: "one" }),
+  ]);
+
+  // A keyboard selection waits for Enter instead of saving at each step.
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true }),
+  );
+  await act(async () => panels.reader!.events.selection(selected("three", 3)));
+  expect(api.annotate).toHaveBeenCalledTimes(3);
+  expect(selectionBar()).toBeNull();
+  await act(async () =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })),
+  );
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(4));
+  await act(async () => pending[3]?.());
+
+  // Escape returns to selecting, where a drag offers the selection toolbar.
+  await act(async () =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+  );
+  expect(tool("选择").getAttribute("aria-pressed")).toBe("true");
+  pointer();
+  await act(async () => panels.reader!.events.selection(selected("four", 4)));
+  expect(selectionBar()).not.toBeNull();
+  expect(api.annotate).toHaveBeenCalledTimes(4);
+});
+
+it("keeps the failed side of a tool selection for a retry with Enter", async () => {
+  useAnnotationTool.getState().setTool("highlight");
+  onTestFinished(() => useAnnotationTool.getState().setTool("select"));
+  const toolDoc = paper({ id: "annotation-tool-retry-doc" });
+  const saved = (input: object, id: string) => ({
+    ...(input as Annotation),
+    id,
+    documentId: toolDoc.id,
+    createdAt: "now",
+  });
+  vi.mocked(api.annotate)
+    .mockImplementationOnce(async (_id, input) => saved(input, "source"))
+    .mockRejectedValueOnce(new Error("save failed"))
+    .mockImplementationOnce(async (_id, input) => saved(input, "retried"));
+  await act(async () => render(0, defaultTheme, toolDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  const side = (text: string, page: number) => ({
+    text,
+    location: { type: "pdf" as const, page, quote: text },
+  });
+  window.dispatchEvent(new MouseEvent("pointerdown"));
+  window.dispatchEvent(new MouseEvent("pointerup"));
+  await act(async () =>
+    panels.reader!.events.selection({
+      ...side("source", 1),
+      anchor: { x: 10, top: 10, bottom: 20 },
+      parts: [side("source", 1), side("translated", 1)],
+    }),
+  );
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(2));
+  await act(async () =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })),
+  );
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(3));
+  expect(vi.mocked(api.annotate).mock.calls[2]?.[1]).toEqual(
+    expect.objectContaining({ kind: "highlight", quote: "translated" }),
+  );
+});
+
+it("opens the note editor for a selection made with the note tool", async () => {
+  useAnnotationTool.getState().setTool("note");
+  onTestFinished(() => useAnnotationTool.getState().setTool("select"));
+  const toolDoc = paper({ id: "annotation-note-tool-doc" });
+  await act(async () => render(0, defaultTheme, toolDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  window.dispatchEvent(new MouseEvent("pointerup"));
+  await act(async () =>
+    panels.reader!.events.selection({
+      text: "noted",
+      anchor: { x: 10, top: 10, bottom: 20 },
+      location: { type: "pdf", page: 1, quote: "noted" },
+    }),
+  );
+  expect(api.annotate).not.toHaveBeenCalled();
+  expect(
+    host.querySelector('[role="toolbar"][aria-label="选中文字操作"]'),
+  ).toBeNull();
+  // The note editor loads lazily, which can take a while on a busy runner.
+  await vi.waitFor(
+    () =>
+      expect(document.querySelector('[aria-label="添加批注"]')).not.toBeNull(),
+    { timeout: 8000 },
+  );
+});
+
+it("hides the annotation tool bar on request and selects text as usual", async () => {
+  useAnnotationTool.getState().setTool("highlight");
+  onTestFinished(() => useAnnotationTool.getState().setTool("select"));
+  const toolDoc = paper({ id: "annotation-tool-hidden-doc" });
+  const theme = { ...defaultTheme, annotationToolbarShown: false };
+  useReaderStore.setState({ theme });
+  await act(async () => render(0, theme, toolDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  expect(host.querySelector('[aria-label="标注工具"]')).toBeNull();
+  expect(useAnnotationTool.getState().tool).toBe("select");
+  window.dispatchEvent(new MouseEvent("pointerup"));
+  await act(async () =>
+    panels.reader!.events.selection({
+      text: "plain",
+      anchor: { x: 10, top: 10, bottom: 20 },
+      location: { type: "pdf", page: 1, quote: "plain" },
+    }),
+  );
+  expect(api.annotate).not.toHaveBeenCalled();
+  expect(
+    host.querySelector('[role="toolbar"][aria-label="选中文字操作"]'),
+  ).not.toBeNull();
 });

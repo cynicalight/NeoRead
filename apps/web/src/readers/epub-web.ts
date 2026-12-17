@@ -42,6 +42,7 @@ import {
   resolveEPUBLocation,
 } from "./epub-web-location";
 import { EPUBBlockOverlay, epubBlockRect } from "./epub-block-focus";
+import { epubOrderKey } from "./card-blocks";
 import "./epub-web.css";
 import { t } from "../i18n";
 
@@ -377,6 +378,21 @@ export class EPUBReaderAdapter implements ReaderAdapter {
       )) {
         element.dataset.epubFragment = element.id;
         element.removeAttribute("id");
+      }
+      // Publication order lets note cards find a paragraph again when its ID
+      // changes, in this view and in the translation pane alike.
+      const orders = new Map(
+        chapter.info.blocks.flatMap((block) =>
+          block.location.order
+            ? [[block.id, epubOrderKey(block.location.order)] as const]
+            : [],
+        ),
+      );
+      for (const element of template.content.querySelectorAll<HTMLElement>(
+        "[data-epub-block]",
+      )) {
+        const order = orders.get(element.dataset.epubBlock ?? "");
+        if (order) element.dataset.epubOrder = order;
       }
       for (const image of template.content.querySelectorAll("img")) {
         image.decoding = "async";
@@ -981,35 +997,40 @@ export class EPUBReaderAdapter implements ReaderAdapter {
     );
   };
   private click = (event: MouseEvent) => {
+    // A click the reader handles itself also ends a pending image double-click.
+    if (!this.blockClick(event)) this.blockOverlay.claim();
+  };
+  /** Handles a reader click; whether it reached the block overlay. */
+  private blockClick(event: MouseEvent) {
     // Annotation cards sit in the reader's scroll pane and handle their own
     // input, links included.
     if (
       event.target instanceof Element &&
       event.target.closest("[data-annotation-preview]")
     )
-      return;
+      return false;
     const link =
       event.target instanceof Element ? event.target.closest("a") : null;
     if (link && this.container.contains(link)) {
       event.preventDefault();
       event.stopPropagation();
       const href = link.getAttribute("href");
-      if (!href) return;
+      if (!href) return false;
       if (/^(https?:|mailto:)/i.test(href)) {
         openExternalLink(href);
-        return;
+        return false;
       }
       if (!this.chapter(href)) {
         toast.error(t("此链接未指向可阅读的章节"));
-        return;
+        return false;
       }
       this.events.internalLink?.(this.location);
       void this.goTo({ type: "epub", href }).catch((e) =>
         toast.error(e.message),
       );
-      return;
+      return false;
     }
-    if (window.getSelection()?.toString().trim()) return;
+    if (window.getSelection()?.toString().trim()) return false;
     const hits = this.marks.filter((mark) =>
       Array.from(mark.range.getClientRects()).some(
         (r) =>
@@ -1032,8 +1053,10 @@ export class EPUBReaderAdapter implements ReaderAdapter {
         : null,
     );
     // Marked text opens its annotation; any other click focuses the block.
-    if (!hits.length) this.blockOverlay.click(event);
-  };
+    if (hits.length) return false;
+    this.blockOverlay.click(event);
+    return true;
+  }
   async highlight(annotations: Annotation[]) {
     this.annotations = annotations;
     this.paint();

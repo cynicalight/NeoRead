@@ -29,7 +29,6 @@ import {
   Languages,
   Merge,
   MoreHorizontal,
-  PanelLeft,
   Search,
   Star,
   StickyNote,
@@ -80,6 +79,7 @@ import { useReaderStore } from "../store";
 import { TrashView } from "../TrashView";
 import { BookCoverImage } from "../book-cover";
 import { CoverProcessing } from "../ProcessingStatus";
+import { useDocumentLanguageState } from "../translation/useDocumentLanguage";
 import { useCardZoom } from "../useCardZoom";
 import { trashWithUndo } from "../library-actions";
 import { displayTitleTranslation } from "../library";
@@ -149,8 +149,10 @@ import {
   uploadAttachments,
 } from "./attachments";
 import { LibraryBatchButton } from "../LibraryBatchButton";
+import { LibraryWorkbenchButton } from "../LibraryWorkbenchButton";
 import { SearchInput } from "../SearchInput";
 import { locale, t } from "../i18n";
+import { useScrollMemoryOn } from "../panel-memory";
 const AttachmentPreview = lazy(() => import("./AttachmentPreview"));
 const PaperGraph = lazy(() => import("./PaperGraph"));
 
@@ -162,8 +164,6 @@ export interface PaperLibraryProps {
   openDocument: (doc: Document) => void;
   openDocuments?: (docs: Document[]) => void;
   moveToBooks: (doc: Document) => void;
-  navOpen: boolean;
-  onToggleNav: () => void;
   onSettings?: () => void;
 }
 
@@ -178,8 +178,6 @@ export function PaperLibrary({
   openDocument,
   openDocuments,
   moveToBooks,
-  navOpen,
-  onToggleNav,
   onSettings,
 }: PaperLibraryProps) {
   const prefs = useReaderStore((s) => s.libraryPreferences.papers) || {};
@@ -265,6 +263,7 @@ export function PaperLibrary({
   );
   const cardScale = prefs.cardScale || 1;
   const [listPane, setListPane] = useState<HTMLElement | null>(null);
+  useScrollMemoryOn(listPane, `library:papers:${view}:${layout}`);
   useCardZoom(
     listPane,
     !table && !graph && view !== "duplicates" && view !== "trash",
@@ -759,15 +758,6 @@ export function PaperLibrary({
     <main className="library-main paper-library" ref={mainRef}>
       <header className="library-topbar">
         <div className="flex min-w-0 items-center gap-3">
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={t("切换侧栏")}
-            aria-expanded={navOpen}
-            onClick={onToggleNav}
-          >
-            <PanelLeft />
-          </Button>
           <h1 className="library-title truncate">{title}</h1>
           {view !== "trash" && tagFilter.tags.length > 0 && (
             <div
@@ -890,6 +880,15 @@ export function PaperLibrary({
                 </TabsTrigger>
               </TabsList>
             </Tabs>
+            {!graph && (
+              <LibraryBatchButton
+                active={picking}
+                disabled={!visible.length && !picking}
+                onToggle={() =>
+                  picking ? ui.stopPicking() : ui.startPicking()
+                }
+              />
+            )}
           </div>
         )}
       </header>
@@ -1116,13 +1115,7 @@ export function PaperLibrary({
               emptyState
             )}
           </section>
-          {!graph && (
-            <LibraryBatchButton
-              active={picking}
-              disabled={!visible.length && !picking}
-              onToggle={() => (picking ? ui.stopPicking() : ui.startPicking())}
-            />
-          )}
+          <LibraryWorkbenchButton />
           {picking && (
             <DocumentBatchBar
               className="paper-batch-bar"
@@ -1289,37 +1282,66 @@ export function PaperLibrary({
   );
 }
 
-function PaperProcessing({ job }: { job?: Processing }) {
+// A paper already in the reader's first language offers no translate action.
+// It appears only once the server confirms a different or unknown language.
+function ManualTranslationButton({
+  doc,
+  job,
+  disabled,
+  onStart,
+}: {
+  doc: Document;
+  job: Processing;
+  disabled: boolean;
+  onStart: () => void;
+}) {
+  const sameLanguage = useDocumentLanguageState(doc, job);
+  if (sameLanguage !== false) return null;
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      data-row-action
+      disabled={disabled}
+      onClick={(event) => {
+        event.stopPropagation();
+        onStart();
+      }}
+    >
+      <Languages className="size-3" />
+      {t("翻译", { context: "action" })}
+    </Button>
+  );
+}
+
+function PaperProcessing({ doc, job }: { doc: Document; job?: Processing }) {
   const [retrying, setRetrying] = useState(false);
   const retryLock = useRef(false);
   useEffect(() => {
     retryLock.current = false;
     setRetrying(false);
   }, [job?.updatedAt]);
+  // Never rejects: a failure unlocks the button and shows a toast.
+  const startTranslation = async (documentId: string) => {
+    if (retryLock.current) return;
+    retryLock.current = true;
+    setRetrying(true);
+    try {
+      await api.setAssistance(documentId, "start");
+    } catch (error) {
+      retryLock.current = false;
+      setRetrying(false);
+      toast.error((error as Error).message);
+    }
+  };
   if (job?.manualTranslation && !job.enabled && job.phase === "translating") {
     return (
-      <Button
-        size="xs"
-        variant="ghost"
-        data-row-action
+      <ManualTranslationButton
+        doc={doc}
+        job={job}
         disabled={retrying}
-        onClick={async (event) => {
-          event.stopPropagation();
-          if (retryLock.current) return;
-          retryLock.current = true;
-          setRetrying(true);
-          try {
-            await api.setAssistance(job.documentId, "start");
-          } catch (error) {
-            retryLock.current = false;
-            setRetrying(false);
-            toast.error((error as Error).message);
-          }
-        }}
-      >
-        <Languages className="size-3" />
-        {t("翻译", { context: "action" })}
-      </Button>
+        onStart={() => void startTranslation(job.documentId)}
+      />
     );
   }
   if (
@@ -1539,7 +1561,7 @@ function PaperRow({
   );
   const counts = (
     <>
-      {!columns && <PaperProcessing job={job} />}
+      {!columns && <PaperProcessing doc={doc} job={job} />}
       {doc.noteCount > 0 && (
         <span title={t("{{count}} 条批注", { count: doc.noteCount })}>
           <StickyNote className="size-3" />
@@ -1738,7 +1760,7 @@ function PaperRow({
                   <div className="paper-table-title-stack">
                     <div className="paper-table-title-content">
                       {title}
-                      <PaperProcessing job={job} />
+                      <PaperProcessing doc={doc} job={job} />
                     </div>
                     {translationLine}
                     {authorLine}
@@ -1800,7 +1822,7 @@ function PaperRow({
                   !job.enabled &&
                   job.phase !== "learning" ? (
                     <span className="cover-analyze">
-                      <PaperProcessing job={job} />
+                      <PaperProcessing doc={doc} job={job} />
                     </span>
                   ) : (
                     <CoverProcessing

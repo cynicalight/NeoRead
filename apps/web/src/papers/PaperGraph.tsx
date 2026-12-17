@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import { SearchInput } from "../SearchInput";
 import type { CSSProperties } from "react";
 import type { Document } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
-import { Input } from "@neoread/ui/components/input";
 import { Maximize, Minus, Plus, ExternalLink, Search, X } from "lucide-react";
 import {
   allGraphRelations,
@@ -690,10 +690,12 @@ export function PaperGraph({
         </div>
         <aside className="paper-graph-inspector" aria-label={t("图谱文字视图")}>
           <label htmlFor={inputId}>{t("搜索图谱")}</label>
-          <Input
+          <SearchInput
             id={inputId}
+            icon
             value={query}
             onChange={(event) => setQuery(event.target.value)}
+            onClear={() => setQuery("")}
             placeholder={t("论文、作者或出处")}
           />
           {currentNode && (

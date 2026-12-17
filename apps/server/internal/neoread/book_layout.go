@@ -38,28 +38,6 @@ func (s *Server) runLayout(ctx context.Context, d Document, work string, from, t
 	return s.runLayoutWithIdleTimeout(ctx, d, work, from, to, p, layoutIdleTimeout)
 }
 
-// Layout keeps chart/image panels at or above this score; lower values find
-// more subfigures.
-const (
-	defaultLayoutPanelConfidence = 0.2
-	minLayoutPanelConfidence     = 0.2
-	maxLayoutPanelConfidence     = 0.5
-)
-
-func (s *Server) layoutPanelConfidence() float64 {
-	var body string
-	var settings struct {
-		FigurePanelConfidence *float64 `json:"figurePanelConfidence"`
-	}
-	if s.Store.DB.QueryRow("SELECT value FROM settings WHERE key='neoread'").Scan(&body) == nil {
-		_ = json.Unmarshal([]byte(body), &settings)
-	}
-	if v := settings.FigurePanelConfidence; v != nil && *v >= minLayoutPanelConfidence && *v <= maxLayoutPanelConfidence {
-		return *v
-	}
-	return defaultLayoutPanelConfidence
-}
-
 // A native crash while drawing one page must not cost the whole document:
 // the parse runs again without rendering that page, which then keeps only
 // its text. A document gets at most this many such pages.
@@ -131,8 +109,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, runID string, d Document, wo
 	signal := ""
 	stderr := &layoutStderr{}
 	engine, modelDir := s.workerOCREnv()
-	panelConfidence := s.layoutPanelConfidence()
-	s.diagnosticEvent(slog.LevelInfo, "pdf.parse.start", "runId", runID, "documentId", d.ID, "fromPage", from, "toPage", to, "ocrEngine", engine, "ortProvider", ortProvider, "panelConfidence", panelConfidence, "skipRenderPages", skip)
+	s.diagnosticEvent(slog.LevelInfo, "pdf.parse.start", "runId", runID, "documentId", d.ID, "fromPage", from, "toPage", to, "ocrEngine", engine, "ortProvider", ortProvider, "skipRenderPages", skip)
 	defer func() {
 		level := slog.LevelInfo
 		outcome := "complete"
@@ -164,8 +141,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, runID string, d Document, wo
 	defer idle.Stop()
 	gpu := newGPUWatchdog(ortProvider, engine, func() { cancel(errGPUStageTimeout) })
 	defer gpu.stop()
-	args := []string{worker, "--input", s.Store.File(d), "--output", work,
-		"--panel-confidence", strconv.FormatFloat(panelConfidence, 'f', -1, 64)}
+	args := []string{worker, "--input", s.Store.File(d), "--output", work}
 	if from > 0 {
 		args = append(args, "--from-page", strconv.Itoa(from), "--to-page", strconv.Itoa(to))
 	}

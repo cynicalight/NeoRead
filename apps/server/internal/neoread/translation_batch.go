@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -293,6 +294,16 @@ const translationDiagnosticOutput = 1 << 20
 // Diagnostic files kept per document; older ones are removed.
 const translationFailureLogs = 10
 
+// Extra attempts after a network interruption, on top of the first request.
+const translationNetworkRetries = 2
+
+// translationRetryDelay waits about 2s, then 4s, each scaled by a random factor
+// in [0.5, 1.5) so concurrent batches spread out. Tests replace it.
+var translationRetryDelay = func(retry int) time.Duration {
+	base := time.Second << retry
+	return base/2 + time.Duration(rand.Int64N(int64(base)))
+}
+
 func (s *Server) translationAttempt(ctx context.Context, doc Document, m translationInput, batch translationBatch, service *GenerationService, progress func()) (*translationAttempt, error) {
 	a := &translationAttempt{paragraphs: len(batch.Paragraphs)}
 	previous, err := s.translationPrevious(doc.ID)
@@ -445,26 +456,52 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 		}
 		return out
 	}
+	// A dropped connection or cut stream usually succeeds on a fresh request.
+	// Retry the paragraphs still missing a few times with jittered backoff so
+	// batches that failed together at the start of a burst do not retry in step.
+	prefix := ""
+	for retries := 1; retries <= translationNetworkRetries && errorKind(attempts[len(attempts)-1].err) == ErrorNetwork && ctx.Err() == nil; retries++ {
+		missing := unfinished()
+		if len(missing) == 0 {
+			break
+		}
+		s.diagnosticEvent(slog.LevelWarn, "translation.batch_retry", "documentId", doc.ID, "phase", "text", "reasonCode", "network", "attempt", retries+1, "paragraphs", len(missing))
+		select {
+		case <-ctx.Done():
+		case <-time.After(translationRetryDelay(retries)):
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		retry, err := s.translationAttempt(ctx, doc, m, translationBatch{Before: batch.Before, Paragraphs: missing, After: batch.After}, service, progress)
+		if err != nil {
+			return err
+		}
+		attempts = append(attempts, retry)
+		prefix = fmt.Sprintf("自动重试 %d 次后仍失败：", retries)
+	}
 	// A rejected login, model permission or quota fails every batch the same
 	// way; keep the paragraphs pending and let the job wait for the user.
-	if agentBlocked(first.err) && ctx.Err() == nil {
+	if last := attempts[len(attempts)-1]; agentBlocked(last.err) && ctx.Err() == nil {
 		for _, paragraph := range unfinished() {
+			// A joined paragraph waits as one pending row per member block.
 			for _, unit := range paragraph.units() {
 				if err := s.saveTranslation(doc.ID, TranslationBlock{BlockID: unit.BlockID, SourceHash: unit.SourceHash, Status: "pending", Sentences: []TranslationSentence{}}, m); err != nil {
 					return err
 				}
 			}
 		}
-		return agentBlockedError{first.err}
+		return agentBlockedError{last.err}
 	}
 	// A provider that ended normally but skipped or broke rows is asked once
-	// more for just those paragraphs. Provider errors are left to the user.
-	if missing := unfinished(); first.err == nil && len(missing) > 0 && ctx.Err() == nil {
+	// more for just those paragraphs. Other provider errors are left to the user.
+	if missing := unfinished(); attempts[len(attempts)-1].err == nil && len(missing) > 0 && ctx.Err() == nil {
 		retry, err := s.translationAttempt(ctx, doc, m, translationBatch{Before: batch.Before, Paragraphs: missing, After: batch.After}, service, progress)
 		if err != nil {
 			return err
 		}
 		attempts = append(attempts, retry)
+		prefix = "补译后仍未完成："
 	}
 	last := attempts[len(attempts)-1]
 	failed := []TranslationBlock{}
@@ -472,9 +509,7 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 		// A joined paragraph fails as one row per member block.
 		for _, unit := range paragraph.units() {
 			t := TranslationBlock{BlockID: unit.BlockID, SourceHash: unit.SourceHash, Status: "failed", Sentences: []TranslationSentence{}, Error: last.reason(paragraph.BlockID)}
-			if len(attempts) > 1 {
-				t.Error = "补译后仍未完成：" + t.Error
-			}
+			t.Error = prefix + t.Error
 			if ctx.Err() != nil {
 				t.Status = "pending"
 				t.Error = ""

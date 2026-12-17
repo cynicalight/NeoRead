@@ -166,6 +166,8 @@
   "{{name}} 上传进度": "{{name}} upload progress",
   "预览附件": "Preview attachment",
   "下载附件": "Download attachment",
+  "用默认应用打开附件": "Open attachment with default app",
+  "用默认应用打开": "Open with default app",
   "附件菜单 {{title}}": "Attachment menu {{title}}",
   "预览": "Preview",
   "添加附件链接": "Add attachment link",

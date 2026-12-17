@@ -82,7 +82,6 @@ type documentAgent struct {
 	prepared              bool
 	activity              func(string, string, string) error
 	contextSource         string
-	contextOverride       int
 	reservedTokens        int
 	runtimeUsedTokens     int
 	providedSources       bool

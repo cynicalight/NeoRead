@@ -102,6 +102,7 @@ import {
 } from "./papers/model";
 import { useBookUI, usePaperUI } from "./papers/state";
 import { exportCitations } from "./papers/CitationMenu";
+import { randomUUID } from "@neoread/api";
 
 /** Drag payload for documents moved onto sidebar targets. */
 export const DOCUMENT_DRAG_TYPE = "application/x-neoread-papers";
@@ -214,7 +215,9 @@ function SidebarRow({
       }
     >
       <Icon className="size-4" style={color ? { color } : undefined} />
-      <span className="min-w-0 flex-1 truncate text-left">{label}</span>
+      <span className="nav-label min-w-0 flex-1 truncate text-left">
+        {label}
+      </span>
       {pinned && <Pin className="size-3 text-muted-foreground" />}
       {count !== undefined && <span className="nav-count">{count}</span>}
     </Button>
@@ -702,7 +705,7 @@ export function LibrarySidebar({
   const newSmart = () =>
     usePaperUI
       .getState()
-      .setSmartEditing({ id: crypto.randomUUID(), name: "", tags: [] });
+      .setSmartEditing({ id: randomUUID(), name: "", tags: [] });
   const smartRow = (item: SmartCategory, isPinned = false) => {
     const key = `smart:${item.id}` as const;
     return (
@@ -831,7 +834,7 @@ export function LibrarySidebar({
         )}
       </nav>
       {pinnedRows.length > 0 && (
-        <section>
+        <section className="rail-hidden">
           <h3 className="paper-nav-heading">
             {t("置顶")}
             {sectionToggle("置顶", t("置顶"))}
@@ -839,7 +842,7 @@ export function LibrarySidebar({
           {isOpen("置顶") && <nav className="space-y-0.5">{pinnedRows}</nav>}
         </section>
       )}
-      <section>
+      <section className="rail-hidden">
         <h3 className="paper-nav-heading">
           {t("阅读")}
           {sectionToggle("阅读", t("阅读"))}
@@ -859,7 +862,7 @@ export function LibrarySidebar({
           </nav>
         )}
       </section>
-      <section>
+      <section className="rail-hidden">
         <h3 className="paper-nav-heading">
           <span className="flex items-center">
             {t("分类")}
@@ -945,7 +948,7 @@ export function LibrarySidebar({
         )}
       </section>
       {recent.length > 0 && (
-        <section>
+        <section className="rail-hidden">
           <h3 className="paper-nav-heading">
             {t("最近阅读")}
             {sectionToggle("最近阅读", t("最近阅读"))}

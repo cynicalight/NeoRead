@@ -228,7 +228,7 @@ func compatibleAnnotationMarks(a, b Annotation) bool {
 		slices.Sort(values)
 		return slices.Compact(values)
 	}
-	if !strings.EqualFold(a.Color, b.Color) || !slices.Equal(tags(a.Tags), tags(b.Tags)) || a.AnswerID != b.AnswerID || a.Resolved != b.Resolved {
+	if !strings.EqualFold(a.Color, b.Color) || !slices.Equal(tags(a.Tags), tags(b.Tags)) || a.AnswerID != b.AnswerID || !slices.Equal(a.AnswerIDs, b.AnswerIDs) || a.Resolved != b.Resolved {
 		return false
 	}
 	return true
@@ -356,6 +356,10 @@ func compactDocumentMarks(tx *sql.Tx, documentID, incomingID string, loadBlocks 
 			merged, ok := mergeAnnotationMark(items[i], items[j], blocks)
 			if !ok {
 				continue
+			}
+			// The kept mark keeps its card; else the absorbed mark's.
+			if len(merged.Card) == 0 {
+				merged.Card = items[j].Card
 			}
 			aliases[items[j].ID] = items[i].ID
 			incomingID = items[i].ID

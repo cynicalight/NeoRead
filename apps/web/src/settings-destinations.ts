@@ -9,7 +9,7 @@ export const settingsTabs = [
 ] as const;
 export type SettingsTab = (typeof settingsTabs)[number];
 
-/** Legacy keys a notification or notice can name; "ocr" and "gpu" are blocks inside 阅读. */
+/** Legacy keys a notification or notice can name; "ocr" and "gpu" are blocks inside 阅读 › 文档处理. */
 export const settingsSections = [...settingsTabs, "ocr", "gpu"] as const;
 export type SettingsSection = (typeof settingsSections)[number];
 
@@ -70,6 +70,14 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "task 模型 model 翻译 视觉 检索",
   },
   {
+    id: "settings-agent-token-usage",
+    tab: "agent",
+    get title() {
+      return t("显示 Agent 回答消耗的 Token");
+    },
+    keywords: "tokens usage 用量",
+  },
+  {
     id: "settings-web-search",
     tab: "agent",
     get title() {
@@ -102,68 +110,80 @@ export const settingsDestinations: SettingsDestination[] = [
     keywords: "prompt 自定义",
   },
   {
-    id: "settings-primary-mode",
-    tab: "display",
-    get title() {
-      return t("主要模式");
-    },
-    keywords: "主库 论文库 图书库 默认 library",
-  },
-  {
     id: "settings-appearance",
     tab: "display",
     get title() {
       return t("外观");
     },
-    keywords: "主题 theme 深浅色 配色 颜色 字号 字体 brand",
-  },
-  {
-    id: "settings-display-toggles",
-    tab: "display",
-    get title() {
-      return t("双语标题");
-    },
-    keywords: "标题 译名 作者 动态效果 animation motion",
-  },
-  {
-    id: "settings-annotation",
-    tab: "display",
-    get title() {
-      return t("批注浮窗");
-    },
-    keywords: "annotation 右键 选中 浮窗 透明度",
-  },
-  {
-    id: "settings-table-columns",
-    tab: "display",
-    get title() {
-      return t("表格显示列");
-    },
-    keywords: "列 column 表格 table",
+    keywords:
+      "主题 theme 深浅色 配色 颜色 主题色 brand 动态效果 animation motion",
   },
   {
     id: "settings-primary-language",
-    tab: "reading",
+    tab: "display",
     get title() {
       return t("首语言");
     },
-    keywords: "语言 language 翻译 translation 首语言 primary",
+    keywords:
+      "语言 language 界面语言 interface 翻译 translation 首语言 primary 中文 english",
   },
   {
-    id: "settings-document-context",
-    tab: "reading",
+    id: "settings-library-display",
+    tab: "display",
     get title() {
-      return t("对话阅读长度");
+      return t("书库", { context: "settings" });
     },
-    keywords: "context token 上下文",
+    // The merged group keeps each control's own label, localized, as a keyword.
+    get keywords() {
+      const labels = [
+        t("主要模式"),
+        t("双语标题"),
+        t("显示作者名称"),
+        t("表格显示列"),
+      ].join(" ");
+      return `${labels} library primary mode 主库 论文库 图书库 默认 bilingual titles 标题 译名 作者 author table columns 表格 列`;
+    },
   },
   {
-    id: "settings-reading-interaction",
+    id: "settings-annotation",
     tab: "reading",
     get title() {
-      return t("阅读交互");
+      return t("划词与批注");
     },
-    keywords: "重排 reflow 复制 copy 悬停 hover 点击聚焦 focus",
+    keywords:
+      "annotation selection 右键 选中 浮窗 批注 透明度 划词 工具 tools 提问 复制 copy",
+  },
+  {
+    id: "settings-highlight-colors",
+    tab: "reading",
+    get title() {
+      return t("高亮颜色");
+    },
+    keywords: "highlight 颜色 标注 高亮",
+  },
+  {
+    id: "settings-reading-interface",
+    tab: "reading",
+    get title() {
+      return t("阅读界面");
+    },
+    keywords: "阅读交互 阅读模式 图标 icon 重排 reflow 点击聚焦 focus",
+  },
+  {
+    id: "settings-translation-display",
+    tab: "reading",
+    get title() {
+      return t("译文", { context: "settings" });
+    },
+    keywords: "translation 悬停 hover 对照 公式 formula 表格 table 原图 image",
+  },
+  {
+    id: "settings-processing",
+    tab: "reading",
+    get title() {
+      return t("文档处理");
+    },
+    keywords: "processing 公式 表格 识别 翻译 并发 concurrency",
   },
   {
     id: "settings-ocr",
@@ -180,30 +200,6 @@ export const settingsDestinations: SettingsDestination[] = [
       return t("GPU 加速");
     },
     keywords: "gpu 显卡 加速 acceleration webgpu cpu 解析",
-  },
-  {
-    id: "settings-layout",
-    tab: "reading",
-    get title() {
-      return t("图片识别");
-    },
-    keywords: "layout 版面 解析 子图 置信度 图片",
-  },
-  {
-    id: "settings-formula",
-    tab: "reading",
-    get title() {
-      return t("公式与表格识别");
-    },
-    keywords: "formula 公式 表格 table 转换 并发 concurrency 原图 image",
-  },
-  {
-    id: "settings-highlight-colors",
-    tab: "reading",
-    get title() {
-      return t("高亮颜色");
-    },
-    keywords: "highlight 颜色 标注 高亮",
   },
   {
     id: "settings-proxy",

@@ -13,6 +13,8 @@ import {
   diagnosticRoute,
 } from "../../neoread-core/src/diagnostics";
 export { setDiagnosticReporter, reportDiagnostic } from "./diagnostics";
+import { randomUUID } from "./random-uuid";
+export { randomUUID };
 import {
   consumeTranslationStream,
   type TranslationEvent,
@@ -44,6 +46,7 @@ import type {
   DocumentLocation,
   LibraryResourceRef,
   Annotation,
+  AnnotationCard,
   SearchResult,
   Provider,
   Message,
@@ -66,6 +69,7 @@ import type {
 } from "@neoread/core";
 let sessionToken = "";
 export type CustomPrompt = { id: string; description: string; prompt: string };
+export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];
 export type SkillSummary = components["schemas"]["SkillSummary"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
 export function configureAPI(token: string) {
@@ -206,7 +210,7 @@ async function saveDocumentNote(id: string, body: string) {
 let annotationQueue = Promise.resolve();
 let annotationSession = "";
 function annotationRequest<T>(path: string, init: RequestInit): Promise<T> {
-  annotationSession ||= crypto.randomUUID();
+  annotationSession ||= randomUUID();
   const operation = annotationQueue.then(() =>
     request<T>(path, {
       ...init,
@@ -844,10 +848,12 @@ export const api = {
       >;
       readingStatus?: ReadingStatus;
     },
+    options: { signal?: AbortSignal } = {},
   ) =>
     request<Document>(`/api/documents/${id}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
+      signal: options.signal,
     }),
   saveCover: (id: string, image: Blob) =>
     request<void>(`/api/documents/${encodeURIComponent(id)}/cover`, {
@@ -872,7 +878,8 @@ export const api = {
     annotation: Pick<
       Annotation,
       "kind" | "location" | "quote" | "note" | "color"
-    >,
+    > &
+      Pick<Partial<Annotation>, "answerId">,
   ) =>
     annotationRequest<components["schemas"]["SavedAnnotation"]>(
       `/api/documents/${id}/annotations`,
@@ -895,6 +902,8 @@ export const api = {
     patch: {
       note?: string;
       answerId?: string;
+      /** Appends a chat answer to the note once; not with note or answerId. */
+      appendAnswer?: { id: string; text: string };
       resolved?: boolean;
       color?: string;
       tags?: string[];
@@ -905,6 +914,24 @@ export const api = {
       {
         method: "PATCH",
         body: JSON.stringify(patch),
+      },
+    ),
+  /**
+   * Replaces an annotation's note card; null clears it. Card moves are layout,
+   * not edits, so they skip the undo session.
+   */
+  updateAnnotationCard: (
+    id: string,
+    annotation: string,
+    card: AnnotationCard | null,
+    signal?: AbortSignal,
+  ) =>
+    request<Annotation>(
+      `/api/documents/${encodeURIComponent(id)}/annotations/${encodeURIComponent(annotation)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ card }),
+        signal,
       },
     ),
   documentNote: (id: string) =>
@@ -966,13 +993,19 @@ export const api = {
       `/api/chat-workspaces/${encodeURIComponent(id)}`,
       { method: "PATCH", body: JSON.stringify({ name }) },
     ),
-  archiveChatWorkspaceSessions: (id: string) =>
-    request<{ archived: number }>(
-      `/api/chat-workspaces/${encodeURIComponent(id)}/archive-sessions`,
-      { method: "POST" },
+  deleteChatWorkspaceSessions: (id: string) =>
+    request<{ deleted: number }>(
+      `/api/chat-workspaces/${encodeURIComponent(id)}/sessions`,
+      { method: "DELETE" },
     ),
   removeChatWorkspace: (id: string) =>
     request<{ ok: boolean }>(`/api/chat-workspaces/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  workbenchActivity: (signal?: AbortSignal) =>
+    request<WorkbenchActivity[]>("/api/workbench/activity", { signal }),
+  dismissWorkbenchActivity: (runId: string) =>
+    request<undefined>(`/api/workbench/activity/${encodeURIComponent(runId)}`, {
       method: "DELETE",
     }),
   workbenchArtifacts: (signal?: AbortSignal) =>
@@ -989,6 +1022,8 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(changes),
     }),
+  deleteWorkbenchReport: (id: string): Promise<void> =>
+    request<undefined>(artifactPath(id), { method: "DELETE" }),
   workbenchArtifactFile: async (id: string, signal?: AbortSignal) => {
     const response = await diagnosticFetch(`${artifactPath(id)}/file`, {
       headers: { Authorization: `Bearer ${sessionToken}` },
@@ -1044,11 +1079,11 @@ export const api = {
       chatSessionPath(id, sessionId),
       { method: "PATCH", body: JSON.stringify(patch) },
     ),
-  deleteChatSession: (id: string, sessionId: string) =>
-    request<{ ok: boolean }>(
-      `/api/documents/${encodeURIComponent(id)}/chat-sessions/${encodeURIComponent(sessionId)}`,
-      { method: "DELETE" },
-    ),
+  /** An empty documentId deletes a workbench session. */
+  deleteChatSession: (documentId: string, sessionId: string) =>
+    request<{ ok: boolean }>(chatSessionPath(documentId, sessionId), {
+      method: "DELETE",
+    }),
   forkChatSession: (sessionId: string) =>
     request<DocumentChatSession>(`${chatSessionPath("", sessionId)}/fork`, { method: "POST" }),
   sessionMessages: (id: string, sessionId: string, signal?: AbortSignal) =>
@@ -1070,14 +1105,24 @@ export const api = {
       webSearch?: boolean;
       references?: SourceReference[];
       attachments?: string[];
+      files?: File[];
       readingLocation?: DocumentLocation;
     },
-  ) =>
-    request<ChatRun>(`${chatSessionPath(id, sessionId)}/chat`, {
+  ) => {
+    const { files, ...question } = input;
+    const json = JSON.stringify(question);
+    let body: string | FormData = json;
+    if (files?.length) {
+      body = new FormData();
+      body.append("input", json);
+      for (const file of files) body.append("files", file);
+    }
+    return request<ChatRun>(`${chatSessionPath(id, sessionId)}/chat`, {
       method: "POST",
-      body: JSON.stringify(input),
+      body,
       signal: AbortSignal.timeout(30_000),
-    }),
+    });
+  },
   continueChatRun: (
     id: string,
     sessionId: string,
@@ -1329,10 +1374,14 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   settings: () => request<Partial<ReaderTheme>>("/api/settings"),
-  saveSettings: (theme: ReaderTheme) =>
+  saveSettings: (
+    theme: ReaderTheme,
+    options: { signal?: AbortSignal } = {},
+  ) =>
     request<ReaderTheme>("/api/settings", {
       method: "PUT",
       body: JSON.stringify(theme),
+      signal: options.signal,
     }),
 };
 export async function chat(

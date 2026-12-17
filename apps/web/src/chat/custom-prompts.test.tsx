@@ -8,6 +8,7 @@ let CustomPromptSettings: typeof import("../CustomPromptSettings").CustomPromptS
 let CustomPrompts: typeof import("./CustomPrompts").CustomPrompts;
 const transport = vi.hoisted(() => ({ read: vi.fn(), write: vi.fn() }));
 vi.mock("@neoread/api", () => ({
+  randomUUID: () => crypto.randomUUID(),
   api: {
     customPromptPreferences: transport.read,
     saveCustomPromptPreferences: transport.write,

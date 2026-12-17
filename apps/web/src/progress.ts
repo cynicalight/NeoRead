@@ -1,5 +1,6 @@
 import type { DocumentLocation } from "@neoread/core";
 import { api } from "@neoread/api";
+import { saveDeadline } from "./save-timeout";
 type Progress = { progress: DocumentLocation; percentage: number };
 type Update = { id: string; patch: Progress; version: number };
 const latest = new Map<string, Update>();
@@ -29,6 +30,16 @@ export function scheduleProgress(
   }, 350);
 }
 export async function flushProgress() {
+  // One deadline covers the queued batches and the retries of this flush, so
+  // it answers within the desktop close wait.
+  const deadline = saveDeadline();
+  try {
+    await flush(deadline);
+  } finally {
+    deadline.done();
+  }
+}
+async function flush(deadline: ReturnType<typeof saveDeadline>) {
   clearTimeout(timer);
   const updates = [...latest.values()];
   latest.clear();
@@ -39,7 +50,9 @@ export async function flushProgress() {
         let failure: unknown;
         for (const update of updates) {
           try {
-            await api.update(update.id, update.patch);
+            await deadline.run((signal) =>
+              api.update(update.id, update.patch, { signal }),
+            );
             errors.delete(update.id);
           } catch (error) {
             if (versions.get(update.id) !== update.version) continue;
@@ -56,7 +69,7 @@ export async function flushProgress() {
       });
   }
   const pending = saving;
-  await pending;
-  if (pending !== saving || latest.size) return flushProgress();
+  await deadline.run(() => pending);
+  if (pending !== saving || latest.size) return flush(deadline);
   if (errors.size) throw errors.values().next().value;
 }

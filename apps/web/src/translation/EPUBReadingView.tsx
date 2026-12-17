@@ -33,7 +33,6 @@ import type {
   TranslationBlock,
 } from "@neoread/core";
 import { api, publicationURL } from "@neoread/api";
-import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 import { Button } from "@neoread/ui/components/button";
 import { toast } from "sonner";
 import { ReaderView } from "../ReaderView";
@@ -50,6 +49,10 @@ import { animatePDFScroll } from "../readers/pdf-scroll";
 import { layoutSettled } from "../motion";
 import { isSelectionToolbar } from "../readers/selection-anchor";
 import { DeferredBlockFocus } from "../readers/deferred-block-focus";
+import {
+  clearDoubleClickSelection,
+  ImageDoubleClick,
+} from "../readers/image-double-click";
 import { defaultTheme } from "@neoread/core";
 import { translationFont } from "../appearance";
 import "./translation.css";
@@ -63,8 +66,10 @@ import { useStableHandlers } from "./useStableHandlers";
 import { figureNotes } from "../readers/figure-notes";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import { useSettledSourceFollow } from "./useSettledSourceFollow";
+import { epubOrderKey } from "../readers/card-blocks";
 
-import type { ReadingMode } from "./reading-mode";
+import { availableReadingModes, type ReadingMode } from "./reading-mode";
+import { ReadingModeTabs } from "./ReadingModeTabs";
 import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the anchor. */
 const pinHold = 800;
@@ -129,6 +134,7 @@ export function EPUBReadingView({
   const engine = useRef<ReaderAdapter | undefined>(undefined);
   const selection = useRef<ReaderSelection | null>(null);
   const deferredFocus = useMemo(() => new DeferredBlockFocus(), []);
+  const imageClicks = useMemo(() => new ImageDoubleClick(), []);
   useEffect(() => {
     const cancel = () => deferredFocus.cancel();
     document.addEventListener("pointerdown", cancel, true);
@@ -321,6 +327,10 @@ export function EPUBReadingView({
         node.className = "epub-reflow-translation";
         node.dataset.translationBlock = block.id;
         node.dataset.reflowBlock = block.id;
+        // A mixed container's runs are siblings of this node, not its
+        // parents, so it carries the paragraph's order itself.
+        if (block.location.order)
+          node.dataset.epubOrder = epubOrderKey(block.location.order);
         if (anchor.matches("[data-epub-run]"))
           Array.from(container!.querySelectorAll(`[data-epub-run=${id}]`))
             .at(-1)!
@@ -846,19 +856,12 @@ export function EPUBReadingView({
         }}
         onChange={refreshChapter}
       />
-      <Tabs
+      <ReadingModeTabs
         value={readingMode}
-        onValueChange={(value) => changeMode(value as ReadingMode)}
-      >
-        <TabsList>
-          <TabsTrigger value="source">{t("原文")}</TabsTrigger>
-          <TabsTrigger value="parallel" data-tour="parallel-mode">
-            {t("对照")}
-          </TabsTrigger>
-          <TabsTrigger value="reflow">{t("重排")}</TabsTrigger>
-          <TabsTrigger value="translation">{t("译文")}</TabsTrigger>
-        </TabsList>
-      </Tabs>
+        modes={availableReadingModes("epub", false)}
+        iconOnly={theme.readingModeIconsOnly !== false}
+        onChange={changeMode}
+      />
     </div>
   );
   const sourceView = (
@@ -1065,10 +1068,33 @@ export function EPUBReadingView({
     click: (event: ReactMouseEvent<HTMLElement>, blockId: string) => {
       const pressed = pressedBlock.current;
       pressedBlock.current = undefined;
+      const control = (event.target as Element).closest(
+        "a, button, input, textarea, select, [role=button], [contenteditable=true]",
+      );
+      // A quick second click on an image opens the original instead.
+      const plain =
+        !control &&
+        pressed?.id === blockId &&
+        Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= 5;
+      const opened = control
+        ? imageClicks.cancel()
+        : imageClicks.click(
+            event,
+            plain && live.current.blocks.find((b) => b.id === blockId)?.image
+              ? blockId
+              : undefined,
+          );
+      const image = opened && live.current.blocks.find((b) => b.id === opened);
+      if (image) {
+        // The pane's own click would also open an annotation under the pointer.
+        event.stopPropagation();
+        deferredFocus.cancel();
+        clearDoubleClickSelection();
+        events.epubBlockAction?.(image, "preview");
+        return;
+      }
       if (
-        (event.target as Element).closest(
-          "a, button, input, textarea, select, [role=button], [contenteditable=true]",
-        ) ||
+        control ||
         window.getSelection()?.toString().trim() ||
         (event.detail > 0 &&
           (!pressed ||
@@ -1330,6 +1356,9 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
       data-block-kind={block.image ? "image" : "text"}
       data-label={block.label}
       data-chapter={block.location.href}
+      data-epub-order={
+        block.location.order ? epubOrderKey(block.location.order) : undefined
+      }
       data-focused={focused || undefined}
       aria-current={focused || undefined}
       tabIndex={0}

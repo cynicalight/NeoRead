@@ -109,9 +109,8 @@ func TestWorkbenchSessionSidebarMetadata(t *testing.T) {
 	if err != nil || saved.Title != "重命名" || !saved.Pinned || !saved.Archived {
 		t.Fatalf("mixed session and metadata update did not persist: %+v, %v", saved, err)
 	}
-	send("DELETE", path, "", 405)
 	if got := decodeBody[[]Message](t, send("GET", path+"/messages", "", 200)); len(got) != 1 || got[0].ID != messageID || got[0].Content != question.Content {
-		t.Fatalf("unsupported deletion changed the transcript: %+v", got)
+		t.Fatalf("sidebar update changed the transcript: %+v", got)
 	}
 }
 

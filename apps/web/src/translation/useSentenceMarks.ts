@@ -42,6 +42,7 @@ import {
   visibleIn,
   type NoteAnchorElement,
 } from "../readers/note-anchors";
+import { resolveCardBlock, storedCard } from "../readers/card-blocks";
 
 // Controls, block actions and annotation cards (rendered inside the reader
 // over PDF text) are not marked text.
@@ -709,9 +710,14 @@ export function useSentenceMarks(
           );
         const last = ranges().at(-1)!;
         const node = elementOf(last.endContainer)!;
-        const visible = visibleIn(pane, lastRect(last));
-        if (!visible) continue;
         const page = !!node.closest(".textLayer");
+        // A card placed beside another paragraph stays mounted while either
+        // its annotation or that paragraph is near the view.
+        const placed = page ? undefined : storedCard(annotation.card).text;
+        const visible =
+          visibleIn(pane, lastRect(last)) ??
+          (placed && visibleIn(pane, resolveCardBlock(pane, placed)?.rect()));
+        if (!visible) continue;
         let end = ends.get(id);
         if (end?.node !== node) {
           end = {
@@ -755,6 +761,7 @@ export function useSentenceMarks(
           element: end.element,
           start: end.start,
           topRight: end.topRight,
+          pane: page ? undefined : pane,
         };
       }
       // A note on an image block (figure, table, formula) has no text range;
@@ -762,10 +769,11 @@ export function useSentenceMarks(
       // Figure notes belong to the source: the PDF page places its own, and
       // badges count only in reflowed PDF source and EPUB chapters, never in
       // a parallel translation pane.
-      if (
-        !latest.current.annotations.some((a) => a.id === id && a.note?.trim())
-      )
-        return;
+      const noted = latest.current.annotations.find(
+        (a) => a.id === id && a.note?.trim(),
+      );
+      if (!noted) return;
+      const placed = storedCard(noted.card).text;
       for (const badge of host.querySelectorAll<HTMLElement>(
         `[${figureNoteAttribute}~="${CSS.escape(id)}"]`,
       )) {
@@ -774,7 +782,11 @@ export function useSentenceMarks(
         const pane = badge.closest<HTMLElement>(
           '.translation-panes[data-mode="translation"] .translation-document, .epub-web-reader',
         );
-        const visible = pane && visibleIn(pane, badge.getBoundingClientRect());
+        const visible =
+          pane &&
+          (visibleIn(pane, badge.getBoundingClientRect()) ??
+            (placed &&
+              visibleIn(pane, resolveCardBlock(pane, placed)?.rect())));
         if (!pane || !visible) continue;
         let end = ends.get(id);
         if (end?.node !== badge) {
@@ -805,6 +817,7 @@ export function useSentenceMarks(
           element: end.element,
           start: end.start,
           topRight: end.topRight,
+          pane,
         };
       }
     });

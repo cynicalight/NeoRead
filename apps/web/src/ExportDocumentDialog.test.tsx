@@ -18,6 +18,7 @@ import {
 import { ExportDocumentDialog } from "./ExportDocumentDialog";
 import { paper } from "./papers/fixtures";
 vi.mock("@neoread/api", () => ({
+  randomUUID: () => crypto.randomUUID(),
   api: {
     exportTranslation: vi.fn(),
     exportMarkdownArchive: vi.fn(),

@@ -26,6 +26,8 @@ vi.mock("./shortcuts/shortcuts", () => ({
   isMac: () => false,
   useShortcut: vi.fn(),
   loadBindings: vi.fn().mockResolvedValue(undefined),
+  useBindings: () => ({ libraryLeft: { key: "l" } }),
+  label: () => "Ctrl + L",
 }));
 vi.mock("./ProcessingStatus", () => ({ useProcessing: () => ({ jobs: [] }) }));
 vi.mock("./update-progress", () => ({ useUpdateProgress: vi.fn() }));
@@ -96,6 +98,7 @@ it.each([true, false])(
       if (success)
         expect(api.saveSettings).toHaveBeenLastCalledWith(
           expect.objectContaining({ zoom: 2 }),
+          { signal: expect.any(AbortSignal) },
         );
       else expect(api.saveSettings).not.toHaveBeenCalled();
     } finally {

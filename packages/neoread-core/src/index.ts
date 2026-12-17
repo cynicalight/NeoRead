@@ -351,8 +351,33 @@ export interface Annotation {
   answerId?: string;
   /** A question closed without an answer. */
   resolved?: boolean;
+  /** Chat answers appended to the note, each once. */
+  answerIds?: string[];
   /** The reader's labels for filtering annotations. */
   tags?: string[];
+  /** Where the always-shown note card sits; absent → its default place. */
+  card?: AnnotationCard;
+}
+/** Order of a paragraph, used when its block ID no longer exists. */
+export type AnnotationCardOrder =
+  | { chapter: number; block: number }
+  | { page: number; block: number };
+/** Where an always-shown note card sits; every field is optional. */
+export interface AnnotationCard {
+  /** Resized box in card units, shared by every view; absent → fit text. */
+  w?: number;
+  h?: number;
+  /** Original PDF page: card top-left from the annotation end, card units. */
+  page?: { x: number; y: number };
+  /** Reflowed, translated and EPUB text: relative to one paragraph box. */
+  text?: {
+    blockId: string;
+    side: "source" | "translation";
+    /** 0,0 = box top-left, 1,1 = bottom-right; unclamped. */
+    u: number;
+    v: number;
+    order?: AnnotationCardOrder;
+  };
 }
 export interface SearchResult {
   id: string;
@@ -375,9 +400,14 @@ export interface ReaderSelection {
   context?: { before: string; after: string };
   /** Transient renderer viewport position; never persist as a document anchor. */
   anchor?: SelectionAnchor;
+  /** Set when the text was quoted from a saved annotation, not the reader. */
+  annotationId?: string;
   text: string;
   location: DocumentLocation;
 }
+/** Annotation tool modes: anything but "select" annotates text as it is selected. */
+export type AnnotationTool = "select" | "highlight" | "underline" | "note";
+export type AnnotationToolbarPosition = "top" | "bottom" | "left" | "right";
 export interface ReaderAnnotationTarget {
   ids: string[];
   anchor: SelectionAnchor;
@@ -406,13 +436,15 @@ export interface ReaderTheme {
   autoCopySelection?: boolean;
   /** Remembered library navigation sidebar width, in CSS pixels. */
   librarySidebarWidth?: number;
+  /** Remembered workbench sidebar width, in CSS pixels. */
+  workbenchSidebarWidth?: number;
+  /** Remembered library quick chat panel width, in CSS pixels. */
+  quickChatWidth?: number;
   /** The language the reader reads natively: matching documents skip translation. */
   primaryLanguage?: "zh" | "en";
   autoTranslatePDF?: boolean;
   /** 0 means manual only; otherwise auto translate papers up to this many pages. */
   autoTranslateMaxPages?: number;
-  /** Minimum layout score for figure panels, 0.2–0.5; lower finds more subfigures. */
-  figurePanelConfidence?: number;
   /** Concurrent formula and table image conversions, 1–5. */
   formulaConcurrency?: number;
   /** Concurrent text translation batches, 1–5. */
@@ -422,8 +454,6 @@ export interface ReaderTheme {
   /** Contrast used for PDF text and paper while the dark reading appearance is active. */
   pdfDarkContrast?: "high" | "soft";
   autoGenerateOverview?: boolean;
-  /** Estimated total document-agent context; output and history reserve is included. */
-  documentContextTokens?: number;
   appearance?: Appearance;
   /** Following the system: the palette used while the system is light. */
   systemLightMode?: "light" | "sepia";
@@ -456,6 +486,7 @@ export interface ReaderTheme {
   /** AI conversation font: "sans-serif" keeps the interface font. */
   assistantFontFamily?: string;
   assistantFontWeight?: "normal" | "bold";
+  showAgentTokenUsage?: boolean;
   /** "sans-serif", "serif" or an installed font family name. */
   translationFontFamily?: string;
   linkTranslationAnnotations?: boolean;
@@ -463,6 +494,8 @@ export interface ReaderTheme {
   textReflow?: boolean;
   /** Show only reflowed source text in PDF original mode. */
   sourceReflow?: boolean;
+  /** The reading mode switch shows icons without labels; on unless false. */
+  readingModeIconsOnly?: boolean;
   /** Translation panes show formula images instead of their conversion. */
   formulaOriginal?: boolean;
   /** Translation panes show table images instead of their conversion; on unless false. */
@@ -482,9 +515,10 @@ export interface ReaderTheme {
   /** Annotation note card opacity, 0.2–1. */
   annotationCardOpacity?: number;
   /**
-   * Per annotation, in card units (CSS px at 100% PDF zoom): the card's
-   * top-left from the end of its annotation on the PDF page, and an optional
-   * resized box shared by every view. Reflowed text stores no position.
+   * Legacy, read only: per annotation, in card units (CSS px at 100% PDF
+   * zoom), the card's top-left from the end of its annotation on the PDF page
+   * and an optional resized box. Cards now store `Annotation.card`; this
+   * applies only to annotations without one.
    */
   annotationCardLayouts?: Record<
     string,
@@ -492,7 +526,25 @@ export interface ReaderTheme {
   >;
   /** The text selection toolbar opens on right click instead of on selecting. */
   selectionToolbarOnContextMenu?: boolean;
+  /** Tools left out of the text selection toolbar; tools added later show by default. */
+  hiddenSelectionTools?: SelectionTool[];
+  /** Shows the floating annotation tool bar; hidden, selecting is the only tool. */
+  annotationToolbarShown?: boolean;
+  /** Edge of the reading area the floating annotation tool bar docks to. */
+  annotationToolbarPosition?: AnnotationToolbarPosition;
 }
+/** The text selection toolbar's tools, in toolbar order. */
+export const selectionTools = [
+  "highlight",
+  "underline",
+  "note",
+  "question",
+  "askAI",
+  "quote",
+  "citeNote",
+  "translate",
+] as const;
+export type SelectionTool = (typeof selectionTools)[number];
 export function validBrandColor(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -524,7 +576,6 @@ export const defaultTheme: ReaderTheme = {
   pdfDarkImageMode: "adaptive",
   pdfDarkContrast: "soft",
   autoGenerateOverview: false,
-  documentContextTokens: 0,
   appearance: "system",
   mode: "light",
   fontSize: 1.15,
@@ -538,11 +589,13 @@ export const defaultTheme: ReaderTheme = {
   assistantFontScale: 1,
   assistantFontFamily: "sans-serif",
   assistantFontWeight: "normal",
+  showAgentTokenUsage: false,
   translationFontFamily: "serif",
   translationFontWeight: "bold",
   linkTranslationAnnotations: true,
   textReflow: false,
   sourceReflow: false,
+  readingModeIconsOnly: true,
   formulaOriginal: false,
   tableOriginal: true,
   blockFocus: true,
@@ -757,6 +810,8 @@ export interface SourceReference {
   text: string;
   location: DocumentLocation;
   kind?: "selection" | "section";
+  /** The saved annotation a selection was quoted from, if not the reader. */
+  annotationId?: string;
 }
 export interface ImageAttachment {
   id: string;
@@ -837,6 +892,7 @@ export interface WorkbenchFolderPlan {
 }
 
 export interface Message {
+  usage?: TokenCounts;
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
   webSearch?: boolean;
@@ -1199,7 +1255,7 @@ export interface ChatRun {
   };
 }
 export type ChatSessionMode = "chat" | "work";
-export type WorkPermission = "read-only" | "workspace-write" | "full-access";
+export type WorkPermission = "read-only" | "workspace-write" | "workspace-native" | "full-access";
 export interface DocumentChatSession {
   mode?: ChatSessionMode;
   workDirectory?: string;
@@ -1229,6 +1285,7 @@ export interface WorkbenchArtifact {
   automationRunId?: string;
   workspaceId?: string;
   workspaceName?: string;
+  sessionTitle?: string;
   filename?: string;
   mediaType?: string;
   size?: number;
