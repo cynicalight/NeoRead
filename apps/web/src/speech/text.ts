@@ -13,6 +13,10 @@ export interface SpeechPart {
   anchor?: SpeechAnchor;
   /** Zero-based sentence index within its block, or within the page when unparsed. */
   sentence?: number;
+  /** Block text snapshot used to detect re-translated blocks before entering them. */
+  blockText?: string;
+  /** Remaining block IDs on the same page in reading order. */
+  followingBlockIds?: string[];
 }
 
 const sentences = new Intl.Segmenter("zh", { granularity: "sentence" });
@@ -129,6 +133,7 @@ export async function* pdfSpeech(
   start: SpeechStart,
   signal: AbortSignal,
   skipMath = true,
+  onPageError?: (retry: SpeechStart) => void,
 ) {
   const last = reader.getPageCount?.() ?? 0;
   if (!reader.getSpeechPage || last < 1) return;
@@ -146,10 +151,22 @@ export async function* pdfSpeech(
     start.sentence > 0
       ? start.sentence
       : 0;
+  const readPage = async (page: number, retry: SpeechStart) => {
+    try {
+      const blocks = await reader.getSpeechPage!(page, skipMath, side);
+      signal.throwIfAborted();
+      return blocks;
+    } catch (cause) {
+      if (!signal.aborted) onPageError?.(retry);
+      throw cause;
+    }
+  };
   for (let page = firstPage; page <= last; page++) {
     signal.throwIfAborted();
-    const blocks = await reader.getSpeechPage(page, skipMath, side);
-    signal.throwIfAborted();
+    const blocks = await readPage(
+      page,
+      page === firstPage ? start : { page, side },
+    );
     const matched =
       startBlockId !== undefined && page === firstPage
         ? blocks.findIndex((block) => block.blockId === startBlockId)
@@ -158,6 +175,96 @@ export async function* pdfSpeech(
     const offset = matched < 0 ? 0 : matched;
     if (matched < 0) pendingSentence = 0;
     const sliced = blocks.slice(offset);
+    if (
+      side === "translation" &&
+      sliced.length > 0 &&
+      sliced.every((block) => !!block.blockId) &&
+      !(page === firstPage && startBlockId === undefined && pendingSentence > 0)
+    ) {
+      let snapshot = blocks;
+      let cursorIndex = offset;
+      let firstBlock = true;
+      let needsRefresh = false;
+      const yielded = new Set<string>();
+      while (cursorIndex < snapshot.length) {
+        if (needsRefresh) {
+          const previous = snapshot[cursorIndex - 1];
+          const remainingIds = snapshot
+            .slice(cursorIndex)
+            .map((block) => block.blockId)
+            .filter((id): id is string => !!id);
+          const retryStart: SpeechStart = remainingIds[0]
+            ? { page, side, blockId: remainingIds[0], fallbackToPage: true }
+            : { page, side };
+          const latest = await readPage(page, retryStart);
+          needsRefresh = false;
+          const prevIndex = previous?.blockId
+            ? latest.findIndex((block) => block.blockId === previous.blockId)
+            : -1;
+          if (prevIndex >= 0) {
+            snapshot = latest;
+            cursorIndex = prevIndex + 1;
+          } else {
+            const layoutOrder = previous?.blockId
+              ? reader.getSpeechBlockOrder?.(page)
+              : undefined;
+            const prevLayoutIndex =
+              layoutOrder && previous?.blockId
+                ? layoutOrder.indexOf(previous.blockId)
+                : -1;
+            const allowedAfter =
+              prevLayoutIndex >= 0
+                ? new Set(layoutOrder!.slice(prevLayoutIndex + 1))
+                : new Set(remainingIds);
+            const nextIndex = latest.findIndex(
+              (block) =>
+                !!block.blockId &&
+                allowedAfter.has(block.blockId) &&
+                !yielded.has(block.blockId),
+            );
+            if (nextIndex < 0) break;
+            snapshot = latest;
+            cursorIndex = nextIndex;
+          }
+        }
+        while (
+          cursorIndex < snapshot.length &&
+          snapshot[cursorIndex].blockId &&
+          yielded.has(snapshot[cursorIndex].blockId!)
+        ) {
+          cursorIndex++;
+        }
+        if (cursorIndex >= snapshot.length) break;
+        const { text, blockId } = snapshot[cursorIndex];
+        if (blockId) yielded.add(blockId);
+        const anchor = blockId ? { side, page, blockId } : undefined;
+        const followingBlockIds = snapshot
+          .slice(cursorIndex + 1)
+          .map((block) => block.blockId)
+          .filter((id): id is string => !!id);
+        const parts = [...speechParts(text, page, blockId, skipMath)];
+        const applyToBlock =
+          page === firstPage && firstBlock && pendingSentence > 0;
+        const skip =
+          applyToBlock && pendingSentence < parts.length ? pendingSentence : 0;
+        if (applyToBlock) pendingSentence = 0;
+        firstBlock = false;
+        cursorIndex++;
+        for (let i = 0; i < parts.length; i++) {
+          if (i >= skip) {
+            needsRefresh = true;
+            yield {
+              ...parts[i],
+              anchor,
+              sentence: i,
+              blockText: text,
+              followingBlockIds,
+            };
+          }
+        }
+      }
+      continue;
+    }
     if (page === firstPage && startBlockId === undefined) {
       const pageParts: SpeechPart[] = [];
       let pageSentence = 0;

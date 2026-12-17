@@ -119,8 +119,11 @@ export function SpeechSettings({
     (required && !voice.trim()) ||
     (options.length > 0 && !model.trim()) ||
     (loading && draft.model === undefined);
-  const save = (preview: boolean) =>
-    onSave({ ...draft, model, voiceName }, preview);
+  const save = (preview: boolean) => {
+    const next: SpeechUpdate = { ...draft, model };
+    if (draft.voiceName === undefined) delete next.voiceName;
+    onSave(next, preview);
+  };
   return (
     <fieldset disabled={saving} className="flex min-w-0 flex-col gap-3">
       <SpeechSelect

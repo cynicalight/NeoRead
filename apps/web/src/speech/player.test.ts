@@ -20,17 +20,24 @@ function pdfQueue(
   {
     setSpeechParagraph,
     focusPassages,
+    getSpeechBlockOrder,
     skipMath = true,
-  }: Pick<ReaderAdapter, "setSpeechParagraph" | "focusPassages"> & {
+  }: Pick<
+    ReaderAdapter,
+    "setSpeechParagraph" | "focusPassages" | "getSpeechBlockOrder"
+  > & {
     skipMath?: boolean;
   } = {},
 ) {
   const reader = {
     getPageCount: () => pages,
     getSpeechPage,
+    getSpeechBlockOrder,
     setSpeechParagraph,
     focusPassages,
-  } as ReaderAdapter;
+    getLocation: () => ({ type: "pdf" as const, page: 1 }),
+    goTo: async () => {},
+  } as unknown as ReaderAdapter;
   return new SpeechPlayer(
     { reader, start, highlight: !!focusPassages },
     "v1",
@@ -288,7 +295,9 @@ it("holds a late PDF page before synthesis and discards it on conflict", async (
     { setSpeechParagraph: mark },
   );
   await player.play();
-  await vi.waitFor(() => expect(getSpeechPage).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() =>
+    expect(getSpeechPage).toHaveBeenCalledWith(2, true, "translation"),
+  );
   player.beginSettingsChange({ keepAudio: true });
   clips[0].onended!();
   finish();
@@ -435,7 +444,9 @@ it.each(["translation", "source"] as const)(
         page: 4,
       }),
     );
-    expect(getSpeechPage.mock.calls.map(([page]) => page)).toEqual([2, 3, 4]);
+    const visitedPages = getSpeechPage.mock.calls.map(([page]) => page);
+    if (side === "source") expect(visitedPages).toEqual([2, 3, 4]);
+    else expect([...new Set(visitedPages)]).toEqual([2, 3, 4]);
     if (side === "translation") expect(focusPassages).not.toHaveBeenCalled();
     else expect(focusPassages).toHaveBeenCalledTimes(4);
     clips[3].onended!();
@@ -497,10 +508,14 @@ it("rechecks an empty PDF start on retry but keeps the sentence on a synthesis e
   await vi.waitFor(() =>
     expect(inputs()).toEqual(["保留 $x$。", "保留 $x$。", "下一页。"]),
   );
-  expect(getSpeechPage.mock.calls).toEqual([
-    [2, false, "translation"],
-    [2, false, "translation"],
-    [3, false, "translation"],
+  expect(
+    (getSpeechPage.mock.calls as unknown[][]).every(
+      ([page, skip, side]) =>
+        (page === 2 || page === 3) && skip === false && side === "translation",
+    ),
+  ).toBe(true);
+  expect([...new Set(getSpeechPage.mock.calls.map(([page]) => page))]).toEqual([
+    2, 3,
   ]);
   expect(setSpeechParagraph).toHaveBeenCalledExactlyOnceWith(start);
   clips[0].onended!();
@@ -523,4 +538,926 @@ it("never submits empty text to a paid provider", async () => {
   expect(status).toHaveBeenLastCalledWith(
     expect.objectContaining({ status: "error" }),
   );
+});
+
+it("uses latest completed translations before entering subsequent or prefetched blocks without falling back to source", async () => {
+  const pages: Record<number, { blockId: string; text: string }[]> = {
+    1: [
+      { blockId: "a", text: "甲。" },
+      { blockId: "b", text: "乙。" },
+      { blockId: "c", text: "丙。" },
+    ],
+  };
+  const mark = vi.fn();
+  const getSpeechPage = vi.fn(async (page: number) => [...(pages[page] ?? [])]);
+  const player = pdfQueue(
+    1,
+    getSpeechPage,
+    { page: 1, side: "translation" },
+    { setSpeechParagraph: mark },
+  );
+  await player.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "乙。"]));
+  // Retranslate block c before it is prefetched.
+  pages[1] = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "新丙。" },
+  ];
+  clips[0].onended!();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "乙。", "新丙。"]));
+  clips[1].onended!();
+  await vi.waitFor(() =>
+    expect(mark).toHaveBeenLastCalledWith({
+      page: 1,
+      side: "translation",
+      blockId: "c",
+    }),
+  );
+  expect(inputs()).not.toContain("丙。");
+  player.stop();
+
+  // Retranslate an already-prefetched block b before a ends, and drop a pending block without source fallback.
+  speech().mockClear();
+  mark.mockClear();
+  clips = mockClips();
+  pages[1] = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  const second = pdfQueue(
+    1,
+    getSpeechPage,
+    { page: 1, side: "translation" },
+    { setSpeechParagraph: mark },
+  );
+  await second.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "乙。"]));
+  pages[1] = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "新乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(inputs()).toEqual(["甲。", "乙。", "新乙。", "丙。"]),
+  );
+  expect(status.mock.lastCall?.[0]?.part?.text).toBe("新乙。");
+  // Drop c while b is playing (e.g. re-translation pending): never fall back to source, stop cleanly at page end.
+  pages[1] = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "新乙。" },
+  ];
+  clips[1].onended!();
+  await vi.waitFor(() => expect(status).toHaveBeenLastCalledWith());
+  second.stop();
+});
+
+it("retries a failed PDF page load from the failed page while synthesis errors only retry the sentence", async () => {
+  const failedOnce = new Set<number>();
+  const getSpeechPage = vi.fn(async (page: number) => {
+    if (!failedOnce.has(page)) {
+      failedOnce.add(page);
+      throw new Error(`page ${page} failed`);
+    }
+    return [{ text: `第${page}页。` }];
+  });
+  const player = pdfQueue(2, getSpeechPage, { page: 1, side: "source" });
+  await player.play();
+  expect(status.mock.lastCall?.[0]).toMatchObject({
+    status: "error",
+    index: 0,
+  });
+  expect(getSpeechPage).toHaveBeenCalledTimes(1);
+  expect(inputs()).toEqual([]);
+
+  // Manual retry rebuilds iterator at page 1 and succeeds; prefetch of page 2 fails once.
+  await player.play();
+  await vi.waitFor(() =>
+    expect(getSpeechPage.mock.calls.map(([p]) => p)).toEqual([1, 1, 2]),
+  );
+  expect(inputs()).toEqual(["第1页。"]);
+  // Prefetch failure on page 2 surfaces on end of page 1 without auto-retrying.
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]).toMatchObject({
+      status: "error",
+      index: 1,
+    }),
+  );
+  expect(getSpeechPage.mock.calls.map(([p]) => p)).toEqual([1, 1, 2]);
+
+  // Manual retry rebuilds from page 2 (not page 1) and plays page 2.
+  await player.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["第1页。", "第2页。"]));
+  expect(getSpeechPage.mock.calls.map(([p]) => p)).toEqual([1, 1, 2, 2]);
+  // Page 1 remains cached for previous-sentence navigation.
+  player.move(-1);
+  await vi.waitFor(() => expect(clips).toHaveLength(3));
+  expect(getSpeechPage.mock.calls.map(([p]) => p)).toEqual([1, 1, 2, 2]);
+  player.stop();
+});
+
+it("re-verifies translation after slow synthesis, on retry, on double-previous, on resume after voice change, and on newly completed middle blocks", async () => {
+  // 1) Slow synthesis invalidated when block becomes pending or re-translated during loading.
+  const slow = deferred<Blob>();
+  speech()
+    .mockResolvedValueOnce(audio)
+    .mockReturnValueOnce(slow.promise);
+  let pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  const mark = vi.fn();
+  const getSpeechPage = vi.fn(async () => [...pageBlocks]);
+  const slowPlayer = pdfQueue(
+    1,
+    getSpeechPage,
+    { page: 1, side: "translation" },
+    { setSpeechParagraph: mark },
+  );
+  await slowPlayer.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "乙。"]));
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.status).toBe("loading"),
+  );
+  pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  slow.resolve(audio);
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "乙。", "丙。"]));
+  expect(mark.mock.calls.map(([anchor]) => anchor?.blockId)).toEqual(["a", "c"]);
+  expect(status.mock.lastCall?.[0]?.part?.text).toBe("丙。");
+  slowPlayer.stop();
+
+  // 2) Retry after synthesis error picks up re-translated text.
+  speech().mockReset();
+  speech()
+    .mockRejectedValueOnce(new RequestError("quota"))
+    .mockResolvedValue(audio);
+  clips = mockClips();
+  pageBlocks = [{ blockId: "b", text: "旧乙。" }];
+  const retryPlayer = pdfQueue(1, getSpeechPage, {
+    page: 1,
+    side: "translation",
+    blockId: "b",
+  });
+  await retryPlayer.play();
+  expect(status.mock.lastCall?.[0]).toMatchObject({
+    status: "error",
+    error: "quota",
+  });
+  pageBlocks = [{ blockId: "b", text: "新乙。" }];
+  await retryPlayer.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["旧乙。", "新乙。"]));
+  expect(status.mock.lastCall?.[0]?.part?.text).toBe("新乙。");
+  retryPlayer.stop();
+
+  // 3) Double move(-1) after multi-sentence block re-translation replaces the whole block and preserves sentence index.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  clips = mockClips();
+  pageBlocks = [
+    { blockId: "a", text: "旧甲一。旧甲二。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  const backPlayer = pdfQueue(1, getSpeechPage, {
+    page: 1,
+    side: "translation",
+  });
+  await backPlayer.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  clips[0].onended!();
+  await vi.waitFor(() => expect(clips).toHaveLength(2));
+  clips[1].onended!();
+  await vi.waitFor(() => expect(clips).toHaveLength(3));
+  expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。");
+  pageBlocks = [
+    { blockId: "a", text: "新甲一。新甲二。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  backPlayer.move(-1);
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("新甲二。"),
+  );
+  backPlayer.move(-1);
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("新甲一。"),
+  );
+  backPlayer.stop();
+
+  // 4) Pause + voice change + re-translate b -> resume prefetches new b directly with v2, never stale b/v2.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  clips = mockClips();
+  pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "旧乙。" },
+  ];
+  const resumePlayer = pdfQueue(1, getSpeechPage, {
+    page: 1,
+    side: "translation",
+  });
+  await resumePlayer.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "旧乙。"]));
+  resumePlayer.pause();
+  resumePlayer.applyRevision("v2");
+  pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "新乙。" },
+  ];
+  await resumePlayer.resume();
+  await vi.waitFor(() =>
+    expect(speech().mock.calls.at(-1)?.[0]).toEqual({
+      text: "新乙。",
+      revision: "v2",
+    }),
+  );
+  expect(
+    speech().mock.calls.some(
+      ([input]) => input.text === "旧乙。" && input.revision === "v2",
+    ),
+  ).toBe(false);
+  resumePlayer.stop();
+
+  // 5) Newly completed middle block b inserted between a and prefetched c before a ends.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  clips = mockClips();
+  pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  const insertPlayer = pdfQueue(1, getSpeechPage, {
+    page: 1,
+    side: "translation",
+  });
+  await insertPlayer.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "丙。"]));
+  pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  insertPlayer.stop();
+});
+
+it("moves backward cleanly on a 3-block translation page without jumping forward", async () => {
+  const mark = vi.fn();
+  const getSpeechPage = vi.fn(async () => [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ]);
+  const player = pdfQueue(
+    1,
+    getSpeechPage,
+    { page: 1, side: "translation" },
+    { setSpeechParagraph: mark },
+  );
+  await player.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]).toMatchObject({
+      status: "playing",
+      index: 1,
+      part: expect.objectContaining({ text: "乙。" }),
+    }),
+  );
+  player.move(-1);
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]).toMatchObject({
+      status: "playing",
+      index: 0,
+      part: expect.objectContaining({ text: "甲。" }),
+    }),
+  );
+  expect(mark.mock.calls.map(([anchor]) => anchor?.blockId)).toEqual([
+    "a",
+    "b",
+    "a",
+  ]);
+  expect(clips).toHaveLength(3);
+  player.stop();
+});
+
+it("picks up a newly completed trailing block before advancing to page 2 or ending a 1-page PDF", async () => {
+  // Multi-page: page 1 initially [a], page 2 [c] prefetched; b finishes on page 1 before a ends.
+  const pages: Record<number, { blockId: string; text: string }[]> = {
+    1: [{ blockId: "a", text: "甲。" }],
+    2: [{ blockId: "c", text: "丙。" }],
+  };
+  const getSpeechPage = vi.fn(async (page: number) => [...(pages[page] ?? [])]);
+  const twoPage = pdfQueue(2, getSpeechPage, { page: 1, side: "translation" });
+  await twoPage.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "丙。"]));
+  pages[1] = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  clips[1].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("丙。"),
+  );
+  twoPage.stop();
+
+  // Single-page: page 1 initially [a], end-of-stream prefetched; b finishes before a ends.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  clips = mockClips();
+  pages[1] = [{ blockId: "a", text: "甲。" }];
+  const onePage = pdfQueue(1, getSpeechPage, { page: 1, side: "translation" });
+  await onePage.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  pages[1] = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  onePage.stop();
+});
+
+it("keeps sentence offsets aligned across resumed re-translation, shrinking blocks, and growing blocks", async () => {
+  let pageBlocks = [
+    { blockId: "a", text: "甲一。甲二。甲三。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  const getSpeechPage = vi.fn(async () => [...pageBlocks]);
+
+  // 1) Resumed at sentence=1, pause + voice change + equal-length re-translation -> prefetches & plays 新甲三 (not 新甲二).
+  const resumed = pdfQueue(1, getSpeechPage, {
+    page: 1,
+    side: "translation",
+    blockId: "a",
+    sentence: 1,
+  });
+  await resumed.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲二。", "甲三。"]));
+  resumed.pause();
+  resumed.applyRevision("v2");
+  pageBlocks = [
+    { blockId: "a", text: "新甲一。新甲二。新甲三。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  await resumed.resume();
+  await vi.waitFor(() =>
+    expect(speech().mock.calls.at(-1)?.[0]).toEqual({
+      text: "新甲三。",
+      revision: "v2",
+    }),
+  );
+  expect(
+    speech().mock.calls.some(
+      ([input]) => input.text === "新甲二。" && input.revision === "v2",
+    ),
+  ).toBe(false);
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("新甲三。"),
+  );
+  resumed.stop();
+
+  // 2) Shrinking block: 3 sentences -> 2 sentences while playing sentence 1 -> advances to 乙 instead of repeating 新甲二.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  clips = mockClips();
+  pageBlocks = [
+    { blockId: "a", text: "甲一。甲二。甲三。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  const shrinking = pdfQueue(1, getSpeechPage, {
+    page: 1,
+    side: "translation",
+  });
+  await shrinking.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("甲二。"),
+  );
+  pageBlocks = [
+    { blockId: "a", text: "新甲一。新甲二。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  clips[1].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  shrinking.stop();
+
+  // 3) Growing block: 2 sentences -> 3 sentences while playing sentence 1 (乙 prefetched) -> plays 新甲三 then 乙.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  clips = mockClips();
+  pageBlocks = [
+    { blockId: "a", text: "甲一。甲二。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  const growing = pdfQueue(1, getSpeechPage, {
+    page: 1,
+    side: "translation",
+  });
+  await growing.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  clips[0].onended!();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲一。", "甲二。", "乙。"]));
+  pageBlocks = [
+    { blockId: "a", text: "新甲一。新甲二。新甲三。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  clips[1].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("新甲三。"),
+  );
+  clips[2].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  growing.stop();
+});
+
+it("preserves forward intent across settings wait and loading pause, scans skipped/next pages for newly completed blocks, and skips pending blocks when moving backward", async () => {
+  // 1) Forward intent preserved while waiting on settings save (both newly inserted block and shrinking block).
+  let pages: Record<number, { blockId: string; text: string }[]> = {
+    1: [
+      { blockId: "a", text: "甲。" },
+      { blockId: "c", text: "丙。" },
+    ],
+  };
+  const getSpeechPage = vi.fn(async (page: number) => [...(pages[page] ?? [])]);
+  const heldSave = pdfQueue(1, getSpeechPage, { page: 1, side: "translation" });
+  await heldSave.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "丙。"]));
+  heldSave.beginSettingsChange();
+  clips[0].onended!();
+  pages[1] = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  heldSave.applyRevision("v2");
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  expect(speech().mock.calls.at(-2)?.[0]).toEqual({
+    text: "乙。",
+    revision: "v2",
+  });
+  heldSave.stop();
+
+  // 2) Forward intent preserved when paused during loading synthesis and resumed after middle block completes.
+  const slowC = deferred<Blob>();
+  speech().mockReset();
+  speech()
+    .mockResolvedValueOnce(audio)
+    .mockReturnValueOnce(slowC.promise)
+    .mockResolvedValue(audio);
+  clips = mockClips();
+  pages = {
+    1: [
+      { blockId: "a", text: "甲。" },
+      { blockId: "c", text: "丙。" },
+    ],
+  };
+  const pausedLoad = pdfQueue(1, getSpeechPage, {
+    page: 1,
+    side: "translation",
+  });
+  await pausedLoad.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "丙。"]));
+  clips[0].onended!();
+  pausedLoad.pause();
+  pages[1] = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  await pausedLoad.resume();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  pausedLoad.stop();
+
+  // 3) Cross-page prefix and skipped-page insertions are picked up in page order before prefetched later blocks.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  clips = mockClips();
+  pages = {
+    1: [{ blockId: "a", text: "甲。" }],
+    2: [],
+    3: [{ blockId: "c", text: "丙。" }],
+  };
+  const crossPage = pdfQueue(3, getSpeechPage, {
+    page: 1,
+    side: "translation",
+  });
+  await crossPage.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "丙。"]));
+  pages[2] = [{ blockId: "b", text: "乙。" }];
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  // Also insert prefix block before c on page 3 before b ends.
+  pages[3] = [
+    { blockId: "b2", text: "乙二。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  clips[1].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙二。"),
+  );
+  crossPage.stop();
+
+  // 4) Backward navigation skips a pending previous block to the nearest earlier readable block, or keeps current if none.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  clips = mockClips();
+  const mark = vi.fn();
+  pages = {
+    1: [
+      { blockId: "a", text: "甲。" },
+      { blockId: "b", text: "乙。" },
+      { blockId: "c", text: "丙。" },
+      { blockId: "d", text: "丁。" },
+    ],
+  };
+  const backSkip = pdfQueue(
+    1,
+    getSpeechPage,
+    { page: 1, side: "translation" },
+    { setSpeechParagraph: mark },
+  );
+  await backSkip.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  clips[0].onended!();
+  await vi.waitFor(() => expect(clips).toHaveLength(2));
+  clips[1].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("丙。"),
+  );
+  // Make b pending and go offline, then press Previous: must jump directly to cached a (index 0) with zero new requests.
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "乙。", "丙。", "丁。"]));
+  const requestsBeforeBack = speech().mock.calls.length;
+  speech().mockRejectedValue(new TypeError("offline"));
+  pages[1] = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "c", text: "丙。" },
+    { blockId: "d", text: "丁。" },
+  ];
+  backSkip.move(-1);
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]).toMatchObject({
+      status: "playing",
+      index: 0,
+      part: expect.objectContaining({ text: "甲。" }),
+    }),
+  );
+  expect(speech()).toHaveBeenCalledTimes(requestsBeforeBack);
+  expect(mark.mock.calls.map(([anchor]) => anchor?.blockId)).toEqual([
+    "a",
+    "b",
+    "c",
+    "a",
+  ]);
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  // Move forward to c, make a pending too (no readable earlier history), press Previous: keep c playing untouched.
+  clips[3].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("丙。"),
+  );
+  const clipCountBefore = clips.length;
+  pages[1] = [
+    { blockId: "c", text: "丙。" },
+    { blockId: "d", text: "丁。" },
+  ];
+  backSkip.move(-1);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(clips).toHaveLength(clipCountBefore);
+  expect(status.mock.lastCall?.[0]).toMatchObject({
+    status: "playing",
+    index: 1,
+    part: expect.objectContaining({ text: "丙。" }),
+  });
+  backSkip.stop();
+});
+
+it("rolls back backward navigation when earlier history becomes unreadable during a slow save or slow synthesis", async () => {
+  // 1) Slow same-revision save while previous block becomes unreadable -> rolls back cleanly to 乙 without stalling.
+  let pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  const mark = vi.fn();
+  const getSpeechPage = vi.fn(async () => [...pageBlocks]);
+  const saveBack = pdfQueue(
+    1,
+    getSpeechPage,
+    { page: 1, side: "translation" },
+    { setSpeechParagraph: mark },
+  );
+  await saveBack.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  pageBlocks = [
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  saveBack.beginSettingsChange({ keepAudio: true });
+  saveBack.move(-1);
+  expect(status.mock.lastCall?.[0]?.status).toBe("loading");
+  const requestsBeforeApply = speech().mock.calls.length;
+  saveBack.applyRevision("v1");
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]).toMatchObject({
+      status: "playing",
+      index: 1,
+      part: expect.objectContaining({ text: "乙。" }),
+    }),
+  );
+  expect(speech()).toHaveBeenCalledTimes(requestsBeforeApply);
+  expect(mark).toHaveBeenLastCalledWith({
+    page: 1,
+    side: "translation",
+    blockId: "b",
+  });
+  saveBack.stop();
+
+  // 2) Slow synthesis after voice change v2: target 甲 becomes unreadable mid-synthesis -> rolls back to 乙/v2 instead of stopping.
+  speech().mockReset();
+  const slowA = deferred<Blob>();
+  speech()
+    .mockResolvedValueOnce(audio)
+    .mockResolvedValueOnce(audio)
+    .mockResolvedValueOnce(audio)
+    .mockResolvedValueOnce(audio) // prefetch 丙/v2
+    .mockReturnValueOnce(slowA.promise) // 甲/v2
+    .mockResolvedValue(audio);
+  clips = mockClips();
+  mark.mockClear();
+  pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  const synthBack = pdfQueue(
+    1,
+    getSpeechPage,
+    { page: 1, side: "translation" },
+    { setSpeechParagraph: mark },
+  );
+  await synthBack.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  synthBack.applyRevision("v2");
+  await vi.waitFor(() => expect(speech()).toHaveBeenCalledTimes(4));
+  synthBack.move(-1);
+  await vi.waitFor(() =>
+    expect(speech().mock.calls.at(-1)?.[0]).toEqual({
+      text: "甲。",
+      revision: "v2",
+    }),
+  );
+  pageBlocks = [
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  slowA.resolve(audio);
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]).toMatchObject({
+      status: "playing",
+      index: 1,
+      part: expect.objectContaining({ text: "乙。" }),
+    }),
+  );
+  expect(mark).toHaveBeenLastCalledWith({
+    page: 1,
+    side: "translation",
+    blockId: "b",
+  });
+  synthBack.stop();
+
+  // 3) Paused at 乙, 甲 invalid, slow same-revision save + Previous -> stays paused at 乙 with 0 active audio.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  clips = mockClips();
+  mark.mockClear();
+  pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  const pausedBack = pdfQueue(
+    1,
+    getSpeechPage,
+    { page: 1, side: "translation" },
+    { setSpeechParagraph: mark },
+  );
+  await pausedBack.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  pausedBack.pause();
+  expect(status.mock.lastCall?.[0]).toMatchObject({
+    status: "paused",
+    index: 1,
+  });
+  pageBlocks = [
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  pausedBack.beginSettingsChange({ keepAudio: true });
+  pausedBack.move(-1);
+  const pausedClipCount = clips.length;
+  pausedBack.applyRevision("v1");
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]).toMatchObject({
+      status: "paused",
+      index: 1,
+      part: expect.objectContaining({ text: "乙。" }),
+    }),
+  );
+  expect(clips).toHaveLength(pausedClipCount);
+  expect(clips.every((clip) => clip.paused)).toBe(true);
+  pausedBack.stop();
+
+  // 4) Five blocks 甲乙丙丁戊: play to 丙, 乙 invalid, v2 + Previous skips 乙, 甲 becomes invalid mid-synthesis -> rolls back to 丙 with intact history so second Previous stays at 丙 (never jumps to 戊 or stops).
+  for (const total of [4, 5] as const) {
+    speech().mockReset();
+    const slowBackA = deferred<Blob>();
+    speech()
+      .mockResolvedValueOnce(audio) // 甲/v1
+      .mockResolvedValueOnce(audio) // 乙/v1
+      .mockResolvedValueOnce(audio) // 丙/v1
+      .mockResolvedValueOnce(audio) // 丁/v1
+      .mockResolvedValueOnce(audio) // 丁/v2 prefetch
+      .mockReturnValueOnce(slowBackA.promise) // 甲/v2
+      .mockResolvedValue(audio);
+    clips = mockClips();
+    mark.mockClear();
+    const five = [
+      { blockId: "a", text: "甲。" },
+      { blockId: "b", text: "乙。" },
+      { blockId: "c", text: "丙。" },
+      { blockId: "d", text: "丁。" },
+      ...(total === 5 ? [{ blockId: "e", text: "戊。" }] : []),
+    ];
+    pageBlocks = [...five];
+    const multi = pdfQueue(
+      1,
+      getSpeechPage,
+      { page: 1, side: "translation" },
+      { setSpeechParagraph: mark },
+    );
+    await multi.play();
+    await vi.waitFor(() => expect(clips).toHaveLength(1));
+    clips[0].onended!();
+    await vi.waitFor(() => expect(clips).toHaveLength(2));
+    clips[1].onended!();
+    await vi.waitFor(() =>
+      expect(status.mock.lastCall?.[0]?.part?.text).toBe("丙。"),
+    );
+    await vi.waitFor(() => expect(speech()).toHaveBeenCalledTimes(4));
+    pageBlocks = five.filter((block) => block.blockId !== "b");
+    multi.applyRevision("v2");
+    await vi.waitFor(() => expect(speech()).toHaveBeenCalledTimes(5));
+    multi.move(-1);
+    await vi.waitFor(() =>
+      expect(speech().mock.calls.at(-1)?.[0]).toEqual({
+        text: "甲。",
+        revision: "v2",
+      }),
+    );
+    pageBlocks = five.filter(
+      (block) => block.blockId !== "a" && block.blockId !== "b",
+    );
+    slowBackA.resolve(audio);
+    await vi.waitFor(() =>
+      expect(status.mock.lastCall?.[0]).toMatchObject({
+        status: "playing",
+        index: 2,
+        part: expect.objectContaining({ text: "丙。" }),
+      }),
+    );
+    const clipsAfterRollback = clips.length;
+    multi.move(-1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(clips).toHaveLength(clipsAfterRollback);
+    expect(status.mock.lastCall?.[0]).toMatchObject({
+      status: "playing",
+      index: 2,
+      part: expect.objectContaining({ text: "丙。" }),
+    });
+    expect(inputs()).not.toContain("戊。");
+    multi.stop();
+  }
+
+  // 5) Duplicate sentence text shared across blocks A and B: invalidating B offline must not evict A's cached audio.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  clips = mockClips();
+  pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "b", text: "乙。甲。" },
+    { blockId: "c", text: "丙。" },
+    { blockId: "d", text: "丁。" },
+  ];
+  const dupCache = pdfQueue(1, getSpeechPage, {
+    page: 1,
+    side: "translation",
+  });
+  await dupCache.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  clips[0].onended!();
+  await vi.waitFor(() => expect(clips).toHaveLength(2));
+  clips[1].onended!();
+  await vi.waitFor(() => expect(clips).toHaveLength(3));
+  clips[2].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("丙。"),
+  );
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "乙。", "丙。", "丁。"]));
+  const callsBeforeOffline = speech().mock.calls.length;
+  speech().mockRejectedValue(new TypeError("offline"));
+  pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "c", text: "丙。" },
+    { blockId: "d", text: "丁。" },
+  ];
+  dupCache.move(-1);
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]).toMatchObject({
+      status: "playing",
+      index: 0,
+      part: expect.objectContaining({ text: "甲。" }),
+    }),
+  );
+  expect(speech()).toHaveBeenCalledTimes(callsBeforeOffline);
+  dupCache.stop();
+});
+
+it("uses stable layout block order to find a newly completed successor even when the just-played block fails re-translation", async () => {
+  let pageBlocks = [
+    { blockId: "a", text: "甲。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  const mark = vi.fn();
+  const getSpeechPage = vi.fn(async () => [...pageBlocks]);
+  const getSpeechBlockOrder = vi.fn(() => ["x", "a", "b", "c"]);
+  const player = pdfQueue(
+    1,
+    getSpeechPage,
+    { page: 1, side: "translation", blockId: "a" },
+    { setSpeechParagraph: mark, getSpeechBlockOrder },
+  );
+  await player.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["甲。", "丙。"]));
+  // Before a ends: earlier block x completes, middle block b completes, and a fails re-translation (disappears).
+  // Must advance forward to b (not jump backwards to x, and not skip b to c).
+  pageBlocks = [
+    { blockId: "x", text: "零。" },
+    { blockId: "b", text: "乙。" },
+    { blockId: "c", text: "丙。" },
+  ];
+  clips[0].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  expect(inputs()).not.toContain("零。");
+  clips[1].onended!();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("丙。"),
+  );
+  expect(mark.mock.calls.map(([anchor]) => anchor?.blockId)).toEqual([
+    "a",
+    "b",
+    "c",
+  ]);
+  player.stop();
 });

@@ -276,11 +276,15 @@ it.each([
   }
   await click("保存");
   expect(api.saveSpeechConfig).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({
-      voice: "ref",
-      voiceName: draft === "nickname" ? "新备注" : "原备注",
-    }),
+    draft === "nickname"
+      ? expect.objectContaining({ voice: "ref", voiceName: "新备注" })
+      : expect.objectContaining({ voice: "ref" }),
   );
+  if (draft === "unchanged") {
+    expect(vi.mocked(api.saveSpeechConfig).mock.calls[0][0]).not.toHaveProperty(
+      "voiceName",
+    );
+  }
   expect(clips[0].paused).toBe(false);
   await act(async () => clips[0].onended!());
   const duringSave = { clips: clips.length, calls: calls.length };
@@ -1569,4 +1573,598 @@ it("binds saved progress to layoutRevision and restarts at page start when re-pa
   });
   await click("朗读");
   expect(host.querySelector('[aria-label="继续第 2 页原文"]')).toBeNull();
+});
+
+it("holds another resident tab across a slow save so cached v1 audio and stale v1 synthesis never run", async () => {
+  const clips = mockClips();
+  let serverRevision = config.revision;
+  vi.mocked(api.synthesizeSpeech).mockImplementation(async (input) => {
+    if (input.revision !== serverRevision) throw conflict();
+    return new Blob(["sample"]);
+  });
+  const hostA = document.createElement("div");
+  const hostB = document.createElement("div");
+  document.body.append(hostA, hostB);
+  const handleA = createRef<ReadAloudHandle>();
+  const handleB = createRef<ReadAloudHandle>();
+  const renderTabs = (active: "a" | "b") =>
+    act(async () =>
+      root.render(
+        <>
+          <ReadAloud
+            ref={handleA}
+            active={active === "a"}
+            toggleHost={hostA}
+            host={hostA}
+            pdf={false}
+            page={1}
+            highlight={false}
+          />
+          <ReadAloud
+            ref={handleB}
+            active={active === "b"}
+            toggleHost={hostB}
+            host={hostB}
+            pdf={false}
+            page={1}
+            highlight={false}
+          />
+        </>,
+      ),
+    );
+  try {
+    await renderTabs("a");
+    await act(async () => handleA.current!.read("甲。乙。丙。"));
+    expect(callsToSpeech().map(([input]) => input)).toEqual([
+      { text: "甲。", revision: "saved" },
+      { text: "乙。", revision: "saved" },
+    ]);
+
+    // Switch to tab B and start a slow voice change (server already committed v2 before PUT responds).
+    await renderTabs("b");
+    expect(clips[0].paused).toBe(true);
+    await act(async () =>
+      hostB.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!.click(),
+    );
+    await act(async () =>
+      hostB
+        .querySelector<HTMLButtonElement>('[aria-label="朗读设置"]')!
+        .click(),
+    );
+    await editInput(voiceField, "voice-v2");
+    const save = delayConfig("saveSpeechConfig");
+    await click("保存");
+    serverRevision = "v2";
+
+    // Switch back to tab A while B's PUT is still in flight; resume 甲 and finish 甲.
+    await renderTabs("a");
+    await act(async () =>
+      hostA.querySelector<HTMLButtonElement>('[aria-label="继续"]')!.click(),
+    );
+    await act(async () => clips[0].onended!());
+    // Must wait instead of playing cached 乙/v1 or requesting 丙/v1.
+    expect(clips).toHaveLength(1);
+    expect(callsToSpeech()).toHaveLength(2);
+    expect(hostA.querySelector('[aria-label="正在合成…"]')).not.toBeNull();
+
+    // Once B's PUT finishes with v2, tab A clears cache and plays 乙/v2 + prefetches 丙/v2.
+    await act(async () =>
+      save.resolve({ ...config, voice: "voice-v2", revision: "v2" }),
+    );
+    expect(clips).toHaveLength(2);
+    expect(callsToSpeech().slice(2).map(([input]) => input)).toEqual([
+      { text: "乙。", revision: "v2" },
+      { text: "丙。", revision: "v2" },
+    ]);
+  } finally {
+    hostA.remove();
+    hostB.remove();
+  }
+});
+
+it("drops a stale initial GET after another tab saves, and recovers cleanly from synthesis 409", async () => {
+  const clips = mockClips();
+  const hostA = document.createElement("div");
+  const hostB = document.createElement("div");
+  document.body.append(hostA, hostB);
+  const handleA = createRef<ReadAloudHandle>();
+  const handleB = createRef<ReadAloudHandle>();
+  const renderTabs = (active: "a" | "b") =>
+    act(async () =>
+      root.render(
+        <>
+          <ReadAloud
+            ref={handleA}
+            active={active === "a"}
+            toggleHost={hostA}
+            host={hostA}
+            pdf={false}
+            page={1}
+            highlight={false}
+            selection="甲。"
+          />
+          <ReadAloud
+            ref={handleB}
+            active={active === "b"}
+            toggleHost={hostB}
+            host={hostB}
+            pdf={false}
+            page={1}
+            highlight={false}
+          />
+        </>,
+      ),
+    );
+  try {
+    await renderTabs("a");
+    const staleGet = delayConfig("speechConfig");
+    await act(async () =>
+      hostA.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!.click(),
+    );
+    await renderTabs("b");
+    vi.mocked(api.speechConfig).mockResolvedValueOnce({
+      ...config,
+      revision: "v2",
+    });
+    await act(async () =>
+      hostB.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!.click(),
+    );
+    await act(async () =>
+      hostB
+        .querySelector<HTMLButtonElement>('[aria-label="朗读设置"]')!
+        .click(),
+    );
+    await editInput(voiceField, "voice-v3");
+    vi.mocked(api.saveSpeechConfig).mockResolvedValueOnce({
+      ...config,
+      voice: "voice-v3",
+      revision: "v3",
+    });
+    await click("保存");
+
+    // Resolve tab A's old v1 GET after B already saved v3.
+    await act(async () => staleGet.resolve({ ...config, revision: "v1" }));
+    await renderTabs("a");
+    await act(async () =>
+      hostA
+        .querySelector<HTMLButtonElement>('[aria-label="朗读选中内容"]')!
+        .click(),
+    );
+    expect(callsToSpeech()[0][0]).toEqual({ text: "甲。", revision: "v3" });
+
+    // External 409 during synthesis stops playback, refreshes config to v4, and waits for manual restart.
+    vi.mocked(api.synthesizeSpeech).mockRejectedValueOnce(conflict());
+    vi.mocked(api.speechConfig).mockResolvedValueOnce({
+      ...config,
+      voice: "voice-v4",
+      revision: "v4",
+    });
+    await act(async () => handleA.current!.read("乙。"));
+    expect(hostA.querySelector('[role="alert"]')?.textContent).toContain(
+      "重新开始",
+    );
+    expect(hostA.querySelector('[aria-label="停止朗读"]')).toBeNull();
+    expect(clips).toHaveLength(1);
+    await act(async () =>
+      hostA
+        .querySelector<HTMLButtonElement>('[aria-label="朗读选中内容"]')!
+        .click(),
+    );
+    expect(callsToSpeech().at(-1)?.[0]).toEqual({
+      text: "甲。",
+      revision: "v4",
+    });
+  } finally {
+    hostA.remove();
+    hostB.remove();
+  }
+});
+
+it("syncs same-revision remark updates across tabs without stopping audio or clobbering unedited remarks", async () => {
+  const clips = mockClips();
+  const initial = {
+    ...config,
+    voice: "ref",
+    recent: [{ id: "ref", name: "旧备注" }],
+  };
+  vi.mocked(api.speechConfig).mockResolvedValue(initial);
+  const hostA = document.createElement("div");
+  const hostB = document.createElement("div");
+  document.body.append(hostA, hostB);
+  const handleA = createRef<ReadAloudHandle>();
+  const handleB = createRef<ReadAloudHandle>();
+  const renderTabs = (active: "a" | "b") =>
+    act(async () =>
+      root.render(
+        <>
+          <ReadAloud
+            ref={handleA}
+            active={active === "a"}
+            toggleHost={hostA}
+            host={hostA}
+            pdf={false}
+            page={1}
+            highlight={false}
+          />
+          <ReadAloud
+            ref={handleB}
+            active={active === "b"}
+            toggleHost={hostB}
+            host={hostB}
+            pdf={false}
+            page={1}
+            highlight={false}
+          />
+        </>,
+      ),
+    );
+  try {
+    await renderTabs("a");
+    await act(async () => handleA.current!.read("甲。乙。"));
+    await renderTabs("b");
+    await act(async () =>
+      hostB.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!.click(),
+    );
+    await act(async () =>
+      hostB
+        .querySelector<HTMLButtonElement>('[aria-label="朗读设置"]')!
+        .click(),
+    );
+    await editInput(nickname, "");
+    const cleared = { ...initial, recent: [{ id: "ref" }] };
+    vi.mocked(api.saveSpeechConfig).mockResolvedValueOnce(cleared);
+    await click("保存");
+    expect(api.saveSpeechConfig).toHaveBeenLastCalledWith(
+      expect.objectContaining({ voice: "ref", voiceName: "" }),
+    );
+
+    // Switch back to tab A: audio stays alive, remark synced to empty, and saving without editing omits voiceName.
+    await renderTabs("a");
+    expect(hostA.querySelector('[aria-label="继续"]')).not.toBeNull();
+    expect(clips).toHaveLength(1);
+    await act(async () =>
+      hostA
+        .querySelector<HTMLButtonElement>('[aria-label="朗读设置"]')!
+        .click(),
+    );
+    expect(inputValue(nickname)).toBe("");
+    vi.mocked(api.saveSpeechConfig).mockResolvedValueOnce(cleared);
+    await click("保存");
+    expect(vi.mocked(api.saveSpeechConfig).mock.calls[1][0]).not.toHaveProperty(
+      "voiceName",
+    );
+  } finally {
+    hostA.remove();
+    hostB.remove();
+  }
+});
+
+it("keeps a newer PUT held when an older 409 verification GET from another tab resolves late", async () => {
+  const clips = mockClips();
+  let serverRevision = "v2";
+  vi.mocked(api.synthesizeSpeech).mockImplementation(async (input) => {
+    if (input.revision !== serverRevision) throw conflict();
+    return new Blob(["sample"]);
+  });
+  const hostA = document.createElement("div");
+  const hostB = document.createElement("div");
+  document.body.append(hostA, hostB);
+  const handleA = createRef<ReadAloudHandle>();
+  const handleB = createRef<ReadAloudHandle>();
+  const renderTabs = (active: "a" | "b") =>
+    act(async () =>
+      root.render(
+        <>
+          <ReadAloud
+            ref={handleA}
+            active={active === "a"}
+            toggleHost={hostA}
+            host={hostA}
+            pdf={false}
+            page={1}
+            highlight={false}
+          />
+          <ReadAloud
+            ref={handleB}
+            active={active === "b"}
+            toggleHost={hostB}
+            host={hostB}
+            pdf={false}
+            page={1}
+            highlight={false}
+          />
+        </>,
+      ),
+    );
+  try {
+    // Tab B starts with stale v1, hits 409 against external v2, and its verification GET hangs.
+    vi.mocked(api.speechConfig).mockResolvedValueOnce({
+      ...config,
+      revision: "v1",
+    });
+    await renderTabs("b");
+    await act(async () =>
+      hostB.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!.click(),
+    );
+    const oldVerifyGet = delayConfig("speechConfig");
+    await act(async () => handleB.current!.read("旧句。"));
+
+    // Switch to tab A, load v2 directly, play 甲 (prefetch 乙), then start saving v3 (PUT hangs).
+    await renderTabs("a");
+    vi.mocked(api.speechConfig).mockResolvedValueOnce({
+      ...config,
+      revision: "v2",
+    });
+    await act(async () => handleA.current!.read("甲。乙。丙。"));
+    expect(callsToSpeech().slice(1).map(([input]) => input)).toEqual([
+      { text: "甲。", revision: "v2" },
+      { text: "乙。", revision: "v2" },
+    ]);
+    await act(async () =>
+      hostA
+        .querySelector<HTMLButtonElement>('[aria-label="朗读设置"]')!
+        .click(),
+    );
+    await editInput(voiceField, "voice-v3");
+    const slowPut = delayConfig("saveSpeechConfig");
+    await click("保存");
+    serverRevision = "v3";
+    await act(async () => clips[0].onended!());
+    expect(clips).toHaveLength(1);
+
+    // Release B's older v2 verification GET while A's v3 PUT is still in flight.
+    await act(async () => oldVerifyGet.resolve({ ...config, revision: "v2" }));
+    // Tab A must stay held in loading, never releasing 乙/v2 or requesting 丙/v2.
+    expect(clips).toHaveLength(1);
+    expect(callsToSpeech()).toHaveLength(3);
+
+    // Once A's v3 PUT settles, A plays 乙/v3 and prefetches 丙/v3.
+    await act(async () =>
+      slowPut.resolve({ ...config, voice: "voice-v3", revision: "v3" }),
+    );
+    expect(clips).toHaveLength(2);
+    expect(callsToSpeech().slice(3).map(([input]) => input)).toEqual([
+      { text: "乙。", revision: "v3" },
+      { text: "丙。", revision: "v3" },
+    ]);
+  } finally {
+    hostA.remove();
+    hostB.remove();
+  }
+});
+
+it("invalidates an idle open tab when another tab's save outcome is unknown", async () => {
+  mockClips();
+  const hostA = document.createElement("div");
+  const hostB = document.createElement("div");
+  document.body.append(hostA, hostB);
+  const handleA = createRef<ReadAloudHandle>();
+  const handleB = createRef<ReadAloudHandle>();
+  const renderTabs = (active: "a" | "b") =>
+    act(async () =>
+      root.render(
+        <>
+          <ReadAloud
+            ref={handleA}
+            active={active === "a"}
+            toggleHost={hostA}
+            host={hostA}
+            pdf={false}
+            page={1}
+            highlight={false}
+            selection="甲。"
+          />
+          <ReadAloud
+            ref={handleB}
+            active={active === "b"}
+            toggleHost={hostB}
+            host={hostB}
+            pdf={false}
+            page={1}
+            highlight={false}
+          />
+        </>,
+      ),
+    );
+  try {
+    vi.mocked(api.speechConfig).mockResolvedValueOnce({
+      ...config,
+      revision: "v1",
+    });
+    await renderTabs("a");
+    await act(async () =>
+      hostA.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!.click(),
+    );
+    expect(hostA.querySelector('[aria-label="朗读选中内容"]')).not.toBeNull();
+
+    // Tab B saves, both PUT and verification GET fail -> unknown outcome.
+    vi.mocked(api.speechConfig).mockResolvedValueOnce({
+      ...config,
+      revision: "v1",
+    });
+    await renderTabs("b");
+    await act(async () =>
+      hostB.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!.click(),
+    );
+    await act(async () =>
+      hostB
+        .querySelector<HTMLButtonElement>('[aria-label="朗读设置"]')!
+        .click(),
+    );
+    await editInput(voiceField, "voice-v3");
+    vi.mocked(api.saveSpeechConfig).mockRejectedValueOnce(new TypeError("net"));
+    vi.mocked(api.speechConfig).mockRejectedValueOnce(new TypeError("net"));
+    await click("保存");
+
+    // Idle open tab A must drop stale v1 config and require read-only retry before playing.
+    await renderTabs("a");
+    expect(hostA.querySelector('[aria-label="朗读选中内容"]')).toBeNull();
+    expect(hostA.querySelector('[role="alert"]')?.textContent).toContain(
+      "无法确认",
+    );
+    // Even clicking a paragraph headphone directly must only read back config and ask for confirmation first.
+    vi.mocked(api.speechConfig).mockResolvedValueOnce({
+      ...config,
+      provider: "openai",
+      baseUrl: "https://other.example.org/v1",
+      model: "tts-1",
+      voice: "alloy",
+      revision: "v3",
+    });
+    await act(async () =>
+      handleA.current!.read({ side: "source", page: 1, blockId: "p1" }),
+    );
+    expect(callsToSpeech()).toHaveLength(0);
+    expect(hostA.textContent).toContain("OpenAI 兼容");
+    expect(hostA.querySelector('[role="alert"]')?.textContent).toContain(
+      "重新开始",
+    );
+    // Second explicit playback action starts synthesis with the confirmed v3 config.
+    await act(async () =>
+      hostA
+        .querySelector<HTMLButtonElement>('[aria-label="朗读选中内容"]')!
+        .click(),
+    );
+    expect(callsToSpeech()).toHaveLength(1);
+    expect(callsToSpeech()[0][0]).toEqual({ text: "甲。", revision: "v3" });
+  } finally {
+    hostA.remove();
+    hostB.remove();
+  }
+});
+
+it("keeps unknown save confirmation requirement even after closing all documents and reopening one in the same window", async () => {
+  mockClips();
+  vi.mocked(api.speechConfig).mockResolvedValueOnce({
+    ...config,
+    revision: "v1",
+  });
+  await openSettings();
+  await editInput(`input[placeholder="${config.baseUrl}"]`, "https://other.example.org");
+  await editInput('input[type="password"]', "new-key");
+  vi.mocked(api.saveSpeechConfig).mockRejectedValueOnce(new TypeError("net"));
+  vi.mocked(api.speechConfig).mockRejectedValueOnce(new TypeError("net"));
+  await click("保存");
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "无法确认",
+  );
+
+  // Close all documents in the window (unmount the last ReadAloud instance).
+  await act(async () => root.render(null));
+
+  // Reopen a document in the same window and trigger selection read-aloud directly.
+  const reopened = createRef<ReadAloudHandle>();
+  await act(async () =>
+    root.render(
+      <ReadAloud
+        ref={reopened}
+        host={host}
+        pdf={false}
+        page={1}
+        highlight={false}
+      />,
+    ),
+  );
+  vi.mocked(api.speechConfig).mockResolvedValueOnce({
+    ...config,
+    baseUrl: "https://other.example.org",
+    revision: "v3",
+  });
+  await act(async () => reopened.current!.read("选区文本。"));
+  // First action must only read back config and show confirmation, never synthesize immediately.
+  expect(callsToSpeech()).toHaveLength(0);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+    "重新开始",
+  );
+  // Second explicit action synthesizes with v3.
+  await click("朗读选中内容");
+  expect(callsToSpeech()).toHaveLength(1);
+  expect(callsToSpeech()[0][0]).toEqual({ text: "选区文本。", revision: "v3" });
+});
+
+it("confirms and syncs a remark-only save when the PUT response is lost but verification GET shows the updated remark", async () => {
+  const clips = mockClips();
+  const initial = {
+    ...config,
+    voice: "ref",
+    recent: [{ id: "ref", name: "old" }],
+  };
+  const updated = {
+    ...config,
+    voice: "ref",
+    recent: [{ id: "ref", name: "new" }],
+  };
+  vi.mocked(api.speechConfig).mockResolvedValueOnce(initial);
+  const hostA = document.createElement("div");
+  const hostB = document.createElement("div");
+  document.body.append(hostA, hostB);
+  const handleA = createRef<ReadAloudHandle>();
+  const handleB = createRef<ReadAloudHandle>();
+  const renderTabs = (active: "a" | "b") =>
+    act(async () =>
+      root.render(
+        <>
+          <ReadAloud
+            ref={handleA}
+            active={active === "a"}
+            toggleHost={hostA}
+            host={hostA}
+            pdf={false}
+            page={1}
+            highlight={false}
+          />
+          <ReadAloud
+            ref={handleB}
+            active={active === "b"}
+            toggleHost={hostB}
+            host={hostB}
+            pdf={false}
+            page={1}
+            highlight={false}
+          />
+        </>,
+      ),
+    );
+  try {
+    await renderTabs("a");
+    await act(async () => handleA.current!.read("甲。乙。"));
+    vi.mocked(api.speechConfig).mockResolvedValueOnce(initial);
+    await renderTabs("b");
+    await act(async () =>
+      hostB.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!.click(),
+    );
+    await act(async () =>
+      hostB
+        .querySelector<HTMLButtonElement>('[aria-label="朗读设置"]')!
+        .click(),
+    );
+    await editInput(nickname, "new");
+    vi.mocked(api.saveSpeechConfig).mockRejectedValueOnce(
+      new TypeError("dropped response"),
+    );
+    vi.mocked(api.speechConfig).mockResolvedValueOnce(updated);
+    await click("保存");
+
+    expect(api.saveSpeechConfig).toHaveBeenCalledOnce();
+    expect(hostB.querySelector('[role="alert"]')).toBeNull();
+    await act(async () =>
+      hostB
+        .querySelector<HTMLButtonElement>('[aria-label="朗读设置"]')!
+        .click(),
+    );
+    expect(inputValue(nickname)).toBe("new");
+
+    await renderTabs("a");
+    expect(hostA.querySelector('[aria-label="继续"]')).not.toBeNull();
+    expect(clips).toHaveLength(1);
+    await act(async () =>
+      hostA
+        .querySelector<HTMLButtonElement>('[aria-label="朗读设置"]')!
+        .click(),
+    );
+    expect(inputValue(nickname)).toBe("new");
+  } finally {
+    hostA.remove();
+    hostB.remove();
+  }
 });

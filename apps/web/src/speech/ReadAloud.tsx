@@ -62,19 +62,86 @@ export type ReadAloudHandle = { read: (target: Target) => void };
 
 type SaveResult =
   | { state: "saved" | "changed"; config: SpeechConfig }
-  | { state: "rejected" | "unknown"; message: string };
-let pendingSave:
-  { previous: SpeechConfig; result: Promise<SaveResult> } | undefined;
-type ConfigListener = (saved: SpeechConfig) => void;
+  | { state: "rejected"; message: string; config?: SpeechConfig }
+  | { state: "unknown"; message: string };
+type PendingSave = {
+  previous: SpeechConfig;
+  draft: SpeechUpdate;
+  result: Promise<SaveResult>;
+};
+type ConfigListener = {
+  onSaveStart: (pending: PendingSave, isOrigin: boolean) => void;
+  onSaveDone: (
+    pending: PendingSave,
+    result: SaveResult,
+    isOrigin: boolean,
+  ) => void;
+  onConfigSynced: (saved: SpeechConfig, isOrigin: boolean) => void;
+};
+let pendingSave: PendingSave | undefined;
+let configEpoch = 0;
+let latestConfig: SpeechConfig | undefined;
+let configUnconfirmed = false;
 const configListeners = new Set<ConfigListener>();
 
-function broadcastSpeechConfig(saved: SpeechConfig, origin?: ConfigListener) {
+function isRemarkOnlyDraft(previous: SpeechConfig, draft: SpeechUpdate) {
+  const voice = draft.voice.trim();
+  return (
+    voice.length > 0 &&
+    draft.voiceName !== undefined &&
+    !changesSpeechService(previous, draft) &&
+    voice === previous.voice &&
+    draft.key === undefined
+  );
+}
+
+function startSharedSave(
+  previous: SpeechConfig,
+  draft: SpeechUpdate,
+  origin: ConfigListener,
+) {
+  configEpoch++;
+  let entry!: PendingSave;
+  const result = saveAndVerify(previous, draft).then((outcome) => {
+    if (pendingSave === entry) pendingSave = undefined;
+    if (outcome.state === "saved" || outcome.state === "changed") {
+      configEpoch++;
+      latestConfig = outcome.config;
+      if (outcome.state === "saved") configUnconfirmed = false;
+    } else if (outcome.state === "rejected" && outcome.config) {
+      configEpoch++;
+      latestConfig = outcome.config;
+    } else if (outcome.state === "unknown") {
+      configEpoch++;
+      latestConfig = undefined;
+      configUnconfirmed = true;
+    }
+    for (const listener of configListeners) {
+      listener.onSaveDone(entry, outcome, listener === origin);
+    }
+    return outcome;
+  });
+  entry = { previous, draft, result };
+  pendingSave = entry;
   for (const listener of configListeners) {
-    if (listener !== origin) listener(saved);
+    listener.onSaveStart(entry, listener === origin);
+  }
+  return entry;
+}
+
+function publishSyncedConfig(saved: SpeechConfig, origin: ConfigListener) {
+  if (pendingSave) return;
+  configEpoch++;
+  latestConfig = saved;
+  for (const listener of configListeners) {
+    listener.onConfigSynced(saved, listener === origin);
   }
 }
 
-async function saveAndVerify(draft: SpeechUpdate): Promise<SaveResult> {
+async function saveAndVerify(
+  previous: SpeechConfig,
+  draft: SpeechUpdate,
+): Promise<SaveResult> {
   try {
     const config = await api.saveSpeechConfig(draft);
     if (config?.revision) return { state: "saved", config };
@@ -91,8 +158,20 @@ async function saveAndVerify(draft: SpeechUpdate): Promise<SaveResult> {
     reportDiagnostic({ level: "warn", event: "speech.config_changed" });
     return { state: "changed", config };
   }
+  if (isRemarkOnlyDraft(previous, draft)) {
+    const voice = draft.voice.trim();
+    const expected = draft.voiceName!.trim();
+    const item = config.recent?.find((option) => option.id === voice);
+    if (item && (item.name ?? "") === expected) {
+      return { state: "saved", config };
+    }
+  }
   reportDiagnostic({ level: "info", event: "speech.config_unchanged" });
-  return { state: "rejected", message: t("未确认保存成功，请检查朗读设置。") };
+  return {
+    state: "rejected",
+    message: t("未确认保存成功，请检查朗读设置。"),
+    config,
+  };
 }
 
 const speechRates = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
@@ -284,7 +363,7 @@ export function ReadAloud({
   const [editing, setEditing] = useState(false);
   const [rateOpen, setRateOpen] = useState(false);
   const [config, setConfig] = useState<SpeechConfig>();
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState(() => !!pendingSave);
   const [saveError, setSaveError] = useState("");
   const [error, setError] = useState("");
   const [playback, setPlayback] = useState<Playback>();
@@ -302,6 +381,8 @@ export function ReadAloud({
   onProgressChangeRef.current = onProgressChange;
   const activeRef = useRef(active);
   activeRef.current = active;
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   const rateRef = useRef(rate);
   rateRef.current = rate;
   const playbackRef = useRef(playback);
@@ -313,11 +394,17 @@ export function ReadAloud({
   const previousReader = useRef(reader);
   const pendingTarget = useRef(false);
   const previewPending = useRef(false);
+  const inFlightGet = useRef(false);
+  const awaitingSave = useRef<Promise<SaveResult> | undefined>(undefined);
+  const needsConfirm = useRef(false);
+  const listenerRef = useRef<ConfigListener | null>(null);
   const autoPlayGeneration = useRef(0);
   const request = useRef(0);
   const stop = () => {
     request.current++;
     autoPlayGeneration.current++;
+    inFlightGet.current = false;
+    awaitingSave.current = undefined;
     pendingTarget.current = false;
     previewPending.current = false;
     currentParagraph.current = undefined;
@@ -332,11 +419,28 @@ export function ReadAloud({
     setSelected(undefined);
     setEnabled(false);
   };
-  const syncExternalConfig = useRef<ConfigListener>(() => {});
-  syncExternalConfig.current = (saved) => {
+  const syncExternalConfig = (saved: SpeechConfig) => {
     const current = configRef.current;
-    if (!current || current.revision === saved.revision) return;
-    setConfig(saved);
+    const wasUnconfirmed = needsConfirm.current;
+    needsConfirm.current = false;
+    configRef.current = saved;
+    if (current || enabledRef.current || wasUnconfirmed) setConfig(saved);
+    if (wasUnconfirmed) {
+      setError("");
+      setSaveError(t("朗读设置已更新，请确认后重新开始。"));
+    }
+    if (inFlightGet.current) {
+      inFlightGet.current = false;
+      request.current++;
+      pendingTarget.current = false;
+      currentParagraph.current = undefined;
+      return;
+    }
+    if (!current) return;
+    if (current.revision === saved.revision) {
+      if (!pendingSave) player.current?.applyRevision(saved.revision);
+      return;
+    }
     if (changesSpeechService(current, saved) || needsSetup(saved)) {
       const hadPlayer = !!player.current;
       if (hadPlayer) stop();
@@ -347,11 +451,100 @@ export function ReadAloud({
       player.current?.applyRevision(saved.revision);
     }
   };
+  const configHandler = useRef<ConfigListener>({
+    onSaveStart: () => {},
+    onSaveDone: () => {},
+    onConfigSynced: () => {},
+  });
+  configHandler.current = {
+    onSaveStart: (pending) => {
+      setSaving(true);
+      if (!player.current) return;
+      const current = configRef.current;
+      const keepAudio =
+        !!current &&
+        current.revision === pending.previous.revision &&
+        !changesSpeechService(current, pending.draft) &&
+        pending.draft.voice.trim() === current.voice &&
+        pending.draft.key === undefined;
+      player.current.beginSettingsChange({ keepAudio });
+    },
+    onSaveDone: (pending, outcome, isOrigin) => {
+      setSaving(false);
+      if (isOrigin || awaitingSave.current === pending.result) return;
+      if (outcome.state === "rejected") {
+        if (outcome.config) {
+          const hadConfig = !!configRef.current;
+          configRef.current = outcome.config;
+          if (hadConfig || enabledRef.current) setConfig(outcome.config);
+        }
+        player.current?.applyRevision(
+          outcome.config?.revision ??
+            configRef.current?.revision ??
+            pending.previous.revision,
+        );
+        return;
+      }
+      if (outcome.state === "unknown") {
+        const hadPlayer = !!player.current;
+        if (hadPlayer) stop();
+        configRef.current = undefined;
+        needsConfirm.current = true;
+        if (
+          hadPlayer ||
+          editingRef.current ||
+          inFlightGet.current ||
+          enabledRef.current
+        ) {
+          inFlightGet.current = false;
+          request.current++;
+          pendingTarget.current = false;
+          currentParagraph.current = undefined;
+          setEditing(false);
+          setConfig(undefined);
+          setError(outcome.message);
+        }
+        return;
+      }
+      if (outcome.state === "changed") {
+        const hadPlayer = !!player.current;
+        if (hadPlayer) stop();
+        inFlightGet.current = false;
+        request.current++;
+        pendingTarget.current = false;
+        currentParagraph.current = undefined;
+        configRef.current = outcome.config;
+        if (enabledRef.current || hadPlayer || editingRef.current)
+          setConfig(outcome.config);
+        setEditing(false);
+        if (hadPlayer || editingRef.current)
+          setSaveError(t("朗读设置已更新，请确认后重新开始。"));
+        return;
+      }
+      if (outcome.state === "saved") syncExternalConfig(outcome.config);
+    },
+    onConfigSynced: (saved, isOrigin) => {
+      if (!isOrigin && !pendingSave) syncExternalConfig(saved);
+    },
+  };
   useLayoutEffect(() => {
-    const listener: ConfigListener = (saved) => syncExternalConfig.current(saved);
+    const listener: ConfigListener = {
+      onSaveStart: (pending, isOrigin) =>
+        configHandler.current.onSaveStart(pending, isOrigin),
+      onSaveDone: (pending, outcome, isOrigin) =>
+        configHandler.current.onSaveDone(pending, outcome, isOrigin),
+      onConfigSynced: (saved, isOrigin) =>
+        configHandler.current.onConfigSynced(saved, isOrigin),
+    };
+    listenerRef.current = listener;
     configListeners.add(listener);
+    setSaving(!!pendingSave);
     return () => {
       configListeners.delete(listener);
+      listenerRef.current = null;
+      if (!configListeners.size && !pendingSave) {
+        latestConfig = undefined;
+      }
     };
   }, []);
   useLayoutEffect(() => {
@@ -393,8 +586,120 @@ export function ReadAloud({
     else if (player.current) stop();
   }, [view, highlight, layoutRevision, skipMath]);
 
+  const recoverConfigConflict = async () => {
+    stop();
+    const serial = request.current;
+    const pending = pendingSave;
+    setEditing(false);
+    setError("");
+    setSaveError("");
+    setConfig(undefined);
+    try {
+      let fresh: SpeechConfig | undefined;
+      if (pending) {
+        awaitingSave.current = pending.result;
+        const result = await pending.result;
+        if (awaitingSave.current === pending.result)
+          awaitingSave.current = undefined;
+        if (serial !== request.current) return;
+        if ("message" in result) {
+          setConfig(undefined);
+          setError(result.message);
+          return;
+        }
+        fresh = result.config;
+      } else {
+        const epoch = configEpoch;
+        inFlightGet.current = true;
+        const fetched = await api.speechConfig();
+        if (serial !== request.current) return;
+        inFlightGet.current = false;
+        const activeSave = pendingSave;
+        if (activeSave) {
+          awaitingSave.current = activeSave.result;
+          const result = await activeSave.result;
+          if (awaitingSave.current === activeSave.result)
+            awaitingSave.current = undefined;
+          if (serial !== request.current) return;
+          if ("message" in result) {
+            setConfig(undefined);
+            setError(result.message);
+            return;
+          }
+          fresh = result.config;
+        } else if (epoch !== configEpoch) {
+          if (!latestConfig) {
+            setConfig(undefined);
+            setError(t("无法确认朗读设置，请重试。"));
+            return;
+          }
+          fresh = latestConfig;
+        } else {
+          fresh = fetched;
+          if (listenerRef.current)
+            publishSyncedConfig(fetched, listenerRef.current);
+          else {
+            configEpoch++;
+            latestConfig = fetched;
+          }
+        }
+      }
+      if (!fresh) return;
+      configRef.current = fresh;
+      setConfig(fresh);
+      setSaveError(t("朗读设置已更新，请确认后重新开始。"));
+    } catch {
+      if (serial !== request.current) return;
+      inFlightGet.current = false;
+      setConfig(undefined);
+      setError(t("无法确认朗读设置，请重试。"));
+    }
+  };
+
   const start = (saved: SpeechConfig, target?: Target | SpeechStart) => {
     if (!activeRef.current) return;
+    const pending = pendingSave;
+    if (pending) {
+      stop();
+      const serial = request.current;
+      const playSerial = ++autoPlayGeneration.current;
+      if (typeof target === "object")
+        currentParagraph.current = target.blockId
+          ? {
+              side: target.side,
+              page: target.page,
+              blockId: target.blockId,
+            }
+          : undefined;
+      setSaveError("");
+      setError("");
+      setEditing(false);
+      pendingTarget.current = target !== undefined;
+      awaitingSave.current = pending.result;
+      void pending.result.then((result) => {
+        if (awaitingSave.current === pending.result)
+          awaitingSave.current = undefined;
+        if (serial !== request.current) return;
+        pendingTarget.current = false;
+        const next = acceptConfig(result);
+        if (!next) return;
+        if (needsSetup(next)) {
+          currentParagraph.current = undefined;
+          if (activeRef.current) setEditing(true);
+        } else if (changesSpeechService(pending.previous, next)) {
+          currentParagraph.current = undefined;
+          setSaveError(t("朗读设置已更新，请确认后重新开始。"));
+        } else if (
+          activeRef.current &&
+          playSerial === autoPlayGeneration.current
+        ) {
+          start(next, target);
+        } else if (!player.current) {
+          currentParagraph.current = undefined;
+        }
+      });
+      return;
+    }
     stop();
     setSaveError("");
     if (needsSetup(saved)) {
@@ -432,6 +737,10 @@ export function ReadAloud({
       rateRef.current,
       (next) => {
         if (player.current !== instance) return;
+        if (next?.conflict) {
+          void recoverConfigConflict();
+          return;
+        }
         if (!next) {
           player.current = null;
           currentParagraph.current = undefined;
@@ -487,11 +796,15 @@ export function ReadAloud({
       if (player.current) stop();
       currentParagraph.current = undefined;
     }
+    if (result.state === "unknown") {
+      needsConfirm.current = true;
+    }
     if ("message" in result) {
       setConfig(undefined);
       setError(result.message);
       return;
     }
+    needsConfirm.current = false;
     setConfig(result.config);
     if (result.state === "changed") {
       setSaveError(t("朗读设置已更新，请确认后重新开始。"));
@@ -521,26 +834,68 @@ export function ReadAloud({
     setSaveError("");
     setEditing(false);
     const pending = pendingSave;
-    if (target !== undefined && enabled && config && !editing && !pending) {
+    const requireConfirm = configUnconfirmed || needsConfirm.current;
+    if (
+      target !== undefined &&
+      enabled &&
+      config &&
+      !editing &&
+      !pending &&
+      !requireConfirm
+    ) {
       if (activeRef.current) start(config, target);
       else currentParagraph.current = undefined;
       return;
     }
     setConfig(undefined);
-    pendingTarget.current = target !== undefined;
+    pendingTarget.current = target !== undefined && !requireConfirm;
     try {
-      const result: SaveResult = pending
-        ? await pending.result
-        : { state: "saved", config: await api.speechConfig() };
+      let result: SaveResult;
+      if (pending) {
+        awaitingSave.current = pending.result;
+        result = await pending.result;
+        if (awaitingSave.current === pending.result)
+          awaitingSave.current = undefined;
+      } else {
+        const epoch = configEpoch;
+        inFlightGet.current = true;
+        const fetched = await api.speechConfig();
+        if (serial !== request.current) return;
+        inFlightGet.current = false;
+        const activeSave = pendingSave;
+        if (activeSave) {
+          awaitingSave.current = activeSave.result;
+          result = await activeSave.result;
+          if (awaitingSave.current === activeSave.result)
+            awaitingSave.current = undefined;
+        } else if (epoch !== configEpoch) {
+          result = latestConfig
+            ? { state: "saved", config: latestConfig }
+            : { state: "unknown", message: t("无法确认朗读设置，请重试。") };
+        } else {
+          latestConfig = fetched;
+          result = { state: "saved", config: fetched };
+        }
+      }
       if (serial !== request.current) return;
       pendingTarget.current = false;
       const saved = acceptConfig(result);
       if (!saved) return;
+      if (requireConfirm) {
+        configUnconfirmed = false;
+        needsConfirm.current = false;
+        currentParagraph.current = undefined;
+        if (listenerRef.current)
+          publishSyncedConfig(saved, listenerRef.current);
+        setSaveError(t("朗读设置已更新，请确认后重新开始。"));
+        return;
+      }
       if (needsSetup(saved)) {
         currentParagraph.current = undefined;
         if (activeRef.current) setEditing(true);
       } else if (pending && changesSpeechService(pending.previous, saved)) {
         currentParagraph.current = undefined;
+        setSaveError(t("朗读设置已更新，请确认后重新开始。"));
       } else if (
         target !== undefined &&
         activeRef.current &&
@@ -552,6 +907,7 @@ export function ReadAloud({
       }
     } catch (cause) {
       if (serial !== request.current) return;
+      inFlightGet.current = false;
       pendingTarget.current = false;
       currentParagraph.current = undefined;
       setError((cause as Error).message);
@@ -559,28 +915,25 @@ export function ReadAloud({
   };
   useImperativeHandle(ref, () => ({ read: (target) => void show(target) }));
   const saveSettings = async (draft: SpeechUpdate, preview: boolean) => {
-    if (!config || pendingSave) return;
+    if (!config || pendingSave || !listenerRef.current) return;
     const serial = request.current;
     const activePlayer = player.current;
-    const keepAudio =
-      !changesSpeechService(config, draft) &&
-      draft.voice.trim() === config.voice &&
-      draft.key === undefined;
-    activePlayer?.beginSettingsChange({ keepAudio });
     previewPending.current = preview;
-    setSaving(true);
     setSaveError("");
     try {
-      pendingSave = { previous: config, result: saveAndVerify(draft) };
-      const result = await pendingSave.result;
+      const pending = startSharedSave(config, draft, listenerRef.current);
+      const result = await pending.result;
       if (result.state === "rejected") {
-        activePlayer?.applyRevision(config.revision);
+        if (result.config) {
+          configRef.current = result.config;
+          if (serial === request.current) setConfig(result.config);
+        }
+        activePlayer?.applyRevision(result.config?.revision ?? config.revision);
         if (serial === request.current) setSaveError(result.message);
         return;
       }
       if (result.state === "saved" || result.state === "changed") {
         configRef.current = result.config;
-        broadcastSpeechConfig(result.config);
       }
       const saved = acceptConfig(result);
       if (!saved) return;
@@ -596,9 +949,7 @@ export function ReadAloud({
         activePlayer?.applyRevision(saved.revision);
       }
     } finally {
-      pendingSave = undefined;
       previewPending.current = false;
-      setSaving(false);
     }
   };
   const paused = playback?.status === "paused";
