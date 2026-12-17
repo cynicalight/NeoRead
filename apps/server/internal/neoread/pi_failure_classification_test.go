@@ -19,12 +19,12 @@ func TestPiWorkerFailureClassification(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := filepath.Join(root, "fixture.mjs")
-	script := `import {createInterface} from 'node:readline';
+	script := piFixture + `import {createInterface} from 'node:readline';
 const lines=createInterface({input:process.stdin});
-lines.once('line', line=>{
- const {input}=JSON.parse(line);
+onRPC(lines, (f)=>{
+ const {input}=f.params;
  const failure=JSON.parse(process.env.NEOREAD_PI_FAILURE_FIXTURE);
- process.stdout.write(JSON.stringify({version:1,runId:input.runId,type:'error',message:'failed',...failure})+'\n');
+ process.stdout.write(rpcEvent({type:'error',message:'failed',...failure})+'\n');
  lines.close(); process.stdin.destroy();
 });`
 	if err := os.WriteFile(worker, []byte(script), 0600); err != nil {

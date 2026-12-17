@@ -6,8 +6,13 @@ const decoder = new StringDecoder();
 let partial = "";
 function count(direction, line) {
   const frame = JSON.parse(line);
-  const body = frame.params ?? frame.result ?? frame;
-  const attempt = body.attemptId ?? body.input?.runId ?? body.runId ?? "";
+  const body = frame.params ?? frame.result ?? frame.error ?? frame;
+  const attempt =
+    body.attemptId ??
+    (frame.method === "turn/start" ? frame.id : undefined) ??
+    body.input?.runId ??
+    body.runId ??
+    "";
   const sync = body.history?.mode ?? (body.input?.entries ? "full" : "");
   appendFileSync(
     trace,

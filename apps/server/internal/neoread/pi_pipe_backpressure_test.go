@@ -26,26 +26,26 @@ func TestPiWorkerDrainsCheckpointWhileReturningLargeToolResult(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "ai-work"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	script := `
+	script := piFixture + `
 import { createInterface } from 'node:readline';
 import { writeSync } from 'node:fs';
 const rl = createInterface({input:process.stdin});
 let runId='', result=false, ack=false;
 function send(event) {
- const data=Buffer.from(JSON.stringify({version:1,runId,...event})+'\n');
+ const data=Buffer.from(rpcEvent(event)+'\n');
  for(let offset=0;offset<data.length;) offset+=writeSync(1,data,offset,data.length-offset);
 }
 
-rl.on('line', line => {
- const m=JSON.parse(line);
- if(m.type==='start') {
+onRPC(rl, (f)=>{
+ const m=f.params??f.result;
+ if(f.method==='turn/start') {
   runId=m.input.runId;
   send({type:'tool',id:'pdf',name:'read_pdf_pages',args:{}});
   send({type:'checkpoint',id:'checkpoint-next',entries:[{type:'message',payload:'c'.repeat(2*1024*1024)}],canContinue:false});
- } else if(m.type==='toolResult') {
+ } else if(f.id==='request-1') {
   if(m.content[0].text.length!==2*1024*1024) process.exit(2);
   result=true;
- } else if(m.type==='checkpointAck') ack=true;
+ } else if(f.id==='request-2') ack=true;
  if(result && ack) { send({type:'complete',text:'done',entries:[]}); rl.close();process.stdin.destroy(); }
 });`
 	worker := filepath.Join(root, "backpressure.mjs")
@@ -56,7 +56,7 @@ rl.on('line', line => {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	checkpoints, tools := 0, 0
-	result, err := runPiWorker(ctx, root, piRequest{Version: 1, RunID: "backpressure", Key: "PRIVATE_PI_KEY", Prompt: "PRIVATE_PI_PROMPT", DurableCheckpoints: true}, func(e piEvent) error {
+	result, err := runPiWorker(ctx, root, piRequest{RunID: "backpressure", Key: "PRIVATE_PI_KEY", Prompt: "PRIVATE_PI_PROMPT", DurableCheckpoints: true}, func(e piEvent) error {
 		if e.Type == "checkpoint" {
 			checkpoints++
 		}
@@ -84,12 +84,12 @@ func TestPiWorkerDrainsThroughEOFBeforeAcceptingCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := filepath.Join(root, "complete.mjs")
-	script := `
+	script := piFixture + `
 import { createInterface } from 'node:readline';
 const rl = createInterface({input:process.stdin});
-rl.once('line', line => {
- const {runId}=JSON.parse(line).input;
- const frame=event=>JSON.stringify({version:1,runId,...event});
+onRPC(rl, (f)=>{
+ const {runId}=f.params.input;
+ const frame=event=>rpcEvent(event);
  let output=frame({type:'complete',text:'done',entries:[]})+'\n';
  if(runId==='trailing-event') output+=frame({type:'draft',text:'late'})+'\n';
  if(runId==='partial-frame') output+='{';
@@ -111,7 +111,7 @@ rl.once('line', line => {
 		t.Run(tc.runID, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			result, err := runPiWorker(ctx, root, piRequest{Version: 1, RunID: tc.runID}, nil, nil)
+			result, err := runPiWorker(ctx, root, piRequest{RunID: tc.runID}, nil, nil)
 			if tc.want == "" {
 				if err != nil || result.Text != "done" {
 					t.Fatalf("completion lost: text=%q err=%v", result.Text, err)

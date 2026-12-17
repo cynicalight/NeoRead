@@ -172,6 +172,8 @@ func TestChatWorkspaceModeIsLocalToSessionAndClearsResume(t *testing.T) {
 func TestPiSessionsConcurrentCancelAndDetachedSubscriber(t *testing.T) {
 	piTestRuntime(t)
 	s, _ := prepareConversationFixture(t)
+	s.StartPiWorker(t.Context())
+	awaitResidentPi(t, &s.piWorker, nil)
 	started := make(chan string, 4)
 	release := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -360,8 +362,6 @@ func TestPiReadingToolsAndAcceptedContinuation(t *testing.T) {
 	}
 	if p := s.piWorker.acquire(); p != worker {
 		t.Fatal("the second document turn did not reuse the worker")
-	} else {
-		s.piWorker.release(p)
 	}
 	if requests != 3 || !toolRead {
 		t.Fatal(requests, toolRead)

@@ -26,6 +26,7 @@ type labTurn struct {
 	Elapsed float64 `json:"elapsedMs"`
 }
 type labSample struct {
+	Approvals   int               `json:"approvals,omitempty"`
 	Scenario    string            `json:"scenario"`
 	Ready       float64           `json:"readyMs"`
 	Turns       []labTurn         `json:"turns"`
@@ -91,6 +92,9 @@ func TestAgentLab(t *testing.T) {
 	}
 	selected := os.Getenv("NEOREAD_AGENT_CASE")
 	cases := []string{"history", "parallel", "native", "recovery"}
+	if mode == "test" {
+		cases = append(cases, "import", "deny", "cancel", "timeout", "pressure", "evict", "steer", "crash")
+	}
 	if selected == "custom" && os.Getenv("NEOREAD_AGENT_MODEL") != "" {
 		cases = []string{"custom"}
 	}
@@ -107,7 +111,7 @@ func TestAgentLab(t *testing.T) {
 			t.Setenv("USERPROFILE", home)
 			t.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", home)
 			t.Setenv("NEOREAD_PI_IDLE_MS", "800")
-			l := &agentLab{t: t, s: testServer(t), gate: make(chan struct{}), entered: make(chan struct{}, 4), sample: labSample{Scenario: name}}
+			l := &agentLab{t: t, s: testServer(t), gate: make(chan struct{}), entered: make(chan struct{}, 4), sample: labSample{Scenario: name, Turns: []labTurn{}}}
 			l.host = httptest.NewServer(l.s.Handler())
 			defer l.host.Close()
 			l.model = httptest.NewServer(http.HandlerFunc(l.reply))
@@ -120,7 +124,9 @@ func TestAgentLab(t *testing.T) {
 			}
 			t.Setenv("NEOREAD_AGENT_TRACE", trace)
 			t.Setenv("NEOREAD_AGENT", meter)
-			if name != "custom" {
+			if slices.Contains([]string{"import", "deny", "cancel", "timeout"}, name) {
+				l.exerciseApproval()
+			} else if name != "custom" {
 				l.measure()
 			} else {
 				l.turn(l.session(workReadOnly), "custom", "Reply with one short sentence. Do not use tools.")
@@ -174,6 +180,14 @@ func (l *agentLab) session(permission string) string {
 }
 func (l *agentLab) reply(w http.ResponseWriter, r *http.Request) {
 	if r.Method == "GET" {
+		if r.URL.Path == "/missing" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.URL.Path == "/paper.pdf" {
+			http.ServeFile(w, r, "../../../web/public/samples/reading-notes.pdf")
+			return
+		}
 		respond(w, 200, map[string]any{"data": []any{map[string]string{"id": "test"}}})
 		return
 	}
@@ -205,13 +219,48 @@ func (l *agentLab) reply(w http.ResponseWriter, r *http.Request) {
 	for _, v := range body.Tools {
 		tools = append(tools, v.Function.Name)
 	}
-	native := l.sample.Scenario == "native"
+	if slices.Contains([]string{"import", "deny", "cancel", "timeout"}, l.sample.Scenario) {
+		l.toolReply(w, tools, all, last)
+		return
+	}
+	native := l.sample.Scenario == "native" || l.sample.Scenario == "pressure"
 	if slices.Contains(tools, "bash") != native || slices.Contains(tools, "library_import") != native || !native && slices.Contains(tools, "workspace_write") {
 		l.t.Errorf("unexpected catalog %v", tools)
 	}
 	answer := "answer"
 	n := l.calls.Add(1)
 	switch l.sample.Scenario {
+	case "evict":
+		if n == 3 && !strings.Contains(all, "keep-marker") {
+			l.t.Error("cache eviction lost durable entries")
+		}
+	case "crash":
+		if n == 2 {
+			l.entered <- struct{}{}
+			select {
+			case <-r.Context().Done():
+			case <-time.After(6 * time.Second):
+			}
+			return
+		}
+		if n == 3 && !strings.Contains(all, "safe-marker") {
+			l.t.Error("crash lost accepted entries")
+		}
+	case "steer":
+		if n == 1 {
+			l.entered <- struct{}{}
+			select {
+			case <-l.gate:
+			case <-r.Context().Done():
+				return
+			case <-time.After(6 * time.Second):
+				l.t.Error("no steering")
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		} else if n != 2 || !strings.Contains(all, "correction-marker") {
+			l.t.Error("misrouted steering")
+		}
 	case "parallel":
 		for i := range 4 {
 			tag := fmt.Sprintf("lab-thread-%d", i)
@@ -253,6 +302,9 @@ func (l *agentLab) reply(w http.ResponseWriter, r *http.Request) {
 }
 func (l *agentLab) start(path, prompt string, status int) ChatRun {
 	body := map[string]any{"provider": "api", "prompt": prompt, "context": "", "libraries": []string{"papers"}}
+	if slices.Contains([]string{"import", "deny", "cancel", "timeout"}, l.sample.Scenario) {
+		body["approvalPolicy"] = "each"
+	}
 	raw := workspaceRequest(l.t, l.s, "POST", path+"/chat", jsonText(body), status)
 	if status != 202 {
 		return ChatRun{}
@@ -345,10 +397,52 @@ func (l *agentLab) measure() {
 		}
 	}()
 	start := time.Now()
+	if sample.Scenario == "evict" {
+		t.Setenv("NEOREAD_PI_CACHE_THREADS", "1")
+	}
 	s.StartPiWorker(t.Context())
-	p := awaitResidentPi(t, &s.piWorker, nil)
+	awaitResidentPi(t, &s.piWorker, nil)
 	sample.Ready = labMS(start)
 	switch sample.Scenario {
+	case "evict":
+		a := l.session(workReadOnly)
+		b := l.session(workReadOnly)
+		l.turn(a, "seed-a", "keep-marker")
+		l.turn(b, "seed-b", "unrelated")
+		l.turn(a, "rebuild", "next")
+		if l.calls.Load() != 3 {
+			t.Fatal("cache miss replayed execution")
+		}
+	case "crash":
+		path := l.session(workReadOnly)
+		l.turn(path, "seed", "safe-marker")
+		run := l.start(path, "crash", 202)
+		l.barrier()
+		p := awaitResidentPi(t, &s.piWorker, nil)
+		if err := p.cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		interrupted := awaitRunTest(t, s, run)
+		if interrupted.Status == "completed" {
+			t.Fatal("lost attempt marked successful")
+		}
+		awaitResidentPi(t, &s.piWorker, p)
+		l.turn(path, "rebuild", "after crash")
+		if l.calls.Load() != 3 {
+			t.Fatal("automatic replay")
+		}
+	case "steer":
+		path := l.session(workReadOnly)
+		start = time.Now()
+		run := l.start(path, "initial", 202)
+		l.barrier()
+		workspaceRequest(t, s, "POST", path+"/runs/"+run.ID+"/steer", jsonText(map[string]string{"id": id(), "text": "correction-marker"}), 202)
+		close(l.gate)
+		sample.Turns = append(sample.Turns, l.finish(path, run, "steer", start))
+		record := awaitRunTest(t, s, run)
+		if l.calls.Load() != 2 || len(record.Instructions) != 1 || record.Instructions[0].Status != instructionApplied {
+			t.Fatal("steering was not persisted")
+		}
 	case "history":
 		path := l.session(workReadOnly)
 		l.turn(path, "cold", "first")
@@ -387,7 +481,10 @@ func (l *agentLab) measure() {
 			sample.Batch = max(turn.Elapsed, sample.Batch)
 		}
 		sample.Throughput = 4000 / sample.Batch
-	case "native":
+	case "native", "pressure":
+		if sample.Scenario == "pressure" {
+			t.Setenv("NEOREAD_PI_WORK_BYTES", "1")
+		}
 		for _, permission := range []string{"workspace-native", workFullAccess} {
 			path := l.session(permission)
 			l.turn(path, "native-cold", "native")
@@ -404,7 +501,7 @@ func (l *agentLab) measure() {
 			t.Fatal("cancel failed")
 		}
 		sample.Cancel = labMS(start)
-		p = awaitResidentPi(t, &s.piWorker, nil)
+		p := awaitResidentPi(t, &s.piWorker, nil)
 		start = time.Now()
 		if err := p.cmd.Process.Kill(); err != nil {
 			t.Fatal(err)
@@ -418,6 +515,12 @@ func (l *agentLab) measure() {
 	time.Sleep(1200 * time.Millisecond)
 	var err error
 	sample.Idle, sample.IdleWorkers, err = labMemory()
+	if sample.Scenario == "parallel" && sample.Workers != 1 {
+		t.Fatal("shared worker count", sample.Workers)
+	}
+	if sample.IdleWorkers != 1 {
+		t.Fatal("idle workers", sample.IdleWorkers)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

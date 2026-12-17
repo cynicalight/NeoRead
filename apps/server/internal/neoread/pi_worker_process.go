@@ -17,6 +17,7 @@ import (
 )
 
 type piWorkerProcess struct {
+	rpc    piRPC
 	ctx    context.Context
 	cancel context.CancelFunc
 	cmd    *exec.Cmd

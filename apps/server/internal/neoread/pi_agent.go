@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -24,13 +23,14 @@ type piWorkspace struct {
 	AgentDir  string `json:"agentDir"`
 }
 type piRequest struct {
-	Workspace          *piWorkspace        `json:"workspace,omitempty"`
-	WorkTrace          bool                `json:"workTrace,omitempty"`
-	DisableRetry       bool                `json:"disableRetry,omitempty"`
-	Connection         *piConnection       `json:"connection,omitempty"`
-	Mode               string              `json:"mode,omitempty"`
-	DurableCheckpoints bool                `json:"durableCheckpoints,omitempty"`
-	Version            int                 `json:"version"`
+	Workspace          *piWorkspace  `json:"workspace,omitempty"`
+	WorkTrace          bool          `json:"workTrace,omitempty"`
+	DisableRetry       bool          `json:"disableRetry,omitempty"`
+	Connection         *piConnection `json:"connection,omitempty"`
+	Mode               string        `json:"mode,omitempty"`
+	DurableCheckpoints bool          `json:"durableCheckpoints,omitempty"`
+	ApprovalPolicy     string        `json:"approvalPolicy,omitempty"`
+	thread, binding    string
 	RunID              string              `json:"runId"`
 	Prompt             string              `json:"prompt"`
 	System             string              `json:"system"`
@@ -62,25 +62,32 @@ type piEvent struct {
 	URL            string                `json:"url"`
 	Models         []piCatalogModel      `json:"models"`
 	CanContinue    bool                  `json:"canContinue"`
-	Version        int                   `json:"version"`
-	RunID          string                `json:"runId"`
-	Status         string                `json:"status"`
-	Type           string                `json:"type"`
-	Text           string                `json:"text"`
-	Reset          bool                  `json:"reset"`
-	Keep           bool                  `json:"keep,omitempty"`
-	Message        string                `json:"message"`
-	ID             string                `json:"id"`
-	Name           string                `json:"name"`
-	Args           json.RawMessage       `json:"args"`
-	Result         json.RawMessage       `json:"result,omitempty"`
-	Diff           string                `json:"diff,omitempty"`
-	ExitCode       *int                  `json:"exitCode,omitempty"`
-	DurationMs     *int64                `json:"durationMs,omitempty"`
-	Truncated      bool                  `json:"truncated,omitempty"`
-	Entries        json.RawMessage       `json:"entries"`
-	Model          string                `json:"model"`
-	Usage          struct {
+	piRoute
+	rpcID      string
+	Seq        int             `json:"seq"`
+	ItemID     string          `json:"itemId"`
+	Kind       string          `json:"kind"`
+	Base       int             `json:"base"`
+	Revision   string          `json:"revision"`
+	RSS        int64           `json:"rss"`
+	RunID      string          `json:"runId"`
+	Status     string          `json:"status"`
+	Type       string          `json:"type"`
+	Text       string          `json:"text"`
+	Reset      bool            `json:"reset"`
+	Keep       bool            `json:"keep,omitempty"`
+	Message    string          `json:"message"`
+	ID         string          `json:"id"`
+	Name       string          `json:"name"`
+	Args       json.RawMessage `json:"args"`
+	Result     json.RawMessage `json:"result,omitempty"`
+	Diff       string          `json:"diff,omitempty"`
+	ExitCode   *int            `json:"exitCode,omitempty"`
+	DurationMs *int64          `json:"durationMs,omitempty"`
+	Truncated  bool            `json:"truncated,omitempty"`
+	Entries    json.RawMessage `json:"entries"`
+	Model      string          `json:"model"`
+	Usage      struct {
 		Input, Output, CacheWrite int64
 		CacheRead                 *int64
 	} `json:"usage"`
@@ -119,7 +126,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 	failure := piFailureDiagnostics{Phase: "worker_start", ReasonCode: "worker_failed"}
 	partialOutput, canContinue := false, false
 	defer func() {
-		if operation == "start" && err != nil {
+		if operation == "start" && err != nil && !errors.Is(err, errPiHistoryMiss) {
 			diagnosticErr := err
 			if ctx.Err() != nil {
 				diagnosticErr = ctx.Err()
@@ -142,25 +149,43 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 		workspace = input.Workspace
 		workTrace = input.WorkTrace
 	}
-	message := map[string]any{"type": operation, "input": request}
+	req, _ := request.(piRequest)
+	route := piRoute{Thread: req.thread, Turn: runID, Attempt: id()}
+	if route.Thread == "" {
+		route.Thread = runID
+	}
+	params := map[string]any{"threadId": route.Thread, "turnId": route.Turn, "input": request}
+	method := "account/" + operation
+	if operation == "start" {
+		method = "turn/start"
+	}
+	message := piFrame{Method: method, ID: route.Attempt, Params: params}
 	resident := process != nil
 	settled := false
+	var inbox *piInbox
+	base := req.Entries
+	incremental := false
 	if resident {
-		// A cancelled exchange may be writing a large tool result to stdin. Killing
-		// the child unblocks both pipes and the supervisor replaces it.
-		stop := context.AfterFunc(ctx, process.abort)
-		defer func() {
-			if !stop() || !settled {
-				process.abort()
-				<-process.reaped
-			}
-		}()
 		work, err := os.MkdirTemp(process.work, "run-")
 		if err != nil {
 			return piEvent{}, generationError(ErrorConfiguration, "无法创建 pi 工作目录")
 		}
 		defer os.RemoveAll(work)
-		message["workDir"] = work
+		params["workDir"] = work
+		if req.thread != "" && req.binding != "" && req.Mode != "continue" {
+			input, history := process.history(req)
+			params["input"] = input
+			params["history"] = history
+			incremental = history["mode"] == "append"
+		}
+		inbox = process.subscribe(route)
+		defer func() {
+			process.detach(route, settled)
+			if !settled && workspace != nil {
+				process.abort()
+				<-process.reaped
+			}
+		}()
 	} else {
 		process, err = startPiWorkerProcess(ctx, root, workspace)
 		if err != nil {
@@ -172,17 +197,19 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 				_ = process.wait()
 			}
 		}()
+		ready, cancel := context.WithTimeout(ctx, 15*time.Second)
+		err = process.initialize(ready, false)
+		cancel()
+		if err != nil {
+			return piEvent{}, err
+		}
 	}
 	failure.Phase, failure.ReasonCode = "worker_stream", "worker_interrupted"
-	slog.InfoContext(ctx, "pi.worker.start", "runId", runID, "operation", operation, "pid", process.cmd.Process.Pid, "resident", resident)
-	encoder := json.NewEncoder(process.input)
-	var stdinMu sync.Mutex
-	send := func(kind string, value any) error {
-		stdinMu.Lock()
-		defer stdinMu.Unlock()
+	slog.InfoContext(ctx, "pi.worker.start", "runId", runID, "operation", operation, "pid", process.cmd.Process.Pid, "resident", resident, "attemptId", route.Attempt, "incremental", incremental)
+	send := func(kind string, value piFrame) error {
 		started := time.Now()
 		slog.InfoContext(ctx, "pi.worker.send", "runId", runID, "operation", operation, "kind", kind, "phase", "start")
-		err := encoder.Encode(value)
+		err := process.send(ctx, value)
 		level := slog.LevelInfo
 		errorCode := ErrorKind("")
 		if err != nil {
@@ -219,8 +246,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 				case <-ctx.Done():
 					return
 				case instruction := <-steerQueue:
-					if err := send("steer", map[string]string{"type": "steer", "runId": runID, "id": instruction.ID, "text": instruction.Text}); err != nil {
-						process.abort()
+					if err := send("steer", piFrame{Method: "turn/steer", Params: map[string]string{"threadId": route.Thread, "turnId": route.Turn, "attemptId": route.Attempt, "id": instruction.ID, "text": instruction.Text}}); err != nil {
 						return
 					}
 				}
@@ -229,31 +255,70 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 		defer func() {
 			bridge.detach(steerQueue)
 			close(stop)
-			if err != nil {
-				process.abort()
-			}
 			<-done
 		}()
 	}
 	var complete piEvent
 	seen := map[string]bool{}
 	checkpoints := map[string]bool{}
+	seq := 0
 	for {
-		line, readErr := process.frames.next(ctx)
-		if readErr == io.EOF && len(line) == 0 {
+		e, readErr := process.next(ctx, inbox)
+		if errors.Is(readErr, io.EOF) {
 			break
 		}
 		if readErr != nil {
+			if errorKind(readErr) == ErrorProtocol {
+				return piEvent{}, reject("invalid_event", "pi 返回了无效的运行事件")
+			}
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return piEvent{}, ctxErr
 			}
+			if resident && errors.Is(readErr, io.ErrUnexpectedEOF) {
+				return piEvent{}, generationError(ErrorUpstream, "pi 运行中断，回答未保存")
+			}
 			return piEvent{}, reject("event_incomplete", "pi 输出读取失败或事件未完成")
 		}
-		var e piEvent
-		if json.Unmarshal(line, &e) != nil || e.Version != 1 || e.RunID != runID || complete.Type != "" {
+		seq++
+		if e.piRoute != route || e.Seq != seq || e.RunID != runID || complete.Type != "" {
 			return piEvent{}, reject("invalid_event", "pi 返回了无效的运行事件")
 		}
+		if ctx.Err() != nil {
+			return piEvent{}, ctx.Err()
+		}
+		if incremental && seq == 1 && e.Type == "error" && e.Code == "history_miss" {
+			settled = true
+			slog.InfoContext(ctx, "pi.rpc.history_miss", "runId", runID)
+			return piEvent{}, errPiHistoryMiss
+		}
+		if operation == "start" && (e.Type == "checkpoint" || e.Type == "complete") {
+			e.Entries, err = piEntries(base, e.Entries, e.Base)
+			if err != nil {
+				return piEvent{}, reject("invalid_checkpoint", "pi 会话增量无效")
+			}
+		}
+		reply := func(kind string, r piReply) error {
+			r.piRoute = route
+			return send(kind, piFrame{ID: e.rpcID, Result: r})
+		}
 		switch e.Type {
+		case "started", "completed":
+			if bridge != nil && bridge.run != nil {
+				if err := bridge.run.item(e); err != nil {
+					return piEvent{}, err
+				}
+			}
+		case "approval":
+			if req.ApprovalPolicy != "each" || bridge == nil || e.ID == "" || e.Name == "" {
+				return piEvent{}, reject("invalid_tool", "无效的工具审批")
+			}
+			decision, err := bridge.run.approve(ctx, e)
+			if err != nil {
+				return piEvent{}, err
+			}
+			if err = reply("approval", piReply{Decision: decision}); err != nil {
+				return piEvent{}, err
+			}
 		case "tool":
 			if e.ID == "" || seen[e.ID] || tool == nil {
 				return piEvent{}, reject("invalid_tool", "pi 返回了无效的工具请求")
@@ -267,7 +332,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 						return piEvent{}, err
 					}
 				}
-				if err = send("toolResult", map[string]any{"type": "toolResult", "runId": runID, "id": e.ID, "content": content}); err != nil {
+				if err = reply("toolResult", piReply{Content: content}); err != nil {
 					return piEvent{}, err
 				}
 				continue
@@ -276,7 +341,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			if callErr != nil {
 				return piEvent{}, callErr
 			}
-			if err = send("toolResult", map[string]any{"type": "toolResult", "runId": runID, "id": e.ID, "content": content}); err != nil {
+			if err = reply("toolResult", piReply{Content: content}); err != nil {
 				return piEvent{}, err
 			}
 		case "checkpoint":
@@ -290,7 +355,8 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 			if err = event(e); err != nil {
 				return piEvent{}, err
 			}
-			if err = send("checkpointAck", map[string]any{"type": "checkpointAck", "runId": runID, "id": e.ID}); err != nil {
+			base = e.Entries
+			if err = reply("checkpointAck", piReply{}); err != nil {
 				return piEvent{}, err
 			}
 		case "complete":
@@ -301,6 +367,7 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 				return piEvent{}, reject("invalid_completion", "pi 未返回完整回答和会话状态")
 			}
 			if resident {
+				process.remember(req, e)
 				settled = true
 				return e, nil
 			}
@@ -727,6 +794,11 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		}
 	}
 	workerCanContinue := false
+	request.thread = in.Chat.SessionID
+	if bridge, _ := ctx.Value(chatSteerKey{}).(*chatSteerBridge); bridge != nil {
+		request.ApprovalPolicy = bridge.run.record.ApprovalPolicy
+	}
+	request.binding = sourceKey(jsonText([]any{binding, workspaceKey, request.System, request.Tools, request.Payload, request.ApprovalPolicy}))
 	complete, err := in.Chat.server.runPiGeneration(ctx, request, func(e piEvent) error {
 		switch e.Type {
 		case "workspace_tool":
@@ -1005,7 +1077,7 @@ func newPiRequest(c APIConnection, req completionRequest) (piRequest, string, in
 	if api == "google-generative-ai" {
 		modelID = geminiModelID(req.Model)
 	}
-	request := piRequest{Connection: c.pi, Version: 1, RunID: id(), Key: c.Key, Effort: "off", Payload: payload, Endpoint: endpoint.Base + path, Tools: []map[string]any{}}
+	request := piRequest{Connection: c.pi, RunID: id(), Key: c.Key, Effort: "off", Payload: payload, Endpoint: endpoint.Base + path, Tools: []map[string]any{}}
 	request.Model = map[string]any{"id": modelID, "name": req.Model, "api": api, "provider": "neoread-api", "baseUrl": endpoint.Base, "reasoning": false, "input": []string{"text", "image"}, "contextWindow": window, "maxTokens": min(8192, window/4), "cost": map[string]int{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "compat": map[string]any{"supportsStore": false, "supportsDeveloperRole": false, "supportsReasoningEffort": false, "maxTokensField": "max_tokens"}}
 	if c.pi != nil {
 		request.Model["provider"] = c.pi.Provider

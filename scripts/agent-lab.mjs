@@ -95,6 +95,21 @@ function stats(data) {
   const p = (q) => data[Math.ceil(q * data.length) - 1];
   return { n: data.length, p50: p(0.5), p95: p(0.95) };
 }
+for (const run of runs) {
+  const attempts = new Map();
+  for (const f of run.frames) {
+    if (!f.attempt) continue;
+    let row = attempts.get(f.attempt);
+    if (!row) {
+      row = { attempt: f.attempt, pid: f.pid, toPi: 0, fromPi: 0 };
+      attempts.set(f.attempt, row);
+    }
+    if (f.direction === "in") row.toPi += f.bytes;
+    else row.fromPi += f.bytes;
+    if (f.sync) row.sync = f.sync;
+  }
+  run.ipc = [...attempts.values()];
+}
 const summary = {};
 for (const name of new Set(runs.flatMap((r) => r.turns.map((t) => t.name)))) {
   const turns = runs.flatMap((r) => r.turns).filter((t) => t.name === name);

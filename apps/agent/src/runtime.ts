@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { RunDiagnostics } from "./run-diagnostics";
-import { connectionRuntime, type PiConnection } from "./connections";
+import { connectionRuntime } from "./connections";
 import {
   createAgentSession,
   type AgentSession,
@@ -38,31 +38,8 @@ import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generati
 import { Type } from "typebox";
 import { traceJSON, traceResult } from "./work-trace";
 
-export interface AgentRequest {
-  version: 1;
-  runId: string;
-  prompt: string;
-  mode?: "prompt" | "continue";
-  durableCheckpoints?: boolean;
-  workspace?: { directory: string; agentDir: string };
-  workTrace?: boolean;
-  disableRetry?: boolean;
-  system: string;
-  model: Model<Api>;
-  key: string;
-  connection?: PiConnection;
-  payload?: Record<string, unknown>;
-  endpoint?: string;
-  effort: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-  entries?: FileEntry[];
-  images?: ImageContent[];
-  tools: {
-    name: string;
-    description: string;
-    schema: Record<string, unknown>;
-  }[];
-}
-export type ToolResult = {
+import type { AgentRequest } from "./protocol";
+type ToolResult = {
   content: ({ type: "text"; text: string } | ImageContent)[];
   details: undefined;
 };
@@ -135,7 +112,12 @@ type RunBinding = {
   reportedCacheRead?: boolean;
   checkpointBarrier: Promise<void>;
   checkpointFailure?: Error;
-  beforeTool?: (abort?: AbortSignal) => Promise<void>;
+  beforeTool?: (
+    id: string,
+    name: string,
+    args: unknown,
+    abort?: AbortSignal,
+  ) => Promise<void>;
 };
 
 // Pi normalizes an absent cache count to zero. Check the original protocol
@@ -186,12 +168,14 @@ type AgentState = {
 // A Work process keeps its Pi session between runs, as an interactive pi does,
 // so extensions and MCP connections stay up. A run continues it while the
 // host's saved entries still end where the previous run left the session.
-let kept: AgentState | undefined;
+export interface WorkSlot {
+  kept?: AgentState;
+}
 
 /** Ends the kept Work session; its extensions close their MCP servers. */
-export async function closeKeptSession() {
-  const state = kept;
-  kept = undefined;
+export async function closeKeptSession(slot: WorkSlot) {
+  const state = slot.kept;
+  slot.kept = undefined;
   if (state) await disposeState(state);
 }
 
@@ -231,27 +215,11 @@ export async function runAgent(
   saveCheckpoint?: (checkpoint: AgentCheckpoint) => Promise<void>,
   diagnostics = new RunDiagnostics(),
   workDir = process.cwd(),
-  keep = false,
+  slot?: WorkSlot,
   steering?: AgentSteering,
+  approve?: (id: string, name: string, args: unknown) => Promise<void>,
 ) {
-  if (
-    input.version !== 1 ||
-    !input.runId ||
-    !input.model ||
-    (!input.prompt && input.mode !== "continue") ||
-    (input.mode !== undefined && !["prompt", "continue"].includes(input.mode))
-  )
-    throw new Error("不兼容的 Agent 请求");
   const model = input.model;
-  if (
-    ![
-      "openai-completions",
-      "openai-responses",
-      "anthropic-messages",
-      "google-generative-ai",
-    ].includes(model.api)
-  )
-    throw new Error("不支持的模型协议");
   const run: RunBinding = {
     input,
     emit,
@@ -261,21 +229,23 @@ export async function runAgent(
     checkpointBarrier: Promise.resolve(),
   };
   const reuse =
-    keep && input.workspace && input.mode !== "continue"
+    slot && input.workspace && input.mode !== "continue"
       ? reuseKey(input)
       : undefined;
   let state: AgentState;
+  const kept = slot?.kept;
   if (
+    slot &&
     kept &&
     reuse === kept.reuse &&
     kept.manager.getLeafId() === kept.leaf &&
     JSON.stringify(input.entries ?? []) === kept.entries
   ) {
     state = kept;
-    kept = undefined;
+    slot.kept = undefined;
     state.binding.run = run;
   } else {
-    await closeKeptSession();
+    if (slot) await closeKeptSession(slot);
     state = await createState(run, workDir);
   }
   const { session, manager } = state;
@@ -328,12 +298,17 @@ export async function runAgent(
       void session.abort();
     });
   };
-  run.beforeTool = async (abort?: AbortSignal) => {
+  run.beforeTool = async (id, name, args, abort) => {
     // Invalidate the saved position before executing anything that might have side effects.
     checkpoint(false);
     await run.checkpointBarrier;
     signal.throwIfAborted();
     abort?.throwIfAborted();
+    if (approve) {
+      await approve(id, name, args);
+      signal.throwIfAborted();
+      abort?.throwIfAborted();
+    }
   };
   const maxToolRounds = 255;
   let rounds = 0;
@@ -612,6 +587,7 @@ export async function runAgent(
     const entries = snapshot();
     // Redacted entries are authoritative; don't retain an unredacted session.
     if (
+      slot &&
       reuse &&
       !entries.some(
         (entry) =>
@@ -623,7 +599,7 @@ export async function runAgent(
       state.reuse = reuse;
       state.entries = JSON.stringify(entries);
       state.leaf = manager.getLeafId();
-      kept = state;
+      slot.kept = state;
     }
     return { text, entries };
   } catch (error) {
@@ -665,7 +641,7 @@ export async function runAgent(
     signal.removeEventListener("abort", stop);
     unsubscribe();
     state.binding.run = undefined;
-    if (kept !== state) await disposeState(state);
+    if (slot?.kept !== state) await disposeState(state);
   }
 }
 
@@ -830,7 +806,7 @@ async function createState(
       try {
         const beforeTool = currentRun().beforeTool;
         if (!beforeTool) throw new Error("运行尚未开始");
-        await beforeTool();
+        await beforeTool(event.toolCallId, event.toolName, event.input);
       } catch {
         return { block: true, reason: "工作区工具已取消或无法保存运行进度" };
       }
@@ -885,7 +861,7 @@ async function createState(
     execute: async (id, args, abort) => {
       const current = currentRun();
       if (!current.beforeTool) throw new Error("运行尚未开始");
-      await current.beforeTool(abort);
+      await current.beforeTool(id, tool.name, args, abort);
       return current.callTool(tool.name, args, abort, id);
     },
   }));

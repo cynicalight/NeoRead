@@ -228,6 +228,12 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	checkpoint := record.Checkpoint
 	record.Status, record.Error, record.FinishedAt = "running", "", ""
 	record.Resumable = false
+	for _, e := range record.Events {
+		if e.Event == "error" || e.Event == "done" {
+			e.Event = "attempt_end"
+		}
+		record.Prior = append(record.Prior, e)
+	}
 	record.Events = []chatRunEvent{}
 	record.ReadSourceScope = nil
 	if _, err := s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(record), record.ID, session.ID); err != nil {
