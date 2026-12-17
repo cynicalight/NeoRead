@@ -1,20 +1,41 @@
 /*
  * Scrollable content never ends in a hard cut. Toward an edge with more
  * content, the content fades out (mask on the viewport) and blurs
- * progressively (stacked backdrop blurs, strongest at the edge). Both scale
- * with the distance left to scroll, so at rest the first line is sharp.
+ * progressively (stacked backdrop blurs, strongest at the edge). Both ease
+ * in as soon as there is content past that edge; at rest the first line is
+ * sharp.
  *
  * One uniform blur layer shows a seam: its blur stops at the layer's border.
  * Each layer here covers an overlapping band and fades in and out, so the
  * blur strength steps up gradually toward the edge.
  */
+@property --scroll-edge-top {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --scroll-edge-bottom {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
 [data-slot="scroll-area"] {
   --scroll-fade: 24px;
-  --scroll-edge-top: 0;
-  --scroll-edge-bottom: 0;
+  transition:
+    --scroll-edge-top 150ms ease-out,
+    --scroll-edge-bottom 150ms ease-out;
+}
+/*
+ * Any content past an edge means that edge fades fully to transparent:
+ * a partial fade leaves the clip line visible. It eases in instead.
+ */
+[data-slot="scroll-area"][data-overflow-y-start] {
+  --scroll-edge-top: 1;
+}
+[data-slot="scroll-area"][data-overflow-y-end] {
+  --scroll-edge-bottom: 1;
 }
 [data-slot="scroll-area-viewport"] {
-  /* The fade is always full width; its strength follows the scroll distance. */
   --scroll-fade-mask: linear-gradient(
     to bottom,
     rgb(0 0 0 / calc(1 - var(--scroll-edge-top))),
@@ -30,13 +51,12 @@
   z-index: 1;
   right: 0;
   left: 0;
-  display: none;
   height: var(--scroll-fade);
   pointer-events: none;
 }
 [data-slot="scroll-area-edge"][data-edge="top"] {
-  top: 0;
   --toward-edge: to top;
+  top: 0;
   opacity: var(--scroll-edge-top);
 }
 [data-slot="scroll-area-edge"][data-edge="bottom"] {
@@ -44,11 +64,8 @@
   bottom: 0;
   opacity: var(--scroll-edge-bottom);
 }
-[data-slot="scroll-area"][data-overflow-y-start]
-  > [data-slot="scroll-area-edge"][data-edge="top"],
-[data-slot="scroll-area"][data-overflow-y-end]
-  > [data-slot="scroll-area-edge"][data-edge="bottom"] {
-  display: block;
+:root[data-reduced-motion="true"] [data-slot="scroll-area"] {
+  transition: none;
 }
 /*
  * Bands run toward the edge. Direction comes from a variable, not a flip:
