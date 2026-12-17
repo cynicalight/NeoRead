@@ -60,6 +60,7 @@ import {
 } from "./TranslationText";
 import { reflowBlockText, restoredSource, translatedText } from "./reflow";
 import { isSpeechParagraph, ParagraphButton } from "../speech/ParagraphButton";
+import { isSpeechFormula } from "../speech/text";
 import { reflowSourceSelection } from "./reflow-selection";
 import { flashReflowReference } from "./reflow-reference";
 import { copyText } from "../chat/clipboard";
@@ -374,7 +375,7 @@ export function PDFReadingView({
   );
   const speechPage: NonNullable<ReaderAdapter["getSpeechPage"]> = async (
     page,
-    skipMath,
+    skipMath = true,
     side = "source",
   ) => {
     if (side === "source" && !reflow)
@@ -382,12 +383,12 @@ export function PDFReadingView({
     if (side === "translation" && (nativeLanguage || mode === "source"))
       return [];
     return blocks.flatMap((block) => {
-      if (
-        block.page !== page ||
-        !isSpeechParagraph(block) ||
-        showsOriginal(block)
-      )
-        return [];
+      if (block.page !== page) return [];
+      if (isSpeechFormula(block))
+        return side === "source" && !skipMath && block.text.trim()
+          ? [{ blockId: block.id, text: block.text }]
+          : [];
+      if (!isSpeechParagraph(block) || showsOriginal(block)) return [];
       const translation = byId.get(block.id);
       const text =
         side === "translation"

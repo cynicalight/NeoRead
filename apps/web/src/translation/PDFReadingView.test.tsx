@@ -295,6 +295,57 @@ it("reads only the clicked side in parallel and reflow, without changing selecte
   expect(host.querySelector(".speech-paragraph")).toBeNull();
 });
 
+it.each(["source", "reflow"] as const)(
+  "respects skipMath only in the reflowed source queue in %s mode",
+  async (mode) => {
+    const block = (label: string, text: string): PDFBlock => ({
+      id: label,
+      page: 1,
+      label,
+      text,
+      bounds: { x: 0.1, y: 0.5, width: 0.3, height: 0.1 },
+    });
+    await renderView(
+      { ...defaultTheme, sourceReflow: true, showSpeechButtons: true },
+      [
+        block("display_formula", "E=mc^2"),
+        block("formula_number", "(1)"),
+        block("inline_formula", "x+y"),
+        { ...block("display_formula", ""), id: "blank" },
+        block("header", "Journal"),
+        block("text", "Next paragraph."),
+      ],
+    );
+    await act(async () => fixture.setReadingMode!(mode));
+    const reader = fixture.ready!;
+    const first = {
+      blockId: "p1-b1",
+      text: "First sentence. Second sentence.",
+    };
+    const last = { blockId: "text", text: "Next paragraph." };
+    expect(await reader.getSpeechPage!(1)).toEqual([first, last]);
+    expect(await reader.getSpeechPage!(1, true, "source")).toEqual([
+      first,
+      last,
+    ]);
+    expect(await reader.getSpeechPage!(1, false, "source")).toEqual([
+      first,
+      { blockId: "display_formula", text: "E=mc^2" },
+      { blockId: "formula_number", text: "(1)" },
+      { blockId: "inline_formula", text: "x+y" },
+      last,
+    ]);
+    expect(await reader.getSpeechPage!(1, false, "translation")).toEqual(
+      mode === "source" ? [] : [{ blockId: "p1-b1", text: "第一句。第二句。" }],
+    );
+    const buttons = host.querySelectorAll('[aria-label="朗读这段原文"]');
+    expect(buttons).toHaveLength(2);
+    expect(
+      host.querySelector('[data-label*="formula"] .speech-paragraph'),
+    ).toBeNull();
+  },
+);
+
 it.each(["ready", "retry"])("translation page playback: %s", async (mode) => {
   vi.stubGlobal("neoreadDesktop", { platform: "darwin" });
   await click("译文");

@@ -16,6 +16,7 @@ import { PDFAnnotationLayer } from "./pdf-annotations";
 import { PDFLinkPreview } from "./pdf-link-preview";
 import { PDFOCRText } from "./pdf-ocr-text";
 import { PDFSpeechButtons } from "./pdf-speech";
+import { isSpeechFormula } from "../speech/text";
 import { PDFTextLayerScale } from "./pdf-text-scale";
 import * as pdfjs from "pdfjs-dist";
 import {
@@ -419,10 +420,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
         .filter(
           (block) =>
             !isPDFPageDecoration(block) &&
-            (!skipMath ||
-              !["formula_number", "display_formula", "inline_formula"].includes(
-                block.label,
-              )),
+            (!skipMath || !isSpeechFormula(block)),
         )
         .map((block) => ({ blockId: block.id, text: block.text }));
     if (!this.pdf || this.disposed) return [];

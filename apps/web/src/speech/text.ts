@@ -1,4 +1,5 @@
 import type {
+  PDFBlock,
   PDFPassage,
   ReaderAdapter,
   ReaderSelection,
@@ -20,6 +21,12 @@ const equation =
   /(?<![\p{L}\p{N}])(?:[a-zA-Zα-ωΑ-Ω\u{1D400}-\u{1D7FF}](?:[_^][\w{}]+)?|\d+(?:\.\d+)?)(?:[ \t]*[=≈≠≤≥±×÷∝∈∑√∫^_][ \t]*(?:[a-zA-Zα-ωΑ-Ω\u{1D400}-\u{1D7FF}]+[²³⁰-⁹₀-₉]*|\d+(?:\.\d+)?))+(?![a-zA-Z])/gu;
 const symbols =
   /[\p{Co}\p{Cf}\p{So}\p{Sk}\uFFFC\uFFFD\uFE0F*†‡•※§¶∑∏∫√∞≈≠≤≥∝∈∂∇∅⊕⊗→←⇒↔∗∧∨\u{1D400}-\u{1D7FF}]+/gu;
+
+export function isSpeechFormula(block: PDFBlock) {
+  return ["formula_number", "display_formula", "inline_formula"].includes(
+    block.label,
+  );
+}
 
 export function speechSelection(selection: ReaderSelection) {
   if (readable.test(selection.text)) return selection.text;

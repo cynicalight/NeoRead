@@ -7,18 +7,14 @@ import {
   type ReaderEvents,
 } from "@neoread/core";
 import { t } from "../i18n";
+import { isSpeechFormula } from "./text";
 
 export function isSpeechParagraph(block: PDFBlock) {
   return (
     !block.image &&
     !isPDFPageDecoration(block) &&
-    ![
-      "formula_number",
-      "display_formula",
-      "inline_formula",
-      "image",
-      "table",
-    ].includes(block.label) &&
+    !isSpeechFormula(block) &&
+    !["image", "table"].includes(block.label) &&
     /[\p{L}\p{N}]/u.test(block.text)
   );
 }
