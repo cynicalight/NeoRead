@@ -149,12 +149,17 @@ function reportsCacheRead(raw: unknown) {
       cache_read_input_tokens?: number;
     };
     message?: { usage?: { cache_read_input_tokens?: number } };
-    response?: { usage?: { input_tokens_details?: { cached_tokens?: number } } };
+    response?: {
+      usage?: { input_tokens_details?: { cached_tokens?: number } };
+    };
     usageMetadata?: { cachedContentTokenCount?: number };
   };
-  const value = event?.usage?.prompt_tokens_details?.cached_tokens ??
-    event?.usage?.prompt_cache_hit_tokens ?? event?.usage?.cached_tokens ??
-    event?.usage?.cache_read_input_tokens ?? event?.message?.usage?.cache_read_input_tokens ??
+  const value =
+    event?.usage?.prompt_tokens_details?.cached_tokens ??
+    event?.usage?.prompt_cache_hit_tokens ??
+    event?.usage?.cached_tokens ??
+    event?.usage?.cache_read_input_tokens ??
+    event?.message?.usage?.cache_read_input_tokens ??
     event?.response?.usage?.input_tokens_details?.cached_tokens ??
     event?.usageMetadata?.cachedContentTokenCount;
   return typeof value === "number" && value >= 0;
@@ -501,7 +506,11 @@ export async function runAgent(
         });
     }
     if (event.type === "compaction_end" && event.result?.usage) {
-      emit({ type: "usage", model: model.id, usage: reportedUsage(run, event.result.usage) });
+      emit({
+        type: "usage",
+        model: model.id,
+        usage: reportedUsage(run, event.result.usage),
+      });
     }
     if (event.type === "compaction_start")
       emit({ type: "activity", message: "正在整理对话上下文" });
@@ -577,6 +586,13 @@ export async function runAgent(
       diagnostics.reasonCode === "agent_failed"
     )
       diagnostics.failure("missing_assistant");
+    if (
+      diagnostics.rejected ||
+      diagnostics.reasonCode === "provider_cancelled" ||
+      diagnostics.reasonCode === "incomplete_response" ||
+      diagnostics.reasonCode === "rate_limit"
+    )
+      throw new Error("模型未完成请求");
     if (!last || last.role !== "assistant" || last.stopReason !== "stop")
       throw new Error(
         last?.role === "assistant"
@@ -697,10 +713,18 @@ async function createState(
     ...(model.api === "openai-responses" && { maxRetries: 0 }),
     onProviderStreamEvent: async (event: unknown, currentModel: Model<Api>) => {
       current.diagnostics.provider(event);
+      if (
+        current.diagnostics.rejected ||
+        current.diagnostics.reasonCode === "provider_cancelled"
+      )
+        throw new Error("模型未完成请求");
       current.reportedCacheRead ||= reportsCacheRead(event);
       // NeoRead only accepts an explicit, matching Responses terminal status.
       if (model.api === "openai-responses") {
-        const value = event as { type?: string; response?: { status?: string } };
+        const value = event as {
+          type?: string;
+          response?: { status?: string };
+        };
         if (
           value.type === "response.completed" &&
           value.response?.status !== "completed"

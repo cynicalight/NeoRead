@@ -294,6 +294,9 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 				return piEvent{}, err
 			}
 		case "complete":
+			if e.Diagnostics != nil {
+				e.Diagnostics.logUnknown(ctx, runID)
+			}
 			if operation == "start" && (strings.TrimSpace(e.Text) == "" || len(e.Entries) == 0 || !json.Valid(e.Entries)) {
 				return piEvent{}, reject("invalid_completion", "pi 未返回完整回答和会话状态")
 			}
@@ -318,8 +321,11 @@ func exchangePiOperation(ctx context.Context, root, operation, runID string, req
 				return piEvent{}, err
 			}
 			settled = resident
-			if failure.ReasonCode == string(ErrorContent) || e.ErrorCode == ErrorContent {
-				return piEvent{}, generationError(ErrorContent, "由于安全问题模型拒绝回答")
+			if e.ErrorCode == ErrorContent {
+				return piEvent{}, providerStop("content_filter")
+			}
+			if err := failure.outcome(); err != nil && (e.ErrorCode == "" || errorKind(err) == ErrorContent || errorKind(err) == ErrorRefusal) {
+				return piEvent{}, err
 			}
 			switch e.ErrorCode {
 			case ErrorAuthentication, ErrorPermission:
@@ -950,7 +956,7 @@ func (s *Server) streamPiPrompt(ctx context.Context, c APIConnection, req comple
 			}
 			published.WriteString(e.Text)
 			if emit != nil {
-				return emit(ProviderEvent{Text: e.Text})
+				return emit(ProviderEvent{Text: e.Text, awaitCompletion: request.Model["api"] == "openai-responses"})
 			}
 		case "reasoning":
 			reasoning.WriteString(e.Text)

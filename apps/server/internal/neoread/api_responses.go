@@ -54,8 +54,8 @@ func openResponses(ctx context.Context, c APIConnection, payload map[string]any)
 	if media != "text/event-stream" {
 		defer response.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-		if hasAPIError(b) {
-			return nil, providerFailure(ctx, c, response.StatusCode, response.Header, b, "http")
+		if failure := jsonGenerationFailure(ctx, c, b); failure != nil {
+			return nil, failure
 		}
 		return nil, generationError(ErrorProtocol, "Responses API 未返回 SSE 流")
 	}
@@ -77,6 +77,51 @@ type responsesUsage struct {
 	} `json:"output_tokens_details"`
 }
 
+type responseFrame struct {
+	Type     string          `json:"type"`
+	Delta    json.RawMessage `json:"delta"`
+	Error    json.RawMessage `json:"error"`
+	Response responseState   `json:"response"`
+	Part     responsePart    `json:"part"`
+	Item     struct {
+		responseItem
+		CallID    string `json:"call_id"`
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"item"`
+}
+
+func (v *responseFrame) decode(ctx context.Context, c APIConnection, data string) (string, error) {
+	if !utf8.ValidString(data) || json.Unmarshal([]byte(data), v) != nil {
+		return "", generationError(ErrorProtocol, "Responses API 流事件无效")
+	}
+	observeProviderEvent(ctx, v.Type, v.Response.Status, false)
+	if len(v.Error) > 0 && string(v.Error) != "null" {
+		return "", providerFailure(ctx, c, 200, nil, []byte(data), "stream")
+	}
+	switch v.Type {
+	case "response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+		var delta string
+		if json.Unmarshal(v.Delta, &delta) != nil {
+			return "", generationError(ErrorProtocol, "Responses API 流事件无效")
+		}
+		return delta, nil
+	case "error", "response.failed", "response.incomplete", "response.completed", "response.cancelled":
+		return "", v.Response.failure(ctx, c, v.Type, []byte(data))
+	case "response.content_part.added", "response.content_part.done":
+		if v.Part.Type == "refusal" {
+			return "", providerStop("refusal")
+		}
+	case "response.output_item.added", "response.output_item.done":
+		if v.Item.refused() {
+			return "", providerStop("refusal")
+		}
+	case "response.refusal.delta", "response.refusal.done":
+		return "", providerStop("refusal")
+	}
+	return "", nil
+}
+
 func readResponsesStream(ctx context.Context, r io.Reader, c APIConnection, emit func(ProviderEvent) error) (GenerateResult, error) {
 	var text strings.Builder
 	add := func(part string, reasoning bool) error {
@@ -84,7 +129,7 @@ func readResponsesStream(ctx context.Context, r io.Reader, c APIConnection, emit
 			text.WriteString(part)
 		}
 		if emit != nil && part != "" {
-			event := ProviderEvent{Text: part}
+			event := ProviderEvent{Text: part, awaitCompletion: true}
 			if reasoning {
 				event = ProviderEvent{Reasoning: part}
 			}
@@ -94,36 +139,19 @@ func readResponsesStream(ctx context.Context, r io.Reader, c APIConnection, emit
 	}
 	invalid := func() error { return generationError(ErrorProtocol, "Responses API 流无效或未完成") }
 	err := consumeCompletionFrames(ctx, r, func(data string) (bool, error) {
-		var v struct {
-			Type     string          `json:"type"`
-			Delta    string          `json:"delta"`
-			Error    json.RawMessage `json:"error"`
-			Response struct {
-				Status string          `json:"status"`
-				Model  string          `json:"model"`
-				Usage  *responsesUsage `json:"usage"`
-			} `json:"response"`
-		}
-		if !utf8.ValidString(data) || json.Unmarshal([]byte(data), &v) != nil {
-			return false, invalid()
-		}
-		if len(v.Error) > 0 && string(v.Error) != "null" {
-			return false, providerFailure(ctx, c, 200, nil, []byte(data), "stream")
+		var v responseFrame
+		delta, err := v.decode(ctx, c, data)
+		if err != nil {
+			return false, err
 		}
 		switch v.Type {
 		case "response.output_text.delta":
-			return false, add(v.Delta, false)
+			return false, add(delta, false)
 		case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
-			return false, add(v.Delta, true)
-		case "response.refusal.delta":
-			return false, generationError(ErrorContent, "API 拒绝回答")
+			return false, add(delta, true)
+
 		case "response.output_item.added":
-			var item struct {
-				Item struct {
-					Type string `json:"type"`
-				} `json:"item"`
-			}
-			if json.Unmarshal([]byte(data), &item) == nil && item.Item.Type == "function_call" {
+			if v.Item.Type == "function_call" {
 				return false, generationError(ErrorCapability, "API 返回了不支持的工具调用")
 			}
 		case "response.completed":
@@ -136,10 +164,7 @@ func readResponsesStream(ctx context.Context, r io.Reader, c APIConnection, emit
 				}
 			}
 			return true, nil
-		case "response.incomplete":
-			return false, generationError(ErrorLimit, "API 回答达到输出限制")
-		case "response.failed", "error":
-			return false, providerFailure(ctx, c, 200, nil, []byte(data), "stream")
+
 		}
 		return false, nil
 	})

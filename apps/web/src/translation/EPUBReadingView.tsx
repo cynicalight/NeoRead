@@ -71,6 +71,7 @@ import { epubOrderKey } from "../readers/card-blocks";
 import { availableReadingModes, type ReadingMode } from "./reading-mode";
 import { ReadingModeTabs } from "./ReadingModeTabs";
 import { t } from "../i18n";
+import { translationDetail } from "./failure";
 /** Scroll settling after a pinned jump or click does not move the anchor. */
 const pinHold = 800;
 /** Only what locates the chapter; offsets would refetch on every scroll. */
@@ -1265,7 +1266,7 @@ export function EPUBReadingView({
               processing?.status === "waiting" ||
               processing?.status === "failed") && (
               <div className="translation-warning">
-                {streamError || processing?.detail}
+                {streamError || translationDetail(processing?.detail)}
                 {processing?.status === "failed" && (
                   <Button
                     size="sm"

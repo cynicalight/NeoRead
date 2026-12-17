@@ -25,7 +25,7 @@ func TestAnthropicStreamBoundaries(t *testing.T) {
 		{"missing-stop", strings.ReplaceAll(wire, "data: {\"type\":\"message_stop\"}\n\n", ""), ErrorProtocol},
 		{"missing-reason", strings.ReplaceAll(wire, "\"end_turn\"", "null"), ErrorProtocol},
 		{"empty", anthropicTestWire(""), ErrorProtocol},
-		{"length", strings.ReplaceAll(wire, "end_turn", "max_tokens"), ErrorLimit},
+		{"length", strings.ReplaceAll(wire, "end_turn", "max_tokens"), ErrorOutput},
 		{"tool", strings.ReplaceAll(wire, "end_turn", "tool_use"), ErrorCapability},
 		{"error-after-output", strings.ReplaceAll(wire, "data: {\"type\":\"message_stop\"}", "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"private\"}}"), ErrorUpstream},
 		{"text-without-start", strings.ReplaceAll(wire, "\"index\":0,\"delta\"", "\"index\":1,\"delta\""), ErrorProtocol},

@@ -1,4 +1,5 @@
 import { t } from "./i18n";
+import { translationDetail } from "./translation/failure";
 import { useEffect, useRef, useState } from "react";
 import { Check, ImageIcon, ScanLine, RefreshCw, Languages } from "lucide-react";
 import type { Processing } from "@neoread/core";
@@ -291,9 +292,9 @@ export function CoverProcessing({
         unavailable
           ? t("暂时无法同步进度")
           : [
-              job.detail,
+              translationDetail(job.detail),
               job.warning,
-              job.translating?.detail,
+              translationDetail(job.translating?.detail),
               job.translating?.warning,
             ]
               .filter(Boolean)
@@ -319,7 +320,9 @@ export function CoverProcessing({
             data-active={!unavailable && !leaving && stage.active}
             data-done={stage.done || undefined}
             title={
-              stage.key === "translating" ? job.translating?.detail : job.detail
+              stage.key === "translating"
+                ? translationDetail(job.translating?.detail)
+                : job.detail
             }
           >
             <div className="processing-step-heading" role="status">

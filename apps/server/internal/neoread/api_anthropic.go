@@ -40,8 +40,8 @@ func requestAnthropic(ctx context.Context, c APIConnection, payload map[string]a
 	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if media != "text/event-stream" {
 		b, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-		if hasAPIError(b) {
-			return GenerateResult{}, providerFailure(ctx, c, response.StatusCode, response.Header, b, "http")
+		if failure := jsonGenerationFailure(ctx, c, b); failure != nil {
+			return GenerateResult{}, failure
 		}
 		return GenerateResult{}, generationError(ErrorProtocol, "Messages API 未返回 SSE 流")
 	}
@@ -130,9 +130,12 @@ func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit
 				Thinking string `json:"thinking"`
 			} `json:"content_block"`
 			Delta struct {
-				Type     string `json:"type"`
-				Text     string `json:"text"`
-				Reason   string `json:"stop_reason"`
+				Type    string `json:"type"`
+				Text    string `json:"text"`
+				Reason  string `json:"stop_reason"`
+				Details struct {
+					Category string `json:"category"`
+				} `json:"stop_details"`
 				Thinking string `json:"thinking"`
 			} `json:"delta"`
 			Usage anthropicUsage `json:"usage"`
@@ -140,6 +143,7 @@ func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit
 		if !utf8.ValidString(data) || json.Unmarshal([]byte(data), &e) != nil {
 			return false, protocol()
 		}
+		observeProviderEvent(ctx, e.Type, "", false)
 		if e.Type == "error" {
 			return false, providerFailure(ctx, c, 200, nil, []byte(data), "stream")
 		}
@@ -209,10 +213,11 @@ func readAnthropicStream(ctx context.Context, r io.Reader, c APIConnection, emit
 			switch e.Delta.Reason {
 			case "end_turn", "stop_sequence":
 				finished = true
-			case "max_tokens":
-				return false, generationError(ErrorLimit, "API 回答达到输出限制")
-			case "refusal":
-				return false, generationError(ErrorContent, "API 拒绝回答")
+			case "max_tokens", "refusal":
+				if e.Delta.Reason == "refusal" && e.Delta.Details.Category == "cyber" {
+					return false, providerStop("content_filter")
+				}
+				return false, providerStop(e.Delta.Reason)
 			case "tool_use":
 				return false, generationError(ErrorCapability, "API 返回了不支持的工具调用")
 			default:
