@@ -22,6 +22,8 @@
     "build:processor": "pnpm --filter @neoread/processor build",
     "package": "node scripts/package.mjs",
     "package:dir": "node scripts/package.mjs --dir",
+    "agent:test": "node scripts/agent-lab.mjs test",
+    "agent:bench": "node scripts/agent-lab.mjs bench",
     "build:agent": "pnpm --filter @neoread/agent build"
   },
   "devDependencies": {

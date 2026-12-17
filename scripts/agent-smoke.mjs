@@ -3,6 +3,14 @@ import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+const file = process.argv[3];
+const scenario = file
+  ? JSON.parse(readFileSync(file === "-" ? 0 : file, "utf8"))
+  : {};
+const home = mkdtempSync(join(tmpdir(), "agent-protocol-"));
 
 const worker =
   process.argv[2] || fileURLToPath(new URL("./dist/main.mjs", import.meta.url));
@@ -38,7 +46,13 @@ const upstream = createServer(async (req, res) => {
 });
 await new Promise((resolve) => upstream.listen(0, "127.0.0.1", resolve));
 const child = spawn(process.execPath, [worker], {
-  env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+  cwd: home,
+  env: {
+    PATH: process.env.PATH,
+    HOME: home,
+    USERPROFILE: home,
+    ELECTRON_RUN_AS_NODE: "1",
+  },
   stdio: ["pipe", "pipe", "inherit"],
 });
 const timeout = setTimeout(() => child.kill(), 20_000);
@@ -46,6 +60,7 @@ const events = [];
 createInterface({ input: child.stdout }).on("line", (line) => {
   const event = JSON.parse(line);
   events.push(event);
+  if (file) console.log(line);
   if (event.type === "tool")
     child.stdin.write(
       JSON.stringify({
@@ -59,7 +74,7 @@ createInterface({ input: child.stdout }).on("line", (line) => {
 const input = {
   version: 1,
   runId: "smoke",
-  prompt: "Read once",
+  prompt: scenario.prompt ?? "Read once",
   system: "Use only read_passage",
   key: "",
   effort: "off",
@@ -97,10 +112,11 @@ try {
   assert.equal(calls, 2);
   assert.equal(events.at(-1)?.text, "neoread-smoke complete");
   assert.ok(events.at(-1)?.entries?.length);
-  console.log("pi worker smoke passed");
+  if (!file) console.log("pi worker smoke passed");
 } finally {
   clearTimeout(timeout);
   upstream.close();
   upstream.closeAllConnections();
   child.kill();
+  rmSync(home, { recursive: true, force: true });
 }
