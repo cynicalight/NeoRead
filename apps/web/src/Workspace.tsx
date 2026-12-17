@@ -241,7 +241,8 @@ export function Workspace({
       current.side === next.side &&
       current.blockId === next.blockId &&
       current.sentence === next.sentence &&
-      current.skipMath === next.skipMath
+      current.skipMath === next.skipMath &&
+      current.layoutRevision === next.layoutRevision
     )
       return;
     state.setTheme({

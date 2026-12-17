@@ -127,12 +127,17 @@ function normalizeSpeechProgress(
       : undefined;
   const skipMath =
     typeof value.skipMath === "boolean" ? value.skipMath : undefined;
+  const layoutRevision =
+    typeof value.layoutRevision === "string" && value.layoutRevision.length > 0
+      ? value.layoutRevision
+      : undefined;
   return {
     page: value.page,
     side: value.side,
     ...(blockId ? { blockId } : {}),
     ...(sentence ? { sentence } : {}),
     ...(skipMath !== undefined ? { skipMath } : {}),
+    ...(layoutRevision ? { layoutRevision } : {}),
   };
 }
 
@@ -157,7 +162,8 @@ function sameProgress(
     first.side === second.side &&
     first.blockId === second.blockId &&
     first.sentence === second.sentence &&
-    first.skipMath === second.skipMath
+    first.skipMath === second.skipMath &&
+    first.layoutRevision === second.layoutRevision
   );
 }
 
@@ -444,6 +450,7 @@ export function ReadAloud({
                 : {}),
               ...(next.part.sentence ? { sentence: next.part.sentence } : {}),
               skipMath,
+              ...(layoutRevision ? { layoutRevision } : {}),
             };
             if (!sameProgress(lastSavedProgress.current, progressUpdate)) {
               lastSavedProgress.current = progressUpdate;
@@ -609,12 +616,23 @@ export function ReadAloud({
     normalizedProgress && (!pageCount || normalizedProgress.page <= pageCount)
       ? normalizedProgress
       : undefined;
+  const currentLayoutRevision = layoutRevision || undefined;
+  const layoutMatches =
+    !resumable ||
+    resumable.layoutRevision === currentLayoutRevision ||
+    (resumable.blockId === undefined && resumable.layoutRevision === undefined);
+  const resumeBlockId = layoutMatches ? resumable?.blockId : undefined;
+  const resumeSentence =
+    layoutMatches &&
+    (resumable?.skipMath === undefined || resumable.skipMath === skipMath)
+      ? resumable?.sentence
+      : undefined;
   const hasDistinctResume =
     !!resumable &&
     (resumable.page !== page ||
       resumable.side !== defaultSide ||
-      resumable.blockId !== undefined ||
-      (resumable.sentence ?? 0) > 0);
+      resumeBlockId !== undefined ||
+      (resumeSentence ?? 0) > 0);
   const resumeLabel = hasDistinctResume
     ? resumable.side === "translation"
       ? t("继续第 {{page}} 页译文", { page: resumable.page })
@@ -745,12 +763,8 @@ export function ReadAloud({
                     start(config, {
                       page: resumable.page,
                       side: resumable.side,
-                      blockId: resumable.blockId,
-                      sentence:
-                        resumable.skipMath === undefined ||
-                        resumable.skipMath === skipMath
-                          ? resumable.sentence
-                          : undefined,
+                      blockId: resumeBlockId,
+                      sentence: resumeSentence,
                       fallbackToPage: true,
                     })
                   }

@@ -434,6 +434,8 @@ export interface SpeechProgress {
   sentence?: number;
   /** Whether formula/symbol filtering was active when `sentence` was recorded. */
   skipMath?: boolean;
+  /** Layout revision when `blockId`/`sentence` was recorded; mismatch restarts at the page start. */
+  layoutRevision?: string;
 }
 
 export interface ReaderTheme {

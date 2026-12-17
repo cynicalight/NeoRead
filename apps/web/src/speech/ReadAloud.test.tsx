@@ -1484,3 +1484,89 @@ it("resumes unparsed page sentences after parsing, handles mixed blocks, and hid
   await click("朗读");
   expect(host.querySelector('[aria-label="继续第 99 页原文"]')).toBeNull();
 });
+
+it("binds saved progress to layoutRevision and restarts at page start when re-parsed IDs are reused", async () => {
+  const clips = mockClips();
+  const onProgressChange = vi.fn();
+  const oldReader = {
+    getSpeechPage: async (page: number) =>
+      page === 2
+        ? [
+            { blockId: "p2-b1", text: "旧首段。" },
+            { blockId: "p2-b2", text: "旧二段首句。旧二段次句。" },
+          ]
+        : [{ blockId: "p1-b1", text: "第一页。" }],
+    getPageCount: () => 2,
+    getLocation: () => ({ type: "pdf", page: 2 }),
+    goTo: vi.fn(async () => {}),
+  } as unknown as ReaderAdapter;
+
+  await renderDock({
+    reader: oldReader,
+    page: 2,
+    layoutRevision: "rev-1",
+    onProgressChange,
+  });
+  await click("朗读");
+  await click("从第 2 页连续朗读原文");
+  await act(async () => clips[0].onended!());
+  await act(async () => clips[1].onended!());
+  const saved = {
+    page: 2,
+    side: "source" as const,
+    blockId: "p2-b2",
+    sentence: 1,
+    skipMath: true,
+    layoutRevision: "rev-1",
+  };
+  expect(onProgressChange).toHaveBeenLastCalledWith(saved);
+
+  // Same layoutRevision still resumes at the saved block and sentence.
+  await click("退出朗读模式");
+  vi.mocked(api.synthesizeSpeech).mockClear();
+  await renderDock({
+    reader: oldReader,
+    page: 1,
+    layoutRevision: "rev-1",
+    progress: saved,
+  });
+  await click("朗读");
+  await click("继续第 2 页原文");
+  expect(callsToSpeech()[0][0].text).toBe("旧二段次句。");
+
+  // Re-parsed PDF merges earlier paragraphs and reuses p2-b2 for a different paragraph.
+  await click("退出朗读模式");
+  vi.mocked(api.synthesizeSpeech).mockClear();
+  const reparsedReader = {
+    getSpeechPage: async (page: number) =>
+      page === 2
+        ? [
+            { blockId: "p2-b1", text: "新首段。" },
+            { blockId: "p2-b2", text: "新二段首句。新二段次句。" },
+          ]
+        : [{ blockId: "p1-b1", text: "第一页。" }],
+    getPageCount: () => 2,
+    getLocation: () => ({ type: "pdf", page: 1 }),
+    goTo: vi.fn(async () => {}),
+  } as unknown as ReaderAdapter;
+  await renderDock({
+    reader: reparsedReader,
+    page: 1,
+    layoutRevision: "rev-2",
+    progress: saved,
+  });
+  await click("朗读");
+  await click("继续第 2 页原文");
+  expect(callsToSpeech()[0][0].text).toBe("新首段。");
+
+  // On the same page with mismatched layoutRevision, don't show a duplicate resume button.
+  await click("退出朗读模式");
+  await renderDock({
+    reader: reparsedReader,
+    page: 2,
+    layoutRevision: "rev-2",
+    progress: saved,
+  });
+  await click("朗读");
+  expect(host.querySelector('[aria-label="继续第 2 页原文"]')).toBeNull();
+});
