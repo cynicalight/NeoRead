@@ -31,3 +31,18 @@ Go 保留 SQLite 会话、运行记录、检查点、权限和凭据的最终决
 `readyMs` 是启动至握手，冷轮时间不包含它。`firstTextMs` 是 Pi 首个非空正文增量，`firstUsableMs` 是 SQLite 提交后的首条完成通知（划词为 HTTP 返回），`totalMs` 到翻译处理结束；混跑另记 Chat 的 SSE 首文。模块名来自 Node 加载钩子；`translationEntries` 不计 Chat。RSS 是 Go 宿主和后代实测和，采样间隔 30 ms，末轮后 250 ms 取空闲值。IPC 含换行不含握手。短小夹具吞吐不是远端速度或 token 节约。
 
 翻译只发送当次输入；自配 API 的翻译不加载 coding-agent。使用 Pi 账号时由 SDK 按需加载连接凭据和刷新逻辑，不创建 AgentSession；首次聊天也会按需加载完整模块，因此 ready 后第一次混跑可能明显变慢。
+
+## 正式无头命令
+
+`pnpm -s agent:run` 在仓库根构建并运行独立 Go 宿主和打包的 Pi Server，不启动桌面版或 Web，也不连接已运行的桌面书库。每次新建临时 SQLite，退出即回收。要留下本次结果，在运行前指定 `--library-out ./新的目录`，目录必须尚不存在；保存的原件和对话请自行妥善保管。显式选择的工作区不会被删除。
+
+自配 API 的无密钥本地服务示例：
+
+```sh
+pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --protocol openai --model '<模型ID>' --api-tools --permission read-only --workspace ./test-workspace --prompt '列出当前工作区的文件'
+```
+
+- 仅填写支持流式文本与工具的模型，`--api-tools` 是用户声明，不是测试通过记录，不发送付费能力探测。协议可选 openai、responses、anthropic、gemini。远程服务须用 HTTPS。需要 Key 时加 `--api-key-stdin`，在终端隐藏输入或从专用私有管道传入一行并结束输入。不要将密钥写入参数、提示、工作区、环境变量或日志。Go 持有密钥，Pi 只拿到本轮本机转发权限。
+- 默认 `--permission read-only`，未选目录时使用新的空目录。`workspace-write` 是受限写入，`workspace-native` 和 `full-access` 都是完全系统权限，可运行命令和扩展，**不是沙箱**。只对可信工作区使用。非只读必须指定 `--workspace`；原生权限需要终端单独确认真实目录。自配 API 非交互运行须另传 `--confirm-workspace` 和工作区的规范绝对路径。`--library` 默认 papers，也可指定 books 或 papers,books。
+- `--approval each` 让每次工具执行等待确认，非交互、超时或拒绝不放行；默认使用所选权限的正常产品策略。按 Ctrl+C 取消。仅提交一个问题，不盲重发；工具续轮仍可能产生费用，失败或取消不会撤销已发生的外部操作。
+- stdout 为 JSONL：started、status、draft、delta、tool、approval 等，最终 done 含已保存正文、用量（未知为 null）、耗时及书库文档清单，失败输出 error 并非零退出。工具事件按 ID 更新，running 不是重复执行。使用 `pnpm -s` 防止包管理器提示混入输出。不要将 stdout 当成可公开的诊断日志。
