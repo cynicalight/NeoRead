@@ -182,7 +182,7 @@ func startPiWorkerProcess(ctx context.Context, root string, workspace *piWorkspa
 			slog.Warn("pi.worker.process_group_failed", "pid", cmd.Process.Pid)
 			return nil, generationError(ErrorConfiguration, "无法隔离 Work 进程组")
 		}
-		process.frames = newPiOutputReader(process.output)
+		process.frames = newPiProcessReader(child, process.output, slices.Contains(args, "--resident"))
 		exited := make(chan error, 1)
 		process.exited = exited
 		go func() {
@@ -198,7 +198,7 @@ func startPiWorkerProcess(ctx context.Context, root string, workspace *piWorkspa
 			exited <- err
 		}()
 	} else {
-		process.frames = newPiOutputReader(process.output)
+		process.frames = newPiProcessReader(child, process.output, slices.Contains(args, "--resident"))
 	}
 	started = true
 	return process, nil

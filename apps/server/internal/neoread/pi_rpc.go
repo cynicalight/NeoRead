@@ -52,11 +52,6 @@ type piWrite struct {
 	frame piFrame
 	done  chan error
 }
-type piInbox struct {
-	piRoute
-	events chan piEvent
-	failed chan struct{}
-}
 
 func (p *piWorkerProcess) initialize(ctx context.Context, resident bool) error {
 	key := id()
@@ -132,7 +127,8 @@ func (p *piWorkerProcess) send(ctx context.Context, frame piFrame) error {
 	}
 }
 func (p *piWorkerProcess) subscribe(route piRoute) *piInbox {
-	inbox := &piInbox{piRoute: route, events: make(chan piEvent, 256), failed: make(chan struct{})}
+	inbox := &piInbox{piRoute: route, ready: make(chan struct{}, 1), closed: make(chan struct{})}
+	inbox.stop = context.AfterFunc(p.ctx, inbox.close)
 	p.rpc.mu.Lock()
 	p.rpc.routes[route.Attempt] = inbox
 	p.rpc.mu.Unlock()
@@ -140,8 +136,14 @@ func (p *piWorkerProcess) subscribe(route piRoute) *piInbox {
 }
 func (p *piWorkerProcess) detach(route piRoute, settled bool) {
 	p.rpc.mu.Lock()
+	inbox := p.rpc.routes[route.Attempt]
 	delete(p.rpc.routes, route.Attempt)
 	p.rpc.mu.Unlock()
+	if inbox.stop() {
+		inbox.close()
+	} else {
+		<-inbox.closed
+	}
 	if !settled {
 		ctx, cancel := context.WithTimeout(p.ctx, 2*time.Second)
 		defer cancel()
@@ -213,15 +215,10 @@ func (p *piWorkerProcess) dispatch() {
 		}
 		p.rpc.mu.Lock()
 		inbox := p.rpc.routes[e.Attempt]
-		if inbox != nil {
-			select {
-			case inbox.events <- e:
-			default:
-				delete(p.rpc.routes, e.Attempt)
-				close(inbox.failed)
-			}
-		}
 		p.rpc.mu.Unlock()
+		if inbox != nil {
+			inbox.push(e, line)
+		}
 	}
 }
 func (p *piWorkerProcess) next(ctx context.Context, inbox *piInbox) (piEvent, error) {
@@ -235,15 +232,23 @@ func (p *piWorkerProcess) next(ctx context.Context, inbox *piInbox) (piEvent, er
 		}
 		return decodePiFrame(line)
 	}
-	select {
-	case <-ctx.Done():
-		return piEvent{}, ctx.Err()
-	case <-p.ctx.Done():
-		return piEvent{}, io.ErrUnexpectedEOF
-	case <-inbox.failed:
-		return piEvent{}, io.ErrShortBuffer
-	case e := <-inbox.events:
-		return e, nil
+	for {
+		if err := ctx.Err(); err != nil {
+			return piEvent{}, err
+		}
+		if p.ctx.Err() != nil {
+			return piEvent{}, io.ErrUnexpectedEOF
+		}
+		if e, ok, err := inbox.pop(); ok || err != nil {
+			return e, err
+		}
+		select {
+		case <-ctx.Done():
+			return piEvent{}, ctx.Err()
+		case <-p.ctx.Done():
+			return piEvent{}, io.ErrUnexpectedEOF
+		case <-inbox.ready:
+		}
 	}
 }
 

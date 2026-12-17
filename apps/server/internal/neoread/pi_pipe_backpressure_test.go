@@ -128,7 +128,7 @@ func TestPiOutputReaderPreservesQueuedFramesAndEOF(t *testing.T) {
 	for i := 0; i < 1000; i++ {
 		fmt.Fprintf(&source, "%d\n", i)
 	}
-	r := newPiOutputReader(strings.NewReader(source.String()))
+	r := newPiProcessReader(t.Context(), strings.NewReader(source.String()), false)
 	<-r.done // The producer must drain even before the consumer starts reading.
 	for i := 0; i < 1000; i++ {
 		line, err := r.next(t.Context())
@@ -143,7 +143,7 @@ func TestPiOutputReaderPreservesQueuedFramesAndEOF(t *testing.T) {
 
 func TestPiOutputReaderCancellationUnblocksWait(t *testing.T) {
 	reader, writer := io.Pipe()
-	r := newPiOutputReader(reader)
+	r := newPiProcessReader(t.Context(), reader, false)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := r.next(ctx); err != context.Canceled {
