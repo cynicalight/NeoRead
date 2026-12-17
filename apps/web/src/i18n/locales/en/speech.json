@@ -54,6 +54,8 @@
   "朗读选中内容": "Read selection aloud",
   "从第 {{page}} 页连续朗读原文": "Read original from page {{page}}",
   "从第 {{page}} 页连续朗读译文": "Read translation from page {{page}}",
+  "继续第 {{page}} 页原文": "Resume original at page {{page}}",
+  "继续第 {{page}} 页译文": "Resume translation at page {{page}}",
   "没有可朗读的译文，请等待翻译完成或切换到原文。": "No readable translation. Wait for the translation or switch to the original.",
   "请先选中要朗读的文字。": "Select some text to read aloud.",
   "朗读会向所选服务逐句发送文字，并预取下一句。": "Playback sends text to the provider one sentence at a time and preloads the next one.",

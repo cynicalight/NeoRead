@@ -1077,3 +1077,410 @@ it("only lists returned models and clears the notice after choosing one", async 
   expect(document.body.textContent).not.toContain("未在本次服务列表中");
   expect(document.body.textContent).toContain("服务列表");
 });
+
+it("keeps open read-aloud settings when the PDF reader first becomes ready, but closes when replaced", async () => {
+  const freshHost = document.createElement("div");
+  document.body.append(freshHost);
+  const freshRoot = createRoot(freshHost);
+  const freshHandle = createRef<ReadAloudHandle>();
+  const firstReader = {
+    getSpeechPage: async () => [{ text: "第一句。" }],
+    getPageCount: () => 1,
+  } as unknown as ReaderAdapter;
+  const secondReader = {
+    getSpeechPage: async () => [{ text: "第二句。" }],
+    getPageCount: () => 1,
+  } as unknown as ReaderAdapter;
+  try {
+    await act(async () =>
+      freshRoot.render(
+        <ReadAloud ref={freshHandle} pdf page={1} highlight reader={undefined} />,
+      ),
+    );
+    const toggle = freshHost.querySelector<HTMLButtonElement>(
+      '[aria-label="朗读"]',
+    )!;
+    await act(async () => toggle.click());
+    const settingsButton = freshHost.querySelector<HTMLButtonElement>(
+      '[aria-label="朗读设置"]',
+    )!;
+    await act(async () => settingsButton.click());
+    await editInput(voiceField, "unsaved-voice");
+    expect(inputValue(voiceField)).toBe("unsaved-voice");
+
+    await act(async () =>
+      freshRoot.render(
+        <ReadAloud
+          ref={freshHandle}
+          pdf
+          page={1}
+          highlight
+          reader={firstReader}
+        />,
+      ),
+    );
+    expect(inputValue(voiceField)).toBe("unsaved-voice");
+
+    await act(async () =>
+      freshRoot.render(
+        <ReadAloud
+          ref={freshHandle}
+          pdf
+          page={1}
+          highlight
+          reader={secondReader}
+        />,
+      ),
+    );
+    expect(freshHost.querySelector(".speech-controls")).toBeNull();
+  } finally {
+    await act(async () => freshRoot.unmount());
+    freshHost.remove();
+  }
+});
+
+it("pauses without closing when the tab becomes inactive and resumes on return", async () => {
+  const clips = mockClips();
+  const reader = {
+    getSpeechPage: async () => [{ blockId: "b1", text: "第一句。第二句。" }],
+    getPageCount: () => 1,
+    getLocation: () => ({ type: "pdf", page: 1 }),
+  } as unknown as ReaderAdapter;
+  await renderDock({ active: true, reader, page: 1 });
+  await click("朗读");
+  await click("从第 1 页连续朗读原文");
+  expect(clips[0].paused).toBe(false);
+
+  await renderDock({ active: false, reader, page: 1 });
+  expect(clips[0].paused).toBe(true);
+  expect(host.querySelector(".speech-controls")).not.toBeNull();
+  expect(await space()).toBe(false);
+  expect(clips[0].paused).toBe(true);
+
+  await renderDock({ active: true, reader, page: 1 });
+  expect(await space()).toBe(true);
+  expect(clips[0].paused).toBe(false);
+});
+
+it("persists speed and continuous PDF progress, resuming at the saved sentence or falling back to page", async () => {
+  const clips = mockClips();
+  const onRateChange = vi.fn();
+  const onProgressChange = vi.fn();
+  const reader = {
+    getSpeechPage: async (page: number) =>
+      page === 2
+        ? [
+            { blockId: "b1", text: "首段。" },
+            { blockId: "b2", text: "第一句。第二句。第三句。" },
+          ]
+        : [{ blockId: "p1", text: "首页。" }],
+    getPageCount: () => 3,
+    getLocation: () => ({ type: "pdf", page: 2 }),
+    goTo: vi.fn(async () => {}),
+  } as unknown as ReaderAdapter;
+
+  await renderDock({
+    reader,
+    page: 2,
+    rate: 1.5,
+    onRateChange,
+    onProgressChange,
+  });
+  await click("朗读");
+  await click("从第 2 页连续朗读原文");
+  expect(clips[0].playbackRate).toBe(1.5);
+  expect(onProgressChange).toHaveBeenLastCalledWith({
+    page: 2,
+    side: "source",
+    blockId: "b1",
+    skipMath: true,
+  });
+  await act(async () => clips[0].onended!());
+  await act(async () => clips[1].onended!());
+  expect(onProgressChange).toHaveBeenLastCalledWith({
+    page: 2,
+    side: "source",
+    blockId: "b2",
+    sentence: 1,
+    skipMath: true,
+  });
+
+  // Selection and preview speech must not overwrite continuous PDF progress.
+  onProgressChange.mockClear();
+  await act(async () => handle.current!.read("只是选区。"));
+  expect(onProgressChange).not.toHaveBeenCalled();
+
+  await chooseOption("1.25×", "播放速度");
+  expect(onRateChange).toHaveBeenCalledWith(1.25);
+
+  await click("退出朗读模式");
+  vi.mocked(api.synthesizeSpeech).mockClear();
+  await renderDock({
+    reader,
+    page: 1,
+    rate: 1.25,
+    onRateChange,
+    progress: {
+      page: 2,
+      side: "source",
+      blockId: "b2",
+      sentence: 1,
+      skipMath: true,
+    },
+    onProgressChange,
+  });
+  await click("朗读");
+  await click("继续第 2 页原文");
+  expect(callsToSpeech()[0][0].text).toBe("第二句。");
+
+  await click("退出朗读模式");
+  vi.mocked(api.synthesizeSpeech).mockClear();
+  await renderDock({
+    reader,
+    page: 1,
+    rate: 1.25,
+    onRateChange,
+    progress: {
+      page: 2,
+      side: "source",
+      blockId: "missing",
+      sentence: 2,
+      skipMath: true,
+    },
+    onProgressChange,
+  });
+  await click("朗读");
+  await click("继续第 2 页原文");
+  expect(callsToSpeech()[0][0].text).toBe("首段。");
+});
+
+it("cancels stale auto-play when leaving during config load and does not close on re-clicking the same paragraph", async () => {
+  const clips = mockClips();
+  const pendingConfig = deferred<SpeechConfig>();
+  vi.mocked(api.speechConfig).mockReturnValueOnce(pendingConfig.promise);
+  const reader = {
+    getSpeechPage: async () => [{ blockId: "b1", text: "第一句。" }],
+    getPageCount: () => 1,
+    getLocation: () => ({ type: "pdf", page: 1 }),
+  } as unknown as ReaderAdapter;
+  await renderDock({ active: true, reader, page: 1 });
+  const anchor = { side: "source" as const, page: 1, blockId: "b1" };
+  let loadPromise!: Promise<void>;
+  await act(async () => {
+    loadPromise = Promise.resolve(handle.current!.read(anchor));
+  });
+  await renderDock({ active: false, reader, page: 1 });
+  await renderDock({ active: true, reader, page: 1 });
+  await act(async () => {
+    pendingConfig.resolve(config);
+    await loadPromise;
+  });
+  expect(api.synthesizeSpeech).not.toHaveBeenCalled();
+  expect(host.querySelector(".speech-controls")).not.toBeNull();
+  await act(async () => handle.current!.read(anchor));
+  expect(api.synthesizeSpeech).toHaveBeenCalledTimes(1);
+  expect(clips[0].paused).toBe(false);
+});
+
+it("preserves playback errors across tab switches without converting them to paused", async () => {
+  vi.mocked(api.synthesizeSpeech).mockRejectedValueOnce(
+    new RequestError("服务不可用", undefined, undefined, 503),
+  );
+  const reader = {
+    getSpeechPage: async () => [{ blockId: "b1", text: "第一句。" }],
+    getPageCount: () => 1,
+    getLocation: () => ({ type: "pdf", page: 1 }),
+  } as unknown as ReaderAdapter;
+  await renderDock({ active: true, reader, page: 1 });
+  await click("朗读");
+  await click("从第 1 页连续朗读原文");
+  expect(host.textContent).toContain("服务不可用");
+
+  await renderDock({ active: false, reader, page: 1 });
+  await renderDock({ active: true, reader, page: 1 });
+  expect(host.textContent).toContain("服务不可用");
+  expect(await space()).toBe(false);
+  expect(api.synthesizeSpeech).toHaveBeenCalledTimes(1);
+
+  const clips = mockClips();
+  await click("重试");
+  expect(clips[0].paused).toBe(false);
+});
+
+it("syncs saved speech config revisions across open tabs and stops tabs on service change", async () => {
+  const clips = mockClips();
+  const secondHost = document.createElement("div");
+  document.body.append(secondHost);
+  const secondRoot = createRoot(secondHost);
+  const secondHandle = createRef<ReadAloudHandle>();
+  const readerA = {
+    getSpeechPage: async () => [{ blockId: "a1", text: "甲句。乙句。丙句。" }],
+    getPageCount: () => 1,
+    getLocation: () => ({ type: "pdf", page: 1 }),
+  } as unknown as ReaderAdapter;
+  const readerB = {
+    getSpeechPage: async () => [{ blockId: "b1", text: "丁句。" }],
+    getPageCount: () => 1,
+    getLocation: () => ({ type: "pdf", page: 1 }),
+  } as unknown as ReaderAdapter;
+  try {
+    await renderDock({ active: true, reader: readerA, page: 1 });
+    await act(async () =>
+      secondRoot.render(
+        <ReadAloud ref={secondHandle} active={false} pdf page={1} highlight reader={readerB} />,
+      ),
+    );
+    await click("朗读");
+    await click("从第 1 页连续朗读原文");
+    expect(clips[0].paused).toBe(false);
+
+    // Switch to Tab B and save a new voice (same provider, new revision v2).
+    await renderDock({ active: false, reader: readerA, page: 1 });
+    await act(async () =>
+      secondRoot.render(
+        <ReadAloud ref={secondHandle} active pdf page={1} highlight reader={readerB} />,
+      ),
+    );
+    const v2: SpeechConfig = { ...config, voice: "voice-v2", revision: "v2" };
+    vi.mocked(api.saveSpeechConfig).mockResolvedValueOnce(v2);
+    await act(async () =>
+      secondHost.querySelector<HTMLButtonElement>('[aria-label="朗读"]')!.click(),
+    );
+    await act(async () =>
+      secondHost.querySelector<HTMLButtonElement>('[aria-label="朗读设置"]')!.click(),
+    );
+    await editInput(voiceField, "voice-v2");
+    await click("保存");
+
+    // Switch back to Tab A: next sentence must use revision v2, not stale "saved".
+    vi.mocked(api.synthesizeSpeech).mockClear();
+    await act(async () =>
+      secondRoot.render(
+        <ReadAloud ref={secondHandle} active={false} pdf page={1} highlight reader={readerB} />,
+      ),
+    );
+    await renderDock({ active: true, reader: readerA, page: 1 });
+    await click("继续");
+    expect(callsToSpeech()[0][0]).toEqual({ text: "乙句。", revision: "v2" });
+
+    // Switch to Tab B and change provider -> Tab A stops its active player.
+    await renderDock({ active: false, reader: readerA, page: 1 });
+    await act(async () =>
+      secondRoot.render(
+        <ReadAloud ref={secondHandle} active pdf page={1} highlight reader={readerB} />,
+      ),
+    );
+    const v3: SpeechConfig = {
+      ...v2,
+      provider: "kokoro",
+      baseUrl: "http://127.0.0.1:8880/v1",
+      model: "kokoro",
+      voice: "af_heart",
+      revision: "v3",
+    };
+    vi.mocked(api.saveSpeechConfig).mockResolvedValueOnce(v3);
+    await act(async () =>
+      secondHost.querySelector<HTMLButtonElement>('[aria-label="朗读设置"]')!.click(),
+    );
+    await chooseOption("Kokoro（本机）");
+    await editInput(voiceField, "af_heart");
+    await click("保存");
+
+    await renderDock({ active: true, reader: readerA, page: 1 });
+    expect(host.querySelector('[aria-label="继续"]')).toBeNull();
+    expect(host.textContent).toContain("Kokoro（本机）");
+  } finally {
+    await act(async () => secondRoot.unmount());
+    secondHost.remove();
+  }
+});
+
+it("uses the latest rate after async config load and resets sentence progress when skipMath changes", async () => {
+  const clips = mockClips();
+  const pendingConfig = deferred<SpeechConfig>();
+  vi.mocked(api.speechConfig).mockReturnValueOnce(pendingConfig.promise);
+  const reader = {
+    getSpeechPage: async (_page: number, skipMath: boolean) => [
+      {
+        blockId: "b1",
+        text: skipMath ? "第一句。第二句。" : "公式 $x=1$。第一句。第二句。",
+      },
+    ],
+    getPageCount: () => 1,
+    getLocation: () => ({ type: "pdf", page: 1 }),
+  } as unknown as ReaderAdapter;
+
+  await renderDock({ reader, page: 1, rate: 1, onRateChange: vi.fn(), skipMath: false });
+  await act(async () => {
+    void handle.current!.read({ side: "source", page: 1, blockId: "b1" });
+  });
+  await renderDock({ reader, page: 1, rate: 1.5, onRateChange: vi.fn(), skipMath: false });
+  await act(async () => pendingConfig.resolve(config));
+  expect(clips[0].playbackRate).toBe(1.5);
+
+  // Toggling skipMath stops the old player/iterator and clears cached sentences.
+  await renderDock({
+    reader,
+    page: 1,
+    rate: 1.5,
+    onRateChange: vi.fn(),
+    skipMath: true,
+    progress: { page: 1, side: "source", blockId: "b1", sentence: 1, skipMath: false },
+  });
+  expect(clips[0].paused).toBe(true);
+  vi.mocked(api.synthesizeSpeech).mockClear();
+  await click("继续第 1 页原文");
+  // Mismatched skipMath restarts at the beginning of b1 instead of skipping into sentence 1.
+  expect(callsToSpeech()[0][0].text).toBe("第一句。");
+});
+
+it("resumes unparsed page sentences after parsing, handles mixed blocks, and hides out-of-range progress", async () => {
+  mockClips();
+  const parsedReader = {
+    getSpeechPage: async () => [
+      { blockId: "b1", text: "甲。乙。" },
+      { blockId: "b2", text: "丙。丁。" },
+    ],
+    getPageCount: () => 1,
+    getLocation: () => ({ type: "pdf", page: 1 }),
+  } as unknown as ReaderAdapter;
+  await renderDock({
+    reader: parsedReader,
+    page: 1,
+    progress: { page: 1, side: "source", sentence: 2, skipMath: true },
+  });
+  await click("朗读");
+  await click("继续第 1 页原文");
+  expect(callsToSpeech()[0][0].text).toBe("丙。");
+
+  await click("退出朗读模式");
+  vi.mocked(api.synthesizeSpeech).mockClear();
+  const mixedProgress = vi.fn();
+  const mixedReader = {
+    getSpeechPage: async () => [
+      { blockId: "b1", text: "甲。乙。" },
+      { text: "丙。丁。" },
+    ],
+    getPageCount: () => 1,
+    getLocation: () => ({ type: "pdf", page: 1 }),
+  } as unknown as ReaderAdapter;
+  await renderDock({
+    reader: mixedReader,
+    page: 1,
+    progress: { page: 1, side: "source", sentence: 3, skipMath: true },
+    onProgressChange: mixedProgress,
+  });
+  await click("朗读");
+  await click("继续第 1 页原文");
+  expect(callsToSpeech()[0][0].text).toBe("丁。");
+  expect(mixedProgress).not.toHaveBeenCalled();
+
+  await click("退出朗读模式");
+  await renderDock({
+    reader: parsedReader,
+    page: 1,
+    progress: { page: 99, side: "source", blockId: "old", sentence: 2, skipMath: true },
+  });
+  await click("朗读");
+  expect(host.querySelector('[aria-label="继续第 99 页原文"]')).toBeNull();
+});

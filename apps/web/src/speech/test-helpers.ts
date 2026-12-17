@@ -15,6 +15,7 @@ export function mockClips(firstPlay?: Promise<void>) {
   class Clip {
     paused = true;
     ended = false;
+    currentTime = 0;
     onended?: () => void;
     playbackRate = 1;
     constructor() {

@@ -162,12 +162,14 @@ const render = (
   theme = defaultTheme,
   document = doc,
   layoutRevision?: string,
+  active = true,
 ) =>
   root.render(
     <TooltipProvider>
       <Workspace
         key={document.id}
         document={document}
+        active={active}
         theme={theme}
         processing={{ ...processing, updatedAt: String(tick), layoutRevision }}
         onBack={() => {}}
@@ -183,7 +185,8 @@ const getAnimations = Element.prototype.getAnimations;
 beforeEach(() => {
   Element.prototype.getAnimations = () => [];
   vi.clearAllMocks();
-  useReaderStore.setState({ theme: defaultTheme });
+  vi.mocked(api.synthesizeSpeech).mockImplementation(() => new Promise(() => {}));
+  useReaderStore.setState({ theme: defaultTheme, tabIds: [] });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("PointerEvent", MouseEvent);
   vi.stubGlobal(
@@ -585,6 +588,115 @@ it("discards playing audio and its late prefetch when a new layout reuses the bl
   expect(clips).toHaveLength(2);
   expect(clips[1].paused).toBe(false);
   expect(mark).toHaveBeenLastCalledWith(anchor);
+});
+
+it("keeps read-aloud paused across leaving and re-entering the tab under real tab bar portals and isolates progress from readerTheme", async () => {
+  const clips = mockClips();
+  const diagnosticSettings = vi.fn();
+  (window as unknown as { neoreadDesktop?: unknown }).neoreadDesktop = {
+    diagnosticSettings,
+  };
+  vi.mocked(api.synthesizeSpeech).mockResolvedValue(new Blob(["audio"]));
+  const actionsHost = document.createElement("div");
+  actionsHost.id = "document-tabbar-actions";
+  const navHost = document.createElement("div");
+  navHost.id = "document-tabbar-nav";
+  const tabToolsHost = document.createElement("div");
+  tabToolsHost.id = `document-tab-tools-${doc.id}`;
+  document.body.append(actionsHost, navHost, tabToolsHost);
+  useReaderStore.setState({ theme: defaultTheme, tabIds: [doc.id] });
+
+  const reader = {
+    getPageCount: () => 2,
+    getSpeechPage: async () => [
+      { blockId: "p1-b1", text: "第一句。第二句。" },
+    ],
+    getLocation: () => ({ type: "pdf", page: 1 }),
+    clearSelection: vi.fn(),
+    setSpeechParagraph: vi.fn(),
+    focusPassages: vi.fn(async () => {}),
+  } as unknown as ReaderAdapter;
+  try {
+    await act(async () => render(0));
+    await act(async () => render(0, useReaderStore.getState().theme));
+    await act(async () => panels.reader!.onReady(reader, []));
+    const toggle = actionsHost.querySelector<HTMLButtonElement>(
+      '[aria-label="朗读"]',
+    )!;
+    expect(toggle).not.toBeNull();
+    await act(async () => toggle.click());
+    const themeBeforePlay = panels.reader!.theme;
+    diagnosticSettings.mockClear();
+
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="从第 1 页连续朗读原文"]')!
+        .click(),
+    );
+    expect(clips).toHaveLength(1);
+    expect(clips[0].paused).toBe(false);
+    expect(
+      useReaderStore.getState().theme.documentSpeechProgress?.[doc.id],
+    ).toEqual({
+      page: 1,
+      side: "source",
+      blockId: "p1-b1",
+      skipMath: true,
+    });
+    // Progress persistence must not trigger diagnostic IPC or change readerTheme reference.
+    expect(diagnosticSettings).not.toHaveBeenCalled();
+    await act(async () => render(1, useReaderStore.getState().theme));
+    expect(panels.reader!.theme).toBe(themeBeforePlay);
+
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="播放速度"]')!.click(),
+    );
+    const speed = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((item) => item.textContent === "1.5×")!;
+    await act(async () => {
+      speed.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      speed.click();
+    });
+    expect(useReaderStore.getState().theme.speechRate).toBe(1.5);
+    expect(clips[0].playbackRate).toBe(1.5);
+    expect(diagnosticSettings).toHaveBeenLastCalledWith(
+      expect.not.objectContaining({ documentSpeechProgress: expect.anything() }),
+    );
+    const savedTheme = useReaderStore.getState().theme;
+    await act(async () => render(2, savedTheme));
+    expect(panels.reader!.theme).toBe(themeBeforePlay);
+
+    clips[0].currentTime = 12.5;
+    await act(async () => render(3, savedTheme, doc, undefined, false));
+    expect(clips).toHaveLength(1);
+    expect(clips[0].paused).toBe(true);
+    expect(clips[0].currentTime).toBe(12.5);
+    expect(typeof clips[0].onended).toBe("function");
+    expect(panels.reader!.theme.showSpeechButtons).toBe(false);
+
+    await act(async () => render(4, savedTheme, doc, undefined, true));
+    expect(clips).toHaveLength(1);
+    expect(clips[0].paused).toBe(true);
+    expect(clips[0].currentTime).toBe(12.5);
+    expect(panels.reader!.theme.showSpeechButtons).toBe(true);
+    expect(host.querySelector(".speech-controls")).not.toBeNull();
+    expect(
+      actionsHost.querySelector<HTMLButtonElement>(
+        '[aria-label="朗读"][aria-pressed="true"]',
+      ),
+    ).not.toBeNull();
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[aria-label="继续"]')!.click(),
+    );
+    expect(clips).toHaveLength(1);
+    expect(clips[0].paused).toBe(false);
+    expect(clips[0].currentTime).toBe(12.5);
+  } finally {
+    delete (window as unknown as { neoreadDesktop?: unknown }).neoreadDesktop;
+    actionsHost.remove();
+    navHost.remove();
+    tabToolsHost.remove();
+  }
 });
 
 it("reads a translated footnote even when the selection starts with a symbol", async () => {

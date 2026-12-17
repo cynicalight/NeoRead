@@ -193,7 +193,9 @@ export class SpeechPlayer {
             this.iterator = this.createIterator();
           }
           const selection =
-            "text" in this.source || this.source.start.blockId !== undefined;
+            "text" in this.source ||
+            (this.source.start.blockId !== undefined &&
+              !this.source.start.fallbackToPage);
           const translation =
             "reader" in this.source && this.source.start.side === "translation";
           reportDiagnostic({

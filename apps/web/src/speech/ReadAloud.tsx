@@ -25,7 +25,11 @@ import {
   type SpeechConfig,
   type SpeechUpdate,
 } from "@neoread/api";
-import type { ReaderAdapter, SpeechAnchor } from "@neoread/core";
+import type {
+  ReaderAdapter,
+  SpeechAnchor,
+  SpeechProgress,
+} from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import {
   Popover,
@@ -42,6 +46,7 @@ import {
 } from "@neoread/ui/components/select";
 import { t } from "../i18n";
 import { SpeechPlayer, type Playback } from "./player";
+import type { SpeechStart } from "./text";
 import {
   changesSpeechService,
   localSpeech,
@@ -60,6 +65,14 @@ type SaveResult =
   | { state: "rejected" | "unknown"; message: string };
 let pendingSave:
   { previous: SpeechConfig; result: Promise<SaveResult> } | undefined;
+type ConfigListener = (saved: SpeechConfig) => void;
+const configListeners = new Set<ConfigListener>();
+
+function broadcastSpeechConfig(saved: SpeechConfig, origin?: ConfigListener) {
+  for (const listener of configListeners) {
+    if (listener !== origin) listener(saved);
+  }
+}
 
 async function saveAndVerify(draft: SpeechUpdate): Promise<SaveResult> {
   try {
@@ -80,6 +93,72 @@ async function saveAndVerify(draft: SpeechUpdate): Promise<SaveResult> {
   }
   reportDiagnostic({ level: "info", event: "speech.config_unchanged" });
   return { state: "rejected", message: t("未确认保存成功，请检查朗读设置。") };
+}
+
+const speechRates = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+
+function normalizeSpeechRate(value: number | undefined) {
+  return typeof value === "number" &&
+    speechRates.includes(value as (typeof speechRates)[number])
+    ? value
+    : 1;
+}
+
+function normalizeSpeechProgress(
+  value: SpeechProgress | undefined,
+): SpeechProgress | undefined {
+  if (
+    !value ||
+    typeof value.page !== "number" ||
+    !Number.isInteger(value.page) ||
+    value.page < 1 ||
+    (value.side !== "source" && value.side !== "translation")
+  )
+    return undefined;
+  const blockId =
+    typeof value.blockId === "string" && value.blockId.length > 0
+      ? value.blockId
+      : undefined;
+  const sentence =
+    typeof value.sentence === "number" &&
+    Number.isInteger(value.sentence) &&
+    value.sentence > 0
+      ? value.sentence
+      : undefined;
+  const skipMath =
+    typeof value.skipMath === "boolean" ? value.skipMath : undefined;
+  return {
+    page: value.page,
+    side: value.side,
+    ...(blockId ? { blockId } : {}),
+    ...(sentence ? { sentence } : {}),
+    ...(skipMath !== undefined ? { skipMath } : {}),
+  };
+}
+
+function progressForView(
+  progress: SpeechProgress | undefined,
+  view: string | undefined,
+) {
+  if (!progress) return undefined;
+  if (view === "source" || view === "source-reflow")
+    return progress.side === "source" ? progress : undefined;
+  if (view === "translation")
+    return progress.side === "translation" ? progress : undefined;
+  return progress;
+}
+
+function sameProgress(
+  first: SpeechProgress | undefined,
+  second: SpeechProgress,
+) {
+  return (
+    first?.page === second.page &&
+    first.side === second.side &&
+    first.blockId === second.blockId &&
+    first.sentence === second.sentence &&
+    first.skipMath === second.skipMath
+  );
 }
 
 function sameParagraph(first: SpeechAnchor | undefined, second: SpeechAnchor) {
@@ -158,47 +237,81 @@ function playbackSpace(event: KeyboardEvent) {
 
 export function ReadAloud({
   ref,
+  active = true,
   reader,
   pdf,
   page,
   highlight,
   skipMath = true,
   selection,
+  toggleHost,
   host,
   onEnabledChange,
   view,
   layoutRevision,
   layoutReady = true,
+  rate: rateProp,
+  onRateChange,
+  progress,
+  onProgressChange,
 }: {
   ref: Ref<ReadAloudHandle>;
+  active?: boolean;
   reader?: ReaderAdapter;
   pdf: boolean;
   page: number;
   highlight: boolean;
   skipMath?: boolean;
   selection?: string;
+  toggleHost?: HTMLElement | null;
   host?: HTMLElement | null;
   onEnabledChange?: (enabled: boolean) => void;
   view?: string;
   layoutRevision?: string;
   layoutReady?: boolean;
+  rate?: number;
+  onRateChange?: (rate: number) => void;
+  progress?: SpeechProgress;
+  onProgressChange?: (progress: SpeechProgress) => void;
 }) {
   const [enabled, setEnabled] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [rateOpen, setRateOpen] = useState(false);
   const [config, setConfig] = useState<SpeechConfig>();
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const [error, setError] = useState("");
   const [playback, setPlayback] = useState<Playback>();
-  const [rate, setRate] = useState(1);
+  const [localRate, setLocalRate] = useState(() =>
+    normalizeSpeechRate(rateProp),
+  );
+  const rate = onRateChange ? normalizeSpeechRate(rateProp) : localRate;
   const [selected, setSelected] = useState<Target>();
   const player = useRef<SpeechPlayer | null>(null);
   const currentParagraph = useRef<SpeechAnchor | undefined>(undefined);
+  const lastSavedProgress = useRef<SpeechProgress | undefined>(
+    normalizeSpeechProgress(progress),
+  );
+  const onProgressChangeRef = useRef(onProgressChange);
+  onProgressChangeRef.current = onProgressChange;
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const rateRef = useRef(rate);
+  rateRef.current = rate;
+  const playbackRef = useRef(playback);
+  playbackRef.current = playback;
+  const configRef = useRef(config);
+  configRef.current = config;
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  const previousReader = useRef(reader);
   const pendingTarget = useRef(false);
   const previewPending = useRef(false);
+  const autoPlayGeneration = useRef(0);
   const request = useRef(0);
   const stop = () => {
     request.current++;
+    autoPlayGeneration.current++;
     pendingTarget.current = false;
     previewPending.current = false;
     currentParagraph.current = undefined;
@@ -208,23 +321,74 @@ export function ReadAloud({
   const close = () => {
     stop();
     setEditing(false);
+    setRateOpen(false);
     setSaveError("");
     setSelected(undefined);
     setEnabled(false);
   };
+  const syncExternalConfig = useRef<ConfigListener>(() => {});
+  syncExternalConfig.current = (saved) => {
+    const current = configRef.current;
+    if (!current || current.revision === saved.revision) return;
+    setConfig(saved);
+    if (changesSpeechService(current, saved) || needsSetup(saved)) {
+      const hadPlayer = !!player.current;
+      if (hadPlayer) stop();
+      if (hadPlayer || editingRef.current)
+        setSaveError(t("朗读设置已更新，请确认后重新开始。"));
+      setEditing(false);
+    } else {
+      player.current?.applyRevision(saved.revision);
+    }
+  };
+  useLayoutEffect(() => {
+    const listener: ConfigListener = (saved) => syncExternalConfig.current(saved);
+    configListeners.add(listener);
+    return () => {
+      configListeners.delete(listener);
+    };
+  }, []);
   useLayoutEffect(() => {
     onEnabledChange?.(enabled);
     return () => onEnabledChange?.(false);
   }, [enabled, onEnabledChange]);
-  useLayoutEffect(() => () => close(), [reader]);
+  useLayoutEffect(() => () => close(), []);
+  useLayoutEffect(() => {
+    const previous = previousReader.current;
+    previousReader.current = reader;
+    if (previous && previous !== reader) close();
+  }, [reader]);
+  useLayoutEffect(() => {
+    if (active) return;
+    autoPlayGeneration.current++;
+    previewPending.current = false;
+    pendingTarget.current = false;
+    if (!player.current) currentParagraph.current = undefined;
+    setEditing(false);
+    setRateOpen(false);
+    if (
+      player.current &&
+      (playbackRef.current?.status === "loading" ||
+        playbackRef.current?.status === "playing")
+    ) {
+      player.current.pause();
+    }
+  }, [active]);
+  useLayoutEffect(() => {
+    player.current?.setRate(rate);
+  }, [rate]);
+  useLayoutEffect(() => {
+    lastSavedProgress.current = normalizeSpeechProgress(progress);
+  }, [progress]);
   useLayoutEffect(() => {
     setSelected(undefined);
     previewPending.current = false;
     if (pendingTarget.current) close();
     else if (player.current) stop();
-  }, [view, highlight, layoutRevision]);
+  }, [view, highlight, layoutRevision, skipMath]);
 
-  const start = (saved: SpeechConfig, target?: Target) => {
+  const start = (saved: SpeechConfig, target?: Target | SpeechStart) => {
+    if (!activeRef.current) return;
     stop();
     setSaveError("");
     if (needsSetup(saved)) {
@@ -232,28 +396,61 @@ export function ReadAloud({
       return;
     }
     setEditing(false);
-    const anchor = typeof target === "object" ? target : undefined;
+    const startTarget: SpeechStart | undefined =
+      typeof target === "object"
+        ? target
+        : typeof target === "string"
+          ? undefined
+          : {
+              page,
+              side: view === "translation" ? "translation" : "source",
+            };
     if (typeof target !== "string" && (!reader || !layoutReady)) return;
-    currentParagraph.current = anchor;
+    currentParagraph.current = startTarget?.blockId
+      ? {
+          side: startTarget.side,
+          page: startTarget.page,
+          blockId: startTarget.blockId,
+        }
+      : undefined;
+    const startSide = startTarget?.side ?? "source";
     const instance = new SpeechPlayer(
       typeof target === "string"
         ? { text: target }
         : {
             reader: reader!,
             highlight,
-            start: anchor ?? {
-              page,
-              side: view === "translation" ? "translation" : "source",
-            },
+            start: startTarget!,
           },
       saved.revision,
-      rate,
+      rateRef.current,
       (next) => {
         if (player.current !== instance) return;
         if (!next) {
           player.current = null;
           currentParagraph.current = undefined;
-        } else if (next.part) currentParagraph.current = next.part.anchor;
+        } else if (next.part) {
+          currentParagraph.current = next.part.anchor;
+          if (
+            typeof target !== "string" &&
+            next.part.page &&
+            (next.status === "playing" || next.status === "paused")
+          ) {
+            const progressUpdate: SpeechProgress = {
+              page: next.part.page,
+              side: next.part.anchor?.side ?? startSide,
+              ...(next.part.anchor?.blockId
+                ? { blockId: next.part.anchor.blockId }
+                : {}),
+              ...(next.part.sentence ? { sentence: next.part.sentence } : {}),
+              skipMath,
+            };
+            if (!sameProgress(lastSavedProgress.current, progressUpdate)) {
+              lastSavedProgress.current = progressUpdate;
+              onProgressChangeRef.current?.(progressUpdate);
+            }
+          }
+        }
         setPlayback(next);
       },
       skipMath,
@@ -267,7 +464,7 @@ export function ReadAloud({
     else player.current?.pause();
   };
   useLayoutEffect(() => {
-    if (!enabled || editing || !playback || playback.error) return;
+    if (!active || !enabled || editing || !playback || playback.error) return;
     const key = (event: KeyboardEvent) => {
       if (!playbackSpace(event)) return;
       event.preventDefault();
@@ -276,7 +473,7 @@ export function ReadAloud({
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [enabled, editing, playback]);
+  }, [active, enabled, editing, playback]);
   const acceptConfig = (result: SaveResult) => {
     setEditing(false);
     if (result.state !== "saved") {
@@ -308,7 +505,9 @@ export function ReadAloud({
     }
     stop();
     const serial = request.current;
-    if (typeof target === "object") currentParagraph.current = target;
+    const playSerial = ++autoPlayGeneration.current;
+    if (typeof target === "object" && activeRef.current)
+      currentParagraph.current = target;
     setEnabled(true);
     setSelected(target ?? selection);
     setError("");
@@ -316,7 +515,8 @@ export function ReadAloud({
     setEditing(false);
     const pending = pendingSave;
     if (target !== undefined && enabled && config && !editing && !pending) {
-      start(config, target);
+      if (activeRef.current) start(config, target);
+      else currentParagraph.current = undefined;
       return;
     }
     setConfig(undefined);
@@ -331,10 +531,18 @@ export function ReadAloud({
       if (!saved) return;
       if (needsSetup(saved)) {
         currentParagraph.current = undefined;
-        setEditing(true);
+        if (activeRef.current) setEditing(true);
       } else if (pending && changesSpeechService(pending.previous, saved)) {
         currentParagraph.current = undefined;
-      } else if (target !== undefined) start(saved, target);
+      } else if (
+        target !== undefined &&
+        activeRef.current &&
+        playSerial === autoPlayGeneration.current
+      ) {
+        start(saved, target);
+      } else if (!player.current) {
+        currentParagraph.current = undefined;
+      }
     } catch (cause) {
       if (serial !== request.current) return;
       pendingTarget.current = false;
@@ -346,12 +554,12 @@ export function ReadAloud({
   const saveSettings = async (draft: SpeechUpdate, preview: boolean) => {
     if (!config || pendingSave) return;
     const serial = request.current;
-    const active = player.current;
+    const activePlayer = player.current;
     const keepAudio =
       !changesSpeechService(config, draft) &&
       draft.voice.trim() === config.voice &&
       draft.key === undefined;
-    active?.beginSettingsChange({ keepAudio });
+    activePlayer?.beginSettingsChange({ keepAudio });
     previewPending.current = preview;
     setSaving(true);
     setSaveError("");
@@ -359,18 +567,26 @@ export function ReadAloud({
       pendingSave = { previous: config, result: saveAndVerify(draft) };
       const result = await pendingSave.result;
       if (result.state === "rejected") {
-        active?.applyRevision(config.revision);
+        activePlayer?.applyRevision(config.revision);
         if (serial === request.current) setSaveError(result.message);
         return;
       }
+      if (result.state === "saved" || result.state === "changed") {
+        configRef.current = result.config;
+        broadcastSpeechConfig(result.config);
+      }
       const saved = acceptConfig(result);
       if (!saved) return;
-      if (previewPending.current && serial === request.current) {
+      if (
+        previewPending.current &&
+        serial === request.current &&
+        activeRef.current
+      ) {
         start(saved, t("你好，这是朗读试听。"));
       } else if (changesSpeechService(config, saved) || needsSetup(saved)) {
         stop();
       } else if (serial === request.current) {
-        active?.applyRevision(saved.revision);
+        activePlayer?.applyRevision(saved.revision);
       }
     } finally {
       pendingSave = undefined;
@@ -384,6 +600,26 @@ export function ReadAloud({
   const provider = config && providers[config.provider].name();
   const exit = t("退出朗读模式");
   const selectedTarget = selection || selected;
+  const defaultSide = view === "translation" ? "translation" : "source";
+  const normalizedProgress = pdf
+    ? progressForView(normalizeSpeechProgress(progress), view)
+    : undefined;
+  const pageCount = reader?.getPageCount?.();
+  const resumable =
+    normalizedProgress && (!pageCount || normalizedProgress.page <= pageCount)
+      ? normalizedProgress
+      : undefined;
+  const hasDistinctResume =
+    !!resumable &&
+    (resumable.page !== page ||
+      resumable.side !== defaultSide ||
+      resumable.blockId !== undefined ||
+      (resumable.sentence ?? 0) > 0);
+  const resumeLabel = hasDistinctResume
+    ? resumable.side === "translation"
+      ? t("继续第 {{page}} 页译文", { page: resumable.page })
+      : t("继续第 {{page}} 页原文", { page: resumable.page })
+    : undefined;
   const pageLabel =
     view === "translation"
       ? t("从第 {{page}} 页连续朗读译文", { page })
@@ -498,11 +734,38 @@ export function ReadAloud({
                   <span className="speech-action-label">{selectedLabel}</span>
                 </Button>
               )}
-              {pdf && (
+              {pdf && hasDistinctResume && resumeLabel && (
                 <Button
                   size="sm"
                   disabled={saving || !reader?.getSpeechPage || !layoutReady}
                   variant={selectedTarget ? "outline" : "default"}
+                  title={layoutReady ? resumeLabel : t("正在更新阅读索引")}
+                  aria-label={resumeLabel}
+                  onClick={() =>
+                    start(config, {
+                      page: resumable.page,
+                      side: resumable.side,
+                      blockId: resumable.blockId,
+                      sentence:
+                        resumable.skipMath === undefined ||
+                        resumable.skipMath === skipMath
+                          ? resumable.sentence
+                          : undefined,
+                      fallbackToPage: true,
+                    })
+                  }
+                >
+                  <Play />
+                  <span className="speech-action-label">{resumeLabel}</span>
+                </Button>
+              )}
+              {pdf && (
+                <Button
+                  size="sm"
+                  disabled={saving || !reader?.getSpeechPage || !layoutReady}
+                  variant={
+                    selectedTarget || hasDistinctResume ? "outline" : "default"
+                  }
                   title={layoutReady ? pageLabel : t("正在更新阅读索引")}
                   aria-label={pageLabel}
                   onClick={() => start(config)}
@@ -527,18 +790,22 @@ export function ReadAloud({
             </>
           )}
           <Select
+            open={rateOpen}
+            onOpenChange={setRateOpen}
             value={String(rate)}
             onValueChange={(value) => {
               if (!value) return;
-              setRate(Number(value));
-              player.current?.setRate(Number(value));
+              const next = normalizeSpeechRate(Number(value));
+              if (onRateChange) onRateChange(next);
+              else setLocalRate(next);
+              player.current?.setRate(next);
             }}
           >
             <SelectTrigger size="sm" aria-label={t("播放速度")}>
               <SelectValue>{rate}×</SelectValue>
             </SelectTrigger>
             <SelectContent side="top" alignItemWithTrigger={false}>
-              {[0.75, 1, 1.25, 1.5, 1.75, 2].map((speed) => (
+              {speechRates.map((speed) => (
                 <SelectItem key={speed} value={String(speed)}>
                   {speed}×
                 </SelectItem>
@@ -599,19 +866,26 @@ export function ReadAloud({
       </Button>
     </div>
   );
+  const toggle = (
+    <Button
+      size="icon-sm"
+      data-speech-toggle=""
+      variant={enabled ? "secondary" : "ghost"}
+      title={enabled ? exit : t("朗读")}
+      aria-pressed={enabled}
+      aria-label={t("朗读")}
+      onClick={() => (enabled ? close() : void show())}
+    >
+      {playback?.status === "playing" ? <Volume2 /> : <Headphones />}
+    </Button>
+  );
   return (
     <>
-      <Button
-        size="icon-sm"
-        data-speech-toggle=""
-        variant={enabled ? "secondary" : "ghost"}
-        title={enabled ? exit : t("朗读")}
-        aria-pressed={enabled}
-        aria-label={t("朗读")}
-        onClick={() => (enabled ? close() : void show())}
-      >
-        {playback?.status === "playing" ? <Volume2 /> : <Headphones />}
-      </Button>
+      {toggleHost === undefined
+        ? toggle
+        : toggleHost
+          ? createPortal(toggle, toggleHost)
+          : null}
       {host ? createPortal(bar, host) : bar}
     </>
   );

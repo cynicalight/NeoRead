@@ -425,6 +425,17 @@ export interface ReaderLayout {
   /** Parallel mode stacks source and translation top and bottom. */
   stacked: boolean;
 }
+/** Last continuous PDF read-aloud position for a document. */
+export interface SpeechProgress {
+  page: number;
+  side: "source" | "translation";
+  blockId?: string;
+  /** Zero-based sentence index within the starting block or unparsed page. */
+  sentence?: number;
+  /** Whether formula/symbol filtering was active when `sentence` was recorded. */
+  skipMath?: boolean;
+}
+
 export interface ReaderTheme {
   /** Ordered open documents and the selected document; null selects the library. */
   readingSession?: { documentIds: string[]; activeId: string | null };
@@ -533,6 +544,10 @@ export interface ReaderTheme {
   annotationToolbarPosition?: AnnotationToolbarPosition;
   skipSpeechMath?: boolean;
   showSpeechButtons?: boolean;
+  /** Preferred read-aloud playback speed. */
+  speechRate?: number;
+  /** Last continuous PDF read-aloud position per document, restored when reopened. */
+  documentSpeechProgress?: Record<string, SpeechProgress>;
 }
 /** The text selection toolbar's tools, in toolbar order. */
 export const selectionTools = [

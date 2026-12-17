@@ -11,6 +11,8 @@ export interface SpeechPart {
   page?: number;
   passage?: PDFPassage;
   anchor?: SpeechAnchor;
+  /** Zero-based sentence index within its block, or within the page when unparsed. */
+  sentence?: number;
 }
 
 const sentences = new Intl.Segmenter("zh", { granularity: "sentence" });
@@ -117,6 +119,9 @@ export function* speechParts(
 
 export type SpeechStart = Pick<SpeechAnchor, "page" | "side"> & {
   blockId?: string;
+  sentence?: number;
+  /** Resume from the start of the page if a saved blockId no longer exists. */
+  fallbackToPage?: boolean;
 };
 
 export async function* pdfSpeech(
@@ -126,21 +131,65 @@ export async function* pdfSpeech(
   skipMath = true,
 ) {
   const last = reader.getPageCount?.() ?? 0;
-  if (!reader.getSpeechPage) return;
+  if (!reader.getSpeechPage || last < 1) return;
   const { side } = start;
-  for (let page = start.page; page <= last; page++) {
+  const clamped =
+    !!start.fallbackToPage && (start.page < 1 || start.page > last);
+  const firstPage = start.fallbackToPage
+    ? Math.max(1, Math.min(start.page, last))
+    : start.page;
+  const startBlockId = clamped ? undefined : start.blockId;
+  let pendingSentence =
+    !clamped &&
+    typeof start.sentence === "number" &&
+    Number.isInteger(start.sentence) &&
+    start.sentence > 0
+      ? start.sentence
+      : 0;
+  for (let page = firstPage; page <= last; page++) {
     signal.throwIfAborted();
     const blocks = await reader.getSpeechPage(page, skipMath, side);
     signal.throwIfAborted();
-    const offset =
-      start.blockId !== undefined && page === start.page
-        ? blocks.findIndex((block) => block.blockId === start.blockId)
+    const matched =
+      startBlockId !== undefined && page === firstPage
+        ? blocks.findIndex((block) => block.blockId === startBlockId)
         : 0;
-    if (offset < 0) return;
-    for (const { text, blockId } of blocks.slice(offset)) {
+    if (matched < 0 && !start.fallbackToPage) return;
+    const offset = matched < 0 ? 0 : matched;
+    if (matched < 0) pendingSentence = 0;
+    const sliced = blocks.slice(offset);
+    if (page === firstPage && startBlockId === undefined) {
+      const pageParts: SpeechPart[] = [];
+      let pageSentence = 0;
+      for (const { text, blockId } of sliced) {
+        const anchor = blockId ? { side, page, blockId } : undefined;
+        let blockSentence = 0;
+        for (const part of speechParts(text, page, blockId, skipMath)) {
+          const sentence = blockId ? blockSentence++ : pageSentence;
+          pageSentence++;
+          pageParts.push({ ...part, anchor, sentence });
+        }
+      }
+      const skip = pendingSentence < pageParts.length ? pendingSentence : 0;
+      pendingSentence = 0;
+      for (let i = skip; i < pageParts.length; i++) yield pageParts[i];
+      continue;
+    }
+    let pageSentence = 0;
+    for (let blockIndex = 0; blockIndex < sliced.length; blockIndex++) {
+      const { text, blockId } = sliced[blockIndex];
       const anchor = blockId ? { side, page, blockId } : undefined;
-      for (const part of speechParts(text, page, blockId, skipMath))
-        yield { ...part, anchor };
+      const parts = [...speechParts(text, page, blockId, skipMath)];
+      const applyToBlock =
+        page === firstPage && blockIndex === 0 && pendingSentence > 0;
+      const skip =
+        applyToBlock && pendingSentence < parts.length ? pendingSentence : 0;
+      if (applyToBlock) pendingSentence = 0;
+      for (let i = 0; i < parts.length; i++) {
+        const sentence = blockId ? i : pageSentence;
+        pageSentence++;
+        if (i >= skip) yield { ...parts[i], anchor, sentence };
+      }
     }
   }
 }

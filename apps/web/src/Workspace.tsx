@@ -74,6 +74,7 @@ import {
   type TOCItem,
   type SearchResult,
   type ReaderTheme,
+  type SpeechProgress,
   type Processing,
   type PDFBlock,
   type PDFBlockAction,
@@ -229,6 +230,27 @@ export function Workspace({
   const storedReadingMode = useReaderStore(
     (state) => state.theme.documentReadingModes?.[doc.id] ?? "source",
   );
+  const speechProgress = useReaderStore(
+    (state) => state.theme.documentSpeechProgress?.[doc.id],
+  );
+  const setSpeechProgress = (next: SpeechProgress) => {
+    const state = useReaderStore.getState();
+    const current = state.theme.documentSpeechProgress?.[doc.id];
+    if (
+      current?.page === next.page &&
+      current.side === next.side &&
+      current.blockId === next.blockId &&
+      current.sentence === next.sentence &&
+      current.skipMath === next.skipMath
+    )
+      return;
+    state.setTheme({
+      documentSpeechProgress: {
+        ...state.theme.documentSpeechProgress,
+        [doc.id]: next,
+      },
+    });
+  };
   const setReadingMode = (mode: ReadingMode) => {
     const state = useReaderStore.getState();
     state.setTheme({
@@ -266,21 +288,39 @@ export function Workspace({
   const reflow = readingMode === "reflow" || sourceReflow;
   const [speechEnabled, setSpeechEnabled] = useState(false);
   const [speechHost, setSpeechHost] = useState<HTMLDivElement | null>(null);
+  const [speechToggleHost, setSpeechToggleHost] =
+    useState<HTMLSpanElement | null>(null);
   const theme = useMemo(
     () => ({ ...documentTheme, textReflow: reflow }),
     [documentTheme, reflow],
   );
-  const readerTheme = useMemo(
-    () => ({
-      ...theme,
+  const readerThemeRef = useRef<ReaderTheme | undefined>(undefined);
+  const readerTheme = useMemo(() => {
+    const {
+      speechRate: _speechRate,
+      documentSpeechProgress: _speechProgress,
+      ...visual
+    } = theme;
+    const next: ReaderTheme = {
+      ...visual,
       showSpeechButtons:
         active &&
         speechEnabled &&
         speechLayoutReady &&
         theme.showSpeechButtons !== false,
-    }),
-    [active, speechEnabled, speechLayoutReady, theme],
-  );
+    };
+    const previous = readerThemeRef.current;
+    if (previous) {
+      const keys = Object.keys(next) as (keyof ReaderTheme)[];
+      if (
+        keys.length === Object.keys(previous).length &&
+        keys.every((key) => Object.is(previous[key], next[key]))
+      )
+        return previous;
+    }
+    readerThemeRef.current = next;
+    return next;
+  }, [active, speechEnabled, speechLayoutReady, theme]);
   const assistantSize = theme.assistantFontScale ?? 1;
   const assistantFamily = theme.assistantFontFamily ?? "sans-serif";
   const linkTarget = useReaderStore((s) => s.linkTarget);
@@ -1822,26 +1862,7 @@ export function Workspace({
         </Button>
       )}
       <div ref={setReadingToolbar} data-tour="reading-modes" />
-      {active && (
-        <ReadAloud
-          ref={speech}
-          host={speechHost}
-          onEnabledChange={setSpeechEnabled}
-          view={sourceReflow ? "source-reflow" : readingMode}
-          layoutRevision={layoutRevision}
-          layoutReady={speechLayoutReady}
-          reader={doc.type === "pdf" ? adapter : undefined}
-          pdf={doc.type === "pdf"}
-          highlight={!reflow && readingMode !== "translation"}
-          page={location?.type === "pdf" ? location.page : 1}
-          skipMath={theme.skipSpeechMath !== false}
-          selection={
-            speechLayoutReady && selection
-              ? speechSelection(selection)
-              : undefined
-          }
-        />
-      )}
+      <span ref={setSpeechToggleHost} className="contents" />
       <IconButton
         label={t("添加书签")}
         onClick={() => void annotate("bookmark")}
@@ -2142,6 +2163,32 @@ export function Workspace({
   );
   return (
     <div className="workspace">
+      <ReadAloud
+        ref={speech}
+        active={active}
+        toggleHost={speechToggleHost}
+        host={speechHost}
+        onEnabledChange={setSpeechEnabled}
+        view={sourceReflow ? "source-reflow" : readingMode}
+        layoutRevision={layoutRevision}
+        layoutReady={speechLayoutReady}
+        reader={doc.type === "pdf" ? adapter : undefined}
+        pdf={doc.type === "pdf"}
+        highlight={!reflow && readingMode !== "translation"}
+        page={location?.type === "pdf" ? location.page : 1}
+        skipMath={theme.skipSpeechMath !== false}
+        rate={theme.speechRate}
+        onRateChange={(speechRate) =>
+          useReaderStore.getState().setTheme({ speechRate })
+        }
+        progress={doc.type === "pdf" ? speechProgress : undefined}
+        onProgressChange={doc.type === "pdf" ? setSpeechProgress : undefined}
+        selection={
+          speechLayoutReady && selection
+            ? speechSelection(selection)
+            : undefined
+        }
+      />
       {tabsShown ? (
         <>
           {/* Background readers keep their controls mounted but out of layout,
