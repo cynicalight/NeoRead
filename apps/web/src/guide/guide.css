@@ -6,6 +6,31 @@
 .guide-dialog::-webkit-scrollbar {
   display: none;
 }
+/* Fixed height: notes scroll in the middle, the actions stay pinned to the bottom. */
+.release-dialog {
+  display: flex;
+  flex-direction: column;
+  height: min(520px, calc(100dvh - 2rem));
+}
+.release-body {
+  display: grid;
+  flex: 1;
+  align-content: start;
+  gap: 16px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.release-body::-webkit-scrollbar {
+  display: none;
+}
+div.release-actions {
+  flex-direction: row;
+}
+.release-actions > button {
+  flex: 1;
+  min-width: 0;
+}
 .guide-stage {
   overflow: hidden;
   border-radius: 10px;
