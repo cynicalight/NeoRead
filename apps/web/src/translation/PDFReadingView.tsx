@@ -388,12 +388,15 @@ export function PDFReadingView({
         return side === "source" && !skipMath && block.text.trim()
           ? [{ blockId: block.id, text: block.text }]
           : [];
-      if (!isSpeechParagraph(block) || showsOriginal(block)) return [];
+      if (!isSpeechParagraph(block)) return [];
+      if (side === "translation" && showsOriginal(block)) return [];
       const translation = byId.get(block.id);
       const text =
         side === "translation"
           ? translatedText(translation)
-          : restoredSource(block.text, translation);
+          : showsOriginal(block)
+            ? block.text.trim()
+            : restoredSource(block.text, translation);
       return text ? [{ blockId: block.id, text }] : [];
     });
   };

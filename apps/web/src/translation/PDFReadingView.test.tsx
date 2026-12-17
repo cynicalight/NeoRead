@@ -346,6 +346,63 @@ it.each(["source", "reflow"] as const)(
   },
 );
 
+it.each(["source", "reflow"] as const)(
+  "keeps reference blocks only in the reflowed source queue in %s mode",
+  async (mode) => {
+    const refBlock = (
+      id: string,
+      page: number,
+      label: string,
+      text: string,
+    ): PDFBlock => ({
+      id,
+      page,
+      label,
+      text,
+      bounds: { x: 0.1, y: 0.5, width: 0.8, height: 0.1 },
+    });
+    await renderView({ ...defaultTheme, sourceReflow: true }, [
+      refBlock("p1-ref-title", 1, "reference", "References"),
+      refBlock("p1-ref-1", 1, "reference_content", "[1] Vaswani et al. 2017."),
+      refBlock("p2-ref-1", 2, "reference_content", "[2] Devlin et al. 2019."),
+    ]);
+    // Even if stale translations exist for preserved blocks, translation speech must skip them.
+    await act(async () =>
+      fixture.push!({
+        event: "snapshot",
+        data: [
+          ...fixture.translations,
+          {
+            blockId: "p1-ref-1",
+            sourceHash: "ref-hash",
+            status: "complete",
+            sentences: [
+              {
+                source: "[1] Vaswani et al. 2017.",
+                target: "误译参考文献。",
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    await act(async () => fixture.setReadingMode!(mode));
+    const reader = fixture.ready!;
+    expect(await reader.getSpeechPage!(1, true, "source")).toEqual([
+      { blockId: "p1-b1", text: "First sentence. Second sentence." },
+      { blockId: "p1-ref-title", text: "References" },
+      { blockId: "p1-ref-1", text: "[1] Vaswani et al. 2017." },
+    ]);
+    expect(await reader.getSpeechPage!(2, true, "source")).toEqual([
+      { blockId: "p2-ref-1", text: "[2] Devlin et al. 2019." },
+    ]);
+    expect(await reader.getSpeechPage!(1, true, "translation")).toEqual(
+      mode === "source" ? [] : [{ blockId: "p1-b1", text: "第一句。第二句。" }],
+    );
+    expect(await reader.getSpeechPage!(2, true, "translation")).toEqual([]);
+  },
+);
+
 it.each(["ready", "retry"])("translation page playback: %s", async (mode) => {
   vi.stubGlobal("neoreadDesktop", { platform: "darwin" });
   await click("译文");
