@@ -46,7 +46,7 @@ const safetyStops = new Set([
 ]);
 
 type Part = { type?: unknown };
-type Item = { content?: Part[] };
+type Item = { content?: (Part | null)[] };
 type ProviderFrame = {
   type?: unknown;
   code?: unknown;
@@ -57,12 +57,12 @@ type ProviderFrame = {
   response?: ProviderFrame;
   item?: Item;
   part?: Part;
-  choices?: {
+  choices?: ({
     index?: number;
     finish_reason?: string;
     delta?: { refusal?: unknown };
     message?: { refusal?: unknown };
-  }[];
+  } | null)[];
   stop_reason?: string;
   delta?: { stop_reason?: string; stop_details?: { category?: string } };
   stop_details?: { category?: string };
@@ -98,8 +98,8 @@ export class RunDiagnostics {
     );
   }
 
-  private unknown(name: unknown, sse: boolean) {
-    if (knownEvents.has(name as string)) return;
+  private unknown(name: string, sse: boolean) {
+    if (knownEvents.has(name)) return;
     if (sse) this.unknownSseEvent ??= safeProviderEvent(name);
     else this.unknownJsonType ??= safeProviderEvent(name);
     this.unknownEventCount = Math.min(10000, this.unknownEventCount + 1);
@@ -296,7 +296,7 @@ export class RunDiagnostics {
     const details = event.delta?.stop_details ?? event.stop_details;
     if (
       policyCodes.has(this.providerErrorCode) ||
-      policyCodes.has(error?.type as string) ||
+      (typeof error?.type === "string" && policyCodes.has(error.type)) ||
       safetyStops.has(stop ?? "") ||
       (incomplete && state.incomplete_details?.reason === "content_filter") ||
       (stop === "refusal" && details?.category === "cyber")
