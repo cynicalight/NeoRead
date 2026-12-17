@@ -1,5 +1,8 @@
 import type { PDFBlock, PDFLocation, ReaderSelection } from "@neoread/core";
-import { selectionContext } from "../readers/selection-context";
+import {
+  selectionContext,
+  selectsTranslationPreview,
+} from "../readers/selection-context";
 import { texText } from "../chat/tex-text";
 import { clipRange, textOffset } from "./dom-ranges";
 import { needsSpace, sentenceNodes } from "./reflow";
@@ -14,6 +17,7 @@ export function reflowSourceSelection(
   range: Range,
   blocks: PDFBlock[],
 ): ReaderSelection | undefined {
+  if (selectsTranslationPreview(range)) return;
   const anchors: NonNullable<PDFLocation["sourceAnchors"]> = [];
   for (const node of host.querySelectorAll<HTMLElement>(
     "[data-reflow-source]",

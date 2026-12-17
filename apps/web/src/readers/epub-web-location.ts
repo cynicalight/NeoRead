@@ -1,4 +1,5 @@
 import type { EPUBLocation, EPUBReadingBlock } from "@neoread/core";
+import { selectsTranslationPreview } from "./selection-context";
 
 export type EPUBSlice = { block: EPUBReadingBlock; start: number; end: number };
 
@@ -104,6 +105,7 @@ export function sourceEPUBSelection(
   range: Range,
   blocks: EPUBReadingBlock[],
 ) {
+  if (selectsTranslationPreview(range)) return;
   const touched = new Set(
     [...host.querySelectorAll<HTMLElement>("[data-epub-run]")]
       .filter((node) => range.intersectsNode(node))
