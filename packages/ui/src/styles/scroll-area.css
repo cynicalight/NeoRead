@@ -20,6 +20,9 @@
   initial-value: 0;
 }
 [data-slot="scroll-area"] {
+  /* Reset, so a nested ScrollArea never inherits its parent's edges. */
+  --scroll-edge-top: 0;
+  --scroll-edge-bottom: 0;
   --scroll-fade: 24px;
   transition:
     --scroll-edge-top 150ms ease-out,
@@ -63,6 +66,16 @@
   --toward-edge: to bottom;
   bottom: 0;
   opacity: var(--scroll-edge-bottom);
+}
+/* The viewport mask clips its own focus ring, so the root draws it. */
+[data-slot="scroll-area"]:has(
+  > [data-slot="scroll-area-viewport"]:focus-visible
+) {
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent);
+}
+[data-slot="scroll-area-scrollbar"] {
+  z-index: 2;
 }
 :root[data-reduced-motion="true"] [data-slot="scroll-area"] {
   transition: none;

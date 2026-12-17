@@ -24,12 +24,13 @@
 .release-body [data-slot="scroll-area-scrollbar"] {
   display: none;
 }
+/* Side by side at equal width; wraps to one per row when a label won't fit. */
 div.release-actions {
-  flex-direction: row;
+  flex-flow: row wrap;
 }
 .release-actions > button {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: max-content;
 }
 .guide-stage {
   overflow: hidden;
