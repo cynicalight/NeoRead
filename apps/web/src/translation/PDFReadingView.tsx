@@ -69,6 +69,8 @@ import {
 } from "../readers/image-double-click";
 import { blockImageCache } from "./block-images";
 import { useSentenceMarks } from "./useSentenceMarks";
+import { usePdfTranslationEmphasis } from "./usePdfTranslationEmphasis";
+import type { BlockEmphasis } from "./pdf-translation-emphasis";
 import { figureNotes } from "../readers/figure-notes";
 import { FigureNoteMarker } from "./FigureNoteMarker";
 import {
@@ -103,6 +105,26 @@ import { t } from "../i18n";
 /** Scroll settling after a pinned jump or click does not move the chapter. */
 const pinHold = 800;
 const noTranslations: TranslationBlock[] = [];
+/** Translation rows are vertically stacked, including in reflow mode. */
+function visibleTranslationPage(pane: HTMLElement) {
+  const rect = pane.getBoundingClientRect();
+  if (!rect.height) return;
+  const middle = rect.top + rect.height / 2;
+  // Note overlays can sit between rows after React appends more blocks.
+  // Search only the live collection of rows in document order.
+  const rows = pane.getElementsByClassName("pdf-translation-row");
+  let low = 0;
+  let high = rows.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (rows[mid].getBoundingClientRect().bottom <= middle) low = mid + 1;
+    else high = mid;
+  }
+  const row = rows.item(Math.min(low, rows.length - 1));
+  const page = Number(row?.getAttribute("data-pdf-page"));
+  return page > 0 ? page : undefined;
+}
+
 export function PDFReadingView({
   document: doc,
   active = true,
@@ -228,6 +250,11 @@ export function PDFReadingView({
   const [chapterPage, setChapterPage] = useState(
     doc.progress?.type === "pdf" ? doc.progress.page : 1,
   );
+  const [translationPage, setTranslationPage] = useState(chapterPage);
+  const measureTranslationPage = (host: HTMLElement) => {
+    const page = visibleTranslationPage(host);
+    if (page !== undefined) setTranslationPage(page);
+  };
   const pinnedAt = useRef(0);
   const pageTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pinPage = (page: number) => {
@@ -301,6 +328,7 @@ export function PDFReadingView({
       host.style.setProperty("--translation-inset", `${height / 2}px`);
       if (initialized && node && before !== undefined)
         host.scrollTop += node.getBoundingClientRect().top - before;
+      measureTranslationPage(host);
     };
     resize();
     const observer = new ResizeObserver(resize);
@@ -367,6 +395,25 @@ export function PDFReadingView({
     () => new Map(translations.map((t) => [t.blockId, t])),
     [translations],
   );
+  const pageEmphasis = usePdfTranslationEmphasis(
+    doc.id,
+    engine,
+    active &&
+      !nativeLanguage &&
+      !sourceOnly &&
+      (paneMode !== "source" || !!popup),
+    paneMode === "source" && popup ? popup.block.page : translationPage,
+    blocks,
+    byId,
+  );
+  // Replacing a strong node during a drag moves the native Range endpoint.
+  // Keep the displayed snapshot until pointerup has captured the selection.
+  const [dragEmphasis, setDragEmphasis] = useState<{
+    documentId: string;
+    marks: typeof pageEmphasis;
+  }>();
+  const emphasis =
+    dragEmphasis?.documentId === doc.id ? dragEmphasis.marks : pageEmphasis;
   const selecting = useRef(false),
     selection = useRef<ReaderSelection | null>(null),
     scrollFrame = useRef(0);
@@ -1087,12 +1134,15 @@ export function PDFReadingView({
   useEffect(() => {
     const release = () => {
       selecting.current = false;
+      setDragEmphasis(undefined);
     };
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
+    window.addEventListener("blur", release);
     return () => {
       window.removeEventListener("pointerup", release);
       window.removeEventListener("pointercancel", release);
+      window.removeEventListener("blur", release);
     };
   }, []);
   const input = (active: typeof side.current, automatic = false) => {
@@ -1579,7 +1629,8 @@ export function PDFReadingView({
               ref={pane}
               tabIndex={0}
               aria-label={sourceOnly ? t("PDF 原文") : t("论文译文")}
-              onScroll={() => {
+              onScroll={(event) => {
+                measureTranslationPage(event.currentTarget);
                 hover("translation");
                 translatedScroll();
               }}
@@ -1604,6 +1655,11 @@ export function PDFReadingView({
                 // The viewport itself receives scrollbar presses. Keep following
                 // those scrolls while the pointer is down; only text drags select.
                 selecting.current = !!section && event.button === 0;
+                setDragEmphasis(
+                  selecting.current
+                    ? { documentId: doc.id, marks: emphasis }
+                    : undefined,
+                );
                 selection.current = null;
                 events.selection(null);
                 void engine?.focusSentences?.("", []);
@@ -1668,6 +1724,7 @@ export function PDFReadingView({
                   key={block.id}
                   block={block}
                   translation={byId.get(block.id)}
+                  emphasis={emphasis.get(block.id)}
                   reflow={reflow}
                   showTranslation={!sourceOnly && !nativeLanguage}
                   focused={focusedBlock === block.id}
@@ -1710,6 +1767,7 @@ export function PDFReadingView({
                 }
                 formulaNumber={equationNumbers.byFormula.get(popup.block.id)}
                 translation={activePopup}
+                emphasis={emphasis.get(popup.block.id)}
                 documentId={doc.id}
                 renderImage={blockImages?.url}
                 imageTheme={imageKey}
@@ -1758,6 +1816,7 @@ type PDFRowEvents = {
 const PDFTranslationRow = memo(function PDFTranslationRow({
   block,
   translation,
+  emphasis,
   reflow,
   showTranslation,
   focused,
@@ -1774,6 +1833,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
 }: {
   block: PDFBlock;
   translation?: TranslationBlock;
+  emphasis?: BlockEmphasis;
   reflow: boolean;
   showTranslation: boolean;
   focused: boolean;
@@ -1800,6 +1860,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       onCitation={events.citation}
       formulaNumber={formulaNumber}
       translation={translation}
+      emphasis={emphasis}
       documentId={documentId}
       renderImage={renderImage}
       imageTheme={imageTheme}
@@ -1826,9 +1887,11 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
     return (
       <section
         data-reflow-block={block.id}
+        data-pdf-page={block.page}
         data-block-kind={block.image ? "image" : "text"}
         data-label={block.label}
         data-search-hit={searchHit || undefined}
+        className="pdf-translation-row"
       >
         <div className="translation-body">
           {showsOriginal(block) ? (
@@ -1857,6 +1920,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   return (
     <section
       data-translation-block={block.id}
+      data-pdf-page={block.page}
       data-block-kind={block.image ? "image" : "text"}
       data-label={block.label}
       data-focused={focused || undefined}
@@ -1868,6 +1932,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       onPointerEnter={(event) => events.pointer(event, block.id)}
       onPointerMove={(event) => events.pointer(event, block.id)}
       onPointerLeave={events.leave}
+      className="pdf-translation-row"
     >
       <div className="translation-body">{text}</div>
       {indicator}

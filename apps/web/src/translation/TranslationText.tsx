@@ -20,6 +20,8 @@ import {
   ReadingLinkNavigation,
 } from "../reading-links";
 import { ErrorBoundary } from "../ErrorBoundary";
+import type { MarkdownEmphasis } from "../chat/remark-emphasis";
+import type { BlockEmphasis } from "./pdf-translation-emphasis";
 import { t } from "../i18n";
 const FormulaFragment = lazy(() => import("./FormulaFragment"));
 const Markdown = lazy(() =>
@@ -29,11 +31,13 @@ const Markdown = lazy(() =>
 );
 function MessageMarkdown({
   content,
+  emphasis,
   blockId,
   onCitation,
   resizableTables,
 }: {
   content: string;
+  emphasis?: MarkdownEmphasis;
   blockId?: string;
   onCitation?: (blockId: string, label: string) => void;
   resizableTables?: boolean;
@@ -43,6 +47,7 @@ function MessageMarkdown({
       <ReadingLinkNavigation.Provider value={onCitation}>
         <Markdown
           content={content}
+          emphasis={emphasis}
           citationBlockId={onCitation ? blockId : undefined}
           resizableTables={resizableTables}
         />
@@ -230,6 +235,7 @@ export function ReflowSource({
 function TranslationContent({
   block,
   translation,
+  emphasis,
   documentId,
   paused = false,
   linked = [],
@@ -247,6 +253,7 @@ function TranslationContent({
   // PDF blocks and EPUB paragraphs share these fields.
   block: DisplayBlock;
   translation?: TranslationBlock;
+  emphasis?: BlockEmphasis;
   documentId: string;
   /**
    * Explicitly requests this one block, replacing any finished translation;
@@ -419,6 +426,7 @@ function TranslationContent({
               >
                 <MessageMarkdown
                   content={sentence.target}
+                  emphasis={emphasis?.[i]}
                   blockId={block.id}
                   onCitation={onCitation}
                 />

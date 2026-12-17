@@ -36,6 +36,7 @@ import {
 } from "../reading-links";
 import "./markdown.css";
 import { remarkLatex } from "./remark-latex";
+import { remarkEmphasis, type MarkdownEmphasis } from "./remark-emphasis";
 import { remarkNoteHtml } from "../note-editor/remark-note-html";
 import { remarkMermaidFence } from "./mermaid-fence";
 import { useConversationCitations, remarkChatCitations } from "./citations";
@@ -334,11 +335,13 @@ const StaticBlock = memo(function StaticBlock({
   citationBlockId,
   generating,
   literalHtml,
+  emphasis,
 }: {
   text: string;
   citationBlockId?: string;
   generating: boolean;
   literalHtml: boolean;
+  emphasis?: MarkdownEmphasis;
 }) {
   const evidence = useConversationCitations();
   const options = useMemo<
@@ -350,11 +353,19 @@ const StaticBlock = memo(function StaticBlock({
         // Notes: whitelisted color tags and `==highlight==` render; any other
         // HTML stays visible as text, never raw HTML.
         ...(literalHtml ? [remarkNoteHtml] : []),
+        ...(emphasis
+          ? [
+              [remarkEmphasis, emphasis] satisfies [
+                typeof remarkEmphasis,
+                MarkdownEmphasis,
+              ],
+            ]
+          : []),
         [remarkChatCitations, { sourceIds: evidence?.sourceIds, generating }],
         [remarkReadingCitations, { blockId: citationBlockId }],
       ],
     }),
-    [citationBlockId, evidence?.sourceIds, generating, literalHtml],
+    [citationBlockId, emphasis, evidence?.sourceIds, generating, literalHtml],
   );
   return (
     <CachedMarkdown {...markdownOptions} {...options}>
@@ -368,12 +379,14 @@ function StaticMarkdown({
   global,
   citationBlockId,
   literalHtml,
+  emphasis,
 }: {
   content: string;
   generating: boolean;
   global: boolean;
   citationBlockId?: string;
   literalHtml: boolean;
+  emphasis?: MarkdownEmphasis;
 }) {
   const blocks = useMemo(() => {
     const text = generating ? remend(content) : content;
@@ -381,6 +394,7 @@ function StaticMarkdown({
     // completed groups of top-level tokens, never splitting a fence/list/table.
     if (
       text.length <= 32_768 ||
+      emphasis ||
       global ||
       text.includes("$") ||
       /\\[([]/.test(text)
@@ -397,7 +411,7 @@ function StaticMarkdown({
     }
     if (group) result.push(group);
     return result;
-  }, [content, generating, global]);
+  }, [content, emphasis, generating, global]);
   return (
     <>
       {blocks.map((text, index) => (
@@ -407,6 +421,7 @@ function StaticMarkdown({
           citationBlockId={citationBlockId}
           generating={generating}
           literalHtml={literalHtml}
+          emphasis={emphasis}
         />
       ))}
     </>
@@ -421,6 +436,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   literalHtml = false,
   noteImages = false,
   resizableTables = false,
+  emphasis,
 }: {
   content: string;
   generating?: boolean;
@@ -432,6 +448,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   noteImages?: boolean;
   /** Let readers drag each table column's width. */
   resizableTables?: boolean;
+  emphasis?: MarkdownEmphasis;
 }) {
   const reduced = useMotionPreference();
   const evidence = useConversationCitations();
@@ -491,6 +508,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
                 global={globalDefinitions}
                 citationBlockId={citationBlockId}
                 literalHtml={literalHtml}
+                emphasis={emphasis}
               />
             )}
           </ErrorBoundary>

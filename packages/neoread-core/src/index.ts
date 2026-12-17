@@ -697,10 +697,19 @@ export interface ReaderEvents {
   location: (location: DocumentLocation, percentage: number) => void;
   selection: (selection: ReaderSelection | null) => void;
 }
+/** A PDF text run located by its normalized center on the page. */
+export interface PDFTextRun {
+  text: string;
+  x: number;
+  y: number;
+  bold: boolean;
+}
+
 export interface ReaderAdapter {
   open(document: Document): Promise<void>;
   getTOC(): Promise<TOCItem[]>;
   getPageCount?(): number;
+  getPdfTextRuns?(page: number): Promise<readonly PDFTextRun[]>;
   getLocation(): DocumentLocation;
   goTo(location: DocumentLocation): Promise<void>;
   next(): Promise<void>;
@@ -1111,7 +1120,7 @@ export type ModelTask = "chat" | "translation" | "vision";
 
 export { isPDFPageDecoration } from "./pdf-content";
 
-export { pdfFontAscent } from "./pdf-text";
+export { createOverprintFilter, pdfFontAscent } from "./pdf-text";
 
 export interface TokenCounts {
   inputTokens: number;
