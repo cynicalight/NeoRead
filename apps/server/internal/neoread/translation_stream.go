@@ -71,8 +71,8 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 	hrefs := r.URL.Query()["href"]
 	var m translationInput
 	var sourceErr error
-	var allowed map[string]bool
-	if d.Type == "epub" && len(hrefs) > 0 {
+	scoped := d.Type == "epub" && len(hrefs) > 0
+	if scoped {
 		manifest, e := s.readerManifest(d.ID)
 		valid := map[string]bool{}
 		for _, link := range manifest.ReadingOrder {
@@ -99,10 +99,6 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 			blocks = append(blocks, chapter...)
 		}
 		m = blocks
-		allowed = map[string]bool{}
-		for _, item := range m.translationItems() {
-			allowed[item.BlockID] = true
-		}
 	} else {
 		m, sourceErr = s.readTranslationSource(d.ID)
 	}
@@ -110,7 +106,7 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 	if sourceErr != nil {
 		m = layoutManifest{}
 	}
-	items, err := s.translationRecords(d.ID, m, true, allowed != nil)
+	items, err := s.translationRecords(d.ID, m, true, scoped)
 	if err != nil {
 		s.translationMu.Unlock()
 		fail(w, 500, "无法读取译文")
@@ -119,12 +115,15 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 	// Each block owns a text row and, for images, a conversion row. Track both
 	// by hash so a table's conversion and its caption each update the reader.
 	expected := map[string]map[string]bool{}
-	for _, item := range m.translationItems() {
-		if expected[item.BlockID] == nil {
-			expected[item.BlockID] = map[string]bool{}
+	register := func(source translationInput) {
+		for _, item := range source.translationItems() {
+			if expected[item.BlockID] == nil {
+				expected[item.BlockID] = map[string]bool{}
+			}
+			expected[item.BlockID][item.SourceHash] = true
 		}
-		expected[item.BlockID][item.SourceHash] = true
 	}
+	register(m)
 	// Text and conversion rows of one block arrive separately; send each as
 	// the block's complete entry.
 	composer := newBlockComposer(m, items)
@@ -190,6 +189,33 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A PDF book can grow while this subscription is open. Discover the whole
+	// added batch once, including both work units of a captioned table. Never
+	// replace the source of an existing ID on an older layout subscription.
+	accepts := func(block TranslationBlock) bool {
+		if _, known := composer.blocks[block.BlockID]; !known && d.Type == "pdf" {
+			layout, err := s.readLayout(d.ID)
+			if err != nil {
+				return false
+			}
+			added := layoutManifest{}
+			for _, b := range layout.Blocks {
+				if _, exists := composer.blocks[b.ID]; !exists {
+					added.Blocks = append(added.Blocks, b)
+				}
+			}
+			if len(added.Blocks) == 0 {
+				return false
+			}
+			snapshot, err := s.translationRecords(d.ID, added, true, true)
+			if err != nil {
+				return false
+			}
+			composer.addLayout(added, snapshot)
+			register(added)
+		}
+		return expected[block.BlockID][block.SourceHash]
+	}
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	for {
@@ -201,21 +227,14 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if item := event.preview; item != nil {
-				if previews && expected[item.BlockID][item.SourceHash] && sendPreview(item) != nil {
+				if previews && accepts(*item) && sendPreview(item) != nil {
 					return
 				}
 				continue
 			}
 			block := event.block
-			if allowed != nil && !allowed[block.BlockID] {
+			if !accepts(block) {
 				continue
-			}
-			if hashes, known := expected[block.BlockID]; known && !hashes[block.SourceHash] {
-				continue
-			}
-			if expected[block.BlockID] == nil {
-				// Incremental book layout may add paragraphs after subscription.
-				expected[block.BlockID] = map[string]bool{block.SourceHash: true}
 			}
 			composed := composer.apply(block)
 			var value any = composed
