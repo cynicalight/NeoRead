@@ -69,7 +69,8 @@ type Server struct {
 	workWorkers            piWorkWorkers
 	workbenchAutomation    workbenchAutomationRuntime
 	translationMu          sync.Mutex
-	translationSubscribers map[string]map[chan TranslationBlock]struct{}
+	translationSubscribers map[string]map[chan translationEvent]struct{}
+	translationPreviews    map[translationPreviewKey]*TranslationBlock
 	// conversionMu guards conversionRuns, the image conversions in flight.
 	conversionMu           sync.Mutex
 	conversionRuns         map[string]map[*conversionRun]struct{}

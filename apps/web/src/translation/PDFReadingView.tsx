@@ -154,12 +154,11 @@ export function PDFReadingView({
   const paneMode = reflow ? "translation" : mode;
   const [syncEnabled, setSyncEnabled] = useState(true);
   const layoutRevision = processing?.layoutRevision;
-  const { translations: streamed, error } = useTranslations(
-    doc.id,
-    undefined,
-    active,
-    layoutRevision,
-  );
+  const {
+    translations: streamed,
+    previews,
+    error,
+  } = useTranslations(doc.id, undefined, active, layoutRevision);
   const [blockLayout, setBlockLayout] = useState({ blocks, layoutRevision });
   if (blockLayout.blocks !== blocks) setBlockLayout({ blocks, layoutRevision });
   const translations =
@@ -1668,6 +1667,9 @@ export function PDFReadingView({
                   key={block.id}
                   block={block}
                   translation={byId.get(block.id)}
+                  preview={
+                    byId.has(block.id) ? previews.get(block.id) : undefined
+                  }
                   reflow={reflow}
                   showTranslation={!sourceOnly && !nativeLanguage}
                   focused={focusedBlock === block.id}
@@ -1710,6 +1712,7 @@ export function PDFReadingView({
                 }
                 formulaNumber={equationNumbers.byFormula.get(popup.block.id)}
                 translation={activePopup}
+                preview={activePopup && previews.get(popup.block.id)}
                 documentId={doc.id}
                 renderImage={blockImages?.url}
                 imageTheme={imageKey}
@@ -1758,6 +1761,7 @@ type PDFRowEvents = {
 const PDFTranslationRow = memo(function PDFTranslationRow({
   block,
   translation,
+  preview,
   reflow,
   showTranslation,
   focused,
@@ -1774,6 +1778,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
 }: {
   block: PDFBlock;
   translation?: TranslationBlock;
+  preview?: TranslationBlock["sentences"];
   reflow: boolean;
   showTranslation: boolean;
   focused: boolean;
@@ -1800,6 +1805,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       onCitation={events.citation}
       formulaNumber={formulaNumber}
       translation={translation}
+      preview={preview}
       documentId={documentId}
       renderImage={renderImage}
       imageTheme={imageTheme}

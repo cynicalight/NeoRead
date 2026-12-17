@@ -4636,6 +4636,12 @@
                       { "type": "array", "items": { "type": "string" } },
                     "description": "EPUB chapter hrefs. When provided, only these chapters are parsed and their translations subscribed to.",
                   },
+                  {
+                    "in": "query",
+                    "name": "preview",
+                    "schema": { "type": "integer", "enum": [1] },
+                    "description": "Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Discard previews on disconnect; active ones replay separately after the snapshot.",
+                  },
                 ],
               "responses":
                 {

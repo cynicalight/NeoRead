@@ -7,12 +7,55 @@ import (
 	"time"
 )
 
+type translationEvent struct {
+	preview *TranslationBlock
+	block   TranslationBlock
+}
+
+// Only staged rows are indexed here. The immutable pointer identifies the
+// attempt that owns the preview; no preview ever enters the saved-row composer.
+type translationPreviewKey struct{ document, block, hash string }
+
+func (s *Server) previewTranslation(documentID string, item *TranslationBlock) {
+	s.translationMu.Lock()
+	defer s.translationMu.Unlock()
+	if s.translationPreviews == nil {
+		s.translationPreviews = make(map[translationPreviewKey]*TranslationBlock)
+	}
+	s.translationPreviews[translationPreviewKey{documentID, item.BlockID, item.SourceHash}] = item
+	s.publishTranslationEvent(documentID, translationEvent{preview: item})
+}
+
+func (s *Server) withdrawTranslationPreviews(documentID string, staged []*TranslationBlock) {
+	if len(staged) == 0 {
+		return
+	}
+	s.translationMu.Lock()
+	defer s.translationMu.Unlock()
+	for _, item := range staged {
+		key := translationPreviewKey{documentID, item.BlockID, item.SourceHash}
+		if s.translationPreviews[key] != item {
+			continue // Already committed or superseded.
+		}
+		delete(s.translationPreviews, key)
+		s.publishTranslationEvent(documentID, translationEvent{preview: &TranslationBlock{
+			BlockID: item.BlockID, SourceHash: item.SourceHash, Sentences: []TranslationSentence{},
+		}})
+	}
+}
+
 // translationMu makes the initial snapshot + subscription atomic with saves.
 // A slow reader reconnects to a fresh snapshot instead of blocking generation.
 func (s *Server) publishTranslation(documentID string, block TranslationBlock) {
+	// The persisted text event replaces its preview in one render. An image
+	// conversion can update the same block independently of its caption.
+	delete(s.translationPreviews, translationPreviewKey{documentID, block.BlockID, block.SourceHash})
+	s.publishTranslationEvent(documentID, translationEvent{block: block})
+}
+func (s *Server) publishTranslationEvent(documentID string, event translationEvent) {
 	for ch := range s.translationSubscribers[documentID] {
 		select {
-		case ch <- block:
+		case ch <- event:
 		default:
 			delete(s.translationSubscribers[documentID], ch)
 			close(ch)
@@ -85,14 +128,23 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 	// Text and conversion rows of one block arrive separately; send each as
 	// the block's complete entry.
 	composer := newBlockComposer(m, items)
-	ch := make(chan TranslationBlock, 64)
+	ch := make(chan translationEvent, 64)
 	if s.translationSubscribers == nil {
-		s.translationSubscribers = make(map[string]map[chan TranslationBlock]struct{})
+		s.translationSubscribers = make(map[string]map[chan translationEvent]struct{})
 	}
 	if s.translationSubscribers[d.ID] == nil {
-		s.translationSubscribers[d.ID] = make(map[chan TranslationBlock]struct{})
+		s.translationSubscribers[d.ID] = make(map[chan translationEvent]struct{})
 	}
 	s.translationSubscribers[d.ID][ch] = struct{}{}
+	previews := r.URL.Query().Get("preview") == "1"
+	var replay []*TranslationBlock
+	if previews {
+		for key, item := range s.translationPreviews {
+			if key.document == d.ID && expected[key.block][key.hash] {
+				replay = append(replay, item)
+			}
+		}
+	}
 	s.translationMu.Unlock()
 	defer func() {
 		s.translationMu.Lock()
@@ -121,23 +173,61 @@ func (s *Server) streamTranslations(w http.ResponseWriter, r *http.Request) {
 	if send("snapshot", items) != nil {
 		return
 	}
+	// Sequence numbers are local to this subscription, never stored. Reconnect
+	// starts with the durable snapshot followed by only still-live previews.
+	var sequence uint64
+	sendPreview := func(item *TranslationBlock) error {
+		sequence++
+		return send("preview", struct {
+			BlockID    string                `json:"blockId"`
+			SourceHash string                `json:"sourceHash"`
+			Sentences  []TranslationSentence `json:"sentences"`
+			Sequence   uint64                `json:"sequence"`
+		}{item.BlockID, item.SourceHash, item.Sentences, sequence})
+	}
+	for _, item := range replay {
+		if sendPreview(item) != nil {
+			return
+		}
+	}
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
 			return
-		case block, ok := <-ch:
+		case event, ok := <-ch:
 			if !ok {
 				return
 			}
+			if item := event.preview; item != nil {
+				if previews && expected[item.BlockID][item.SourceHash] && sendPreview(item) != nil {
+					return
+				}
+				continue
+			}
+			block := event.block
 			if allowed != nil && !allowed[block.BlockID] {
 				continue
 			}
 			if hashes, known := expected[block.BlockID]; known && !hashes[block.SourceHash] {
 				continue
 			}
-			if send("translation", composer.apply(block)) != nil {
+			if expected[block.BlockID] == nil {
+				// Incremental book layout may add paragraphs after subscription.
+				expected[block.BlockID] = map[string]bool{block.SourceHash: true}
+			}
+			composed := composer.apply(block)
+			var value any = composed
+			if previews {
+				sequence++
+				value = struct {
+					TranslationBlock
+					Sequence       uint64 `json:"sequence"`
+					ConversionOnly bool   `json:"conversionOnly,omitempty"`
+				}{composed, sequence, block.Conversion != ""}
+			}
+			if send("translation", value) != nil {
 				return
 			}
 		case <-heartbeat.C:

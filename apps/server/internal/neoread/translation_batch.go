@@ -299,14 +299,19 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 	if err != nil {
 		return nil, err
 	}
-	var replacements []TranslationBlock
+	var replacements []*TranslationBlock
+	defer func() { s.withdrawTranslationPreviews(doc.ID, replacements) }()
 	awaitCompletion := false
 	a.decoder = newTranslationJSONL(batch, func(t TranslationBlock) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if awaitCompletion || previous[t.BlockID+":"+t.SourceHash] {
-			replacements = append(replacements, t)
+			replacements = append(replacements, &t)
+			s.previewTranslation(doc.ID, &t)
+			if len(replacements) == 1 {
+				s.diagnosticEvent(slog.LevelInfo, "translation.preview_started", "requestId", requestID(ctx), "documentId", doc.ID, "phase", "text")
+			}
 			return nil
 		}
 		if err := s.saveTranslation(doc.ID, t, m); err != nil {
@@ -348,7 +353,7 @@ func (s *Server) translationAttempt(ctx context.Context, doc Document, m transla
 				a.err = err
 				break
 			}
-			if err := s.saveTranslation(doc.ID, item, m); err != nil {
+			if err := s.saveTranslation(doc.ID, *item, m); err != nil {
 				return nil, err
 			}
 			a.decoder.completed[item.BlockID] = true

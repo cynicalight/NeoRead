@@ -529,7 +529,7 @@ export const api = {
     hrefs?: string[],
   ) => {
     const response = await diagnosticFetch(
-      `/api/documents/${encodeURIComponent(id)}/translations/stream${hrefs?.length ? `?${new URLSearchParams(hrefs.map((href) => ["href", href]))}` : ""}`,
+      `/api/documents/${encodeURIComponent(id)}/translations/stream?preview=1${hrefs?.length ? `&${new URLSearchParams(hrefs.map((href) => ["href", href]))}` : ""}`,
       {
         headers: {
           Authorization: `Bearer ${sessionToken}`,

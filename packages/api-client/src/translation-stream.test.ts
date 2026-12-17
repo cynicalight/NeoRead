@@ -79,6 +79,41 @@ it("delivers completed paragraphs before EOF across fragmented UTF-8 and multipl
   abort.abort();
   await expect(running).rejects.toMatchObject({ name: "AbortError" });
 });
+it("dispatches previews and withdrawals separately and rejects invalid preview sentences", async () => {
+  const preview = {
+    blockId: "a",
+    sourceHash: "hash",
+    sequence: 1,
+    sentences: [{ source: "Text.", target: "临时译文" }],
+  };
+  const withdrawal = { ...preview, sequence: 2, sentences: [] };
+  const invalid = {
+    ...preview,
+    sequence: 3,
+    sentences: [{ source: "Text.", target: " " }],
+  };
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      for (const data of [preview, withdrawal, invalid])
+        c.enqueue(
+          new TextEncoder().encode(
+            `event: preview\ndata: ${JSON.stringify(data)}\n\n`,
+          ),
+        );
+      c.close();
+    },
+  });
+  const events: TranslationEvent[] = [];
+  await expect(
+    consumeTranslationStream(body, new AbortController().signal, (e) =>
+      events.push(e),
+    ),
+  ).rejects.toThrow("格式无效");
+  expect(events).toEqual([
+    { event: "preview", data: preview },
+    { event: "preview", data: withdrawal },
+  ]);
+});
 it("rejects malformed events and releases the stream", async () => {
   let canceled = false;
   const body = new ReadableStream<Uint8Array>({

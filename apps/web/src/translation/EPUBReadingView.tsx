@@ -120,7 +120,11 @@ export function EPUBReadingView({
     doc.progress?.type === "epub" ? doc.progress.href.split("#")[0] : "",
   );
   const layoutRevision = processing?.layoutRevision;
-  const { translations, error: streamError } = useTranslations(
+  const {
+    translations,
+    previews,
+    error: streamError,
+  } = useTranslations(
     doc.id,
     [...new Set(blocks.map((b) => b.location.href))],
     active,
@@ -1189,7 +1193,8 @@ export function EPUBReadingView({
                   <TranslationText
                     block={block}
                     documentId={doc.id}
-                    translation={translations.find((t) => t.blockId === id)}
+                    translation={translationById.get(id)}
+                    preview={previews.get(id)}
                     paused={
                       processing?.enabled === false ||
                       processing?.status === "paused"
@@ -1297,6 +1302,7 @@ export function EPUBReadingView({
                   key={block.id}
                   block={block}
                   translation={translationById.get(block.id)}
+                  preview={previews.get(block.id)}
                   figureNotes={figures.get(block.id)?.join(" ")}
                   focused={focusedBlock === block.id}
                   documentId={doc.id}
@@ -1331,6 +1337,7 @@ type EPUBRowEvents = {
 const EPUBTranslationRow = memo(function EPUBTranslationRow({
   block,
   translation,
+  preview,
   figureNotes,
   focused,
   documentId,
@@ -1341,6 +1348,7 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
 }: {
   block: EPUBReadingBlock;
   translation?: TranslationBlock;
+  preview?: TranslationBlock["sentences"];
   /** Space-separated IDs of the notes on this image block. */
   figureNotes?: string;
   focused: boolean;
@@ -1378,6 +1386,7 @@ const EPUBTranslationRow = memo(function EPUBTranslationRow({
           }
           documentId={documentId}
           translation={translation}
+          preview={preview}
           paused={paused}
           formulaOriginal={formulaOriginal}
           tableOriginal={tableOriginal}
