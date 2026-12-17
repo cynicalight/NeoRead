@@ -166,6 +166,39 @@ it("handles plain Space across the reader, but ignores typing, dialogs, modifier
   expect(await space()).toBe(false);
 });
 
+it("ignores background library detail sheets and hidden overlays when handling Space", async () => {
+  const clips = mockClips();
+  await act(async () => handle.current!.read("第一句。"));
+
+  const hiddenLibrary = document.createElement("div");
+  hiddenLibrary.style.display = "none";
+  hiddenLibrary.innerHTML =
+    '<div role="dialog" data-neoread-library-detail=""></div><div role="dialog"></div><div role="listbox"></div>';
+  host.append(hiddenLibrary);
+
+  expect(await space()).toBe(true);
+  expect(clips[0].paused).toBe(true);
+
+  const visibleDetail = document.createElement("div");
+  visibleDetail.setAttribute("role", "dialog");
+  visibleDetail.setAttribute("data-neoread-library-detail", "");
+  host.append(visibleDetail);
+
+  expect(await space()).toBe(true);
+  expect(clips[0].paused).toBe(false);
+
+  const visibleDialog = document.createElement("div");
+  visibleDialog.setAttribute("role", "dialog");
+  host.append(visibleDialog);
+
+  expect(await space()).toBe(false);
+  expect(clips[0].paused).toBe(false);
+
+  visibleDialog.hidden = true;
+  expect(await space()).toBe(true);
+  expect(clips[0].paused).toBe(true);
+});
+
 it("pauses during synthesis and resumes at the same sentence", async () => {
   await act(async () => handle.current!.read("等我。"));
   expect(await space()).toBe(true);

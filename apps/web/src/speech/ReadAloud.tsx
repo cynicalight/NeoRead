@@ -98,6 +98,25 @@ function needsSetup(saved: SpeechConfig) {
   );
 }
 
+const blockingOverlaySelector =
+  '[role="dialog"]:not([data-neoread-floating-preview], [data-neoread-library-detail]), [role="alertdialog"], [role="menu"], [role="listbox"]';
+
+function overlayHidden(element: Element) {
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    if (node.hasAttribute("hidden")) return true;
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return true;
+  }
+  return false;
+}
+
+function hasBlockingOverlay() {
+  for (const overlay of document.querySelectorAll(blockingOverlaySelector)) {
+    if (!overlayHidden(overlay)) return true;
+  }
+  return false;
+}
+
 function playbackSpace(event: KeyboardEvent) {
   if (
     (event.code !== "Space" && event.key !== " ") ||
@@ -108,9 +127,7 @@ function playbackSpace(event: KeyboardEvent) {
     event.ctrlKey ||
     event.altKey ||
     event.shiftKey ||
-    document.querySelector(
-      '[role="dialog"]:not([data-neoread-floating-preview]), [role="alertdialog"], [role="menu"], [role="listbox"]',
-    )
+    hasBlockingOverlay()
   )
     return false;
   const target =
