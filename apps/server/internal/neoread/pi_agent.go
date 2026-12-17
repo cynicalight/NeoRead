@@ -586,6 +586,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 	request.DurableCheckpoints = in.Chat.piCheckpoint != nil
 	request.DisableRetry = in.Chat.SessionID == ""
+	if _, cli := ctx.Value(agentRunKey{}).(*agentAPI); cli {
+		request.DisableRetry = true
+	}
 	for _, image := range in.images() {
 		request.Images = append(request.Images, piImage(image))
 	}

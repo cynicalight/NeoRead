@@ -22,6 +22,7 @@
     "build:processor": "pnpm --filter @neoread/processor build",
     "package": "node scripts/package.mjs",
     "package:dir": "node scripts/package.mjs --dir",
+    "agent:run": "node scripts/agent-run.mjs run",
     "agent:test": "node scripts/agent-lab.mjs test",
     "translation:test": "node scripts/translation-lab.mjs test",
     "translation:bench": "node scripts/translation-lab.mjs bench",
