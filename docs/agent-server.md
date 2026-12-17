@@ -1,0 +1,25 @@
+# Pi Agent Server：无界面验收
+
+在已安装依赖的仓库根目录运行。需要 Node、Go、pnpm，以及提供 `ps`、`bash`、`curl` 的 macOS 或 Linux 主机。命令只构建 Agent，不需要前端、Electron、用户书库或已有登录。默认模型是本机回环上的固定 SSE 夹具；运行时、工具、SQLite、连接检测和 Pi SDK 都是真实实现。失败退出非零。用 `pnpm -s` 将标准输出直接写入 JSON 文件。
+
+```sh
+pnpm -s agent:test > test.json
+pnpm -s agent:test --scenario import
+printf '{"prompt":"Read once","decision":"deny"}\n' | pnpm -s agent:test --protocol -
+pnpm -s agent:test --protocol scenario.json
+pnpm -s agent:bench --samples 2 > bench.json
+```
+
+协议层读取一个 JSON 对象，`prompt` 可选，`decision` 可选 `approve` 或 `deny`。它直接驱动打包入口，逐行输出 RPC，提供只读 `read_passage` 夹具回执。Go 层使用临时空库和真实受管会话，在第一条消息前通过设置、能力探测、工作区注册和权限确认选定模型及目录。默认没有逐条审批；只有明确指定 `approvalPolicy: "each"` 的托管请求才需要每次决定。
+
+- `history`：进程 ready 后新会话、短续聊、14 KB 输入及三次长续聊。`parallel`：四个请求全部到达上游才放行，另验同会话 409 和第五会话 429。`native`：两种完全权限各自独立进程。`recovery`：取消、杀掉空闲常驻进程、等待重新握手并核对先前历史。以上四项也是基准场景。
+- `agent:test` 还支持 `import`、`deny`、`timeout`、`cancel`、`pressure`、`evict`、`steer`、`crash`。入库场景先由 Shell 请求返回 404 的来源，再从另一条本机路径下载仓库样本，用 `library_import` 两次核对新增、去重、实际原件。完整权限不是沙箱。不要把测试替换成不可信的模型指令。
+- 可选自选模型：`pnpm -s agent:test --scenario custom --model /绝对路径/model.json`。文件形如 `{"model":"模型 ID","api":{"url":"服务的兼容 API 根地址","key":"专用密钥"}}`，使用产品 API 设置及文字、工具检测。仅此模式会向指定服务发请求，可能计费，勿提交配置。不要提供第三方登录文件。测试只请求简短文字，工作区只读。
+
+`runs[].frames` 仅记录方向、字节（含换行）、进程号和路由等元数据；`ipc` 按尝试汇总，不计进程握手。`append` 是增量尝试，若缓存过期会在执行前收到 miss 并另发全量请求，不能把尝试数视为命中数。`readyMs` 从请求启动常驻进程到可用，`firstTextMs` 从提交到收到首个非空 `draft` 或 `delta`，`elapsedMs` 到 SSE 结束。并行计时从共同批次开始，包含入场校验。模型正文固定等待 30 ms；不计编译、配置和探测。`peakKiB` 每 50 ms 用 ps 对测试 Go 宿主及后代 RSS 求和取最大值，可能漏掉瞬时峰值，也可能重复计共享页；空闲观察使用 800 ms TTL，在结束 1.2 秒后取样。百分位用最近秩，小样本不宜外推。IPC 不是模型 token。
+
+## 客户端约定
+
+Go 保留 SQLite 会话、运行记录、检查点、权限和凭据的最终决定权。进程之间只用私有 stdio JSONL，先 `initialize` 协商版本 2 和能力。`turn/start` 的请求 ID 是本次执行尝试，`threadId`、`turnId` 分别对应 ChatSession、ChatRun；继续沿用逻辑运行但使用新尝试。每个事件带序号和项目 ID。`turn/interrupt`、`turn/steer` 按三重身份路由；工具、审批和检查点是反向请求，回复必须同时匹配请求 ID 与路由。工具执行前先保存不可继续的检查点并等待确认；旧缓存、历史分叉和配置变更不能触发模型或工具重试。普通会话复用进程，原生 Work 由独立进程持有；空闲缓存默认五分钟过期。
+
+原有带本机认证的 `.../chat-sessions/{session}/runs/{run}/events` 保持原 SSE 输出。加 `?items=1` 获取扩展的 `item`、`approval` 事件及 SSE `id`，以 `&after=N` 从上次已处理序号后重放。继续时上次终态投影为 `attempt_end`。审批事件含 `id`、工具名、参数及截止时间；向同一运行的 `POST .../approvals/{id}` 发送 `{"decision":"approve"}`、`deny` 或 `cancel`。重复、过期及错会话回复返回 409。缺席默认 45 秒后不执行；停止整轮用原 `/cancel`。批准只放行当前调用，不增加目录或工具权限。仅在模型完成且本地保存成功后返回 `done`。

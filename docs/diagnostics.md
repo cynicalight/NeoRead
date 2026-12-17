@@ -204,7 +204,7 @@ Windows 上只有检测到独立显卡时才使用 WebGPU：服务端用 DXGI �
 
 `pi.worker.start` 记录本次操作的 `runId`、操作类别、进程号及是否复用常驻 worker。常驻进程单独记录 `pi.resident.ready`、`pi.resident.exit` 和启动失败，便于区分单轮模型错误与进程退出。`pi.worker.send` 对发送给 worker 的 `start`、`toolResult`、`checkpointAck` 等消息记录 `phase=start/finish`、耗时和安全 `errorCode`，不记录提示词、令牌、工具参数或结果正文。某次发送只有开始而没有结束时，可定位到宿主向 worker 写入管道的等待；仍需结合 worker 进程、工具活动和模型终态区分后续等待位置。
 
-宿主独立持续读取 worker 的 stdout，再按原顺序处理事件。这样在回传 PDF 图片等大工具结果时，worker 同时发送的检查点仍能被接收，避免 Windows 双向管道背压互相等待。常驻 worker 发送终态后再接收下一轮；一次性 worker 还须读到 stdout EOF 并确认进程正常退出。取消或协议失败时宿主关闭管道并回收进程。Provider 完成及本地保存后才确认回答完成。
+宿主独立持续读取 worker 的 stdout，再按原顺序处理事件。这样在回传 PDF 图片等大工具结果时，worker 同时发送的检查点仍能被接收，避免 Windows 双向管道背压互相等待。常驻进程按尝试 ID 分发回包；一次性进程 还须读到 stdout EOF 并确认进程正常退出。共享进程取消仅中断指定尝试；不兼容握手记录 `pi.rpc.incompatible`，缓存失效重建记录 `pi.rpc.history_miss`，审批结果记录 `pi.approval.finish`。Provider 完成及本地保存后才确认回答完成。
 
 ## Work 诊断
 
