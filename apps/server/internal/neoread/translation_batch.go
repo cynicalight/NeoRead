@@ -470,8 +470,7 @@ func (s *Server) translateBatch(ctx context.Context, doc Document, m translation
 	return ctx.Err()
 }
 
-// recordTranslationFailure keeps the raw provider output of a batch that left
-// paragraphs failed, so a failure can be attributed after the fact.
+// Keep local failure reasons and per-attempt counts, never the model output.
 func (s *Server) recordTranslationFailure(documentID string, batch translationBatch, attempts []*translationAttempt, failed []TranslationBlock) {
 	span := batch.Paragraphs[0].BlockID + "…" + batch.Paragraphs[len(batch.Paragraphs)-1].BlockID
 	log.Printf("translation %s %s: %d/%d paragraphs failed after %d attempt(s): %s", documentID, span, len(failed), len(batch.Paragraphs), len(attempts), failed[0].Error)
