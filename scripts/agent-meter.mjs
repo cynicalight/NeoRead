@@ -1,7 +1,22 @@
 // Observe the real packaged entry point. Never log payloads or change pipe flow.
 import { appendFileSync } from "node:fs";
 import { StringDecoder } from "node:string_decoder";
+import { registerHooks } from "node:module";
 const trace = process.env.NEOREAD_AGENT_TRACE;
+const measureTranslation = Boolean(process.env.NEOREAD_TRANSLATION_LAB);
+const modules = new Set();
+if (measureTranslation) {
+  registerHooks({
+    load(url, context, nextLoad) {
+      const loaded = nextLoad(url, context);
+      const name = url.match(
+        /\/@earendil-works\/(pi-ai|pi-coding-agent)\//,
+      )?.[1];
+      if (name) modules.add(name);
+      return loaded;
+    },
+  });
+}
 const decoder = new StringDecoder();
 let partial = "";
 function count(direction, line) {
@@ -9,7 +24,7 @@ function count(direction, line) {
   const body = frame.params ?? frame.result ?? frame.error ?? frame;
   const attempt =
     body.attemptId ??
-    (frame.method === "turn/start" ? frame.id : undefined) ??
+    (frame.method?.endsWith("/start") ? frame.id : undefined) ??
     body.input?.runId ??
     body.runId ??
     "";
@@ -23,6 +38,16 @@ function count(direction, line) {
       bytes: Buffer.byteLength(line),
       sync,
       kind: frame.method ?? frame.type ?? "response",
+      ...(measureTranslation && {
+        modules: [...modules],
+        chat: Boolean(body.input?.tools?.length),
+        firstTextAt:
+          frame.method === "item/text/delta" && body.text
+            ? performance.timeOrigin + performance.now()
+            : undefined,
+        entries: body.entries?.length,
+        failed: Boolean(frame.error),
+      }),
     }) + "\n",
   );
 }

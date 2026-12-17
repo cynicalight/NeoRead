@@ -23,6 +23,8 @@
     "package": "node scripts/package.mjs",
     "package:dir": "node scripts/package.mjs --dir",
     "agent:test": "node scripts/agent-lab.mjs test",
+    "translation:test": "node scripts/translation-lab.mjs test",
+    "translation:bench": "node scripts/translation-lab.mjs bench",
     "agent:bench": "node scripts/agent-lab.mjs bench",
     "build:agent": "pnpm --filter @neoread/agent build"
   },
