@@ -2464,7 +2464,9 @@ body[data-resizing] .library-sidebar {
 }
 .pdf-speech-highlight,
 .translation-document [data-speaking="translation"] .translation-complete,
-.translation-document [data-speaking="source"] .reflow-source {
+.translation-document
+  [data-speaking="source"]
+  :is(.reflow-source, .reflow-original) {
   border-radius: 4px;
   background-color: rgb(54 166 128 / 18%);
   box-shadow: inset 3px 0 rgb(35 150 112 / 65%);

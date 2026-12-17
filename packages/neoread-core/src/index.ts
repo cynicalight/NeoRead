@@ -731,6 +731,8 @@ export interface ReaderAdapter {
     skipMath?: boolean,
     side?: SpeechAnchor["side"],
   ): Promise<{ blockId?: string; text: string }[]>;
+  /** Stable layout block IDs on a PDF page in reading order, regardless of translation status. */
+  getSpeechBlockOrder?(page: number): string[];
   setSpeechParagraph?(anchor?: SpeechAnchor): void;
   getLocation(): DocumentLocation;
   goTo(location: DocumentLocation): Promise<void>;

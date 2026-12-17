@@ -395,13 +395,17 @@ function TranslationContent({
     );
   const preserve =
     preservedLabels.includes(block.label) || (asset && !block.caption);
+  const textFallback =
+    !block.image &&
+    (block.label === "algorithm" || block.label === "chart") &&
+    !!block.text.trim();
   return (
     <>
       {table}
       {tableState}
       {!preserve && source}
       {!preserve && !showTranslation ? null : preserve ? (
-        !asset && (
+        (!asset || textFallback) && (
           <MessageMarkdown
             content={block.text}
             blockId={block.id}

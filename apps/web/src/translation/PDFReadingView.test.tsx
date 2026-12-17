@@ -361,11 +361,14 @@ it.each(["source", "reflow"] as const)(
       text,
       bounds: { x: 0.1, y: 0.5, width: 0.8, height: 0.1 },
     });
-    await renderView({ ...defaultTheme, sourceReflow: true }, [
-      refBlock("p1-ref-title", 1, "reference", "References"),
-      refBlock("p1-ref-1", 1, "reference_content", "[1] Vaswani et al. 2017."),
-      refBlock("p2-ref-1", 2, "reference_content", "[2] Devlin et al. 2019."),
-    ]);
+    await renderView(
+      { ...defaultTheme, sourceReflow: true, showSpeechButtons: true },
+      [
+        refBlock("p1-ref-title", 1, "reference", "References"),
+        refBlock("p1-ref-1", 1, "reference_content", "[1] Vaswani et al. 2017."),
+        refBlock("p2-ref-1", 2, "reference_content", "[2] Devlin et al. 2019."),
+      ],
+    );
     // Even if stale translations exist for preserved blocks, translation speech must skip them.
     await act(async () =>
       fixture.push!({
@@ -399,7 +402,156 @@ it.each(["source", "reflow"] as const)(
     expect(await reader.getSpeechPage!(1, true, "translation")).toEqual(
       mode === "source" ? [] : [{ blockId: "p1-b1", text: "第一句。第二句。" }],
     );
+    expect(reader.getSpeechBlockOrder!(1)).toEqual([
+      "p1-b1",
+      "p1-ref-title",
+      "p1-ref-1",
+    ]);
     expect(await reader.getSpeechPage!(2, true, "translation")).toEqual([]);
+    for (const id of ["p1-ref-title", "p1-ref-1", "p2-ref-1"]) {
+      expect(
+        host.querySelector(
+          `[data-reflow-block="${id}"] [aria-label="朗读这段原文"]`,
+        ),
+      ).not.toBeNull();
+      expect(
+        host.querySelector(
+          `[data-reflow-block="${id}"] [aria-label="朗读这段译文"]`,
+        ),
+      ).toBeNull();
+    }
+    const refButton = host.querySelector<HTMLButtonElement>(
+      '[data-reflow-block="p1-ref-1"] [aria-label="朗读这段原文"]',
+    )!;
+    await act(async () => refButton.click());
+    expect(events.readParagraph).toHaveBeenLastCalledWith({
+      side: "source",
+      page: 1,
+      blockId: "p1-ref-1",
+    });
+    await act(async () =>
+      reader.setSpeechParagraph!({
+        side: "source",
+        page: 1,
+        blockId: "p1-ref-1",
+      }),
+    );
+    expect(
+      host.querySelector('[data-speaking="source"] .reflow-original'),
+    ).not.toBeNull();
+  },
+);
+
+it.each(["source", "reflow"] as const)(
+  "renders fallback text for imageless algorithm/chart blocks while excluding real charts and tables in %s mode",
+  async (mode) => {
+    const mkBlock = (
+      id: string,
+      label: string,
+      text: string,
+      image?: string,
+    ): PDFBlock => ({
+      id,
+      page: 1,
+      label,
+      text,
+      image,
+      bounds: { x: 0.1, y: 0.5, width: 0.8, height: 0.1 },
+    });
+    await renderView(
+      { ...defaultTheme, sourceReflow: true, showSpeechButtons: true },
+      [
+        mkBlock("p1-algo", "algorithm", "Body algorithm."),
+        mkBlock("p1-chart-text", "chart", "Body chart."),
+        mkBlock("p1-chart-img", "chart", "Image chart.", "chart.png"),
+        mkBlock("p1-table", "table", "Raw table text."),
+      ],
+    );
+    await act(async () => fixture.setReadingMode!(mode));
+    const reader = fixture.ready!;
+    expect(await reader.getSpeechPage!(1, true, "source")).toEqual([
+      { blockId: "p1-b1", text: "First sentence. Second sentence." },
+      { blockId: "p1-algo", text: "Body algorithm." },
+      { blockId: "p1-chart-text", text: "Body chart." },
+    ]);
+    expect(await reader.getSpeechPage!(1, true, "translation")).toEqual(
+      mode === "source" ? [] : [{ blockId: "p1-b1", text: "第一句。第二句。" }],
+    );
+    expect(reader.getSpeechBlockOrder!(1)).toEqual([
+      "p1-b1",
+      "p1-algo",
+      "p1-chart-text",
+      "p1-chart-img",
+      "p1-table",
+    ]);
+    for (const [id, text] of [
+      ["p1-algo", "Body algorithm."],
+      ["p1-chart-text", "Body chart."],
+    ]) {
+      const row = host.querySelector(`[data-reflow-block="${id}"]`)!;
+      expect(row.querySelector('[aria-label="朗读这段原文"]')).not.toBeNull();
+      expect(row.querySelector('[aria-label="朗读这段译文"]')).toBeNull();
+      expect(row.querySelector(".reflow-original")?.textContent).toContain(text);
+    }
+    for (const id of ["p1-chart-img", "p1-table"]) {
+      const row = host.querySelector(`[data-reflow-block="${id}"]`)!;
+      expect(row.querySelector('[aria-label="朗读这段原文"]')).toBeNull();
+      expect(row.querySelector('[aria-label="朗读这段译文"]')).toBeNull();
+    }
+  },
+);
+
+it.each(["source", "reflow"] as const)(
+  "maps paired formula_number speech highlight and scroll target to its display_formula row in %s mode",
+  async (mode) => {
+    await renderView(
+      { ...defaultTheme, sourceReflow: true, showSpeechButtons: true },
+      [
+        {
+          id: "eq-1",
+          page: 1,
+          label: "display_formula",
+          text: "E=mc^2",
+          bounds: { x: 0.1, y: 0.5, width: 0.5, height: 0.1 },
+        },
+        {
+          id: "eq-num-1",
+          page: 1,
+          label: "formula_number",
+          text: "(3)",
+          bounds: { x: 0.65, y: 0.5, width: 0.1, height: 0.1 },
+        },
+      ],
+    );
+    await act(async () => fixture.setReadingMode!(mode));
+    const reader = fixture.ready!;
+    expect(host.querySelector('[data-reflow-block="eq-num-1"]')).toBeNull();
+    expect(await reader.getSpeechPage!(1, false, "source")).toEqual([
+      { blockId: "p1-b1", text: "First sentence. Second sentence." },
+      { blockId: "eq-1", text: "E=mc^2" },
+      { blockId: "eq-num-1", text: "(3)" },
+    ]);
+    const pane = host.querySelector<HTMLElement>(".translation-document")!;
+    const formulaRow = host.querySelector<HTMLElement>(
+      '[data-reflow-block="eq-1"]',
+    )!;
+    const original = formulaRow.querySelector<HTMLElement>(".reflow-original")!;
+    pane.scrollTop = 0;
+    vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 600, 400),
+    );
+    vi.spyOn(original, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 800, 600, 60),
+    );
+    await act(async () =>
+      reader.setSpeechParagraph!({
+        side: "source",
+        page: 1,
+        blockId: "eq-num-1",
+      }),
+    );
+    expect(formulaRow.getAttribute("data-speaking")).toBe("source");
+    expect(pane.scrollTop).toBeGreaterThan(0);
   },
 );
 

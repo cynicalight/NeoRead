@@ -400,6 +400,8 @@ export function PDFReadingView({
       return text ? [{ blockId: block.id, text }] : [];
     });
   };
+  const speechBlockOrder = (page: number) =>
+    blocks.filter((block) => block.page === page).map((block) => block.id);
   const selecting = useRef(false),
     selection = useRef<ReaderSelection | null>(null),
     scrollFrame = useRef(0);
@@ -701,8 +703,22 @@ export function PDFReadingView({
     if (block && pane.current)
       flashReflowReference(pane.current, block.id, location.quote || text);
   };
-  const actions = useRef({ go, focus, flash, startJump, speechPage });
-  actions.current = { go, focus, flash, startJump, speechPage };
+  const actions = useRef({
+    go,
+    focus,
+    flash,
+    startJump,
+    speechPage,
+    speechBlockOrder,
+  });
+  actions.current = {
+    go,
+    focus,
+    flash,
+    startJump,
+    speechPage,
+    speechBlockOrder,
+  };
   useEffect(() => {
     if (!root.current || !engine) return;
     return installCitationHover(
@@ -815,6 +831,8 @@ export function PDFReadingView({
     facade.current = new Proxy(adapter, {
       get(target, key) {
         if (key === "getSpeechPage") return actions.current.speechPage;
+        if (key === "getSpeechBlockOrder")
+          return actions.current.speechBlockOrder;
         if (key === "setSpeechParagraph")
           return (anchor?: SpeechAnchor) => {
             const inPane =
@@ -1175,13 +1193,18 @@ export function PDFReadingView({
     selection.current = value;
     events.selection(value);
   };
+  const spokenBlockId = spoken
+    ? (equationNumbers.byNumber.get(spoken.blockId) ?? spoken.blockId)
+    : undefined;
   useLayoutEffect(() => {
-    if (!active || !spoken || !pane.current) return;
-    const row = targetNode(spoken.blockId);
+    if (!active || !spoken || !spokenBlockId || !pane.current) return;
+    const row = targetNode(spokenBlockId);
     if (!row) return;
     const node =
       row.querySelector<HTMLElement>(
-        spoken.side === "source" ? ".reflow-source" : ".translation-complete",
+        spoken.side === "source"
+          ? ".reflow-source, .reflow-original"
+          : ".translation-complete",
       ) ?? row;
     const rect = node.getBoundingClientRect();
     const viewport = pane.current.getBoundingClientRect();
@@ -1191,7 +1214,7 @@ export function PDFReadingView({
       rect.top -
       viewport.top -
       Math.max(0, (viewport.height - rect.height) / 2);
-  }, [active, spoken]);
+  }, [active, spoken, spokenBlockId]);
   const translatedSelection = () => {
     selecting.current = false;
     const selected = window.getSelection();
@@ -1738,7 +1761,7 @@ export function PDFReadingView({
                   reflow={reflow}
                   speech={speechButtons}
                   speaking={
-                    spoken?.blockId === block.id ? spoken.side : undefined
+                    spokenBlockId === block.id ? spoken?.side : undefined
                   }
                   showTranslation={!sourceOnly && !nativeLanguage}
                   focused={focusedBlock === block.id}
@@ -1872,7 +1895,9 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   );
   const speakable = speech && isSpeechParagraph(block);
   const target =
-    speakable && showTranslation ? translatedText(translation) : "";
+    speakable && showTranslation && !showsOriginal(block)
+      ? translatedText(translation)
+      : "";
   const text = (
     <TranslationText
       block={block}
@@ -1923,8 +1948,17 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
         <div className="translation-body">
           {showsOriginal(block) ? (
             <div
+              className="reflow-original"
               data-translation-block={showTranslation ? block.id : undefined}
             >
+              {speakable && (
+                <ParagraphButton
+                  id={block.id}
+                  side="source"
+                  page={block.page}
+                  read={events.read}
+                />
+              )}
               {text}
             </div>
           ) : (

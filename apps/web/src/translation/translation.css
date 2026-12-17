@@ -125,7 +125,11 @@
   margin-left: -23px;
   padding-left: 23px;
 }
-.translation-document[data-speech] :is(.reflow-source, .translation-complete) {
+.translation-document[data-speech] :is(
+  .reflow-source,
+  .reflow-original,
+  .translation-complete
+) {
   position: relative;
 }
 .translation-document .speech-paragraph {
