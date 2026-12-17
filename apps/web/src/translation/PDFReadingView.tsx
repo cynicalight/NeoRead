@@ -393,7 +393,7 @@ export function PDFReadingView({
     () => new Map(translations.map((t) => [t.blockId, t])),
     [translations],
   );
-  const emphasis = usePdfTranslationEmphasis(
+  const pageEmphasis = usePdfTranslationEmphasis(
     doc.id,
     engine,
     active &&
@@ -404,6 +404,14 @@ export function PDFReadingView({
     blocks,
     byId,
   );
+  // Replacing a strong node during a drag moves the native Range endpoint.
+  // Keep the displayed snapshot until pointerup has captured the selection.
+  const [dragEmphasis, setDragEmphasis] = useState<{
+    documentId: string;
+    marks: typeof pageEmphasis;
+  }>();
+  const emphasis =
+    dragEmphasis?.documentId === doc.id ? dragEmphasis.marks : pageEmphasis;
   const selecting = useRef(false),
     selection = useRef<ReaderSelection | null>(null),
     scrollFrame = useRef(0);
@@ -1124,12 +1132,15 @@ export function PDFReadingView({
   useEffect(() => {
     const release = () => {
       selecting.current = false;
+      setDragEmphasis(undefined);
     };
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
+    window.addEventListener("blur", release);
     return () => {
       window.removeEventListener("pointerup", release);
       window.removeEventListener("pointercancel", release);
+      window.removeEventListener("blur", release);
     };
   }, []);
   const input = (active: typeof side.current, automatic = false) => {
@@ -1633,6 +1644,11 @@ export function PDFReadingView({
                 // The viewport itself receives scrollbar presses. Keep following
                 // those scrolls while the pointer is down; only text drags select.
                 selecting.current = !!section && event.button === 0;
+                setDragEmphasis(
+                  selecting.current
+                    ? { documentId: doc.id, marks: emphasis }
+                    : undefined,
+                );
                 selection.current = null;
                 events.selection(null);
                 void engine?.focusSentences?.("", []);

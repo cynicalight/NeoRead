@@ -2736,6 +2736,22 @@ it("keeps emphasis on the independently scrolled translation page", async () => 
       '[data-translation-block="p10-b1"]',
     )!.getBoundingClientRect = () =>
       new DOMRect(40, 1100 - pane.scrollTop, 520, 400);
+    const first = pane.querySelector("strong")!;
+    await act(async () => {
+      first.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    });
+    const range = document.createRange();
+    const start = first.firstChild!;
+    const last = pane.querySelector(
+      '[data-translation-block="p10-b1"] .translation-sentence',
+    )!;
+    range.setStart(start, 1);
+    range.setEnd(last, last.childNodes.length);
+    Object.assign(range, {
+      getBoundingClientRect: () => new DOMRect(0, 0, 100, 100),
+    });
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
     await act(async () => {
       pane.dispatchEvent(
         new WheelEvent("wheel", { bubbles: true, deltaY: 1000 }),
@@ -2743,6 +2759,12 @@ it("keeps emphasis on the independently scrolled translation page", async () => 
       pane.scrollTop = 1000;
       pane.dispatchEvent(new Event("scroll", { bubbles: true }));
     });
+    expect(range.startContainer).toBe(start);
+    expect(range.startOffset).toBe(1);
+    await act(async () => {
+      last.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+    });
+    expect(fixture.ready!.getSelection()?.text).toMatch(/^一句。/);
     await vi.waitFor(() =>
       expect(
         pane.querySelector('[data-translation-block="p10-b1"] strong')
