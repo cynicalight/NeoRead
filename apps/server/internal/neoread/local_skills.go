@@ -60,6 +60,13 @@ func (s *Server) resolveRequestedSkill(w http.ResponseWriter, r *http.Request, n
 	if name == "" {
 		return nil, true
 	}
+	if turn := cliTurn(r.Context()); turn != nil {
+		if turn.skill == nil || turn.skill.name != name {
+			fail(w, http.StatusBadRequest, "当前工作区未提供此技能")
+			return nil, false
+		}
+		return turn.skill, true
+	}
 	var skill *chatSkill
 	s.scanLocalSkills(r.Context(), func(meta skillMetadata, body []byte) bool {
 		if meta.Name != name {

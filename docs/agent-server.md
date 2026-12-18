@@ -46,3 +46,33 @@ pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --protocol o
 - 默认 `--permission read-only`，未选目录时使用新的空目录。`workspace-write` 是受限写入，`workspace-native` 和 `full-access` 都是完全系统权限，可运行命令和扩展，**不是沙箱**。只对可信工作区使用。非只读必须指定 `--workspace`；原生权限需要终端单独确认真实目录。自配 API 非交互运行须另传 `--confirm-workspace` 和工作区的规范绝对路径。`--library` 默认 papers，也可指定 books 或 papers,books。
 - `--approval each` 让每次工具执行等待确认，非交互、超时或拒绝不放行；默认使用所选权限的正常产品策略。按 Ctrl+C 取消。仅提交一个问题，不盲重发；工具续轮仍可能产生费用，失败或取消不会撤销已发生的外部操作。
 - stdout 为 JSONL：started、status、draft、delta、tool、approval 等，最终 done 含已保存正文、用量（未知为 null）、耗时及书库文档清单，失败输出 error 并非零退出。工具事件按 ID 更新，running 不是重复执行。使用 `pnpm -s` 防止包管理器提示混入输出。不要将 stdout 当成可公开的诊断日志。
+
+### 与工作台对照
+
+`--web-search` 开启网页搜索和读取，`--web-search=false` 关闭。省略时跟随本次连接的工作台默认值，和 `--permission` 无关。关闭只会撤下网页工具，不能阻止已获系统权限的 Shell 或扩展自行联网。
+
+| 选项       | 行为与边界                                                                                                                                                                                                                                                                        |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 自配 API   | 默认无搜索，明确开启但缺有效配置会拒绝。`--search-provider deepseek --search-key-stdin` 使用独立密钥，可用 `--search-url` 指定兼容服务；`--search-provider keenable` 使用固定服务，密钥可选。不会借模型 Key 或读取其他实例的配置。                                                |
+| 模型       | `--effort low/medium/high/max`（任选其一，默认 medium），按真实端点与协议映射。自配默认手动模型；`--api-catalog` 查询模型目录补充窗口和强度信息。`--api-vision` 声明该模型接受图片。`--api-check-tools` 可替代 `--api-tools` 执行真实工具探测，可能计费，不支持探测的协议会拒绝。 |
+| 书库       | `--seed 文件` 经正常导入建立本次书库；`--document 文件` 同时将本轮资料限制到这些文档，不再给模型导入工具。多库路径加 `papers:` 或 `books:` 前缀。工作台仍按书库控制论文在线导入；本地模型工具导入需要原生权限。                                                                   |
+| 上下文     | `--attach 文件` 最多四项，图片、UTF-8 文本或文字版 PDF（PDF.js 提取），不作为书库文档导入。`--skill 名称` 从工作区内的 `.agents/skills/名称/SKILL.md` 等受支持来源选择。上述文件均相对于 `--workspace`，不能借此跨目录读取。                                                      |
+| 工具与产出 | 受限读、受限写、原生 Shell、工作区 Pi 扩展和 MCP 沿用原有工具发现与授权，不读取真实用户主目录的配置。报告、文件、分类和删除计划由工作台生成；计划仅输出供审阅，不自动应用。保留产出请显式选择新书库。                                                                             |
+| 会话       | 每次命令仅一个新问题；可重复 `--steer '补充指令'` 在运行开始后追加，`--ask-continue` 仅在仍有可恢复检查点时由本人确认继续，可能计费。Ctrl+C 取消。无跨进程续聊或自动重发，不接管现有会话。                                                                                        |
+| 运行时     | 默认按系统代理解析，不读取桌面端手动配置。`NEOREAD_CLI_PROXY=env` 使用无凭据的 HTTP(S) 代理环境，`direct` 不传代理；`NEOREAD_NODE` 可指定可信 Node 绝对路径。需要本机文档处理器时先 `pnpm build:processor`。                                                                      |
+
+示例（输入密钥时不要录屏或开启命令回显）。模型和搜索各有一把密钥时，交互终端分别提示；专用管道按模型、搜索顺序各一行，输入结束后关闭。
+
+```sh
+pnpm -s agent:run --provider api --api-url https://example.org/v1 --model example --api-tools --api-key-stdin --search-provider deepseek --search-key-stdin --web-search --prompt '搜索并核对公开资料'
+npm run agent:run -- --provider api --api-url http://127.0.0.1:8080/v1 --model example --api-tools --web-search=false --workspace ./test-workspace --attach note.md --prompt '总结附件'
+```
+
+离线复跑（仅本地合成服务，原生 Shell 样例需 macOS/Linux 和 curl）：
+
+```sh
+(cd apps/server && go test -p 1 ./cmd/neoread-agent ./internal/neoread -run '^Test(AgentCLI|WorkbenchFlags)' -count=1)
+node scripts/agent-parity.mjs
+```
+
+差分用同一目录、权限、模型和资料范围对照工作台 HTTP 请求与 CLI 的真实 Pi 出站 JSON（含全部工具定义和上下文）。本地搜索和网页读取返回受控样例，下载从回环地址获取仓库自带 PDF。计费、真实公网可达性及用户自行安装的扩展不在离线验证范围内。

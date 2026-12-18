@@ -31,8 +31,24 @@ func (s *Server) validateWorkbenchScope(libraries, documentIDs []string) error {
 	return nil
 }
 
+func (s *Server) chatConfig(ctx context.Context) AIConfig {
+	if t := cliTurn(ctx); t != nil {
+		return t.config
+	}
+	return s.aiConfig()
+}
+
+// Desktop HTTP requests detach once admitted. An in-process CLI owns this
+// turn's configuration and lifetime, including cancellation and continuation.
+func chatRunParent(ctx context.Context) context.Context {
+	if cliTurn(ctx) != nil {
+		return ctx
+	}
+	return context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(ctx))
+}
+
 func (s *Server) chatAdmission(w http.ResponseWriter, r *http.Request, provider string, search *bool, images [][]byte) (AIConfig, bool, bool) {
-	config := s.aiConfig()
+	config := s.chatConfig(r.Context())
 	config.Primary = provider
 	webSearch, err := s.validateChatAdmission(r.Context(), config, search, images, r.PathValue("id") == "")
 	if err != nil {

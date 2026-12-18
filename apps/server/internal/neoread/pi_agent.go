@@ -586,8 +586,17 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 	request.DurableCheckpoints = in.Chat.piCheckpoint != nil
 	request.DisableRetry = in.Chat.SessionID == ""
-	if _, cli := ctx.Value(agentRunKey{}).(*agentAPI); cli {
+	if turn := cliTurn(ctx); turn != nil {
 		request.DisableRetry = true
+		if turn.config.Primary == "api" {
+			// Resolve the original endpoint's model profile before replacing
+			// only its transport coordinates. Never hand Pi the real key.
+			relay, err := attachAgentRelay(ctx, c, req.Model, &request)
+			if err != nil {
+				return GenerateResult{}, err
+			}
+			defer relay.Close()
+		}
 	}
 	for _, image := range in.images() {
 		request.Images = append(request.Images, piImage(image))

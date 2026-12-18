@@ -1,7 +1,6 @@
 package neoread
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 )
@@ -168,7 +167,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	config := s.aiConfig()
+	config := s.chatConfig(r.Context())
 	config.Primary = record.Provider
 	if session.Provider != record.Provider || chatRunConfigKey(config) != record.Input.ConfigKey {
 		fail(w, 409, "API 配置或模型已改变，无法继续此运行")
@@ -217,7 +216,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	} else {
 		config.Models[record.Provider] = record.Checkpoint.Model
 	}
-	parent := context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context()))
+	parent := chatRunParent(r.Context())
 	ctx, cancel := chatRunContext(parent, documentID)
 	ctx, finish, err := s.beginChatTask(ctx, documentID)
 	if err != nil {

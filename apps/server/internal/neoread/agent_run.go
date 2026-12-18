@@ -14,11 +14,20 @@ import (
 	"time"
 )
 
-// AgentOptions contains no credentials. The key is supplied privately to Go.
+// AgentOptions describes one isolated workbench turn. Secrets never cross
+// the JSON boundary or get saved as desktop settings.
 type AgentOptions struct {
 	Provider, Model, Prompt, Workspace, Permission, ConfirmWorkspace, Approval, Library, LibraryOut string
 	APIURL, Protocol                                                                                string
 	APITools                                                                                        bool
+	APIVision, APICatalog, APICheckTools                                                            bool
+	Effort, Skill                                                                                   string
+	WebSearch                                                                                       *bool
+	SearchProvider, SearchURL                                                                       string
+	SearchKeyStdin                                                                                  bool   `json:"-"`
+	SearchKey                                                                                       string `json:"-"`
+	Attachments, Documents, Seeds, Steer                                                            []string
+	AskContinue                                                                                     bool
 }
 type AgentConfirm func(context.Context, string) bool
 
@@ -37,13 +46,20 @@ type agentClient struct {
 }
 
 func (c agentClient) request(ctx context.Context, method, path string, body any, w http.ResponseWriter) error {
-	req, err := http.NewRequestWithContext(ctx, method, "http://127.0.0.1"+path, strings.NewReader(jsonText(body)))
+	var reader io.Reader
+	contentType := "application/json"
+	if form, ok := body.(*agentForm); ok {
+		reader, contentType = &form.Buffer, form.contentType
+	} else {
+		reader = strings.NewReader(jsonText(body))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://127.0.0.1"+path, reader)
 	if err != nil {
 		return err
 	}
 	req.RemoteAddr = "127.0.0.1:1"
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", contentType)
 	c.handler.ServeHTTP(w, req)
 	return ctx.Err()
 }
@@ -75,6 +91,9 @@ type agentStream struct {
 	output   *json.Encoder
 	confirm  AgentConfirm
 	terminal bool
+	failed   bool
+	seq      int
+	steer    []string
 	failure  error
 }
 
@@ -93,6 +112,19 @@ func (w *agentStream) Flush() {
 			data = v
 		}
 	}
+	if event == "" {
+		return
+	} // heartbeat
+	w.seq++
+	if len(w.steer) > 0 && (event == "draft" || event == "tool" || event == "approval" || event == "item" || event == "reasoning") {
+		for _, text := range w.steer {
+			if err := w.client.call(w.ctx, "POST", w.base+"/steer", map[string]string{"id": id(), "text": text}, nil); err != nil {
+				w.failure = err
+				return
+			}
+		}
+		w.steer = nil
+	}
 	switch event {
 	case "done":
 		w.terminal = true
@@ -102,7 +134,8 @@ func (w *agentStream) Flush() {
 			e.Error = "运行中断"
 		}
 		w.failure = errors.New(e.Error)
-	case "draft", "delta", "status", "activity":
+		w.failed = true
+	case "draft", "delta", "status", "activity", "item", "run_instruction", "attempt_end":
 		w.failure = w.output.Encode(map[string]any{"event": event, "data": json.RawMessage(data)})
 	case "tool":
 		var v ToolActivity
@@ -148,8 +181,15 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	if !validWorkPermission(o.Permission) || o.Approval != "default" && o.Approval != "each" {
 		return errors.New("权限、审批策略或书库范围无效")
 	}
-	cfg := AIConfig{Primary: o.Provider, Models: map[string]string{o.Provider: o.Model}}
-	var api *agentAPI
+	if o.Effort == "" {
+		o.Effort = "medium"
+	}
+	if !validEffort(o.Provider, o.Effort) {
+		return errors.New("推理强度无效")
+	}
+	efforts := map[string]map[string]string{o.Provider: {o.Model: o.Effort}}
+	cfg := AIConfig{Primary: o.Provider, Models: map[string]string{o.Provider: o.Model}, Efforts: efforts}
+	turn := &agentTurn{catalog: o.APICatalog, tools: o.APITools}
 	var protocol string
 	switch o.Provider {
 	case "api":
@@ -157,11 +197,19 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 		if err := validateAPI(c); err != nil {
 			return err
 		}
-		if !o.APITools {
+		if !o.APITools && !o.APICheckTools {
 			return errors.New("仅支持工具模型，请在确认模型能力后显式指定 --api-tools；不会发送付费探测")
 		}
 		protocol = resolveAPIEndpoint(c).Protocol
-		api = &agentAPI{endpoint: c, tools: o.APITools}
+		cfg.API = c
+		cfg.APIModels = []string{o.Model}
+		cfg.VisionModels = map[string]string{"api": o.Model}
+		cfg.VisionEfforts = efforts
+		key := apiCapabilityKey(o.Model)
+		cfg.Capabilities = map[string]Capability{key: {Text: true, Vision: o.APIVision, Fingerprint: configPrint(cfg, key)}}
+		if err := o.configureSearch(&cfg); err != nil {
+			return err
+		}
 	default:
 		return errors.New("不支持的模型来源")
 	}
@@ -190,6 +238,13 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 		return errors.New("无法打开独立书库")
 	}
 	defer store.DB.Close()
+	// OpenStore has one SQLite connection. Keep per-turn trust in memory;
+	// reopening an exported library must not grant native tools or writes.
+	if _, err := store.DB.ExecContext(ctx, `PRAGMA temp_store=MEMORY;
+		CREATE TEMP TABLE chat_work_permissions(session_id TEXT PRIMARY KEY, permission TEXT NOT NULL);
+		CREATE TEMP TABLE chat_work_trust(session_id TEXT PRIMARY KEY, directory TEXT NOT NULL, mode TEXT NOT NULL);`); err != nil {
+		return errors.New("无法隔离本轮工作区授权")
+	}
 	s := NewServer(store, id(), "")
 	defer s.Close()
 	libraries := strings.Split(o.Library, ",")
@@ -244,20 +299,30 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	if !grantsNativeTools(o.Permission) {
 		s.StartPiWorker(ctx)
 	}
-	ctx = context.WithValue(ctx, agentRunKey{}, api)
-	if o.Approval == "each" {
-		ctx = context.WithValue(ctx, approvalPolicyKey{}, "each")
-	}
-	user := Message{Role: "user", Content: o.Prompt, CreatedAt: now(), Libraries: libraries}
-	run, _, err := s.startManagedSessionChat(ctx, ctx, session.ID, Document{}, cfg, user, nil, "", nil, nil)
+	turn.config = cfg
+	ctx = context.WithValue(ctx, agentRunKey{}, turn)
+	question, err := s.agentQuestion(ctx, turn, o, dir, libraries)
 	if err != nil {
+		return err
+	}
+	if o.APICheckTools {
+		probe, cancel := context.WithTimeout(ctx, time.Minute)
+		status, probeErr := probeAPIDocumentTools(probe, cfg.API, o.Model)
+		cancel()
+		if probeErr != nil || status != "passed" {
+			return errors.New("API 模型未通过工具检测，未提交任务")
+		}
+		turn.tools = true
+	}
+	var run ChatRun
+	if err = client.call(ctx, "POST", path+"/chat", question, &run); err != nil {
 		return err
 	}
 	base := path + "/runs/" + run.ID
 	enc := json.NewEncoder(out)
 	stream := &agentStream{agentResponse: agentResponse{headers: make(http.Header)}, ctx: ctx, client: client, base: base, output: enc, confirm: confirm}
-	if err = enc.Encode(map[string]any{"event": "started", "sessionId": session.ID, "runId": run.ID, "model": o.Model, "provider": o.Provider, "protocol": protocol, "permission": session.WorkPermission, "workspace": dir, "approval": o.Approval, "library": o.Library, "temporary": o.LibraryOut == ""}); err == nil {
-		err = client.request(ctx, "GET", base+"/events?items=1", nil, stream)
+	if err = enc.Encode(map[string]any{"event": "started", "sessionId": session.ID, "runId": run.ID, "model": o.Model, "provider": o.Provider, "protocol": protocol, "effort": o.Effort, "webSearch": o.searchEnabled(cfg), "permission": session.WorkPermission, "workspace": dir, "approval": o.Approval, "library": o.Library, "temporary": o.LibraryOut == ""}); err == nil {
+		err = stream.follow(o, store, run)
 	}
 	if err != nil || !stream.terminal || stream.failure != nil {
 		stop, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -283,5 +348,10 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	for _, d := range docs {
 		items = append(items, map[string]string{"id": d.ID, "title": d.Title, "author": d.Author, "library": d.Library})
 	}
-	return enc.Encode(map[string]any{"event": "done", "runId": run.ID, "text": messages[1].Content, "durationMs": time.Since(start).Milliseconds(), "tokens": messages[1].Usage, "documents": items, "libraryOut": o.LibraryOut})
+	answer := messages[1]
+	var artifacts []workbenchArtifact
+	if err := client.call(ctx, "GET", "/api/workbench/artifacts", nil, &artifacts); err != nil {
+		return err
+	}
+	return enc.Encode(map[string]any{"event": "done", "runId": run.ID, "text": answer.Content, "durationMs": time.Since(start).Milliseconds(), "tokens": answer.Usage, "documents": items, "libraryOut": o.LibraryOut, "webSources": answer.WebSources, "artifacts": artifacts, "report": answer.WorkbenchReportDraft, "plan": answer.WorkbenchFolderPlan, "instructions": answer.AppliedInstructions})
 }

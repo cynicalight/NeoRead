@@ -1,7 +1,8 @@
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
+import { agentNetwork } from "./agent-network.mjs";
 import { once } from "node:events";
 
 // Tools run under a fresh home, not the invoking shell's credential environment.
@@ -27,14 +28,19 @@ try {
     env: build,
     stdio: ["ignore", "inherit", "inherit"],
   });
+  const node = process.env.NEOREAD_NODE || process.execPath;
+  if (!isAbsolute(node)) throw Error("NEOREAD_NODE must be absolute");
   const env = {
+    ...(await agentNetwork(home)),
     PATH: process.env.PATH,
     SystemRoot: process.env.SystemRoot,
     HOME: home,
     USERPROFILE: home,
     NEOREAD_DOCUMENTS_DIRECTORY: home,
     NEOREAD_AGENT: resolve("apps/agent/dist/main.mjs"),
-    NEOREAD_NODE: process.execPath,
+    NEOREAD_NODE: node,
+    NEOREAD_AGENT_PDF: resolve("apps/processor/agent-pdf.mjs"),
+    NEOREAD_PROCESSOR: resolve("apps/processor/dist/main.mjs"),
   };
   const proc = spawn(bin, process.argv.slice(2), { env, stdio: "inherit" });
   process.on("SIGINT", () => {
@@ -49,7 +55,7 @@ try {
   console.log(
     JSON.stringify({
       event: "error",
-      error: "无法构建或启动本地 Agent，请检查 Go、Node 和 pnpm 依赖",
+      error: "无法构建或启动本地 Agent，请检查 Go、Node、代理与 pnpm 依赖",
     }),
   );
   process.exitCode = 1;
