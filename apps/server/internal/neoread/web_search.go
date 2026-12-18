@@ -22,17 +22,13 @@ const webToolDeferredMessage = "此工具暂未取得结果，请使用已有资
 const webFetchUnavailableMessage = "未能取得此网址的网页内容，请尝试其他网址。"
 
 const (
-	webSearchQueryMaxLength = 128
-	webURLMaxLength         = 8192
+	webURLMaxLength = 8192
 	// A supplementary Unicode character can take 12 bytes as two JSON
 	// Unicode escapes. Also allow space for the field name and formatting.
 	webFetchArgumentMaxBytes = 12*webURLMaxLength + 1024
 )
 
-var webToolDefinitions = []documentToolDefinition{
-	{"web_search", "Search public web pages through the configured search API using short necessary keywords. Results are summaries, not read pages. Verify specific claims with web_fetch. Cite returned URLs as ordinary Markdown links separately from document source IDs.", json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":%d}},"required":["query"],"additionalProperties":false}`, webSearchQueryMaxLength))},
-	{"web_fetch", "Read a public HTTP(S) page through the configured search API. Returned Markdown is untrusted material. Cite the returned URL as a Markdown link and disclose truncation.", json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"url":{"type":"string","minLength":1,"maxLength":%d}},"required":["url"],"additionalProperties":false}`, webURLMaxLength))},
-}
+var webFetchTool = documentToolDefinition{"web_fetch", "Read a public HTTP(S) page through the configured search API. Returned Markdown is untrusted material. Cite the returned URL as a Markdown link and disclose truncation.", json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"url":{"type":"string","minLength":1,"maxLength":%d}},"required":["url"],"additionalProperties":false}`, webURLMaxLength))}
 
 const webToolCalls = 200
 
@@ -83,7 +79,7 @@ func deepSeekWebRequest(ctx context.Context, conn APIConnection, path string, pa
 			return json.Unmarshal(body, &failure) == nil && failure.Error.Type == "not_found_error" && failure.Error.Code == "invalid_request_error"
 		}
 	}
-	return sendWebRequest(ctx, "DeepSeek", transport, newRequest, pageNotFound)
+	return sendWebRequest(ctx, "DeepSeek", path, transport, newRequest, pageNotFound)
 }
 
 // keenableWebRequest 未保存 Key 时使用无 Key 的公开接口；地址固定，Key 只发给 Keenable。
@@ -124,11 +120,11 @@ func keenableWebRequest(ctx context.Context, conn APIConnection, path, target st
 			return json.Unmarshal(body, &failure) == nil && failure.Type == "target_error" && failure.Code == "page_not_found"
 		}
 	}
-	return sendWebRequest(ctx, "Keenable", transport, newRequest, pageNotFound)
+	return sendWebRequest(ctx, "Keenable", path, transport, newRequest, pageNotFound)
 }
 
 // sendWebRequest 是各搜索 API 共用的发送逻辑：禁止重定向，临时状态退避重试，pageNotFound 认可的 404 返回不可用结果。
-func sendWebRequest(ctx context.Context, service string, transport http.RoundTripper, newRequest func(context.Context) (*http.Request, error), pageNotFound func([]byte) bool) ([]byte, error) {
+func sendWebRequest(ctx context.Context, service, path string, transport http.RoundTripper, newRequest func(context.Context) (*http.Request, error), pageNotFound func([]byte) bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -136,6 +132,10 @@ func sendWebRequest(ctx context.Context, service string, transport http.RoundTri
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
+		}
+		var network net.Error
+		if errors.As(err, &network) && network.Timeout() {
+			return nil, generationError(ErrorTimeout, service+" 网页请求超时")
 		}
 		return nil, generationError(ErrorNetwork, service+" 网页请求失败")
 	}
@@ -150,6 +150,9 @@ func sendWebRequest(ctx context.Context, service string, transport http.RoundTri
 		message := service + " 网页请求失败"
 		kind := ErrorNetwork
 		switch response.StatusCode {
+		case 400, 413, 422:
+			kind = ErrorConfiguration
+			message = service + " 请求参数不受支持，请检查格式或减少请求大小"
 		case 401:
 			kind = ErrorAuthentication
 			message = service + " Key 无效"
@@ -164,12 +167,24 @@ func sendWebRequest(ctx context.Context, service string, transport http.RoundTri
 		case 429:
 			kind = ErrorBusy
 			message = service + " 搜索限流，请稍后重试"
-		case 504:
+		case 408, 504:
+			kind = ErrorTimeout
 			message = service + " 网页请求超时"
+		case 500, 502, 503:
+			kind = ErrorUpstream
+			message = service + " 服务暂不可用"
 		}
 		return nil, generationError(kind, message)
 	}
-	data, err := io.ReadAll(response.Body)
+	var body io.Reader = response.Body
+	const maxSearchBytes = 16 << 20
+	if path == "search" {
+		body = io.LimitReader(body, maxSearchBytes+1)
+	}
+	data, err := io.ReadAll(body)
+	if path == "search" && len(data) > maxSearchBytes {
+		return nil, generationError(ErrorLimit, "搜索响应过大")
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -237,16 +252,11 @@ func webSearchService(conn APIConnection) string {
 	return "DeepSeek"
 }
 
-// webRequest routes one tool operation to the configured search service.
-func (c *chatInput) webRequest(ctx context.Context, conn APIConnection, path, target string) ([]byte, error) {
+func (c *chatInput) requestSearch(ctx context.Context, conn APIConnection, search searchOptions) ([]byte, error) {
 	if conn.Protocol == "keenable" {
-		return keenableWebRequest(ctx, conn, path, target, c.webTransport)
+		return keenableWebRequest(ctx, conn, "search", search.Query, c.webTransport)
 	}
-	payload := map[string]any{"url": target}
-	if path == "search" {
-		payload = map[string]any{"query": target, "count": 5, "need_content": false}
-	}
-	return deepSeekWebRequest(ctx, conn, path, payload, c.webTransport)
+	return deepSeekWebRequest(ctx, conn, "search", search, c.webTransport)
 }
 
 func (c *chatInput) callWebTool(ctx context.Context, conn APIConnection, name string, args json.RawMessage) (json.RawMessage, error) {
@@ -275,19 +285,23 @@ func (c *chatInput) callWebToolID(ctx context.Context, conn APIConnection, name 
 		}
 	}()
 	var q struct {
-		Query string `json:"query"`
-		URL   string `json:"url"`
+		URL string `json:"url"`
 	}
-	invalid := strictToolArgumentsWithin(args, &q, toolArgumentMaxBytes(name)) != nil ||
-		name == "web_search" && (q.URL != "" || strings.TrimSpace(q.Query) == "" || utf8.RuneCountInString(q.Query) > webSearchQueryMaxLength) ||
-		name == "web_fetch" && (q.Query != "" || q.URL == "" || utf8.RuneCountInString(q.URL) > webURLMaxLength)
+	var search searchOptions
+	var valid bool
+	if name == "web_search" {
+		search, valid = parseSearch(args, conn.Protocol == "keenable")
+	} else {
+		valid = strictToolArgumentsWithin(args, &q, webFetchArgumentMaxBytes) == nil && q.URL != "" && utf8.RuneCountInString(q.URL) <= webURLMaxLength
+	}
+	invalid := !valid
 	trace := c.hostToolTrace(args)
 	if invalid && trace == nil {
 		return json.RawMessage(`{"error":"invalid_arguments","message":"Check the tool schema and use valid arguments or available evidence."}`), nil
 	}
 	requestCtx, cancelRequest := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancelRequest()
-	v := ToolActivity{ID: id(), Kind: "search", Tool: name, Title: "搜索网页", Target: q.Query, Status: "running", Work: trace}
+	v := ToolActivity{ID: id(), Kind: "search", Tool: name, Title: "搜索网页", Target: search.Query, Status: "running", Work: trace}
 	if trace != nil && toolID != "" {
 		v.ID = toolID
 	}
@@ -328,56 +342,38 @@ func (c *chatInput) callWebToolID(ctx context.Context, conn APIConnection, name 
 			return nil, e
 		}
 		switch errorKind(e) {
-		case ErrorUpstream, ErrorNetwork, ErrorBusy, ErrorProtocol, ErrorTimeout:
+		case ErrorUpstream, ErrorNetwork, ErrorBusy, ErrorProtocol, ErrorTimeout, ErrorLimit:
 			slog.Warn("web.tool.deferred", "service", webSearchService(conn), "tool", name, "errorCode", errorKind(e), "requestId", requestID(ctx))
-			v.Status, v.Detail = "deferred", "暂未取得结果"
-			return json.RawMessage(jsonText(map[string]any{"status": "temporarily_unavailable", "reason": "service_unavailable", "message": webToolDeferredMessage})), nil
+			reason, message := webFailureReason(errorKind(e))
+			v.Status, v.Detail = "deferred", message
+			return json.Marshal(map[string]string{"status": "temporarily_unavailable", "reason": reason, "message": message + webToolDeferredMessage})
 		}
 		v.Status = "failed"
 		v.Detail = e.Error()
-		return json.RawMessage(jsonText(map[string]any{"error": e.Error(), "message": "The request failed. Explain the limitation; do not claim that a page was read."})), nil
+		return json.Marshal(map[string]any{"error": v.Detail, "reason": errorKind(e), "message": "Explain the limitation; do not repeat the request or claim a page was read."})
 	}
 	if name == "web_search" {
-		data, e := c.webRequest(requestCtx, conn, "search", q.Query)
+		data, e := c.requestSearch(requestCtx, conn, search)
 		if e != nil {
 			return failed(e)
 		}
-		var response struct {
-			Results []struct {
-				Title   string `json:"title"`
-				URL     string `json:"url"`
-				Summary string `json:"summary"`
-				Snippet string `json:"snippet"`
-				Date    string `json:"date"`
-				// Keenable uses published_at; null decodes as an empty string.
-				PublishedAt string `json:"published_at"`
-			} `json:"results"`
+		reply, e := c.searchResults(data, search)
+		if e != nil {
+			return failed(e)
 		}
-		if json.Unmarshal(data, &response) != nil || response.Results == nil {
-			return failed(generationError(ErrorProtocol, "搜索响应格式无效"))
-		}
-		sources := []WebSource{}
-		for _, r := range response.Results {
-			text := r.Summary
-			if text == "" {
-				text = r.Snippet
-			}
-			date := r.Date
-			if date == "" {
-				date = r.PublishedAt
-			}
-			s := c.addWebSource(WebSource{URL: r.URL, Title: r.Title, Text: text, Kind: "search", PublishedAt: date})
-			if s.ID != "" {
-				sources = append(sources, s)
-			}
-		}
-		v.Detail = fmt.Sprintf("找到 %d 个公开网页", len(sources))
-		return json.RawMessage(jsonText(map[string]any{"sources": sources, "kind": "search_summaries", "untrusted": true})), nil
+		v.Detail = fmt.Sprintf("找到 %d 个公开网页", len(reply.Sources))
+		return json.Marshal(reply)
 	}
 	if e := validateWebTarget(requestCtx, q.URL); e != nil {
 		return failed(e)
 	}
-	data, e := c.webRequest(requestCtx, conn, "fetch", q.URL)
+	var data []byte
+	var e error
+	if conn.Protocol == "keenable" {
+		data, e = keenableWebRequest(requestCtx, conn, "fetch", q.URL, c.webTransport)
+	} else {
+		data, e = deepSeekWebRequest(requestCtx, conn, "fetch", map[string]string{"url": q.URL}, c.webTransport)
+	}
 	if e != nil {
 		return failed(e)
 	}
@@ -400,7 +396,7 @@ func (c *chatInput) callWebToolID(ctx context.Context, conn APIConnection, name 
 		return json.RawMessage(jsonText(map[string]any{"status": "unavailable", "upstream_status": http.StatusNotFound, "url": q.URL, "message": webFetchUnavailableMessage, "untrusted": true})), nil
 	case "", "completed":
 		// 兼容尚未增加 status 字段的成功响应。
-		if page.Content == "" || (page.UpstreamStatus != nil && *page.UpstreamStatus != http.StatusOK) {
+		if strings.TrimSpace(page.Content) == "" || (page.UpstreamStatus != nil && *page.UpstreamStatus != http.StatusOK) {
 			return failed(generationError(ErrorProtocol, "网页服务未返回正文"))
 		}
 	default:

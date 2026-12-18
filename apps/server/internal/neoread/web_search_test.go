@@ -478,7 +478,7 @@ func TestPiWebProtocolErrorLetsModelFinish(t *testing.T) {
  const p=JSON.parse(init.body),tools=p.messages.filter(m=>m.role==='tool');
  if(init.body.includes('search-secret'))throw new Error('search key leaked to model');
  if(!p.tools?.some(t=>t.function.name==='web_search'))throw new Error('web tool missing');
- if(tools.length){const result=JSON.parse(tools.at(-1).content);if(result.status!=='temporarily_unavailable'||result.reason!=='service_unavailable')throw new Error('missing recoverable failure result');}
+ if(tools.length){const result=JSON.parse(tools.at(-1).content);if(result.status!=='temporarily_unavailable'||result.reason!=='invalid_response')throw new Error('missing recoverable failure result');}
  const call=tools.length===0?{name:'web_search',arguments:JSON.stringify({query:'official docs'})}:null;
  const delta=call?{tool_calls:[{index:0,id:'tool-'+tools.length,type:'function',function:call}]}:{content:'See [Official](https://1.1.1.1/docs).'};
  let out='';for(const choice of [{delta,finish_reason:null},{delta:{},finish_reason:call?'tool_calls':'stop'}])out+='data: '+JSON.stringify({id:'test',object:'chat.completion.chunk',model:'test',choices:[{index:0,...choice}]})+'\n\n';
@@ -535,7 +535,7 @@ func TestPiOversizedToolArgumentsLetModelFinish(t *testing.T) {
  if(init.body.includes('search-secret'))throw new Error('search key leaked to model');
  if(!p.tools?.some(t=>t.function.name==='web_search'))throw new Error('web tool missing');
  if(tools.length && !/validation|invalid|error/i.test(tools.at(-1).content))throw new Error('missing budget notice');
- const call=tools.length===0?{name:'web_search',arguments:JSON.stringify({query:'x'.repeat(5000)})}:null;
+ const call=tools.length===0?{name:'web_search',arguments:JSON.stringify({query:'x'.repeat(10001)})}:null;
  const delta=call?{tool_calls:[{index:0,id:'tool-'+tools.length,type:'function',function:call}]}:{content:'See [Official](https://1.1.1.1/docs).'};
  let out='';for(const choice of [{delta,finish_reason:null},{delta:{},finish_reason:call?'tool_calls':'stop'}])out+='data: '+JSON.stringify({id:'test',object:'chat.completion.chunk',model:'test',choices:[{index:0,...choice}]})+'\n\n';
  return new Response(out+'data: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});

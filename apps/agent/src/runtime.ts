@@ -31,6 +31,7 @@ import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.l
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
 import { Type } from "typebox";
+import { Value } from "typebox/value";
 import { traceJSON, traceResult } from "./work-trace";
 
 import type { AgentRequest } from "./protocol";
@@ -962,6 +963,17 @@ async function createState(
     label: tool.name,
     description: tool.description,
     parameters: Type.Unsafe(tool.schema),
+    // Pi otherwise coerces wrong types and echoes rejected arguments.
+    prepareArguments:
+      tool.name === "web_search"
+        ? (args: unknown) => {
+            if (!Value.Check(Type.Unsafe(tool.schema), args))
+              throw new Error(
+                "invalid_arguments: check web_search fields and limits; omit optional fields if unsure.",
+              );
+            return args;
+          }
+        : undefined,
     execute: async (id, args, abort) => {
       const current = currentRun();
       if (!current.beforeTool) throw new Error("运行尚未开始");

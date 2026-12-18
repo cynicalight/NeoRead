@@ -725,7 +725,11 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 
 	if in.Chat.WebSearch {
-		for _, d := range webToolDefinitions {
+		search := deepSeekSearchTool
+		if in.Chat.WebAPI.Protocol == "keenable" {
+			search = keenableSearchTool
+		}
+		for _, d := range []documentToolDefinition{search, webFetchTool} {
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		}
 	}
