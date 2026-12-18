@@ -51,8 +51,8 @@ type chatRequest struct {
 	Prompt          string          `json:"prompt"`
 	Skill           string          `json:"skill"`
 	Context         *string         `json:"context"`
-	ReadingLocation json.RawMessage `json:"readingLocation"`
-	References      json.RawMessage `json:"references"`
+	ReadingLocation json.RawMessage `json:"readingLocation,omitempty"`
+	References      json.RawMessage `json:"references,omitempty"`
 	Attachments     []string        `json:"attachments"`
 	Libraries       []string        `json:"libraries"`
 	DocumentIDs     []string        `json:"documentIds"`

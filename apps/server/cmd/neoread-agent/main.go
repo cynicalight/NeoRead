@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 
 	"golang.org/x/term"
 	"neoread.local/server/internal/neoread"
+	"neoread.local/server/internal/runtimeenv"
 )
 
 var input = bufio.NewReader(os.Stdin)
@@ -63,6 +65,25 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 	f.StringVar(&o.APIURL, "api-url", "", "API base URL without key or query")
 	f.StringVar(&o.Protocol, "protocol", "", "openai | responses | anthropic | gemini")
 	f.BoolVar(&o.APITools, "api-tools", false, "declare support for streaming text and tools; no paid probe")
+	f.BoolVar(&o.APICheckTools, "api-check-tools", false, "explicitly run the model tool probe before this task (may be billed)")
+	f.BoolVar(&o.APICatalog, "api-catalog", false, "load API model metadata from the configured endpoint")
+	f.BoolVar(&o.APIVision, "api-vision", false, "declare image input support for this API model")
+	f.StringVar(&o.Effort, "effort", "medium", "low | medium | high | max")
+	search := f.Bool("web-search", false, "enable web tools; --web-search=false disables them; omitted follows workbench configuration")
+	f.StringVar(&o.SearchProvider, "search-provider", "", "deepseek | keenable (custom API only)")
+	f.StringVar(&o.SearchURL, "search-url", "", "DeepSeek search base URL, without credentials")
+	f.BoolVar(&o.SearchKeyStdin, "search-key-stdin", false, "read the separate search key privately after any model key")
+	f.StringVar(&o.Skill, "skill", "", "workspace skill name")
+	f.BoolVar(&o.AskContinue, "ask-continue", false, "offer to resume an interrupted checkpoint after confirmation")
+	for name, dest := range map[string]*[]string{"attach": &o.Attachments, "document": &o.Documents, "seed": &o.Seeds, "steer": &o.Steer} {
+		f.Func(name, "repeatable: workspace-relative file or, for --steer, a supplemental instruction", func(value string) error {
+			if value == "" {
+				return errors.New("empty argument")
+			}
+			*dest = append(*dest, value)
+			return nil
+		})
+	}
 	f.BoolVar(&keyIn, "api-key-stdin", false, "read the API key from a private pipe")
 	if err := f.Parse(args); err != nil || f.NArg() != 0 {
 		if errors.Is(err, flag.ErrHelp) {
@@ -72,7 +93,15 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 		}
 		return o, false, errors.New("参数无效，请运行 pnpm agent:run --help；不要在命令行填写密钥")
 	}
-	if o.Model == "" || o.Prompt == "" || keyIn && o.Provider != "api" {
+	f.Visit(func(v *flag.Flag) {
+		if v.Name == "web-search" {
+			o.WebSearch = search
+		}
+	})
+	if strings.TrimSpace(o.Prompt) == "" && len(o.Attachments) > 0 {
+		o.Prompt = "请分析这些附件。"
+	}
+	if o.Model == "" || o.Prompt == "" || (keyIn || o.SearchKeyStdin) && o.Provider != "api" {
 		return o, false, errors.New("需要 --model 与 --prompt；仅自配 API 支持 --api-key-stdin")
 	}
 	for _, field := range []*string{&o.Workspace, &o.LibraryOut} {
@@ -100,19 +129,15 @@ func run(ctx context.Context, args []string) error {
 	if o.Provider != "api" {
 		return errors.New("不支持该模型来源")
 	}
-	var key string
-	if keyIn {
-		key, err = readSecret(ctx, "API 密钥：")
-		if err != nil {
-			return err
-		}
-		if len(key) == 0 || len(key) > 8192 || strings.ContainsAny(key, "\r\n") {
-			return errors.New("需要单个有效 API 密钥")
-		}
+	key, searchKey, err := readKeys(ctx, keyIn, o.SearchKeyStdin)
+	if err != nil {
+		return err
 	}
+	o.SearchKey = searchKey
 	return neoread.RunAgent(ctx, o, key, os.Stdout, confirm)
 }
 func main() {
+	http.DefaultTransport.(*http.Transport).Proxy = runtimeenv.Proxy
 	// Do not forward application diagnostics or extension stderr to the CLI.
 	slog.SetDefault(slog.New(slog.DiscardHandler))
 	start := time.Now()

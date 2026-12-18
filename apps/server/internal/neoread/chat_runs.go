@@ -125,7 +125,7 @@ func chatRunContext(parent context.Context, documentID string) (context.Context,
 }
 
 func (s *Server) startSessionChat(w http.ResponseWriter, r *http.Request, document Document, config AIConfig, user Message, images [][]byte, text string, skill *chatSkill) {
-	parent := context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context()))
+	parent := chatRunParent(r.Context())
 	record, status, err := s.startManagedSessionChat(r.Context(), parent, r.PathValue("session"), document, config, user, images, text, skill, nil)
 	if err != nil {
 		fail(w, status, err.Error())

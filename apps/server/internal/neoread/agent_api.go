@@ -15,24 +15,27 @@ import (
 // Only an isolated CLI turn carries this key. It never changes persisted
 // capability checks or an existing desktop connection.
 type agentRunKey struct{}
-type agentAPI struct {
-	endpoint APIConnection
-	tools    bool
+type agentTurn struct {
+	config  AIConfig
+	skill   *chatSkill
+	catalog bool
+	tools   bool
 }
 
-func (a *agentAPI) connection() generationConnection {
-	return generationConnection{Adapter: a, VerifiedText: a.tools, Incremental: true}
+func cliTurn(ctx context.Context) *agentTurn {
+	t, _ := ctx.Value(agentRunKey{}).(*agentTurn)
+	return t
 }
 
 // Keep the user key in Go. Pi gets a disposable loopback capability for
 // one exact model, method and protocol route, not a general proxy.
-func (a *agentAPI) Stream(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
-	c := a.endpoint
+func attachAgentRelay(ctx context.Context, c APIConnection, model string, request *piRequest) (*http.Server, error) {
+	c.Model = model
 	protocol := resolveAPIEndpoint(c).Protocol
 	_, path := piWireAPI(protocol, c.Model)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return GenerateResult{}, err
+		return nil, err
 	}
 	relay := APIConnection{URL: "http://" + ln.Addr().String(), Key: id(), Protocol: protocol, Model: c.Model}
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
@@ -89,6 +92,7 @@ func (a *agentAPI) Stream(ctx context.Context, req GenerateRequest, emit func(Pr
 		}
 	})
 	go func() { _ = server.Serve(ln) }()
-	defer server.Close()
-	return streamPiChat(ctx, relay, completionRequest{Model: c.Model, Tools: a.tools}, req.Input, emit)
+	request.Key, request.Endpoint = relay.Key, relay.URL+path
+	request.Model["baseUrl"] = relay.URL
+	return server, nil
 }
