@@ -818,6 +818,95 @@ it("marks scripts in content blocks, which are split per line", () => {
   );
   expect(blocks[1].mathText).toBeUndefined();
 });
+describe("contents entries", () => {
+  const span = (text: string, x: number, y: number, width: number) => ({
+    text,
+    bounds: { x, y, width, height: 0.012 },
+  });
+  const contents = (spans: ReturnType<typeof span>[]) =>
+    readingRegions(
+      [
+        {
+          label: "content",
+          confidence: 1,
+          order: 0,
+          bounds: { x: 0.05, y: 0.05, width: 0.9, height: 0.9 },
+        },
+      ],
+      spans,
+    ).blocks.map((b) => b.text);
+
+  it("merges wrapped entries up to their leader and page number", () => {
+    expect(
+      contents([
+        span("List of Figures", 0.4, 0.1, 0.2),
+        span("Figure 1—Short caption ........ 3", 0.1, 0.13, 0.8),
+        span("Figure 10—A caption long enough to wrap onto", 0.1, 0.16, 0.7),
+        span("a second line ................ 12", 0.12, 0.18, 0.78),
+        span("Figure 11—A caption that wraps across three", 0.1, 0.21, 0.7),
+        span("visual lines before it finally reaches", 0.12, 0.23, 0.68),
+        span("its page ............ 14", 0.12, 0.25, 0.78),
+      ]),
+    ).toEqual([
+      "List of Figures",
+      "Figure 1—Short caption ........ 3",
+      "Figure 10—A caption long enough to wrap onto a second line ................ 12",
+      "Figure 11—A caption that wraps across three visual lines before it finally reaches its page ............ 14",
+    ]);
+  });
+
+  it("keeps unnumbered group titles and accepts roman or prefixed pages", () => {
+    expect(
+      contents([
+        span("Foreword ............ iv", 0.1, 0.1, 0.8),
+        span("Part I", 0.1, 0.13, 0.1),
+        span("1 Scope of this standard and the terms that", 0.1, 0.16, 0.7),
+        span("follow ............ 1", 0.12, 0.18, 0.78),
+        span("Annex A", 0.1, 0.21, 0.12),
+        span("A.1 Test vectors .......... A-1", 0.1, 0.24, 0.8),
+        span("Supplement ........ S2", 0.1, 0.27, 0.8),
+      ]),
+    ).toEqual([
+      "Foreword ............ iv",
+      "Part I",
+      "1 Scope of this standard and the terms that follow ............ 1",
+      "Annex A",
+      "A.1 Test vectors .......... A-1",
+      "Supplement ........ S2",
+    ]);
+  });
+
+  it("ends an entry at a page number set apart without a leader", () => {
+    // LaTeX book contents: chapters have no leader, sections do.
+    expect(
+      contents([
+        span("1 Introduction", 0.1, 0.1, 0.2),
+        span("1", 0.88, 0.1, 0.01),
+        span("1.1 Background of the problem we study in", 0.12, 0.13, 0.68),
+        span("depth . . . . . . . . 2", 0.15, 0.15, 0.74),
+        span("1.2 Outline . . . . . . . 5", 0.12, 0.18, 0.77),
+      ]),
+    ).toEqual([
+      "1 Introduction 1",
+      "1.1 Background of the problem we study in depth . . . . . . . . 2",
+      "1.2 Outline . . . . . . . 5",
+    ]);
+  });
+
+  it("keeps one block per line without leaders or set-apart pages", () => {
+    expect(
+      contents([
+        span("1 Introduction", 0.1, 0.1, 0.8),
+        span("2 Methods and the materials they rely on", 0.1, 0.13, 0.8),
+        span("3 Results", 0.1, 0.16, 0.2),
+      ]),
+    ).toEqual([
+      "1 Introduction",
+      "2 Methods and the materials they rely on",
+      "3 Results",
+    ]);
+  });
+});
 describe("reference lists", () => {
   const line = (text: string, x: number, y: number) => ({
     text,
