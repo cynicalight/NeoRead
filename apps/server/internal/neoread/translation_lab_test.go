@@ -225,15 +225,15 @@ func (l *translationLab) round(index int) translationRound {
 	}
 	var doc string
 	var blocks epubTranslationDocument
-	var notifications chan TranslationBlock
+	var notifications chan translationEvent
 	if row.Count > 0 {
 		doc, blocks = l.book(index, row.Count)
-		notifications = make(chan TranslationBlock, 64)
+		notifications = make(chan translationEvent, 64)
 		s.translationMu.Lock()
 		if s.translationSubscribers == nil {
-			s.translationSubscribers = make(map[string]map[chan TranslationBlock]struct{})
+			s.translationSubscribers = make(map[string]map[chan translationEvent]struct{})
 		}
-		s.translationSubscribers[doc] = map[chan TranslationBlock]struct{}{notifications: {}}
+		s.translationSubscribers[doc] = map[chan translationEvent]struct{}{notifications: {}}
 		s.translationMu.Unlock()
 	}
 	l.requests.Store(0)
@@ -267,7 +267,7 @@ func (l *translationLab) round(index int) translationRound {
 		commit = make(chan float64, 1)
 		go func() {
 			for event := range notifications {
-				if event.Status == "complete" {
+				if event.block.Status == "complete" {
 					commit <- labMS(start)
 					return
 				}

@@ -1,6 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { TranslationBlock } from "@neoread/core";
 import { api } from "@neoread/api";
+type Previews = ReadonlyMap<string, TranslationBlock["sentences"]>;
+const empty: Previews = new Map();
+const noTranslations: TranslationBlock[] = [];
+
 /**
  * A new `layoutRevision` replaces the source, and block IDs may be reused for
  * other text, so its old translations are dropped before the new snapshot.
@@ -11,36 +15,81 @@ export function useTranslations(
   active = true,
   layoutRevision = "",
 ) {
-  const [translations, setTranslations] = useState<TranslationBlock[]>([]);
   const [error, setError] = useState("");
   const scope = hrefs?.join("\0");
   const source = `${documentId}\0${layoutRevision}`;
-  const previousSource = useRef<string | undefined>(undefined);
+  const [view, setView] = useState({
+    source,
+    scope,
+    translations: noTranslations,
+    previews: empty,
+  });
   useEffect(() => {
-    if (previousSource.current !== source || scope === "") setTranslations([]);
-    previousSource.current = source;
+    setView((current) => ({
+      source,
+      scope,
+      previews: empty,
+      translations:
+        current.source === source && scope !== ""
+          ? current.translations
+          : noTranslations,
+    }));
     setError("");
     if (!active || scope === "") return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     let retryDelay = 500;
     const subscribe = async () => {
+      let connected = true;
+      const latest = new Map<string, number>();
       try {
         await api.translationStream(
           documentId,
           controller.signal,
           (event) => {
-            if (controller.signal.aborted) return;
+            if (!connected || controller.signal.aborted) return;
             retryDelay = 500;
             setError("");
-            if (event.event === "snapshot") setTranslations(event.data);
-            else {
-              setTranslations((current) => {
-                const index = current.findIndex(
-                  (b) => b.blockId === event.data.blockId,
+            if (event.event === "snapshot") {
+              latest.clear();
+              setView({
+                source,
+                scope,
+                translations: event.data,
+                previews: empty,
+              });
+            } else {
+              const { blockId, sourceHash, sequence } = event.data;
+              if (sequence !== undefined) {
+                if (sequence <= (latest.get(blockId) ?? 0)) return;
+                latest.set(blockId, sequence);
+              }
+              setView((current) => {
+                const { translations, previews } = current;
+                const index = translations.findIndex(
+                  (b) => b.blockId === blockId,
                 );
-                if (index < 0) return [...current, event.data];
-                return current.map((b, i) => (i === index ? event.data : b));
+                if (
+                  index >= 0 &&
+                  translations[index]?.sourceHash !== sourceHash
+                )
+                  return current;
+                if (event.event === "preview") {
+                  if (index < 0) return current;
+                  const next = new Map(previews);
+                  if (event.data.sentences.length)
+                    next.set(blockId, event.data.sentences);
+                  else next.delete(blockId);
+                  return { ...current, previews: next };
+                }
+                const saved = translations.slice();
+                saved[index < 0 ? saved.length : index] = event.data;
+                // A caption's preview and its persisted table conversion are independent.
+                if (event.data.conversionOnly || !previews.has(blockId))
+                  return { ...current, translations: saved };
+                const next = new Map(previews);
+                next.delete(blockId);
+                return { ...current, translations: saved, previews: next };
               });
             }
           },
@@ -49,7 +98,11 @@ export function useTranslations(
       } catch (e) {
         if (!controller.signal.aborted) setError((e as Error).message);
       } finally {
+        connected = false;
         if (!controller.signal.aborted) {
+          setView((current) =>
+            current.previews.size ? { ...current, previews: empty } : current,
+          );
           timer = setTimeout(() => void subscribe(), retryDelay);
           retryDelay = Math.min(retryDelay * 2, 5000);
         }
@@ -61,5 +114,10 @@ export function useTranslations(
       clearTimeout(timer);
     };
   }, [documentId, source, scope, active]);
-  return { translations, error };
+  const current = view.source === source && scope !== "";
+  return {
+    translations: current ? view.translations : noTranslations,
+    previews: current && active && view.scope === scope ? view.previews : empty,
+    error,
+  };
 }

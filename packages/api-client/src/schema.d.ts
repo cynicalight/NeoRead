@@ -4324,6 +4324,8 @@ export interface paths {
                 query?: {
                     /** @description EPUB chapter hrefs. When provided, only these chapters are parsed and their translations subscribed to. */
                     href?: string[];
+                    /** @description Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Discard previews on disconnect; active ones replay separately after the snapshot. */
+                    preview?: 1;
                 };
                 header?: never;
                 path: {

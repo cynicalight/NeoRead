@@ -1,4 +1,7 @@
-import { selectionContext } from "../readers/selection-context";
+import {
+  selectionContext,
+  selectsTranslationPreview,
+} from "../readers/selection-context";
 import { epubSentenceLocation } from "./epub-links";
 import type {
   PDFBlock,
@@ -34,6 +37,7 @@ export function translatedSelection(
   blocks: (PDFBlock | EPUBReadingBlock)[],
   translations: TranslationBlock[],
 ) {
+  if (selectsTranslationPreview(range)) return;
   const ranges: NonNullable<TranslationLocation["ranges"]> = [];
   const targetQuotes: string[] = [];
   const passages: PDFPassage[] = [],
