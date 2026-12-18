@@ -300,6 +300,58 @@ function spacedStarts(lines: TextSpan[][], height: number) {
   const count = wide.filter(Boolean).length;
   return count && count * 2 < gaps.length ? [true, ...wide] : undefined;
 }
+// A contents page number: arabic, roman ("iv") or prefixed ("A-1", "S2").
+const contentsPage = String.raw`(?:\d{1,4}|[A-Z]{1,2}[-.]?\d{1,4}|(?=[ivxl])l?x{0,3}(?:ix|iv|v?i{0,3}))`;
+// A dot or dash leader followed by the page number, at the end of the line.
+const contentsLeader = new RegExp(
+  String.raw`(?:(?:[.·•∙‧_\-–]\s*){3,}|(?:…\s*)+)${contentsPage}$`,
+  "iu",
+);
+const contentsPageOnly = new RegExp(`^${contentsPage}$`, "iu");
+/**
+ * A contents region's lines grouped per entry. An entry ends on a line with a
+ * leader and page number, or a page number set apart by a wide gap. Earlier
+ * lines join it only when they run across the column, so an unnumbered group
+ * title ("Part I", "List of Figures") stays a block of its own. A region with
+ * no such ending keeps one block per line.
+ */
+function contentsEntries(lines: TextSpan[][]): TextSpan[][][] {
+  const height = median(lines.flat().map((s) => s.bounds.height));
+  const right = (s: TextSpan) => s.bounds.x + s.bounds.width;
+  const ends = lines.map((line) => {
+    if (contentsLeader.test(spanText(line))) return true;
+    const sorted = [...line].sort((a, b) => a.bounds.x - b.bounds.x);
+    const last = sorted.pop();
+    return (
+      last !== undefined &&
+      sorted.length > 0 &&
+      contentsPageOnly.test(last.text.trim()) &&
+      last.bounds.x - Math.max(...sorted.map(right)) > height * 2
+    );
+  });
+  if (!ends.some(Boolean)) return lines.map((line) => [line]);
+  const left = Math.min(...lines.flat().map((s) => s.bounds.x));
+  const width = Math.max(...lines.flat().map(right)) - left;
+  // A wrapped line starts near the column's left and runs across it; a
+  // centred title does not.
+  const wraps = (line: TextSpan[]) =>
+    Math.min(...line.map((s) => s.bounds.x)) - left < width * 0.25 &&
+    Math.max(...line.map(right)) - left >= width * 0.6;
+  const entries: TextSpan[][][] = [];
+  let pending: TextSpan[][] = [];
+  lines.forEach((line, i) => {
+    if (ends[i]) {
+      entries.push([...pending, line]);
+      pending = [];
+    } else if (wraps(line)) pending.push(line);
+    else {
+      entries.push(...pending.map((l) => [l]), [line]);
+      pending = [];
+    }
+  });
+  entries.push(...pending.map((l) => [l]));
+  return entries;
+}
 /**
  * The height of body text: the median over the width spans cover, not over
  * spans. PDF.js returns prose in long runs but an inline formula's scripts
@@ -1023,19 +1075,21 @@ export function readingRegions(
     const lines = readingLines(group);
     // Assign spans before splitting so competing regions cannot claim a row twice.
     if (region.label === "content") {
-      const split = lines.length > 1;
-      return lines.map((line) => {
-        const text = spanText(line);
+      const entries = contentsEntries(lines);
+      const split = entries.length > 1;
+      return entries.map((entry) => {
+        const ordered = entry.flat();
+        const text = spanText(ordered);
         const block: ReadingRegion = {
           ...region,
           bounds: split
-            ? union(line.map((span) => span.bounds))
+            ? union(ordered.map((span) => span.bounds))
             : region.bounds,
           text,
         };
-        const mathText = scriptText([line]);
+        const mathText = scriptText(entry);
         if (mathText !== text) block.mathText = mathText;
-        if (ocr) retainOcrLines(block, line, ocr);
+        if (ocr) retainOcrLines(block, ordered, ocr);
         return block;
       });
     }
