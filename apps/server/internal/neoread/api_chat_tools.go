@@ -145,7 +145,7 @@ func readToolCompletionWithConnection(ctx context.Context, r io.Reader, c APICon
 			if choice.Delta.Refusal != nil && *choice.Delta.Refusal != "" {
 				return false, providerStop("refusal")
 			}
-			if len(choice.Delta.Legacy) > 0 && string(choice.Delta.Legacy) != "null" {
+			if hasToolCall(nil, choice.Delta.Legacy) {
 				return false, generationError(ErrorCapability, "API 仅支持旧式函数协议")
 			}
 			if choice.Delta.Reasoning != nil {
@@ -203,7 +203,8 @@ func readToolCompletionWithConnection(ctx context.Context, r io.Reader, c APICon
 					}
 				}
 			}
-			if choice.Finish != nil {
+			// Some relays send "finish_reason":"" on every chunk before the terminal one.
+			if choice.Finish != nil && *choice.Finish != "" {
 				if *choice.Finish != "tool_calls" && *choice.Finish != "stop" {
 					return false, generationError(ErrorProtocol, "API 工具请求未正常结束")
 				}

@@ -45,6 +45,10 @@ func TestCompletionStreamBoundaries(t *testing.T) {
 		{"late", part + stop + part + end, false, ErrorProtocol},
 		{"missing-index", `data: {"choices":[{"delta":{"content":"oops"}}]}` + "\n\n", false, ErrorProtocol},
 		{"tool", `data: {"choices":[{"index":0,"delta":{"tool_calls":[{}]}}]}` + "\n\n", false, ErrorCapability},
+		{"function-call", `data: {"choices":[{"index":0,"delta":{"function_call":{"name":"lookup","arguments":"{}"}}}]}` + "\n\n", false, ErrorCapability},
+		{"placeholder-empty-array", `data: {"choices":[{"index":0,"delta":{"content":"你 好\n","tool_calls":[]}}]}` + "\n\n" + stop + end, true, ""},
+		{"placeholder-empty-function", `data: {"choices":[{"index":0,"delta":{"content":"你 好\n","function_call":{"name":"","arguments":""}}}]}` + "\n\n" + stop + end, true, ""},
+		{"placeholder-null", `data: {"choices":[{"index":0,"delta":{"content":"你 好\n","tool_calls":null,"function_call":null}}]}` + "\n\n" + stop + end, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var text string
