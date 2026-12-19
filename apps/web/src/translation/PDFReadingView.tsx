@@ -722,13 +722,18 @@ export function PDFReadingView({
             location.rects?.length ||
             location.translation)))
     ) {
+      const blockIds = new Set([block.id]);
+      for (const range of location.level?.ranges ?? [])
+        blockIds.add(range.blockId);
+      for (const anchor of location.sourceAnchors ?? [])
+        blockIds.add(anchor.blockId);
+      for (const range of location.translation?.ranges ?? [])
+        blockIds.add(range.blockId);
       setLevelJump({
         detail: location.level?.detail ?? "full",
         side:
           location.level?.side ?? (location.translation ? "target" : "source"),
-        blockIds: new Set(
-          location.level?.ranges?.map((range) => range.blockId) ?? [block.id],
-        ),
+        blockIds,
       });
       if (!layered) {
         recordReading({ blockId: block.id, fraction: 0.5 });

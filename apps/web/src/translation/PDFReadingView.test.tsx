@@ -3102,7 +3102,7 @@ it("keeps mixed folded and expanded selection text in reading order", async () =
   expect(selection.parts).toHaveLength(2);
 });
 
-it("restores every folded annotation range over search hits until search resumes", async () => {
+async function renderBilingualPaper() {
   await renderFoldablePaper();
   await act(async () =>
     fixture.push!({
@@ -3120,6 +3120,32 @@ it("restores every folded annotation range over search hits until search resumes
       },
     }),
   );
+}
+
+it.each(["source", "translation"])(
+  "restores all paragraphs of a %s mark over hits on the other side",
+  async (side) => {
+    await renderBilingualPaper();
+    await click("全文");
+    const source = side === "source";
+    if (source) await click("切换到原文");
+    const selector = source
+      ? "[data-reflow-source]"
+      : "[data-translation-block]";
+    const rows = host.querySelectorAll(selector);
+    const { location } = await selectPaper(rows[0], rows[1]);
+    const hits = await fixture.ready!.search(source ? "第三句" : "Some other");
+    await renderFoldablePaper(hits);
+    expect(host.querySelectorAll(selector)).toHaveLength(1);
+    await act(async () => fixture.ready!.jumpToAnnotation!(location));
+    expect(host.querySelectorAll(selector)).toHaveLength(2);
+    await act(async () => fixture.ready!.focusLocation!(hits[0].location));
+    expect(host.querySelectorAll(selector)).toHaveLength(1);
+  },
+);
+
+it("restores every folded annotation range over search hits until search resumes", async () => {
+  await renderBilingualPaper();
   await click("切换到原文");
   await click("要点");
   const rows = host.querySelectorAll("[data-level-excerpt]");
