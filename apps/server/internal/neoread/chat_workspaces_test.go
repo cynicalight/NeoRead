@@ -1,7 +1,9 @@
 package neoread
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -246,7 +248,7 @@ func TestChatWorkspaceRenameKeepsDirectoryAndRegistration(t *testing.T) {
 	projectPath := workspaceRegistryTestPath + "/" + original.ID
 	for _, route := range []struct{ method, path string }{
 		{"PATCH", projectPath},
-		{"POST", projectPath + "/archive-sessions"},
+		{"DELETE", projectPath + "/sessions"},
 		{"DELETE", projectPath},
 	} {
 		out := httptest.NewRecorder()
@@ -291,7 +293,7 @@ func TestChatWorkspaceRenameKeepsDirectoryAndRegistration(t *testing.T) {
 	}
 }
 
-func TestChatWorkspaceArchiveSessionsAtomicAndScoped(t *testing.T) {
+func TestChatWorkspaceDeleteSessionsAtomicAndScoped(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	t.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", t.TempDir())
 	target := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")
@@ -330,6 +332,10 @@ func TestChatWorkspaceArchiveSessionsAtomicAndScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if _, err := db.Exec(`INSERT INTO annotations VALUES('answer-note','doc',json_object('answerId',?))`, question.ID); err != nil {
+		t.Fatal(err)
+	}
+
 	assertSessions := func(wants ...ChatSession) {
 		t.Helper()
 		for _, want := range wants {
@@ -339,51 +345,133 @@ func TestChatWorkspaceArchiveSessionsAtomicAndScoped(t *testing.T) {
 			}
 		}
 	}
-	archive := func(id string, status int) []byte {
+	assertDeleted := func(ids ...string) {
 		t.Helper()
-		return workspaceRequest(t, s, "POST", workspaceRegistryTestPath+"/"+id+"/archive-sessions", "", status)
+		for _, id := range ids {
+			if _, err := s.Store.chatSession("", id); !errors.Is(err, sql.ErrNoRows) {
+				t.Errorf("session %s survived: %v", id, err)
+			}
+		}
 	}
-	active := &chatRun{cancel: func() { t.Error("bulk archive stopped an active run") }}
-	s.chatRuns = map[string]*chatRun{target.ID: active, previous.ID: active, foreign.ID: active, document.ID: active}
-	archive(def.ID, 409)
+	deleteAll := func(id string, status int) []byte {
+		t.Helper()
+		return workspaceRequest(t, s, "DELETE", workspaceRegistryTestPath+"/"+id+"/sessions", "", status)
+	}
+	active := &chatRun{cancel: func() { t.Error("bulk delete stopped an active run") }}
+	s.chatRuns = map[string]*chatRun{target.ID: active, foreign.ID: active, document.ID: active}
+	deleteAll(def.ID, 409)
 	assertSessions(target, legacy, previous, foreign, document)
 	if s.chatRuns[target.ID] != active {
-		t.Fatal("archiving changed the active run")
+		t.Fatal("bulk delete changed the active run")
 	}
 	delete(s.chatRuns, target.ID)
 	s.chatReservations = map[string]bool{legacy.ID: true}
-	archive(def.ID, 409)
+	deleteAll(def.ID, 409)
 	assertSessions(target, legacy, previous, foreign, document)
 	delete(s.chatReservations, legacy.ID)
 
-	if got := decodeBody[map[string]int](t, archive(def.ID, 200)); got["archived"] != 2 {
-		t.Fatal("must archive precisely the bound and legacy default sessions:", got)
+	if got := decodeBody[map[string]int](t, deleteAll(def.ID, 200)); got["deleted"] != 3 {
+		t.Fatal("must delete the bound, archived and legacy default sessions:", got)
 	}
-	target.Archived, legacy.Archived = true, true
-	assertSessions(target, legacy, previous, foreign, document)
-	if got := decodeBody[map[string]int](t, archive(def.ID, 200)); len(got) != 1 || got["archived"] != 0 {
-		t.Fatal("repeating archive must skip archived sessions:", got)
+	assertDeleted(target.ID, legacy.ID, previous.ID)
+	assertSessions(foreign, document)
+	if got := decodeBody[map[string]int](t, deleteAll(def.ID, 200)); len(got) != 1 || got["deleted"] != 0 {
+		t.Fatal("repeating delete must find nothing:", got)
 	}
-	archive("missing", 404)
-	if got := decodeBody[[]Message](t, workspaceRequest(t, s, "GET", workspaceGlobalChatsPath+"/"+target.ID+"/messages", "", 200)); len(got) != 1 || got[0].ID != question.ID || got[0].Content != question.Content {
-		t.Fatal("archive changed the transcript:", got)
+	deleteAll("missing", 404)
+	for table, query := range map[string]string{
+		"messages":  "SELECT count(*) FROM messages WHERE json_extract(body,'$.sessionId')=?",
+		"chat_runs": "SELECT count(*) FROM chat_runs WHERE session_id=?",
+		"sidebar":   "SELECT count(*) FROM chat_session_sidebar WHERE session_id=?",
+		"workspace": "SELECT count(*) FROM chat_workspaces WHERE session_id=?",
+	} {
+		var n int
+		if err := db.QueryRow(query, target.ID).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s kept %d rows of the deleted session: %v", table, n, err)
+		}
 	}
-	var savedRun string
-	if err := db.QueryRow("SELECT body FROM chat_runs WHERE id=?", runID).Scan(&savedRun); err != nil || savedRun != raw {
-		t.Fatal("archive changed the run checkpoint:", savedRun, err)
+	var answerID string
+	if err := db.QueryRow("SELECT json_extract(body,'$.answerId') FROM annotations WHERE id='answer-note'").Scan(&answerID); err != nil || answerID != "" {
+		t.Fatal("annotation kept a link to a deleted answer:", answerID, err)
 	}
-	var documentSidebarRows int
-	if err := db.QueryRow("SELECT count(*) FROM chat_session_sidebar WHERE session_id=?", document.ID).Scan(&documentSidebarRows); err != nil || documentSidebarRows != 0 {
-		t.Fatal("archive wrote document session sidebar state:", documentSidebarRows, err)
-	}
-	workspaceRequest(t, s, "PATCH", workspaceGlobalChatsPath+"/"+legacy.ID, `{"archived":false}`, 200)
-	legacy.Archived = false
 	delete(s.chatRuns, foreign.ID)
-	if got := decodeBody[map[string]int](t, archive(foreignWorkspace.ID, 200)); got["archived"] != 1 {
-		t.Fatal("non-default archive must only count its bound sessions:", got)
+	if got := decodeBody[map[string]int](t, deleteAll(foreignWorkspace.ID, 200)); got["deleted"] != 1 {
+		t.Fatal("non-default delete must only count its bound sessions:", got)
 	}
-	foreign.Archived = true
-	assertSessions(target, legacy, previous, foreign, document)
+	assertDeleted(foreign.ID)
+	assertSessions(document)
+}
+
+func TestDeleteGlobalChatSession(t *testing.T) {
+	s, _ := prepareConversationFixture(t)
+	t.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", t.TempDir())
+	keep := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")
+	gone := createWorkspaceSessionTest(t, s, workspaceGlobalChatsPath, "")
+	document := createWorkspaceSessionTest(t, s, workspaceDocChatsPath, "")
+	for _, m := range []Message{
+		{ID: "keep-q", SessionID: keep.ID, Role: "user", Content: "保留"},
+		{ID: "gone-q", SessionID: gone.ID, Role: "user", Content: "删除"},
+	} {
+		if err := s.Store.saveMessage(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := workspaceGlobalChatsPath + "/" + gone.ID
+	s.chatRuns = map[string]*chatRun{gone.ID: {cancel: func() { t.Error("delete stopped an active run") }}}
+	workspaceRequest(t, s, "DELETE", path, "", 409)
+	delete(s.chatRuns, gone.ID)
+	s.chatReservations = map[string]bool{gone.ID: true}
+	workspaceRequest(t, s, "DELETE", path, "", 409)
+	delete(s.chatReservations, gone.ID)
+
+	if _, err := s.Store.DB.Exec(`INSERT INTO workbench_automations(id,body,status,session_id,created_at,updated_at)
+		VALUES('reuse-gone','{}','enabled',?,'c','u'),('reuse-keep','{}','enabled',?,'c','u')`, gone.ID, keep.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	workspaceRequest(t, s, "DELETE", workspaceGlobalChatsPath+"/"+document.ID, "", 404)
+	workspaceRequest(t, s, "DELETE", path, "", 200)
+	// A reusing automation starts a new session next time instead of failing.
+	for id, want := range map[string]string{"reuse-gone": "", "reuse-keep": keep.ID} {
+		var bound string
+		if err := s.Store.DB.QueryRow("SELECT session_id FROM workbench_automations WHERE id=?", id).Scan(&bound); err != nil || bound != want {
+			t.Fatalf("automation %s bound to %q after delete, want %q: %v", id, bound, want, err)
+		}
+	}
+	workspaceRequest(t, s, "DELETE", path, "", 404)
+	workspaceRequest(t, s, "GET", path+"/messages", "", 404)
+	if got := decodeBody[[]Message](t, workspaceRequest(t, s, "GET", workspaceGlobalChatsPath+"/"+keep.ID+"/messages", "", 200)); len(got) != 1 || got[0].ID != "keep-q" {
+		t.Fatal("delete touched another session:", got)
+	}
+	var n int
+	if err := s.Store.DB.QueryRow("SELECT count(*) FROM messages WHERE id='gone-q'").Scan(&n); err != nil || n != 0 {
+		t.Fatal("deleted session kept its messages:", n, err)
+	}
+	if _, err := s.Store.chatSession(document.DocumentID, document.ID); err != nil {
+		t.Fatal("global delete removed a document session:", err)
+	}
+}
+
+func TestOpenStoreRestoresArchivedSessions(t *testing.T) {
+	root := t.TempDir()
+	store, err := OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.DB.Exec(`INSERT INTO chat_sessions(id,document_id,title,provider,created_at,updated_at) VALUES('old',NULL,'旧','api','c','u');
+		INSERT INTO chat_session_sidebar(session_id,pinned,archived) VALUES('old',1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	store.DB.Close()
+	store, err = OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	v, err := store.chatSession("", "old")
+	if err != nil || v.Archived || !v.Pinned {
+		t.Fatal("archived session was not restored to the list:", v, err)
+	}
 }
 
 func TestChatWorkspaceRemoveRejectsBindingsAndKeepsFilesAndHistory(t *testing.T) {

@@ -99,8 +99,6 @@ function Harness({ navOpen = true }: { navOpen?: boolean } = {}) {
         openDocument={open}
         openDocuments={openMany}
         moveToBooks={() => {}}
-        navOpen={navOpen}
-        onToggleNav={() => {}}
       />
     </>
   );
@@ -197,6 +195,39 @@ it.each(["unmount", "capture loss"])(
     expect(useReaderStore.getState().theme.librarySidebarWidth).toBe(230);
   },
 );
+it("keeps the workbench sidebar width apart and resets it on double-click", async () => {
+  await act(async () => {
+    useReaderStore.setState({
+      theme: {
+        ...useReaderStore.getState().theme,
+        librarySidebarWidth: 300,
+        workbenchSidebarWidth: 320,
+      },
+    });
+    root.render(
+      <div>
+        <aside />
+        <LibrarySidebarResizer
+          setting="workbenchSidebarWidth"
+          label="调整工作台侧栏宽度"
+        />
+      </div>,
+    );
+  });
+  const handle = host.querySelector<HTMLButtonElement>(
+    '[aria-label="调整工作台侧栏宽度"]',
+  )!;
+  const parent = handle.parentElement!;
+  expect(parent.style.getPropertyValue("--library-sidebar-width")).toBe(
+    "320px",
+  );
+  await act(async () =>
+    handle.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })),
+  );
+  expect(parent.style.getPropertyValue("--library-sidebar-width")).toBe("");
+  expect(useReaderStore.getState().theme.workbenchSidebarWidth).toBeUndefined();
+  expect(useReaderStore.getState().theme.librarySidebarWidth).toBe(300);
+});
 
 afterEach(async () => {
   await act(async () => root.unmount());

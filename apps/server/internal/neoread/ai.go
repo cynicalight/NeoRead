@@ -1,6 +1,7 @@
 package neoread
 
 import (
+	"context"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
@@ -43,14 +44,15 @@ func apiProvider(c APIConnection) Provider {
 var chatMessageIDPattern = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
 type chatRequest struct {
+	ApprovalPolicy  string          `json:"approvalPolicy,omitempty"`
 	WebSearch       *bool           `json:"webSearch"`
 	UserMessageID   string          `json:"userMessageId"`
 	Provider        string          `json:"provider"`
 	Prompt          string          `json:"prompt"`
 	Skill           string          `json:"skill"`
 	Context         *string         `json:"context"`
-	ReadingLocation json.RawMessage `json:"readingLocation"`
-	References      json.RawMessage `json:"references"`
+	ReadingLocation json.RawMessage `json:"readingLocation,omitempty"`
+	References      json.RawMessage `json:"references,omitempty"`
 	Attachments     []string        `json:"attachments"`
 	Libraries       []string        `json:"libraries"`
 	DocumentIDs     []string        `json:"documentIds"`
@@ -74,6 +76,13 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	}()
 	if !decodeChatRequest(w, r, &req) {
 		return
+	}
+	if req.ApprovalPolicy != "" {
+		if req.ApprovalPolicy != "each" || r.PathValue("session") == "" {
+			fail(w, 400, "审批策略需要托管会话且仅支持 each")
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), approvalPolicyKey{}, req.ApprovalPolicy))
 	}
 	if req.Context == nil {
 		fail(w, 400, "缺少 context 字段")

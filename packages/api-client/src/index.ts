@@ -532,7 +532,7 @@ export const api = {
     hrefs?: string[],
   ) => {
     const response = await diagnosticFetch(
-      `/api/documents/${encodeURIComponent(id)}/translations/stream${hrefs?.length ? `?${new URLSearchParams(hrefs.map((href) => ["href", href]))}` : ""}`,
+      `/api/documents/${encodeURIComponent(id)}/translations/stream?preview=1${hrefs?.length ? `&${new URLSearchParams(hrefs.map((href) => ["href", href]))}` : ""}`,
       {
         headers: {
           Authorization: `Bearer ${sessionToken}`,
@@ -863,10 +863,12 @@ export const api = {
       >;
       readingStatus?: ReadingStatus;
     },
+    options: { signal?: AbortSignal } = {},
   ) =>
     request<Document>(`/api/documents/${id}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
+      signal: options.signal,
     }),
   saveCover: (id: string, image: Blob) =>
     request<void>(`/api/documents/${encodeURIComponent(id)}/cover`, {
@@ -891,7 +893,8 @@ export const api = {
     annotation: Pick<
       Annotation,
       "kind" | "location" | "quote" | "note" | "color"
-    >,
+    > &
+      Pick<Partial<Annotation>, "answerId">,
   ) =>
     annotationRequest<components["schemas"]["SavedAnnotation"]>(
       `/api/documents/${id}/annotations`,
@@ -914,6 +917,8 @@ export const api = {
     patch: {
       note?: string;
       answerId?: string;
+      /** Appends a chat answer to the note once; not with note or answerId. */
+      appendAnswer?: { id: string; text: string };
       resolved?: boolean;
       color?: string;
       tags?: string[];
@@ -1003,10 +1008,10 @@ export const api = {
       `/api/chat-workspaces/${encodeURIComponent(id)}`,
       { method: "PATCH", body: JSON.stringify({ name }) },
     ),
-  archiveChatWorkspaceSessions: (id: string) =>
-    request<{ archived: number }>(
-      `/api/chat-workspaces/${encodeURIComponent(id)}/archive-sessions`,
-      { method: "POST" },
+  deleteChatWorkspaceSessions: (id: string) =>
+    request<{ deleted: number }>(
+      `/api/chat-workspaces/${encodeURIComponent(id)}/sessions`,
+      { method: "DELETE" },
     ),
   removeChatWorkspace: (id: string) =>
     request<{ ok: boolean }>(`/api/chat-workspaces/${encodeURIComponent(id)}`, {
@@ -1089,11 +1094,11 @@ export const api = {
       chatSessionPath(id, sessionId),
       { method: "PATCH", body: JSON.stringify(patch) },
     ),
-  deleteChatSession: (id: string, sessionId: string) =>
-    request<{ ok: boolean }>(
-      `/api/documents/${encodeURIComponent(id)}/chat-sessions/${encodeURIComponent(sessionId)}`,
-      { method: "DELETE" },
-    ),
+  /** An empty documentId deletes a workbench session. */
+  deleteChatSession: (documentId: string, sessionId: string) =>
+    request<{ ok: boolean }>(chatSessionPath(documentId, sessionId), {
+      method: "DELETE",
+    }),
   forkChatSession: (sessionId: string) =>
     request<DocumentChatSession>(`${chatSessionPath("", sessionId)}/fork`, { method: "POST" }),
   sessionMessages: (id: string, sessionId: string, signal?: AbortSignal) =>
@@ -1384,10 +1389,14 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   settings: () => request<Partial<ReaderTheme>>("/api/settings"),
-  saveSettings: (theme: ReaderTheme) =>
+  saveSettings: (
+    theme: ReaderTheme,
+    options: { signal?: AbortSignal } = {},
+  ) =>
     request<ReaderTheme>("/api/settings", {
       method: "PUT",
       body: JSON.stringify(theme),
+      signal: options.signal,
     }),
 };
 export async function chat(

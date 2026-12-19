@@ -1,19 +1,51 @@
 import type { TranslationBlock } from "@neoread/core";
 
+type Preview = Pick<
+  TranslationBlock,
+  "blockId" | "sourceHash" | "sentences"
+> & {
+  sequence: number;
+};
+type Update = TranslationBlock & {
+  sequence?: number;
+  conversionOnly?: boolean;
+};
+
 export type TranslationEvent =
   | { event: "snapshot"; data: TranslationBlock[] }
-  | { event: "translation"; data: TranslationBlock };
-function isBlock(value: unknown): value is TranslationBlock {
+  | { event: "translation"; data: Update }
+  | { event: "preview"; data: Preview };
+function isRow(
+  value: unknown,
+): value is Partial<Update> & Omit<Preview, "sequence"> {
   if (!value || typeof value !== "object") return false;
-  const b = value as TranslationBlock;
+  const b = value as Update;
   return (
     typeof b.blockId === "string" &&
     typeof b.sourceHash === "string" &&
-    ["idle", "pending", "running", "complete", "failed"].includes(b.status) &&
+    (b.sequence === undefined ||
+      (Number.isSafeInteger(b.sequence) && b.sequence > 0)) &&
+    (b.conversionOnly === undefined || typeof b.conversionOnly === "boolean") &&
     Array.isArray(b.sentences) &&
     b.sentences.every(
       (s) => s && typeof s.source === "string" && typeof s.target === "string",
     )
+  );
+}
+function isBlock(value: unknown): value is Update {
+  return (
+    isRow(value) &&
+    value.status !== undefined &&
+    ["idle", "pending", "running", "complete", "failed"].includes(value.status)
+  );
+}
+function isPreview(value: unknown): value is Preview {
+  return (
+    isRow(value) &&
+    value.sequence !== undefined &&
+    !!value.blockId &&
+    !!value.sourceHash &&
+    value.sentences.every((s) => s.source.trim() && s.target.trim())
   );
 }
 // Dispatch every complete SSE frame while the connection is still open.
@@ -55,6 +87,8 @@ export async function consumeTranslationStream(
           Array.isArray(value) &&
           value.every(isBlock)
         )
+          onEvent({ event, data: value });
+        else if (event === "preview" && isPreview(value))
           onEvent({ event, data: value });
         else if (event === "translation" && isBlock(value))
           onEvent({ event, data: value });

@@ -107,7 +107,8 @@ export const readingModes =
 /** Matches a control by its label, which follows the interface language. */
 const labelled = (label: string) => `[aria-label="${label}"]`;
 const assistantToggle = () => labelled(t("Agent 与批注"));
-const sidebarToggle = () => labelled(t("切换侧栏"));
+/** Beside quick find in the sidebar header, or at the top of the icon rail. */
+const sidebarToggle = () => tour("sidebar-toggle");
 const refreshAll = () =>
   `[data-slot="agent-deck"] ${labelled(t("刷新全部状态"))}`;
 const backToCards = () => `${tour("agent-detail")} ${labelled(t("返回卡片"))}`;

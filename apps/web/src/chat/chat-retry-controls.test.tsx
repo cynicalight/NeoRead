@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import type { ChatRun, ChatRunInstruction, Message } from "@neoread/core";
 import { AssistantPanel } from "./AssistantPanel";
+import { useReaderStore } from "../store";
 import {
   ChatSession,
   type ChatInput,
@@ -475,7 +476,7 @@ it("replaces continue with regenerate and preserves a binding rejection message"
 });
 
 it.each(["doc", ""])(
-  "keeps partial output and settled time without retry for a user-stopped chat (%j), including after reopening",
+  "keeps partial output without retry or a run time line for a user-stopped chat (%j), including after reopening",
   async (documentId) => {
     const startedAt = new Date(2026, 11, 7, 15, 29, 58).toISOString();
     const finishedAt = new Date(2026, 11, 7, 15, 37, 57).toISOString();
@@ -569,8 +570,9 @@ it.each(["doc", ""])(
       for (const label of ["继续", "重新生成", "恢复回答", "重新连接"])
         expect(button(label)).toBeUndefined();
       expect(host.textContent).not.toMatch(/已停止|回答已暂停|正在查询材料/);
-      expect(host.textContent).toContain("2026-12-07 15:37:57");
-      expect(host.textContent).toContain("Δ 7m59s");
+      // Settled turns show no completion time and duration line.
+      expect(host.textContent).not.toContain("2026-12-07 15:37:57");
+      expect(host.textContent).not.toContain("Δ");
     };
     session = new ChatSession(documentId, io);
     await session.load();
@@ -616,7 +618,6 @@ it.each(["doc", ""])(
     expect(reopenedAnswer.hasAttribute("data-message-id")).toBe(false);
     expect(reopenedAnswer.textContent).toContain("已核对原文");
     expect(reopenedAnswer.textContent).toContain("notes.txt");
-    expect(reopenedAnswer.textContent).toContain("Δ 7m59s");
     expect(io.resume).not.toHaveBeenCalled();
   },
 );
@@ -695,7 +696,7 @@ it("inserts a plain user bubble between streamed answer segments at send time", 
     throw new Error("Missing the question or supplement");
   expect(supplement.querySelector(".chat-user-bubble")?.textContent).toBe("补上引用");
   expect(supplement.querySelector("time")?.dateTime).toBe("2026-12-07T07:30:04.000Z");
-  expect(original.querySelector("time")?.textContent).toMatch(/^\d{2}:\d{2}$/);
+  expect(original.querySelector("time")?.textContent).toMatch(/^\d{1,2}:\d{2} [AP]M$/);
   const writeText = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   await act(async () => {
@@ -842,12 +843,11 @@ it("replays old Workbench output around multiple plain user supplements", async 
   expect(rows[5]).toBe(firstAnswer);
   expect(firstAnswer?.textContent).toContain("继续推进");
   expect(firstAnswer?.textContent).not.toContain("补充后的思考");
-  expect(original?.textContent).not.toContain("Δ");
-  expect(firstAnswer?.querySelector(`time[datetime="${finishedAt}"]`)?.textContent)
-    .toBe("2026-12-07 15:37:57");
-  expect(firstAnswer?.textContent).toContain("Δ 7m59s");
-  expect(host.querySelector('[data-message-id="second-answer"]')?.textContent)
-    .not.toContain("Δ");
+  // The answer shows its finish time as "3:37 PM", without date or duration.
+  const time = firstAnswer?.querySelector("time");
+  expect(time?.dateTime).toBe(finishedAt);
+  expect(time?.textContent).toBe("3:37 PM");
+  expect(host.textContent).not.toContain("Δ");
 });
 
 it("shows inherited instructions before the saved fork answer without resuming the source run", async () => {
@@ -982,4 +982,205 @@ it("shows each older stopped turn's output without overriding a saved answer", a
     .toContain(", final fragment");
   expect(saved?.textContent).toContain("Actual saved answer");
   expect(host.textContent).not.toContain("Superseded partial answer");
+});
+
+it("adds no empty answer row for a settled turn without output", async () => {
+  const startedAt = "2026-12-07T15:29:58Z";
+  const finishedAt = "2026-12-07T15:37:57Z";
+  session = new ChatSession("", {
+    messages: async () => [
+      {
+        id: "question",
+        sessionId: "session",
+        documentId: "",
+        role: "user",
+        content: "Question",
+        createdAt: startedAt,
+        chatRun: {
+          id: "run",
+          sessionId: "session",
+          documentId: "",
+          userMessageId: "question",
+          provider: "api",
+          status: "completed",
+          startedAt,
+          finishedAt,
+        },
+      },
+      {
+        id: "later",
+        sessionId: "session",
+        documentId: "",
+        role: "user",
+        content: "Later question",
+        createdAt: finishedAt,
+      },
+      {
+        id: "later-answer",
+        sessionId: "session",
+        documentId: "",
+        role: "assistant",
+        content: "Later answer",
+        createdAt: finishedAt,
+      },
+    ],
+    stream: vi.fn(),
+  }, "session");
+  await act(async () => {
+    await session.load();
+    root.render(
+      <AssistantPanel
+        session={session}
+        empty={null}
+        extras={() => null}
+        references={() => null}
+        onRegenerate={() => {}}
+      />,
+    );
+  });
+  // The earlier settled turn left no answer; only the later answer renders.
+  const rows = Array.from(host.querySelectorAll(".chat-message"));
+  expect(rows.map((row) => row.getAttribute("data-message-id"))).toEqual([
+    "question",
+    "later",
+    "later-answer",
+  ]);
+});
+
+it("toggles saved totals per answer without inventing missing usage", async () => {
+  const previous = useReaderStore.getState().theme;
+  const answer = (id: string, totalTokens?: number): Message => ({
+    id,
+    documentId: "doc",
+    role: "assistant",
+    content: id,
+    createdAt: "2026-12-01T10:00:00Z",
+    usage: totalTokens
+      ? {
+          inputTokens: totalTokens - 5,
+          outputTokens: 5,
+          totalTokens,
+          cachedInputTokens: 10,
+          cacheWriteInputTokens: null,
+          reasoningOutputTokens: null,
+        }
+      : undefined,
+  });
+  session = new ChatSession("doc", {
+    messages: async () => [
+      answer("one", 123),
+      answer("old"),
+      answer("two", 456),
+    ],
+    stream: vi.fn(),
+  });
+  await session.load();
+  const footer = (id: string) =>
+    host.querySelector(`[data-message-id="${id}"] .chat-message-actions`)!;
+  try {
+    await act(async () =>
+      root.render(
+        <AssistantPanel
+          session={session}
+          empty={null}
+          extras={() => null}
+          references={() => null}
+          onRegenerate={() => {}}
+        />,
+      ),
+    );
+    expect(host.textContent).not.toContain("tokens");
+    const setUsage = (showAgentTokenUsage: boolean) =>
+      act(async () =>
+        useReaderStore.getState().setTheme({ showAgentTokenUsage }),
+      );
+    await setUsage(true);
+    expect(footer("one").textContent).toContain(" · 123 tokens");
+    expect(footer("two").textContent).toContain(" · 456 tokens");
+    expect(footer("old").textContent).toBe(
+      footer("old").querySelector("time")!.textContent,
+    );
+    await setUsage(false);
+    expect(host.textContent).not.toContain("tokens");
+    expect(footer("one").textContent).toBe(
+      footer("one").querySelector("time")!.textContent,
+    );
+  } finally {
+    await act(async () => useReaderStore.setState({ theme: previous }));
+  }
+});
+
+it("shows old and new questions' and answers' times in one format", async () => {
+  const startedAt = new Date(2026, 11, 7, 15, 29, 58).toISOString();
+  const finishedAt = new Date(2026, 11, 7, 15, 42, 7).toISOString();
+  const oldAnswerAt = new Date(2026, 11, 6, 9, 5, 0).toISOString();
+  const message = (
+    id: string,
+    role: Message["role"],
+    content: string,
+    createdAt: string,
+    extra: Partial<Message> = {},
+  ): Message => ({
+    id,
+    sessionId: "session",
+    documentId: "",
+    role,
+    content,
+    createdAt,
+    ...extra,
+  });
+  session = new ChatSession("", {
+    messages: async () => [
+      // Saved before answers recorded their run.
+      message("old", "user", "Old question", oldAnswerAt),
+      message("old-answer", "assistant", "Old answer", oldAnswerAt),
+      message("new", "user", "New question", startedAt, {
+        chatRun: {
+          id: "run",
+          sessionId: "session",
+          documentId: "",
+          userMessageId: "new",
+          provider: "api",
+          status: "completed",
+          startedAt,
+          finishedAt,
+        },
+      }),
+      message("new-answer", "assistant", "New answer", finishedAt),
+    ],
+    stream: vi.fn(),
+  }, "session");
+  await act(async () => {
+    await session.load();
+    root.render(
+      <AssistantPanel
+        session={session}
+        empty={null}
+        extras={() => null}
+        references={() => null}
+        onRegenerate={() => {}}
+      />,
+    );
+  });
+  const time = (id: string) => {
+    const actions = host.querySelector(
+      `[data-message-id="${id}"] .chat-message-actions`,
+    );
+    const copy = actions?.querySelector(".chat-copy-button");
+    const stamp = actions?.querySelector("time");
+    // The time sits after the copy button.
+    expect(
+      copy && stamp && copy.compareDocumentPosition(stamp) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    return stamp?.textContent;
+  };
+  expect(time("old-answer")).toBe("9:05 AM");
+  expect(time("new-answer")).toBe("3:42 PM");
+  // Questions use the same 12-hour time, shown before their copy button.
+  const questionTime = (id: string) =>
+    host.querySelector(`[data-message-id="${id}"] .chat-message-actions time`)
+      ?.textContent;
+  expect(questionTime("old")).toBe("9:05 AM");
+  expect(questionTime("new")).toBe("3:29 PM");
+  expect(host.textContent).not.toMatch(/Δ|2026-12-0/);
 });

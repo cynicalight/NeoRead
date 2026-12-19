@@ -12,6 +12,7 @@
 }
 /* 主区不是托盘本身，而是一排托盘（Island）：间距、圆角、边框和投影与阅读器三栏相同。 */
 .workbench-main {
+  position: relative;
   display: flex;
   flex: 1;
   min-width: 0;
@@ -109,6 +110,10 @@
   margin: 0 auto;
   padding: 32px 24px;
 }
+.workbench-composer-slot {
+  width: 100%;
+  min-width: 0;
+}
 .workbench-new .chat-compose {
   width: 100%;
   margin: 0;
@@ -146,6 +151,12 @@
 .global-workbench .workbench-main {
   margin-inline-start: 0;
 }
+/* The island beside the sidebar casts the library tray's shadow. */
+.global-workbench:not(.workbench-compact)
+  .workbench-main
+  > .workbench-island:first-child {
+  box-shadow: var(--content-tray-shadow);
+}
 .global-workbench-nav {
   display: grid;
   gap: 2px;
@@ -158,10 +169,25 @@
   padding-inline-start: 6px;
 }
 .workbench-workspace-header h2 {
-  color: var(--muted-foreground);
-  font-size: 1rem;
-  font-weight: 600;
   white-space: nowrap;
+}
+.workbench-section-toggle.workbench-section-toggle {
+  gap: 4px;
+  padding-inline: 6px;
+  margin-inline-start: -6px;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.workbench-section-toggle > svg {
+  opacity: 0;
+  transition:
+    transform 150ms ease-out,
+    opacity 150ms ease-out;
+}
+.workbench-section-toggle:is(:hover, :focus-visible) > svg,
+.workbench-section-toggle[aria-expanded="false"] > svg {
+  opacity: 1;
 }
 .workbench-workspace-header .library-sidebar-actions {
   color: var(--muted-foreground);
@@ -249,15 +275,19 @@
   align-items: center;
   border-radius: var(--radius-md);
 }
-.workbench-session-row:is(:hover, :focus-within, :has([aria-expanded="true"])) {
+.workbench-session-row:is(
+  :hover,
+  :has(:focus-visible),
+  :has([aria-expanded="true"])
+) {
   background: var(--muted);
 }
 .workbench-session-row[data-selected] {
   background: var(--muted);
 }
 .workbench-session-row .workbench-session-open {
-  height: 30px;
-  padding-inline: 29px 7px;
+  height: 32px;
+  padding-inline: 29px 9px;
   font-size: 0.8125rem;
   font-weight: 400;
   background: transparent;
@@ -265,14 +295,15 @@
 .workbench-session-row[data-selected] .workbench-session-open {
   font-weight: 500;
 }
-.workbench-session-row[data-archived] .workbench-session-title {
-  color: var(--muted-foreground);
-}
-.workbench-session-age {
+.workbench-session-status {
+  display: inline-flex;
   margin-inline-start: auto;
-  font-size: 0.6875rem;
-  color: var(--muted-foreground);
-  white-space: nowrap;
+  padding-inline-start: 6px;
+  color: color-mix(in oklab, var(--muted-foreground) 70%, transparent);
+}
+.workbench-session-status > svg {
+  width: 13px;
+  height: 13px;
 }
 .workbench-session-actions {
   display: flex;
@@ -280,16 +311,24 @@
   color: var(--muted-foreground);
 }
 @media (hover: hover) {
-  .workbench-session-row:not(:hover, :focus-within, :has([aria-expanded="true"]))
+  .workbench-session-row:not(
+      :hover,
+      :has(:focus-visible),
+      :has([aria-expanded="true"])
+    )
     .workbench-session-actions {
     position: absolute;
     inset-inline-end: 0;
     opacity: 0;
     pointer-events: none;
   }
-  .workbench-session-row:is(:hover, :focus-within, :has([aria-expanded="true"]))
-    .workbench-session-age {
-    display: none;
+  .workbench-session-row:is(
+      :hover,
+      :has(:focus-visible),
+      :has([aria-expanded="true"])
+    )
+    .workbench-session-status {
+    visibility: hidden;
   }
 }
 .workbench-action-menu {
@@ -305,21 +344,27 @@
 }
 .global-workbench .workbench-new {
   justify-content: safe center;
+  max-width: 720px;
+  gap: 14px;
+  padding: 72px 28px 40px;
+  container-type: inline-size;
 }
 /* The thread scrolls up beneath its header; style.css draws the fade. */
 .workbench-thread-island {
-  --sidebar-header-height: 60px;
+  --sidebar-header-height: 82px;
   position: relative;
 }
+/* Same height as the library's top bar. */
 .workbench-thread-island > .workbench-header {
   position: relative;
   z-index: 2;
+  height: 66px;
 }
 .workbench-thread-island > .ai-panel {
-  margin-top: -44px;
+  margin-top: -66px;
 }
 .workbench-thread-island > .ai-panel .chat-messages {
-  padding-top: 60px;
+  padding-top: 82px;
 }
 .workbench-thread-island > .ai-panel > [role="alert"] {
   margin-top: 56px;
@@ -342,7 +387,11 @@
 .workbench-catalog-content {
   max-width: 60rem;
   margin-inline: auto;
-  padding: 1.75rem clamp(1rem, 4cqi, 3rem) 2rem;
+  padding: 0.5rem clamp(1rem, 4cqi, 3rem) 2rem;
+}
+/* The heading takes the island's top row, at the height of a thread's header. */
+.workbench-catalog-list > .workbench-catalog-content {
+  padding-top: 0;
 }
 .workbench-catalog-heading {
   display: flex;
@@ -350,7 +399,32 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  margin-bottom: 1.375rem;
+  min-height: 66px;
+  margin-bottom: 0.5rem;
+}
+/* Search sits at the right of the title; on a narrow page it wraps below. */
+.workbench-catalog-actions {
+  display: flex;
+  flex: 0 1 20rem;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  min-width: 0;
+  margin-inline-start: auto;
+}
+.workbench-catalog-actions > .search-input {
+  flex: 1 1 auto;
+}
+.workbench-catalog-actions > button {
+  flex: none;
+}
+@container workbench-catalog (max-width: 30rem) {
+  .workbench-catalog-actions {
+    flex-basis: 100%;
+  }
+  .workbench-catalog-heading:has(> .workbench-catalog-actions) {
+    padding-block: 0.75rem;
+  }
 }
 .workbench-catalog-heading h1 {
   font-size: 1.25rem;
@@ -363,12 +437,11 @@
   gap: 0.25rem;
   margin-bottom: 0.75rem;
 }
-.workbench-catalog-filters > [aria-pressed="false"] {
-  color: var(--muted-foreground);
+.workbench-catalog-tabs {
+  margin-bottom: 0.75rem;
 }
 .workbench-catalog-list .search-input input {
   min-height: 2.25rem;
-  border-radius: var(--radius-md);
 }
 .workbench-catalog-rows {
   display: grid;
@@ -428,7 +501,7 @@
 }
 .workbench-catalog-detail-bar {
   display: flex;
-  min-height: 3.25rem;
+  min-height: 66px;
   flex: none;
   align-items: center;
   justify-content: space-between;
@@ -576,11 +649,13 @@
 .workbench-compose-footer .workbench-compose-actions .model-select-trigger {
   gap: 0.25rem;
 }
-@container (max-width: 33rem) {
-  .workbench-compose-footer,
-  .workbench-compose-tools {
-    flex-wrap: wrap;
-  }
+/* One row at any width: the tools keep their size and the model name
+   truncates. */
+.workbench-compose-footer {
+  flex-wrap: nowrap;
+}
+.workbench-compose-footer .workbench-compose-tools {
+  flex-shrink: 0;
 }
 
 @media (max-width: 720px) {
@@ -598,11 +673,429 @@
     grid-auto-flow: column;
     grid-auto-columns: 1fr;
   }
+  .global-workbench
+    :is(.workbench-brand, .library-sidebar-resizer) {
+    display: none;
+  }
   .workbench-sidebar-footer {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .global-workbench .workbench-main {
     margin-inline-start: var(--tray-gap);
   }
+}
+
+/* Sidebar: brand row, page navigation, sessions and the app actions.
+   The brand row matches the library's mode switcher. */
+.global-workbench .workbench-brand {
+  margin: 4px -4px 2px;
+}
+.workbench-brand-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 40px;
+  padding-inline: 8px;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.workbench-brand-logo {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.workbench-brand-name {
+  white-space: nowrap;
+}
+.library-sidebar[data-collapsed] .workbench-brand-title {
+  width: 40px;
+  padding-inline: 0;
+  justify-content: center;
+}
+/* Expanded is their resting state, not a pressed one. */
+.workbench-section-toggle[aria-expanded="true"]:not(:hover) {
+  background: transparent;
+}
+.global-workbench .global-workbench-nav {
+  gap: 2px;
+  margin-bottom: 10px;
+}
+.global-workbench
+  .workbench-session-row:is(
+    :hover,
+    :has(:focus-visible),
+    :has([aria-expanded="true"])
+  ),
+.global-workbench .workbench-session-row[data-selected],
+.global-workbench
+  .workbench-workspace-group-header:is(
+    :hover,
+    :focus-within,
+    :has(.workbench-workspace-more[aria-expanded="true"])
+  ) {
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.global-workbench .workbench-session-row,
+.global-workbench .workbench-workspace-group-header {
+  border-radius: 10px;
+}
+
+/* New task: a centred greeting, the composer and quiet secondary rows. */
+.workbench-greeting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.workbench-greeting-logo {
+  width: 28px;
+  height: 28px;
+}
+.workbench-greeting h1 {
+  font-size: clamp(1.625rem, 3vw, 2.125rem);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--foreground);
+}
+.global-workbench .workbench-new .chat-compose {
+  border-radius: 20px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent);
+  background: var(--background);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 3%),
+    0 6px 24px -8px rgb(0 0 0 / 8%);
+}
+.dark .global-workbench .workbench-new .chat-compose {
+  background: color-mix(in oklab, var(--foreground) 4%, var(--background));
+  box-shadow: 0 6px 24px -8px rgb(0 0 0 / 40%);
+}
+.global-workbench .workbench-new .chat-compose:focus-within {
+  border-color: color-mix(in oklab, var(--foreground) 18%, transparent);
+}
+.workbench-home-options {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  margin-top: -4px;
+  padding-inline: 4px;
+  color: var(--muted-foreground);
+}
+.workbench-home-workspace.workbench-home-workspace {
+  max-width: 16rem;
+  gap: 6px;
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+.workbench-recent {
+  width: 100%;
+  margin-top: 28px;
+}
+.workbench-recent-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  padding-inline: 2px;
+}
+.workbench-recent-header h2 {
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.workbench-recent-header [data-slot="button"] {
+  color: var(--muted-foreground);
+}
+.workbench-recent-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.workbench-recent-card.workbench-recent-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  width: 100%;
+  height: 100%;
+  gap: 2px;
+  justify-items: stretch;
+  padding: 6px 6px 10px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 8%, transparent);
+  background: var(--background);
+  text-align: start;
+  white-space: normal;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+  transition:
+    border-color 150ms ease-out,
+    box-shadow 150ms ease-out;
+}
+.workbench-recent-card.workbench-recent-card:hover {
+  border-color: color-mix(in oklab, var(--foreground) 14%, transparent);
+  background: var(--background);
+  box-shadow: 0 4px 16px -6px rgb(0 0 0 / 12%);
+}
+.workbench-recent-thumb {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background:
+    repeating-linear-gradient(
+        to bottom,
+        transparent 0 9px,
+        color-mix(in oklab, var(--foreground) 5%, transparent) 9px 11px
+      )
+      18px 18px / calc(100% - 36px) 44% no-repeat,
+    color-mix(in oklab, var(--foreground) 3.5%, var(--background));
+  color: color-mix(in oklab, var(--muted-foreground) 80%, transparent);
+}
+.workbench-recent-thumb > svg {
+  width: 18px;
+  height: 18px;
+}
+.workbench-recent-thumb > span {
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+.workbench-recent-title {
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  padding-inline: 6px;
+  color: var(--foreground);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workbench-recent-time {
+  padding-inline: 6px;
+  color: var(--muted-foreground);
+  font-size: 0.6875rem;
+  font-weight: 400;
+}
+@container (max-width: 34rem) {
+  .workbench-recent-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Conversation page: the same thin borders and rounded composer. */
+.global-workbench .workbench-compose-dock .chat-compose {
+  border-radius: 18px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent);
+  box-shadow: 0 4px 18px -8px rgb(0 0 0 / 10%);
+}
+.global-workbench .workbench-thread-island > .workbench-header h2 {
+  font-weight: 500;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workbench-section-toggle > svg,
+  .workbench-recent-card.workbench-recent-card {
+    transition: none;
+  }
+}
+
+/* New-task suggestions take turns as the composer placeholder. */
+.workbench-compose-input {
+  position: relative;
+}
+.workbench-compose textarea[data-suggesting]::placeholder {
+  color: transparent;
+}
+.workbench-compose-suggestion {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 9px;
+  color: var(--muted-foreground);
+  font-family: var(--assistant-font-family);
+  font-size: calc(14px * var(--assistant-font-scale, 1));
+  line-height: 1.5;
+  pointer-events: none;
+  animation: workbench-suggestion-turn 4.5s ease-in-out infinite;
+}
+.workbench-compose-suggestion[data-paused] {
+  animation: none;
+}
+.workbench-compose-suggestion kbd {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 12%, transparent);
+  border-radius: 5px;
+  font-family: inherit;
+  font-size: 0.6875rem;
+  line-height: 1.5;
+}
+@keyframes workbench-suggestion-turn {
+  0% {
+    opacity: 0;
+  }
+  8%,
+  92% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* Still takes turns, without the fade. */
+@keyframes workbench-suggestion-hold {
+  from,
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .workbench-compose-suggestion {
+    animation-name: workbench-suggestion-hold;
+  }
+}
+
+/* Library quick chat: a small panel grown from the library's bottom-right
+   button, holding the workbench's new-task view. */
+.workbench-quick-chat {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: clamp(360px, 33vw, 560px);
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--background);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 6%),
+    0 18px 48px -12px rgb(0 0 0 / 28%);
+}
+.dark .workbench-quick-chat {
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 8%),
+    0 18px 48px -12px rgb(0 0 0 / 60%);
+}
+/* Only the window actions remain: a short row aligned to the right. */
+.workbench-quick-chat-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  height: 34px;
+  padding: 0 6px;
+}
+/* The panel grows leftwards from its anchor, so the handle is the left edge. */
+.workbench-quick-chat-resizer.workbench-quick-chat-resizer {
+  position: absolute;
+  z-index: 2;
+  top: 16px;
+  bottom: 16px;
+  left: 0;
+  width: 8px;
+  height: auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.workbench-quick-chat-resizer::after {
+  content: "";
+  width: 1px;
+  height: 100%;
+  background: transparent;
+  transition: background-color 150ms ease-out;
+}
+.workbench-quick-chat-resizer:is(:hover, :focus-visible)::after,
+body[data-resizing] .workbench-quick-chat-resizer::after {
+  background: var(--border);
+}
+@media (prefers-reduced-motion: reduce) {
+  .workbench-quick-chat-resizer::after {
+    transition: none;
+  }
+}
+/* A small window: smaller type and icons, tighter padding and spacing than
+   the same view in the workbench. */
+.workbench-quick-chat {
+  font-size: 13px;
+}
+.workbench-quick-chat [data-slot="button"]:is(.size-7, .h-7) {
+  height: 1.625rem;
+}
+.workbench-quick-chat [data-slot="button"].size-7 {
+  width: 1.625rem;
+}
+.workbench-quick-chat [data-slot="button"] svg:not([class*="size-"]) {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+.workbench-quick-chat .workbench-compose textarea,
+.workbench-quick-chat .chat-messages {
+  font-size: 13px;
+}
+.workbench-quick-chat .workbench-compose textarea {
+  padding: 5px 7px;
+}
+.workbench-quick-chat .chat-compose.workbench-compose {
+  padding: 8px 8px 6px;
+}
+.workbench-quick-chat .workbench-compose-footer,
+.workbench-quick-chat .workbench-compose-tools {
+  gap: 2px;
+}
+.workbench-quick-chat .compose-footer .model-select-trigger {
+  height: 1.625rem;
+  font-size: 12px;
+}
+.workbench-quick-chat .workbench-home-options [data-slot="button"] {
+  font-size: 12px;
+}
+.workbench-compact .workbench-main {
+  margin: 0;
+}
+.workbench-compact .workbench-island {
+  border-radius: 0;
+  box-shadow: none;
+}
+.workbench-compact .workbench-thread-island > .ai-panel {
+  margin-top: 0;
+}
+/* No toolbar above the conversation here, so the scroll-under fade is only a
+   short edge below the panel header and the first message starts clear of it. */
+.workbench-compact .workbench-thread-island {
+  --sidebar-header-height: 16px;
+}
+.workbench-compact .workbench-thread-island > .ai-panel .chat-messages {
+  padding-top: 16px;
+}
+.global-workbench.workbench-compact .workbench-new {
+  gap: 14px;
+  padding: 10px 12px 16px;
+}
+.workbench-compact .workbench-greeting {
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.workbench-compact .workbench-greeting h1 {
+  font-size: 1.125rem;
+}
+.workbench-compact .workbench-greeting-logo {
+  width: 20px;
+  height: 20px;
 }

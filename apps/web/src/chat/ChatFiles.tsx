@@ -1,10 +1,16 @@
-import { useCallback, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { FileText, Plus, X } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
 import type { ImageAttachment } from "@neoread/core";
 import { ImagePreview } from "../ImagePreview";
 import { t } from "../i18n";
-import { chatFileAccept } from "./chat-files";
+import { chatFileAccept, chatFileStore, openChatFile } from "./chat-files";
 
 export function AddChatFiles({
   add,
@@ -92,6 +98,11 @@ export function ChatFileList({
   remove?: (id: string) => void;
 }) {
   const local = items?.filter((item) => item.id.startsWith("local-"));
+  useSyncExternalStore(chatFileStore.subscribe, chatFileStore.version);
+  const ids = local?.map((item) => item.id).join("\n") ?? "";
+  useEffect(() => {
+    if (ids) chatFileStore.load(ids.split("\n"));
+  }, [ids]);
   if (!local?.length) return null;
   return (
     <ul className="flex flex-wrap gap-1.5 py-1">
@@ -105,9 +116,22 @@ export function ChatFileList({
           ) : (
             <FileText className="size-4 shrink-0" />
           )}
-          <span className="max-w-40 truncate" title={item.caption}>
-            {item.caption}
-          </span>
+          {chatFileStore.canOpen(item.id) ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-auto min-w-0 px-0.5 py-0 font-normal"
+              title={t("用默认应用打开：{{name}}", { name: item.caption })}
+              onClick={() => openChatFile(item.id)}
+            >
+              <span className="max-w-40 truncate">{item.caption}</span>
+            </Button>
+          ) : (
+            <span className="max-w-40 truncate" title={item.caption}>
+              {item.caption}
+            </span>
+          )}
           {remove && (
             <Button
               type="button"

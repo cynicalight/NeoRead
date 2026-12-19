@@ -1,0 +1,119 @@
+/*
+ * Scrollable content never ends in a hard cut. Toward an edge with more
+ * content, the content fades out (mask on the viewport) and blurs
+ * progressively (stacked backdrop blurs, strongest at the edge). Both ease
+ * in as soon as there is content past that edge; at rest the first line is
+ * sharp.
+ *
+ * One uniform blur layer shows a seam: its blur stops at the layer's border.
+ * Each layer here covers an overlapping band and fades in and out, so the
+ * blur strength steps up gradually toward the edge.
+ */
+@property --scroll-edge-top {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --scroll-edge-bottom {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+[data-slot="scroll-area"] {
+  /* Reset, so a nested ScrollArea never inherits its parent's edges. */
+  --scroll-edge-top: 0;
+  --scroll-edge-bottom: 0;
+  --scroll-fade: 24px;
+  transition:
+    --scroll-edge-top 150ms ease-out,
+    --scroll-edge-bottom 150ms ease-out;
+}
+/*
+ * Any content past an edge means that edge fades fully to transparent:
+ * a partial fade leaves the clip line visible. It eases in instead.
+ */
+[data-slot="scroll-area"][data-overflow-y-start] {
+  --scroll-edge-top: 1;
+}
+[data-slot="scroll-area"][data-overflow-y-end] {
+  --scroll-edge-bottom: 1;
+}
+[data-slot="scroll-area-viewport"] {
+  --scroll-fade-mask: linear-gradient(
+    to bottom,
+    rgb(0 0 0 / calc(1 - var(--scroll-edge-top))),
+    #000 var(--scroll-fade),
+    #000 calc(100% - var(--scroll-fade)),
+    rgb(0 0 0 / calc(1 - var(--scroll-edge-bottom)))
+  );
+  -webkit-mask-image: var(--scroll-fade-mask);
+  mask-image: var(--scroll-fade-mask);
+}
+[data-slot="scroll-area-edge"] {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  left: 0;
+  height: var(--scroll-fade);
+  pointer-events: none;
+}
+[data-slot="scroll-area-edge"][data-edge="top"] {
+  --toward-edge: to top;
+  top: 0;
+  opacity: var(--scroll-edge-top);
+}
+[data-slot="scroll-area-edge"][data-edge="bottom"] {
+  --toward-edge: to bottom;
+  bottom: 0;
+  opacity: var(--scroll-edge-bottom);
+}
+/* The viewport mask clips its own focus ring, so the root draws it. */
+[data-slot="scroll-area"]:has(
+  > [data-slot="scroll-area-viewport"]:focus-visible
+) {
+  border-radius: inherit;
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring) 50%, transparent);
+}
+[data-slot="scroll-area-scrollbar"] {
+  z-index: 2;
+}
+:root[data-reduced-motion="true"] [data-slot="scroll-area"] {
+  transition: none;
+}
+/*
+ * Bands run toward the edge. Direction comes from a variable, not a flip:
+ * a transformed backdrop-filter layer drops its mask and shows a hard edge.
+ */
+[data-slot="scroll-area-edge"] > span {
+  position: absolute;
+  inset: 0;
+  -webkit-mask-image: var(--band);
+  mask-image: var(--band);
+}
+[data-slot="scroll-area-edge"] > span:nth-child(1) {
+  --band: linear-gradient(
+    var(--toward-edge),
+    transparent,
+    #000 33%,
+    #000 50%,
+    transparent 83%
+  );
+  -webkit-backdrop-filter: blur(1px);
+  backdrop-filter: blur(1px);
+}
+[data-slot="scroll-area-edge"] > span:nth-child(2) {
+  --band: linear-gradient(
+    var(--toward-edge),
+    transparent 33%,
+    #000 66%,
+    #000 83%,
+    transparent
+  );
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+[data-slot="scroll-area-edge"] > span:nth-child(3) {
+  --band: linear-gradient(var(--toward-edge), transparent 50%, #000 83%);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}

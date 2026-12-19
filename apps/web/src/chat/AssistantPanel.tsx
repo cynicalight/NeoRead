@@ -37,6 +37,7 @@ import { AnswerActions } from "./AnswerActions";
 import { StatusAction } from "../StatusAction";
 import { splitSteeredOutput } from "./instruction-positions";
 import { t } from "../i18n";
+import { useReaderStore } from "../store";
 const MessageMarkdown = lazy(() =>
   import("./MessageMarkdown").then((module) => ({
     default: module.MessageMarkdown,
@@ -70,27 +71,6 @@ function isSettled(
   return (
     !!run?.finishedAt &&
     (run.status === "completed" || run.status === "cancelled")
-  );
-}
-
-function RunFooter({ run }: { run: ChatRun | undefined }) {
-  if (!isSettled(run)) return null;
-  const finished = new Date(run.finishedAt);
-  const seconds = Math.floor(
-    (finished.getTime() - Date.parse(run.startedAt)) / 1000,
-  );
-  if (!Number.isFinite(seconds) || seconds < 0) return null;
-  const pad = (value: number) => String(value).padStart(2, "0");
-  const date = `${finished.getFullYear()}-${pad(finished.getMonth() + 1)}-${pad(finished.getDate())}`;
-  const time = `${pad(finished.getHours())}:${pad(finished.getMinutes())}:${pad(finished.getSeconds())}`;
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds / 60) % 60;
-  const duration = `${hours ? `${hours}h` : ""}${hours || minutes ? `${minutes}m` : ""}${seconds % 60}s`;
-  return (
-    <p className="chat-status mt-2 flex flex-wrap gap-x-2 tabular-nums">
-      <time dateTime={run.finishedAt}>{`${date} ${time}`}</time>
-      <span>Δ {duration}</span>
-    </p>
   );
 }
 
@@ -188,7 +168,8 @@ export function chatRows(state: ChatSnapshot): ChatRow[] {
         run.status === "cancelled" && run.id === recordedRun?.id
           ? recordedRun.stoppedOutput
           : undefined;
-      if (stoppedOutput || isSettled(run) || run.instructions?.length)
+      // A settled run without output or instructions has nothing to show.
+      if (stoppedOutput || run.instructions?.length)
         rows.splice(index + 1, 0, {
           key: `${row.key}-settled`,
           run,
@@ -206,6 +187,7 @@ export function AssistantPanel({
   onRegenerate,
   regenerateDisabled = false,
   libraryResourcesFromTurnOnly = false,
+  answerAnnotation,
   renderAnswer = (_message, content) => content,
   renderPendingAnswer = (_answer, content) => content,
 }: {
@@ -216,6 +198,11 @@ export function AssistantPanel({
   onRegenerate: () => void;
   regenerateDisabled?: boolean;
   libraryResourcesFromTurnOnly?: boolean;
+  /** Offers to save a saved answer and its question as a note, when the question allows it. */
+  answerAnnotation?: (
+    question: Message,
+    answer: { id: string; content: string },
+  ) => { saved: boolean; busy?: boolean; onClick: () => void } | undefined;
   renderAnswer?: (message: Message, content: ReactNode) => ReactNode;
   /**
    * Wraps the current unsaved answer from its first render until it is saved,
@@ -227,6 +214,7 @@ export function AssistantPanel({
   ) => ReactNode;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const showUsage = useReaderStore((s) => s.theme.showAgentTokenUsage === true);
   const scroll = useChatScroll(state.pending?.key);
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
@@ -254,6 +242,8 @@ export function AssistantPanel({
     !pending.activity;
   // Rows render in order, so each answer also sees earlier turns' resources.
   let resourceTools: ToolActivity[] = [];
+  // The question an answer row replies to: the nearest earlier user row.
+  let question: Message | undefined;
   return (
     <div className="chat-thread">
       <ScrollArea className="chat-scroll" viewportRef={scroll.viewportRef}>
@@ -268,6 +258,7 @@ export function AssistantPanel({
             const { key, message, pending: answer, run, stoppedOutput } = row;
             const assistant =
               !message || answer || message.role === "assistant";
+            if (message?.role === "user") question = message;
             const saved = message?.content ?? stoppedOutput?.content ?? "";
             const fullContent = answer
               ? answer.content + (answer.draft ?? "")
@@ -360,10 +351,12 @@ export function AssistantPanel({
               !waiting &&
               !answer.activity &&
               !canRegenerate;
-            const timestamp =
-              message?.createdAt && !isSettled(run)
-                ? new Date(message.createdAt)
-                : undefined;
+            // Every answer shows when it finished beside its copy button: a
+            // settled run's finish time, otherwise the saved answer's time.
+            const finishedAt = isSettled(run)
+              ? run.finishedAt
+              : message?.createdAt;
+            const timestamp = finishedAt ? new Date(finishedAt) : undefined;
             const markdown = (text: string) => (
               <Suspense
                 fallback={<div style={{ whiteSpace: "pre-wrap" }}>{text}</div>}
@@ -412,7 +405,10 @@ export function AssistantPanel({
                           !["codex", "claude", "kimi", "api"].includes(
                             answer.input.provider,
                           ) ? (
-                          <LoaderCircle size={16} />
+                          <LoaderCircle
+                            size={16}
+                            className="motion-safe:animate-spin"
+                          />
                         ) : (
                           <ProviderGlyph
                             provider={answer.input.provider}
@@ -469,15 +465,26 @@ export function AssistantPanel({
                   <AnswerActions
                     content={fullContent}
                     timestamp={timestamp}
+                    usage={showUsage ? message?.usage : undefined}
                     onRegenerate={
                       answer && canRegenerate ? onRegenerate : undefined
                     }
                     regenerateDisabled={state.busy || regenerateDisabled}
                     status={canRegenerate ? status : undefined}
+                    annotation={
+                      question &&
+                      message?.role === "assistant" &&
+                      answer?.phase !== "generating" &&
+                      fullContent.trim()
+                        ? answerAnnotation?.(question, {
+                            id: message.id,
+                            content: fullContent,
+                          })
+                        : undefined
+                    }
                   />
                 )}
                 {message && extras(message)}
-                {assistant && <RunFooter run={run} />}
               </div>
             );
             return (

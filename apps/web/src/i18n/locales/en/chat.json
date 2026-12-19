@@ -1,7 +1,13 @@
 {
+  "显示 Agent 回答消耗的 Token": "Show token usage for Agent responses",
+  "输入 {{value}}": "Input {{value}}",
+  "输出 {{value}}": "Output {{value}}",
+  "缓存读取 {{value}}": "Cache read {{value}}",
   "已复制": "Copied",
   "复制消息": "Copy message",
   "复制回答": "Copy answer",
+  "记为批注": "Save as note",
+  "原批注已删除，回答已另存为新批注": "The original note was deleted, so the answer was saved as a new note",
   "重新生成": "Regenerate",
   "正在加载对话…": "Loading conversation…",
   "正在等待回答…": "Waiting for an answer…",
@@ -134,7 +140,12 @@
   "退出码 {{code}}": "Exit code {{code}}",
   "完全权限": "Full access",
   "仅可查看": "Read only",
-  "工作区内修改": "Edit in workspace",
+  "仅编辑工作区文件": "Edit workspace files only",
+  "工作区内修改（同完全权限）": "Edit in workspace (full access)",
+  "信任此工作区并授予完全权限？": "Trust this workspace and grant full access?",
+  "「工作区内修改」和「完全权限」拥有相同能力。工作区只是默认操作目录，不提供隔离。": "Editing in the workspace grants full access. The workspace is the default directory, not a sandbox.",
+  "Agent、扩展和 MCP 可使用当前系统用户的权限运行本机命令、联网、读写工作区外的文件。此会话不会逐次请求确认。": "The agent, extensions and MCP can run local commands, access the network and read and write files outside the workspace as your OS user. This session won't ask for each action.",
+  "信任此工作区": "Trust workspace",
   "工作区权限，当前为{{permission}}": "Workspace permission: {{permission}}",
   "默认工作区": "Default workspace",
   "无法更新工作区。": "Couldn't update the workspace.",
@@ -192,5 +203,6 @@
   "重置缩放": "Reset zoom",
   "重置缩放（当前 {{percent}}%）": "Reset zoom (currently {{percent}}%)",
   "全屏查看": "View full screen",
-  "按住 Ctrl 或 ⌘ 滚动滚轮缩放，拖动平移": "Hold Ctrl or ⌘ and scroll to zoom; drag to pan"
+  "按住 Ctrl 或 ⌘ 滚动滚轮缩放，拖动平移": "Hold Ctrl or ⌘ and scroll to zoom; drag to pan",
+  "当前页面无法复制图片，已复制文字。": "This page can't copy images, so the text was copied."
 }

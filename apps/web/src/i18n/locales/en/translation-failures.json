@@ -1,0 +1,21 @@
+{
+  "部分段落翻译失败，请查看各段提示": "Some paragraphs could not be translated. See the message for each paragraph.",
+  "模型服务因内容安全策略停止翻译，请查看原文或联系服务商": "The provider stopped translation under its content policy. Read the original or contact the provider.",
+  "模型拒绝翻译，未说明原因。请查看原文或联系服务商": "The model declined to translate without giving a reason. Read the original or contact the provider.",
+  "未收到模型的完整响应，请稍后重试": "The model response ended before completion. Try again later.",
+  "译文达到模型输出上限，请缩短选区或分段翻译": "The translation reached the output limit. Shorten the selection or translate smaller sections.",
+  "模型服务繁忙或请求过于频繁，请稍后重试": "The service is busy or rate-limited. Try again later.",
+  "网络连接中断，请检查网络/代理后重试": "Connection interrupted. Check your network or proxy and try again.",
+  "翻译请求超时，请稍后重试": "Translation timed out. Try again later.",
+  "翻译已取消": "Translation canceled.",
+  "翻译内容超过模型上下文上限，请缩短选区或分段翻译": "The input exceeds the context limit. Shorten the selection or translate smaller sections.",
+  "模型响应格式无效，请检查模型协议后重试": "Invalid response format. Check the model protocol and try again.",
+  "模型授权失效或权限不足，请检查连接": "Authorization expired or access denied. Check the model connection.",
+  "模型额度不足，请检查余额或配额": "Insufficient quota. Check the balance or quota.",
+  "翻译模型不可用，请检查模型设置": "Translation model unavailable. Check the model settings.",
+  "模型服务未能完成翻译，请稍后重试": "The model service could not complete the translation. Try again later.",
+  "自动重试 {{count}} 次后仍失败：{{reason}}": "Still failed after {{count}} automatic retries: {{reason}}",
+  "补译后仍未完成：{{reason}}": "Still incomplete after a follow-up request: {{reason}}",
+  "翻译已暂停：{{reason}}": "Translation paused: {{reason}}",
+  "请选择 1 至 12000 个字符进行翻译": "Select 1 to 12,000 characters for translation."
+}

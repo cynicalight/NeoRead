@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { SearchInput } from "../SearchInput";
 import { X } from "lucide-react";
 import { api } from "@neoread/api";
 import type {
@@ -467,11 +468,13 @@ export function WorkbenchAutomationEditor({
             )}
             {showDocuments && (
               <div className="grid gap-2">
-                <Input
+                <SearchInput
+                  icon
                   aria-label={t("搜索文档")}
                   placeholder={t("搜索标题、作者或标签")}
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
+                  onClear={() => setQuery("")}
                 />
                 {matches.length ? (
                   <div

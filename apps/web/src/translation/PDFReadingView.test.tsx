@@ -31,13 +31,7 @@ const fixture = vi.hoisted(() => ({
   setReadingMode: undefined as ((mode: ReadingMode) => void) | undefined,
   ready: undefined as ReaderAdapter | undefined,
   translations: [] as TranslationBlock[],
-  push: undefined as
-    | ((
-        event:
-          | { event: "snapshot"; data: TranslationBlock[] }
-          | { event: "translation"; data: TranslationBlock },
-      ) => void)
-    | undefined,
+  push: undefined as Parameters<typeof api.translationStream>[2] | undefined,
   signal: undefined as AbortSignal | undefined,
 }));
 vi.mock("@neoread/api", () => ({
@@ -151,6 +145,7 @@ beforeEach(async () => {
     "ResizeObserver",
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -2944,6 +2939,29 @@ it("keeps generation progress when reading in full and can stop without losing e
   await click("要点");
   expect(host.textContent).toContain(levelExample.takeaway);
   expect(api.readingLevels).toHaveBeenCalledTimes(2);
+});
+
+it("keeps translation previews in the shared reflow and full-text rows", async () => {
+  await renderFoldablePaper([], "reflow");
+  const saved = fixture.translations[0];
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        ...saved,
+        sequence: 1,
+        sentences: [{ source: "First sentence.", target: "临时译文" }],
+      },
+    }),
+  );
+  const preview = () => host.querySelector("[data-preview]")?.textContent;
+  expect(preview()).toBe("临时译文");
+  await click("分层阅读");
+  await click("全文");
+  expect(preview()).toBe("临时译文");
+  await act(async () => fixture.push!({ event: "translation", data: saved }));
+  expect(preview()).toBeUndefined();
+  expect(host.textContent).toContain("第一句。");
 });
 
 it("opens levels from the guide without changing the bilingual reflow toolbar", async () => {

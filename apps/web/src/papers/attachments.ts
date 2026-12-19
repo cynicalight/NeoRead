@@ -140,12 +140,28 @@ export async function downloadAttachment(
   );
   if (!signal?.aborted) downloadBlob(blob, item.filename);
 }
+/** The desktop app opens files with the system's default app. */
+export const canOpenWithSystem = () =>
+  typeof window !== "undefined" && !!window.neoreadDesktop?.openPaperAttachment;
+/**
+ * Opens a file attachment with the system's default app on desktop. Types the
+ * app will not hand to the system, such as executables, are downloaded, as on
+ * the web.
+ */
+export async function openAttachmentFile(item: PaperAttachment) {
+  const open =
+    typeof window === "undefined"
+      ? undefined
+      : window.neoreadDesktop?.openPaperAttachment;
+  if (open && (await open(item.documentId, item.id)) === "opened") return;
+  await downloadAttachment(item);
+}
 export function openAttachment(doc: Document, item: PaperAttachment) {
   if (item.kind === "link") openLink(item.url);
   else if (attachmentPreviewKind(item))
     useAttachments.setState({ preview: { doc, item } });
   else
-    void downloadAttachment(item).catch((e: Error) => toast.error(e.message));
+    void openAttachmentFile(item).catch((e: Error) => toast.error(e.message));
 }
 
 /** Uploads live outside the detail panel, so selecting another paper keeps them running. */

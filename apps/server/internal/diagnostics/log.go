@@ -60,7 +60,10 @@ func redact(v any, secrets []string) any {
 	case map[string]any:
 		safe := make(map[string]any, len(v))
 		for key, value := range v {
-			if privateKey.MatchString(key) {
+			if key == "unknownSseEvent" || key == "unknownJsonType" {
+				name, _ := value.(string)
+				safe[key] = SafeProviderEvent(replaceSecrets(name, secrets))
+			} else if privateKey.MatchString(key) {
 				safe[key] = "[REDACTED]"
 			} else {
 				safe[key] = redact(value, secrets)

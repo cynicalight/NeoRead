@@ -11,6 +11,7 @@ import {
   MousePointerClick,
 } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
+import { ScrollArea } from "@neoread/ui/components/scroll-area";
 import {
   Dialog,
   DialogContent,
@@ -260,7 +261,7 @@ export function ReleaseNotesDialog({
     <Dialog open={open} onOpenChange={(value) => !value && onClose()}>
       <DialogContent
         showCloseButton={false}
-        className="guide-dialog sm:max-w-md"
+        className="release-dialog sm:max-w-md"
       >
         <DialogHeader>
           <DialogTitle>
@@ -270,34 +271,38 @@ export function ReleaseNotesDialog({
             {items.length ? t("本次更新的主要变化") : t("已更新到新版本。")}
           </DialogDescription>
         </DialogHeader>
-        {items.length > 0 && (
-          <ul className="space-y-4">
-            {items.map((item) => (
-              <li key={item.title} className="space-y-1">
-                <p className="font-medium">{item.title}</p>
-                {item.body && (
-                  <p className="leading-6 text-muted-foreground">{item.body}</p>
-                )}
-                {item.topic &&
-                  guideTopics().some((entry) => entry.id === item.topic) && (
-                    <Button
-                      variant="link"
-                      className="h-auto p-0"
-                      onClick={() => onShowTopic(item.topic!)}
-                    >
-                      {t("查看演示")}
-                    </Button>
+        <ScrollArea className="release-body">
+          {items.length > 0 && (
+            <ul className="space-y-4">
+              {items.map((item) => (
+                <li key={item.title} className="space-y-1">
+                  <p className="font-medium">{item.title}</p>
+                  {item.body && (
+                    <p className="leading-6 text-muted-foreground">
+                      {item.body}
+                    </p>
                   )}
-              </li>
-            ))}
-          </ul>
-        )}
-        <p className="text-sm leading-6 text-muted-foreground">
-          {t(
-            "如果 NeoRead 对你有帮助，欢迎在 GitHub 点个 Star。遇到问题或有建议，也欢迎提交 Issue。",
+                  {item.topic &&
+                    guideTopics().some((entry) => entry.id === item.topic) && (
+                      <Button
+                        variant="link"
+                        className="h-auto p-0"
+                        onClick={() => onShowTopic(item.topic!)}
+                      >
+                        {t("查看演示")}
+                      </Button>
+                    )}
+                </li>
+              ))}
+            </ul>
           )}
-        </p>
-        <DialogFooter className="flex-col sm:flex-col">
+          <p className="text-sm leading-6 text-muted-foreground">
+            {t(
+              "如果 NeoRead 对你有帮助，欢迎在 GitHub 点个 Star。遇到问题或有建议，也欢迎提交 Issue。",
+            )}
+          </p>
+        </ScrollArea>
+        <DialogFooter variant="action" className="release-actions">
           <Button
             autoFocus
             disabled={opening}

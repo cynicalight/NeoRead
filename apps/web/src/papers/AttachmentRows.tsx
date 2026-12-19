@@ -11,10 +11,13 @@ import {
 } from "@neoread/ui/components/context-menu";
 import { usePaperUI } from "./state";
 import {
+  attachmentPreviewKind,
   attachmentSize,
+  canOpenWithSystem,
   downloadAttachment,
   loadAttachments,
   openAttachment,
+  openAttachmentFile,
   toggleAttachments,
   useAttachments,
   useLoadAttachments,
@@ -138,6 +141,19 @@ export function AttachmentRows({
           <ContextMenuItem onClick={open}>
             {item?.kind === "link" ? t("打开链接") : t("打开")}
           </ContextMenuItem>
+          {item?.kind === "file" &&
+            attachmentPreviewKind(item) &&
+            canOpenWithSystem() && (
+              <ContextMenuItem
+                onClick={() =>
+                  void openAttachmentFile(item).catch((e: unknown) =>
+                    toast.error(e instanceof Error ? e.message : String(e)),
+                  )
+                }
+              >
+                {t("用默认应用打开")}
+              </ContextMenuItem>
+            )}
           {item?.kind === "file" && (
             <ContextMenuItem
               onClick={() =>

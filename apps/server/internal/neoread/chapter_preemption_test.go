@@ -483,9 +483,9 @@ func TestChapterRetractsCanceledParagraphRowsAndPublishesVisibleState(t *testing
 					if err := s.Store.saveProcessing(p); err != nil {
 						t.Fatal(err)
 					}
-					events := make(chan TranslationBlock, 16)
+					events := make(chan translationEvent, 16)
 					s.translationMu.Lock()
-					s.translationSubscribers = map[string]map[chan TranslationBlock]struct{}{"doc": {events: {}}}
+					s.translationSubscribers = map[string]map[chan translationEvent]struct{}{"doc": {events: {}}}
 					s.translationMu.Unlock()
 					if chapter() != 202 {
 						t.Fatal("chapter rejected")
@@ -502,7 +502,7 @@ func TestChapterRetractsCanceledParagraphRowsAndPublishesVisibleState(t *testing
 						}
 						select {
 						case event := <-events:
-							if jsonText(event) != jsonText(want) {
+							if jsonText(event.block) != jsonText(want) {
 								t.Fatal("SSE did not revoke old paragraph before chapter queue events", event, want)
 							}
 						default:

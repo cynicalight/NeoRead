@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -78,6 +79,7 @@ import { installTranslationSelectionHighlight } from "./selection-highlight";
 import { sourceFont, translationFont } from "../appearance";
 import { selectSentence } from "../readers/sentence-selection";
 import { installCitationHover } from "../readers/citation-hover";
+import { installOverlayScrollbar } from "../overlay-scrollbar";
 import { numberedReference } from "../readers/pdf-citations";
 import "./translation.css";
 
@@ -181,12 +183,11 @@ export function PDFReadingView({
   const paneMode = reflow ? "translation" : mode;
   const [syncEnabled, setSyncEnabled] = useState(true);
   const layoutRevision = processing?.layoutRevision;
-  const { translations: streamed, error } = useTranslations(
-    doc.id,
-    undefined,
-    active,
-    layoutRevision,
-  );
+  const {
+    translations: streamed,
+    previews,
+    error,
+  } = useTranslations(doc.id, undefined, active, layoutRevision);
   const [blockLayout, setBlockLayout] = useState({ blocks, layoutRevision });
   if (blockLayout.blocks !== blocks) setBlockLayout({ blocks, layoutRevision });
   const translations =
@@ -1289,6 +1290,15 @@ export function PDFReadingView({
     side.current = active;
     control.current.input(active);
   };
+  // Dragging the overlay thumb drives the translation like a press inside it.
+  const translationShown = reflow || mode !== "source";
+  const scrollbarDragStart = useEffectEvent(() => input("translation"));
+  useEffect(() => {
+    if (!translationShown || !pane.current) return;
+    return installOverlayScrollbar(pane.current, {
+      onDragStart: scrollbarDragStart,
+    });
+  }, [translationShown]);
   const sourceSelection = (value: ReaderSelection | null) => {
     if (side.current !== "source") return;
     if (value) settled.cancel();
@@ -1633,6 +1643,7 @@ export function PDFReadingView({
       key={block.id}
       block={block}
       translation={byId.get(block.id)}
+      preview={byId.has(block.id) ? previews.get(block.id) : undefined}
       reflow={reflow}
       single={single}
       showTranslation={
@@ -1967,6 +1978,7 @@ export function PDFReadingView({
                 }
                 formulaNumber={equationNumbers.byFormula.get(popup.block.id)}
                 translation={activePopup}
+                preview={activePopup && previews.get(popup.block.id)}
                 documentId={doc.id}
                 renderImage={blockImages?.url}
                 imageTheme={imageKey}
@@ -2015,6 +2027,7 @@ type PDFRowEvents = {
 const PDFTranslationRow = memo(function PDFTranslationRow({
   block,
   translation,
+  preview,
   reflow,
   single,
   showTranslation,
@@ -2032,6 +2045,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
 }: {
   block: PDFBlock;
   translation?: TranslationBlock;
+  preview?: TranslationBlock["sentences"];
   reflow: boolean;
   single?: "source" | "target";
   showTranslation: boolean;
@@ -2059,6 +2073,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       onCitation={events.citation}
       formulaNumber={formulaNumber}
       translation={translation}
+      preview={preview}
       documentId={documentId}
       renderImage={renderImage}
       imageTheme={imageTheme}

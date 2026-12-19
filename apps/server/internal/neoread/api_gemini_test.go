@@ -157,7 +157,7 @@ func TestGeminiModelDiscoveryAndAuthHeader(t *testing.T) {
 
 func TestGeminiStreamErrorsAndTermination(t *testing.T) {
 	for wire, kind := range map[string]ErrorKind{
-		`data: {"candidates":[{"content":{"parts":[{"text":"cut"}]},"finishReason":"MAX_TOKENS"}]}` + "\n\n":                    ErrorLimit,
+		`data: {"candidates":[{"content":{"parts":[{"text":"cut"}]},"finishReason":"MAX_TOKENS"}]}` + "\n\n":                    ErrorOutput,
 		`data: {"candidates":[{"content":{"parts":[{"text":"blocked"}]},"finishReason":"SAFETY"}]}` + "\n\n":                    ErrorContent,
 		`data: {"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}` + "\n\n":                                                ErrorContent,
 		`data: {"candidates":[{"content":{"parts":[{"functionCall":{"name":"x","args":{}}}]},"finishReason":"STOP"}]}` + "\n\n": ErrorCapability,

@@ -6,6 +6,32 @@
 .guide-dialog::-webkit-scrollbar {
   display: none;
 }
+/* Fixed height: notes scroll in the middle, the actions stay pinned to the bottom. */
+.release-dialog {
+  display: flex;
+  flex-direction: column;
+  height: min(520px, calc(100dvh - 2rem));
+}
+.release-body {
+  flex: 1;
+  min-height: 0;
+}
+.release-body [data-slot="scroll-area-viewport"] {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.release-body [data-slot="scroll-area-scrollbar"] {
+  display: none;
+}
+/* Side by side at equal width; wraps to one per row when a label won't fit. */
+div.release-actions {
+  flex-flow: row wrap;
+}
+.release-actions > button {
+  flex: 1 1 0;
+  min-width: max-content;
+}
 .guide-stage {
   overflow: hidden;
   border-radius: 10px;

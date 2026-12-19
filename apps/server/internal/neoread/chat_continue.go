@@ -1,13 +1,14 @@
 package neoread
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 )
 
 // piCheckpoint 只写本地运行记录，不作为回答或已接受的对话发布。
 type piCheckpoint struct {
+	Usage               *TokenCounts                `json:"usage,omitempty"`
+	UsageIncomplete     *bool                       `json:"usageIncomplete,omitempty"`
 	RunID               string                      `json:"runId"`
 	Binding             string                      `json:"binding"`
 	Model               string                      `json:"model"`
@@ -29,6 +30,24 @@ type piCheckpoint struct {
 	FolderPlan          *libraryFolderPlan          `json:"workbenchFolderPlan,omitempty"`
 	CanContinue         bool                        `json:"canContinue"`
 }
+
+func (cp *piCheckpoint) captureUsage(chat *chatInput) {
+	counts, incomplete := chat.usageState()
+	// An explicit false distinguishes a checkpoint before the first model call
+	// from a legacy checkpoint that never tracked usage.
+	cp.Usage, cp.UsageIncomplete = counts, &incomplete
+}
+
+func (cp *piCheckpoint) restoreUsage(chat *chatInput) {
+	chat.usage = cp.Usage
+	if cp.UsageIncomplete == nil {
+		// Older writers also omitted false when they had recorded totals.
+		chat.usageIncomplete = cp.Usage == nil
+	} else {
+		chat.usageIncomplete = *cp.UsageIncomplete
+	}
+}
+
 type chatRunInput struct {
 	QuestionKey string   `json:"questionKey"`
 	Text        string   `json:"text"`
@@ -148,7 +167,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	config := s.aiConfig()
+	config := s.chatConfig(r.Context())
 	config.Primary = record.Provider
 	if session.Provider != record.Provider || chatRunConfigKey(config) != record.Input.ConfigKey {
 		fail(w, 409, "API 配置或模型已改变，无法继续此运行")
@@ -197,7 +216,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	} else {
 		config.Models[record.Provider] = record.Checkpoint.Model
 	}
-	parent := context.WithValue(context.Background(), diagnosticRequestKey{}, requestID(r.Context()))
+	parent := chatRunParent(r.Context())
 	ctx, cancel := chatRunContext(parent, documentID)
 	ctx, finish, err := s.beginChatTask(ctx, documentID)
 	if err != nil {
@@ -208,6 +227,12 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	checkpoint := record.Checkpoint
 	record.Status, record.Error, record.FinishedAt = "running", "", ""
 	record.Resumable = false
+	for _, e := range record.Events {
+		if e.Event == "error" || e.Event == "done" {
+			e.Event = "attempt_end"
+		}
+		record.Prior = append(record.Prior, e)
+	}
 	record.Events = []chatRunEvent{}
 	record.ReadSourceScope = nil
 	if _, err := s.Store.DB.Exec("UPDATE chat_runs SET body=? WHERE id=? AND session_id=?", jsonText(record), record.ID, session.ID); err != nil {
@@ -224,6 +249,7 @@ func (s *Server) continueSessionRun(w http.ResponseWriter, r *http.Request) {
 	// Continuation reuses the original prompt from the checkpoint.
 	chat := &chatInput{WebAPI: searchAPIConnection(config), WebSearch: user.WebSearch, server: s, SessionID: session.ID, WorkDirectory: session.WorkDirectory, WorkPermission: session.WorkPermission, DocumentID: document.ID, Title: document.Title, Summary: document.Metadata.Abstract, Question: user.Content, CurrentText: record.Input.Text, History: history[:len(history)-1], ReadingLocation: user.ReadingLocation, Skill: skill, Tools: append([]ToolActivity(nil), checkpoint.Tools...), WebSources: append([]WebSource(nil), checkpoint.WebSources...), piRunID: record.ID, piResume: checkpoint}
 	chat.Libraries, chat.DocumentIDs = user.Libraries, user.DocumentIDs
+	checkpoint.restoreUsage(chat)
 	chat.timeline.parts = append([]WorkTimelinePart(nil), checkpoint.WorkTimeline...)
 	chat.piCheckpoint = func(cp *piCheckpoint) error { return s.checkpointChat(run, cp) }
 	chat.piInvalidateCheckpoint = func() { s.invalidateChatCheckpoint(run) }

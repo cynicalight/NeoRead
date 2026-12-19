@@ -48,13 +48,13 @@ func TestPiOversizedArgumentsReturnResultWithoutExecuting(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := filepath.Join(root, "worker.mjs")
-	script := `import {createInterface} from 'node:readline';const lines=createInterface({input:process.stdin});let runId='';const send=(e)=>process.stdout.write(JSON.stringify({version:1,runId,...e})+'\n');lines.on('line',line=>{const m=JSON.parse(line);if(m.type==='start'){runId=m.input.runId;send({type:'tool',id:'large',name:'read_passage',args:{blockId:'x'.repeat(5000)}})}else{const text=JSON.stringify(m.content);if(!text.includes('invalid_arguments'))process.exit(2);send({type:'complete',text:'done',entries:[]});lines.close();process.exit(0)}});`
+	script := piFixture + `import {createInterface} from 'node:readline';const lines=createInterface({input:process.stdin});let runId='';const send=(e)=>process.stdout.write(rpcEvent(e)+'\n');onRPC(lines, (f)=>{const m=f.params??f.result;if(f.method==='turn/start'){runId=m.input.runId;send({type:'tool',id:'large',name:'read_passage',args:{blockId:'x'.repeat(5000)}})}else{const text=JSON.stringify(m.content);if(!text.includes('invalid_arguments'))process.exit(2);send({type:'complete',text:'done',entries:[]});lines.close();process.exit(0)}});`
 	if err := os.WriteFile(worker, []byte(script), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("NEOREAD_AGENT", worker)
 	executed := 0
-	result, err := runPiWorker(t.Context(), root, piRequest{Version: 1, RunID: "run"}, nil, func(string, json.RawMessage, string) ([]any, error) { executed++; return nil, nil })
+	result, err := runPiWorker(t.Context(), root, piRequest{RunID: "run"}, nil, func(string, json.RawMessage, string) ([]any, error) { executed++; return nil, nil })
 	if err != nil || result.Text != "done" || executed != 0 {
 		t.Fatalf("result=%+v err=%v executed=%d", result, err, executed)
 	}
@@ -69,12 +69,12 @@ func TestPiWorkerCorrelationFailuresRemainFatal(t *testing.T) {
 				t.Fatal(err)
 			}
 			worker := filepath.Join(root, "worker.mjs")
-			script := `import {createInterface} from 'node:readline';const lines=createInterface({input:process.stdin});let runId='';const mode=` + jsonText(mode) + `;const send=(e)=>process.stdout.write(JSON.stringify({version:1,runId,...e})+'\n');lines.on('line',line=>{const m=JSON.parse(line);if(m.type==='start'){runId=m.input.runId;send({type:'tool',id:mode==='empty-id'?'':'same',runId:mode==='wrong-run'?'other':runId,name:'get_outline',args:{}})}else{send({type:'tool',id:'same',name:'get_outline',args:{}})}});`
+			script := piFixture + `import {createInterface} from 'node:readline';const lines=createInterface({input:process.stdin});let runId='';const mode=` + jsonText(mode) + `;const send=(e)=>process.stdout.write(rpcEvent(e)+'\n');onRPC(lines, (f)=>{const m=f.params??f.result;if(f.method==='turn/start'){runId=m.input.runId;send({type:'tool',id:mode==='empty-id'?'':'same',runId:mode==='wrong-run'?'other':runId,name:'get_outline',args:{}})}else{send({type:'tool',id:'same',name:'get_outline',args:{}})}});`
 			if err := os.WriteFile(worker, []byte(script), 0600); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("NEOREAD_AGENT", worker)
-			_, err := runPiWorker(t.Context(), root, piRequest{Version: 1, RunID: "run"}, nil, func(string, json.RawMessage, string) ([]any, error) {
+			_, err := runPiWorker(t.Context(), root, piRequest{RunID: "run"}, nil, func(string, json.RawMessage, string) ([]any, error) {
 				return []any{map[string]string{"type": "text", "text": "ok"}}, nil
 			})
 			if errorKind(err) != ErrorProtocol {

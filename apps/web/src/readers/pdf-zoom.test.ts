@@ -110,6 +110,7 @@ beforeEach(async () => {
         state.resize = callback;
       }
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );

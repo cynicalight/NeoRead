@@ -2,7 +2,7 @@
 
 ## 内置 Pi 与模型连接
 
-当前模型生成由内置 Pi worker 执行。设置中的 ChatGPT、Claude 和 Kimi Code 账号使用 Pi SDK 授权。OpenAI、Anthropic、Kimi 开放平台及兼容服务通过同一个 API 入口填写地址、协议和 Key。桌面 Go 服务启动后在后台拉起常驻 worker，通过版本化 JSONL 交换请求、模型事件、工具调用与会话进度。常驻进程串行执行生成请求，并发请求可启动一次性 worker。每次生成使用独立临时目录和会话，继续从 Go 传入已保存的会话状态。模型侧读取工具仍由 Go 校验文档、会话、权限及预算。前端继续订阅同一 SSE 事件，保存以模型完成和本地事务提交为准。
+当前模型生成由内置 Pi worker 执行。设置中的 ChatGPT、Claude 和 Kimi Code 账号使用 Pi SDK 授权。OpenAI、Anthropic、Kimi 开放平台及兼容服务通过同一个 API 入口填写地址、协议和 Key。桌面 Go 服务启动后在后台拉起常驻 worker，通过版本化 JSONL 交换请求、模型事件、工具调用与会话进度。普通会话在同一 Pi Agent Server 中并行，原生工作区独立运行。继续时以 Go 保存的状态为准。参见[无界面验收及逐次审批](agent-server.md)。模型侧读取工具仍由 Go 校验文档、会话、权限及预算。前端继续订阅同一 SSE 事件，保存以模型完成和本地事务提交为准。
 
 `POST /api/ai/auth/{provider}` 通过 NDJSON 返回浏览器授权链接、设备验证码、`progress` 阶段（`authorizing` / `exchanging`）或终态。点击未连接卡片即发起登录，SDK 自动接收浏览器回调，不再暴露手动授权输入接口；浏览器成功页不代表本地连接已完成，只有换码、凭据保存和激活全部成功后才发送 `complete`。凭据以 NeoRead 连接为单位保存在本机。账号授权与 API Key 连接可并存，更换或断开连接会使旧能力结果失效，重新登录失败不替换旧连接。旧会话从已保存的消息和引用接续。
 

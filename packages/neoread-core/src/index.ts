@@ -357,6 +357,8 @@ export interface Annotation {
   answerId?: string;
   /** A question closed without an answer. */
   resolved?: boolean;
+  /** Chat answers appended to the note, each once. */
+  answerIds?: string[];
   /** The reader's labels for filtering annotations. */
   tags?: string[];
   /** Where the always-shown note card sits; absent → its default place. */
@@ -404,9 +406,14 @@ export interface ReaderSelection {
   context?: { before: string; after: string };
   /** Transient renderer viewport position; never persist as a document anchor. */
   anchor?: SelectionAnchor;
+  /** Set when the text was quoted from a saved annotation, not the reader. */
+  annotationId?: string;
   text: string;
   location: DocumentLocation;
 }
+/** Annotation tool modes: anything but "select" annotates text as it is selected. */
+export type AnnotationTool = "select" | "highlight" | "underline" | "note";
+export type AnnotationToolbarPosition = "top" | "bottom" | "left" | "right";
 export interface ReaderAnnotationTarget {
   ids: string[];
   anchor: SelectionAnchor;
@@ -435,6 +442,10 @@ export interface ReaderTheme {
   autoCopySelection?: boolean;
   /** Remembered library navigation sidebar width, in CSS pixels. */
   librarySidebarWidth?: number;
+  /** Remembered workbench sidebar width, in CSS pixels. */
+  workbenchSidebarWidth?: number;
+  /** Remembered library quick chat panel width, in CSS pixels. */
+  quickChatWidth?: number;
   /** The language the reader reads natively: matching documents skip translation. */
   primaryLanguage?: "zh" | "en";
   autoTranslatePDF?: boolean;
@@ -481,6 +492,7 @@ export interface ReaderTheme {
   /** AI conversation font: "sans-serif" keeps the interface font. */
   assistantFontFamily?: string;
   assistantFontWeight?: "normal" | "bold";
+  showAgentTokenUsage?: boolean;
   /** "sans-serif", "serif" or an installed font family name. */
   translationFontFamily?: string;
   linkTranslationAnnotations?: boolean;
@@ -522,6 +534,10 @@ export interface ReaderTheme {
   selectionToolbarOnContextMenu?: boolean;
   /** Tools left out of the text selection toolbar; tools added later show by default. */
   hiddenSelectionTools?: SelectionTool[];
+  /** Shows the floating annotation tool bar; hidden, selecting is the only tool. */
+  annotationToolbarShown?: boolean;
+  /** Edge of the reading area the floating annotation tool bar docks to. */
+  annotationToolbarPosition?: AnnotationToolbarPosition;
 }
 /** The text selection toolbar's tools, in toolbar order. */
 export const selectionTools = [
@@ -579,6 +595,7 @@ export const defaultTheme: ReaderTheme = {
   assistantFontScale: 1,
   assistantFontFamily: "sans-serif",
   assistantFontWeight: "normal",
+  showAgentTokenUsage: false,
   translationFontFamily: "serif",
   translationFontWeight: "bold",
   linkTranslationAnnotations: true,
@@ -799,6 +816,8 @@ export interface SourceReference {
   text: string;
   location: DocumentLocation;
   kind?: "selection" | "section";
+  /** The saved annotation a selection was quoted from, if not the reader. */
+  annotationId?: string;
 }
 export interface ImageAttachment {
   id: string;
@@ -879,6 +898,7 @@ export interface WorkbenchFolderPlan {
 }
 
 export interface Message {
+  usage?: TokenCounts;
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
   webSearch?: boolean;
@@ -1241,7 +1261,7 @@ export interface ChatRun {
   };
 }
 export type ChatSessionMode = "chat" | "work";
-export type WorkPermission = "read-only" | "workspace-write" | "full-access";
+export type WorkPermission = "read-only" | "workspace-write" | "workspace-native" | "full-access";
 export interface DocumentChatSession {
   mode?: ChatSessionMode;
   workDirectory?: string;

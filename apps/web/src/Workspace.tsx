@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  useEffectEvent,
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
@@ -58,7 +59,7 @@ import {
   Moon,
   CircleHelp,
 } from "lucide-react";
-import { api, blockImageURL } from "@neoread/api";
+import { api, blockImageURL, RequestError } from "@neoread/api";
 import {
   type DocumentChatSession,
   type Annotation,
@@ -78,6 +79,7 @@ import {
   type EPUBReadingBlock,
   type ImageAttachment,
   type LinkPreview,
+  type Message,
   neoreadLink,
 } from "@neoread/core";
 import { locationText } from "./location-label";
@@ -115,7 +117,7 @@ import { ChatSession } from "./chat/chat-session";
 import { getChatSession } from "./chat/session-registry";
 import { SessionPicker } from "./chat/SessionPicker";
 import { ChatCommandInput } from "./chat/ChatCommandInput";
-import { AddChatFiles, ChatFileList } from "./chat/ChatFiles";
+import { ChatFileList } from "./chat/ChatFiles";
 import { chatFileInput, prepareChatFiles, type ChatFile } from "./chat/chat-files";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
@@ -138,11 +140,22 @@ import {
   activeAnnotation,
   annotationRequests,
   applySavedAnnotation,
+  chatAnswerNote,
+  quotedSelection,
+  takesAnswerNote,
   saveAnnotationParts,
   highlightColors,
   highlightPalette,
 } from "./annotations";
 import { ColorSwatches } from "./ColorSwatches";
+import { AnnotationToolDock } from "./AnnotationToolDock";
+import {
+  annotationToolKey,
+  annotationToolbarPosition,
+  repeatedSelections,
+  trackSelectionInput,
+  useAnnotationTool,
+} from "./annotation-tool";
 import { useSelectionClipboard } from "./useSelectionClipboard";
 import { copyImage, copyText } from "./chat/clipboard";
 import { NotesPanel } from "./NotesPanel";
@@ -161,6 +174,7 @@ import { AppearancePicker } from "./AppearancePicker";
 import { SearchInput } from "./SearchInput";
 import { t } from "./i18n";
 import { StatusAction } from "./StatusAction";
+import { panelKey, useScrollMemory } from "./panel-memory";
 function IconButton({
   label,
   children,
@@ -407,6 +421,9 @@ export function Workspace({
     readingMode === "levels" ? "guide" : "toc",
   );
   const [guideHost, setGuideHost] = useState<HTMLDivElement | null>(null);
+  const searchScroller = useScrollMemory<HTMLDivElement>(
+    panelKey(doc.id, "search"),
+  );
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searchedQuery, setSearchedQuery] = useState("");
@@ -437,6 +454,9 @@ export function Workspace({
     }
   };
   const [answering, setAnswering] = useState<Set<string>>(new Set());
+  const [annotatingAnswers, setAnnotatingAnswers] = useState<Set<string>>(
+    new Set(),
+  );
   const [exportingNotes, setExportingNotes] = useState(false);
   const [editingAnnotation, setEditingAnnotation] = useState<Annotation | null>(
     null,
@@ -776,9 +796,12 @@ export function Workspace({
     kind: Annotation["kind"],
     noteText = "",
     color = markColor,
+    // A selection an annotation tool marks as soon as it is made; the reader
+    // has already cleared it, and a failed save reports without restoring it.
+    marked?: ReaderSelection,
   ) => {
     const written = kind === "note" || kind === "question";
-    const source = written ? noteSelection : selection;
+    const source = marked ?? (written ? noteSelection : selection);
     const target =
       kind === "bookmark"
         ? (adapter?.getLocation() ?? location)
@@ -787,6 +810,8 @@ export function Workspace({
     annotationSaving.current = true;
     setNoteSaving(written);
     let savedCount = 0;
+    // The parts of a tool selection not yet saved, kept for a retry on failure.
+    let unsaved: ReaderSelection | undefined;
     try {
       const prepared =
         source && kind !== "bookmark" && !editingAnnotation
@@ -819,12 +844,17 @@ export function Workspace({
                 savedCount++;
               },
               (pending) => {
+                if (marked) {
+                  unsaved = pending;
+                  return;
+                }
                 if (written) setNoteSelection(pending);
                 else setSelection(pending);
               },
             );
       if (written && editingAnnotation)
         setAnnotations((items) => applySavedAnnotation(items, a));
+      if (marked) return a;
       adapter?.clearSelection();
       if (kind === "bookmark")
         toast.success(t("已添加书签"), { id: "neoread-annotation-save" });
@@ -834,6 +864,8 @@ export function Workspace({
       setNote("");
       return a;
     } catch (e) {
+      // Without the toolbar, Enter retries the failed parts with the tool.
+      if (marked && unsaved) setSelection(unsaved);
       toast.error(
         savedCount
           ? t("部分高亮已保存，其余保存失败：{{message}}", {
@@ -845,6 +877,20 @@ export function Workspace({
       annotationSaving.current = false;
       setNoteSaving(false);
     }
+  };
+  // Tool annotations save one after another, so quick successive selections
+  // all land instead of being dropped while an earlier one is saving.
+  const markQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const markSelection = (
+    kind: "highlight" | "underline",
+    value: ReaderSelection,
+  ) => {
+    const color = markColor;
+    markQueue.current = markQueue.current.then(async () => {
+      while (annotationSaving.current)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      await annotate(kind, "", color, value);
+    });
   };
   /**
    * Quotes the selection in the document note: the quote becomes a visible
@@ -896,7 +942,92 @@ export function Workspace({
       : undefined;
     selectionClipboard.annotation(annotation);
   };
+  // Hiding the tool bar leaves the annotation tools; selecting is all there is.
+  const annotationToolbarShown = theme.annotationToolbarShown !== false;
+  const chosenTool = useAnnotationTool((s) => s.tool);
+  const annotationTool = annotationToolbarShown ? chosenTool : "select";
+  const setAnnotationTool = useAnnotationTool((s) => s.setTool);
+  useEffect(() => {
+    if (!annotationToolbarShown) setAnnotationTool("select");
+  }, [annotationToolbarShown, setAnnotationTool]);
+  const selectionInput = useRef<ReturnType<typeof trackSelectionInput>>(null);
+  const repeatedSelection = useMemo(() => repeatedSelections(), []);
+  const pendingToolSelection = useRef<ReaderSelection | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const input = trackSelectionInput();
+    selectionInput.current = input;
+    return () => {
+      input.dispose();
+      selectionInput.current = null;
+    };
+  }, [active]);
+  /** Annotates a selection with the current tool instead of offering tools. */
+  const applyTool = (value: ReaderSelection) => {
+    if (annotationTool === "select") return;
+    setHoveredAnnotation(null);
+    setTranslationSelection(null);
+    setAnnotationTarget(null);
+    adapter?.clearSelection();
+    setSelection(null);
+    if (annotationTool === "note") {
+      // Keep a note being written; finish or close it before the next one.
+      if (noteOpen) return;
+      const bounds = readingPane.current?.getBoundingClientRect();
+      setNoteKind("note");
+      setEditingAnnotation(null);
+      setNoteSelection(value);
+      setNote("");
+      setNoteAnchor(
+        value.anchor ??
+          (bounds
+            ? {
+                x: bounds.left + bounds.width / 2,
+                top: bounds.top + bounds.height / 3,
+                bottom: bounds.top + bounds.height / 3,
+              }
+            : { x: 0, top: 0, bottom: 0 }),
+      );
+      return;
+    }
+    markSelection(annotationTool, value);
+  };
+  const toolKey = useEffectEvent((event: KeyboardEvent) => {
+    const command = annotationToolKey(event);
+    if (!command) return;
+    if (command === "select") {
+      setAnnotationTool("select");
+      return;
+    }
+    if (!selection || noteOpen) return;
+    event.preventDefault();
+    applyTool(selection);
+  });
+  useEffect(() => {
+    if (!active || annotationTool === "select") return;
+    // Capture: focused controls such as the tool group may stop Escape.
+    window.addEventListener("keydown", toolKey, true);
+    return () => window.removeEventListener("keydown", toolKey, true);
+  }, [active, annotationTool]);
   const selectText = (next: ReaderSelection | null) => {
+    if (
+      next &&
+      annotationTool !== "select" &&
+      selectionInput.current?.pointer
+    ) {
+      if (repeatedSelection(next, selectionInput.current.gesture)) return;
+      // Apply once the release has been handled: a double click in EPUB
+      // widens the word to its sentence in the dblclick that follows.
+      pendingToolSelection.current = next;
+      window.setTimeout(() => {
+        const value = pendingToolSelection.current;
+        pendingToolSelection.current = null;
+        if (!value) return;
+        selectionClipboard.selection(value);
+        applyTool(value);
+      });
+      return;
+    }
     if (next) {
       setHoveredAnnotation(null);
       setTranslationSelection(null);
@@ -918,12 +1049,16 @@ export function Workspace({
     text: string;
     anchor: SelectionAnchor;
   } | null>(null);
-  const toolbarAnchor = contextToolbar
-    ? contextAnchor &&
-      selection?.text.replace(/\s+/g, "") === contextAnchor.text
-      ? contextAnchor.anchor
-      : undefined
-    : selection?.anchor;
+  // An annotation tool marks selections instead of offering the toolbar.
+  const toolbarAnchor =
+    annotationTool !== "select"
+      ? undefined
+      : contextToolbar
+        ? contextAnchor &&
+          selection?.text.replace(/\s+/g, "") === contextAnchor.text
+          ? contextAnchor.anchor
+          : undefined
+        : selection?.anchor;
   const editAnnotationNote = (
     annotation: Annotation,
     anchor: SelectionAnchor,
@@ -939,6 +1074,7 @@ export function Workspace({
   const annotationQuote = (annotation: Annotation) => ({
     text: annotation.quote,
     location: annotation.location,
+    annotationId: annotation.id,
   });
   const askAnnotationAI = (annotation: Annotation) =>
     askAboutText(annotationQuote(annotation));
@@ -1023,9 +1159,7 @@ export function Workspace({
     try {
       const answerId = await send(
         t("回答一下我阅读时的这个问题：{{note}}", { note: annotation.note }),
-        annotation.quote
-          ? [{ text: annotation.quote, location: annotation.location }]
-          : [],
+        annotation.quote ? [annotationQuote(annotation)] : [],
         !annotation.quote,
       );
       if (!answerId) return;
@@ -1042,6 +1176,91 @@ export function Workspace({
         return next;
       });
     }
+  };
+  /** The annotation a quoted question's answer is appended to, if any. */
+  const answerTarget = (question: Message) => {
+    const id = quotedSelection(question)?.annotationId;
+    const target = id && annotations.find((item) => item.id === id);
+    return target && takesAnswerNote(target) ? target : undefined;
+  };
+  /**
+   * Save a quoted question and its answer: appended to the annotation it
+   * quoted, otherwise as a new note on the quoted text.
+   */
+  const annotateAnswer = async (
+    question: Message,
+    answer: { id: string; content: string },
+  ) => {
+    const quoted = quotedSelection(question);
+    if (!quoted || annotatingAnswers.has(answer.id)) return;
+    setAnnotatingAnswers((ids) => new Set(ids).add(answer.id));
+    const text = chatAnswerNote(question.content, answer.content);
+    try {
+      const target = answerTarget(question);
+      if (target) {
+        try {
+          // The server appends each answer once, even from another window.
+          const updated = await api.updateAnnotation(doc.id, target.id, {
+            appendAnswer: { id: answer.id, text },
+          });
+          setAnnotations((items) => applySavedAnnotation(items, updated));
+          return;
+        } catch (e) {
+          if (!(e instanceof RequestError && e.status === 404)) throw e;
+          // Deleted elsewhere: keep the answer as a new note on its text.
+          setAnnotations((items) =>
+            items.filter((item) => item.id !== target.id),
+          );
+          toast.info(t("原批注已删除，回答已另存为新批注"));
+        }
+      }
+      const created = await api.annotate(doc.id, {
+        kind: "note",
+        location: quoted.location,
+        quote: quoted.text,
+        note: text,
+        color: markColor,
+        // The link marks the answer as saved, so it is not saved twice.
+        answerId: answer.id,
+      });
+      setAnnotations((items) => applySavedAnnotation(items, created));
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e));
+    } finally {
+      setAnnotatingAnswers((ids) => {
+        const next = new Set(ids);
+        next.delete(answer.id);
+        return next;
+      });
+    }
+  };
+  const answerAnnotation = (
+    question: Message,
+    answer: { id: string; content: string },
+  ) => {
+    // An answer to a reading question already belongs to that question.
+    if (
+      !quotedSelection(question) ||
+      annotations.some(
+        (item) => item.kind === "question" && item.answerId === answer.id,
+      )
+    )
+      return undefined;
+    const text = chatAnswerNote(question.content, answer.content);
+    const saved = annotations.find(
+      (item) =>
+        (item.kind === "note" && item.answerId === answer.id) ||
+        // An edit or sync may have replaced the appended text; then it can
+        // be appended again.
+        (item.answerIds?.includes(answer.id) && item.note.includes(text)),
+    );
+    return {
+      saved: !!saved,
+      // Until the saved notes load, a linked note cannot be found yet.
+      busy: !annotationsLoaded || annotatingAnswers.has(answer.id),
+      onClick: () =>
+        saved ? focusAnnotation(saved) : void annotateAnswer(question, answer),
+    };
   };
   const showAnswer = (messageId: string) => {
     setRight(true);
@@ -1099,6 +1318,7 @@ export function Workspace({
     if (selection) {
       addQuoteItem(selection);
       setSelection(null);
+      requestAnimationFrame(() => composeInput.current?.focus());
     }
   };
   const send = async (
@@ -1666,6 +1886,7 @@ export function Workspace({
         session={session}
         onRegenerate={() => void regenerate()}
         regenerateDisabled={aiModelSaving || sending}
+        answerAnnotation={answerAnnotation}
         renderAnswer={(message, content) => (
           <SourceReferences
             key={message.id}
@@ -1824,7 +2045,6 @@ export function Workspace({
           onSend={() => void sendComposer()}
         />
         <div className="compose-footer">
-          <AddChatFiles add={fileInput.add} disabled={sending} />
           <ModelSelector
             key={provider}
             disabled={sending || !currentSession}
@@ -2060,7 +2280,10 @@ export function Workspace({
                     onClear={() => updateSearchQuery("")}
                   />
                 </form>
-                <ScrollArea className="min-h-0 flex-1">
+                <ScrollArea
+                  className="min-h-0 flex-1"
+                  viewportRef={searchScroller}
+                >
                   <div className="sidebar-search-results pb-12">
                     {results.map((result) => (
                       <Button
@@ -2177,6 +2400,18 @@ export function Workspace({
                 />
               );
             })()}
+            {adapter && annotationToolbarShown && (
+              <AnnotationToolDock
+                pane={readingPane}
+                position={annotationToolbarPosition(
+                  theme.annotationToolbarPosition,
+                )}
+                tool={annotationTool}
+                color={markColor}
+                onTool={setAnnotationTool}
+                onColor={chooseColor}
+              />
+            )}
             {!selection && annotationTarget && selectedAnnotation && (
               <AnnotationToolbar
                 annotation={selectedAnnotation}

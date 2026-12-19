@@ -3,15 +3,21 @@ import { api } from "@neoread/api";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import { useReaderStore } from "./store";
+import { saveDeadline } from "./save-timeout";
 
 let pending = Promise.resolve();
 /** Keep the last settings change last on disk, including the desktop close flush. */
 export function saveReaderSettings(theme: ReaderTheme) {
-  pending = pending
-    .catch(() => {})
-    .then(async () => {
-      await api.saveSettings(theme);
-    });
+  // The deadline starts now and also covers waiting for an earlier write, so
+  // the close snapshot answers within the desktop close wait.
+  const deadline = saveDeadline();
+  const previous = pending.catch(() => {});
+  pending = deadline
+    .run(async (signal) => {
+      await previous;
+      await api.saveSettings(theme, { signal });
+    })
+    .finally(deadline.done);
   return pending;
 }
 

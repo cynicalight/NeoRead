@@ -327,11 +327,12 @@
   :is(.window-top-drag, .window-drag-handle) {
   display: none;
 }
+/* The traffic lights sit in the tab bar, so the rail needs no extra room. */
 .app[data-platform="darwin"][data-has-tabs]
-  .library-sidebar.collapsed
+  .library-sidebar[data-collapsed]
   + .library-main
   .library-topbar {
-  padding-left: 17px;
+  padding-left: 32px;
 }
 
 .library-tab-panel {
@@ -340,4 +341,52 @@
   min-width: 0;
   min-height: 0;
   outline: none;
+}
+/* The workbench tab is pinned beside the library tab; hovering it reveals
+   its close button inline, as on document tabs. */
+.document-workbench-tab {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border-radius: 8px;
+  -webkit-app-region: no-drag;
+}
+.document-workbench-tab .document-library-tab[data-active] {
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 6%),
+    0 1px 3px rgb(0 0 0 / 8%);
+}
+.document-workbench-tab:is(:hover, :has(:focus-visible)) {
+  background: color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.document-workbench-close.document-workbench-close {
+  width: 0;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 50%;
+  color: var(--muted-foreground);
+  opacity: 0;
+  transition:
+    width 120ms ease,
+    margin 120ms ease,
+    opacity 120ms ease;
+}
+.document-workbench-tab:is(:hover, :has(:focus-visible))
+  .document-workbench-close.document-workbench-close {
+  width: 20px;
+  margin-inline: 2px 5px;
+  opacity: 1;
+}
+.document-workbench-close.document-workbench-close:hover {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+.document-workbench-close > svg {
+  width: 12px;
+  height: 12px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .document-workbench-close.document-workbench-close {
+    transition: none;
+  }
 }

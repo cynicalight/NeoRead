@@ -15,6 +15,7 @@ import (
 const (
 	workReadOnly       = "read-only"
 	workWorkspaceWrite = "workspace-write"
+	workNative         = "workspace-native"
 	workFullAccess     = "full-access"
 
 	workspaceToolTextLimit = 96 << 10
@@ -22,13 +23,12 @@ const (
 	workspaceToolListLimit = 200
 )
 
+func grantsNativeTools(permission string) bool {
+	return permission == workNative || permission == workFullAccess
+}
+
 func validWorkPermission(permission string) bool {
-	switch permission {
-	case workReadOnly, workWorkspaceWrite, workFullAccess:
-		return true
-	default:
-		return false
-	}
+	return grantsNativeTools(permission) || permission == workReadOnly || permission == workWorkspaceWrite
 }
 
 var workspaceReadTools = []documentToolDefinition{

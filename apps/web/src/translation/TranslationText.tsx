@@ -21,6 +21,7 @@ import {
 } from "../reading-links";
 import { ErrorBoundary } from "../ErrorBoundary";
 import { t } from "../i18n";
+import { translationDetail } from "./failure";
 const FormulaFragment = lazy(() => import("./FormulaFragment"));
 const Markdown = lazy(() =>
   import("../chat/MessageMarkdown").then((module) => ({
@@ -115,7 +116,7 @@ export function TranslationText({
     : [];
   return (
     <ErrorBoundary
-      resetKey={props.translation}
+      resetKey={props.preview ?? props.translation}
       fallback={<p className="translation-warning">{t("此段无法显示")}</p>}
     >
       {tools.length > 0 && (
@@ -230,6 +231,7 @@ export function ReflowSource({
 function TranslationContent({
   block,
   translation,
+  preview,
   documentId,
   paused = false,
   linked = [],
@@ -247,6 +249,8 @@ function TranslationContent({
   // PDF blocks and EPUB paragraphs share these fields.
   block: DisplayBlock;
   translation?: TranslationBlock;
+  /** Display only: no sentence anchors for selection, annotation or AI context. */
+  preview?: TranslationBlock["sentences"];
   documentId: string;
   /**
    * Explicitly requests this one block, replacing any finished translation;
@@ -335,7 +339,7 @@ function TranslationContent({
     (translation.sentences.length > 0 || translation.formulaMarkdown) ? (
       <div className="translation-pending" role="status">
         <span>
-          {translation.error ||
+          {translationDetail(translation.error) ||
             (formula ? t("公式识别失败") : t("此段翻译失败"))}
         </span>
       </div>
@@ -390,6 +394,11 @@ function TranslationContent({
     );
   const preserve =
     preservedLabels.includes(block.label) || (asset && !block.caption);
+  const sentences =
+    preview ??
+    (translation?.status === "complete" || preservedFailure
+      ? translation?.sentences
+      : undefined);
   return (
     <>
       {table}
@@ -403,19 +412,21 @@ function TranslationContent({
             onCitation={onCitation}
           />
         )
-      ) : translation &&
-        (translation.status === "complete" || preservedFailure) ? (
-        <div className="translation-complete">
+      ) : sentences ? (
+        <div
+          className="translation-complete"
+          data-preview={preview ? true : undefined}
+        >
           <div
             className="translation-sentences"
             data-translation-block={markTranslation ? block.id : undefined}
           >
-            {translation.sentences.map((sentence, i) => (
+            {sentences.map((sentence, i) => (
               <div
                 key={i}
                 className="translation-sentence"
-                data-sentence={i}
-                data-linked={linked.includes(i) || undefined}
+                data-sentence={preview ? undefined : i}
+                data-linked={(!preview && linked.includes(i)) || undefined}
               >
                 <MessageMarkdown
                   content={sentence.target}
@@ -425,13 +436,13 @@ function TranslationContent({
               </div>
             ))}
           </div>
-          {preservedFailure}
+          {!preview && preservedFailure}
         </div>
       ) : (
         <div className="translation-pending" role="status">
           <span>
             {translation?.status === "failed"
-              ? translation.error || t("此段翻译失败")
+              ? translationDetail(translation.error) || t("此段翻译失败")
               : idle
                 ? t("未翻译")
                 : halted

@@ -223,8 +223,8 @@ func streamCompletion(ctx context.Context, c APIConnection, req completionReques
 	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if media != "text/event-stream" {
 		b, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-		if hasAPIError(b) {
-			return GenerateResult{}, providerFailure(ctx, c, response.StatusCode, response.Header, b, "http")
+		if failure := jsonGenerationFailure(ctx, c, b); failure != nil {
+			return GenerateResult{}, failure
 		}
 		return GenerateResult{}, generationError(ErrorProtocol, "API 未返回 SSE 流；此连接只支持 Chat Completions 流式协议")
 	}
@@ -301,8 +301,11 @@ func readCompletionStreamWithConnection(ctx context.Context, r io.Reader, c APIC
 			if finished {
 				return false, generationError(ErrorProtocol, "API 成功终态后仍有候选事件")
 			}
+			if reason := choice.FinishReason; reason != nil && (*reason == "content_filter" || *reason == "length") {
+				return false, providerStop(*reason)
+			}
 			if choice.Delta.Refusal != nil && *choice.Delta.Refusal != "" {
-				return false, generationError(ErrorUpstream, "API 拒绝回答")
+				return false, providerStop("refusal")
 			}
 			if len(choice.Delta.ToolCalls) > 0 && string(choice.Delta.ToolCalls) != "null" || len(choice.Delta.FunctionCall) > 0 && string(choice.Delta.FunctionCall) != "null" {
 				return false, generationError(ErrorCapability, "API 返回了不支持的工具调用")
@@ -327,10 +330,7 @@ func readCompletionStreamWithConnection(ctx context.Context, r io.Reader, c APIC
 				switch *choice.FinishReason {
 				case "stop":
 					finished = true
-				case "length":
-					return false, generationError(ErrorLimit, "API 回答达到输出限制")
-				case "content_filter":
-					return false, generationError(ErrorUpstream, "API 拒绝回答")
+
 				default:
 					return false, generationError(ErrorProtocol, "API 未正常完成回答")
 				}
@@ -384,6 +384,9 @@ func consumeCompletionFrames(ctx context.Context, r io.Reader, dispatch func(str
 			value = ""
 		}
 		value = strings.TrimPrefix(value, " ")
+		if field == "event" {
+			observeProviderEvent(ctx, value, "", true)
+		}
 		if field == "data" {
 			frame.WriteString(value)
 			frame.WriteByte('\n')
@@ -391,6 +394,9 @@ func consumeCompletionFrames(ctx context.Context, r io.Reader, dispatch func(str
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if t, ok := ctx.Value(apiTraceKey{}).(*apiTrace); ok && t.Protocol == "responses" {
+		return generationError(ErrorIncomplete, incompleteMessage)
 	}
 	return generationError(ErrorProtocol, "API 流缺少完整成功终态")
 }

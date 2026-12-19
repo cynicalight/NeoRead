@@ -171,6 +171,9 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 		in.Prompt = in.Chat.legacyPrompt() + readingLocationPrompt(in.Chat.ReadingLocation) + contextWarning
 	}
 	service := s.generationService(config)
+	if cliTurn(ctx) != nil {
+		service.recheck = nil
+	}
 
 	if documentID != "" {
 		if _, err := s.Store.DB.Exec("INSERT OR IGNORE INTO chat_usage_coverage(document_id,history_complete) VALUES(?,1)", documentID); err != nil {
@@ -179,6 +182,9 @@ func (s *Server) streamChat(ctx context.Context, cancel context.CancelFunc, w ht
 			return
 		}
 		service.usageSink = s.processingUsageSink(documentID, "chat", requestID)
+	}
+	if in.Chat != nil {
+		service.usageSink = in.Chat.turnUsageSink(service.usageSink)
 	}
 	citations := &webCitationStream{normalize: func(text string) string { return in.Chat.normalizeWebCitations(text) }}
 	result, err := service.Generate(ctx, in, true, func(e ProviderEvent) error {

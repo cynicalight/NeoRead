@@ -29,11 +29,11 @@ func TestPiWorkerFailureDiagnosticsExport(t *testing.T) {
 				t.Fatal(err)
 			}
 			worker := filepath.Join(root, "fixture.mjs")
-			script := `import {createInterface} from 'node:readline';
+			script := piFixture + `import {createInterface} from 'node:readline';
 const lines=createInterface({input:process.stdin});
-lines.once('line', line=>{
- const {input}=JSON.parse(line);
- const send=e=>process.stdout.write(JSON.stringify({version:1,runId:input.runId,...e})+'\n');
+onRPC(lines, (f)=>{
+ const {input}=f.params;
+ const send=e=>process.stdout.write(rpcEvent(e)+'\n');
  const mode=process.env.NEOREAD_PI_DIAGNOSTIC_FIXTURE;
  if(mode==='invalid-event') process.stdout.write('{invalid}\n');
  else if(mode!=='exit') {
@@ -168,11 +168,11 @@ func TestPiWorkerUpstreamFailureNamesStatus(t *testing.T) {
 				t.Fatal(err)
 			}
 			worker := filepath.Join(root, "fixture.mjs")
-			script := `import {createInterface} from 'node:readline';
+			script := piFixture + `import {createInterface} from 'node:readline';
 const lines=createInterface({input:process.stdin});
-lines.once('line', line=>{
- const {input}=JSON.parse(line);
- process.stdout.write(JSON.stringify({version:1,runId:input.runId,type:'error',message:'PRIVATE_UPSTREAM_BODY',canContinue:true,
+onRPC(lines, (f)=>{
+ const {input}=f.params;
+ process.stdout.write(rpcEvent({type:'error',message:'PRIVATE_UPSTREAM_BODY',canContinue:true,
   errorCode:process.env.FIXTURE_CODE,diagnostics:{phase:'request',reasonCode:'http_error',upstreamStatus:Number(process.env.FIXTURE_STATUS),requestCount:3}})+'\n');
  lines.close(); process.stdin.destroy();
 });`

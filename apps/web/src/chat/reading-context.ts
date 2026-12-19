@@ -40,11 +40,14 @@ export async function readingContext(
   let context = quotes
     .map((quote) => `[选区 · ${locationLabel(quote.location)}]\n${quote.text}`)
     .join("\n\n");
-  let references: SourceReference[] = quotes.map(({ text, location }) => ({
-    text,
-    location,
-    kind: "selection",
-  }));
+  let references: SourceReference[] = quotes.map(
+    ({ text, location, annotationId }) => ({
+      text,
+      location,
+      kind: "selection",
+      ...(annotationId ? { annotationId } : {}),
+    }),
+  );
   // Pi can use the reading position to retrieve text for an explicit summary.
   // Keep renderer text for explicit requests that also include images.
   if (useSection && hasImages && adapter) {
