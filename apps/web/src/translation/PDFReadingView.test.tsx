@@ -3088,6 +3088,44 @@ it.each(["看原句", "暂无对应译文，查看原文"])(
   },
 );
 
+it("keeps a repeated word in the original evidence sentence when switching to full text", async () => {
+  const source = "Models need data. Models improve models.";
+  const evidence = ["Models improve models."];
+  fixture.translations[0].sentences = [{ source, target: "合并译文。" }];
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    { ...levelExample, source, evidence },
+  ]);
+  await renderFoldablePaper([], "levels", [], source);
+  await click("要点");
+  await click("看原句");
+  const sentence = host.querySelector(".level-quotes [data-source-sentence]")!;
+  const range = document.createRange();
+  range.setStart(sentence.firstChild!, 0);
+  range.setEnd(sentence.firstChild!, 6);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  window.getSelection()!.addRange(range);
+  await act(async () =>
+    sentence.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+  );
+  const { location } = fixture.ready!.getSelection()!;
+  const ranges = () =>
+    pdfSourceMarkRanges(
+      host,
+      { kind: "highlight", location } as Parameters<
+        typeof pdfSourceMarkRanges
+      >[1],
+      [{ id: "p1-b1", page: 1, text: source } as PDFBlock],
+      adapter,
+    );
+  expect(ranges()[0].toString()).toBe("Models");
+  await click("切换到原文");
+  await click("全文");
+  const prefix = document.createRange();
+  prefix.selectNodeContents(host.querySelector("[data-reflow-source]")!);
+  prefix.setEnd(ranges()[0].startContainer, ranges()[0].startOffset);
+  expect(prefix.toString()).toBe("Models need data. ");
+});
+
 it("keeps mixed folded and expanded selection text in reading order", async () => {
   await renderFoldablePaper();
   await click("切换到原文");

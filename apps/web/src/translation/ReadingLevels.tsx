@@ -785,16 +785,24 @@ function FoldedParagraph({
       data-reflow-source={paragraph.blockId}
       data-excerpts
     >
-      {evidence.map((q, i) => (
-        <div
-          key={i}
-          data-source-sentence={paragraph.sentences.findIndex(
-            (s) => s.trim() === q.trim(),
-          )}
-        >
-          {render(q)}{" "}
-        </div>
-      ))}
+      {evidence.map((q, i) => {
+        const { sentences } = paragraph;
+        const index = sentences.findIndex((s) => s.trim() === q.trim());
+        const start =
+          index < 0
+            ? sentences.join("").indexOf(q)
+            : sentences.slice(0, index).join("").length +
+              sentences[index].indexOf(q);
+        return (
+          <div
+            key={i}
+            data-source-sentence={index}
+            data-source-start={start >= 0 ? start : undefined}
+          >
+            {render(q)}{" "}
+          </div>
+        );
+      })}
     </div>
   );
   if (absent)

@@ -318,6 +318,36 @@ describe("export helpers", () => {
   });
 });
 
+it("exports a repeated word at its saved position in the source paragraph", async () => {
+  const text = "Use the outline to inspect the structure of the argument.";
+  const source = "the";
+  const marks = [text.indexOf(source), text.lastIndexOf(source)].map(
+    (start, i) =>
+      mark({
+        id: String(i),
+        location: {
+          type: "pdf",
+          page: 1,
+          sourceAnchors: [
+            {
+              blockId: "b",
+              page: 1,
+              bounds: { x: 0, y: 0, width: 1, height: 1 },
+              text,
+              start,
+              end: start + source.length,
+              source,
+            },
+          ],
+        },
+      }),
+  );
+  const { pages } = await exportAndReopen(marks);
+  const highlights = pages[0].filter((a) => a.subtype === "Highlight");
+  expect(highlights).toHaveLength(2);
+  expect(highlights[1].rect[0]).toBeGreaterThan(highlights[0].rect[2]);
+});
+
 it("exports independently split source sentences across pages, but never the translated record", async () => {
   const source = mark({
     location: {
