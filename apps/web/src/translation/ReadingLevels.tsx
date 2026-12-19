@@ -274,7 +274,7 @@ export function PaperLevelsView({
         data-detail={levels.detail}
         data-side={target ? "target" : "source"}
       >
-        {blocks.map((block) => {
+        {blocks.map((block, index) => {
           const id = block.id;
           const tr = translations.get(id);
           // A search hit expands the row, hiding the annotated excerpt.
@@ -330,7 +330,11 @@ export function PaperLevelsView({
               ));
           const group = extra?.first ?? id;
           const collapsible = (extra || asset) && !hit && !marked;
-          const shown = !collapsible || revealed.has(group);
+          // A pinned first note still controls the remaining notes in its group.
+          const hasSiblings =
+            extra && extras.get(blocks[index + 1]?.id)?.first === id;
+          const expanded = revealed.has(group);
+          const shown = !collapsible || expanded;
           const caption =
             asset &&
             (side === "target" ? tr?.sentences[0]?.target : block.text);
@@ -353,19 +357,19 @@ export function PaperLevelsView({
               onFocus={comparing ? () => onCompare(id) : undefined}
               onClickCapture={comparing ? () => onCompare(id) : undefined}
             >
-              {collapsible && group === id && (
+              {group === id && (collapsible || hasSiblings) && (
                 <Button
                   size="xs"
                   variant="ghost"
                   className="level-supplement"
-                  aria-expanded={shown}
+                  aria-expanded={expanded}
                   onClick={(e) =>
                     transition(
                       pane,
                       () =>
                         setRevealed((prev) => {
                           const next = new Set(prev);
-                          if (shown) next.delete(group);
+                          if (expanded) next.delete(group);
                           else next.add(group);
                           return next;
                         }),
@@ -373,7 +377,7 @@ export function PaperLevelsView({
                     )
                   }
                 >
-                  {shown ? <ChevronDown /> : <ChevronRight />}
+                  {expanded ? <ChevronDown /> : <ChevronRight />}
                   <span>
                     {extra
                       ? extra.kind === "authors"

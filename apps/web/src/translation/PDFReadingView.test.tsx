@@ -2693,6 +2693,7 @@ async function renderFoldablePaper(
   mode: ReadingMode = "levels",
   annotations: ComponentProps<typeof PDFReadingView>["annotations"] = [],
   source = levelExample.source,
+  supplements: PDFBlock[] = [],
 ) {
   const bounds = { x: 0.1, y: 0.25, width: 0.7, height: 0.2 };
   await act(async () =>
@@ -2717,6 +2718,7 @@ async function renderFoldablePaper(
             text: "A second paragraph. Some other text.",
             bounds: { ...bounds, y: 0.65 },
           },
+          ...supplements,
         ]}
         searchResults={searchResults}
         events={events}
@@ -2835,6 +2837,27 @@ it("highlights only the selected topic and its paragraph, renewing the cue on re
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("keeps the footnote group accessible when its first note is a search hit", async () => {
+  const notes = ["First note", "Other note"].map((text, i) => ({
+    id: "note-" + i,
+    page: 1,
+    label: "footnote",
+    text,
+    bounds: { x: 0.1, y: 0.8 + i * 0.05, width: 0.7, height: 0.04 },
+  }));
+  const render = (hits: SearchResult[] = []) =>
+    renderFoldablePaper(hits, "levels", [], levelExample.source, notes);
+  await render();
+  await click("要点");
+  await render(await fixture.ready!.search("First note"));
+  expect(host.textContent).toContain("First note");
+  await click("脚注");
+  expect(host.textContent).toContain("Other note");
+  await click("脚注");
+  expect(host.textContent).toContain("First note");
+  expect(host.textContent).not.toContain("Other note");
 });
 
 it("ignores stale AI rows and keeps search matches visible without generation", async () => {
