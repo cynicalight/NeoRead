@@ -93,3 +93,20 @@ it("clips highlights to the visible reader, honors reduced motion, and cleans up
   hover.destroy();
   expect(layers()).toHaveLength(0);
 });
+it("blends by the rendered paper of the hovered page", () => {
+  const page = document.createElement("div");
+  page.className = "page";
+  page.textContent = "sentence";
+  host.replaceChildren(page);
+  const blend = (key: string) => {
+    const r = document.createRange();
+    r.selectNodeContents(page.firstChild!);
+    hover.show(key, [r]);
+    return layers()[layers().length - 1] as HTMLElement;
+  };
+  expect(blend("light").style.mixBlendMode).toBe("multiply");
+  host.dataset.theme = "dark";
+  expect(blend("dark").style.mixBlendMode).toBe("screen");
+  page.setAttribute("data-light-paper", "");
+  expect(blend("scan").style.mixBlendMode).toBe("multiply");
+});

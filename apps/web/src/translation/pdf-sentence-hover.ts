@@ -1,4 +1,5 @@
 import { reducedMotion } from "../motion";
+import { pdfHighlightBlend } from "../readers/pdf-paper";
 import { formulaAwareRects } from "./formula-highlight";
 /** Hover uses small composited layers; never animate inherited reader styles. */
 export class PDFSentenceHover {
@@ -46,6 +47,11 @@ export class PDFSentenceHover {
     const clips = new Map<Element, DOMRect>();
     // A formula hovers as one box, painted once across its text runs.
     const formulas = new Set<HTMLElement>();
+    // Blend by the paper the sentence starts on: scans keep light paper.
+    const start = ranges[0]?.startContainer;
+    const page = (
+      start instanceof Element ? start : start?.parentElement
+    )?.closest(".page");
     const boxes = ranges.flatMap((range) => {
       const element =
         range.startContainer.nodeType === Node.TEXT_NODE
@@ -89,7 +95,7 @@ export class PDFSentenceHover {
       zIndex: "7",
       contain: "strict",
       willChange: "opacity",
-      mixBlendMode: this.host.dataset.theme === "dark" ? "screen" : "multiply",
+      mixBlendMode: pdfHighlightBlend(this.host.dataset.theme, page),
     });
     for (const box of boxes) {
       const mark = document.createElement("div");

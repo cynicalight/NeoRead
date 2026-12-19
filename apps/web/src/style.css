@@ -1398,9 +1398,16 @@ body[data-resizing] .library-sidebar {
   z-index: 1;
 }
 /* Native PDF.js highlight blending must brighten dark paper rather than
-   multiply it toward black. NeoRead annotations use the same dark-mode rule. */
+   multiply it toward black, but darken pages that keep light paper (scans).
+   NeoRead annotations and sentence hover follow the same page rule. */
 .pdf-container[data-theme="dark"] .canvasWrapper > svg.highlight {
   --blend-mode: screen;
+}
+.pdf-container[data-theme="dark"]
+  .page[data-light-paper]
+  .canvasWrapper
+  > svg.highlight {
+  --blend-mode: multiply;
 }
 .pdfViewer {
   --page-margin: 20px auto;
@@ -1435,6 +1442,11 @@ body[data-resizing] .library-sidebar {
 }
 .neoread-stage[data-theme="dark"] [class~="neoread-annotation"] {
   mix-blend-mode: screen;
+}
+.neoread-stage[data-theme="dark"]
+  .page[data-light-paper]
+  > [class~="neoread-annotation"] {
+  mix-blend-mode: multiply;
 }
 .neoread-highlight {
   position: absolute;
