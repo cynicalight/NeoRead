@@ -354,9 +354,10 @@ func hasToolCall(toolCalls, functionCall json.RawMessage) bool {
 		return true
 	}
 	var call *struct {
-		Name string `json:"name"`
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
 	}
-	if len(functionCall) > 0 && (json.Unmarshal(functionCall, &call) != nil || call != nil && call.Name != "") {
+	if len(functionCall) > 0 && (json.Unmarshal(functionCall, &call) != nil || call != nil && (call.Name != "" || call.Arguments != "")) {
 		return true
 	}
 	return false

@@ -237,8 +237,10 @@ func TestToolDecoderIgnoresEmptyLegacyFunctionCallPlaceholder(t *testing.T) {
 	if err != nil || len(result.Calls) != 1 || result.Calls[0].Function.Name != "neoread_probe" || result.Calls[0].Function.Arguments != "{}" {
 		t.Fatalf("placeholder function_call broke tool parsing: %+v %v", result, err)
 	}
-	legacy := `data: {"choices":[{"index":0,"delta":{"function_call":{"name":"lookup","arguments":"{}"}},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
-	if _, e := readToolCompletion(context.Background(), strings.NewReader(legacy)); e == nil || errorKind(e) != ErrorCapability {
-		t.Fatalf("real legacy function_call should still be rejected: %v", e)
+	for _, call := range []string{`{"name":"lookup","arguments":"{}"}`, `{"name":"","arguments":"{}"}`} {
+		legacy := `data: {"choices":[{"index":0,"delta":{"function_call":` + call + `},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+		if _, e := readToolCompletion(context.Background(), strings.NewReader(legacy)); e == nil || errorKind(e) != ErrorCapability {
+			t.Fatalf("legacy function_call %s should still be rejected: %v", call, e)
+		}
 	}
 }
