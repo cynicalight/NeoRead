@@ -79,6 +79,12 @@ func TestReparseStreamRejectsReusedBlockFromNewSourceGeneration(t *testing.T) {
 			}
 			added := fresh.Blocks[0]
 			added.ID = "p2-b1"
+			added.Page = 2
+			fresh.Pages = max(fresh.Pages, 2)
+			fresh.Blocks = append(fresh.Blocks, added)
+			if err := os.WriteFile(filepath.Join(s.analysisDir("doc"), "manifest.json"), []byte(jsonText(fresh)), 0600); err != nil {
+				t.Fatal(err)
+			}
 			addedItem := newTranslation(added)
 			addedItem.Status = "running"
 			if err := s.saveTranslation("doc", addedItem); err != nil {
@@ -96,6 +102,105 @@ func TestReparseStreamRejectsReusedBlockFromNewSourceGeneration(t *testing.T) {
 	}
 }
 
+func TestStreamNewCaptionedTable(t *testing.T) {
+	for _, query := range []string{"", "?preview=1"} {
+		for _, first := range []string{"caption", "conversion"} {
+			t.Run(first+query, func(t *testing.T) {
+				s, _, m := formulaFixture(t)
+				if _, err := s.Store.DB.Exec("UPDATE documents SET library='books' WHERE id='doc'"); err != nil {
+					t.Fatal(err)
+				}
+				table := m.Blocks[1]
+				path := filepath.Join(s.analysisDir("doc"), "manifest.json")
+				initial := m
+				initial.Blocks = nil
+				if err := os.WriteFile(path, []byte(jsonText(initial)), 0600); err != nil {
+					t.Fatal(err)
+				}
+				server := httptest.NewServer(s.Handler())
+				t.Cleanup(server.Close)
+				_, scan := openReparseTranslationStream(t, server, query)
+				if got := nextReparseStreamData(t, scan); got != "[]" {
+					t.Fatal(got)
+				}
+				m.Blocks = m.Blocks[1:]
+				if err := os.WriteFile(path, []byte(jsonText(m)), 0600); err != nil {
+					t.Fatal(err)
+				}
+				caption := newTranslation(table)
+				conv, _ := conversionItem(table)
+				check := func(status, tableStatus, markdown string) {
+					t.Helper()
+					var row TranslationBlock
+					if err := json.Unmarshal([]byte(nextReparseStreamData(t, scan)), &row); err != nil || row.SourceHash != caption.SourceHash || row.Status != status || row.Table == nil || row.Table.Status != tableStatus || row.Table.Markdown != markdown {
+						t.Fatal("wrong composed table", row, row.Table, err)
+					}
+				}
+				stale := caption
+				stale.SourceHash = translationHash("obsolete caption")
+				s.translationMu.Lock()
+				s.publishTranslation("doc", stale)
+				s.translationMu.Unlock()
+				if first == "caption" {
+					if err := s.publishParsedTranslations("doc", m, table.Page, table.Page); err != nil {
+						t.Fatal(err)
+					}
+					check("idle", "idle", "")
+				}
+				preview := caption
+				preview.Sentences = []TranslationSentence{{Source: table.Caption, Target: "暂译"}}
+				if first == "caption" {
+					s.previewTranslation("doc", &preview)
+				}
+				readPreview := func(withdrawn bool) {
+					t.Helper()
+					if query == "" {
+						return
+					}
+					var row TranslationBlock
+					if err := json.Unmarshal([]byte(nextReparseStreamData(t, scan)), &row); err != nil || row.Status != "" || row.SourceHash != caption.SourceHash || (withdrawn && len(row.Sentences) != 0) || (!withdrawn && (len(row.Sentences) != 1 || row.Sentences[0].Target != "暂译")) {
+						t.Fatal("wrong preview", row, err)
+					}
+				}
+				if first == "caption" {
+					readPreview(false)
+				}
+				conv.Status = "running"
+				if err := s.saveConversionRow("doc", conv); err != nil {
+					t.Fatal(err)
+				}
+				check("idle", "running", "")
+				if first == "conversion" {
+					s.previewTranslation("doc", &preview)
+					readPreview(false)
+				}
+				stale = conv
+				stale.SourceHash = translationHash("obsolete image")
+				s.translationMu.Lock()
+				s.publishTranslation("doc", stale)
+				s.translationMu.Unlock()
+				conv.Status, conv.TableMarkdown = "complete", tableResult
+				if err := s.saveConversionRow("doc", conv); err != nil {
+					t.Fatal(err)
+				}
+				check("idle", "complete", tableResult)
+				_, scan = openReparseTranslationStream(t, server, query)
+				var snapshot []TranslationBlock
+				if err := json.Unmarshal([]byte(nextReparseStreamData(t, scan)), &snapshot); err != nil || len(snapshot) != 1 || snapshot[0].SourceHash != caption.SourceHash || snapshot[0].Table == nil || snapshot[0].Table.Markdown != tableResult || len(snapshot[0].Sentences) != 0 {
+					t.Fatal("bad reconnect snapshot", snapshot, err)
+				}
+				readPreview(false)
+				s.withdrawTranslationPreviews("doc", []*TranslationBlock{&preview})
+				readPreview(true)
+				caption.Status, caption.Sentences = "complete", []TranslationSentence{{Source: table.Caption, Target: "正式标题"}}
+				if err := s.saveTranslation("doc", caption); err != nil {
+					t.Fatal(err)
+				}
+				check("complete", "complete", tableResult)
+			})
+		}
+	}
+}
 func TestReparseStreamRetainsEPUBChapterScopeAndSourceHash(t *testing.T) {
 	s, blocks := epubRangeFixture(t, nil)
 	server := httptest.NewServer(s.Handler())

@@ -234,9 +234,9 @@ func TestRetranslationFailureVisibleWithPreviousTranslationPreserved(t *testing.
 	assistanceRequest(t, s, "retranslate")
 	item := newTranslation(m.Blocks[0])
 	item.Status, item.Error = "failed", "原文句子未完整对应"
-	events := make(chan TranslationBlock, 1)
+	events := make(chan translationEvent, 1)
 	s.translationMu.Lock()
-	s.translationSubscribers = map[string]map[chan TranslationBlock]struct{}{"doc": {events: {}}}
+	s.translationSubscribers = map[string]map[chan translationEvent]struct{}{"doc": {events: {}}}
 	s.translationMu.Unlock()
 	if err := s.saveTranslation("doc", item); err != nil {
 		t.Fatal(err)
@@ -250,7 +250,7 @@ func TestRetranslationFailureVisibleWithPreviousTranslationPreserved(t *testing.
 	}
 	select {
 	case event := <-events:
-		if jsonText(event) != jsonText(visible[0]) {
+		if jsonText(event.block) != jsonText(visible[0]) {
 			t.Fatalf("SSE differs from reloaded translation: %+v %+v", event, visible[0])
 		}
 	default:

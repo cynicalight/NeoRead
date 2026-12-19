@@ -23,7 +23,7 @@ func (s *Server) recheckAfterFailure(provider string, err error) {
 	kind := errorKind(err)
 	switch kind {
 	// The user, a local limit or the content stopped the answer, not the connection.
-	case ErrorCanceled, ErrorBusy, ErrorSave, ErrorLimit, ErrorContext, ErrorContent, ErrorCapability:
+	case ErrorCanceled, ErrorBusy, ErrorSave, ErrorLimit, ErrorContext, ErrorContent, ErrorRefusal, ErrorOutput, ErrorIncomplete, ErrorCapability:
 		return
 	}
 	s.capabilityRecheckMu.Lock()

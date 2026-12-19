@@ -59,12 +59,12 @@ func TestBYOKWorkbenchShowsContentPolicyRefusal(t *testing.T) {
 	if out.Code != http.StatusAccepted || json.Unmarshal(out.Body.Bytes(), &run) != nil {
 		t.Fatal(out.Code, out.Body.String())
 	}
-	const want = "由于安全问题模型拒绝回答"
+	const want = refusalMessage
 	if failed := awaitRunTest(t, s, run); failed.Status != "failed" || failed.Error != want {
 		t.Fatalf("refusal not saved: %+v", failed.ChatRun)
 	}
 	replay := request(t, s, "GET", path+"/runs/"+run.ID+"/events", nil)
-	if body := replay.Body.String(); replay.Code != http.StatusOK || !strings.Contains(body, "event: error\n") || !strings.Contains(body, `"error":"`+want+`"`) || !strings.Contains(body, `"kind":"content_policy"`) {
+	if body := replay.Body.String(); replay.Code != http.StatusOK || !strings.Contains(body, "event: error\n") || !strings.Contains(body, `"error":"`+want+`"`) || !strings.Contains(body, `"kind":"refusal"`) {
 		t.Fatalf("unexpected refusal event: %d %s", replay.Code, body)
 	}
 }

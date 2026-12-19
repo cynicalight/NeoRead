@@ -156,6 +156,11 @@ func TestChatUsageRecordsTextAndImageAndSeparatesProcessing(t *testing.T) {
 	if err != nil || !r.HistoryComplete || len(r.Calls) != 2 || r.Total.TotalTokens != 60 || r.Calls[0].Target == r.Calls[1].Target || r.Calls[0].Models[0].Model != "fixture" {
 		t.Fatal(r, err)
 	}
+	for _, msg := range chatMessages(t, s) {
+		if msg.Role == "assistant" && (msg.Usage == nil || msg.Usage.TotalTokens != 30) {
+			t.Fatalf("expected 30 tokens for each answer, got %+v", msg.Usage)
+		}
+	}
 	processing, err := s.Store.usageReport("doc")
 	if err != nil || len(processing.Calls) != 0 || processing.Total.TotalTokens != 0 {
 		t.Fatal(processing, err)
@@ -228,5 +233,102 @@ func TestChatUsageMigrationAndDocumentIsolation(t *testing.T) {
 	other, err := s.Store.scopedUsageReport("other", true)
 	if err != nil || len(other.Calls) != 0 || other.Total.TotalTokens != 0 || !other.HistoryComplete {
 		t.Fatal(other, err)
+	}
+}
+
+func TestTurnUsageCountsFinalMetricsOnceAcrossCheckpoints(t *testing.T) {
+	chat := &chatInput{}
+	collect := chat.turnUsageSink(nil)
+	call := UsageCall{Status: "running", Models: []ModelTokens{{Tokens: &TokenCounts{InputTokens: 8, CachedInputTokens: tokenCount(4), TotalTokens: 10}}}}
+	collect(call)
+	if chat.usageSnapshot() != nil {
+		t.Fatal("counted a streaming update")
+	}
+	call.Status = "complete"
+	collect(call)
+	cp := chat.usageSnapshot()
+	resumed := &chatInput{usage: cp}
+	collect = resumed.turnUsageSink(nil)
+	collect(UsageCall{Status: "complete", Models: []ModelTokens{{Tokens: &TokenCounts{InputTokens: 2, TotalTokens: 3}}}})
+	if got := resumed.usageSnapshot(); got.TotalTokens != 13 || got.CachedInputTokens != nil || cp.TotalTokens != 10 {
+		t.Fatalf("incomplete cache data or mutated checkpoint: %+v, %+v", got, cp)
+	}
+}
+
+func TestPiCacheReadPresence(t *testing.T) {
+	for _, test := range []struct {
+		wire string
+		want int64
+	}{
+		{`{"usage":{"input":10,"output":2}}`, -1},
+		{`{"usage":{"input":10,"output":2,"cacheRead":0}}`, 0},
+		{`{"usage":{"input":6,"output":2,"cacheRead":4}}`, 4},
+	} {
+		var event piEvent
+		if err := json.Unmarshal([]byte(test.wire), &event); err != nil {
+			t.Fatal(err)
+		}
+		got := event.tokens()
+		if got.TotalTokens != 12 || (got.CachedInputTokens == nil) != (test.want == -1) ||
+			(got.CachedInputTokens != nil && *got.CachedInputTokens != test.want) {
+			t.Fatal(test.wire, got)
+		}
+	}
+}
+
+func TestTurnUsageResumesLegacyCheckpoints(t *testing.T) {
+	fresh := piCheckpoint{CanContinue: true}
+	fresh.captureUsage(&chatInput{})
+	for _, tc := range []struct {
+		name, raw string
+		want      int64
+	}{
+		{"before tracking", `{"canContinue":true}`, 0},
+		{"recorded totals", `{"usage":{"inputTokens":100,"outputTokens":20,"totalTokens":120}}`, 240},
+		{"before first call", jsonText(fresh), 120},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var checkpoint piCheckpoint
+			if err := json.Unmarshal([]byte(tc.raw), &checkpoint); err != nil {
+				t.Fatal(err)
+			}
+			chat := &chatInput{}
+			checkpoint.restoreUsage(chat)
+			chat.turnUsageSink(nil)(UsageCall{Status: "complete", Models: []ModelTokens{{Tokens: &TokenCounts{InputTokens: 100, OutputTokens: 20, TotalTokens: 120}}}})
+			got := chat.usageSnapshot()
+			if tc.want == 0 {
+				if got != nil {
+					t.Fatalf("partial usage after resuming a legacy checkpoint: %+v", got)
+				}
+			} else if got == nil || got.TotalTokens != tc.want {
+				t.Fatalf("restored usage = %+v, want %d tokens", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTurnUsageHidesPartialTotals(t *testing.T) {
+	known := UsageCall{Status: "complete", Models: []ModelTokens{{Tokens: &TokenCounts{InputTokens: 100, OutputTokens: 20, TotalTokens: 120, CachedInputTokens: tokenCount(50)}}}}
+	unknown := UsageCall{Status: "complete", Models: []ModelTokens{{Model: "no-metrics"}}}
+	for _, calls := range [][]UsageCall{{known, unknown}, {unknown, known}} {
+		chat := &chatInput{}
+		for _, call := range calls {
+			chat.turnUsageSink(nil)(call)
+		}
+		if got := chat.usageSnapshot(); got != nil {
+			t.Fatalf("partial totals shown as a whole turn: %+v", got)
+		}
+		cp := piCheckpoint{}
+		cp.captureUsage(chat)
+		var decoded piCheckpoint
+		if err := json.Unmarshal([]byte(jsonText(cp)), &decoded); err != nil {
+			t.Fatal(err)
+		}
+		resumed := &chatInput{}
+		decoded.restoreUsage(resumed)
+		resumed.turnUsageSink(nil)(known)
+		if resumed.usageSnapshot() != nil {
+			t.Fatal("a continued turn lost its incomplete usage flag")
+		}
 	}
 }

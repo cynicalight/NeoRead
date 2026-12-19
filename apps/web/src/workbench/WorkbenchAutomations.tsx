@@ -51,7 +51,6 @@ import {
 } from "@neoread/ui/components/tabs";
 import { libraryModes } from "../LibraryModeSwitcher";
 import { providerLabel } from "../ProviderIdentity";
-import { SearchInput } from "../SearchInput";
 import { ArtifactLink, DeliveryError } from "./WorkbenchArtifacts";
 import { t, locale } from "../i18n";
 import { WorkbenchAutomationEditor } from "./WorkbenchAutomationEditor";
@@ -162,25 +161,25 @@ export function WorkbenchAutomations({
   const [filter, setFilter] = useState<
     "enabled" | "paused" | "history" | "all"
   >(() => (selectedId ? "all" : "enabled"));
-  const [search, setSearch] = useState("");
-  const searchInput = useRef<HTMLInputElement>(null);
+  const filterTabs = useRef<HTMLDivElement>(null);
   const selectedRow = useRef<HTMLButtonElement>(null);
   const catalogId = useId();
-  const query = search.trim().toLowerCase();
   const visible = items?.filter(
     (item) =>
       (filter === "all" ||
         (filter === "history"
           ? item.status === "ended" || item.status === "deleted"
-          : item.status === filter)) &&
-      (!query || item.name.toLowerCase().includes(query)),
+          : item.status === filter)),
   );
   const selected = items?.find((item) => item.id === selectedId);
   const closeDetail = () => {
     const row = selectedRow.current;
     onSelect();
     requestAnimationFrame(() => {
-      (row?.isConnected ? row : searchInput.current)?.focus();
+      (row?.isConnected
+        ? row
+        : filterTabs.current?.querySelector<HTMLElement>("[aria-selected=true]")
+      )?.focus();
     });
   };
   return (
@@ -197,33 +196,19 @@ export function WorkbenchAutomations({
               {t("新建任务")}
             </Button>
           </header>
-          <div
-            className="workbench-catalog-filters"
-            role="group"
-            aria-label={t("筛选自动化任务")}
+          <Tabs
+            className="workbench-catalog-tabs"
+            value={filter}
+            onValueChange={(value: typeof filter) => setFilter(value)}
           >
-            {filters().map(([id, label]) => (
-              <Button
-                key={id}
-                size="sm"
-                variant={filter === id ? "secondary" : "ghost"}
-                className="rounded-full"
-                aria-pressed={filter === id}
-                onClick={() => setFilter(id)}
-              >
-                {label}
-              </Button>
-            ))}
-          </div>
-          <SearchInput
-            ref={searchInput}
-            aria-label={t("搜索任务")}
-            placeholder={t("搜索任务")}
-            icon
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            onClear={() => setSearch("")}
-          />
+            <TabsList ref={filterTabs} aria-label={t("筛选自动化任务")}>
+              {filters().map(([id, label]) => (
+                <TabsTrigger key={id} value={id}>
+                  {label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
           {error && <DeliveryError error={error} retry={refresh} />}
           {!items && !error && <p role="status">{t("正在加载自动化任务…")}</p>}
           {items && !selected && selectedId && !createPanel && (
@@ -237,9 +222,7 @@ export function WorkbenchAutomations({
               <p role="status">
                 {!items?.length
                   ? t("暂无自动化任务")
-                  : query
-                    ? t("没有找到匹配的任务")
-                    : t("没有符合筛选条件的任务")}
+                  : t("没有符合筛选条件的任务")}
               </p>
               {!items?.length && (
                 <Button size="sm" variant="outline" onClick={onCreate}>
@@ -375,11 +358,8 @@ function AutomationDetail({
   const sessionUnavailable =
     boundSessionId &&
     sessions &&
-    (boundSession?.archived
-      ? t("专用会话已归档，请先取消归档。")
-      : !boundSession
-        ? t("专用会话已不存在，任务不会改用其他会话。")
-        : undefined);
+    !boundSession &&
+    t("专用会话已不存在，任务不会改用其他会话。");
   const activeRun = last?.status === "queued" || last?.status === "running";
   const runArtifacts = useMemo(() => {
     const byRun = new Map<string, WorkbenchArtifact[]>();

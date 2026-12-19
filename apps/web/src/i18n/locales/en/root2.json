@@ -36,7 +36,7 @@
   "官网": "Website",
   "正在检查更新…": "Checking for updates…",
   "检查更新": "Check for updates",
-  "搜索书库与设置，或打开常用操作。": "Search your library and settings, or open common actions.",
+  "搜索书库、会话与设置，或打开常用操作。": "Search your library, sessions and settings, or open common actions.",
   "搜索标题、作者、标签、设置…": "Search titles, authors, tags, settings…",
   "已加入 PATH，新打开的终端可以运行 reader。": "Added to PATH. Newly opened terminals can run reader.",
   "在终端运行 <code>reader</code>，让 Claude Code、Codex 等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。": "Run <code>reader</code> in a terminal to let tools like Claude Code and Codex search, read, and import documents in your library. NeoRead must stay open.",
@@ -157,6 +157,7 @@
   "{{error}}。关闭后重新打开可重试。": "{{error}}. Close and reopen to retry.",
   "暂无可用模型": "No models available",
   "思考强度": "Reasoning effort",
+  "思考强度：{{effort}}": "Reasoning effort: {{effort}}",
   "没有符合原文顺序的上级目录": "No parent entry fits the original order",
   "目录与书签": "Outline and bookmarks",
   "暂无目录": "No outline",
@@ -306,6 +307,7 @@
   "无法转换这张矢量图": "Couldn't convert this vector image",
   "查看附件：{{name}}": "View attachment: {{name}}",
   "移除附件：{{name}}": "Remove attachment: {{name}}",
+  "用默认应用打开：{{name}}": "Open with default app: {{name}}",
   "跳转 PDF 页码": "Go to PDF page",
   "请输入 1 到 {{total}} 之间的页码": "Enter a page number between 1 and {{total}}",
   "关闭会丢弃未发送的内容和未保存的批注，已保存的记录不会受影响。": "Closing discards unsent text and unsaved annotations. Saved records are not affected.",
@@ -328,5 +330,6 @@
   "{{count}} 个结果_one": "{{count}} result",
   "{{count}} 个结果_other": "{{count}} results",
   "加入对话": "Add to chat",
-  "划词翻译": "Translate selection"
+  "划词翻译": "Translate selection",
+  "切换侧栏（{{shortcut}}）": "Toggle sidebar ({{shortcut}})"
 }

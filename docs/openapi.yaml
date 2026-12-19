@@ -4926,6 +4926,12 @@
                       { "type": "array", "items": { "type": "string" } },
                     "description": "EPUB chapter hrefs. When provided, only these chapters are parsed and their translations subscribed to.",
                   },
+                  {
+                    "in": "query",
+                    "name": "preview",
+                    "schema": { "type": "integer", "enum": [1] },
+                    "description": "Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Discard previews on disconnect; active ones replay separately after the snapshot.",
+                  },
                 ],
               "responses":
                 {
@@ -6618,6 +6624,7 @@
                                       "description": "Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients.",
                                     },
                                   "prompt": { "type": "string" },
+                                  "approvalPolicy":{"type":"string","enum":["each"]},
                                   "skill":
                                     {
                                       "type": "string",
@@ -6772,6 +6779,76 @@
           }
         }
       },
+      "/api/documents/{id}/chat-sessions/{session}/runs/{run}/approvals/{approval}": {
+        "post": {
+          "summary": "Resolve one pending tool request in this run",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "session",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "run",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "approval",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "decision"
+                  ],
+                  "properties": {
+                    "decision": {
+                      "type": "string",
+                      "enum": [
+                        "approve",
+                        "deny",
+                        "cancel"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Accepted once"
+            },
+            "409": {
+              "description": "Expired or wrong session"
+            }
+          }
+        }
+      },
       "/api/documents/{id}/chat-sessions/{session}/runs/{run}/events":
         {
           "get":
@@ -6779,6 +6856,8 @@
               "summary": "Replay and subscribe to a run; disconnecting never cancels it",
               "parameters":
                 [
+            {"in":"query","name":"items","schema":{"type":"integer","enum":[1]}},
+            {"in":"query","name":"after","schema":{"type":"integer","minimum":0}},
                   {
                     "in": "path",
                     "name": "id",
@@ -7442,7 +7521,7 @@
               }
             },
             "409": {
-              "description": "Workspace is the default or still has a session bound to it, including archived and document sessions",
+              "description": "Workspace is the default or still has a session bound to it, including document sessions",
               "content": {
                 "application/json": {
                   "schema": {
@@ -7464,7 +7543,7 @@
           }
         }
       },
-      "/api/chat-workspaces/{workspace}/archive-sessions": {
+      "/api/chat-workspaces/{workspace}/sessions": {
         "parameters": [
           {
             "name": "workspace",
@@ -7475,20 +7554,21 @@
             }
           }
         ],
-        "post": {
-          "summary": "Archive all unarchived document-free sessions in a workspace, including sessions without a directory for the default workspace",
+        "delete": {
+          "summary": "Permanently delete all document-free sessions in a workspace, including sessions without a directory for the default workspace",
+          "description": "Transcripts, runs and provider conversations are removed. Usage records, automation history and published outputs stay.",
           "responses": {
             "200": {
-              "description": "Number of sessions newly archived",
+              "description": "Number of sessions deleted",
               "content": {
                 "application/json": {
                   "schema": {
                     "type": "object",
                     "required": [
-                      "archived"
+                      "deleted"
                     ],
                     "properties": {
-                      "archived": {
+                      "deleted": {
                         "type": "integer",
                         "minimum": 0
                       }
@@ -7508,7 +7588,7 @@
               }
             },
             "409": {
-              "description": "An unarchived session is running or reserved; no sessions archived",
+              "description": "A session in the workspace is running or reserved; nothing deleted",
               "content": {
                 "application/json": {
                   "schema": {
@@ -7645,6 +7725,59 @@
                 "application/json": {
                   "schema": {
                     "$ref": "#/components/schemas/DocumentChatSession"
+                  }
+                }
+              }
+            },
+            "default": {
+              "description": "Error",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "delete": {
+          "summary": "Permanently delete an idle document-free session with its transcript, runs and provider conversations",
+          "responses": {
+            "200": {
+              "description": "Deleted",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "required": [
+                      "ok"
+                    ],
+                    "properties": {
+                      "ok": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "Session not found",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "The session is running or reserved",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
                   }
                 }
               }
@@ -7836,6 +7969,7 @@
                         "api"
                       ]
                     },
+                    "approvalPolicy": {"type":"string","enum":["each"]},
                     "prompt": {
                       "type": "string"
                     },
@@ -7899,10 +8033,74 @@
           }
         }
       },
+      "/api/chat-sessions/{session}/runs/{run}/approvals/{approval}": {
+        "post": {
+          "summary": "Resolve one pending tool request in this run",
+          "parameters": [
+            {
+              "name": "session",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "run",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "approval",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "decision"
+                  ],
+                  "properties": {
+                    "decision": {
+                      "type": "string",
+                      "enum": [
+                        "approve",
+                        "deny",
+                        "cancel"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Accepted once"
+            },
+            "409": {
+              "description": "Expired or wrong session"
+            }
+          }
+        }
+      },
       "/api/chat-sessions/{session}/runs/{run}/events": {
         "get": {
           "summary": "Replay and subscribe to a document-free run; disconnecting never cancels it",
           "parameters": [
+            {"in":"query","name":"items","schema":{"type":"integer","enum":[1]}},
+            {"in":"query","name":"after","schema":{"type":"integer","minimum":0}},
             {
               "in": "path",
               "name": "session",
@@ -8736,6 +8934,10 @@
               },
               "workPermission": {
                 "$ref": "#/components/schemas/WorkPermission"
+              },
+              "trustedDirectory": {
+                "type": "string",
+                "description": "Canonical directory confirmed by the user for workspace-native or full-access."
               },
               "workspaceId": {
                 "type": "string",
@@ -9769,6 +9971,7 @@
               "type": "object",
               "properties":
                 {
+                  "usage": { "$ref": "#/components/schemas/TokenCounts" },
                   "workbenchReportDraft": {
                     "type": "object",
                     "description": "Standalone report submitted by a completed Workbench turn, separate from the chat reply.",
@@ -11233,6 +11436,7 @@
                   "sessionId": { "type": "string" },
                   "documentId": { "type": "string" },
                   "userMessageId": { "type": "string" },
+                  "approvalPolicy": {"type":"string","enum":["each"]},
                   "provider": { "type": "string" },
                   "status":
                     {
@@ -11263,7 +11467,7 @@
                   "isDefault": { "type": "boolean" },
                 },
             },
-          "WorkPermission": { "enum": ["read-only", "workspace-write", "full-access"] },
+          "WorkPermission": { "enum": ["read-only", "workspace-write", "workspace-native", "full-access"] },
           "UpdateDocumentChatSession":
             {
               "type": "object",
@@ -11274,6 +11478,10 @@
                   "provider": { "enum": ["api", "codex", "claude", "kimi"] },
                   "mode": { "enum": ["chat", "work"] },
                   "workPermission": { "$ref": "#/components/schemas/WorkPermission" },
+                  "trustedDirectory": {
+                    "type": "string",
+                    "description": "Canonical directory confirmed by the user for workspace-native or full-access."
+                  },
                   "workspaceId":
                     {
                       "type": "string",

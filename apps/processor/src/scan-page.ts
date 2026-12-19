@@ -1,5 +1,6 @@
-import type { PDFOperatorList } from "pdfjs-dist/types/src/display/api";
+import type { PDFDocumentProxy } from "pdfjs-dist/types/src/display/api";
 import { intersection, type Region, type TextSpan } from "./layout";
+import { extractTextSpans } from "./text";
 
 const body = [
   "text",
@@ -28,47 +29,54 @@ export function missingScanText(regions: Region[], native: TextSpan[]) {
   );
 }
 
-// Track absolute painted area in PDF user space. Image XObjects paint a unit
-// square; the determinant includes page/form transforms, including rotation.
-export function hasScanImage(
-  ops: Pick<PDFOperatorList, "fnArray" | "argsArray">,
-  codes: {
-    save: number;
-    restore: number;
-    transform: number;
-    paintFormXObjectBegin: number;
-    paintFormXObjectEnd: number;
-    paintImageXObject: number;
-    paintInlineImageXObject: number;
-    paintImageMaskXObject: number;
-  },
-  pageArea: number,
-) {
-  let area = 1,
-    painted = 0;
-  const stack: number[] = [];
-  for (let i = 0; i < ops.fnArray.length; i++) {
-    const op = ops.fnArray[i],
-      args = ops.argsArray[i];
-    if (op === codes.save) stack.push(area);
-    else if (op === codes.restore || op === codes.paintFormXObjectEnd)
-      area = stack.pop() ?? 1;
-    else if (op === codes.transform)
-      area *= Math.abs(args[0] * args[3] - args[1] * args[2]);
-    else if (op === codes.paintFormXObjectBegin) {
-      stack.push(area);
-      const m = args[0];
-      if (m) area *= Math.abs(m[0] * m[3] - m[1] * m[2]);
-    } else if (
-      op === codes.paintImageXObject ||
-      op === codes.paintInlineImageXObject ||
-      op === codes.paintImageMaskXObject
-    ) {
-      painted += area;
-      if (painted >= pageArea * 0.35) return true;
-    }
+// A page has body text when PDF.js finds at least a few lines' worth of
+// letters and digits on it. Text drawn as vector outlines or as an image has
+// none; a selectable page number, running header or download stamp around a
+// scanned body is too short to count.
+const bodyCharacters = 200;
+export function hasBodyText(native: TextSpan[]) {
+  let count = 0;
+  for (const span of native) {
+    count += span.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+    if (count >= bodyCharacters) return true;
   }
   return false;
+}
+
+// A scan is a property of the whole document: most of its pages have no body
+// text. Painted images are no evidence either way, because outlined text is
+// drawn with paths, and a text paper may still have a few figure-only pages.
+const scanShare = 0.8;
+export function scannedDocument(textless: number, total: number) {
+  return total > 0 && textless >= scanShare * total;
+}
+
+// Lists the pages in [from, to] without body text, reading only text. It
+// stops as soon as the verdict is settled: a text document costs about a
+// fifth of its pages, a scan about four fifths. Parsing checks each page
+// again, so the list may end early.
+export async function textlessPages(
+  pdf: Pick<PDFDocumentProxy, "getPage">,
+  from: number,
+  to: number,
+  onPage?: (page: number) => void,
+) {
+  const pages: number[] = [];
+  const total = to - from + 1;
+  for (let number = from; number <= to; number++) {
+    onPage?.(number);
+    const page = await pdf.getPage(number);
+    if (!hasBodyText(await extractTextSpans(page))) pages.push(number);
+    page.cleanup();
+    // Already a scan, or one no longer possible even if every remaining
+    // page were textless.
+    if (
+      scannedDocument(pages.length, total) ||
+      !scannedDocument(pages.length + to - number, total)
+    )
+      break;
+  }
+  return pages;
 }
 
 // Match an entire OCR line, not a substring: a selectable page number or
@@ -95,7 +103,8 @@ export function addScanText(native: TextSpan[], ocr: TextSpan[]) {
     for (const span of nativeLines) {
       if (span.bounds.x >= line.bounds.x + line.bounds.width) break;
       if (
-        intersection(span.bounds, line.bounds) <= 0.5 * Math.min(span.area, area)
+        intersection(span.bounds, line.bounds) <=
+        0.5 * Math.min(span.area, area)
       )
         continue;
       // PDF.js may split the native header across multiple text items.

@@ -273,25 +273,14 @@ func TestTranslationTruncatedBatchRetainsRowsAndRetriesOnlyMissing(t *testing.T)
 	}))
 	defer provider.Close()
 	configureTranslationTest(t, s, provider.URL)
+	instantTranslationRetries(t)
 	if err := s.settleTranslations(context.Background(), &p, m); err != nil {
 		t.Fatalf("individual failure interrupted processing: %v", err)
 	}
+	// The disconnect is retried automatically for the unfinished row only.
 	items, _ := s.translations("doc", m)
-	if items[0].Status != "complete" || items[1].Status != "failed" {
-		t.Fatalf("partial progress lost: %+v", items)
-	}
-	p.Status = "failed"
-	_ = s.Store.saveProcessing(p)
-	if res := request(t, s, "POST", "/api/documents/doc/translations", strings.NewReader(`{"blockId":"p1-b2"}`)); res.Code != 202 {
-		t.Fatal(res.Body.String())
-	}
-	configureTranslationTest(t, s, provider.URL)
-	if err := s.settleTranslations(context.Background(), &p, m); err != nil {
-		t.Fatal(err)
-	}
-	items, _ = s.translations("doc", m)
 	if calls.Load() != 2 || items[0].Status != "complete" || items[1].Status != "complete" {
-		t.Fatal("resume failed")
+		t.Fatalf("truncated row not retried: calls=%d %+v", calls.Load(), items)
 	}
 }
 func TestTranslateBatchUsesBatchDeadline(t *testing.T) {
@@ -429,11 +418,12 @@ func TestTranslationAsksOnceMoreForParagraphsTheModelSkipped(t *testing.T) {
 		t.Fatal("recorded a failure for a recovered batch")
 	}
 }
-func TestTranslationFailureNamesTheCauseAndKeepsTheOutput(t *testing.T) {
+func TestTranslationFailureNamesTheCauseWithoutSavingOutput(t *testing.T) {
 	s, p, m := translationFixture(t)
+	const malformed = "not json at all"
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		batch := readTranslationInput(t, r).Batch
-		text := "not json at all\n"
+		text := malformed + "\n"
 		if len(batch.Paragraphs) == 2 {
 			text = translationParagraphLine(batch.Paragraphs[0])
 		}
@@ -444,24 +434,37 @@ func TestTranslationFailureNamesTheCauseAndKeepsTheOutput(t *testing.T) {
 	if err := s.settleTranslations(context.Background(), &p, m); err != nil {
 		t.Fatalf("individual failure interrupted processing: %v", err)
 	}
-	items, _ := s.translations("doc", m)
-	want := "补译后仍未完成：模型只返回了 0/1 段，另有 1 行无法解析（第 1 行不是合法的 JSON"
-	if items[0].Status != "complete" || items[1].Status != "failed" || !strings.HasPrefix(items[1].Error, want) {
-		t.Fatalf("failure cause not recorded: %+v", items[1])
+	items, err := s.translations("doc", m)
+	if err != nil || len(items) != 2 {
+		t.Fatalf("read translations: %v, got %d items", err, len(items))
+	}
+	want := "补译后仍未完成：模型只返回了 0/1 段，另有 1 行无法解析（第 1 行不是合法的 JSON，请重试此段）"
+	if items[0].Status != "complete" || items[1].Status != "failed" || items[1].Error != want {
+		t.Fatalf("failure cause not recorded: %q", items[1].Error)
 	}
 	dir := filepath.Join(s.Store.Root, "cache", "doc", "translation-failures")
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("diagnostic not written: %v %v", entries, err)
 	}
-	data, _ := os.ReadFile(filepath.Join(dir, entries[0].Name()))
-	cut := strings.Index(string(data), "--- raw output ---")
-	if cut < 0 || !strings.Contains(string(data)[:cut], "=== attempt 2:") {
-		t.Fatal("trusted retry statistics must precede all model output")
+	data, err := os.ReadFile(filepath.Join(dir, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, part := range []string{"batch: p1-b1…p1-b2 (2 paragraphs)", "failed p1-b2: " + want, "=== attempt 2: 1 paragraphs requested, 0 saved, 1 output lines, 1 unparsable", "not json at all"} {
-		if !strings.Contains(string(data), part) {
-			t.Fatalf("diagnostic misses %q:\n%s", part, data)
+	report := string(data)
+	for _, part := range []string{
+		"batch: p1-b1…p1-b2 (2 paragraphs)",
+		"failed p1-b2: " + want,
+		"=== attempt 1: 2 paragraphs requested, 1 saved, 1 output lines, 0 unparsable",
+		"=== attempt 2: 1 paragraphs requested, 0 saved, 1 output lines, 1 unparsable",
+	} {
+		if !strings.Contains(report, part) {
+			t.Errorf("diagnostic misses %q", part)
+		}
+	}
+	for _, private := range []string{"--- raw output ---", malformed, m.Blocks[0].Text, m.Blocks[1].Text, "译文。"} {
+		if strings.Contains(report, private) {
+			t.Fatal("diagnostic contains raw input or model output")
 		}
 	}
 	// Only the most recent diagnostics are kept.

@@ -4580,6 +4580,8 @@ export interface paths {
                 query?: {
                     /** @description EPUB chapter hrefs. When provided, only these chapters are parsed and their translations subscribed to. */
                     href?: string[];
+                    /** @description Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Discard previews on disconnect; active ones replay separately after the snapshot. */
+                    preview?: 1;
                 };
                 header?: never;
                 path: {
@@ -6087,6 +6089,8 @@ export interface paths {
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
                         prompt: string;
+                        /** @enum {string} */
+                        approvalPolicy?: "each";
                         /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
                         skill?: string;
                         context: string;
@@ -6246,6 +6250,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/chat-sessions/{session}/runs/{run}/approvals/{approval}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve one pending tool request in this run */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    session: string;
+                    run: string;
+                    approval: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        decision: "approve" | "deny" | "cancel";
+                    };
+                };
+            };
+            responses: {
+                /** @description Accepted once */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Expired or wrong session */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/chat-sessions/{session}/runs/{run}/events": {
         parameters: {
             query?: never;
@@ -6256,7 +6313,10 @@ export interface paths {
         /** Replay and subscribe to a run; disconnecting never cancels it */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    items?: 1;
+                    after?: number;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -6970,7 +7030,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description Workspace is the default or still has a session bound to it, including archived and document sessions */
+                /** @description Workspace is the default or still has a session bound to it, including document sessions */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -7051,7 +7111,7 @@ export interface paths {
         };
         trace?: never;
     };
-    "/api/chat-workspaces/{workspace}/archive-sessions": {
+    "/api/chat-workspaces/{workspace}/sessions": {
         parameters: {
             query?: never;
             header?: never;
@@ -7062,8 +7122,12 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Archive all unarchived document-free sessions in a workspace, including sessions without a directory for the default workspace */
-        post: {
+        post?: never;
+        /**
+         * Permanently delete all document-free sessions in a workspace, including sessions without a directory for the default workspace
+         * @description Transcripts, runs and provider conversations are removed. Usage records, automation history and published outputs stay.
+         */
+        delete: {
             parameters: {
                 query?: never;
                 header?: never;
@@ -7074,14 +7138,14 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Number of sessions newly archived */
+                /** @description Number of sessions deleted */
                 200: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
-                            archived: number;
+                            deleted: number;
                         };
                     };
                 };
@@ -7094,7 +7158,7 @@ export interface paths {
                         "application/json": components["schemas"]["Error"];
                     };
                 };
-                /** @description An unarchived session is running or reserved; no sessions archived */
+                /** @description A session in the workspace is running or reserved; nothing deleted */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -7114,7 +7178,6 @@ export interface paths {
                 };
             };
         };
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -7228,7 +7291,58 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /** Permanently delete an idle document-free session with its transcript, runs and provider conversations */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Deleted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            ok: boolean;
+                        };
+                    };
+                };
+                /** @description Session not found */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description The session is running or reserved */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                default: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         /** Rename or organize a document-free session, or change its backend, workspace or permission while idle */
@@ -7462,6 +7576,8 @@ export interface paths {
                     "application/json": {
                         /** @enum {unknown} */
                         provider: "codex" | "claude" | "kimi" | "api";
+                        /** @enum {string} */
+                        approvalPolicy?: "each";
                         prompt: string;
                         /**
                          * @description Document-free runs require empty reader context.
@@ -7508,6 +7624,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat-sessions/{session}/runs/{run}/approvals/{approval}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve one pending tool request in this run */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                    run: string;
+                    approval: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        decision: "approve" | "deny" | "cancel";
+                    };
+                };
+            };
+            responses: {
+                /** @description Accepted once */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Expired or wrong session */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat-sessions/{session}/runs/{run}/events": {
         parameters: {
             query?: never;
@@ -7518,7 +7686,10 @@ export interface paths {
         /** Replay and subscribe to a document-free run; disconnecting never cancels it */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    items?: 1;
+                    after?: number;
+                };
                 header?: never;
                 path: {
                     session: string;
@@ -7882,6 +8053,8 @@ export interface components {
             /** @enum {unknown} */
             provider?: "api" | "codex" | "claude" | "kimi";
             workPermission?: components["schemas"]["WorkPermission"];
+            /** @description Canonical directory confirmed by the user for workspace-native or full-access. */
+            trustedDirectory?: string;
             /** @description Select a registered workspace. */
             workspaceId?: string;
             /** @description An existing absolute directory selected by a native picker. Registers and selects it. */
@@ -8258,6 +8431,7 @@ export interface components {
             overwrite: boolean;
         };
         Message: {
+            usage?: components["schemas"]["TokenCounts"];
             /** @description Standalone report submitted by a completed Workbench turn, separate from the chat reply. */
             workbenchReportDraft?: {
                 title: string;
@@ -8879,6 +9053,8 @@ export interface components {
             sessionId: string;
             documentId: string;
             userMessageId: string;
+            /** @enum {string} */
+            approvalPolicy?: "each";
             provider: string;
             /** @enum {unknown} */
             status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -8895,7 +9071,7 @@ export interface components {
             isDefault: boolean;
         };
         /** @enum {unknown} */
-        WorkPermission: "read-only" | "workspace-write" | "full-access";
+        WorkPermission: "read-only" | "workspace-write" | "workspace-native" | "full-access";
         UpdateDocumentChatSession: {
             title?: string;
             /** @enum {unknown} */
@@ -8903,6 +9079,8 @@ export interface components {
             /** @enum {unknown} */
             mode?: "chat" | "work";
             workPermission?: components["schemas"]["WorkPermission"];
+            /** @description Canonical directory confirmed by the user for workspace-native or full-access. */
+            trustedDirectory?: string;
             /** @description Select a registered workspace. Work without a workspace ID or directory initializes or reuses the default. */
             workspaceId?: string;
             /** @description An existing absolute directory selected by a native picker. Registers and selects it in Work mode. */

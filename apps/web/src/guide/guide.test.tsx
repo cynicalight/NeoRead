@@ -187,8 +187,14 @@ describe("English guide", () => {
 describe("guide host", () => {
   let root: Root;
   let host: HTMLDivElement;
+  const getAnimations = Element.prototype.getAnimations;
+  afterEach(() => {
+    Element.prototype.getAnimations = getAnimations;
+  });
   beforeEach(() => {
     vi.clearAllMocks();
+    // jsdom has no Web Animations API; the release notes ScrollArea calls it.
+    Element.prototype.getAnimations = () => [];
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal(
       "ResizeObserver",

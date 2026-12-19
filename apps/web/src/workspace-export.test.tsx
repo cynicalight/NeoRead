@@ -1,7 +1,14 @@
 // @vitest-environment jsdom
 import { act, type ReactNode, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import {
   defaultTheme,
   selectionTools,
@@ -16,6 +23,7 @@ import { api, watchChatRun } from "@neoread/api";
 import { Workspace } from "./Workspace";
 import { paper } from "./papers/fixtures";
 import { useReaderStore } from "./store";
+import { useAnnotationTool } from "./annotation-tool";
 import type { ResizablePanelGroup } from "@neoread/ui/components/resizable";
 import type { PDFReadingView } from "./translation/PDFReadingView";
 import { scheduleProgress } from "./progress";
@@ -843,4 +851,219 @@ it("appends answers asked from a saved annotation to its note", async () => {
   expect(button("from-deleted-answer")?.getAttribute("aria-label")).toBe(
     "查看批注",
   );
+});
+
+it("marks pointer selections with the chosen annotation tool without the selection toolbar", async () => {
+  useAnnotationTool.getState().setTool("select");
+  onTestFinished(() => useAnnotationTool.getState().setTool("select"));
+  const toolDoc = paper({ id: "annotation-tool-doc" });
+  const pending: (() => void)[] = [];
+  vi.mocked(api.annotate).mockImplementation(
+    (_id, input) =>
+      new Promise((resolve) =>
+        pending.push(() =>
+          resolve({
+            ...input,
+            id: `mark-${pending.length}`,
+            documentId: toolDoc.id,
+            createdAt: "now",
+          }),
+        ),
+      ),
+  );
+  await act(async () => render(0, defaultTheme, toolDoc));
+  const clearSelection = vi.fn();
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection,
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  const tool = (label: string) =>
+    host.querySelector<HTMLButtonElement>(
+      `[role="toolbar"][aria-label="标注工具"] [aria-label="${label}"]`,
+    )!;
+  const selectionBar = () =>
+    host.querySelector('[role="toolbar"][aria-label="选中文字操作"]');
+  const selected = (text: string, page: number): ReaderSelection => ({
+    text,
+    anchor: { x: 10, top: 10, bottom: 20 },
+    location: { type: "pdf", page, quote: text },
+  });
+  const pointer = () => {
+    window.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true }));
+  };
+  expect(tool("选择").getAttribute("aria-pressed")).toBe("true");
+  await act(async () => tool("高亮").click());
+  expect(tool("高亮").getAttribute("aria-pressed")).toBe("true");
+
+  // Two quick drags both save, one after the other; a repeated report of
+  // the same drag does not save twice, and a word widened to its sentence by
+  // a double click saves the sentence.
+  pointer();
+  await act(async () => panels.reader!.events.selection(selected("one", 1)));
+  await act(async () => panels.reader!.events.selection(selected("one", 1)));
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(1));
+  pointer();
+  await act(async () => {
+    panels.reader!.events.selection(selected("tw", 2));
+    panels.reader!.events.selection(selected("two", 2));
+  });
+  expect(selectionBar()).toBeNull();
+  await vi.waitFor(() => expect(clearSelection).toHaveBeenCalledTimes(2));
+  expect(api.annotate).toHaveBeenCalledTimes(1);
+  await act(async () => pending[0]?.());
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(2));
+  await act(async () => pending[1]?.());
+  // A new drag over the same passage, here to underline it, saves again.
+  await act(async () => tool("下划线").click());
+  pointer();
+  await act(async () => panels.reader!.events.selection(selected("one", 1)));
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(3));
+  await act(async () => pending[2]?.());
+  expect(vi.mocked(api.annotate).mock.calls.map(([, input]) => input)).toEqual([
+    expect.objectContaining({ kind: "highlight", quote: "one" }),
+    expect.objectContaining({ kind: "highlight", quote: "two" }),
+    expect.objectContaining({ kind: "underline", quote: "one" }),
+  ]);
+
+  // A keyboard selection waits for Enter instead of saving at each step.
+  window.dispatchEvent(
+    new KeyboardEvent("keydown", { key: "ArrowRight", shiftKey: true }),
+  );
+  await act(async () => panels.reader!.events.selection(selected("three", 3)));
+  expect(api.annotate).toHaveBeenCalledTimes(3);
+  expect(selectionBar()).toBeNull();
+  await act(async () =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })),
+  );
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(4));
+  await act(async () => pending[3]?.());
+
+  // Escape returns to selecting, where a drag offers the selection toolbar.
+  await act(async () =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+  );
+  expect(tool("选择").getAttribute("aria-pressed")).toBe("true");
+  pointer();
+  await act(async () => panels.reader!.events.selection(selected("four", 4)));
+  expect(selectionBar()).not.toBeNull();
+  expect(api.annotate).toHaveBeenCalledTimes(4);
+});
+
+it("keeps the failed side of a tool selection for a retry with Enter", async () => {
+  useAnnotationTool.getState().setTool("highlight");
+  onTestFinished(() => useAnnotationTool.getState().setTool("select"));
+  const toolDoc = paper({ id: "annotation-tool-retry-doc" });
+  const saved = (input: object, id: string) => ({
+    ...(input as Annotation),
+    id,
+    documentId: toolDoc.id,
+    createdAt: "now",
+  });
+  vi.mocked(api.annotate)
+    .mockImplementationOnce(async (_id, input) => saved(input, "source"))
+    .mockRejectedValueOnce(new Error("save failed"))
+    .mockImplementationOnce(async (_id, input) => saved(input, "retried"));
+  await act(async () => render(0, defaultTheme, toolDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  const side = (text: string, page: number) => ({
+    text,
+    location: { type: "pdf" as const, page, quote: text },
+  });
+  window.dispatchEvent(new MouseEvent("pointerdown"));
+  window.dispatchEvent(new MouseEvent("pointerup"));
+  await act(async () =>
+    panels.reader!.events.selection({
+      ...side("source", 1),
+      anchor: { x: 10, top: 10, bottom: 20 },
+      parts: [side("source", 1), side("translated", 1)],
+    }),
+  );
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(2));
+  await act(async () =>
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })),
+  );
+  await vi.waitFor(() => expect(api.annotate).toHaveBeenCalledTimes(3));
+  expect(vi.mocked(api.annotate).mock.calls[2]?.[1]).toEqual(
+    expect.objectContaining({ kind: "highlight", quote: "translated" }),
+  );
+});
+
+it("opens the note editor for a selection made with the note tool", async () => {
+  useAnnotationTool.getState().setTool("note");
+  onTestFinished(() => useAnnotationTool.getState().setTool("select"));
+  const toolDoc = paper({ id: "annotation-note-tool-doc" });
+  await act(async () => render(0, defaultTheme, toolDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  window.dispatchEvent(new MouseEvent("pointerup"));
+  await act(async () =>
+    panels.reader!.events.selection({
+      text: "noted",
+      anchor: { x: 10, top: 10, bottom: 20 },
+      location: { type: "pdf", page: 1, quote: "noted" },
+    }),
+  );
+  expect(api.annotate).not.toHaveBeenCalled();
+  expect(
+    host.querySelector('[role="toolbar"][aria-label="选中文字操作"]'),
+  ).toBeNull();
+  // The note editor loads lazily, which can take a while on a busy runner.
+  await vi.waitFor(
+    () =>
+      expect(document.querySelector('[aria-label="添加批注"]')).not.toBeNull(),
+    { timeout: 8000 },
+  );
+});
+
+it("hides the annotation tool bar on request and selects text as usual", async () => {
+  useAnnotationTool.getState().setTool("highlight");
+  onTestFinished(() => useAnnotationTool.getState().setTool("select"));
+  const toolDoc = paper({ id: "annotation-tool-hidden-doc" });
+  const theme = { ...defaultTheme, annotationToolbarShown: false };
+  useReaderStore.setState({ theme });
+  await act(async () => render(0, theme, toolDoc));
+  await act(async () =>
+    panels.reader!.onReady(
+      {
+        getLocation: () => undefined,
+        clearSelection: () => {},
+      } as unknown as ReaderAdapter,
+      [],
+    ),
+  );
+  expect(host.querySelector('[aria-label="标注工具"]')).toBeNull();
+  expect(useAnnotationTool.getState().tool).toBe("select");
+  window.dispatchEvent(new MouseEvent("pointerup"));
+  await act(async () =>
+    panels.reader!.events.selection({
+      text: "plain",
+      anchor: { x: 10, top: 10, bottom: 20 },
+      location: { type: "pdf", page: 1, quote: "plain" },
+    }),
+  );
+  expect(api.annotate).not.toHaveBeenCalled();
+  expect(
+    host.querySelector('[role="toolbar"][aria-label="选中文字操作"]'),
+  ).not.toBeNull();
 });

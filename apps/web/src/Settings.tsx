@@ -1312,6 +1312,22 @@ export function Settings({
                 </div>
               )}
             </section>
+            <section
+              id="settings-agent-token-usage"
+              data-settings-block
+              className="flex items-center justify-between gap-4"
+            >
+              <h3 id="agent-token-usage-label" className="text-sm font-medium">
+                {t("显示 Agent 回答消耗的 Token")}
+              </h3>
+              <Switch
+                aria-labelledby="agent-token-usage-label"
+                checked={theme.showAgentTokenUsage === true}
+                onCheckedChange={(checked) =>
+                  setTheme({ showAgentTokenUsage: checked })
+                }
+              />
+            </section>
             {config && (
               <div id="settings-web-search" data-settings-block>
                 <WebSearchSettings

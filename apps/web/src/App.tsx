@@ -11,10 +11,10 @@ import {
   ArrowUpRight,
   FileText,
   Loader2,
-  PanelLeft,
   Command,
   X,
   CirclePlus,
+  Hammer,
 } from "lucide-react";
 import { version } from "../../desktop/package.json";
 import { api, RequestError } from "@neoread/api";
@@ -52,12 +52,15 @@ import {
   documentTabsShown,
 } from "./store";
 import { TrashView } from "./TrashView";
+import { SidebarQuickFindButton } from "./SidebarQuickFindButton";
+import { SidebarToggleButton } from "./SidebarToggleButton";
 import { useCardZoom } from "./useCardZoom";
 import { PaperLibrary } from "./papers/PaperLibrary";
 import { LibrarySidebar } from "./LibrarySidebar";
 import { SidebarAppActions } from "./SidebarAppActions";
 import { LibrarySidebarResizer } from "./LibrarySidebarResizer";
 import { LibraryBatchButton } from "./LibraryBatchButton";
+import { LibraryWorkbenchButton } from "./LibraryWorkbenchButton";
 import { useBookUI, usePaperUI } from "./papers/state";
 import { CategoryDialog } from "./papers/CategoryDialog";
 import { createCategory } from "./papers/actions";
@@ -79,9 +82,10 @@ import {
   type SettingsTarget,
 } from "./settings-destinations";
 import { DocumentTabs, ReadingWorkspaces } from "./DocumentTabs";
-import { WorkbenchLauncher } from "./workbench/WorkbenchLauncher";
 import { WorkbenchActivityProvider } from "./workbench/WorkbenchActivity";
-import { WorkbenchMascot } from "./workbench/WorkbenchMascot";
+import { WorkbenchSessionResults } from "./workbench/WorkbenchQuickFind";
+import { WorkbenchQuickChat } from "./workbench/WorkbenchQuickChat";
+import { createWorkbenchComposerStore } from "./workbench/composer-store";
 import { flushProgress } from "./progress";
 import { refreshGPU, useGPUStore } from "./gpu";
 import { useProcessing } from "./ProcessingStatus";
@@ -93,6 +97,7 @@ import { applyDocumentTheme, useResolvedTheme } from "./appearance";
 import { LibraryFilterBar, LibraryTagFilters } from "./DocumentManagement";
 import { TagBoards } from "./TagBoards";
 import { LibraryDocuments } from "./LibraryDocuments";
+import { useScrollMemoryOn } from "./panel-memory";
 import { BookDetail, saveBookDetailWidth } from "./BookDetail";
 import { DetailSheet } from "./DetailSheet";
 import type { BookMenuActions } from "./BookMenu";
@@ -183,6 +188,12 @@ export function App() {
   const [libraryBody, setLibraryBody] = useState<HTMLDivElement | null>(null);
   const [bookPane, setBookPane] = useState<HTMLDivElement | null>(null);
   const bookScale = bookPrefs?.cardScale || 1;
+  // The hook sits outside the library's <Activity>: restore when it reappears.
+  useScrollMemoryOn(
+    bookPane,
+    `library:books:${bookView}:${libraryView}`,
+    libraryActive,
+  );
   useCardZoom(
     bookPane,
     libraryActive && !papers && libraryView === "grid" && bookView !== "trash",
@@ -213,6 +224,8 @@ export function App() {
   const [settingsHydrated, setSettingsHydrated] = useState(false);
   const [error, setError] = useState("");
   const [command, setCommand] = useState(false);
+  // Closing the workbench unmounts its panel, not its unsent drafts.
+  const [composerStore] = useState(createWorkbenchComposerStore);
   const [importingPaper, setImportingPaper] = useState(false);
   const [nav, setNav] = useState(true);
   useShortcut("libraryLeft", () => setNav((value) => !value), libraryActive);
@@ -645,13 +658,105 @@ export function App() {
             onLibrary={showLibrary}
             onSettings={() => setSettings(true)}
             onAbout={() => setAbout(true)}
+            onQuickFind={() => setCommand(true)}
+            composerStore={composerStore}
           />
-          {!loading && (
-            <WorkbenchLauncher
-              onOpen={openWorkbench}
-              className={libraryActive ? "bottom-20" : "bottom-16"}
-            />
-          )}
+          <WorkbenchQuickChat
+            visible={libraryActive}
+            composerStore={composerStore}
+            onSettings={() => setSettings(true)}
+            onAbout={() => setAbout(true)}
+            onQuickFind={() => setCommand(true)}
+          />
+          <Dialog open={command} onOpenChange={setCommand}>
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <Command size={18} />
+                  {t("快速查找")}
+                  <kbd className="rounded border border-border bg-muted px-1.5 font-sans text-xs font-normal text-muted-foreground">
+                    {isMac() ? "⌘ K" : "Ctrl K"}
+                  </kbd>
+                </DialogTitle>
+                <DialogDescription>
+                  {t("搜索书库、会话与设置，或打开常用操作。")}
+                </DialogDescription>
+              </DialogHeader>
+              <SearchInput
+                autoFocus
+                aria-label={t("快速查找")}
+                placeholder={t("搜索标题、作者、标签、设置…")}
+                value={commandQuery}
+                onChange={(e) => setCommandQuery(e.target.value)}
+                onClear={() => setCommandQuery("")}
+              />
+              <div className="min-w-0 max-h-72 space-y-1 overflow-auto">
+                {searchResults.map((d) => (
+                  <Button
+                    key={d.id}
+                    variant="ghost"
+                    className="min-w-0 w-full justify-start"
+                    title={d.title}
+                    onClick={() => {
+                      openDocument(d);
+                      setCommand(false);
+                    }}
+                  >
+                    <BookOpen />
+                    <span className="min-w-0 flex-1 truncate text-left">
+                      {d.title}
+                    </span>
+                  </Button>
+                ))}
+                <WorkbenchSessionResults
+                  open={command}
+                  query={commandQuery}
+                  onOpen={() => setCommand(false)}
+                />
+                {settingsResults.length > 0 && (
+                  <p className="pt-2 text-xs text-muted-foreground">
+                    {t("设置")}
+                  </p>
+                )}
+                {settingsResults.map((destination) => (
+                  <Button
+                    key={destination.id}
+                    variant="ghost"
+                    className="min-w-0 w-full justify-start"
+                    title={`${settingsTabLabels[destination.tab]} › ${destination.title}`}
+                    onClick={() => {
+                      setCommand(false);
+                      openSettings({
+                        tab: destination.tab,
+                        anchor: destination.id,
+                      });
+                    }}
+                  >
+                    <Settings2 />
+                    <span className="min-w-0 flex-1 truncate text-left">
+                      {destination.title}
+                    </span>
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {settingsTabLabels[destination.tab]}
+                    </span>
+                  </Button>
+                ))}
+                {!settingsResults.length && (
+                  <Button
+                    variant="ghost"
+                    className="w-full justify-start"
+                    onClick={() => {
+                      setCommand(false);
+                      openSettings();
+                    }}
+                  >
+                    <Settings2 />
+                    {t("打开设置")}
+                  </Button>
+                )}
+              </div>
+            </DialogContent>
+          </Dialog>
         </WorkbenchActivityProvider>
         {/* Keep the library mounted like a background tab, with its effects
             paused while the reader or workbench is visible. */}
@@ -666,23 +771,20 @@ export function App() {
             {/* Outside the sidebar, which is transformed while collapsed. */}
             <div className="window-top-drag" aria-hidden="true" />
             <aside
-              className={`library-sidebar ${nav ? "" : "collapsed"}`}
-              inert={!nav}
+              className="library-sidebar"
+              data-collapsed={nav ? undefined : true}
             >
               <div className="window-drag-handle" aria-hidden="true" />
               <div className="library-sidebar-header">
                 <LibraryModeSwitcher mode={mode} onChange={switchMode} />
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label={t("快速查找")}
-                  title={t("快速查找（{{shortcut}}）", {
-                    shortcut: isMac() ? "⌘ K" : "Ctrl + K",
-                  })}
-                  onClick={() => setCommand(true)}
-                >
-                  <Search className="size-4.5" />
-                </Button>
+                <div className="library-sidebar-actions">
+                  <SidebarQuickFindButton onClick={() => setCommand(true)} />
+                  <SidebarToggleButton
+                    open={nav}
+                    onToggle={() => setNav(!nav)}
+                    tour
+                  />
+                </div>
               </div>
               <LibrarySidebar
                 key={mode}
@@ -697,16 +799,19 @@ export function App() {
               />
               <div className="sidebar-bottom">
                 <Button
-                  variant="ghost"
-                  className="nav-item mb-1"
+                  className="sidebar-rail-button mb-2 h-10 w-full gap-2 rounded-full"
+                  title={nav ? undefined : t("工作台")}
                   onClick={() => openWorkbench()}
                 >
-                  <WorkbenchMascot />
-                  {t("工作台")}
+                  <Hammer className="size-4" />
+                  <span className="nav-label">{t("工作台")}</span>
                 </Button>
                 <Button
                   data-tour="import"
-                  className="mb-2 h-10 w-full gap-2 rounded-full"
+                  className="sidebar-rail-button mb-2 h-10 w-full gap-2 rounded-full"
+                  title={
+                    nav ? undefined : papers ? t("导入论文") : t("导入文档")
+                  }
                   onClick={
                     papers ? () => setImportingPaper(true) : () => chooseFiles()
                   }
@@ -717,7 +822,7 @@ export function App() {
                   ) : (
                     <CirclePlus className="size-4" />
                   )}
-                  <span>
+                  <span className="nav-label">
                     {busy
                       ? t("导入中…")
                       : papers
@@ -742,8 +847,6 @@ export function App() {
                 loading={loading}
                 openDocument={openDocument}
                 moveToBooks={(doc) => void moveDocument(doc, "books")}
-                navOpen={nav}
-                onToggleNav={() => setNav(!nav)}
                 onSettings={() => setSettings(true)}
               />
             ) : (
@@ -767,18 +870,7 @@ export function App() {
                 }}
               >
                 <header className="library-topbar">
-                  <div className="flex items-center gap-3">
-                    <Button
-                      size="icon-sm"
-                      variant="ghost"
-                      aria-label={t("切换侧栏")}
-                      aria-expanded={nav}
-                      onClick={() => setNav(!nav)}
-                    >
-                      <PanelLeft />
-                    </Button>
-                    <h1 className="library-title">{bookTitle}</h1>
-                  </div>
+                  <h1 className="library-title">{bookTitle}</h1>
                   {bookView === "tags" ? (
                     <div className="search-field">
                       <Search className="size-4" />
@@ -799,6 +891,11 @@ export function App() {
                         view={libraryView}
                         onViewChange={setLibraryView}
                         count={filtered.length}
+                      />
+                      <LibraryBatchButton
+                        active={editingLibrary}
+                        disabled={!filtered.length && !editingLibrary}
+                        onToggle={() => setEditingLibrary(!editingLibrary)}
                       />
                     </div>
                   )}
@@ -933,13 +1030,7 @@ export function App() {
                       )}
                     </div>
                   </div>
-                  {bookView !== "tags" && bookView !== "trash" && (
-                    <LibraryBatchButton
-                      active={editingLibrary}
-                      disabled={!filtered.length && !editingLibrary}
-                      onToggle={() => setEditingLibrary(!editingLibrary)}
-                    />
-                  )}
+                  {bookView !== "trash" && <LibraryWorkbenchButton />}
                   <DetailSheet
                     open={!!detail}
                     onClose={() => setDetailId(null)}
@@ -1072,90 +1163,6 @@ export function App() {
                 {checkingUpdates ? t("正在检查更新…") : t("检查更新")}
               </Button>
             )}
-          </DialogContent>
-        </Dialog>
-        <Dialog open={command} onOpenChange={setCommand}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <Command size={18} />
-                {t("快速查找")}
-                <kbd className="rounded border border-border bg-muted px-1.5 font-sans text-xs font-normal text-muted-foreground">
-                  {isMac() ? "⌘ K" : "Ctrl K"}
-                </kbd>
-              </DialogTitle>
-              <DialogDescription>
-                {t("搜索书库与设置，或打开常用操作。")}
-              </DialogDescription>
-            </DialogHeader>
-            <SearchInput
-              autoFocus
-              aria-label={t("快速查找")}
-              placeholder={t("搜索标题、作者、标签、设置…")}
-              value={commandQuery}
-              onChange={(e) => setCommandQuery(e.target.value)}
-              onClear={() => setCommandQuery("")}
-            />
-            <div className="min-w-0 max-h-72 space-y-1 overflow-auto">
-              {searchResults.map((d) => (
-                <Button
-                  key={d.id}
-                  variant="ghost"
-                  className="min-w-0 w-full justify-start"
-                  title={d.title}
-                  onClick={() => {
-                    openDocument(d);
-                    setCommand(false);
-                  }}
-                >
-                  <BookOpen />
-                  <span className="min-w-0 flex-1 truncate text-left">
-                    {d.title}
-                  </span>
-                </Button>
-              ))}
-              {settingsResults.length > 0 && (
-                <p className="pt-2 text-xs text-muted-foreground">
-                  {t("设置")}
-                </p>
-              )}
-              {settingsResults.map((destination) => (
-                <Button
-                  key={destination.id}
-                  variant="ghost"
-                  className="min-w-0 w-full justify-start"
-                  title={`${settingsTabLabels[destination.tab]} › ${destination.title}`}
-                  onClick={() => {
-                    setCommand(false);
-                    openSettings({
-                      tab: destination.tab,
-                      anchor: destination.id,
-                    });
-                  }}
-                >
-                  <Settings2 />
-                  <span className="min-w-0 flex-1 truncate text-left">
-                    {destination.title}
-                  </span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {settingsTabLabels[destination.tab]}
-                  </span>
-                </Button>
-              ))}
-              {!settingsResults.length && (
-                <Button
-                  variant="ghost"
-                  className="w-full justify-start"
-                  onClick={() => {
-                    setCommand(false);
-                    openSettings();
-                  }}
-                >
-                  <Settings2 />
-                  {t("打开设置")}
-                </Button>
-              )}
-            </div>
           </DialogContent>
         </Dialog>
         <LargePaperConfirmation />

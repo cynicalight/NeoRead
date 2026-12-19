@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -463,4 +464,57 @@ func trackModelUsage(call UsageCall, sink func(UsageCall) error, emit func(Provi
 		return GenerateResult{}, generationError(ErrorSave, "无法保存调用统计")
 	}
 	return result, err
+}
+
+func (c *chatInput) turnUsageSink(persist func(UsageCall) error) func(UsageCall) error {
+	return func(call UsageCall) error {
+		if persist != nil {
+			if err := persist(call); err != nil {
+				return err
+			}
+		}
+		// Streaming updates replace the same call. Only its final snapshot counts.
+		if call.Status == "running" {
+			return nil
+		}
+		c.toolMu.Lock()
+		defer c.toolMu.Unlock()
+		if c.usageIncomplete {
+			return nil
+		}
+		if len(call.Models) == 0 || slices.ContainsFunc(call.Models, func(m ModelTokens) bool {
+			return !validTokens(m.Tokens) || m.Tokens.TotalTokens == 0
+		}) {
+			c.usage, c.usageIncomplete = nil, true
+			return nil
+		}
+		for _, model := range call.Models {
+			t := model.Tokens
+			// Keep previous checkpoints immutable. A cache rate needs complete data.
+			total := &TokenCounts{}
+			if c.usage != nil {
+				addTokens(total, *c.usage)
+			}
+			addTokens(total, *t)
+			if t.CachedInputTokens == nil || (c.usage != nil && c.usage.CachedInputTokens == nil) {
+				total.CachedInputTokens = nil
+			}
+			c.usage = total
+		}
+		return nil
+	}
+}
+
+func (c *chatInput) usageSnapshot() *TokenCounts {
+	counts, _ := c.usageState()
+	return counts
+}
+
+func (c *chatInput) usageState() (*TokenCounts, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.toolMu.Lock()
+	defer c.toolMu.Unlock()
+	return c.usage, c.usageIncomplete
 }

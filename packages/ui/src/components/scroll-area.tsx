@@ -4,6 +4,19 @@ import * as React from "react";
 import { ScrollArea as ScrollAreaPrimitive } from "@base-ui/react/scroll-area";
 import { cn } from "@neoread/ui/lib/utils";
 
+/** Blur layers per edge, weakest (innermost) first; see styles/scroll-area.css. */
+const EDGE_LAYERS = 3;
+
+function ScrollEdge({ edge }: { edge: "top" | "bottom" }) {
+  return (
+    <div data-slot="scroll-area-edge" data-edge={edge} aria-hidden>
+      {Array.from({ length: EDGE_LAYERS }, (_, i) => (
+        <span key={i} />
+      ))}
+    </div>
+  );
+}
+
 function ScrollArea({
   className,
   children,
@@ -24,10 +37,12 @@ function ScrollArea({
         {...viewportProps}
         ref={viewportRef}
         data-slot="scroll-area-viewport"
-        className="size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1"
+        className="size-full rounded-[inherit] outline-none"
       >
         {children}
       </ScrollAreaPrimitive.Viewport>
+      <ScrollEdge edge="top" />
+      <ScrollEdge edge="bottom" />
       <ScrollBar />
       <ScrollAreaPrimitive.Corner />
     </ScrollAreaPrimitive.Root>

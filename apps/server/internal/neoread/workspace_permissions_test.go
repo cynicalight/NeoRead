@@ -75,7 +75,7 @@ func TestWorkPermissionPersistsAndInvalidatesRun(t *testing.T) {
 	session := createSessionTest(t, s)
 	path := "/api/documents/doc/chat-sessions/" + session.ID
 	workspace := t.TempDir()
-	if out := request(t, s, "PATCH", path, strings.NewReader(jsonText(map[string]string{"mode": "work", "workDirectory": workspace}))); out.Code != http.StatusOK {
+	if out := request(t, s, "PATCH", path, strings.NewReader(jsonText(map[string]string{"mode": "work", "workDirectory": workspace, "workPermission": workWorkspaceWrite}))); out.Code != http.StatusOK {
 		t.Fatal(out.Code, out.Body.String())
 	}
 	run := chatRunRecord{ChatRun: ChatRun{ID: "work-run", SessionID: session.ID, Status: "failed"}, Checkpoint: &piCheckpoint{CanContinue: true}}
@@ -134,10 +134,15 @@ func TestReadOnlyWorkAdvertisesOnlyScopedFileTools(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	result, err := streamPiChat(t.Context(), APIConnection{URL: upstream.URL, Key: "test"}, completionRequest{Model: "test", Tools: true}, AIInput{
-		Prompt: "Inspect this workspace",
-		Chat:   &chatInput{server: s, SessionID: session.ID, DocumentID: "doc", Question: "Inspect this workspace", WorkDirectory: t.TempDir(), WorkPermission: workReadOnly},
-	}, nil)
+	chat := &chatInput{server: s, SessionID: session.ID, DocumentID: "doc", Question: "Inspect this workspace", WorkDirectory: t.TempDir()}
+	generate := func() (GenerateResult, error) {
+		return streamPiChat(t.Context(), APIConnection{URL: upstream.URL, Key: "test"}, completionRequest{Model: "test", Tools: true}, AIInput{Prompt: chat.Question, Chat: chat}, nil)
+	}
+	if _, err := generate(); err == nil || errorKind(err) != ErrorConfiguration {
+		t.Fatalf("Work without a permission was not rejected: %v", err)
+	}
+	chat.WorkPermission = workReadOnly
+	result, err := generate()
 	if err != nil || result.Text != "read-only ready" {
 		t.Fatal(result, err)
 	}

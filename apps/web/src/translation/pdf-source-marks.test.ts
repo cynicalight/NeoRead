@@ -52,6 +52,25 @@ it("uses saved offsets while the paragraph renders the same text", () => {
   );
 });
 
+it("keeps a repeated word on the same sentence across reflow spacing and the PDF text layer", () => {
+  const text = "Alpha beta.  Alpha gamma.";
+  const location = mark({
+    type: "pdf",
+    page: 1,
+    sourceAnchors: [{ ...anchor, text, start: 13, end: 18 }],
+  });
+  const source = [{ ...blocks[0], text }];
+  const sentenceRanges = vi.fn(() => []);
+  const engine = { sentenceRanges } as unknown as ReaderAdapter;
+  pdfSourceMarkRanges(host, location, source, engine);
+  expect(sentenceRanges).toHaveBeenCalledWith([
+    expect.objectContaining({ sourceOffset: "Alphabeta.".length }),
+  ]);
+  reflow();
+  const [range] = pdfSourceMarkRanges(host, location, source, engine);
+  expect(range.startContainer.parentElement?.dataset.sourceSentence).toBe("1");
+});
+
 it("finds the quote instead when the rendered paragraph has changed", () => {
   reflow();
   const ranges = pdfSourceMarkRanges(

@@ -28,6 +28,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  useEffectEvent,
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
@@ -116,7 +117,7 @@ import { ChatSession } from "./chat/chat-session";
 import { getChatSession } from "./chat/session-registry";
 import { SessionPicker } from "./chat/SessionPicker";
 import { ChatCommandInput } from "./chat/ChatCommandInput";
-import { AddChatFiles, ChatFileList } from "./chat/ChatFiles";
+import { ChatFileList } from "./chat/ChatFiles";
 import { chatFileInput, prepareChatFiles, type ChatFile } from "./chat/chat-files";
 import { createDocumentChatSession } from "./chat/create-session";
 import { AssistantPanel } from "./chat/AssistantPanel";
@@ -147,6 +148,14 @@ import {
   highlightPalette,
 } from "./annotations";
 import { ColorSwatches } from "./ColorSwatches";
+import { AnnotationToolDock } from "./AnnotationToolDock";
+import {
+  annotationToolKey,
+  annotationToolbarPosition,
+  repeatedSelections,
+  trackSelectionInput,
+  useAnnotationTool,
+} from "./annotation-tool";
 import { useSelectionClipboard } from "./useSelectionClipboard";
 import { copyImage, copyText } from "./chat/clipboard";
 import { NotesPanel } from "./NotesPanel";
@@ -165,6 +174,7 @@ import { AppearancePicker } from "./AppearancePicker";
 import { SearchInput } from "./SearchInput";
 import { t } from "./i18n";
 import { StatusAction } from "./StatusAction";
+import { panelKey, useScrollMemory } from "./panel-memory";
 function IconButton({
   label,
   children,
@@ -411,6 +421,9 @@ export function Workspace({
     readingMode === "levels" ? "guide" : "toc",
   );
   const [guideHost, setGuideHost] = useState<HTMLDivElement | null>(null);
+  const searchScroller = useScrollMemory<HTMLDivElement>(
+    panelKey(doc.id, "search"),
+  );
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searchedQuery, setSearchedQuery] = useState("");
@@ -783,9 +796,12 @@ export function Workspace({
     kind: Annotation["kind"],
     noteText = "",
     color = markColor,
+    // A selection an annotation tool marks as soon as it is made; the reader
+    // has already cleared it, and a failed save reports without restoring it.
+    marked?: ReaderSelection,
   ) => {
     const written = kind === "note" || kind === "question";
-    const source = written ? noteSelection : selection;
+    const source = marked ?? (written ? noteSelection : selection);
     const target =
       kind === "bookmark"
         ? (adapter?.getLocation() ?? location)
@@ -794,6 +810,8 @@ export function Workspace({
     annotationSaving.current = true;
     setNoteSaving(written);
     let savedCount = 0;
+    // The parts of a tool selection not yet saved, kept for a retry on failure.
+    let unsaved: ReaderSelection | undefined;
     try {
       const prepared =
         source && kind !== "bookmark" && !editingAnnotation
@@ -826,12 +844,17 @@ export function Workspace({
                 savedCount++;
               },
               (pending) => {
+                if (marked) {
+                  unsaved = pending;
+                  return;
+                }
                 if (written) setNoteSelection(pending);
                 else setSelection(pending);
               },
             );
       if (written && editingAnnotation)
         setAnnotations((items) => applySavedAnnotation(items, a));
+      if (marked) return a;
       adapter?.clearSelection();
       if (kind === "bookmark")
         toast.success(t("已添加书签"), { id: "neoread-annotation-save" });
@@ -841,6 +864,8 @@ export function Workspace({
       setNote("");
       return a;
     } catch (e) {
+      // Without the toolbar, Enter retries the failed parts with the tool.
+      if (marked && unsaved) setSelection(unsaved);
       toast.error(
         savedCount
           ? t("部分高亮已保存，其余保存失败：{{message}}", {
@@ -852,6 +877,20 @@ export function Workspace({
       annotationSaving.current = false;
       setNoteSaving(false);
     }
+  };
+  // Tool annotations save one after another, so quick successive selections
+  // all land instead of being dropped while an earlier one is saving.
+  const markQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const markSelection = (
+    kind: "highlight" | "underline",
+    value: ReaderSelection,
+  ) => {
+    const color = markColor;
+    markQueue.current = markQueue.current.then(async () => {
+      while (annotationSaving.current)
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      await annotate(kind, "", color, value);
+    });
   };
   /**
    * Quotes the selection in the document note: the quote becomes a visible
@@ -903,7 +942,92 @@ export function Workspace({
       : undefined;
     selectionClipboard.annotation(annotation);
   };
+  // Hiding the tool bar leaves the annotation tools; selecting is all there is.
+  const annotationToolbarShown = theme.annotationToolbarShown !== false;
+  const chosenTool = useAnnotationTool((s) => s.tool);
+  const annotationTool = annotationToolbarShown ? chosenTool : "select";
+  const setAnnotationTool = useAnnotationTool((s) => s.setTool);
+  useEffect(() => {
+    if (!annotationToolbarShown) setAnnotationTool("select");
+  }, [annotationToolbarShown, setAnnotationTool]);
+  const selectionInput = useRef<ReturnType<typeof trackSelectionInput>>(null);
+  const repeatedSelection = useMemo(() => repeatedSelections(), []);
+  const pendingToolSelection = useRef<ReaderSelection | null>(null);
+  useEffect(() => {
+    if (!active) return;
+    const input = trackSelectionInput();
+    selectionInput.current = input;
+    return () => {
+      input.dispose();
+      selectionInput.current = null;
+    };
+  }, [active]);
+  /** Annotates a selection with the current tool instead of offering tools. */
+  const applyTool = (value: ReaderSelection) => {
+    if (annotationTool === "select") return;
+    setHoveredAnnotation(null);
+    setTranslationSelection(null);
+    setAnnotationTarget(null);
+    adapter?.clearSelection();
+    setSelection(null);
+    if (annotationTool === "note") {
+      // Keep a note being written; finish or close it before the next one.
+      if (noteOpen) return;
+      const bounds = readingPane.current?.getBoundingClientRect();
+      setNoteKind("note");
+      setEditingAnnotation(null);
+      setNoteSelection(value);
+      setNote("");
+      setNoteAnchor(
+        value.anchor ??
+          (bounds
+            ? {
+                x: bounds.left + bounds.width / 2,
+                top: bounds.top + bounds.height / 3,
+                bottom: bounds.top + bounds.height / 3,
+              }
+            : { x: 0, top: 0, bottom: 0 }),
+      );
+      return;
+    }
+    markSelection(annotationTool, value);
+  };
+  const toolKey = useEffectEvent((event: KeyboardEvent) => {
+    const command = annotationToolKey(event);
+    if (!command) return;
+    if (command === "select") {
+      setAnnotationTool("select");
+      return;
+    }
+    if (!selection || noteOpen) return;
+    event.preventDefault();
+    applyTool(selection);
+  });
+  useEffect(() => {
+    if (!active || annotationTool === "select") return;
+    // Capture: focused controls such as the tool group may stop Escape.
+    window.addEventListener("keydown", toolKey, true);
+    return () => window.removeEventListener("keydown", toolKey, true);
+  }, [active, annotationTool]);
   const selectText = (next: ReaderSelection | null) => {
+    if (
+      next &&
+      annotationTool !== "select" &&
+      selectionInput.current?.pointer
+    ) {
+      if (repeatedSelection(next, selectionInput.current.gesture)) return;
+      // Apply once the release has been handled: a double click in EPUB
+      // widens the word to its sentence in the dblclick that follows.
+      pendingToolSelection.current = next;
+      window.setTimeout(() => {
+        const value = pendingToolSelection.current;
+        pendingToolSelection.current = null;
+        if (!value) return;
+        selectionClipboard.selection(value);
+        applyTool(value);
+      });
+      return;
+    }
     if (next) {
       setHoveredAnnotation(null);
       setTranslationSelection(null);
@@ -925,12 +1049,16 @@ export function Workspace({
     text: string;
     anchor: SelectionAnchor;
   } | null>(null);
-  const toolbarAnchor = contextToolbar
-    ? contextAnchor &&
-      selection?.text.replace(/\s+/g, "") === contextAnchor.text
-      ? contextAnchor.anchor
-      : undefined
-    : selection?.anchor;
+  // An annotation tool marks selections instead of offering the toolbar.
+  const toolbarAnchor =
+    annotationTool !== "select"
+      ? undefined
+      : contextToolbar
+        ? contextAnchor &&
+          selection?.text.replace(/\s+/g, "") === contextAnchor.text
+          ? contextAnchor.anchor
+          : undefined
+        : selection?.anchor;
   const editAnnotationNote = (
     annotation: Annotation,
     anchor: SelectionAnchor,
@@ -1933,7 +2061,6 @@ export function Workspace({
           onSend={() => void sendComposer()}
         />
         <div className="compose-footer">
-          <AddChatFiles add={fileInput.add} disabled={sending} />
           <ModelSelector
             key={provider}
             disabled={sending || !currentSession}
@@ -2169,7 +2296,10 @@ export function Workspace({
                     onClear={() => updateSearchQuery("")}
                   />
                 </form>
-                <ScrollArea className="min-h-0 flex-1">
+                <ScrollArea
+                  className="min-h-0 flex-1"
+                  viewportRef={searchScroller}
+                >
                   <div className="sidebar-search-results pb-12">
                     {results.map((result) => (
                       <Button
@@ -2286,6 +2416,18 @@ export function Workspace({
                 />
               );
             })()}
+            {adapter && annotationToolbarShown && (
+              <AnnotationToolDock
+                pane={readingPane}
+                position={annotationToolbarPosition(
+                  theme.annotationToolbarPosition,
+                )}
+                tool={annotationTool}
+                color={markColor}
+                onTool={setAnnotationTool}
+                onColor={chooseColor}
+              />
+            )}
             {!selection && annotationTarget && selectedAnnotation && (
               <AnnotationToolbar
                 annotation={selectedAnnotation}

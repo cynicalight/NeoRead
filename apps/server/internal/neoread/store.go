@@ -60,6 +60,7 @@ type Annotation struct {
 	Card json.RawMessage `json:"card,omitempty"`
 }
 type Message struct {
+	Usage           *TokenCounts       `json:"usage,omitempty"`
 	WebSearch       bool               `json:"webSearch,omitempty"`
 	Skill           string             `json:"skill,omitempty"`
 	Tools           []ToolActivity     `json:"tools,omitempty"`
@@ -154,6 +155,7 @@ func OpenStore(root string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS chat_sessions` + chatSessionSchema + `;
  CREATE TABLE IF NOT EXISTS chat_work_permissions(session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,permission TEXT NOT NULL CHECK(permission IN ('read-only','workspace-write','full-access')));
  CREATE TABLE IF NOT EXISTS chat_workspaces(session_id TEXT PRIMARY KEY REFERENCES chat_sessions(id) ON DELETE CASCADE,directory TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS chat_work_trust(session_id TEXT PRIMARY KEY REFERENCES chat_workspaces(session_id) ON DELETE CASCADE,directory TEXT NOT NULL,mode TEXT NOT NULL CHECK(mode IN ('workspace-native','full-access')));
  CREATE TABLE IF NOT EXISTS chat_workspace_registry(id TEXT PRIMARY KEY,directory TEXT NOT NULL UNIQUE,is_default INTEGER NOT NULL DEFAULT 0 CHECK(is_default IN (0,1)));
  CREATE UNIQUE INDEX IF NOT EXISTS chat_workspaces_default ON chat_workspace_registry(is_default) WHERE is_default=1;
  CREATE TABLE IF NOT EXISTS chat_workspace_names(workspace_id TEXT PRIMARY KEY REFERENCES chat_workspace_registry(id) ON DELETE CASCADE,name TEXT NOT NULL);
@@ -185,6 +187,12 @@ func OpenStore(root string) (*Store, error) {
 		return nil, err
 	}
 	if err = store.migrateEPUBLocations(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// The workbench no longer archives sessions. Show previously archived
+	// sessions again instead of hiding or deleting their history.
+	if _, err = db.Exec(`UPDATE chat_session_sidebar SET archived=0 WHERE archived=1`); err != nil {
 		db.Close()
 		return nil, err
 	}

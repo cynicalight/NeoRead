@@ -37,6 +37,7 @@ import { AnswerActions } from "./AnswerActions";
 import { StatusAction } from "../StatusAction";
 import { splitSteeredOutput } from "./instruction-positions";
 import { t } from "../i18n";
+import { useReaderStore } from "../store";
 const MessageMarkdown = lazy(() =>
   import("./MessageMarkdown").then((module) => ({
     default: module.MessageMarkdown,
@@ -213,6 +214,7 @@ export function AssistantPanel({
   ) => ReactNode;
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const showUsage = useReaderStore((s) => s.theme.showAgentTokenUsage === true);
   const scroll = useChatScroll(state.pending?.key);
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
@@ -403,7 +405,10 @@ export function AssistantPanel({
                           !["codex", "claude", "kimi", "api"].includes(
                             answer.input.provider,
                           ) ? (
-                          <LoaderCircle size={16} />
+                          <LoaderCircle
+                            size={16}
+                            className="motion-safe:animate-spin"
+                          />
                         ) : (
                           <ProviderGlyph
                             provider={answer.input.provider}
@@ -460,6 +465,7 @@ export function AssistantPanel({
                   <AnswerActions
                     content={fullContent}
                     timestamp={timestamp}
+                    usage={showUsage ? message?.usage : undefined}
                     onRegenerate={
                       answer && canRegenerate ? onRegenerate : undefined
                     }

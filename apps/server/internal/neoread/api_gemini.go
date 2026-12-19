@@ -163,8 +163,8 @@ func openGemini(ctx context.Context, c APIConnection, model string, payload map[
 	if media != "text/event-stream" {
 		defer response.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-		if hasAPIError(b) {
-			return nil, providerFailure(ctx, c, response.StatusCode, response.Header, b, "http")
+		if failure := jsonGenerationFailure(ctx, c, b); failure != nil {
+			return nil, failure
 		}
 		return nil, generationError(ErrorProtocol, "Gemini API 未返回 SSE 流")
 	}
@@ -240,9 +240,9 @@ func geminiFinishError(reason string) error {
 	case "STOP":
 		return nil
 	case "MAX_TOKENS":
-		return generationError(ErrorLimit, "API 回答达到输出限制")
+		return providerStop(reason)
 	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT", "IMAGE_RECITATION":
-		return generationError(ErrorContent, "API 拒绝回答")
+		return providerStop(reason)
 	default:
 		return generationError(ErrorProtocol, "Gemini API 未正常完成回答")
 	}
@@ -292,6 +292,9 @@ func consumeGeminiFrames(ctx context.Context, r io.Reader, dispatch func(string)
 			value = ""
 		}
 		value = strings.TrimPrefix(value, " ")
+		if field == "event" {
+			observeProviderEvent(ctx, value, "", true)
+		}
 		if field == "data" {
 			frame.WriteString(value)
 			frame.WriteByte('\n')
@@ -314,7 +317,7 @@ func readGeminiStream(ctx context.Context, r io.Reader, c APIConnection, emit fu
 			return providerFailure(ctx, c, 200, nil, []byte(data), "stream")
 		}
 		if chunk.PromptFeedback.BlockReason != "" {
-			return generationError(ErrorContent, "API 拒绝回答")
+			return geminiBlock(chunk.PromptFeedback.BlockReason)
 		}
 		if chunk.ModelVersion != "" {
 			model = chunk.ModelVersion
@@ -548,7 +551,7 @@ func readGeminiToolStream(ctx context.Context, r io.Reader, c APIConnection, cal
 			return providerFailure(ctx, c, 200, nil, []byte(data), "stream")
 		}
 		if chunk.PromptFeedback.BlockReason != "" {
-			return generationError(ErrorUpstream, "API 拒绝读取")
+			return geminiBlock(chunk.PromptFeedback.BlockReason)
 		}
 		if chunk.ModelVersion != "" {
 			result.Model = chunk.ModelVersion

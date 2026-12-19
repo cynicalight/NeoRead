@@ -1,6 +1,4 @@
 import {
-  Archive,
-  ArchiveRestore,
   Copy,
   Folder,
   FolderInput,
@@ -8,6 +6,7 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Trash2,
 } from "lucide-react";
 import type { DocumentChatSession } from "@neoread/core";
 import {
@@ -47,7 +46,7 @@ const kits = {
 export type WorkbenchSessionActions = {
   onRename: (session: DocumentChatSession) => void;
   onFork: (session: DocumentChatSession) => void;
-  onArchive: (session: DocumentChatSession) => void;
+  onDelete: (session: DocumentChatSession) => void;
   onPin: (session: DocumentChatSession) => void;
   onMove: (session: DocumentChatSession, workspaceId: string) => void;
 };
@@ -74,16 +73,13 @@ export function WorkbenchSessionMenuItems({
   forking: boolean;
 }) {
   const K = kits[kind];
-  const ArchiveIcon = session.archived ? ArchiveRestore : Archive;
   const PinIcon = session.pinned ? PinOff : Pin;
   return (
     <>
-      {!session.archived && (
-        <K.Item onClick={() => actions.onPin(session)}>
-          <PinIcon />
-          {session.pinned ? t("取消置顶") : t("置顶")}
-        </K.Item>
-      )}
+      <K.Item onClick={() => actions.onPin(session)}>
+        <PinIcon />
+        {session.pinned ? t("取消置顶") : t("置顶")}
+      </K.Item>
       <K.Item onClick={() => actions.onRename(session)}>
         <Pencil />
         {t("重命名")}
@@ -96,11 +92,6 @@ export function WorkbenchSessionMenuItems({
       <K.Item onClick={() => void copyText(session.id, t("已复制 Session ID"))}>
         <Copy />
         {t("复制 Session ID")}
-      </K.Item>
-      <K.Separator />
-      <K.Item onClick={() => actions.onArchive(session)}>
-        <ArchiveIcon />
-        {session.archived ? t("取消归档") : t("归档会话")}
       </K.Item>
       {moveChoices.length > 0 && !session.automation && (
         <K.Sub>
@@ -123,6 +114,11 @@ export function WorkbenchSessionMenuItems({
           </K.SubContent>
         </K.Sub>
       )}
+      <K.Separator />
+      <K.Item variant="destructive" onClick={() => actions.onDelete(session)}>
+        <Trash2 />
+        {t("删除")}
+      </K.Item>
     </>
   );
 }

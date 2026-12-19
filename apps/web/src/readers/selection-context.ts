@@ -1,3 +1,25 @@
+import { clipRange } from "../translation/dom-ranges";
+
+const previewSelector = '.translation-complete[data-preview="true"]';
+const previewOf = (node: Node) =>
+  (node instanceof Element ? node : node.parentElement)?.closest(
+    previewSelector,
+  );
+
+// A DOM range can include an entire provisional paragraph between two saved
+// sentence anchors. Never use such a range as a quote, even in reflow mode.
+export function selectsTranslationPreview(range: Range) {
+  const root = range.commonAncestorContainer;
+  if (previewOf(root)) return true;
+  if (!(root instanceof Element)) return false;
+  for (const preview of root.querySelectorAll(previewSelector)) {
+    // Merely touching the first/last text offset selects nothing in this row.
+    if (range.intersectsNode(preview) && clipRange(preview, range).toString())
+      return true;
+  }
+  return false;
+}
+
 /** Keep context local to the rendered page/chapter and the exact DOM range. */
 export function selectionContext(range: Range, root: Node) {
   return {
@@ -40,9 +62,13 @@ function collectContext(
     text.length >= 4000 ||
     [...text.matchAll(/\p{Script=Han}|[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)]
       .length > 30;
-  let node = boundary;
+  const preview = previewOf(boundary);
+  let node = preview ?? boundary;
   let enter = false;
-  if (boundary.nodeType === 3) {
+  if (preview) {
+    // A selection ending at offset zero may have its boundary in a preview.
+    if (!root.contains(preview)) return "";
+  } else if (boundary.nodeType === 3) {
     const data = (boundary as Text).data;
     append(
       before
@@ -63,7 +89,12 @@ function collectContext(
         append(before ? data.slice(-4000) : data.slice(0, 4000));
       } else {
         if (separatesWords(node)) append(" ");
-        const child = before ? node.lastChild : node.firstChild;
+        const child =
+          node instanceof Element && node.matches(previewSelector)
+            ? null
+            : before
+              ? node.lastChild
+              : node.firstChild;
         if (child) {
           node = child;
           continue;

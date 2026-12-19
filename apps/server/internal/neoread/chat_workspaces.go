@@ -151,82 +151,84 @@ func (s *Store) renameChatWorkspace(ctx context.Context, workspaceID, name strin
 }
 
 var (
-	errChatWorkspaceActiveSessions = errors.New("工作区中有会话正在运行，请等待运行结束后再归档")
-	errChatWorkspaceHasSessions    = errors.New("工作区仍有会话，请先将会话移到其他工作区（包括已归档会话和文档会话）")
+	errChatWorkspaceActiveSessions = errors.New("工作区中有会话正在运行，请等待运行结束后再删除")
+	errChatWorkspaceHasSessions    = errors.New("工作区仍有会话，请先将会话移到其他工作区（包括文档会话）")
 	errChatWorkspaceDefault        = errors.New("不能移除默认工作区")
 )
 
-func (s *Server) archiveChatWorkspaceSessions(w http.ResponseWriter, r *http.Request) {
+func (s *Server) deleteChatWorkspaceSessions(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	n, err := s.archiveWorkspaceSessions(ctx, r.PathValue("workspace"))
+	ids, err := s.deleteWorkspaceSessions(ctx, r.PathValue("workspace"))
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		fail(w, 404, "工作区不存在")
 	case errors.Is(err, errChatWorkspaceActiveSessions):
-		s.diagnosticEvent(slog.LevelWarn, "chat.workspace.archive_rejected", "requestId", requestID(ctx), "reasonCode", "active_sessions")
+		s.diagnosticEvent(slog.LevelWarn, "chat.workspace.delete_sessions_rejected", "requestId", requestID(ctx), "reasonCode", "active_sessions")
 		fail(w, 409, err.Error())
 	case err != nil:
-		s.diagnosticEvent(slog.LevelError, "chat.workspace.archive_failed", "requestId", requestID(ctx), "errorCode", "storage")
-		fail(w, 500, "无法归档工作区会话")
+		s.diagnosticEvent(slog.LevelError, "chat.workspace.delete_sessions_failed", "requestId", requestID(ctx), "errorCode", "storage")
+		fail(w, 500, "无法删除工作区会话")
 	default:
-		respond(w, 200, map[string]int64{"archived": n})
+		s.diagnosticEvent(slog.LevelInfo, "chat.workspace.sessions_deleted", "requestId", requestID(ctx), "count", len(ids))
+		for _, id := range ids {
+			s.workWorkers.closeSession(id)
+		}
+		respond(w, 200, map[string]int{"deleted": len(ids)})
 	}
 }
 
-const chatWorkspaceArchiveTargets = ` FROM chat_sessions c
+const chatWorkspaceSessionTargets = `SELECT c.id FROM chat_sessions c
 	LEFT JOIN chat_workspaces w ON w.session_id=c.id
-	LEFT JOIN chat_session_sidebar b ON b.session_id=c.id
-	WHERE c.document_id IS NULL AND COALESCE(b.archived,0)=0
+	WHERE c.document_id IS NULL
 	AND (w.directory=? OR (? AND w.session_id IS NULL))`
 
-func (s *Server) archiveWorkspaceSessions(ctx context.Context, workspaceID string) (int64, error) {
+// deleteWorkspaceSessions permanently deletes every document-free session in
+// a workspace, including sessions without a directory for the default one.
+// Nothing is deleted while any of them is running or reserved.
+func (s *Server) deleteWorkspaceSessions(ctx context.Context, workspaceID string) ([]string, error) {
 	// Keep workspace moves, sidebar changes and run admission outside the transaction.
 	s.chatMu.Lock()
 	defer s.chatMu.Unlock()
 	tx, err := s.Store.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer tx.Rollback()
 	var directory string
 	var isDefault bool
 	if err := tx.QueryRowContext(ctx, "SELECT directory,is_default FROM chat_workspace_registry WHERE id=?", workspaceID).Scan(&directory, &isDefault); err != nil {
-		return 0, err
+		return nil, err
 	}
-	if len(s.chatRuns) != 0 || len(s.chatReservations) != 0 {
-		if err := s.checkChatWorkspaceArchiveTargets(ctx, tx, directory, isDefault); err != nil {
-			return 0, err
+	ids, err := chatWorkspaceSessionIDs(ctx, tx, directory, isDefault)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if s.chatRuns[id] != nil || s.chatReservations[id] {
+			return nil, errChatWorkspaceActiveSessions
 		}
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO chat_session_sidebar(session_id,archived)
-		SELECT c.id,1`+chatWorkspaceArchiveTargets+`
-		ON CONFLICT(session_id) DO UPDATE SET archived=excluded.archived`, directory, isDefault)
-	if err != nil {
-		return 0, err
+	if err = deleteGlobalChatSessions(ctx, tx, ids); err != nil {
+		return nil, err
 	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return 0, err
-	}
-	return n, tx.Commit()
+	return ids, tx.Commit()
 }
 
-func (s *Server) checkChatWorkspaceArchiveTargets(ctx context.Context, tx *sql.Tx, directory string, isDefault bool) error {
-	rows, err := tx.QueryContext(ctx, "SELECT c.id"+chatWorkspaceArchiveTargets, directory, isDefault)
+func chatWorkspaceSessionIDs(ctx context.Context, tx *sql.Tx, directory string, isDefault bool) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, chatWorkspaceSessionTargets, directory, isDefault)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
+	var ids []string
 	for rows.Next() {
-		var sessionID string
-		if err := rows.Scan(&sessionID); err != nil {
-			return err
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
 		}
-		if s.chatRuns[sessionID] != nil || s.chatReservations[sessionID] {
-			return errChatWorkspaceActiveSessions
-		}
+		ids = append(ids, id)
 	}
-	return rows.Err()
+	return ids, rows.Err()
 }
 
 func (s *Server) removeChatWorkspace(w http.ResponseWriter, r *http.Request) {

@@ -3,6 +3,7 @@ import type { ReaderSelection } from "@neoread/core";
 import { api } from "@neoread/api";
 import { Popover, PopoverContent } from "@neoread/ui/components/popover";
 import { t } from "./i18n";
+import { translationDetail } from "./translation/failure";
 
 export function SelectionTranslation({
   selection,
@@ -85,7 +86,9 @@ export function SelectionTranslation({
             aria-live="polite"
             className="whitespace-pre-wrap break-words text-sm leading-relaxed"
           >
-            {current?.error || current?.text || t("正在翻译…")}
+            {translationDetail(current?.error) ||
+              current?.text ||
+              t("正在翻译…")}
           </div>
         </PopoverContent>
       )}

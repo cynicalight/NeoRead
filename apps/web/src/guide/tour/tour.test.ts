@@ -213,7 +213,7 @@ describe("tour steps", () => {
       acknowledged: new Set(["welcome"]),
       sidebar: false,
     });
-    expect(view?.click).toEqual(['[aria-label="切换侧栏"]']);
+    expect(view?.click).toEqual(['[data-tour="sidebar-toggle"]']);
   });
   it("offers built-in and custom API connection methods", () => {
     const { view } = at(1, inSettings);

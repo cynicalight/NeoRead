@@ -31,13 +31,7 @@ const fixture = vi.hoisted(() => ({
   setReadingMode: undefined as ((mode: ReadingMode) => void) | undefined,
   ready: undefined as ReaderAdapter | undefined,
   translations: [] as TranslationBlock[],
-  push: undefined as
-    | ((
-        event:
-          | { event: "snapshot"; data: TranslationBlock[] }
-          | { event: "translation"; data: TranslationBlock },
-      ) => void)
-    | undefined,
+  push: undefined as Parameters<typeof api.translationStream>[2] | undefined,
   signal: undefined as AbortSignal | undefined,
 }));
 vi.mock("@neoread/api", () => ({
@@ -153,6 +147,7 @@ beforeEach(async () => {
     "ResizeObserver",
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -2710,6 +2705,7 @@ async function renderFoldablePaper(
   extra = 0,
   annotations: ComponentProps<typeof PDFReadingView>["annotations"] = [],
   source = levelExample.source,
+  supplements: PDFBlock[] = [],
 ) {
   const bounds = { x: 0.1, y: 0.25, width: 0.7, height: 0.2 };
   await act(async () =>
@@ -2741,6 +2737,7 @@ async function renderFoldablePaper(
             text: "More evidence " + (i + 3) + ".",
             bounds,
           })),
+          ...supplements,
         ]}
         searchResults={searchResults}
         events={events}
@@ -2861,6 +2858,27 @@ it("highlights only the selected topic and its paragraph, renewing the cue on re
   }
 });
 
+it("keeps the footnote group accessible when its first note is a search hit", async () => {
+  const notes = ["First note", "Other note"].map((text, i) => ({
+    id: "note-" + i,
+    page: 1,
+    label: "footnote",
+    text,
+    bounds: { x: 0.1, y: 0.8 + i * 0.05, width: 0.7, height: 0.04 },
+  }));
+  const render = (hits: SearchResult[] = []) =>
+    renderFoldablePaper(hits, "levels", 0, [], levelExample.source, notes);
+  await render();
+  await click("要点");
+  await render(await fixture.ready!.search("First note"));
+  expect(host.textContent).toContain("First note");
+  await click("脚注");
+  expect(host.textContent).toContain("Other note");
+  await click("脚注");
+  expect(host.textContent).toContain("First note");
+  expect(host.textContent).not.toContain("Other note");
+});
+
 it("ignores stale AI rows and keeps search matches visible without generation", async () => {
   vi.mocked(api.readingLevels).mockResolvedValueOnce([
     { ...levelExample, source: "Changed source." },
@@ -2945,6 +2963,29 @@ it("keeps generation progress when reading in full and can stop without losing e
   await click("要点");
   expect(host.textContent).toContain(levelExample.takeaway);
   expect(api.readingLevels).toHaveBeenCalledTimes(2);
+});
+
+it("keeps translation previews in the shared reflow and full-text rows", async () => {
+  await renderFoldablePaper([], "reflow");
+  const saved = fixture.translations[0];
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        ...saved,
+        sequence: 1,
+        sentences: [{ source: "First sentence.", target: "临时译文" }],
+      },
+    }),
+  );
+  const preview = () => host.querySelector("[data-preview]")?.textContent;
+  expect(preview()).toBe("临时译文");
+  await click("分层阅读");
+  await click("全文");
+  expect(preview()).toBe("临时译文");
+  await act(async () => fixture.push!({ event: "translation", data: saved }));
+  expect(preview()).toBeUndefined();
+  expect(host.textContent).toContain("第一句。");
 });
 
 it("opens levels from the guide without changing the bilingual reflow toolbar", async () => {
@@ -3645,6 +3686,44 @@ it.each(["看原句", "暂无对应译文，查看原文"])(
   },
 );
 
+it("keeps a repeated word in the original evidence sentence when switching to full text", async () => {
+  const source = "Models need data. Models improve models.";
+  const evidence = ["Models improve models."];
+  fixture.translations[0].sentences = [{ source, target: "合并译文。" }];
+  vi.mocked(api.readingLevels).mockResolvedValueOnce([
+    { ...levelExample, source, evidence },
+  ]);
+  await renderFoldablePaper([], "levels", 0, [], source);
+  await click("要点");
+  await click("看原句");
+  const sentence = host.querySelector(".level-quotes [data-source-sentence]")!;
+  const range = document.createRange();
+  range.setStart(sentence.firstChild!, 0);
+  range.setEnd(sentence.firstChild!, 6);
+  Object.assign(range, { getBoundingClientRect: () => new DOMRect() });
+  window.getSelection()!.addRange(range);
+  await act(async () =>
+    sentence.dispatchEvent(new MouseEvent("pointerup", { bubbles: true })),
+  );
+  const { location } = fixture.ready!.getSelection()!;
+  const ranges = () =>
+    pdfSourceMarkRanges(
+      host,
+      { kind: "highlight", location } as Parameters<
+        typeof pdfSourceMarkRanges
+      >[1],
+      [{ id: "p1-b1", page: 1, text: source } as PDFBlock],
+      adapter,
+    );
+  expect(ranges()[0].toString()).toBe("Models");
+  await click("切换到原文");
+  await click("全文");
+  const prefix = document.createRange();
+  prefix.selectNodeContents(host.querySelector("[data-reflow-source]")!);
+  prefix.setEnd(ranges()[0].startContainer, ranges()[0].startOffset);
+  expect(prefix.toString()).toBe("Models need data. ");
+});
+
 it("keeps mixed folded and expanded selection text in reading order", async () => {
   await renderFoldablePaper();
   await click("切换到原文");
@@ -3659,7 +3738,7 @@ it("keeps mixed folded and expanded selection text in reading order", async () =
   expect(selection.parts).toHaveLength(2);
 });
 
-it("restores every folded annotation range over search hits until search resumes", async () => {
+async function renderBilingualPaper() {
   await renderFoldablePaper();
   await act(async () =>
     fixture.push!({
@@ -3677,6 +3756,32 @@ it("restores every folded annotation range over search hits until search resumes
       },
     }),
   );
+}
+
+it.each(["source", "translation"])(
+  "restores all paragraphs of a %s mark over hits on the other side",
+  async (side) => {
+    await renderBilingualPaper();
+    await click("全文");
+    const source = side === "source";
+    if (source) await click("切换到原文");
+    const selector = source
+      ? "[data-reflow-source]"
+      : "[data-translation-block]";
+    const rows = host.querySelectorAll(selector);
+    const { location } = await selectPaper(rows[0], rows[1]);
+    const hits = await fixture.ready!.search(source ? "第三句" : "Some other");
+    await renderFoldablePaper(hits);
+    expect(host.querySelectorAll(selector)).toHaveLength(1);
+    await act(async () => fixture.ready!.jumpToAnnotation!(location));
+    expect(host.querySelectorAll(selector)).toHaveLength(2);
+    await act(async () => fixture.ready!.focusLocation!(hits[0].location));
+    expect(host.querySelectorAll(selector)).toHaveLength(1);
+  },
+);
+
+it("restores every folded annotation range over search hits until search resumes", async () => {
+  await renderBilingualPaper();
   await click("切换到原文");
   await click("要点");
   const rows = host.querySelectorAll("[data-level-excerpt]");

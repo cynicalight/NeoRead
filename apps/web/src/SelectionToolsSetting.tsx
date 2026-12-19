@@ -43,15 +43,19 @@ export function SelectionToolsSetting({
             <Button
               variant="outline"
               size="sm"
-              className="min-w-0 max-w-64 justify-between font-normal"
+              className="settings-select justify-between pr-2 pl-2.5 text-sm font-normal"
             />
           }
           aria-labelledby="selection-tools-label selection-tools-summary"
         >
-          <span id="selection-tools-summary" className="truncate">
+          <span
+            id="selection-tools-summary"
+            className="truncate"
+            title={summary}
+          >
             {summary}
           </span>
-          <ChevronDown className="text-muted-foreground" />
+          <ChevronDown className="size-4 text-muted-foreground" />
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"

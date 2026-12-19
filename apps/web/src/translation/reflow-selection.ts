@@ -1,5 +1,8 @@
 import type { PDFBlock, PDFLocation, ReaderSelection } from "@neoread/core";
-import { selectionContext } from "../readers/selection-context";
+import {
+  selectionContext,
+  selectsTranslationPreview,
+} from "../readers/selection-context";
 import { texText } from "../chat/tex-text";
 import { clipRange, textOffset } from "./dom-ranges";
 import { needsSpace, sentenceNodes } from "./reflow";
@@ -14,6 +17,7 @@ export function reflowSourceSelection(
   range: Range,
   blocks: PDFBlock[],
 ): ReaderSelection | undefined {
+  if (selectsTranslationPreview(range)) return;
   const anchors: NonNullable<PDFLocation["sourceAnchors"]> = [];
   for (const node of host.querySelectorAll<HTMLElement>(
     "[data-reflow-source]",
@@ -31,15 +35,25 @@ export function reflowSourceSelection(
       const source = selectedSource(part, range).trim();
       if (!source) continue;
       const clipped = clipRange(part, range);
-      const start = textOffset(node, clipped);
+      // Evidence may omit earlier sentences. Use paragraph coordinates only
+      // when the visible selection still matches the extracted source there.
+      const selected = clipped.toString();
+      const at =
+        part.dataset.sourceStart !== undefined
+          ? Number(part.dataset.sourceStart) +
+            textOffset(part, clipped) +
+            selected.indexOf(source)
+          : -1;
+      const original = at >= 0 && block.text.startsWith(source, at);
+      const start = original ? at : textOffset(node, clipped);
       anchors.push({
         blockId: block.id,
         source,
         page: block.page,
         bounds: block.bounds,
         start,
-        end: start + clipped.toString().length,
-        text: node.textContent ?? "",
+        end: start + (original ? source.length : selected.length),
+        text: original ? block.text : (node.textContent ?? ""),
       });
     }
   }

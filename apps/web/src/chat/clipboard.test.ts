@@ -2,7 +2,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { copyImage, copyText } from "./clipboard";
-vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("sonner", () => ({
+  toast: { error: vi.fn(), success: vi.fn(), info: vi.fn() },
+}));
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -25,10 +27,48 @@ it("uses the browser clipboard outside Electron", async () => {
   await copyText("https://example.com");
   expect(writeText).toHaveBeenCalledWith("https://example.com");
 });
+it("falls back to a selection copy where the Clipboard API is missing", async () => {
+  // Plain-HTTP pages on another host are not secure contexts.
+  vi.stubGlobal("navigator", {});
+  let copied = "";
+  const execCommand = vi.fn(() => {
+    copied = (document.activeElement as HTMLTextAreaElement).value;
+    return true;
+  });
+  Object.assign(document, { execCommand: execCommand });
+  const button = document.body.appendChild(document.createElement("button"));
+  button.focus();
+  expect(await copyText("回答原文", "已复制")).toBe(true);
+  expect(execCommand).toHaveBeenCalledWith("copy");
+  expect(copied).toBe("回答原文");
+  expect(document.activeElement).toBe(button);
+  expect(document.querySelector("textarea")).toBeNull();
+  expect(toast.success).toHaveBeenCalledOnce();
+  button.remove();
+});
+it("falls back to a selection copy when the browser rejects the write", async () => {
+  vi.stubGlobal("navigator", {
+    clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+  });
+  Object.assign(document, { execCommand: vi.fn(() => true) });
+  expect(await copyText("原文")).toBe(true);
+  expect(toast.error).not.toHaveBeenCalled();
+});
+it("copies a figure's caption where images cannot be copied", async () => {
+  vi.stubGlobal("navigator", {});
+  Object.assign(document, { execCommand: vi.fn(() => true) });
+  expect(await copyImage("/pub/t/doc/assets/fig.png", "图 1")).toBe(true);
+  expect(toast.info).toHaveBeenCalledOnce();
+  expect(await copyImage("/pub/t/doc/assets/fig.png", "")).toBe(false);
+  expect(toast.error).toHaveBeenCalledWith("复制图片失败", {
+    id: "neoread-clipboard",
+  });
+});
 it("reports a clipboard write failure", async () => {
   vi.stubGlobal("navigator", {
     clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
   });
+  Object.assign(document, { execCommand: vi.fn(() => false) });
   expect(await copyText("回答原文", "已复制")).toBe(false);
   expect(toast.error).toHaveBeenCalledOnce();
   expect(toast.success).not.toHaveBeenCalled();

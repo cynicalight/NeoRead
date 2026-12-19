@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, RotateCcw, StickyNote } from "lucide-react";
 import { Button } from "@neoread/ui/components/button";
+import type { TokenCounts } from "@neoread/core";
 import { locale, t } from "../i18n";
 import { copyText } from "./clipboard";
 
@@ -16,6 +17,7 @@ export const COPIED_HOLD_MS = 3000;
 export function AnswerActions({
   content,
   timestamp,
+  usage,
   userMessage = false,
   onRegenerate,
   regenerateDisabled = false,
@@ -24,6 +26,7 @@ export function AnswerActions({
 }: {
   content: string;
   timestamp?: Date;
+  usage?: TokenCounts;
   userMessage?: boolean;
   onRegenerate?: () => void;
   regenerateDisabled?: boolean;
@@ -71,6 +74,7 @@ export function AnswerActions({
       data-copied={copied ? "" : undefined}
       data-dismissed={dismissed ? "" : undefined}
       data-status={status ? "" : undefined}
+      data-usage={usage ? "" : undefined}
     >
       {userMessage && time}
       {content && (
@@ -127,7 +131,28 @@ export function AnswerActions({
           {status}
         </span>
       )}
-      {!userMessage && time}
+      {!userMessage && (time || usage) && (
+        <span className="min-w-0 truncate tabular-nums">
+          {time}
+          {time && usage && " · "}
+          {usage && <TurnUsage usage={usage} />}
+        </span>
+      )}
     </div>
   );
+}
+
+function TurnUsage({ usage }: { usage: TokenCounts }) {
+  const { inputTokens, outputTokens, totalTokens, cachedInputTokens } = usage;
+  const count = (value: number) => value.toLocaleString(locale());
+  const detail = [
+    t("输入 {{value}}", { value: count(inputTokens) }),
+    t("输出 {{value}}", { value: count(outputTokens) }),
+    cachedInputTokens != null &&
+      cachedInputTokens <= inputTokens &&
+      t("缓存读取 {{value}}", { value: count(cachedInputTokens) }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return <span title={detail}>{count(totalTokens)} tokens</span>;
 }

@@ -141,7 +141,7 @@ func TestWebSearchPreservesAllReturnedResults(t *testing.T) {
 		Sources []WebSource `json:"sources"`
 	}
 	_ = json.Unmarshal(raw, &response)
-	if err != nil || len(response.Sources) != 7 || len(chat.WebSources) != 7 || response.Sources[6].Text != results[6]["summary"] {
+	if err != nil || len(response.Sources) != 7 || len(chat.WebSources) != 7 || !response.Sources[6].Truncated || response.Sources[6].Text == "" || chat.WebSources[6].Text != results[6]["summary"] {
 		t.Fatalf("results dropped: err=%v returned=%d stored=%d", err, len(response.Sources), len(chat.WebSources))
 	}
 }
