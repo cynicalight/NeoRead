@@ -5,8 +5,10 @@
  *
  * This is the one deliberate, bounded exception to never reading back a
  * completed page canvas: only in dark mode, once per full-page render (never
- * for detail canvases), downscaled to 16×16 off the main thread by
- * createImageBitmap. Until a page is sampled it keeps the dark-paper default.
+ * for detail canvases), downscaled to 16×16 by an asynchronous
+ * createImageBitmap and read as 16×16 pixels. The snapshot and the read still
+ * run on the main thread. Until a page is sampled it keeps the dark-paper
+ * default.
  */
 const size = 16;
 let probe: CanvasRenderingContext2D | null = null;
