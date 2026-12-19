@@ -307,7 +307,7 @@ func readCompletionStreamWithConnection(ctx context.Context, r io.Reader, c APIC
 			if choice.Delta.Refusal != nil && *choice.Delta.Refusal != "" {
 				return false, providerStop("refusal")
 			}
-			if len(choice.Delta.ToolCalls) > 0 && string(choice.Delta.ToolCalls) != "null" || len(choice.Delta.FunctionCall) > 0 && string(choice.Delta.FunctionCall) != "null" {
+			if hasToolCall(choice.Delta.ToolCalls, choice.Delta.FunctionCall) {
 				return false, generationError(ErrorCapability, "API 返回了不支持的工具调用")
 			}
 			if choice.Delta.Reasoning != "" {
@@ -326,7 +326,8 @@ func readCompletionStreamWithConnection(ctx context.Context, r io.Reader, c APIC
 					}
 				}
 			}
-			if choice.FinishReason != nil {
+			// Some relays send "finish_reason":"" on every chunk before the terminal one.
+			if choice.FinishReason != nil && *choice.FinishReason != "" {
 				switch *choice.FinishReason {
 				case "stop":
 					finished = true
@@ -342,6 +343,24 @@ func readCompletionStreamWithConnection(ctx context.Context, r io.Reader, c APIC
 		return GenerateResult{}, err
 	}
 	return GenerateResult{Text: text.String(), FinishReason: "stop"}, nil
+}
+
+// hasToolCall reports a delta that carries a tool or legacy function call.
+// Some relays send "tool_calls":[] and "function_call":{"name":"","arguments":""}
+// on every chunk, including plain text answers; those placeholders are not calls.
+func hasToolCall(toolCalls, functionCall json.RawMessage) bool {
+	var calls []json.RawMessage
+	if len(toolCalls) > 0 && (json.Unmarshal(toolCalls, &calls) != nil || len(calls) > 0) {
+		return true
+	}
+	var call *struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	}
+	if len(functionCall) > 0 && (json.Unmarshal(functionCall, &call) != nil || call != nil && (call.Name != "" || call.Arguments != "")) {
+		return true
+	}
+	return false
 }
 
 // Text and tool rounds share SSE framing and terminal rules without clipping results.
