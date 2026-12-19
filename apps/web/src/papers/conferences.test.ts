@@ -12,6 +12,7 @@ it.each([
   ["International Conference on Learning Representations", "ICLR"],
   ["NeurIPS", "NeurIPS"],
   ["NIPS", "NeurIPS"],
+  ["IEEE/CVF Conference on Computer Vision &amp; Pattern Recognition", "CVPR"],
 ])(
   "abbreviates the recognized venue %s without changing metadata",
   (venue, label) => {
