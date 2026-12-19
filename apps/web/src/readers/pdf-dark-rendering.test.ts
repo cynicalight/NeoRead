@@ -104,11 +104,15 @@ function renderedPage() {
   host.append(div);
   return { div, canvas: div.querySelector("canvas")! };
 }
-// Module-level: the reader caches its probe context across tests.
+// Module-level: the reader caches its probe context across tests. A bitmap
+// keeps the luminance its canvas had when it was taken.
 let luminance = 1;
+let drawn = 1;
 function stubSampling() {
   const close = vi.fn();
-  const sample = vi.fn(async () => ({ close }) as unknown as ImageBitmap);
+  const sample = vi.fn(
+    async () => ({ close, luminance }) as unknown as ImageBitmap,
+  );
   vi.stubGlobal("createImageBitmap", sample);
   // Only the 16×16 probe canvas gets a 2D context.
   const context = vi
@@ -117,10 +121,12 @@ function stubSampling() {
       () =>
         ({
           clearRect() {},
-          drawImage() {},
+          drawImage(bitmap: { luminance: number }) {
+            drawn = bitmap.luminance;
+          },
           getImageData: () => ({
             data: new Uint8ClampedArray(16 * 16 * 4).fill(
-              Math.round(luminance * 255),
+              Math.round(drawn * 255),
             ),
           }),
         }) as unknown as CanvasRenderingContext2D,
@@ -162,6 +168,11 @@ it("samples paper only once per dark full-page redraw and never hides a canvas",
     expect.objectContaining({ resizeWidth: 16, resizeHeight: 16 }),
   );
   await settle();
+  // A cached canvas shown again (density cache hit) reuses its result.
+  div.removeAttribute("data-light-paper");
+  fixture.dispatch!("pagerendered", { pageNumber: 1, source: { div } });
+  expect(sample).toHaveBeenCalledOnce();
+  expect(div.hasAttribute("data-light-paper")).toBe(true);
   expect(close).toHaveBeenCalledOnce();
   // The page canvas itself is never read through a 2D context.
   expect(context.mock.contexts).not.toContain(canvas);
@@ -207,6 +218,8 @@ it("drops paper samples superseded by a newer render or a theme change", async (
   expect(div.hasAttribute("data-light-paper")).toBe(false);
   await adapter.setTheme({ ...defaultTheme, mode: "dark" });
   fixture.dispatch!("pagerendered", { pageNumber: 1, source: { div } });
+  // The recolored redraw replaces the canvas before the first sample lands.
+  div.querySelector("canvas")!.replaceWith(document.createElement("canvas"));
   luminance = 0.18;
   fixture.dispatch!("pagerendered", { pageNumber: 1, source: { div } });
   await settle();

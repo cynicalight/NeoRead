@@ -15,6 +15,8 @@ let probe: CanvasRenderingContext2D | null = null;
 
 export class PDFPaperProbe {
   private renders = new WeakMap<HTMLElement, number>();
+  /** A drawn canvas never changes; PDF.js's density cache shows it again. */
+  private papers = new WeakMap<HTMLCanvasElement, boolean>();
   constructor(private dark: () => boolean) {}
   sample(page: HTMLElement) {
     const render = (this.renders.get(page) ?? 0) + 1;
@@ -24,6 +26,11 @@ export class PDFPaperProbe {
     );
     if (!this.dark() || !canvas || typeof createImageBitmap !== "function")
       return;
+    const known = this.papers.get(canvas);
+    if (known !== undefined) {
+      page.toggleAttribute("data-light-paper", known);
+      return;
+    }
     void createImageBitmap(canvas, {
       resizeWidth: size,
       resizeHeight: size,
@@ -39,8 +46,9 @@ export class PDFPaperProbe {
           )
             return;
           const light = lightness(bitmap);
-          if (light !== undefined)
-            page.toggleAttribute("data-light-paper", light > 0.5);
+          if (light === undefined) return;
+          this.papers.set(canvas, light > 0.5);
+          page.toggleAttribute("data-light-paper", light > 0.5);
         } finally {
           bitmap.close();
         }
