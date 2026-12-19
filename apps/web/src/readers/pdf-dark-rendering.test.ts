@@ -129,7 +129,7 @@ function stubSampling() {
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve));
 
-it("samples paper only once per dark full-page render and never hides a canvas", async () => {
+it("samples paper only once per dark full-page redraw and never hides a canvas", async () => {
   luminance = 1;
   const { sample, close, context } = stubSampling();
   adapter.preferTheme({ ...defaultTheme, mode: "light" });
@@ -145,6 +145,13 @@ it("samples paper only once per dark full-page render and never hides a canvas",
   fixture.dispatch!("pagerendered", {
     pageNumber: 1,
     isDetailView: true,
+    source: { div },
+  });
+  expect(sample).not.toHaveBeenCalled();
+  // Zoom steps rescale the existing canvas with CSS and redraw nothing.
+  fixture.dispatch!("pagerendered", {
+    pageNumber: 1,
+    cssTransform: true,
     source: { div },
   });
   expect(sample).not.toHaveBeenCalled();

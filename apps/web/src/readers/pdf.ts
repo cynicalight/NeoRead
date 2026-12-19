@@ -262,6 +262,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     this.bus.on(
       "pagerendered",
       (event: {
+        cssTransform?: boolean;
         error?: unknown;
         isDetailView?: boolean;
         source?: { div?: HTMLElement };
@@ -278,7 +279,8 @@ export class PDFReaderAdapter implements ReaderAdapter {
         // A detail canvas sharpens part of a page already laid out; overlays
         // are positioned relative to the page and need no repaint.
         if (event?.isDetailView) return;
-        if (event.source?.div && !event.error)
+        // A CSS-only rescale (zoom steps) redraws nothing: keep the sample.
+        if (event.source?.div && !event.error && !event.cssTransform)
           this.paper.sample(event.source.div);
         this.paintHighlights();
         this.locationHighlight.paint();

@@ -93,20 +93,33 @@ it("clips highlights to the visible reader, honors reduced motion, and cleans up
   hover.destroy();
   expect(layers()).toHaveLength(0);
 });
-it("blends by the rendered paper of the hovered page", () => {
-  const page = document.createElement("div");
-  page.className = "page";
-  page.textContent = "sentence";
-  host.replaceChildren(page);
-  const blend = (key: string) => {
+it("blends each pane by its own paper and follows a page sampled during hover", () => {
+  host.innerHTML =
+    '<div class="pdf-container"><div class="page">original</div></div>' +
+    '<div class="translation-document"><p>translation</p></div>';
+  for (const pane of host.querySelectorAll<HTMLElement>(
+    ".pdf-container, .translation-document",
+  ))
+    pane.getBoundingClientRect = () => new DOMRect(0, 0, 300, 100);
+  const page = host.querySelector(".page")!;
+  const rangeOf = (selector: string) => {
     const r = document.createRange();
-    r.selectNodeContents(page.firstChild!);
-    hover.show(key, [r]);
-    return layers()[layers().length - 1] as HTMLElement;
+    r.selectNodeContents(host.querySelector(selector)!.firstChild!);
+    return r;
   };
-  expect(blend("light").style.mixBlendMode).toBe("multiply");
+  const blends = () =>
+    [...layers()].map((layer) => (layer as HTMLElement).style.mixBlendMode);
   host.dataset.theme = "dark";
-  expect(blend("dark").style.mixBlendMode).toBe("screen");
+  // Linked hover: recolored original and dark translation both brighten.
+  hover.show("linked", [rangeOf(".page"), rangeOf(".translation-document p")]);
+  expect(blends()).toEqual(["screen"]);
+  // Sampling marks a scan mid-hover: the same sentence repaints, and the
+  // translation keeps brightening its dark pane in a layer of its own.
   page.setAttribute("data-light-paper", "");
-  expect(blend("scan").style.mixBlendMode).toBe("multiply");
+  hover.show("linked", [rangeOf(".page"), rangeOf(".translation-document p")]);
+  expect(blends()).toEqual(["multiply", "screen"]);
+  // Light theme darkens every pane.
+  host.dataset.theme = "light";
+  hover.show("light", [rangeOf(".page"), rangeOf(".translation-document p")]);
+  expect(blends().slice(-1)).toEqual(["multiply"]);
 });
