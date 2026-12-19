@@ -163,7 +163,7 @@ export function showsOriginal(block: DisplayBlock) {
 // Extracted PDF text carries inline math as Markdown; other text stays plain.
 const markdownSource = /\$|\\\(|\\\[/;
 // One shown sentence: Markdown when it carries math, else text with links.
-function sourceText(
+export function sourceText(
   text: string,
   blockId: string,
   onCitation?: (blockId: string, label: string) => void,

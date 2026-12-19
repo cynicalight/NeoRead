@@ -867,6 +867,116 @@
                 },
             },
         },
+      "/api/documents/{id}/reading-levels":
+        {
+          "parameters":
+            [
+              {
+                "in": "path",
+                "name": "id",
+                "required": true,
+                "schema": { "type": "string" },
+              },
+              {
+                "in": "query",
+                "name": "lang",
+                "required": true,
+                "schema": { "type": "string", "enum": ["zh", "en"] },
+              },
+            ],
+          "get":
+            {
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Cached levels for unchanged paragraphs",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "array",
+                                  "items":
+                                    {
+                                      "$ref": "#/components/schemas/ReadingLevel",
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+          "post":
+            {
+              "requestBody":
+                {
+                  "required": true,
+                  "content":
+                    {
+                      "application/json":
+                        {
+                          "schema":
+                            {
+                              "type": "array",
+                              "items":
+                                {
+                                  "$ref": "#/components/schemas/ReadingLevelParagraph",
+                                },
+                              "minItems": 1,
+                              "maxItems": 8,
+                            },
+                        },
+                    },
+                },
+              "responses":
+                {
+                  "200":
+                    {
+                      "description": "Generate and save levels for one batch of verified PDF paragraphs",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                {
+                                  "type": "array",
+                                  "items":
+                                    {
+                                      "$ref": "#/components/schemas/ReadingLevel",
+                                    },
+                                },
+                            },
+                        },
+                    },
+                  "default":
+                    {
+                      "description": "Error",
+                      "content":
+                        {
+                          "application/json":
+                            {
+                              "schema":
+                                { "$ref": "#/components/schemas/Error" },
+                            },
+                        },
+                    },
+                },
+            },
+        },
       "/api/documents/{id}/overview":
         {
           "get":
@@ -8704,6 +8814,64 @@
                   "size": { "type": "integer", "minimum": 0 },
                 },
             },
+          "ReadingLevelParagraph":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "blockId": { "type": "string" },
+                  "sentences":
+                    {
+                      "type": "array",
+                      "items": { "type": "string" },
+                      "minItems": 1,
+                      "maxItems": 256,
+                    },
+                },
+              "required": ["blockId", "sentences"],
+            },
+          "ReadingLevel":
+            {
+              "type": "object",
+              "properties":
+                {
+                  "blockId": { "type": "string" },
+                  "source": { "type": "string" },
+                  "evidence":
+                    {
+                      "type": "array",
+                      "items": { "type": "string" },
+                      "minItems": 1,
+                      "maxItems": 3,
+                    },
+                  "role":
+                    {
+                      "type": "string",
+                      "enum":
+                        [
+                          "background",
+                          "question",
+                          "method",
+                          "result",
+                          "limitation",
+                          "other",
+                        ],
+                    },
+                  "topic": { "type": "string" },
+                  "takeaway": { "type": "string" },
+                  "reason": { "type": "string" },
+                },
+              "required":
+                [
+                  "blockId",
+                  "source",
+                  "evidence",
+                  "role",
+                  "topic",
+                  "takeaway",
+                  "reason",
+                ],
+            },
           "OverviewContent":
             {
               "type": "object",
@@ -9068,6 +9236,32 @@
                     "properties":
                       {
                         "type": { "const": "pdf" },
+                        "level":
+                          {
+                            "type": "object",
+                            "required": ["detail", "side", "ranges"],
+                            "properties":
+                              {
+                                "detail": { "enum": ["brief", "key", "point", "topic"] },
+                                "side": { "enum": ["source", "target"] },
+                                "ranges":
+                                  {
+                                    "type": "array",
+                                    "items":
+                                      {
+                                        "type": "object",
+                                        "required": ["blockId", "start", "end", "text"],
+                                        "properties":
+                                          {
+                                            "blockId": { "type": "string" },
+                                            "start": { "type": "integer" },
+                                            "end": { "type": "integer" },
+                                            "text": { "type": "string" },
+                                          },
+                                      },
+                                  },
+                              },
+                          },
                         "sourceAnchors":
                           {
                             "type": "array",
