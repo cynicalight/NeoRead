@@ -25,18 +25,35 @@ export function reflowSourceSelection(
     if (!range.intersectsNode(node)) continue;
     const block = blocks.find((b) => b.id === node.dataset.reflowSource);
     if (!block) continue;
-    const source = selectedSource(node, range).trim();
-    if (source) {
-      const clipped = clipRange(node, range);
-      const start = textOffset(node, clipped);
+    // An evidence list can skip sentences within the same paragraph. Each
+    // excerpt must still be a contiguous quote in the original PDF.
+    const parts = node.hasAttribute("data-excerpts")
+      ? sentenceNodes(node)
+      : [node];
+    for (const part of parts) {
+      if (!range.intersectsNode(part)) continue;
+      const source = selectedSource(part, range).trim();
+      if (!source) continue;
+      const clipped = clipRange(part, range);
+      // Evidence may omit earlier sentences. Use paragraph coordinates only
+      // when the visible selection still matches the extracted source there.
+      const selected = clipped.toString();
+      const at =
+        part.dataset.sourceStart !== undefined
+          ? Number(part.dataset.sourceStart) +
+            textOffset(part, clipped) +
+            selected.indexOf(source)
+          : -1;
+      const original = at >= 0 && block.text.startsWith(source, at);
+      const start = original ? at : textOffset(node, clipped);
       anchors.push({
         blockId: block.id,
         source,
         page: block.page,
         bounds: block.bounds,
         start,
-        end: start + clipped.toString().length,
-        text: node.textContent ?? "",
+        end: start + (original ? source.length : selected.length),
+        text: original ? block.text : (node.textContent ?? ""),
       });
     }
   }

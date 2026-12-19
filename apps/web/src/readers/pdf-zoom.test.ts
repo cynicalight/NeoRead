@@ -165,6 +165,48 @@ const timed = async (run: () => unknown) => {
 const settle = () => vi.advanceTimersByTimeAsync(200);
 const preview = () =>
   host.querySelector<HTMLElement>(".pdfViewer")!.style.transform;
+it("distinguishes an offscreen quote from a nearby saved viewport", () => {
+  host.getBoundingClientRect = () => new DOMRect(0, 0, 600, 800);
+  state.pageNode = document.createElement("div");
+  state.pageNode.getBoundingClientRect = () => new DOMRect(0, -400, 600, 1000);
+  const location = { type: "pdf" as const, page: 6, y: 0.25 };
+  expect(adapter.isNear(location)).toBe(true);
+  expect(adapter.isNear(location, "point")).toBe(false);
+  expect(adapter.isNear({ ...location, y: 0.9 }, "point")).toBe(true);
+});
+
+it("checks both axes for a quote on a horizontally scrolled page", () => {
+  host.getBoundingClientRect = () => new DOMRect(50, 20, 600, 800);
+  state.pageNode = document.createElement("div");
+  state.pageNode.getBoundingClientRect = () =>
+    new DOMRect(-250, -400, 1200, 1600);
+  const location = { type: "pdf" as const, page: 6, y: 0.5 };
+  expect(adapter.isNear({ ...location, x: 0.1 }, "point")).toBe(false);
+  expect(adapter.isNear({ ...location, x: 0.5 }, "point")).toBe(true);
+  expect(adapter.isNear({ ...location, x: 0.9 }, "point")).toBe(false);
+  expect(adapter.isNear(location, "point")).toBe(true);
+});
+
+it("defers fitting the original PDF until the comparison pane has a width", () =>
+  timed(async () => {
+    let width = 0;
+    Object.defineProperties(host, {
+      clientWidth: { get: () => width },
+      clientHeight: { value: 600 },
+    });
+    await adapter.setTheme({ ...defaultTheme, zoom: 1.25 });
+    await adapter.setTheme({ ...defaultTheme, zoom: "width" });
+    expect(state.scale).toBe(1.25);
+    width = 560;
+    // A scroll can record the new size before the resize observer commits.
+    host.dispatchEvent(new Event("scroll"));
+    await vi.advanceTimersByTimeAsync(32);
+    state.resize!();
+    await settle();
+    expect(state.scaleValue).toBe("page-width");
+    expect(state.scale).toBe(1);
+    expect(zoom).not.toHaveBeenCalled();
+  }));
 it.each(["+", "="])(
   "previews Cmd %s at once, lays the pages out at rest and consumes the browser shortcut",
   (value) =>
@@ -408,6 +450,7 @@ it("does not zoom while typing or interacting with a modal", () => {
 });
 it("keeps manual zoom across theme changes and resizing, then permits fit width", () =>
   timed(async () => {
+    Object.defineProperty(host, "clientWidth", { value: 600 });
     key("+");
     await settle();
     const manualScale = state.scale;

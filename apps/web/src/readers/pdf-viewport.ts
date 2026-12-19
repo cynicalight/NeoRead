@@ -204,6 +204,8 @@ export class PDFViewport {
     this.cancelAnimation();
     if (!this.visible()) return;
     if (!this.size || !this.basis) {
+      // A PDF opened in a collapsed pane had no usable width at pagesinit.
+      if (fitWidth) this.viewer.currentScaleValue = "page-width";
       this.reset();
       return;
     }

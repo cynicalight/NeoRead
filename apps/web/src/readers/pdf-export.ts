@@ -168,9 +168,9 @@ function editorValue(
 
 async function sentenceQuads(
   page: PDFPageProxy,
-  block: Rect,
-  sources: string[],
+  anchor: NonNullable<PDFLocation["sourceAnchors"]>[number],
 ): Promise<Quad[]> {
+  const block = anchor.bounds;
   const viewport = page.getViewport({ scale: 1 });
   const content = await page.getTextContent();
   type Glyphs = {
@@ -210,9 +210,18 @@ async function sentenceQuads(
     });
     text += value;
   }
-  const needles = sources.map(compact).filter(Boolean);
-  const ranges = sentenceTextRanges(text, text, needles);
-  if (!needles.length || ranges.length < needles.length) return [];
+  const needle = compact(anchor.source);
+  if (!needle) return [];
+  const paragraph = compact(anchor.text ?? "");
+  const at =
+    anchor.start === undefined
+      ? -1
+      : compact(anchor.text?.slice(0, anchor.start) ?? "").length;
+  const positioned =
+    at >= 0 && paragraph.startsWith(needle, at) && text.includes(paragraph);
+  const ranges = positioned
+    ? sentenceTextRanges(text, paragraph, [needle], at)
+    : sentenceTextRanges(text, text, [needle]);
   const quads: Quad[] = [];
   for (const range of ranges)
     for (const item of items) {
@@ -271,9 +280,7 @@ export async function annotatedPDF(
             break;
           }
           const page = await pdf.getPage(anchor.page);
-          const quads = await sentenceQuads(page, anchor.bounds, [
-            anchor.source,
-          ]);
+          const quads = await sentenceQuads(page, anchor);
           if (!quads.length) {
             pages.clear();
             break;

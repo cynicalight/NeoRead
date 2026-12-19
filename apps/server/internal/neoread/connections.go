@@ -57,6 +57,9 @@ type AIConfig struct {
 	TranslationModels  map[string]string            `json:"translationModels,omitempty"`
 	TranslationEfforts map[string]map[string]string `json:"translationEfforts,omitempty"`
 	TranslationPrompt  *string                      `json:"translationPrompt,omitempty"`
+	// An empty selection follows the current chat model and its effort.
+	ReadingLevelModels  map[string]string            `json:"readingLevelModels,omitempty"`
+	ReadingLevelEfforts map[string]map[string]string `json:"readingLevelEfforts,omitempty"`
 	// The API agent also picks a model for image input. Other agents send
 	// images to their chat model.
 	VisionModels  map[string]string            `json:"visionModels,omitempty"`
@@ -388,6 +391,12 @@ func (s *Server) putAIConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if c.TranslationEfforts == nil {
 		c.TranslationEfforts = old.TranslationEfforts
+	}
+	if c.ReadingLevelModels == nil {
+		c.ReadingLevelModels = old.ReadingLevelModels
+	}
+	if c.ReadingLevelEfforts == nil {
+		c.ReadingLevelEfforts = old.ReadingLevelEfforts
 	}
 	if c.VisionModels == nil {
 		c.VisionModels = old.VisionModels

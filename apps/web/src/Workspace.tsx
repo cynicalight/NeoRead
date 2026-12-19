@@ -248,12 +248,14 @@ export function Workspace({
     storedReadingMode,
     doc.type,
     nativeLanguage,
+    doc.library === "papers",
   );
   const sourceReflow =
     doc.type === "pdf" &&
     readingMode === "source" &&
     documentTheme.sourceReflow === true;
-  const reflow = readingMode === "reflow" || sourceReflow;
+  const reflow =
+    readingMode === "reflow" || readingMode === "levels" || sourceReflow;
   const theme = useMemo(
     () => ({ ...documentTheme, textReflow: reflow }),
     [documentTheme, reflow],
@@ -411,7 +413,14 @@ export function Workspace({
   ]);
   const [overviewOpen, setOverviewOpen] = useState(false);
   const [rightTab, setRightTab] = useState("ai");
-  const [leftTab, setLeftTab] = useState("toc");
+  const hasGuide = doc.type === "pdf" && doc.library === "papers";
+  const navigationLabel = hasGuide
+    ? t("目录、搜索与 AI 导读")
+    : t("目录与搜索");
+  const [leftTab, setLeftTab] = useState(
+    readingMode === "levels" ? "guide" : "toc",
+  );
+  const [guideHost, setGuideHost] = useState<HTMLDivElement | null>(null);
   const searchScroller = useScrollMemory<HTMLDivElement>(
     panelKey(doc.id, "search"),
   );
@@ -1693,11 +1702,27 @@ export function Workspace({
           onSubmit={(e) => {
             e.preventDefault();
             const page = Number(pageInput);
-            if (Number.isInteger(page) && page > 0) move({ type: "pdf", page });
+            if (
+              !/^\d+$/.test(pageInput.trim()) ||
+              page < 1 ||
+              page > pageCount
+            ) {
+              setPageInput(
+                String(location?.type === "pdf" ? location.page : 1),
+              );
+              if (pageCount > 0)
+                toast.error(
+                  t("请输入 1 到 {{total}} 之间的页码", { total: pageCount }),
+                );
+              return;
+            }
+            move({ type: "pdf", page });
           }}
         >
           <Input
             aria-label={t("跳转 PDF 页码")}
+            inputMode="numeric"
+            onFocus={(e) => e.currentTarget.select()}
             value={pageInput}
             onChange={(e) => setPageInput(e.target.value)}
             className="text-center"
@@ -2120,7 +2145,7 @@ export function Workspace({
           {tabHosts &&
             createPortal(
               <IconButton
-                label={t("目录与搜索")}
+                label={navigationLabel}
                 active={left}
                 expanded={left}
                 onClick={() => setLeft(!left)}
@@ -2137,7 +2162,7 @@ export function Workspace({
               <ArrowLeft />
             </IconButton>
             <IconButton
-              label={t("目录与搜索")}
+              label={navigationLabel}
               active={left}
               expanded={left}
               onClick={() => setLeft(!left)}
@@ -2205,7 +2230,10 @@ export function Workspace({
               onValueChange={(value) => setLeftTab(String(value))}
               className="h-full gap-0"
             >
-              <TabsList className="panel-tabs">
+              <TabsList
+                className="panel-tabs"
+                data-guide={hasGuide || undefined}
+              >
                 <TabsTrigger value="toc">
                   <ListTree className="size-3.5" />
                   {t("目录")}
@@ -2214,7 +2242,24 @@ export function Workspace({
                   <Search className="size-3.5" />
                   {t("搜索")}
                 </TabsTrigger>
+                {hasGuide && (
+                  <TabsTrigger value="guide">
+                    <Sparkles className="size-3.5" />
+                    {t("AI 导读")}
+                  </TabsTrigger>
+                )}
               </TabsList>
+              {hasGuide && (
+                <TabsContent
+                  value="guide"
+                  className="overflow-y-auto px-3 pt-14 pb-4"
+                >
+                  <div
+                    ref={setGuideHost}
+                    className="flex h-full flex-col gap-1"
+                  />
+                </TabsContent>
+              )}
               <TabsContent value="toc" className="min-h-0 flex-1">
                 <NavigationTree
                   key={doc.id}
@@ -2338,6 +2383,7 @@ export function Workspace({
                   blocks={blocks}
                   processing={processing}
                   toolbarHost={readingToolbar}
+                  guideHost={left && leftTab === "guide" ? guideHost : null}
                   autoCenterHost={sourceAutoCenterToolbar}
                   pageNavigation={pageNavigation}
                   searchResults={results}

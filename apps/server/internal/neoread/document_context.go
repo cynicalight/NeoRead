@@ -41,7 +41,9 @@ func resolveDocumentContext(reported int, source string) (int, string) {
 	return defaultDocumentContextTokens, "fallback_estimate"
 }
 func (s *Server) overviewContextWindow(ctx context.Context) (int, string) {
-	config := s.aiConfig()
+	return s.documentContextWindow(ctx, s.aiConfig())
+}
+func (s *Server) documentContextWindow(ctx context.Context, config AIConfig) (int, string) {
 	window, source := 0, ""
 	child, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()

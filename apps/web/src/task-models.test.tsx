@@ -94,6 +94,19 @@ it("saves the translation model without touching chat", async () => {
   expect(config.translationModels).toEqual({ claude: "fable" });
   expect(config.models).toEqual({ claude: "opus" });
 });
+it("lets paper insights follow chat or use an independent model and effort", async () => {
+  await act(async () => root.render(<TaskModels disabled={false} />));
+  expect(trigger("分层提炼模型").textContent).toContain("跟随问答");
+  expect(trigger("分层提炼思考强度").disabled).toBe(true);
+  await choose("分层提炼模型", "Fable");
+  await choose("分层提炼思考强度", "Low");
+  expect(config.readingLevelModels).toEqual({ claude: "fable" });
+  expect(config.readingLevelEfforts).toEqual({ claude: { fable: "low" } });
+  await choose("分层提炼模型", "跟随问答");
+  expect(config.readingLevelModels).toEqual({ claude: "" });
+  expect(config.models).toEqual({ claude: "opus" });
+  expect(config.translationModels).toBeUndefined();
+});
 it("saves the translation effort without touching chat", async () => {
   config.translationModels = { claude: "fable" };
   useReaderStore.setState({ aiConfig: config });
