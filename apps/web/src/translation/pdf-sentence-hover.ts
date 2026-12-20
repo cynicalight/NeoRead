@@ -15,11 +15,12 @@ export class PDFSentenceHover {
   private animations = new Map<HTMLElement, Animation>();
   private dirty = false;
   private ranges: Range[] = [];
-  /** Sampling marked a page under the hover: repaint it with the new blend. */
+  /**
+   * A page's paper mark changed. show() compares blends, so only a change
+   * under the hovered sentence repaints; other pages return early.
+   */
   private onPaperChange = () => {
-    if (!this.current) return;
-    this.dirty = true;
-    this.show(this.key, this.ranges);
+    if (this.current) this.show(this.key, this.ranges);
   };
   constructor(private host: HTMLElement) {
     host.addEventListener(pdfPaperChange, this.onPaperChange);
@@ -168,6 +169,7 @@ export class PDFSentenceHover {
   }
   clear(immediate = false) {
     this.key = "";
+    this.ranges = [];
     if (immediate) {
       this.remove(this.current);
       this.remove(this.outgoing);

@@ -119,7 +119,10 @@ it("blends each pane by its own paper and follows a page sampled during hover", 
   page.setAttribute("data-light-paper", "");
   hover.show("linked", [rangeOf(".page"), rangeOf(".translation-document p")]);
   expect(blends()).toEqual(["multiply", "screen"]);
-  // A page marked while the pointer rests repaints at once, without show().
+  // A mark elsewhere leaves the hover alone; one under it repaints at once.
+  const current = layers()[0];
+  host.dispatchEvent(new Event(pdfPaperChange, { bubbles: true }));
+  expect(layers()[0]).toBe(current);
   page.removeAttribute("data-light-paper");
   page.dispatchEvent(new Event(pdfPaperChange, { bubbles: true }));
   expect(blends()).toEqual(["screen"]);
