@@ -301,7 +301,7 @@ function spacedStarts(lines: TextSpan[][], height: number) {
   return count && count * 2 < gaps.length ? [true, ...wide] : undefined;
 }
 // A contents page number: arabic, roman ("iv") or prefixed ("A-1", "S2").
-const contentsPage = String.raw`(?:\d{1,4}|[A-Z]{1,2}[-.]?\d{1,4}|(?=[ivxl])l?x{0,3}(?:ix|iv|v?i{0,3}))`;
+const contentsPage = String.raw`(?:\d{1,4}|[A-Z]{1,2}[-.]?\d{1,4}|(?=[ivxlc])(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))`;
 // A dot or dash leader followed by the page number, at the end of the line.
 const contentsLeader = new RegExp(
   String.raw`(?:(?:[.·•∙‧．_\-–]\s*){3,}|(?:[…⋯‥]\s*)+)${contentsPage}$`,
@@ -375,16 +375,23 @@ function contentsEntries(
   );
   const entryGap = entryGaps.length ? median(entryGaps) : Infinity;
   // A wrapped line starts near the column's left and runs across it; a
-  // centred title does not. A full-width title is set larger (font sizes
-  // from OCR boxes are too rough to compare) or apart from the entries.
-  const wraps = (line: TextSpan[], i: number) =>
-    Math.min(...line.map((s) => s.bounds.x)) - left < width * 0.25 &&
-    lineRight(line) - left >= width * 0.6 &&
-    !(
-      (!line.some((s) => ocr?.has(s)) &&
-        Math.max(...line.map((s) => s.bounds.height)) > height * 1.15) ||
-      Math.max(gap(i), gap(i + 1)) > entryGap + height * 0.3
+  // centred title does not. A full-width title is set larger than the entry
+  // below it (font sizes from OCR boxes are too rough to compare) or apart
+  // from it; a wrapped line and its continuation share both.
+  const size = (line: TextSpan[] | undefined) =>
+    line && !line.some((s) => ocr?.has(s))
+      ? Math.max(...line.map((s) => s.bounds.height))
+      : undefined;
+  const wraps = (line: TextSpan[], i: number) => {
+    const own = size(line),
+      next = size(lines[i + 1]);
+    return (
+      Math.min(...line.map((s) => s.bounds.x)) - left < width * 0.25 &&
+      lineRight(line) - left >= width * 0.6 &&
+      !(own !== undefined && next !== undefined && own > next * 1.15) &&
+      gap(i + 1) <= entryGap + height * 0.3
     );
+  };
   const entries: TextSpan[][][] = [];
   let pending: TextSpan[][] = [];
   lines.forEach((line, i) => {

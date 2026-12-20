@@ -971,7 +971,7 @@ describe("contents entries", () => {
     ]);
   });
 
-  it("keeps a full-width group title set larger or apart from the entries", () => {
+  it("keeps a full-width group title set larger than or apart from its entry", () => {
     expect(
       contents([
         span("A.1 Scope ........ A-1", 0.1, 0.1, 0.8),
@@ -987,9 +987,10 @@ describe("contents entries", () => {
         span(
           "Annex C (normative) Conformance requirements for devices",
           0.1,
-          0.25,
+          0.22,
           0.75,
         ),
+        // Space below the title, not only above it.
         span("C.1 Tests ........ C-1", 0.1, 0.28, 0.8),
       ]),
     ).toEqual([
@@ -999,6 +1000,33 @@ describe("contents entries", () => {
       "B.2 Notes ........ B-2",
       "Annex C (normative) Conformance requirements for devices",
       "C.1 Tests ........ C-1",
+    ]);
+  });
+
+  it("merges a wrapped chapter entry set larger and apart from sections", () => {
+    expect(
+      contents([
+        span("1.1 Scope ........ 1", 0.1, 0.1, 0.8),
+        span("1.2 Terms ........ 2", 0.1, 0.13, 0.8),
+        span(
+          "2 A chapter title long enough that it wraps",
+          0.1,
+          0.18,
+          0.75,
+          0.0144,
+        ),
+        span("onto a second line ........ 5", 0.1, 0.2, 0.8, 0.0144),
+        span("2.1 Method ........ 6", 0.1, 0.23, 0.8),
+        span("2.2 Results ........ 9", 0.1, 0.26, 0.8),
+        span("Index ........ xl", 0.1, 0.29, 0.8),
+      ]),
+    ).toEqual([
+      "1.1 Scope ........ 1",
+      "1.2 Terms ........ 2",
+      "2 A chapter title long enough that it wraps onto a second line ........ 5",
+      "2.1 Method ........ 6",
+      "2.2 Results ........ 9",
+      "Index ........ xl",
     ]);
   });
 
