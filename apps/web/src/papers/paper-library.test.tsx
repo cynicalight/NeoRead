@@ -270,7 +270,9 @@ it("keeps a selected tag removable after its last paper loses the tag", async ()
   await act(async () => button("按标签筛选").click());
   const popover = document.querySelector('[data-slot="popover-content"]')!;
   const tagOption = (name: string) =>
-    popover.querySelector<HTMLButtonElement>(`[aria-label="筛选标签 ${name}"]`)!;
+    popover.querySelector<HTMLButtonElement>(
+      `[aria-label="筛选标签 ${name}"]`,
+    )!;
   const allTags = [...popover.querySelectorAll("button")].find(
     (control) => control.textContent === "显示全部标签",
   )!;
@@ -3396,4 +3398,93 @@ it("deletes a category and its tree in one folder request", async () => {
     expect.objectContaining({ categories: ["AI"] }),
   );
   expect(api.saveLibraryPreferences).not.toHaveBeenCalled();
+});
+
+it("reorders one paper's tags in the detail panel by dragging or Alt+arrows", async () => {
+  await act(async () => {
+    useReaderStore.setState({
+      documents: [{ ...docs[0], tags: ["Alpha", "Beta", "Gamma"] }, docs[1]],
+      libraryPreferences: { mode: "papers", papers: { layout: "table" } },
+    });
+    root.render(<Harness navOpen={false} />);
+  });
+  await act(async () => row(docs[0].title).click());
+  const chips = () =>
+    [...host.querySelectorAll<HTMLElement>(".paper-tag-chips [data-chip]")].map(
+      (chip) => chip.dataset.chip,
+    );
+  const chip = (name: string) =>
+    host.querySelector<HTMLElement>(
+      `.paper-tag-chips [data-chip="${name.toLowerCase()}"]`,
+    )!;
+  expect(chips()).toEqual(["alpha", "beta", "gamma"]);
+
+  const transfer = await dragColumn(chip("Gamma"), "dragstart");
+  expect(transfer.setData).toHaveBeenCalledWith(
+    "application/x-neoread-tag",
+    "gamma",
+  );
+  expect(chip("Gamma").hasAttribute("data-dragging")).toBe(true);
+  await dragColumn(chip("Alpha"), "dragover", -1);
+  expect(chip("Alpha").getAttribute("data-drop")).toBe("before");
+  await dragColumn(chip("Alpha"), "drop", -1);
+  expect(chips()).toEqual(["gamma", "alpha", "beta"]);
+  expect(chip("Gamma").hasAttribute("data-dragging")).toBe(false);
+  expect(api.update).toHaveBeenLastCalledWith("a", {
+    tags: ["Gamma", "Alpha", "Beta"],
+  });
+
+  await dragColumn(chip("Gamma"), "dragstart");
+  await dragColumn(chip("Beta"), "dragover", 1);
+  expect(chip("Beta").getAttribute("data-drop")).toBe("after");
+  await dragColumn(chip("Gamma"), "dragend");
+  expect(chip("Beta").hasAttribute("data-drop")).toBe(false);
+  await dragColumn(chip("Beta"), "drop", 1);
+  expect(chips()).toEqual(["gamma", "alpha", "beta"]);
+  expect(api.update).toHaveBeenCalledTimes(1);
+
+  const arrow = (name: string, key: string, altKey = true) =>
+    act(async () => {
+      const control = chip(name).querySelector("button")!;
+      control.focus();
+      control.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key,
+          altKey,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+  await arrow("Beta", "ArrowLeft", false);
+  expect(chips()).toEqual(["gamma", "alpha", "beta"]);
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  await arrow("Beta", "ArrowLeft");
+  expect(chips()).toEqual(["gamma", "beta", "alpha"]);
+  // The test focuses the chip once; the panel gives focus back after the move.
+  expect(focus).toHaveBeenCalledTimes(2);
+  expect(focus.mock.contexts.at(-1)).toBe(chip("Beta").querySelector("button"));
+  focus.mockRestore();
+  await arrow("Gamma", "ArrowLeft");
+  await arrow("Alpha", "ArrowRight");
+  expect(chips()).toEqual(["gamma", "beta", "alpha"]);
+  await arrow("Gamma", "ArrowRight");
+  expect(chips()).toEqual(["beta", "gamma", "alpha"]);
+  expect(api.update).toHaveBeenLastCalledWith("a", {
+    tags: ["Beta", "Gamma", "Alpha"],
+  });
+});
+
+it("does not make a lone tag draggable", async () => {
+  await act(async () => {
+    useReaderStore.setState({
+      documents: [{ ...docs[0], tags: ["Solo"] }, docs[1]],
+      libraryPreferences: { mode: "papers", papers: { layout: "table" } },
+    });
+    root.render(<Harness navOpen={false} />);
+  });
+  await act(async () => row(docs[0].title).click());
+  const chip = host.querySelector(".paper-tag-chips .paper-chip")!;
+  expect(chip.hasAttribute("draggable")).toBe(false);
+  expect(chip.hasAttribute("data-chip")).toBe(false);
 });

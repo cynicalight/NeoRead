@@ -9,7 +9,7 @@ import type {
 } from "@neoread/core";
 import { toast } from "sonner";
 import { t } from "../i18n";
-import { sameTag } from "../library";
+import { moveTag, sameTag } from "../library";
 import {
   refreshLibrary,
   refreshTrash,
@@ -152,6 +152,23 @@ function writePaperTags(docs: Document[], edit: (tags: string[]) => string[]) {
         }),
     ),
   );
+}
+
+/** Rearranges one document's tags. The queued write reads the latest tags. */
+export function moveDocumentTag(
+  doc: Pick<Document, "id">,
+  tag: string,
+  target: string,
+  side: "before" | "after",
+) {
+  return queueTagWrite(async () => {
+    const latest = useReaderStore
+      .getState()
+      .documents.find((item) => item.id === doc.id);
+    if (!latest) return 0;
+    const tags = moveTag(latest.tags, tag, target, side);
+    return tags === latest.tags ? 0 : patchPapers([[latest, { tags }]]);
+  });
 }
 
 /** Adds every missing name to each document in one patch. */
