@@ -831,6 +831,8 @@ export function useSentenceMarks(
       capture: true,
       passive: true,
     });
+    // A zoom moves the pages without scrolling; drop the hover the same way.
+    host.addEventListener("neoread:zoom", interruptHover);
     return () => {
       observer.disconnect();
       resize.disconnect();
@@ -842,6 +844,7 @@ export function useSentenceMarks(
       host.removeEventListener("pointerdown", down, true);
       host.removeEventListener("click", click, true);
       window.removeEventListener("scroll", interruptHover, true);
+      host.removeEventListener("neoread:zoom", interruptHover);
       repaint.current = undefined;
       removeNoteAnchors();
       host

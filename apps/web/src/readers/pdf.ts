@@ -221,6 +221,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     );
     this.bus.on("scalechanging", () => {
       if (this.disposed) return;
+      this.announceZoom();
       this.textScale.update();
       if (!this.resizingViewport) this.viewport.scaleChanged();
     });
@@ -646,6 +647,7 @@ export class PDFReaderAdapter implements ReaderAdapter {
     if (!Number.isFinite(target)) return;
     let page: HTMLElement | undefined;
     if (!this.zoomPreview.active) {
+      this.announceZoom();
       this.navigation.stop();
       this.clearSelection();
       this.fitWidth = false;
@@ -666,6 +668,14 @@ export class PDFReaderAdapter implements ReaderAdapter {
     );
     clearTimeout(this.zoomSettling);
     this.zoomSettling = setTimeout(this.settleZoom, zoomSettle);
+  }
+  /**
+   * Tells overlays placed in client coordinates (the sentence hover) that the
+   * pages are about to move under them: at a gesture's first step and at
+   * every layout scale change.
+   */
+  private announceZoom() {
+    this.container.dispatchEvent(new Event("neoread:zoom", { bubbles: true }));
   }
   private pageAt(x: number, y: number) {
     const hit = document
