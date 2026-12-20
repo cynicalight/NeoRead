@@ -3030,16 +3030,13 @@ body[data-resizing] .library-sidebar {
   right: -1px;
   bottom: 100%;
   display: flex;
-  gap: 2px;
-  /* Bottom padding bridges the gap so the pointer can reach the buttons. */
-  padding: 2px 3px 6px;
+  gap: 1px;
+  /* Bottom padding bridges the gap so the pointer can reach the buttons.
+     Fixed size at every page zoom: 0.7× the annotation tool dock
+     (28px buttons, 16px icons, 3px padding). */
+  padding: 2px 2px 6px;
   pointer-events: auto;
   z-index: 1;
-}
-/* On a zoomed-out PDF page the capsule shrinks with the page (PDF.js sets
-   --scale-factor to the zoom × 96/72), but never grows past its normal size. */
-.neoread-block-hover > .block-actions {
-  zoom: min(1, calc(var(--scale-factor, 1.3333) * 0.75));
 }
 /* Translucent capsule behind the buttons, excluding the pointer bridge. */
 .block-actions::before {
@@ -3054,9 +3051,15 @@ body[data-resizing] .library-sidebar {
   box-shadow: 0 2px 8px #0002;
 }
 .block-actions [data-block-action] {
+  width: 20px;
+  height: 20px;
   border-radius: 999px;
   color: var(--foreground);
   background: transparent;
+}
+.block-actions [data-block-action] svg {
+  width: 11px;
+  height: 11px;
 }
 .block-actions [data-block-action]:hover,
 .block-actions [data-block-action]:focus-visible {
