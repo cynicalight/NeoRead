@@ -819,11 +819,20 @@ it("marks scripts in content blocks, which are split per line", () => {
   expect(blocks[1].mathText).toBeUndefined();
 });
 describe("contents entries", () => {
-  const span = (text: string, x: number, y: number, width: number) => ({
+  const span = (
+    text: string,
+    x: number,
+    y: number,
+    width: number,
+    height = 0.012,
+  ) => ({
     text,
-    bounds: { x, y, width, height: 0.012 },
+    bounds: { x, y, width, height },
   });
-  const contents = (spans: ReturnType<typeof span>[]) =>
+  const blocks = (
+    spans: ReturnType<typeof span>[],
+    ocr?: ReadonlySet<ReturnType<typeof span>>,
+  ) =>
     readingRegions(
       [
         {
@@ -834,7 +843,12 @@ describe("contents entries", () => {
         },
       ],
       spans,
-    ).blocks.map((b) => b.text);
+      ocr,
+    ).blocks;
+  const contents = (
+    spans: ReturnType<typeof span>[],
+    ocr?: ReadonlySet<ReturnType<typeof span>>,
+  ) => blocks(spans, ocr).map((b) => b.text);
 
   it("merges wrapped entries up to their leader and page number", () => {
     expect(
@@ -890,6 +904,121 @@ describe("contents entries", () => {
       "1 Introduction 1",
       "1.1 Background of the problem we study in depth . . . . . . . . 2",
       "1.2 Outline . . . . . . . 5",
+    ]);
+  });
+
+  it("accepts ellipsis leaders, Chinese ones included", () => {
+    expect(
+      contents([
+        span("第一章 绪论 ⋯⋯⋯⋯⋯⋯ 1", 0.1, 0.1, 0.8),
+        span("第二章 方法 ……………… 9", 0.1, 0.13, 0.8),
+        span("Appendix … 12", 0.1, 0.16, 0.8),
+      ]),
+    ).toEqual([
+      "第一章 绪论 ⋯⋯⋯⋯⋯⋯ 1",
+      "第二章 方法 ……………… 9",
+      "Appendix … 12",
+    ]);
+  });
+
+  it("runs Chinese entries on across a line break without a space", () => {
+    const result = blocks([
+      span("1.1 这是一个很长的中文目录条目标题需要折", 0.1, 0.1, 0.7),
+      span("行显示 ⋯⋯⋯⋯⋯⋯ 12", 0.12, 0.12, 0.78),
+      span("1.2 Latin entries still wrap onto a", 0.1, 0.15, 0.7),
+      span("second line ........ 14", 0.12, 0.17, 0.78),
+    ]);
+    expect(result.map((b) => b.text)).toEqual([
+      "1.1 这是一个很长的中文目录条目标题需要折行显示 ⋯⋯⋯⋯⋯⋯ 12",
+      "1.2 Latin entries still wrap onto a second line ........ 14",
+    ]);
+    expect(result[0]!.mathText).toBeUndefined();
+  });
+
+  it("ends an entry at a right-aligned page number inside a single span", () => {
+    // OCR reads each row as one span and collapses the gap to one space.
+    const rows = [
+      span("1 Introduction 1", 0.1, 0.1, 0.8),
+      span("1.1 A background section that wraps onto the", 0.12, 0.13, 0.7),
+      span("next line 3", 0.15, 0.15, 0.75),
+      span("1.2 Results we compare against those of part I", 0.12, 0.18, 0.78),
+      span("and more 12", 0.15, 0.2, 0.75),
+      span("2 方法 25", 0.1, 0.23, 0.8),
+    ];
+    expect(contents(rows, new Set(rows))).toEqual([
+      "1 Introduction 1",
+      "1.1 A background section that wraps onto the next line 3",
+      "1.2 Results we compare against those of part I and more 12",
+      "2 方法 25",
+    ]);
+  });
+
+  it("does not take numbers ending justified prose for page numbers", () => {
+    expect(
+      contents([
+        span("Contents ....... 1", 0.1, 0.1, 0.8),
+        span("The method was first proposed by Smith in", 0.1, 0.13, 0.8),
+        span("the late nineties and refined over time in", 0.1, 0.15, 0.8),
+        span("several studies that were published in 2019", 0.1, 0.17, 0.8),
+        span("and later extended to the general setting", 0.1, 0.19, 0.8),
+      ]),
+    ).toEqual([
+      "Contents ....... 1",
+      "The method was first proposed by Smith in",
+      "the late nineties and refined over time in",
+      "several studies that were published in 2019",
+      "and later extended to the general setting",
+    ]);
+  });
+
+  it("keeps a full-width group title set larger or apart from the entries", () => {
+    expect(
+      contents([
+        span("A.1 Scope ........ A-1", 0.1, 0.1, 0.8),
+        span(
+          "Annex B (informative) Bibliography of related standards",
+          0.1,
+          0.13,
+          0.75,
+          0.015,
+        ),
+        span("B.1 Drafts ........ B-1", 0.1, 0.16, 0.8),
+        span("B.2 Notes ........ B-2", 0.1, 0.19, 0.8),
+        span(
+          "Annex C (normative) Conformance requirements for devices",
+          0.1,
+          0.25,
+          0.75,
+        ),
+        span("C.1 Tests ........ C-1", 0.1, 0.28, 0.8),
+      ]),
+    ).toEqual([
+      "A.1 Scope ........ A-1",
+      "Annex B (informative) Bibliography of related standards",
+      "B.1 Drafts ........ B-1",
+      "B.2 Notes ........ B-2",
+      "Annex C (normative) Conformance requirements for devices",
+      "C.1 Tests ........ C-1",
+    ]);
+  });
+
+  it("still merges OCR rows whose box heights vary", () => {
+    const rows = [
+      span("1.1 Scope ........ 1", 0.1, 0.1, 0.8, 0.011),
+      span(
+        "1.2 An entry long enough that it wraps onto",
+        0.1,
+        0.13,
+        0.7,
+        0.0138,
+      ),
+      span("a second line ........ 2", 0.12, 0.15, 0.78, 0.0105),
+      span("1.3 Terms ........ 4", 0.1, 0.18, 0.8, 0.012),
+    ];
+    expect(contents(rows, new Set(rows))).toEqual([
+      "1.1 Scope ........ 1",
+      "1.2 An entry long enough that it wraps onto a second line ........ 2",
+      "1.3 Terms ........ 4",
     ]);
   });
 

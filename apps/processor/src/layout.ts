@@ -304,46 +304,94 @@ function spacedStarts(lines: TextSpan[][], height: number) {
 const contentsPage = String.raw`(?:\d{1,4}|[A-Z]{1,2}[-.]?\d{1,4}|(?=[ivxl])l?x{0,3}(?:ix|iv|v?i{0,3}))`;
 // A dot or dash leader followed by the page number, at the end of the line.
 const contentsLeader = new RegExp(
-  String.raw`(?:(?:[.·•∙‧_\-–]\s*){3,}|(?:…\s*)+)${contentsPage}$`,
+  String.raw`(?:(?:[.·•∙‧．_\-–]\s*){3,}|(?:[…⋯‥]\s*)+)${contentsPage}$`,
   "iu",
 );
 const contentsPageOnly = new RegExp(`^${contentsPage}$`, "iu");
+// An arabic page number closing a line OCR read as one span.
+const trailingPage = /(?:^|[\s\p{Script=Han}])\d{1,4}$/u;
+const han = /\p{Script=Han}/u;
+/** An entry's line texts: Chinese runs on across a line break. */
+function joinEntryLines(texts: string[]) {
+  return texts.reduce(
+    (out, text) =>
+      !out || !text
+        ? out + text
+        : out +
+          (han.test(out.slice(-1)) && han.test(text.charAt(0)) ? "" : " ") +
+          text,
+    "",
+  );
+}
 /**
  * A contents region's lines grouped per entry. An entry ends on a line with a
- * leader and page number, or a page number set apart by a wide gap. Earlier
+ * leader and page number, or a page number set apart by a wide gap or, when
+ * most lines reaching the right edge end in one, by the right edge. Earlier
  * lines join it only when they run across the column, so an unnumbered group
- * title ("Part I", "List of Figures") stays a block of its own. A region with
- * no such ending keeps one block per line.
+ * title ("Part I", "List of Figures") stays a block of its own; so does a
+ * full-width title set larger or apart from the entries. A region with no
+ * such ending keeps one block per line.
  */
-function contentsEntries(lines: TextSpan[][]): TextSpan[][][] {
-  const height = median(lines.flat().map((s) => s.bounds.height));
+function contentsEntries(
+  lines: TextSpan[][],
+  ocr?: ReadonlySet<TextSpan>,
+): TextSpan[][][] {
+  const spans = lines.flat();
+  const height = median(spans.map((s) => s.bounds.height));
   const right = (s: TextSpan) => s.bounds.x + s.bounds.width;
+  const lineRight = (line: TextSpan[]) => Math.max(...line.map(right));
+  const edge = Math.max(...spans.map(right));
+  const aligned = lines.filter((l) => lineRight(l) >= edge - height);
+  const numbered =
+    aligned.filter((l) => trailingPage.test(spanText(l))).length * 2 >=
+    aligned.length;
   const ends = lines.map((line) => {
-    if (contentsLeader.test(spanText(line))) return true;
+    const text = spanText(line);
+    if (contentsLeader.test(text)) return true;
+    if (line.length === 1)
+      return (
+        numbered && lineRight(line) >= edge - height && trailingPage.test(text)
+      );
     const sorted = [...line].sort((a, b) => a.bounds.x - b.bounds.x);
     const last = sorted.pop();
     return (
       last !== undefined &&
-      sorted.length > 0 &&
       contentsPageOnly.test(last.text.trim()) &&
       last.bounds.x - Math.max(...sorted.map(right)) > height * 2
     );
   });
   if (!ends.some(Boolean)) return lines.map((line) => [line]);
-  const left = Math.min(...lines.flat().map((s) => s.bounds.x));
-  const width = Math.max(...lines.flat().map(right)) - left;
+  const left = Math.min(...spans.map((s) => s.bounds.x));
+  const width = edge - left;
+  const top = (i: number) => lines[i]?.[0]?.bounds.y;
+  const gap = (i: number) => {
+    const a = top(i - 1),
+      b = top(i);
+    return a === undefined || b === undefined ? 0 : b - a;
+  };
+  // The usual space above an entry, measured where the previous one ended.
+  const entryGaps = lines.flatMap((_, i) =>
+    i > 0 && ends[i - 1] ? [gap(i)] : [],
+  );
+  const entryGap = entryGaps.length ? median(entryGaps) : Infinity;
   // A wrapped line starts near the column's left and runs across it; a
-  // centred title does not.
-  const wraps = (line: TextSpan[]) =>
+  // centred title does not. A full-width title is set larger (font sizes
+  // from OCR boxes are too rough to compare) or apart from the entries.
+  const wraps = (line: TextSpan[], i: number) =>
     Math.min(...line.map((s) => s.bounds.x)) - left < width * 0.25 &&
-    Math.max(...line.map(right)) - left >= width * 0.6;
+    lineRight(line) - left >= width * 0.6 &&
+    !(
+      (!line.some((s) => ocr?.has(s)) &&
+        Math.max(...line.map((s) => s.bounds.height)) > height * 1.15) ||
+      Math.max(gap(i), gap(i + 1)) > entryGap + height * 0.3
+    );
   const entries: TextSpan[][][] = [];
   let pending: TextSpan[][] = [];
   lines.forEach((line, i) => {
     if (ends[i]) {
       entries.push([...pending, line]);
       pending = [];
-    } else if (wraps(line)) pending.push(line);
+    } else if (wraps(line, i)) pending.push(line);
     else {
       entries.push(...pending.map((l) => [l]), [line]);
       pending = [];
@@ -1075,11 +1123,11 @@ export function readingRegions(
     const lines = readingLines(group);
     // Assign spans before splitting so competing regions cannot claim a row twice.
     if (region.label === "content") {
-      const entries = contentsEntries(lines);
+      const entries = contentsEntries(lines, ocr);
       const split = entries.length > 1;
       return entries.map((entry) => {
         const ordered = entry.flat();
-        const text = spanText(ordered);
+        const text = joinEntryLines(entry.map((line) => spanText(line)));
         const block: ReadingRegion = {
           ...region,
           bounds: split
@@ -1087,7 +1135,9 @@ export function readingRegions(
             : region.bounds,
           text,
         };
-        const mathText = scriptText(entry);
+        const mathText = joinEntryLines(
+          entry.map((line) => scriptText([line])),
+        );
         if (mathText !== text) block.mathText = mathText;
         if (ocr) retainOcrLines(block, ordered, ocr);
         return block;
