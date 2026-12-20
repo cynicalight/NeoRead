@@ -155,6 +155,10 @@ func (s *Server) readAIConfig() AIConfig {
 			v.ToolError = ""
 			v.ToolSchemaVersion = ""
 		}
+		if v.Tools == "unsupported" && v.ToolError == legacyAnthropicToolError {
+			v.Tools = ""
+			v.ToolError = ""
+		}
 		c.Capabilities[k] = v
 	}
 	s.migrateRetiredAPI(&c)
