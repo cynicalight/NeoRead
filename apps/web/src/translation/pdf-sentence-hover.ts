@@ -1,5 +1,5 @@
 import { reducedMotion } from "../motion";
-import { pdfHighlightBlend } from "../readers/pdf-paper";
+import { pdfHighlightBlend, pdfPaperChange } from "../readers/pdf-paper";
 import { formulaAwareRects } from "./formula-highlight";
 /**
  * Hover uses small composited layers; never animate inherited reader styles.
@@ -14,7 +14,16 @@ export class PDFSentenceHover {
   private outgoing?: Hover;
   private animations = new Map<HTMLElement, Animation>();
   private dirty = false;
-  constructor(private host: HTMLElement) {}
+  private ranges: Range[] = [];
+  /** Sampling marked a page under the hover: repaint it with the new blend. */
+  private onPaperChange = () => {
+    if (!this.current) return;
+    this.dirty = true;
+    this.show(this.key, this.ranges);
+  };
+  constructor(private host: HTMLElement) {
+    host.addEventListener(pdfPaperChange, this.onPaperChange);
+  }
   invalidate() {
     this.dirty = true;
   }
@@ -72,6 +81,7 @@ export class PDFSentenceHover {
       return;
     this.dirty = false;
     this.blends = blends;
+    this.ranges = ranges;
     // Read all geometry before adding any DOM or starting animations.
     const hostBounds = this.host.getBoundingClientRect();
     const clips = new Map<Element, DOMRect>();
@@ -173,6 +183,7 @@ export class PDFSentenceHover {
     }
   }
   destroy() {
+    this.host.removeEventListener(pdfPaperChange, this.onPaperChange);
     this.clear(true);
   }
 }

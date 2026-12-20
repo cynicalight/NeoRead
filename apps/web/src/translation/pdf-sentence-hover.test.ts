@@ -2,6 +2,7 @@
 import { useReaderStore } from "../store";
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { PDFSentenceHover } from "./pdf-sentence-hover";
+import { pdfPaperChange } from "../readers/pdf-paper";
 let host: HTMLDivElement, hover: PDFSentenceHover;
 const animations: { finish: () => void; cancel: ReturnType<typeof vi.fn> }[] =
   [];
@@ -118,6 +119,10 @@ it("blends each pane by its own paper and follows a page sampled during hover", 
   page.setAttribute("data-light-paper", "");
   hover.show("linked", [rangeOf(".page"), rangeOf(".translation-document p")]);
   expect(blends()).toEqual(["multiply", "screen"]);
+  // A page marked while the pointer rests repaints at once, without show().
+  page.removeAttribute("data-light-paper");
+  page.dispatchEvent(new Event(pdfPaperChange, { bubbles: true }));
+  expect(blends()).toEqual(["screen"]);
   // Light theme darkens every pane.
   host.dataset.theme = "light";
   hover.show("light", [rangeOf(".page"), rangeOf(".translation-document p")]);

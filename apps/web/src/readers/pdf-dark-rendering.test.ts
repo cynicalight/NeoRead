@@ -105,9 +105,10 @@ function renderedPage() {
   return { div, canvas: div.querySelector("canvas")! };
 }
 // Module-level: the reader caches its probe context across tests. A bitmap
-// keeps the luminance its canvas had when it was taken.
-let luminance = 1;
-let drawn = 1;
+// keeps the luminance its canvas had when it was taken: one value for every
+// pixel, or one per pixel of the 16×16 sample.
+let luminance: number | number[] = 1;
+let drawn: number | number[] = 1;
 function stubSampling() {
   const close = vi.fn();
   const sample = vi.fn(
@@ -121,12 +122,14 @@ function stubSampling() {
       () =>
         ({
           clearRect() {},
-          drawImage(bitmap: { luminance: number }) {
+          drawImage(bitmap: { luminance: number | number[] }) {
             drawn = bitmap.luminance;
           },
           getImageData: () => ({
-            data: new Uint8ClampedArray(16 * 16 * 4).fill(
-              Math.round(drawn * 255),
+            data: Uint8ClampedArray.from({ length: 16 * 16 * 4 }, (_, i) =>
+              Math.round(
+                (typeof drawn === "number" ? drawn : drawn[i >> 2]!) * 255,
+              ),
             ),
           }),
         }) as unknown as CanvasRenderingContext2D,
@@ -204,6 +207,30 @@ it("marks pages that keep light paper in dark mode and clears them on leaving it
   expect(text.div.hasAttribute("data-light-paper")).toBe(false);
   await adapter.setTheme({ ...defaultTheme, mode: "light" });
   expect(scan.div.hasAttribute("data-light-paper")).toBe(false);
+});
+
+it("judges paper by the median pixel, not a large photo or figure", async () => {
+  stubSampling();
+  adapter.preferTheme({ ...defaultTheme, mode: "dark" });
+  await adapter.open(doc);
+  // A scan with a dark photo over 45% of the page averages below one half.
+  const scan = renderedPage();
+  luminance = Array.from({ length: 256 }, (_, i) => (i < 115 ? 0 : 0.9));
+  fixture.dispatch!("pagerendered", {
+    pageNumber: 1,
+    source: { div: scan.div },
+  });
+  await settle();
+  expect(scan.div.hasAttribute("data-light-paper")).toBe(true);
+  // Dark paper with a white figure over 45% of the page averages above it.
+  const text = renderedPage();
+  luminance = Array.from({ length: 256 }, (_, i) => (i < 115 ? 1 : 0.18));
+  fixture.dispatch!("pagerendered", {
+    pageNumber: 2,
+    source: { div: text.div },
+  });
+  await settle();
+  expect(text.div.hasAttribute("data-light-paper")).toBe(false);
 });
 
 it("drops paper samples superseded by a newer render or a theme change", async () => {

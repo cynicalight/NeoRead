@@ -12,6 +12,13 @@
  */
 const size = 16;
 let probe: CanvasRenderingContext2D | null = null;
+/** Bubbles from a `.page` whose paper mark changed, so open overlays repaint. */
+export const pdfPaperChange = "neoread:paperchange";
+function mark(page: HTMLElement, light: boolean) {
+  if (page.hasAttribute("data-light-paper") === light) return;
+  page.toggleAttribute("data-light-paper", light);
+  page.dispatchEvent(new Event(pdfPaperChange, { bubbles: true }));
+}
 
 export class PDFPaperProbe {
   private renders = new WeakMap<HTMLElement, number>();
@@ -28,7 +35,7 @@ export class PDFPaperProbe {
       return;
     const known = this.papers.get(canvas);
     if (known !== undefined) {
-      page.toggleAttribute("data-light-paper", known);
+      mark(page, known);
       return;
     }
     void createImageBitmap(canvas, {
@@ -48,7 +55,7 @@ export class PDFPaperProbe {
           const light = lightness(bitmap);
           if (light === undefined) return;
           this.papers.set(canvas, light > 0.5);
-          page.toggleAttribute("data-light-paper", light > 0.5);
+          mark(page, light > 0.5);
         } finally {
           bitmap.close();
         }
@@ -60,11 +67,14 @@ export class PDFPaperProbe {
     for (const page of host.querySelectorAll<HTMLElement>(
       ".page[data-light-paper]",
     ))
-      page.removeAttribute("data-light-paper");
+      mark(page, false);
   }
 }
 
-/** Mean relative luminance, 0–1. */
+/**
+ * Median relative luminance, 0–1: the paper behind most of the page, so a large
+ * dark photo on a scan or a white figure on dark paper does not decide it.
+ */
 function lightness(bitmap: ImageBitmap) {
   if (!probe) {
     const canvas = document.createElement("canvas");
@@ -75,13 +85,15 @@ function lightness(bitmap: ImageBitmap) {
   probe.clearRect(0, 0, size, size);
   probe.drawImage(bitmap, 0, 0, size, size);
   const data = probe.getImageData(0, 0, size, size).data;
-  let sum = 0;
+  const values: number[] = [];
   for (let i = 0; i + 2 < data.length; i += 4)
-    sum +=
+    values.push(
       0.2126 * (data[i] ?? 0) +
-      0.7152 * (data[i + 1] ?? 0) +
-      0.0722 * (data[i + 2] ?? 0);
-  return sum / (255 * size * size);
+        0.7152 * (data[i + 1] ?? 0) +
+        0.0722 * (data[i + 2] ?? 0),
+    );
+  values.sort((a, b) => a - b);
+  return (values[values.length >> 1] ?? 0) / 255;
 }
 
 /** Highlights brighten dark paper and darken light paper. */
