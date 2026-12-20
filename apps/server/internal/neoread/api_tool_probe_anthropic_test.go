@@ -135,3 +135,12 @@ func TestReadAIConfigClearsLegacyAnthropicToolResult(t *testing.T) {
 		t.Fatalf("unrelated tool result cleared: %+v", other)
 	}
 }
+
+func TestAnthropicToolCompletionErrorDiffersFromLegacyCache(t *testing.T) {
+	conn := APIConnection{URL: "https://api.anthropic.com", Key: "sk-ant-test", Protocol: "anthropic"}
+	messages := []toolCompletionMessage{{Role: "user", Content: "hi"}}
+	_, err := toolCompletion(t.Context(), conn, completionRequest{Model: "claude-opus-5-5"}, messages, documentAPITools())
+	if err == nil || errorKind(err) != ErrorCapability || err.Error() == legacyAnthropicToolError {
+		t.Fatalf("toolCompletion error = %v, want a capability error distinct from the legacy cache marker", err)
+	}
+}

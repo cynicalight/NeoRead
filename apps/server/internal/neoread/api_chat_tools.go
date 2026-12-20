@@ -250,7 +250,7 @@ func toolCompletion(ctx context.Context, c APIConnection, req completionRequest,
 	switch endpoint.Protocol {
 	case "anthropic":
 		if len(tools) > 0 {
-			return toolCompletionResult{}, generationError(ErrorCapability, "Messages API 暂未适配文档工具调用")
+			return toolCompletionResult{}, generationError(ErrorCapability, "文档问答的 Messages API 路径不支持工具调用")
 		}
 		return anthropicDocumentCompletion(ctx, c, payload, messages, callbacks...)
 	case "responses":
