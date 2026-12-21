@@ -9655,7 +9655,11 @@
                       "type": "string",
                       "description": "Stable side chat session identity; omitted only by legacy clients.",
                     },
-                  "webSearch": { "type": "boolean", "default": false },
+                  "webSearch":
+                    {
+                      "type": "boolean",
+                      "description": "Search permission saved with the question. An omitted value means false, including on regeneration.",
+                    },
                   "tools":
                     {
                       "type": "array",
@@ -10271,18 +10275,19 @@
           "WebSearchConfig":
             {
               "type": "object",
+              "description": "Search is independent of the chat model. Omitting webSearch from the saved configuration selects keyless auto.",
               "properties":
                 {
                   "provider":
                     {
                       "type": "string",
-                      "enum": ["", "deepseek", "keenable"],
-                      "description": "Empty disables the search API.",
+                      "enum": ["", "auto", "deepseek", "keenable"],
+                      "description": "Empty disables search. Auto uses public services without the saved URL or key. Explicit providers use only the selected service.",
                     },
                   "url":
                     {
                       "type": "string",
-                      "description": "DeepSeek Search/Fetch compatible base URL. Independent of the chat model endpoint. Fixed to https://api.keenable.ai for keenable, which works without a key.",
+                      "description": "Saved DeepSeek Search/Fetch compatible base URL, or https://api.keenable.ai for Keenable. Auto and disabled modes retain this address for switching back.",
                     },
                   "key": { "type": "string", "writeOnly": true },
                   "hasKey":

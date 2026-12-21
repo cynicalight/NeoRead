@@ -23,6 +23,10 @@ it("uses saved search permissions independently of the chat model connection", (
     expect(webSearchEnabled(provider, { ...keenable, provider: "" })).toBe(
       false,
     );
-    expect(webSearchEnabled(provider)).toBe(false);
+    expect(webSearchEnabled(provider)).toBe(true);
+    expect(
+      webSearchEnabled(provider, { provider: "auto", url: "", hasKey: false }),
+    ).toBe(true);
   }
+  expect(webSearchEnabled("")).toBe(false);
 });

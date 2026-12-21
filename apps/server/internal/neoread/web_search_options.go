@@ -28,7 +28,7 @@ var deepSeekSearchTool = documentToolDefinition{
  },"required":["query"],"additionalProperties":false}`, searchMaxChars, searchMaxCount, searchDefaultCount)),
 }
 
-var keenableSearchTool = documentToolDefinition{
+var queryOnlySearchTool = documentToolDefinition{
 	"web_search", "Search public pages with necessary keywords only. Verify claims with web_fetch. Change terms or sources if insufficient.",
 	json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":128}},"required":["query"],"additionalProperties":false}`),
 }
@@ -46,13 +46,13 @@ func validSearchText(s string, limit int) bool {
 }
 
 // Decode exact keys, including presence: JSON null is not a zero count or false.
-func parseSearch(args json.RawMessage, keenable bool) (searchOptions, bool) {
+func parseSearch(args json.RawMessage, queryOnly bool) (searchOptions, bool) {
 	var fields map[string]json.RawMessage
 	var q searchOptions
 	if !utf8.Valid(args) || strictToolArgumentsWithin(args, &fields, searchArgumentBytes) != nil || json.Unmarshal(fields["query"], &q.Query) != nil {
 		return q, false
 	}
-	if keenable {
+	if queryOnly {
 		q.Count = 5
 		return q, len(fields) == 1 && validSearchText(q.Query, 128)
 	}

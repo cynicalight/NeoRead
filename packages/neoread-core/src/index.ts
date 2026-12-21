@@ -895,6 +895,7 @@ export interface Message {
   usage?: TokenCounts;
   /** Local skill name explicitly selected for this user question. */
   skill?: string;
+  /** Saved permission for this question. An omitted value means false. */
   webSearch?: boolean;
   tools?: ToolActivity[];
   workTimeline?: WorkTimelinePart[];
@@ -1053,14 +1054,15 @@ export interface APIProfile extends Omit<APIConnection, "model"> {
 export type ReasoningEffort = "low" | "medium" | "high" | "max";
 
 export interface WebSearchConfig {
-  provider: "" | "deepseek" | "keenable";
+  /** Empty disables search. Auto never uses the saved URL or key. */
+  provider: "" | "auto" | "deepseek" | "keenable";
   url: string;
   key?: string;
   hasKey: boolean;
 }
 
 export interface AIConfig {
-  /** Persistent search permissions and a search connection independent of the model. */
+  /** Search is independent of the chat model. Omission selects keyless auto. */
   webSearch?: WebSearchConfig;
   primary: string;
   models: Record<string, string>;

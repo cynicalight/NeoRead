@@ -74,6 +74,7 @@ describe("chat request lifecycle", () => {
           {
             ...message(request.userMessageId!, "user", request.prompt),
             skill: request.skill,
+            webSearch: request.webSearch,
           },
         ];
         if (requests.length === 1) {
@@ -102,6 +103,7 @@ describe("chat request lifecycle", () => {
       ...input,
       context: "original selection",
       skill: "review",
+      webSearch: true,
       readingLocation: { type: "pdf", page: 4 },
       attachments: [
         { id: "p4-b1", page: 4, label: "Figure", caption: "original" },
@@ -473,6 +475,7 @@ describe("independent session lifecycle", () => {
     expect(stream).not.toHaveBeenCalled();
     expect(resume).toHaveBeenCalledOnce();
     expect(session.getSnapshot().pending?.input.skill).toBe("review");
+    expect(session.getSnapshot().pending?.input.webSearch).toBe(false);
     expect(session.getSnapshot().busy).toBe(true);
     await vi.waitFor(() =>
       expect(session.getSnapshot().pending?.draft).toBe("restored"),

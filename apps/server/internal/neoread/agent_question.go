@@ -20,6 +20,9 @@ func (o AgentOptions) configureSearch(cfg *AIConfig) error {
 	if o.SearchProvider == "" && o.SearchURL == "" && o.SearchKey == "" && !o.SearchKeyStdin {
 		return nil
 	}
+	if o.SearchProvider == "auto" && (o.SearchURL != "" || o.SearchKey != "" || o.SearchKeyStdin) {
+		return errors.New("自动联网搜索不接受搜索地址或密钥")
+	}
 	if o.SearchProvider == "" || o.SearchProvider == "keenable" && o.SearchURL != "" {
 		return errors.New("请指定 --search-provider；Keenable 使用固定地址")
 	}

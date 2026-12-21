@@ -8,7 +8,7 @@ import { Tabs, TabsList, TabsTrigger } from "@neoread/ui/components/tabs";
 const defaultURL = "https://api.deepseek.com";
 const keenableURL = "https://api.keenable.ai";
 const defaults: WebSearchConfig = {
-  provider: "",
+  provider: "auto",
   url: defaultURL,
   hasKey: false,
 };
@@ -36,33 +36,36 @@ export function WebSearchSettings({
   const saved = useRef(value ?? defaults);
   const queue = useRef(Promise.resolve());
   const providerPending = useRef(0);
-  const [provider, setProvider] = useState(value?.provider ?? "");
-  const [url, setURL] = useState(value?.url || defaultURL);
-  const [key, setKey] = useState("");
+  const config = value ?? defaults;
+  const [provider, setProvider] = useState(config.provider);
+  // A draft key belongs only to the service and address where it was entered.
+  const [draft, setDraft] = useState<{ url: string; key: string }>();
+  const url = draft?.url ?? providerURL(provider, config.url || defaultURL);
+  const key = draft?.key ?? "";
   const [error, setError] = useState("");
   const [pending, setPending] = useState(0);
-  const previousURL = useRef(value?.url || defaultURL);
   useEffect(() => {
-    saved.current = value ?? defaults;
-  }, [value]);
+    saved.current = config;
+  }, [config]);
   useEffect(() => {
-    if (!providerPending.current) setProvider(value?.provider ?? "");
-  }, [value?.provider]);
-  useEffect(() => {
-    const next = value?.url || defaultURL,
-      previous = previousURL.current;
-    setURL((draft) =>
-      normalizeURL(draft) === normalizeURL(previous) ? next : draft,
-    );
-    previousURL.current = next;
-  }, [value?.url]);
+    if (!providerPending.current && provider !== config.provider) {
+      setProvider(config.provider);
+      setDraft(undefined);
+    }
+  }, [config.provider, provider]);
 
   // Serialize patches against the last accepted configuration, so a blur save
   // and a switch click cannot overwrite one another or reuse a stale key.
-  const persist = (change: (latest: WebSearchConfig) => WebSearchConfig) => {
+  const persist = (
+    change: (latest: WebSearchConfig) => WebSearchConfig | undefined,
+  ) => {
     setPending((n) => n + 1);
     const task = queue.current.then(async () => {
       const next = change(saved.current);
+      if (!next) {
+        setPending((n) => n - 1);
+        return false;
+      }
       let ok = false;
       try {
         ok = await onSave(next);
@@ -83,63 +86,84 @@ export function WebSearchSettings({
     queue.current = task.then(() => {});
     return task;
   };
-  const saveProvider = (next: WebSearchConfig["provider"]) => {
+  const saveProvider = (
+    next: WebSearchConfig["provider"],
+    removeKey = false,
+  ) => {
     setProvider(next);
-    // Queued key saves read this draft; never leave the other service's address.
-    setURL((current) => providerURL(next, current));
+    setDraft(undefined);
     providerPending.current++;
     void persist((latest) => {
       const url = providerURL(next, latest.url);
       return {
-        ...latest,
         provider: next,
         url,
-        hasKey: latest.hasKey && normalizeURL(latest.url) === normalizeURL(url),
+        hasKey:
+          !removeKey &&
+          latest.hasKey &&
+          normalizeURL(latest.url) === normalizeURL(url),
       };
     }).then(() => {
-      if (!--providerPending.current) setProvider(saved.current.provider);
-    });
-  };
-  const addressChanged =
-    normalizeURL(url) !== normalizeURL(value?.url || defaultURL);
-  const needsNewKey = !!value?.hasKey && addressChanged && !key.trim();
-  const saveAPI = () => {
-    const endpoint = normalizeURL(url),
-      secret = key.trim();
-    if (needsNewKey || (!addressChanged && !secret)) return;
-    void persist((latest) => ({
-      ...latest,
-      url: endpoint,
-      key: secret || undefined,
-      hasKey: !secret && latest.hasKey && normalizeURL(latest.url) === endpoint,
-    })).then((ok) => {
-      if (ok) {
-        setKey((current) => (current.trim() === secret ? "" : current));
-        setURL((current) =>
-          normalizeURL(current) === endpoint ? endpoint : current,
-        );
+      if (!--providerPending.current && next !== saved.current.provider) {
+        setProvider(saved.current.provider);
+        setDraft(undefined);
       }
     });
   };
+  const addressChanged = normalizeURL(url) !== normalizeURL(config.url);
+  const needsNewKey = config.hasKey && addressChanged && !key.trim();
+  const saveAPI = () => {
+    const endpoint = normalizeURL(url),
+      secret = key.trim();
+    if (!draft || needsNewKey || (!addressChanged && !secret)) return;
+    void persist((latest) => {
+      // A preceding service switch may have failed, or a queued blur may
+      // have just saved a key for a different address.
+      if (latest.provider !== provider || (!secret && latest.hasKey)) return;
+      return {
+        provider,
+        url: endpoint,
+        key: secret || undefined,
+        hasKey: false,
+      };
+    }).then((ok) => {
+      if (ok) setDraft((current) => (current === draft ? undefined : current));
+    });
+  };
   return (
-    <section aria-labelledby={`${id}-title`} aria-busy={pending > 0}>
+    <section
+      aria-labelledby={`${id}-title`}
+      aria-busy={pending > 0}
+      className="@container"
+    >
       <h3 id={`${id}-title`} className="mb-3 text-sm font-medium">
         {t("联网搜索")}
       </h3>
       <div className="space-y-3">
-        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2">
-          <label id={`${id}-provider`} className="text-sm">
-            {t("搜索 API")}
-          </label>
+        <div className="grid grid-cols-1 items-center gap-x-4 gap-y-2 @md:grid-cols-[auto_minmax(0,1fr)]">
+          <span id={`${id}-provider`} className="text-sm">
+            {t("搜索服务")}
+          </span>
           <Tabs
             value={provider || "off"}
-            className="ml-auto w-1/2 min-w-fit"
+            className="w-full @md:ml-auto @md:max-w-sm"
             onValueChange={(next) => {
-              if (next === "off" || next === "deepseek" || next === "keenable")
+              if (
+                next === "auto" ||
+                next === "off" ||
+                next === "deepseek" ||
+                next === "keenable"
+              )
                 saveProvider(next === "off" ? "" : next);
             }}
           >
-            <TabsList aria-labelledby={`${id}-provider`} className="w-full">
+            <TabsList
+              aria-labelledby={`${id}-provider`}
+              className="grid w-full auto-rows-[26px] grid-cols-2 group-data-[orientation=horizontal]/tabs:h-auto @xs:grid-cols-[1fr_1fr_1.5fr_1.5fr]"
+            >
+              <TabsTrigger value="auto" disabled={disabled}>
+                {t("自动")}
+              </TabsTrigger>
               <TabsTrigger value="off" disabled={disabled}>
                 {t("关闭")}
               </TabsTrigger>
@@ -160,7 +184,9 @@ export function WebSearchSettings({
                 id={`${id}-url`}
                 value={url}
                 disabled={disabled}
-                onChange={(event) => setURL(event.target.value)}
+                onChange={(event) =>
+                  setDraft({ url: event.target.value, key: "" })
+                }
                 onBlur={saveAPI}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") event.currentTarget.blur();
@@ -171,7 +197,7 @@ export function WebSearchSettings({
               />
             </>
           )}
-          {provider && (
+          {(provider === "deepseek" || provider === "keenable") && (
             <>
               <label htmlFor={`${id}-key`} className="text-sm">
                 API Key
@@ -181,7 +207,7 @@ export function WebSearchSettings({
                 type="password"
                 value={key}
                 disabled={disabled}
-                onChange={(event) => setKey(event.target.value)}
+                onChange={(event) => setDraft({ url, key: event.target.value })}
                 onBlur={saveAPI}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") event.currentTarget.blur();
@@ -200,42 +226,31 @@ export function WebSearchSettings({
         </div>
         {provider && (
           <p className="text-xs leading-5 text-muted-foreground">
-            {provider === "keenable"
+            {provider === "auto"
               ? t(
-                  "Keenable 无需 API Key 即可搜索和读取网页，Key 仅用于提高限额。",
+                  "无需 API Key。搜索词可能发送至 Parallel、Exa、Firecrawl、Keenable 或 DuckDuckGo，网页地址可能发送至 Parallel 或 Keenable。",
                 )
-              : needsNewKey
-                ? t("地址已更改，填写此服务的 API Key 后自动保存。")
-                : !value?.hasKey && !key
-                  ? t("填写搜索 API Key 后自动启用。")
-                  : t("联网搜索与聊天模型分开配置，互不影响。")}
+              : provider === "keenable"
+                ? t(
+                    "Keenable 无需 API Key 即可搜索和读取网页，Key 仅用于提高限额。",
+                  )
+                : needsNewKey
+                  ? t("地址已更改，填写此服务的 API Key 后自动保存。")
+                  : !config.hasKey && !key
+                    ? t("填写搜索 API Key 后自动启用。")
+                    : t("联网搜索与聊天模型分开配置，互不影响。")}
           </p>
         )}
-        {value?.hasKey && (
+        {config.hasKey && provider === config.provider && (
           <div className="flex justify-end">
             <Button
               type="button"
               variant="destructive-ghost"
               size="sm"
               disabled={disabled}
-              onClick={() => {
-                // Keenable works without a key, so removing its optional key
-                // keeps search on through the keyless endpoints.
-                const next = provider === "keenable" ? "keenable" : "";
-                setKey("");
-                setProvider(next);
-                providerPending.current++;
-                void persist((latest) => ({
-                  ...latest,
-                  provider: next,
-                  url: providerURL(next, latest.url),
-                  key: undefined,
-                  hasKey: false,
-                })).then(() => {
-                  if (!--providerPending.current)
-                    setProvider(saved.current.provider);
-                });
-              }}
+              onClick={() =>
+                saveProvider(provider === "deepseek" ? "auto" : provider, true)
+              }
             >
               {t("移除 API Key")}
             </Button>

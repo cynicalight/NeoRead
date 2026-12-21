@@ -26,6 +26,13 @@ type searchResponse struct {
 	Truncated bool           `json:"truncated"`
 }
 
+func readSearchResponse(data []byte, err error) (searchResponse, error) {
+	if err != nil {
+		return searchResponse{}, err
+	}
+	return decodeSearch(data)
+}
+
 func decodeSearch(data []byte) (searchResponse, error) {
 	var response searchResponse
 	if !utf8.Valid(data) || json.Unmarshal(data, &response) != nil || response.Results == nil {
@@ -74,11 +81,7 @@ func webSearchExcerpt(s string, budget int, truncated *bool) string {
 	return s
 }
 
-func (c *chatInput) searchResults(data []byte, q searchOptions) (searchReply, error) {
-	response, err := decodeSearch(data)
-	if err != nil {
-		return searchReply{}, err
-	}
+func (c *chatInput) searchResults(response searchResponse, q searchOptions) (searchReply, error) {
 	hits := response.Results[:min(q.Count, len(response.Results))]
 	reply := searchReply{Kind: "search_summaries", Status: "completed", Untrusted: true, Truncated: response.Truncated, Sources: make([]searchCandidate, 0, len(hits))}
 	// Preserve provider ranking. Reserve complete links and metadata before

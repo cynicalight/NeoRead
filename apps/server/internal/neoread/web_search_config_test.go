@@ -71,8 +71,11 @@ func TestSearchSettingsValidationAndSavedPermissions(t *testing.T) {
 		}
 	}
 	c := AIConfig{API: APIConnection{URL: defaultSearchURL, Key: "model-secret"}}
-	if webSearchEnabled(c, "api") || webSearchEnabled(c, "codex") {
-		t.Fatal("model connection implicitly authorized search")
+	if !webSearchEnabled(c, "api") || !webSearchEnabled(c, "codex") || webSearchEnabled(c, "unknown") || backgroundWebSearchEnabled(c) {
+		t.Fatal("keyless search should be available only to interactive supported agents by default")
+	}
+	if conn := searchAPIConnection(c); conn.Protocol != "auto" || conn.Key != "" || conn.URL != "" {
+		t.Fatal("automatic search inherited a model connection")
 	}
 	incomplete := &WebSearchConfig{Provider: "deepseek"}
 	if mergeWebSearchConfig(incomplete, nil) != nil {

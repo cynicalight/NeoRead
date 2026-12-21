@@ -269,6 +269,7 @@ func TestAgentCLIWorkbenchInputs(t *testing.T) {
 	}))
 	defer server.Close()
 	o := agentAPIOptions(t, server.URL)
+	o.WebSearch = new(false)
 	o.Seeds = []string{"paper.pdf"}
 	o.Documents = []string{"paper.pdf"}
 	o.Attachments = []string{"note.md", "image.png"}
@@ -416,15 +417,25 @@ func TestAgentCLIWebCancellation(t *testing.T) {
 		t.Fatalf("unexpected cancellation %v model=%d search=%d", err, model.Load(), search.Load())
 	}
 }
-func TestAgentCLIWebRequiresConfig(t *testing.T) {
-	yes := true
+func TestAgentCLIWebWithoutSearchKey(t *testing.T) {
+	piTestRuntime(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if !bytes.Contains(raw, []byte(`"name":"web_search"`)) || !bytes.Contains(raw, []byte(`"name":"web_fetch"`)) || bytes.Contains(raw, []byte(`"ori_question"`)) {
+			t.Error("expected query-only web tools")
+		}
+		writeAPIReply(w, "ok")
+	}))
+	defer server.Close()
 	for _, p := range []string{workReadOnly, workFullAccess} {
-		o := agentAPIOptions(t, "http://127.0.0.1:1")
-		o.WebSearch = &yes
+		o := agentAPIOptions(t, server.URL)
 		o.Permission = p
 		o.ConfirmWorkspace = o.Workspace
-		if err := RunAgent(t.Context(), o, "", io.Discard, nil); err == nil || !strings.Contains(err.Error(), "搜索 API") {
-			t.Fatal("missing search config", err)
+		if p == workFullAccess {
+			o.WebSearch = new(true)
+		}
+		if err := RunAgent(t.Context(), o, "", io.Discard, nil); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

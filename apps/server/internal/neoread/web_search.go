@@ -195,7 +195,7 @@ func sendWebRequest(ctx context.Context, service, path string, transport http.Ro
 }
 
 // webHTTPWithRetry 仅对供应商明确的临时 HTTP 状态重试；网络、正文和协议失败不重放。
-// service 是固定的供应商名（DeepSeek、Keenable），写入重试日志以区分后端。
+// service 是固定的供应商名，写入重试日志以区分后端。
 func webHTTPWithRetry(ctx context.Context, service string, client *http.Client, newRequest func(context.Context) (*http.Request, error)) (*http.Response, error) {
 	for attempt := 0; attempt < 3; attempt++ {
 		request, err := newRequest(ctx)
@@ -246,17 +246,52 @@ func webHTTPWithRetry(ctx context.Context, service string, client *http.Client, 
 
 // webSearchService 返回固定的供应商名，写入终态日志，使连接失败或格式错误也能区分后端。
 func webSearchService(conn APIConnection) string {
+	if conn.Protocol == "auto" {
+		return "Auto"
+	}
 	if conn.Protocol == "keenable" {
 		return "Keenable"
 	}
 	return "DeepSeek"
 }
 
-func (c *chatInput) requestSearch(ctx context.Context, conn APIConnection, search searchOptions) ([]byte, error) {
-	if conn.Protocol == "keenable" {
-		return keenableWebRequest(ctx, conn, "search", search.Query, c.webTransport)
+func (c *chatInput) requestSearch(ctx context.Context, conn APIConnection, search searchOptions) (searchResponse, error) {
+	switch conn.Protocol {
+	case "auto":
+		return automaticSearch(ctx, search.Query, c.webTransport)
+	case "keenable":
+		return readSearchResponse(keenableWebRequest(ctx, conn, "search", search.Query, c.webTransport))
+	default:
+		return readSearchResponse(deepSeekWebRequest(ctx, conn, "search", search, c.webTransport))
 	}
-	return deepSeekWebRequest(ctx, conn, "search", search, c.webTransport)
+}
+
+type webPage struct {
+	Status         string `json:"status"`
+	UpstreamStatus *int   `json:"upstream_status"`
+	Title          string `json:"title"`
+	Content        string `json:"content"`
+}
+
+func (c *chatInput) requestPage(ctx context.Context, conn APIConnection, target string) (webPage, error) {
+	if conn.Protocol == "auto" {
+		return automaticFetch(ctx, target, c.webTransport)
+	}
+	if conn.Protocol == "keenable" {
+		return readWebPage(keenableWebRequest(ctx, conn, "fetch", target, c.webTransport))
+	}
+	return readWebPage(deepSeekWebRequest(ctx, conn, "fetch", map[string]string{"url": target}, c.webTransport))
+}
+
+func readWebPage(data []byte, err error) (webPage, error) {
+	var page webPage
+	if err != nil {
+		return page, err
+	}
+	if json.Unmarshal(data, &page) != nil {
+		return page, generationError(ErrorProtocol, "网页响应格式无效")
+	}
+	return page, nil
 }
 
 func (c *chatInput) callWebTool(ctx context.Context, conn APIConnection, name string, args json.RawMessage) (json.RawMessage, error) {
@@ -290,7 +325,7 @@ func (c *chatInput) callWebToolID(ctx context.Context, conn APIConnection, name 
 	var search searchOptions
 	var valid bool
 	if name == "web_search" {
-		search, valid = parseSearch(args, conn.Protocol == "keenable")
+		search, valid = parseSearch(args, conn.Protocol == "keenable" || conn.Protocol == "auto")
 	} else {
 		valid = strictToolArgumentsWithin(args, &q, webFetchArgumentMaxBytes) == nil && q.URL != "" && utf8.RuneCountInString(q.URL) <= webURLMaxLength
 	}
@@ -367,24 +402,9 @@ func (c *chatInput) callWebToolID(ctx context.Context, conn APIConnection, name 
 	if e := validateWebTarget(requestCtx, q.URL); e != nil {
 		return failed(e)
 	}
-	var data []byte
-	var e error
-	if conn.Protocol == "keenable" {
-		data, e = keenableWebRequest(requestCtx, conn, "fetch", q.URL, c.webTransport)
-	} else {
-		data, e = deepSeekWebRequest(requestCtx, conn, "fetch", map[string]string{"url": q.URL}, c.webTransport)
-	}
+	page, e := c.requestPage(requestCtx, conn, q.URL)
 	if e != nil {
 		return failed(e)
-	}
-	var page struct {
-		Status         string `json:"status"`
-		UpstreamStatus *int   `json:"upstream_status"`
-		Title          string `json:"title"`
-		Content        string `json:"content"`
-	}
-	if json.Unmarshal(data, &page) != nil {
-		return failed(generationError(ErrorProtocol, "网页响应格式无效"))
 	}
 	switch page.Status {
 	case "unavailable":

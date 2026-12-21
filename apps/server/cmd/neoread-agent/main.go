@@ -70,7 +70,7 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 	f.BoolVar(&o.APIVision, "api-vision", false, "declare image input support for this API model")
 	f.StringVar(&o.Effort, "effort", "medium", "low | medium | high | max")
 	search := f.Bool("web-search", false, "enable web tools; --web-search=false disables them; omitted follows workbench configuration")
-	f.StringVar(&o.SearchProvider, "search-provider", "", "deepseek | keenable (custom API only)")
+	f.StringVar(&o.SearchProvider, "search-provider", "", "auto (default) | deepseek | keenable (custom API only)")
 	f.StringVar(&o.SearchURL, "search-url", "", "DeepSeek search base URL, without credentials")
 	f.BoolVar(&o.SearchKeyStdin, "search-key-stdin", false, "read the separate search key privately after any model key")
 	f.StringVar(&o.Skill, "skill", "", "workspace skill name")

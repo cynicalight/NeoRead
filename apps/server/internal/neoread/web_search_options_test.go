@@ -74,7 +74,7 @@ func TestWebSearchWireAndBudget(t *testing.T) {
 		t.Fatal("lossy transport")
 	}
 	c := chatInput{}
-	reply, err := c.searchResults(data, searchOptions{Count: 2, Content: true})
+	reply, err := c.searchResults(wire, searchOptions{Count: 2, Content: true})
 	if err != nil || !reply.Truncated || len(jsonText(reply)) > searchResultBytes || !strings.HasPrefix(page, reply.Sources[0].Content) || reply.Sources[0].Content == "" || strings.Contains(jsonText(reply.Sources[1]), `"authority"`) {
 		t.Fatal("incorrect model projection", err)
 	}

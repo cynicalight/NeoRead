@@ -12,7 +12,7 @@ const value: WebSearchConfig = {
 };
 async function harness(
   save: (config: WebSearchConfig) => Promise<boolean>,
-  initial = value,
+  initial?: WebSearchConfig,
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("PointerEvent", MouseEvent);
@@ -52,9 +52,47 @@ async function harness(
   return { host, choose, url, password, type, blur, close };
 }
 
-it("saves a search provider change immediately without a Save button and preserves the masked key", async () => {
+it("defaults to keyless auto and lets the user explicitly opt out", async () => {
   const save = vi.fn(async () => true),
     h = await harness(save);
+  try {
+    expect(h.choose("自动").getAttribute("aria-selected")).toBe("true");
+    expect(h.host.querySelector("input")).toBeNull();
+    expect(h.host.textContent).toContain("搜索词可能发送至 Parallel");
+    expect(h.host.textContent).toContain("网页地址可能发送至");
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => h.choose("关闭").click());
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      provider: "",
+      url: "https://api.deepseek.com",
+      hasKey: false,
+    });
+    expect(h.choose("关闭").getAttribute("aria-selected")).toBe("true");
+  } finally {
+    await h.close();
+  }
+});
+
+it("retains an inactive custom key at its address across off and auto", async () => {
+  const save = vi.fn(async () => true),
+    h = await harness(save, { ...value, provider: "" });
+  try {
+    expect(h.choose("关闭").getAttribute("aria-selected")).toBe("true");
+    await act(async () => h.choose("自动").click());
+    expect(save).toHaveBeenLastCalledWith({ ...value, provider: "auto" });
+    expect(h.host.querySelector("input")).toBeNull();
+    await act(async () => h.choose("DeepSeek").click());
+    expect(save).toHaveBeenLastCalledWith(value);
+    expect(h.url().value).toBe(value.url);
+    expect(h.password().value).toBe("");
+  } finally {
+    await h.close();
+  }
+});
+
+it("saves a search provider change immediately without a Save button and preserves the masked key", async () => {
+  const save = vi.fn(async () => true),
+    h = await harness(save, value);
   try {
     expect(h.password().value).toBe("");
     expect(h.host.textContent).not.toContain("保存联网设置");
@@ -71,7 +109,7 @@ it("saves a search provider change immediately without a Save button and preserv
 
 it("rolls back a rejected toggle save and displays the failure", async () => {
   const save = vi.fn(async () => false),
-    h = await harness(save);
+    h = await harness(save, value);
   try {
     await act(async () => h.choose("关闭").click());
     expect(h.choose("DeepSeek").getAttribute("aria-selected")).toBe("true");
@@ -85,7 +123,7 @@ it("rolls back a rejected toggle save and displays the failure", async () => {
 
 it("auto-saves a changed address only with a replacement key, retains failed edits and removes a key immediately", async () => {
   const save = vi.fn(async () => false),
-    h = await harness(save);
+    h = await harness(save, value);
   try {
     await h.type(h.url(), "https://other.example");
     await h.blur(h.url());
@@ -108,10 +146,11 @@ it("auto-saves a changed address only with a replacement key, retains failed edi
     );
     expect(save).toHaveBeenLastCalledWith({
       ...value,
-      provider: "",
-      key: undefined,
+      provider: "auto",
       hasKey: false,
     });
+    expect(h.choose("自动").getAttribute("aria-selected")).toBe("true");
+    expect(h.host.querySelector("input")).toBeNull();
   } finally {
     await h.close();
   }
@@ -119,7 +158,7 @@ it("auto-saves a changed address only with a replacement key, retains failed edi
 
 it("switches to keyless Keenable without carrying a saved key to another address", async () => {
   const save = vi.fn(async () => true),
-    h = await harness(save);
+    h = await harness(save, value);
   try {
     await act(async () => h.choose("Keenable").click());
     expect(save).toHaveBeenLastCalledWith({
@@ -142,28 +181,65 @@ it("switches to keyless Keenable without carrying a saved key to another address
   }
 });
 
-it("does not save a DeepSeek key to Keenable while the provider switch is pending", async () => {
-  const keenable: WebSearchConfig = {
-    provider: "keenable",
-    url: "https://api.keenable.ai",
-    hasKey: false,
-  };
-  const pending: Array<(ok: boolean) => void> = [];
-  const save = vi.fn(
-      () => new Promise<boolean>((resolve) => pending.push(resolve)),
-    ),
-    h = await harness(save, keenable);
+it.each([true, false])(
+  "binds a queued key to DeepSeek only (switch accepted: %s)",
+  async (accepted) => {
+    const keenable: WebSearchConfig = {
+      provider: "keenable",
+      url: "https://api.keenable.ai",
+      hasKey: false,
+    };
+    const pending: Array<(ok: boolean) => void> = [];
+    const save = vi.fn(
+        () => new Promise<boolean>((resolve) => pending.push(resolve)),
+      ),
+      h = await harness(save, keenable);
+    try {
+      await act(async () => h.choose("DeepSeek").click());
+      expect(h.url().value).toBe("https://api.deepseek.com");
+      await h.type(h.password(), "deepseek-key");
+      await h.blur(h.password());
+      await act(async () => pending.shift()!(accepted));
+      if (!accepted) {
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(h.choose("Keenable").getAttribute("aria-selected")).toBe("true");
+        expect(h.url()).toBeNull();
+        expect(h.password().value).toBe("");
+        return;
+      }
+      await act(async () => pending.shift()!(true));
+      expect(save).toHaveBeenLastCalledWith({
+        provider: "deepseek",
+        url: "https://api.deepseek.com",
+        key: "deepseek-key",
+        hasKey: false,
+      });
+    } finally {
+      await h.close();
+    }
+  },
+);
+
+it("never reuses a failed key draft after changing the endpoint or provider", async () => {
+  const save = vi.fn(async () => false),
+    h = await harness(save, value);
   try {
-    await act(async () => h.choose("DeepSeek").click());
-    expect(h.url().value).toBe("https://api.deepseek.com");
-    await h.type(h.password(), "deepseek-key");
+    await h.type(h.password(), "original-only");
     await h.blur(h.password());
-    await act(async () => pending.shift()!(true));
-    await act(async () => pending.shift()!(true));
+    await h.type(h.url(), "https://other.example");
+    await h.blur(h.url());
+    expect(h.password().value).toBe("");
+    expect(save).toHaveBeenCalledTimes(1);
+    await h.type(h.password(), "replacement");
+    await h.blur(h.password());
+    save.mockResolvedValue(true);
+    await act(async () => h.choose("自动").click());
+    expect(save).toHaveBeenLastCalledWith({ ...value, provider: "auto" });
+    await act(async () => h.choose("Keenable").click());
+    expect(h.password().value).toBe("");
     expect(save).toHaveBeenLastCalledWith({
-      provider: "deepseek",
-      url: "https://api.deepseek.com",
-      key: "deepseek-key",
+      provider: "keenable",
+      url: "https://api.keenable.ai",
       hasKey: false,
     });
   } finally {
@@ -187,7 +263,6 @@ it("keeps Keenable on when its optional key is removed", async () => {
     );
     expect(save).toHaveBeenCalledExactlyOnceWith({
       ...keyed,
-      key: undefined,
       hasKey: false,
     });
     expect(h.choose("Keenable").getAttribute("aria-selected")).toBe("true");

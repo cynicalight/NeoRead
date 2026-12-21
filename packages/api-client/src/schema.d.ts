@@ -8178,8 +8178,8 @@ export interface components {
             }[];
             /** @description Stable side chat session identity; omitted only by legacy clients. */
             sessionId?: string;
-            /** @default false */
-            webSearch: boolean;
+            /** @description Search permission saved with the question. An omitted value means false, including on regeneration. */
+            webSearch?: boolean;
             tools?: components["schemas"]["ToolActivity"][];
             workTimeline?: components["schemas"]["WorkTimelinePart"][];
             webSources?: components["schemas"]["WebSource"][];
@@ -8457,13 +8457,14 @@ export interface components {
         };
         /** @enum {string} */
         ReasoningEffort: "low" | "medium" | "high" | "max";
+        /** @description Search is independent of the chat model. Omitting webSearch from the saved configuration selects keyless auto. */
         WebSearchConfig: {
             /**
-             * @description Empty disables the search API.
+             * @description Empty disables search. Auto uses public services without the saved URL or key. Explicit providers use only the selected service.
              * @enum {string}
              */
-            provider: "" | "deepseek" | "keenable";
-            /** @description DeepSeek Search/Fetch compatible base URL. Independent of the chat model endpoint. Fixed to https://api.keenable.ai for keenable, which works without a key. */
+            provider: "" | "auto" | "deepseek" | "keenable";
+            /** @description Saved DeepSeek Search/Fetch compatible base URL, or https://api.keenable.ai for Keenable. Auto and disabled modes retain this address for switching back. */
             url: string;
             key?: string;
             /** @description An empty key with hasKey=true preserves the saved key only at the same address. */
