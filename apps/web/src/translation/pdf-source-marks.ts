@@ -76,15 +76,24 @@ export function pdfSourceMarkRanges(
       sourceOffset !== undefined &&
       anchor.start !== undefined
     ) {
-      // Do not highlight the same word in a different excerpt.
+      // A mark can span several sentences, including ones omitted here.
+      const ranges: Range[] = [];
+      const end = anchor.end ?? anchor.start + anchor.source.length;
       for (const part of sentenceNodes(node)) {
-        const start = anchor.start - Number(part.dataset.sourceStart);
-        if (start >= 0 && part.textContent?.startsWith(anchor.source, start)) {
-          const range = textRange(part, start, start + anchor.source.length);
-          if (range) return [range];
-        }
+        const offset = Number(part.dataset.sourceStart);
+        const text = part.textContent?.trimEnd();
+        if (
+          !Number.isFinite(offset) ||
+          !text ||
+          !anchor.text?.startsWith(text, offset)
+        )
+          continue;
+        const start = Math.max(0, anchor.start - offset);
+        const stop = Math.min(text.length, end - offset);
+        const range = textRange(part, start, stop);
+        if (range) ranges.push(range);
       }
-      return [];
+      return ranges;
     }
     // Saved offsets hold only while the paragraph still renders the same text.
     const exact =
