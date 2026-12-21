@@ -132,6 +132,9 @@ func (a apiAgentAdapter) resolve(ctx context.Context, vision bool) (completionRe
 	}
 	for _, m := range models {
 		if m.ID == req.Model {
+			// Legacy chats can reuse a verified tool capability without issuing a
+			// separate, potentially billable probe just because search defaults on.
+			req.Tools = a.task == taskChat && m.Capability != nil && m.Capability.Tools == "passed" && m.Capability.ToolSchemaVersion == documentToolSchemaVersion
 			req.ContextWindow = m.ContextWindow
 			req.SupportedEfforts = m.SupportedEfforts
 			req.MaxOutput = m.MaxOutputTokens

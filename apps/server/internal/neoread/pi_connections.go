@@ -450,7 +450,7 @@ func (a piAPIAdapter) Stream(ctx context.Context, req GenerateRequest, emit func
 			// No background probe or write to a desktop connection.
 			completion.Tools = turn.tools
 			completion.Vision = apiCapable(turn.config, taskChat, true)
-		} else if chat.Agent != nil || chat.SessionID != "" {
+		} else if chat.Agent != nil || chat.SessionID != "" || chat.WebSearch && chat.DocumentID == "" {
 			server := chat.server
 			var activity func(string, string, string) error
 			if agent := chat.Agent; agent != nil {

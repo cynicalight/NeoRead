@@ -298,7 +298,7 @@ func (g *GenerationService) generate(ctx context.Context, in AIInput, interactiv
 		return AIResult{}, err
 	}
 	// Work tools can have side effects before the first visible answer.
-	if visible || in.Chat != nil && (in.Chat.AutomationID != "" || in.Chat.WebSearch || in.Chat.WorkDirectory != "" || in.Chat.globalLibraryTurn()) {
+	if visible || in.Chat != nil && (in.Chat.AutomationID != "" || inChatHasWebTools(in.Chat) || in.Chat.WorkDirectory != "" || in.Chat.globalLibraryTurn()) {
 		return AIResult{}, err
 	}
 	if steering, _ := ctx.Value(chatSteerKey{}).(*chatSteerBridge); steering != nil && steering.hasInstructions() {

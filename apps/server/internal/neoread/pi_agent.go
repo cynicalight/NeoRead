@@ -510,17 +510,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return GenerateResult{}, generationError(ErrorConfiguration, "请在设置中选择自动联网搜索或配置搜索 API")
 		}
 		if !req.Tools {
-			cap, e := in.Chat.server.ensureDocumentTools(ctx, c, req.Model, nil)
-			if e != nil {
-				return GenerateResult{}, e
-			}
-			req.Tools = cap.Tools == "passed"
-		}
-		if !req.Tools {
-			if in.Chat.WebAPI.Protocol != "auto" {
-				return GenerateResult{}, generationError(ErrorCapability, "当前模型未通过工具调用检测，无法联网搜索")
-			}
-			// Automatic search is optional; keep text-only chat available.
+			// A saved fallback must not block ordinary text-only chat.
 			in.Chat.WebSearch = false
 		}
 	}

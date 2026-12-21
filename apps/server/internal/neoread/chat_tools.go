@@ -245,5 +245,10 @@ func webInstructions(base string, enabled bool) string {
 }
 
 func inChatHasWebTools(c *chatInput) bool {
-	return c != nil && c.WebSearch && len(c.toolSnapshot()) > 0
+	if c == nil || !c.WebSearch {
+		return false
+	}
+	c.toolMu.Lock()
+	defer c.toolMu.Unlock()
+	return len(c.Tools) > 0
 }
