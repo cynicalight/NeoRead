@@ -2475,7 +2475,9 @@ body[data-resizing] .library-sidebar {
   z-index: 3;
 }
 .pdf-speech-highlight,
-.translation-document [data-speaking="translation"] .translation-complete,
+.translation-document
+  [data-speaking="translation"]
+  .translation-complete:not([data-preview]),
 .translation-document
   [data-speaking="source"]
   :is(.reflow-source, .reflow-original) {
@@ -2507,10 +2509,18 @@ body[data-resizing] .library-sidebar {
 .pdf-container[data-theme="dark"] .page[data-light-paper] .speech-paragraph {
   color: #374151;
 }
-.speech-paragraph:is(:hover, :focus-visible) {
+.speech-paragraph:is(:hover, :focus-visible),
+.pdf-container[data-theme="dark"] .speech-paragraph:is(:hover, :focus-visible) {
   opacity: 1;
   color: var(--primary);
   background: var(--background);
+}
+.pdf-container[data-theme="dark"]
+  .page[data-light-paper]
+  .speech-paragraph:is(:hover, :focus-visible) {
+  opacity: 1;
+  color: #111827;
+  background: rgb(255 255 255 / 92%);
 }
 .neoread-block-hover {
   position: absolute;

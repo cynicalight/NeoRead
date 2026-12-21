@@ -15,6 +15,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "@neoread/api";
 import { mockClips } from "../speech/test-helpers";
+import { SpeechPlayer } from "../speech/player";
 import { ReadAloud } from "../speech/ReadAloud";
 import {
   defaultTheme,
@@ -617,6 +618,252 @@ it("hides the translation speech button and skips provisional preview blocks unt
   expect(await reader.getSpeechPage!(1, true, "translation")).toEqual([
     { blockId: "p1-b1", text: "最终新译文。" },
   ]);
+});
+
+it("invalidates active or paused translation playback when the current block enters preview or updates, without interrupting unrelated blocks or source playback", async () => {
+  const savedPageCount = adapter.getPageCount;
+  adapter.getPageCount = () => 1;
+  try {
+  const clips = mockClips();
+  const extraBlock: PDFBlock = {
+    id: "p1-b2",
+    page: 1,
+    label: "text",
+    text: "Second paragraph.",
+    bounds: { x: 0.1, y: 0.5, width: 0.8, height: 0.1 },
+  };
+  await renderView(
+    { ...defaultTheme, sourceReflow: true, showSpeechButtons: true },
+    [extraBlock],
+  );
+  await act(async () =>
+    fixture.push!({
+      event: "snapshot",
+      data: [
+        ...fixture.translations,
+        {
+          blockId: "p1-b2",
+          sourceHash: "hash-b2",
+          status: "complete",
+          sentences: [{ source: "Second paragraph.", target: "第二段译文。" }],
+        },
+      ],
+    }),
+  );
+  await act(async () => fixture.setReadingMode!("reflow"));
+  const reader = fixture.ready!;
+  const synth = vi.mocked(api.synthesizeSpeech);
+  synth.mockClear();
+  const states: string[] = [];
+
+  // 1) Active translation playback on p1-b1: preview on unrelated p1-b2 does NOT interrupt p1-b1;
+  //    preview on p1-b1 immediately stops old audio, clears preview highlight, and skips to p1-b2.
+  const activePlayer = new SpeechPlayer(
+    {
+      reader,
+      highlight: false,
+      start: { page: 1, side: "translation", blockId: "p1-b1" },
+    },
+    "test",
+    1,
+    (next) => {
+      if (next) states.push(`${next.status}:${next.part?.text ?? ""}`);
+    },
+  );
+  await act(async () => activePlayer.play());
+  expect(clips[0].paused).toBe(false);
+  expect(
+    host.querySelector('[data-reflow-block="p1-b1"][data-speaking="translation"]'),
+  ).not.toBeNull();
+
+  // Preview on unrelated block p1-b2 must NOT interrupt p1-b1.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b2",
+        sourceHash: "hash-b2",
+        sentences: [{ source: "Second paragraph.", target: "乙预览。" }],
+        sequence: 1,
+      },
+    }),
+  );
+  expect(clips[0].paused).toBe(false);
+  // Restore p1-b2 before previewing p1-b1.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b2",
+        sourceHash: "hash-b2",
+        sentences: [],
+        sequence: 2,
+      },
+    }),
+  );
+  expect(clips[0].paused).toBe(false);
+
+  // Preview on currently playing block p1-b1: old audio stops, preview never gets [data-speaking="translation"], advances to p1-b2.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [{ source: "First sentence.", target: "甲临时预览。" }],
+        sequence: 3,
+      },
+    }),
+  );
+  await vi.waitFor(() =>
+    expect(
+      host.querySelector(
+        '[data-reflow-block="p1-b2"][data-speaking="translation"]',
+      ),
+    ).not.toBeNull(),
+  );
+  expect(clips[0].paused).toBe(true);
+  expect(
+    host.querySelector('[data-speaking="translation"] [data-preview]'),
+  ).toBeNull();
+  expect(states.at(-1)).toBe("playing:第二段译文。");
+  activePlayer.stop();
+
+  // Withdraw preview on p1-b1 so saved translation is back.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [],
+        sequence: 4,
+      },
+    }),
+  );
+
+  // 2) Paused on p1-b1 -> preview pushed -> resume must NOT replay old p1-b1, skips to p1-b2.
+  synth.mockClear();
+  const pausedPreviewClips = mockClips();
+  const pausedPreview = new SpeechPlayer(
+    {
+      reader,
+      highlight: false,
+      start: { page: 1, side: "translation", blockId: "p1-b1" },
+    },
+    "test",
+    1,
+    () => {},
+  );
+  await act(async () => pausedPreview.play());
+  await act(async () => pausedPreview.pause());
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [{ source: "First sentence.", target: "甲预览二。" }],
+        sequence: 5,
+      },
+    }),
+  );
+  expect(
+    host.querySelector('[data-speaking="translation"] [data-preview]'),
+  ).toBeNull();
+  const playsBeforeResume = pausedPreviewClips[0].play.mock.calls.length;
+  await act(async () => pausedPreview.resume());
+  await vi.waitFor(() =>
+    expect(
+      host.querySelector(
+        '[data-reflow-block="p1-b2"][data-speaking="translation"]',
+      ),
+    ).not.toBeNull(),
+  );
+  expect(pausedPreviewClips[0].play).toHaveBeenCalledTimes(playsBeforeResume);
+  pausedPreview.stop();
+
+  // 3) Paused on p1-b1 -> new completed translation lands -> resume synthesizes & plays new p1-b1, never old p1-b1.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [],
+        sequence: 6,
+      },
+    }),
+  );
+  synth.mockClear();
+  const pausedUpdatedClips = mockClips();
+  const pausedUpdated = new SpeechPlayer(
+    {
+      reader,
+      highlight: false,
+      start: { page: 1, side: "translation", blockId: "p1-b1" },
+    },
+    "test",
+    1,
+    () => {},
+  );
+  await act(async () => pausedUpdated.play());
+  await act(async () => pausedUpdated.pause());
+  await act(async () =>
+    fixture.push!({
+      event: "translation",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        status: "complete",
+        sentences: [{ source: "First sentence.", target: "全新落盘甲。" }],
+        sequence: 7,
+      },
+    }),
+  );
+  const oldClipPlays = pausedUpdatedClips[0].play.mock.calls.length;
+  await act(async () => pausedUpdated.resume());
+  await vi.waitFor(() =>
+    expect(synth.mock.calls.map(([input]) => input.text)).toContain(
+      "全新落盘甲。",
+    ),
+  );
+  expect(pausedUpdatedClips[0].play).toHaveBeenCalledTimes(oldClipPlays);
+  pausedUpdated.stop();
+
+  // 4) Source playback on p1-b1 is never interrupted by translation preview.
+  const sourceClips = mockClips();
+  const sourcePlayer = new SpeechPlayer(
+    {
+      reader,
+      highlight: false,
+      start: { page: 1, side: "source", blockId: "p1-b1" },
+    },
+    "test",
+    1,
+    () => {},
+  );
+  await act(async () => sourcePlayer.play());
+  expect(sourceClips[0].paused).toBe(false);
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [{ source: "First sentence.", target: "不影响原文。" }],
+        sequence: 8,
+      },
+    }),
+  );
+  expect(sourceClips[0].paused).toBe(false);
+  expect(
+    host.querySelector('[data-reflow-block="p1-b1"][data-speaking="source"]'),
+  ).not.toBeNull();
+  sourcePlayer.stop();
+  } finally {
+    adapter.getPageCount = savedPageCount;
+  }
 });
 
 it.each(["ready", "retry"])("translation page playback: %s", async (mode) => {

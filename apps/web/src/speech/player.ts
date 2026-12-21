@@ -72,6 +72,8 @@ export class SpeechPlayer {
   private failedPart?: { index: number; start: SpeechStart; surfaced: boolean };
   private cache = new Map<string, Blob>();
   private settingsChange?: { waitingToPlay: boolean };
+  private unsubscribeTranslation?: () => void;
+  private liveCheck = 0;
   private pending?: {
     index: number;
     sent: boolean;
@@ -87,6 +89,70 @@ export class SpeechPlayer {
     private readonly skipMath = true,
   ) {
     this.iterator = this.createIterator();
+    if ("reader" in source && source.start.side === "translation") {
+      this.unsubscribeTranslation = source.reader.onSpeechTranslationChange?.(
+        () => void this.revalidateCurrentTranslation(),
+      );
+    }
+  }
+
+  private async isTranslationClipValid(clip: SpeechPart) {
+    if (
+      !("reader" in this.source) ||
+      this.source.start.side !== "translation" ||
+      !this.source.reader.getSpeechPage ||
+      !clip.page ||
+      !clip.anchor?.blockId
+    )
+      return true;
+    const latest = await this.source.reader.getSpeechPage(
+      clip.page,
+      this.skipMath,
+      "translation",
+    );
+    const updated = latest.find(
+      (block) => block.blockId === clip.anchor!.blockId,
+    );
+    return !!updated && updated.text === clip.blockText;
+  }
+
+  private async revalidateCurrentTranslation() {
+    if (this.lifetime.signal.aborted) return;
+    const clip = this.clip;
+    if (!clip?.page || !clip.anchor?.blockId) return;
+    const generation = this.generation;
+    const check = ++this.liveCheck;
+    let valid: boolean;
+    try {
+      valid = await this.isTranslationClipValid(clip);
+    } catch {
+      return;
+    }
+    if (
+      valid ||
+      this.lifetime.signal.aborted ||
+      this.generation !== generation ||
+      this.liveCheck !== check ||
+      this.clip !== clip
+    )
+      return;
+    if (this.paused) {
+      this.release();
+      this.clearFocus();
+      this.clip = undefined;
+      this.notify({ status: "paused", index: this.index });
+      return;
+    }
+    if (this.settingsChange) {
+      this.release();
+      this.clearFocus();
+      this.clip = undefined;
+      this.settingsChange.waitingToPlay = true;
+      this.notify({ status: "loading", index: this.index });
+      return;
+    }
+    this.clearFocus();
+    void this.play(this.index, "retry");
   }
 
   private createIterator(start?: SpeechStart) {
@@ -938,12 +1004,30 @@ export class SpeechPlayer {
     if (!this.audio || !this.clip) return this.play();
     const generation = this.generation;
     const attempt = ++this.playAttempt;
+    const audio = this.audio;
+    const clip = this.clip;
     try {
-      await this.audio.play();
+      if (this.started) {
+        const valid = await this.isTranslationClipValid(clip);
+        if (
+          generation !== this.generation ||
+          attempt !== this.playAttempt ||
+          this.paused ||
+          this.audio !== audio ||
+          this.clip !== clip
+        )
+          return;
+        if (!valid) {
+          this.clearFocus();
+          return this.play(this.index, "retry");
+        }
+      }
+      await audio.play();
       if (
         generation !== this.generation ||
         attempt !== this.playAttempt ||
-        this.audio.paused
+        this.audio !== audio ||
+        audio.paused
       )
         return;
       this.notify({ status: "playing", index: this.index, part: this.clip });
@@ -960,6 +1044,9 @@ export class SpeechPlayer {
 
   stop() {
     this.generation++;
+    this.liveCheck++;
+    this.unsubscribeTranslation?.();
+    this.unsubscribeTranslation = undefined;
     this.lifetime.abort();
     this.cancelPending();
     this.release();

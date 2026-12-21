@@ -900,7 +900,7 @@ it("keeps sentence offsets aligned across resumed re-translation, shrinking bloc
   ];
   const getSpeechPage = vi.fn(async () => [...pageBlocks]);
 
-  // 1) Resumed at sentence=1, pause + voice change + equal-length re-translation -> prefetches & plays 新甲三 (not 新甲二).
+  // 1) Resumed at sentence=1, pause + voice change + equal-length re-translation -> re-synthesizes 新甲二 (keeping sentence=1 offset, never 新甲一 or stale 甲二) and prefetches 新甲三.
   const resumed = pdfQueue(1, getSpeechPage, {
     page: 1,
     side: "translation",
@@ -915,19 +915,17 @@ it("keeps sentence offsets aligned across resumed re-translation, shrinking bloc
     { blockId: "a", text: "新甲一。新甲二。新甲三。" },
     { blockId: "b", text: "乙。" },
   ];
+  const oldClipPlayCount = clips[0].play.mock.calls.length;
   await resumed.resume();
   await vi.waitFor(() =>
-    expect(speech().mock.calls.at(-1)?.[0]).toEqual({
-      text: "新甲三。",
-      revision: "v2",
-    }),
+    expect(speech().mock.calls.slice(2).map(([input]) => input)).toEqual([
+      { text: "新甲二。", revision: "v2" },
+      { text: "新甲三。", revision: "v2" },
+    ]),
   );
-  expect(
-    speech().mock.calls.some(
-      ([input]) => input.text === "新甲二。" && input.revision === "v2",
-    ),
-  ).toBe(false);
-  clips[0].onended!();
+  expect(clips[0].play).toHaveBeenCalledTimes(oldClipPlayCount);
+  expect(status.mock.lastCall?.[0]?.part?.text).toBe("新甲二。");
+  clips[1].onended!();
   await vi.waitFor(() =>
     expect(status.mock.lastCall?.[0]?.part?.text).toBe("新甲三。"),
   );
@@ -1459,5 +1457,39 @@ it("uses stable layout block order to find a newly completed successor even when
     "b",
     "c",
   ]);
+  player.stop();
+});
+
+it("re-verifies the paused translation clip on resume even without change subscriptions", async () => {
+  let pageBlocks = [
+    { blockId: "a", text: "旧甲。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  const getSpeechPage = vi.fn(async () => [...pageBlocks]);
+  const player = pdfQueue(1, getSpeechPage, { page: 1, side: "translation" });
+  await player.play();
+  await vi.waitFor(() => expect(inputs()).toEqual(["旧甲。", "乙。"]));
+  player.pause();
+
+  // Case 1: block a updated while paused -> resume synthesizes and plays 新甲 instead of old clip.
+  pageBlocks = [
+    { blockId: "a", text: "新甲。" },
+    { blockId: "b", text: "乙。" },
+  ];
+  const oldPlayCount = clips[0].play.mock.calls.length;
+  await player.resume();
+  await vi.waitFor(() => expect(inputs()).toContain("新甲。"));
+  expect(clips[0].play).toHaveBeenCalledTimes(oldPlayCount);
+  expect(status.mock.lastCall?.[0]?.part?.text).toBe("新甲。");
+
+  // Case 2: block a enters preview (disappears from completed speech page) while paused -> resume skips to 乙.
+  player.pause();
+  const secondClipPlays = clips[1].play.mock.calls.length;
+  pageBlocks = [{ blockId: "b", text: "乙。" }];
+  await player.resume();
+  await vi.waitFor(() =>
+    expect(status.mock.lastCall?.[0]?.part?.text).toBe("乙。"),
+  );
+  expect(clips[1].play).toHaveBeenCalledTimes(secondClipPlays);
   player.stop();
 });

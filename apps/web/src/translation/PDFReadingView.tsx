@@ -405,6 +405,15 @@ export function PDFReadingView({
   };
   const speechBlockOrder = (page: number) =>
     blocks.filter((block) => block.page === page).map((block) => block.id);
+  const speechTranslationListeners = useRef(new Set<() => void>());
+  const speechTranslationsMounted = useRef(false);
+  useLayoutEffect(() => {
+    if (!speechTranslationsMounted.current) {
+      speechTranslationsMounted.current = true;
+      return;
+    }
+    for (const listener of speechTranslationListeners.current) listener();
+  }, [translations, previews]);
   const selecting = useRef(false),
     selection = useRef<ReaderSelection | null>(null),
     scrollFrame = useRef(0);
@@ -836,6 +845,13 @@ export function PDFReadingView({
         if (key === "getSpeechPage") return actions.current.speechPage;
         if (key === "getSpeechBlockOrder")
           return actions.current.speechBlockOrder;
+        if (key === "onSpeechTranslationChange")
+          return (listener: () => void) => {
+            speechTranslationListeners.current.add(listener);
+            return () => {
+              speechTranslationListeners.current.delete(listener);
+            };
+          };
         if (key === "setSpeechParagraph")
           return (anchor?: SpeechAnchor) => {
             const inPane =
@@ -1756,33 +1772,39 @@ export function PDFReadingView({
                     : t("正在识别正文，完成后会显示在这里。")}
                 </p>
               )}
-              {visibleBlocks.map((block) => (
-                <PDFTranslationRow
-                  key={block.id}
-                  block={block}
-                  translation={byId.get(block.id)}
-                  preview={
-                    byId.has(block.id) ? previews.get(block.id) : undefined
-                  }
-                  reflow={reflow}
-                  speech={speechButtons}
-                  speaking={
-                    spokenBlockId === block.id ? spoken?.side : undefined
-                  }
-                  showTranslation={!sourceOnly && !nativeLanguage}
-                  focused={focusedBlock === block.id}
-                  searchHit={searchHits.has(block.id)}
-                  figureNotes={figures.get(block.id)?.join(" ")}
-                  formulaNumber={equationNumbers.byFormula.get(block.id)}
-                  documentId={doc.id}
-                  renderImage={blockImages?.url}
-                  imageTheme={imageKey}
-                  paused={paused}
-                  formulaOriginal={assets.formulaOriginal}
-                  tableOriginal={assets.tableOriginal}
-                  events={rowEvents}
-                />
-              ))}
+              {visibleBlocks.map((block) => {
+                const rowPreview = byId.has(block.id)
+                  ? previews.get(block.id)
+                  : undefined;
+                return (
+                  <PDFTranslationRow
+                    key={block.id}
+                    block={block}
+                    translation={byId.get(block.id)}
+                    preview={rowPreview}
+                    reflow={reflow}
+                    speech={speechButtons}
+                    speaking={
+                      spokenBlockId === block.id &&
+                      !(spoken?.side === "translation" && rowPreview)
+                        ? spoken?.side
+                        : undefined
+                    }
+                    showTranslation={!sourceOnly && !nativeLanguage}
+                    focused={focusedBlock === block.id}
+                    searchHit={searchHits.has(block.id)}
+                    figureNotes={figures.get(block.id)?.join(" ")}
+                    formulaNumber={equationNumbers.byFormula.get(block.id)}
+                    documentId={doc.id}
+                    renderImage={blockImages?.url}
+                    imageTheme={imageKey}
+                    paused={paused}
+                    formulaOriginal={assets.formulaOriginal}
+                    tableOriginal={assets.tableOriginal}
+                    events={rowEvents}
+                  />
+                );
+              })}
             </div>
           )
         }

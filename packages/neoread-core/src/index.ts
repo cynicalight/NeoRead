@@ -733,6 +733,8 @@ export interface ReaderAdapter {
   ): Promise<{ blockId?: string; text: string }[]>;
   /** Stable layout block IDs on a PDF page in reading order, regardless of translation status. */
   getSpeechBlockOrder?(page: number): string[];
+  /** Notifies active translation playback when saved translations or transient previews change. */
+  onSpeechTranslationChange?(listener: () => void): () => void;
   setSpeechParagraph?(anchor?: SpeechAnchor): void;
   getLocation(): DocumentLocation;
   goTo(location: DocumentLocation): Promise<void>;
