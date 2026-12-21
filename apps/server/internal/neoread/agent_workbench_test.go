@@ -146,6 +146,7 @@ func TestAgentCLIWebImport(t *testing.T) {
 		t.Skip("POSIX shell fixture")
 	}
 	piTestRuntime(t)
+	failPublicWebRequests(t)
 	const modelKey, searchKey = "model-only", "search-only"
 	var calls, web atomic.Int32
 	var o AgentOptions
@@ -389,6 +390,7 @@ func TestAgentCLISteer(t *testing.T) {
 }
 func TestAgentCLIWebCancellation(t *testing.T) {
 	piTestRuntime(t)
+	failPublicWebRequests(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var model, search atomic.Int32

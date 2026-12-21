@@ -37,7 +37,8 @@ export function WebSearchSettings({
   const queue = useRef(Promise.resolve());
   const providerPending = useRef(0);
   const config = value ?? defaults;
-  const [provider, setProvider] = useState(config.provider);
+  const savedProvider = config.provider || "auto";
+  const [provider, setProvider] = useState(savedProvider);
   // A draft key belongs only to the service and address where it was entered.
   const [draft, setDraft] = useState<{ url: string; key: string }>();
   const url = draft?.url ?? providerURL(provider, config.url || defaultURL);
@@ -48,11 +49,11 @@ export function WebSearchSettings({
     saved.current = config;
   }, [config]);
   useEffect(() => {
-    if (!providerPending.current && provider !== config.provider) {
-      setProvider(config.provider);
+    if (!providerPending.current && provider !== savedProvider) {
+      setProvider(savedProvider);
       setDraft(undefined);
     }
-  }, [config.provider, provider]);
+  }, [savedProvider, provider]);
 
   // Serialize patches against the last accepted configuration, so a blur save
   // and a switch click cannot overwrite one another or reuse a stale key.
@@ -86,10 +87,7 @@ export function WebSearchSettings({
     queue.current = task.then(() => {});
     return task;
   };
-  const saveProvider = (
-    next: WebSearchConfig["provider"],
-    removeKey = false,
-  ) => {
+  const saveProvider = (next: typeof provider, removeKey = false) => {
     setProvider(next);
     setDraft(undefined);
     providerPending.current++;
@@ -104,8 +102,9 @@ export function WebSearchSettings({
           normalizeURL(latest.url) === normalizeURL(url),
       };
     }).then(() => {
-      if (!--providerPending.current && next !== saved.current.provider) {
-        setProvider(saved.current.provider);
+      const accepted = saved.current.provider || "auto";
+      if (!--providerPending.current && next !== accepted) {
+        setProvider(accepted);
         setDraft(undefined);
       }
     });
@@ -141,25 +140,19 @@ export function WebSearchSettings({
       </h3>
       <div className="space-y-3">
         <div className="grid grid-cols-1 items-center gap-x-4 gap-y-2 @md:grid-cols-[auto_minmax(0,1fr)]">
-          <span id={`${id}-provider`} className="text-sm">
-            {t("搜索服务")}
+          <span id={`${id}-mode`} className="text-sm">
+            {t("搜索模式")}
           </span>
           <Tabs
-            value={provider || "off"}
+            value={provider === "off" ? "off" : "auto"}
             className="w-full @md:ml-auto @md:max-w-sm"
-            onValueChange={(next) => {
-              if (
-                next === "auto" ||
-                next === "off" ||
-                next === "deepseek" ||
-                next === "keenable"
-              )
-                saveProvider(next === "off" ? "" : next);
+            onValueChange={(next: unknown) => {
+              if (next === "auto" || next === "off") saveProvider(next);
             }}
           >
             <TabsList
-              aria-labelledby={`${id}-provider`}
-              className="grid w-full auto-rows-[26px] grid-cols-2 group-data-[orientation=horizontal]/tabs:h-auto @xs:grid-cols-[1fr_1fr_1.5fr_1.5fr]"
+              aria-labelledby={`${id}-mode`}
+              className="grid w-full grid-cols-2"
             >
               <TabsTrigger value="auto" disabled={disabled}>
                 {t("自动")}
@@ -167,14 +160,42 @@ export function WebSearchSettings({
               <TabsTrigger value="off" disabled={disabled}>
                 {t("关闭")}
               </TabsTrigger>
-              <TabsTrigger value="deepseek" disabled={disabled}>
-                DeepSeek
-              </TabsTrigger>
-              <TabsTrigger value="keenable" disabled={disabled}>
-                Keenable
-              </TabsTrigger>
             </TabsList>
           </Tabs>
+          {provider !== "off" && (
+            <>
+              <span id={`${id}-fallback`} className="text-sm">
+                {t("自定义备用服务")}
+              </span>
+              <Tabs
+                value={provider}
+                className="w-full @md:ml-auto @md:max-w-sm"
+                onValueChange={(next: unknown) => {
+                  if (
+                    next === "auto" ||
+                    next === "deepseek" ||
+                    next === "keenable"
+                  )
+                    saveProvider(next);
+                }}
+              >
+                <TabsList
+                  aria-labelledby={`${id}-fallback`}
+                  className="grid w-full grid-cols-[1fr_1.5fr_1.5fr]"
+                >
+                  <TabsTrigger value="auto" disabled={disabled}>
+                    {t("无")}
+                  </TabsTrigger>
+                  <TabsTrigger value="deepseek" disabled={disabled}>
+                    DeepSeek
+                  </TabsTrigger>
+                  <TabsTrigger value="keenable" disabled={disabled}>
+                    Keenable
+                  </TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </>
+          )}
           {provider === "deepseek" && (
             <>
               <label htmlFor={`${id}-url`} className="text-sm">
@@ -216,32 +237,39 @@ export function WebSearchSettings({
                 placeholder={
                   value?.hasKey && !addressChanged
                     ? t("已保存，留空保持不变")
-                    : provider === "keenable"
-                      ? t("可选，用于提高限额")
-                      : t("填写此搜索服务的 API Key")
+                    : t("填写 API Key 启用备用服务")
                 }
               />
             </>
           )}
         </div>
-        {provider && (
-          <p className="text-xs leading-5 text-muted-foreground">
-            {provider === "auto"
-              ? t(
-                  "无需 API Key。搜索词可能发送至 Parallel、Exa、Firecrawl、Keenable 或 DuckDuckGo，网页地址可能发送至 Parallel 或 Keenable。",
-                )
-              : provider === "keenable"
-                ? t(
-                    "Keenable 无需 API Key 即可搜索和读取网页，Key 仅用于提高限额。",
-                  )
-                : needsNewKey
-                  ? t("地址已更改，填写此服务的 API Key 后自动保存。")
-                  : !config.hasKey && !key
-                    ? t("填写搜索 API Key 后自动启用。")
-                    : t("联网搜索与聊天模型分开配置，互不影响。")}
-          </p>
-        )}
-        {config.hasKey && provider === config.provider && (
+        <div className="space-y-1 text-xs leading-5 text-muted-foreground">
+          {provider === "off" ? (
+            <p>{t("已为所有模型关闭联网搜索和网页读取。")}</p>
+          ) : (
+            <>
+              <p>
+                {t("自动模式无需 API Key，按顺序尝试公共服务，成功即停止。")}
+              </p>
+              <p>
+                {t(
+                  "搜索词发送至：Parallel → Exa → Firecrawl → Keenable → DuckDuckGo",
+                )}
+                <br />
+                {t("网页地址发送至：Parallel → Keenable")}
+              </p>
+              <p>
+                {t(
+                  "仅当公共服务都失败时，才会使用已选备用服务的 API Key，可能产生费用。未填 Key 则不再尝试。",
+                )}
+              </p>
+              {needsNewKey && (
+                <p>{t("地址已更改，填写此服务的 API Key 后自动保存。")}</p>
+              )}
+            </>
+          )}
+        </div>
+        {config.hasKey && provider === savedProvider && (
           <div className="flex justify-end">
             <Button
               type="button"
@@ -249,7 +277,7 @@ export function WebSearchSettings({
               size="sm"
               disabled={disabled}
               onClick={() =>
-                saveProvider(provider === "deepseek" ? "auto" : provider, true)
+                saveProvider(provider === "off" ? "off" : "auto", true)
               }
             >
               {t("移除 API Key")}

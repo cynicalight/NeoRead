@@ -25,6 +25,18 @@ var automaticEngines = []struct {
 }
 
 func automaticSearch(ctx context.Context, query string, transport http.RoundTripper) (searchResponse, error) {
+	// Extended options belong only to the final provider. Public engines
+	// receive a short query, never the original question or localization.
+	query = strings.TrimSpace(query)
+	truncated := false
+	remaining := 128
+	for i := range query {
+		if remaining == 0 {
+			query, truncated = query[:i], true
+			break
+		}
+		remaining--
+	}
 	empty := false
 	for _, engine := range automaticEngines {
 		if ctx.Err() != nil {
@@ -46,6 +58,7 @@ func automaticSearch(ctx context.Context, query string, transport http.RoundTrip
 		default:
 			response.Results = slices.DeleteFunc(response.Results, func(hit webSearchHit) bool { return publicWebURL(hit.URL) == "" })
 			if len(response.Results) > 0 {
+				response.Truncated = response.Truncated || truncated
 				return response, nil
 			}
 			reason = "invalid_links"
@@ -73,7 +86,13 @@ func automaticFetch(ctx context.Context, target string, transport http.RoundTrip
 		err = generationError(ErrorProtocol, "网页服务未返回指定网页正文")
 	}
 	slog.InfoContext(ctx, "web.tool.candidate_skipped", "requestId", requestID(ctx), "tool", "web_fetch", "service", "Parallel", "reason", errorKind(err))
-	page, err := readWebPage(keenableWebRequest(ctx, APIConnection{}, "fetch", target, transport))
+	// Leave room for the final provider even if both public services time out.
+	backup, cancelBackup := context.WithTimeout(ctx, 12*time.Second)
+	defer cancelBackup()
+	page, err := readWebPage(keenableWebRequest(backup, APIConnection{}, "fetch", target, transport))
+	if ctx.Err() != nil {
+		return webPage{}, ctx.Err()
+	}
 	if err != nil {
 		switch errorKind(err) {
 		case ErrorAuthentication, ErrorBilling:

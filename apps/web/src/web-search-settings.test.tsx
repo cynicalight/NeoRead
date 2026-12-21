@@ -58,12 +58,13 @@ it("defaults to keyless auto and lets the user explicitly opt out", async () => 
   try {
     expect(h.choose("自动").getAttribute("aria-selected")).toBe("true");
     expect(h.host.querySelector("input")).toBeNull();
-    expect(h.host.textContent).toContain("搜索词可能发送至 Parallel");
-    expect(h.host.textContent).toContain("网页地址可能发送至");
+    expect(h.choose("无").getAttribute("aria-selected")).toBe("true");
+    expect(h.host.textContent).toContain("搜索词发送至：Parallel");
+    expect(h.host.textContent).toContain("网页地址发送至：Parallel");
     expect(save).not.toHaveBeenCalled();
     await act(async () => h.choose("关闭").click());
     expect(save).toHaveBeenCalledExactlyOnceWith({
-      provider: "",
+      provider: "off",
       url: "https://api.deepseek.com",
       hasKey: false,
     });
@@ -73,9 +74,24 @@ it("defaults to keyless auto and lets the user explicitly opt out", async () => 
   }
 });
 
-it("retains an inactive custom key at its address across off and auto", async () => {
+it("upgrades a legacy opt-out to auto without activating a saved key", async () => {
   const save = vi.fn(async () => true),
     h = await harness(save, { ...value, provider: "" });
+  try {
+    expect(h.choose("自动").getAttribute("aria-selected")).toBe("true");
+    expect(h.choose("无").getAttribute("aria-selected")).toBe("true");
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => h.choose("关闭").click());
+    expect(save).toHaveBeenCalledExactlyOnceWith({ ...value, provider: "off" });
+    expect(h.host.textContent).toContain("已为所有模型关闭");
+  } finally {
+    await h.close();
+  }
+});
+
+it("retains an inactive custom key at its address across off and auto", async () => {
+  const save = vi.fn(async () => true),
+    h = await harness(save, { ...value, provider: "off" });
   try {
     expect(h.choose("关闭").getAttribute("aria-selected")).toBe("true");
     await act(async () => h.choose("自动").click());
@@ -94,12 +110,15 @@ it("saves a search provider change immediately without a Save button and preserv
   const save = vi.fn(async () => true),
     h = await harness(save, value);
   try {
+    expect(h.choose("自动").getAttribute("aria-selected")).toBe("true");
+    expect(h.choose("DeepSeek").getAttribute("aria-selected")).toBe("true");
     expect(h.password().value).toBe("");
+    expect(h.host.textContent).toContain("可能产生费用");
     expect(h.host.textContent).not.toContain("保存联网设置");
     await act(async () => h.choose("关闭").click());
     expect(save).toHaveBeenCalledExactlyOnceWith({
       ...value,
-      provider: "",
+      provider: "off",
     });
     expect(h.choose("关闭").getAttribute("aria-selected")).toBe("true");
   } finally {
@@ -156,7 +175,7 @@ it("auto-saves a changed address only with a replacement key, retains failed edi
   }
 });
 
-it("switches to keyless Keenable without carrying a saved key to another address", async () => {
+it("switches fallbacks without carrying a saved key to another address", async () => {
   const save = vi.fn(async () => true),
     h = await harness(save, value);
   try {
@@ -168,7 +187,8 @@ it("switches to keyless Keenable without carrying a saved key to another address
       hasKey: false,
     });
     expect(h.url()).toBeNull();
-    expect(h.host.textContent).toContain("无需 API Key");
+    expect(h.choose("自动").getAttribute("aria-selected")).toBe("true");
+    expect(h.password().placeholder).toContain("启用备用服务");
     await act(async () => h.choose("DeepSeek").click());
     expect(save).toHaveBeenLastCalledWith({
       ...value,
@@ -233,7 +253,7 @@ it("never reuses a failed key draft after changing the endpoint or provider", as
     await h.type(h.password(), "replacement");
     await h.blur(h.password());
     save.mockResolvedValue(true);
-    await act(async () => h.choose("自动").click());
+    await act(async () => h.choose("无").click());
     expect(save).toHaveBeenLastCalledWith({ ...value, provider: "auto" });
     await act(async () => h.choose("Keenable").click());
     expect(h.password().value).toBe("");
@@ -247,7 +267,7 @@ it("never reuses a failed key draft after changing the endpoint or provider", as
   }
 });
 
-it("keeps Keenable on when its optional key is removed", async () => {
+it("removes only the keyed Keenable fallback, leaving automatic search on", async () => {
   const keyed: WebSearchConfig = {
     provider: "keenable",
     url: "https://api.keenable.ai",
@@ -263,9 +283,11 @@ it("keeps Keenable on when its optional key is removed", async () => {
     );
     expect(save).toHaveBeenCalledExactlyOnceWith({
       ...keyed,
+      provider: "auto",
       hasKey: false,
     });
-    expect(h.choose("Keenable").getAttribute("aria-selected")).toBe("true");
+    expect(h.choose("自动").getAttribute("aria-selected")).toBe("true");
+    expect(h.choose("无").getAttribute("aria-selected")).toBe("true");
   } finally {
     await h.close();
   }

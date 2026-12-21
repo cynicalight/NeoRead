@@ -23,7 +23,10 @@ func mergeWebSearchConfig(c, old *WebSearchConfig) error {
 	c.URL = strings.TrimRight(strings.TrimSpace(c.URL), "/")
 	c.Key = strings.TrimSpace(c.Key)
 	switch c.Provider {
-	case "", "auto", "deepseek":
+	case "":
+		// Older clients still submit an empty provider to disable search.
+		c.Provider = "off"
+	case "off", "auto", "deepseek":
 	case "keenable":
 		c.URL = keenableSearchURL
 	default:
@@ -49,13 +52,16 @@ func mergeWebSearchConfig(c, old *WebSearchConfig) error {
 }
 
 func searchAPIConnection(c AIConfig) APIConnection {
-	if c.WebSearch == nil || c.WebSearch.Provider == "auto" {
+	if c.WebSearch == nil || c.WebSearch.Provider == "auto" || c.WebSearch.Provider == "" {
 		// A saved endpoint and key may be retained for switching back, never
 		// attach them to requests to a public service.
 		return APIConnection{Protocol: "auto"}
 	}
 	switch c.WebSearch.Provider {
 	case "deepseek":
+		if c.WebSearch.Key == "" {
+			return APIConnection{Protocol: "auto"}
+		}
 		return APIConnection{URL: c.WebSearch.URL, Key: c.WebSearch.Key}
 	case "keenable":
 		return APIConnection{Protocol: "keenable", URL: keenableSearchURL, Key: c.WebSearch.Key}
@@ -78,6 +84,6 @@ func webSearchEnabled(c AIConfig, provider string) bool {
 }
 
 func backgroundWebSearchEnabled(c AIConfig) bool {
-	// Upgrading must not grant existing unattended jobs new network access.
+	// Do not opt unattended jobs into search in an unconfigured library.
 	return c.WebSearch != nil && webSearchEnabled(c, c.Primary)
 }

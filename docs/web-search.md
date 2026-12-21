@@ -2,11 +2,12 @@
 
 在「设置 → Agent → 联网搜索」配置，聊天输入框不再提供单轮开关。设置持久保存在本机书库的 AI 连接配置中，切换文档、切换会话和重启应用后保持。
 
-阅读聊天和工作台默认选择「自动」，无需另配搜索 API。原先明确选择的「关闭」、DeepSeek 或 Keenable 保持不变。自动模式只发送必要的搜索词（最多 128 字）或待阅读的公开网址，既不发送聊天模型的密钥，也不使用保留的搜索密钥。
+**升级后统一启用自动搜索，包括旧版选择过「关闭」的用户。** 已配置的 DeepSeek、Keenable 不再优先使用，原密钥只供最后备用。若不希望搜索词或网页地址发往公共服务，请在升级后重新选择「关闭」；该选择在重启后仍有效。历史问题不会因此新增联网授权。
 
 - 搜索依次尝试 [Parallel](https://docs.parallel.ai/integrations/mcp/quickstart)、Exa、Firecrawl、Keenable、DuckDuckGo。遇到限流、超时、格式错误或没有有效结果时才切换，取得可用结果后立即停止。一次最多提供 5 个候选。
 - 网页读取先向 Parallel 请求正文，未取到时改用 Keenable 公开接口。搜索摘要不算已读正文。
-- 公开服务有限流，不保证一直可用。想固定接收搜索词和网址的服务，可选择 DeepSeek 或 Keenable，失败时不会转发给其他搜索服务。选择「关闭」可停用网页工具。
+- 公共服务只收到必要搜索词（最多前 128 个字符）或目标网址，不携带模型或搜索密钥。扩展选项只传给备用 API。
+- 只有公共服务均未取得有效结果时，才使用已选且有密钥的 DeepSeek 或 Keenable，可能产生费用。没有密钥时仍可自动搜索，不重复请求 Keenable 公开接口。
 - 没有保存过联网设置时，后台自动化和论文发表来源补全不会因升级而自动联网。保存联网设置后，这些任务按已保存的选择执行。
 
 选择 DeepSeek 即保存服务类型，再填写独立的搜索地址和 Key，地址与 Key 在失焦或回车时自动保存。默认地址为 `https://api.deepseek.com`，也可以使用采用相同协议的兼容服务。
@@ -17,7 +18,7 @@
 
 ## 支持范围
 
-各 Pi 模型连接共用同一搜索设置。使用自定义 API 模型时，联网工具需要通过工具调用检测。Go 将搜索请求发到配置的地址。根地址追加 `/v1/tools/search` 或 `/v1/tools/fetch`，已以 `/v1` 结尾的地址追加 `/tools/search` 或 `/tools/fetch`。Keenable 未填写 Key 时使用 `POST /v1/search/public` 和 `GET /v1/fetch/public`，填写 Key 后使用 `/v1/search` 和 `/v1/fetch` 并发送 `X-API-Key`；请求均带 `X-Keenable-Title: NeoRead`。独立搜索 Key 由 Go 使用。
+各 Pi 模型连接共用同一搜索设置。使用自定义 API 模型时，联网工具需要通过工具调用检测。DeepSeek 备用请求在根地址追加 `/v1/tools/search` 或 `/v1/tools/fetch`，已以 `/v1` 结尾的地址追加 `/tools/search` 或 `/tools/fetch`。Keenable 公开接口使用 `POST /v1/search/public` 和 `GET /v1/fetch/public`；仅在最后使用密钥备用时才调用 `/v1/search` 和 `/v1/fetch` 并发送 `X-API-Key`。两者均带 `X-Keenable-Title: NeoRead`。
 
 切换搜索服务不会切换回答问题的聊天模型。自动模式下，不支持工具调用的模型仍可进行普通对话，但不能使用网页工具。
 

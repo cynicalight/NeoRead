@@ -260,6 +260,7 @@ func TestPiChatImportsPathsChosenByAgent(t *testing.T) {
 
 func TestPiChatImportsOnlinePaperThroughAgentTool(t *testing.T) {
 	piTestRuntime(t)
+	failPublicWebRequests(t)
 	s := textFixture(t)
 	downloads := scholarFixture(t, s)
 	const userImport = "在网上找那篇提出 Transformer 的论文。\n找到后也放进我的文库。"

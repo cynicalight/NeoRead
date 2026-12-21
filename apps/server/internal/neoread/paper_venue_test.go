@@ -142,7 +142,7 @@ func TestPaperVenueFinalFallbackWorkflow(t *testing.T) {
 			t.Setenv("NODE_OPTIONS", "--require="+preload)
 			oldTransport := http.DefaultTransport
 			webCalls := 0
-			http.DefaultTransport = webRoundTrip(func(r *http.Request) (*http.Response, error) {
+			http.DefaultTransport = fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Host != "search.example" {
 					return oldTransport.RoundTrip(r)
 				}

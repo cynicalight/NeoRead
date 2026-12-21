@@ -53,7 +53,7 @@ pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --protocol o
 
 | 选项       | 行为与边界                                                                                                                                                                                                                                                                        |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 自配 API   | 默认 `--search-provider auto`，使用[免密钥搜索](web-search.md)。`--search-provider deepseek --search-key-stdin` 使用独立密钥，可用 `--search-url` 指定兼容服务；`--search-provider keenable` 使用固定服务，密钥可选。不会借模型 Key 或读取其他实例的配置。                        |
+| 自配 API   | 始终优先使用[免密钥搜索](web-search.md)。`--search-provider auto` 不设备用；`--search-provider deepseek --search-key-stdin` 仅在公共服务均不可用时使用独立密钥，可用 `--search-url` 指定兼容地址；`--search-provider keenable` 填入密钥后可作最后备用。不会借用模型 Key。         |
 | 模型       | `--effort low/medium/high/max`（任选其一，默认 medium），按真实端点与协议映射。自配默认手动模型；`--api-catalog` 查询模型目录补充窗口和强度信息。`--api-vision` 声明该模型接受图片。`--api-check-tools` 可替代 `--api-tools` 执行真实工具探测，可能计费，不支持探测的协议会拒绝。 |
 | 书库       | `--seed 文件` 经正常导入建立本次书库；`--document 文件` 同时将本轮资料限制到这些文档，不再给模型导入工具。多库路径加 `papers:` 或 `books:` 前缀。工作台仍按书库控制论文在线导入；本地模型工具导入需要原生权限。                                                                   |
 | 上下文     | `--attach 文件` 最多四项，图片、UTF-8 文本或文字版 PDF（PDF.js 提取），不作为书库文档导入。`--skill 名称` 从工作区内的 `.agents/skills/名称/SKILL.md` 等受支持来源选择。上述文件均相对于 `--workspace`，不能借此跨目录读取。                                                      |

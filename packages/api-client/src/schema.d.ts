@@ -8457,13 +8457,13 @@ export interface components {
         };
         /** @enum {string} */
         ReasoningEffort: "low" | "medium" | "high" | "max";
-        /** @description Search is independent of the chat model. Omitting webSearch from the saved configuration selects keyless auto. */
+        /** @description Search tries public services in order: Parallel, Exa, Firecrawl, Keenable, DuckDuckGo. Page fetch tries Parallel, then Keenable. Public services receive only the first 128 characters of the query or the page URL, never a saved key. Only the final fallback receives extended options. */
         WebSearchConfig: {
             /**
-             * @description Empty disables search. Auto uses public services without the saved URL or key. Explicit providers use only the selected service.
+             * @description Auto (also the default when webSearch is omitted) uses only public services. DeepSeek or Keenable adds a final fallback only with a key, which may incur charges. Off disables search and page fetch for all models. A legacy empty value migrates to auto on read; writing it means off.
              * @enum {string}
              */
-            provider: "" | "auto" | "deepseek" | "keenable";
+            provider: "" | "auto" | "off" | "deepseek" | "keenable";
             /** @description Saved DeepSeek Search/Fetch compatible base URL, or https://api.keenable.ai for Keenable. Auto and disabled modes retain this address for switching back. */
             url: string;
             key?: string;

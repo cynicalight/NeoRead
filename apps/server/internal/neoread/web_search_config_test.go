@@ -82,8 +82,8 @@ func TestSearchSettingsValidationAndSavedPermissions(t *testing.T) {
 		t.Fatal("cannot select a search provider before entering its key")
 	}
 	c.WebSearch = incomplete
-	if webSearchEnabled(c, "api") {
-		t.Fatal("selecting a provider without a key authorized search")
+	if !webSearchEnabled(c, "api") || searchAPIConnection(c).Protocol != "auto" {
+		t.Fatal("an incomplete fallback blocked keyless search")
 	}
 	c.WebSearch = &WebSearchConfig{Provider: "deepseek", URL: "http://127.0.0.1:1234/v1", Key: "search-secret"}
 	for _, provider := range []string{"api", "codex", "claude", "kimi"} {
@@ -126,7 +126,7 @@ func TestKeenableSearchSettingsAreKeylessWithFixedAddress(t *testing.T) {
 		!webSearchEnabled(AIConfig{WebSearch: removed}, "api") {
 		t.Fatal("removing the optional Keenable key disabled search")
 	}
-	if c.WebSearch.Provider = ""; webSearchEnabled(c, "api") {
+	if c.WebSearch.Provider = "off"; webSearchEnabled(c, "api") {
 		t.Fatal("disabled search API still authorized Keenable")
 	}
 }

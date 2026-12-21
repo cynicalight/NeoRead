@@ -1054,15 +1054,19 @@ export interface APIProfile extends Omit<APIConnection, "model"> {
 export type ReasoningEffort = "low" | "medium" | "high" | "max";
 
 export interface WebSearchConfig {
-  /** Empty disables search. Auto never uses the saved URL or key. */
-  provider: "" | "auto" | "deepseek" | "keenable";
+  /**
+   * Public services first. Auto never uses a saved key; DeepSeek and Keenable
+   * are last resorts only with a key. Off disables search and page fetches.
+   * Legacy "" migrates to auto on read and means off on write.
+   */
+  provider: "" | "auto" | "off" | "deepseek" | "keenable";
   url: string;
   key?: string;
   hasKey: boolean;
 }
 
 export interface AIConfig {
-  /** Search is independent of the chat model. Omission selects keyless auto. */
+  /** Omission selects automatic public search without a custom fallback. */
   webSearch?: WebSearchConfig;
   primary: string;
   models: Record<string, string>;
