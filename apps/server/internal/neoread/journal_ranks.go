@@ -61,6 +61,32 @@ type journalRankResult struct {
 }
 
 func journalName(name string) string { return strings.ToLower(strings.Join(strings.Fields(name), " ")) }
+
+// Deduplicate badges with the same display identity. Official ranks are walked
+// before custom datasets, so the official entry wins when both describe the
+// same label. Different values or years are preserved.
+func dedupeJournalRankBadges(badges []journalRankBadge) []journalRankBadge {
+	if len(badges) < 2 {
+		return badges
+	}
+	seen := make(map[string]struct{}, len(badges))
+	out := badges[:0]
+	for _, badge := range badges {
+		key := strings.Join([]string{
+			strings.TrimSpace(badge.Name),
+			strings.TrimSpace(badge.Subject),
+			strings.TrimSpace(badge.Value),
+			strings.TrimSpace(badge.Year),
+		}, "\x00")
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, badge)
+	}
+	return out
+}
+
 func journalKeyHash(key string) string {
 	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:])
@@ -117,7 +143,7 @@ func (s *Server) getJournalRankConfig(w http.ResponseWriter, r *http.Request) {
 			if json.Unmarshal([]byte(raw), &result) != nil {
 				continue
 			}
-			for _, badge := range result.Badges {
+			for _, badge := range dedupeJournalRankBadges(result.Badges) {
 				fields[badge.Key] = badge.Name
 			}
 		}
@@ -356,6 +382,7 @@ func parseJournalRank(raw []byte) (journalRankResult, error) {
 			walk("custom:"+key, "", value)
 		}
 	}
+	result.Badges = dedupeJournalRankBadges(result.Badges)
 	if len(result.Badges) > 0 {
 		result.Status = "found"
 	}
@@ -379,6 +406,7 @@ func (s *Server) cachedJournalRank(name, hash string, refresh bool) (journalRank
 	if refresh {
 		return journalRankResult{}, false
 	}
+	result.Badges = dedupeJournalRankBadges(result.Badges)
 	return result, true
 }
 

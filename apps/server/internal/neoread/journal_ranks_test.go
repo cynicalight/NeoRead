@@ -46,6 +46,95 @@ func TestJournalRankParsesCustomDatasetWithoutOfficialRanks(t *testing.T) {
 	}
 }
 
+func TestJournalRankDeduplicatesBadgesByDisplayIdentity(t *testing.T) {
+	t.Run("official wins over custom with the same display", func(t *testing.T) {
+		raw := []byte(`{"code":200,"msg":"SUCCESS","data":{"officialRank":{"all":{"cssci":"CSSCI","ft50":"FT50","utd24":"UTD24"}},"customRank":{"rankInfo":[{"uuid":"u-cssci","abbName":"CSSCI","oneRankText":"CSSCI"},{"uuid":"u-ft50","abbName":"FT50","oneRankText":"FT50"},{"uuid":"u-utd24","abbName":"UTD24","oneRankText":"UTD24"}],"rank":["u-cssci&&&1","u-ft50&&&1","u-utd24&&&1"]}}}`)
+		result, err := parseJournalRank(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []journalRankBadge{
+			{Key: "cssci", Name: "CSSCI", Value: "CSSCI"},
+			{Key: "ft50", Name: "FT50", Value: "FT50"},
+			{Key: "utd24", Name: "UTD24", Value: "UTD24"},
+		}
+		if jsonText(result.Badges) != jsonText(want) {
+			t.Fatalf("badges = %+v, want %+v", result.Badges, want)
+		}
+	})
+	t.Run("keeps different values for the same name", func(t *testing.T) {
+		raw := []byte(`{"code":200,"msg":"SUCCESS","data":{"officialRank":{"all":{"cssci":"CSSCI"}},"customRank":{"rankInfo":[{"uuid":"u-cssci","abbName":"CSSCI","oneRankText":"2023"}],"rank":["u-cssci&&&1"]}}}`)
+		result, err := parseJournalRank(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Badges) != 2 {
+			t.Fatalf("different values were merged: %+v", result.Badges)
+		}
+	})
+	t.Run("deduplicates custom datasets with the same display", func(t *testing.T) {
+		raw := []byte(`{"code":200,"msg":"SUCCESS","data":{"officialRank":{"all":{}},"customRank":{"rankInfo":[{"uuid":"u-1","abbName":"CSSCI","oneRankText":"CSSCI"},{"uuid":"u-2","abbName":"CSSCI","oneRankText":"CSSCI"}],"rank":["u-1&&&1","u-2&&&1"]}}}`)
+		result, err := parseJournalRank(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Badges) != 1 || result.Badges[0].Key != "custom:u-1" {
+			t.Fatalf("custom duplicates: %+v", result.Badges)
+		}
+	})
+}
+
+func TestJournalRankDeduplicatesLegacyCachedBadges(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	s := NewServer(store, "test-secret", "")
+	if _, err := store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,metadata) VALUES(?,?,?,?,?,?,?,?,?)", "a", "pdf", "a", "", 1, now(), now(), "papers", `{"itemType":"journal","venue":"Nature"}`); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, s, "PUT", "/api/journal-ranks/config", strings.NewReader(`{"enabled":true,"selected":["cssci","ft50","utd24"],"key":"test-key"}`)); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	legacy := journalRankResult{
+		Status: "found",
+		Badges: []journalRankBadge{
+			{Key: "cssci", Name: "CSSCI", Value: "CSSCI"},
+			{Key: "ft50", Name: "FT50", Value: "FT50"},
+			{Key: "utd24", Name: "UTD24", Value: "UTD24"},
+			{Key: "custom:u-cssci", Name: "CSSCI", Value: "CSSCI"},
+			{Key: "custom:u-ft50", Name: "FT50", Value: "FT50"},
+			{Key: "custom:u-utd24", Name: "UTD24", Value: "UTD24"},
+		},
+		CheckedAt: now(),
+	}
+	if _, err := store.DB.Exec("INSERT INTO journal_rank_cache(name,key_hash,body,checked_at) VALUES(?,?,?,?)", journalName("Nature"), journalKeyHash("test-key"), jsonText(legacy), now()); err != nil {
+		t.Fatal(err)
+	}
+	w := request(t, s, "GET", "/api/documents/a/journal-rank", nil)
+	var result journalRankResult
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Status != "found" || len(result.Badges) != 3 {
+		t.Fatalf("cached result: %d %s", w.Code, w.Body.String())
+	}
+	w = request(t, s, "GET", "/api/journal-ranks/config", nil)
+	var config journalRankConfig
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &config) != nil {
+		t.Fatalf("config: %d %s", w.Code, w.Body.String())
+	}
+	for _, name := range []string{"CSSCI", "FT50", "UTD24"} {
+		count := 0
+		for _, field := range config.Available {
+			if field.Name == name {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("available %s count = %d: %+v", name, count, config.Available)
+		}
+	}
+}
+
 func TestJournalRankConfigDefaultsAndNeverReturnsKey(t *testing.T) {
 	store, err := OpenStore(t.TempDir())
 	if err != nil {
