@@ -30,7 +30,7 @@ func TestWorkToolTraceGoRequestsAndReload(t *testing.T) {
 	chat := &chatInput{
 		server: s, DocumentID: "doc", SessionID: session.ID, WorkDirectory: dir, WebSearch: true,
 		toolEvent: func(v ToolActivity) error { events = append(events, v); return nil },
-		webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+		webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 			return webJSON(200, `{"results":[{"title":"Reference","url":"https://example.com/references?token=forbidden-value","summary":"An example"}]}`), nil
 		}),
 	}

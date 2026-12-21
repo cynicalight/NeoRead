@@ -507,17 +507,11 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	}
 	if in.Chat.WebSearch {
 		if !validSearchConnection(in.Chat.WebAPI) {
-			return GenerateResult{}, generationError(ErrorConfiguration, "请先在设置中配置搜索 API")
+			return GenerateResult{}, generationError(ErrorConfiguration, "请在设置中选择自动联网搜索或配置搜索 API")
 		}
 		if !req.Tools {
-			cap, e := in.Chat.server.ensureDocumentTools(ctx, c, req.Model, nil)
-			if e != nil {
-				return GenerateResult{}, e
-			}
-			req.Tools = cap.Tools == "passed"
-		}
-		if !req.Tools {
-			return GenerateResult{}, generationError(ErrorCapability, "当前模型未通过工具调用检测，无法联网搜索")
+			// A saved fallback must not block ordinary text-only chat.
+			in.Chat.WebSearch = false
 		}
 	}
 
@@ -726,8 +720,8 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 
 	if in.Chat.WebSearch {
 		search := deepSeekSearchTool
-		if in.Chat.WebAPI.Protocol == "keenable" {
-			search = keenableSearchTool
+		if in.Chat.WebAPI.Protocol == "keenable" || in.Chat.WebAPI.Protocol == "auto" {
+			search = queryOnlySearchTool
 		}
 		for _, d := range []documentToolDefinition{search, webFetchTool} {
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})

@@ -14,11 +14,7 @@ const states = {
 export default function WebSearchPreview() {
   const [dark, setDark] = useState(false),
     [state, setState] = useState<keyof typeof states>("running");
-  const [searchConfig, setSearchConfig] = useState<WebSearchConfig>({
-    provider: "",
-    url: "https://api.deepseek.com",
-    hasKey: false,
-  });
+  const [searchConfig, setSearchConfig] = useState<WebSearchConfig>();
   const tools: ToolActivity[] = [
     {
       id: "search",

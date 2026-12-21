@@ -17,7 +17,7 @@ func TestDeepSeekWebRetriesTransientStatusWithSameBody(t *testing.T) {
 	calls := 0
 	var body string
 	times := []time.Time{}
-	chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+	chat := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(r *http.Request) (*http.Response, error) {
 		calls++
 		times = append(times, time.Now())
 		raw, _ := io.ReadAll(r.Body)
@@ -70,7 +70,7 @@ func TestDeepSeekWebDoesNotRetryTransportReadOrInvalidPayload(t *testing.T) {
 	for _, mode := range []string{"transport", "read", "invalid", "auth"} {
 		t.Run(mode, func(t *testing.T) {
 			calls := 0
-			chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+			chat := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 				calls++
 				switch mode {
 				case "transport":
@@ -108,7 +108,7 @@ func TestWebToolInnerTimeoutIsDeferredAndParentCancelPropagates(t *testing.T) {
 	for _, parentCancel := range []bool{false, true} {
 		ctx, cancel := context.WithCancel(t.Context())
 		calls := 0
-		chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+		chat := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 			calls++
 			if parentCancel {
 				cancel()
@@ -133,7 +133,7 @@ func TestWebToolInnerTimeoutIsDeferredAndParentCancelPropagates(t *testing.T) {
 
 func TestDeepSeekWebExhaustedRetriesCountOneToolCall(t *testing.T) {
 	calls := 0
-	chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+	chat := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 		calls++
 		return webJSON(503, `{"error":"PRIVATE 503"}`), nil
 	})}
@@ -184,7 +184,7 @@ func TestDeepSeekFetchKnown404UsesSharedUnavailableResult(t *testing.T) {
 		{"service", `{"error":{"code":"invalid_request_error","type":"not_found_error"}}`, 503, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) { return webJSON(tc.status, tc.body), nil })}
+			c := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) { return webJSON(tc.status, tc.body), nil })}
 			raw, err := c.callWebTool(t.Context(), APIConnection{URL: defaultSearchURL, Key: "test"}, "web_fetch", json.RawMessage(`{"url":"https://1.1.1.1/missing"}`))
 			if err != nil || len(c.WebSources) != 0 {
 				t.Fatalf("err=%v sources=%v", err, c.WebSources)
@@ -223,13 +223,15 @@ func TestKeenableWebRetriesTransientStatusWithSameRequest(t *testing.T) {
 	for _, keyed := range []bool{false, true} {
 		conn := APIConnection{Protocol: "keenable", URL: keenableSearchURL}
 		want := "POST https://api.keenable.ai/v1/search/public"
+		transport := publicKeenableTransport
 		if keyed {
 			conn.Key = "keenable-secret"
 			want = "POST https://api.keenable.ai/v1/search"
+			transport = fallbackOnlyTransport
 		}
 		calls := 0
 		times := []time.Time{}
-		chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(r *http.Request) (*http.Response, error) {
+		chat := &chatInput{WebSearch: true, webTransport: transport(func(r *http.Request) (*http.Response, error) {
 			calls++
 			times = append(times, time.Now())
 			raw, _ := io.ReadAll(r.Body)
@@ -260,7 +262,7 @@ func TestKeenableWebRetriesTransientStatusWithSameRequest(t *testing.T) {
 func TestKeenableWebExhaustedRetriesAreDeferred(t *testing.T) {
 	for _, tool := range []string{"web_search", "web_fetch"} {
 		calls := 0
-		chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+		chat := &chatInput{WebSearch: true, webTransport: publicKeenableTransport(func(*http.Request) (*http.Response, error) {
 			calls++
 			return webJSON(503, `{"error":"PRIVATE 503"}`), nil
 		})}
@@ -288,7 +290,7 @@ func TestKeenableFetchPageNotFoundUsesSharedUnavailableResult(t *testing.T) {
 		{"service", "web_fetch", `{"type":"target_error","code":"page_not_found"}`, 503, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) { return webJSON(tc.status, tc.body), nil })}
+			c := &chatInput{WebSearch: true, webTransport: publicKeenableTransport(func(*http.Request) (*http.Response, error) { return webJSON(tc.status, tc.body), nil })}
 			args := `{"url":"https://1.1.1.1/missing"}`
 			if tc.tool == "web_search" {
 				args = `{"query":"missing"}`
@@ -322,7 +324,7 @@ func TestKeenableWebToolStateSaveFailureIsFatal(t *testing.T) {
 				return errors.New("storage unavailable")
 			}
 			return nil
-		}, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+		}, webTransport: publicKeenableTransport(func(*http.Request) (*http.Response, error) {
 			calls++
 			return webJSON(200, `{"results":[]}`), nil
 		})}
@@ -348,7 +350,7 @@ func TestWebRetryLogNamesService(t *testing.T) {
 			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(old) })
 			calls := 0
-			chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+			chat := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 				calls++
 				if calls == 1 {
 					return webJSON(503, `{"error":"PRIVATE"}`), nil
@@ -396,7 +398,7 @@ func TestWebDeferredLogNamesService(t *testing.T) {
 				old := slog.Default()
 				slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 				t.Cleanup(func() { slog.SetDefault(old) })
-				chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+				chat := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 					if mode == "transport" {
 						return nil, errors.New("PRIVATE transport")
 					}

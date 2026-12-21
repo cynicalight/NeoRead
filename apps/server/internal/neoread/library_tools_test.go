@@ -78,8 +78,17 @@ func TestPiChatLibraryToolsWithoutCurrentCorpus(t *testing.T) {
 			w.WriteHeader(400)
 			return
 		}
-		if len(payload.Tools) != len(libraryToolDefinitions) {
-			t.Errorf("expected library tools, got %+v", payload.Tools)
+		offered := make(map[string]bool, len(payload.Tools))
+		for _, tool := range payload.Tools {
+			offered[tool.Function.Name] = true
+		}
+		for _, step := range steps {
+			if !offered[step.tool] {
+				t.Errorf("missing library tool %s", step.tool)
+			}
+		}
+		if !offered["web_search"] || !offered["web_fetch"] || offered["read_passage"] {
+			t.Errorf("expected automatic search without a current document, got %+v", payload.Tools)
 		}
 		if calls > 0 && calls <= len(steps) {
 			last := payload.Messages[len(payload.Messages)-1]
@@ -251,6 +260,7 @@ func TestPiChatImportsPathsChosenByAgent(t *testing.T) {
 
 func TestPiChatImportsOnlinePaperThroughAgentTool(t *testing.T) {
 	piTestRuntime(t)
+	failPublicWebRequests(t)
 	s := textFixture(t)
 	downloads := scholarFixture(t, s)
 	const userImport = "在网上找那篇提出 Transformer 的论文。\n找到后也放进我的文库。"

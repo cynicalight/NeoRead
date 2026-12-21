@@ -8178,8 +8178,8 @@ export interface components {
             }[];
             /** @description Stable side chat session identity; omitted only by legacy clients. */
             sessionId?: string;
-            /** @default false */
-            webSearch: boolean;
+            /** @description Search permission saved with the question. An omitted value means false, including on regeneration. */
+            webSearch?: boolean;
             tools?: components["schemas"]["ToolActivity"][];
             workTimeline?: components["schemas"]["WorkTimelinePart"][];
             webSources?: components["schemas"]["WebSource"][];
@@ -8457,13 +8457,14 @@ export interface components {
         };
         /** @enum {string} */
         ReasoningEffort: "low" | "medium" | "high" | "max";
+        /** @description Search tries public services in order: Parallel, Exa, Firecrawl, Keenable, DuckDuckGo. Page fetch tries Parallel, then Keenable. Public services receive only the first 128 characters of the query or the page URL, never a saved key. Only the final fallback receives extended options. */
         WebSearchConfig: {
             /**
-             * @description Empty disables the search API.
+             * @description Auto (also the default when webSearch is omitted) uses only public services. DeepSeek or Keenable adds a final fallback only with a key, which may incur charges. Off disables search and page fetch for all models. A legacy empty value migrates to auto on read; writing it means off.
              * @enum {string}
              */
-            provider: "" | "deepseek" | "keenable";
-            /** @description DeepSeek Search/Fetch compatible base URL. Independent of the chat model endpoint. Fixed to https://api.keenable.ai for keenable, which works without a key. */
+            provider: "" | "auto" | "off" | "deepseek" | "keenable";
+            /** @description Saved DeepSeek Search/Fetch compatible base URL, or https://api.keenable.ai for Keenable. Auto and disabled modes retain this address for switching back. */
             url: string;
             key?: string;
             /** @description An empty key with hasKey=true preserves the saved key only at the same address. */

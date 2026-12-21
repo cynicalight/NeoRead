@@ -308,7 +308,7 @@ pi 原生 entries 保留工具调用配对、推理协议字段及压缩记录�
 
 ## 2026-10-23：联网授权与工具执行记录
 
-两个聊天 POST 入口接受可选 `webSearch: boolean`，默认 false。该值保存在用户消息，重新生成必须与原问题一致。支持范围和请求边界见 [联网搜索](web-search.md)。
+聊天 POST 入口接受可选 `webSearch: boolean`。省略时跟随已保存的联网配置，未配置时默认自动搜索；显式 false 关闭本轮。该值保存在用户消息，重新生成必须与原问题一致。支持范围和请求边界见 [联网搜索](web-search.md)。
 
 增加 `event: tool`，`data` 为统一的 `ToolActivity`：`id`、`kind`（search/web/tool）、`tool`、`title`、可选 `target`/`url`/`detail`、`status`（running/completed/failed/cancelled/unavailable/deferred）、`startedAt` 和可选 `finishedAt`。同一个 id 更新同一步；正文、思考、done 或错误不删除已有步骤。执行记录不再设固定数量上限，记录独立于回答正文，不作为 delta 追加。
 

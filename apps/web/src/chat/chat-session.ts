@@ -36,6 +36,24 @@ export type ChatInput = {
   references: SourceReference[];
   attachments: (ImageAttachment & { file?: File })[];
 };
+
+function savedQuestionInput(question: Message, provider: string): ChatInput {
+  return {
+    userMessageId: question.id,
+    provider,
+    prompt: question.content,
+    context: question.context ?? "",
+    references: question.references ?? [],
+    attachments: question.attachments ?? [],
+    readingLocation: question.readingLocation,
+    // Go omits false in history; omitting it on a request would opt into defaults.
+    webSearch: question.webSearch ?? false,
+    skill: question.skill,
+    libraries: question.libraries,
+    documentIds: question.documentIds,
+  };
+}
+
 /**
  * Passages the current attempt of an unsaved answer has actually read. `keys`
  * keeps its identity until it changes, so renderers can memoize on it.
@@ -299,19 +317,7 @@ export class ChatSession {
             run: last.chatRun,
             notice: t("上一轮回答未完成，可重新生成。"),
             fallback: "",
-            input: {
-              userMessageId: last.id,
-              provider: "",
-              prompt: last.content,
-              context: last.context ?? "",
-              references: last.references ?? [],
-              attachments: last.attachments ?? [],
-              readingLocation: last.readingLocation,
-              webSearch: last.webSearch,
-              skill: last.skill,
-              libraries: last.libraries,
-              documentIds: last.documentIds,
-            },
+            input: savedQuestionInput(last, ""),
             controller: new AbortController(),
           };
           messageKeys[last.id] = `${this.active.key}-user`;
@@ -334,19 +340,7 @@ export class ChatSession {
           const question = messages.find((m) => m.id === run.userMessageId);
           if (question)
             void this.generate(
-              {
-                userMessageId: question.id,
-                provider: run.provider,
-                prompt: question.content,
-                context: question.context ?? "",
-                references: question.references ?? [],
-                attachments: question.attachments ?? [],
-                readingLocation: question.readingLocation,
-                webSearch: question.webSearch,
-                skill: question.skill,
-                libraries: question.libraries,
-                documentIds: question.documentIds,
-              },
+              savedQuestionInput(question, run.provider),
               this.active,
               run,
             );
@@ -1008,6 +1002,9 @@ export class ChatSession {
       const messageKeys = { ...this.state.messageKeys };
       if (sameUser) {
         messageKeys[user.id] = `${pending.key}-user`;
+        const webSearch = user.webSearch ?? false;
+        if (pending.input.webSearch !== webSearch)
+          pending.input = { ...pending.input, webSearch };
         if (
           this.acceptsRun(user.chatRun, pending) &&
           (!pending.run || pending.run.id === user.chatRun.id)

@@ -78,7 +78,7 @@ func TestPiWebSourcesBeyondFormerLimitContinue(t *testing.T) {
 		writeAPIReply(w, "Read [Page](https://1.1.1.1/new).")
 	}))
 	defer upstream.Close()
-	chat := &chatInput{server: server, Agent: agent, DocumentID: "doc", Question: "Read", CurrentText: "Original", WebSearch: true, WebAPI: APIConnection{URL: defaultSearchURL, Key: "fixture"}, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+	chat := &chatInput{server: server, Agent: agent, DocumentID: "doc", Question: "Read", CurrentText: "Original", WebSearch: true, WebAPI: APIConnection{URL: defaultSearchURL, Key: "fixture"}, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 		fetches++
 		return webJSON(200, `{"title":"Page","content":"fresh page body"}`), nil
 	})}
@@ -93,7 +93,7 @@ func TestPiWebSourcesBeyondFormerLimitContinue(t *testing.T) {
 
 func TestWebFetchKeepsBodyLargerThanOldTransportAndSourceLimits(t *testing.T) {
 	body := strings.Repeat("full page ", 230000)
-	chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+	chat := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 		return webJSON(200, jsonText(map[string]string{"title": "Full", "content": body})), nil
 	})}
 	raw, err := chat.callWebTool(t.Context(), APIConnection{URL: defaultSearchURL, Key: "test"}, "web_fetch", json.RawMessage(`{"url":"https://1.1.1.1/full"}`))
@@ -133,7 +133,7 @@ func TestWebSearchPreservesAllReturnedResults(t *testing.T) {
 	for i := 0; i < 7; i++ {
 		results = append(results, map[string]string{"url": fmt.Sprintf("https://example.org/%d", i), "summary": strings.Repeat("summary", 2000)})
 	}
-	chat := &chatInput{WebSearch: true, webTransport: webRoundTrip(func(*http.Request) (*http.Response, error) {
+	chat := &chatInput{WebSearch: true, webTransport: fallbackOnlyTransport(func(*http.Request) (*http.Response, error) {
 		return webJSON(200, jsonText(map[string]any{"results": results})), nil
 	})}
 	raw, err := chat.callWebTool(t.Context(), APIConnection{URL: defaultSearchURL, Key: "test"}, "web_search", json.RawMessage(`{"query":"public"}`))
