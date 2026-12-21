@@ -385,8 +385,6 @@ export function ReadAloud({
   enabledRef.current = enabled;
   const rateRef = useRef(rate);
   rateRef.current = rate;
-  const playbackRef = useRef(playback);
-  playbackRef.current = playback;
   const configRef = useRef(config);
   configRef.current = config;
   const editingRef = useRef(editing);
@@ -565,13 +563,7 @@ export function ReadAloud({
     if (!player.current) currentParagraph.current = undefined;
     setEditing(false);
     setRateOpen(false);
-    if (
-      player.current &&
-      (playbackRef.current?.status === "loading" ||
-        playbackRef.current?.status === "playing")
-    ) {
-      player.current.pause();
-    }
+    player.current?.pauseIfActive();
   }, [active]);
   useLayoutEffect(() => {
     player.current?.setRate(rate);

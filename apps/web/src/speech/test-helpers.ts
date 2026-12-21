@@ -17,6 +17,7 @@ export function mockClips(firstPlay?: Promise<void>) {
     ended = false;
     currentTime = 0;
     onended?: () => void;
+    onerror?: () => void;
     playbackRate = 1;
     constructor() {
       if (firstPlay && !clips.length) this.play.mockReturnValueOnce(firstPlay);

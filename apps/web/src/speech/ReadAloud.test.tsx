@@ -2082,6 +2082,85 @@ it("keeps unknown save confirmation requirement even after closing all documents
   expect(callsToSpeech()[0][0]).toEqual({ text: "选区文本。", revision: "v3" });
 });
 
+it("cancels an in-flight resume (during translation recheck or delayed audio.play) when the tab becomes inactive", async () => {
+  // 1) In-flight translation verification during resume -> leaving tab cancels resume.
+  let gate: ReturnType<typeof deferred<void>> | undefined;
+  const reader = {
+    getPageCount: () => 1,
+    getSpeechPage: vi.fn(async () => {
+      if (gate) await gate.promise;
+      return [{ blockId: "a", text: "甲。" }];
+    }),
+    getLocation: () => ({ type: "pdf" as const, page: 1 }),
+    goTo: async () => {},
+  } as unknown as ReaderAdapter;
+  const clips1 = mockClips();
+  await renderDock({ active: true, reader, view: "translation" });
+  await click("朗读");
+  await click("从第 1 页连续朗读译文");
+  await click("暂停");
+  expect(clips1[0].paused).toBe(true);
+  const playsBefore1 = clips1[0].play.mock.calls.length;
+  gate = deferred<void>();
+  await click("继续");
+  await renderDock({ active: false, reader, view: "translation" });
+  await act(async () => gate!.resolve());
+  expect(clips1[0].paused).toBe(true);
+  expect(clips1[0].play).toHaveBeenCalledTimes(playsBefore1);
+  await click("退出朗读模式");
+
+  // 2) Delayed audio.play() during resume -> leaving tab pauses and never flips back to playing.
+  const delayedPlay = deferred<void>();
+  let callIndex = 0;
+  const clips2: {
+    src: string;
+    paused: boolean;
+    ended: boolean;
+    playbackRate: number;
+    onended: (() => void) | null;
+    onerror: (() => void) | null;
+    play: ReturnType<typeof vi.fn>;
+    pause: ReturnType<typeof vi.fn>;
+  }[] = [];
+  vi.stubGlobal(
+    "Audio",
+    class {
+      src = "";
+      paused = true;
+      ended = false;
+      playbackRate = 1;
+      onended: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      play = vi.fn(() => {
+        callIndex++;
+        if (callIndex === 1) {
+          this.paused = false;
+          return Promise.resolve();
+        }
+        return delayedPlay.promise.then(() => {
+          this.paused = false;
+        });
+      });
+      pause = vi.fn(() => {
+        this.paused = true;
+      });
+      constructor() {
+        clips2.push(this);
+      }
+    },
+  );
+  await renderDock({ active: true, reader: undefined, pdf: false, selection: "测试。" });
+  await click("朗读");
+  await click("朗读选中内容");
+  await click("暂停");
+  expect(clips2[0].paused).toBe(true);
+  await click("继续");
+  await renderDock({ active: false, reader: undefined, pdf: false, selection: "测试。" });
+  await act(async () => delayedPlay.resolve());
+  expect(clips2[0].paused).toBe(true);
+  expect(host.querySelector('[aria-label="继续"]')).not.toBeNull();
+});
+
 it("confirms and syncs a remark-only save when the PUT response is lost but verification GET shows the updated remark", async () => {
   const clips = mockClips();
   const initial = {

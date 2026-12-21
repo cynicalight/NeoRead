@@ -1493,3 +1493,98 @@ it("re-verifies the paused translation clip on resume even without change subscr
   expect(clips[1].play).toHaveBeenCalledTimes(secondClipPlays);
   player.stop();
 });
+
+it("does not auto-retry from error state on translation changes, verifies resume even if paused before first audio.play settles, and ignores AbortError from audio released during slow save", async () => {
+  // 1) Error state stays in error when translation updates arrive (no auto-play until explicit retry).
+  let pageBlocks = [{ blockId: "a", text: "旧甲。" }];
+  const listeners = new Set<() => void>();
+  const reader = {
+    getPageCount: () => 1,
+    getSpeechPage: vi.fn(async () => [...pageBlocks]),
+    onSpeechTranslationChange: (fn: () => void) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    getLocation: () => ({ type: "pdf" as const, page: 1 }),
+    goTo: async () => {},
+  } as unknown as ReaderAdapter;
+  const errPlayer = new SpeechPlayer(
+    { reader, start: { page: 1, side: "translation" }, highlight: false },
+    "v1",
+    1,
+    status,
+  );
+  await errPlayer.play();
+  expect(status.mock.lastCall?.[0]?.status).toBe("playing");
+  clips[0].onerror?.();
+  expect(status.mock.lastCall?.[0]?.status).toBe("error");
+  const synthCountAfterErr = speech().mock.calls.length;
+  pageBlocks = [{ blockId: "a", text: "新甲。" }];
+  for (const fn of listeners) fn();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(status.mock.lastCall?.[0]?.status).toBe("error");
+  expect(speech()).toHaveBeenCalledTimes(synthCountAfterErr);
+  // Explicit retry picks up 新甲.
+  await errPlayer.play();
+  await vi.waitFor(() => expect(inputs()).toContain("新甲。"));
+  expect(status.mock.lastCall?.[0]?.status).toBe("playing");
+  errPlayer.stop();
+
+  // 2) Paused before the initial audio.play() settles (started === false): resume still verifies updated translation.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  const firstPlay = deferred<void>();
+  clips = mockClips(firstPlay.promise);
+  pageBlocks = [{ blockId: "a", text: "旧甲。" }];
+  const unstarted = pdfQueue(1, vi.fn(async () => [...pageBlocks]), {
+    page: 1,
+    side: "translation",
+  });
+  const playing = unstarted.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  unstarted.pause();
+  firstPlay.resolve();
+  await playing;
+  pageBlocks = [{ blockId: "a", text: "新甲。" }];
+  const oldPlays = clips[0].play.mock.calls.length;
+  await unstarted.resume();
+  await vi.waitFor(() => expect(inputs()).toContain("新甲。"));
+  expect(clips[0].play).toHaveBeenCalledTimes(oldPlays);
+  unstarted.stop();
+
+  // 3) Slow save invalidation releases old audio: a late AbortError from that released play() must not fail the player.
+  speech().mockReset();
+  speech().mockResolvedValue(audio);
+  const slowPlay = deferred<void>();
+  clips = mockClips(slowPlay.promise);
+  pageBlocks = [{ blockId: "a", text: "旧甲。" }];
+  const saveListeners = new Set<() => void>();
+  const saveReader = {
+    getPageCount: () => 1,
+    getSpeechPage: vi.fn(async () => [...pageBlocks]),
+    onSpeechTranslationChange: (fn: () => void) => {
+      saveListeners.add(fn);
+      return () => saveListeners.delete(fn);
+    },
+    getLocation: () => ({ type: "pdf" as const, page: 1 }),
+    goTo: async () => {},
+  } as unknown as ReaderAdapter;
+  const savePlayer = new SpeechPlayer(
+    { reader: saveReader, start: { page: 1, side: "translation" }, highlight: false },
+    "v1",
+    1,
+    status,
+  );
+  const startPromise = savePlayer.play();
+  await vi.waitFor(() => expect(clips).toHaveLength(1));
+  savePlayer.beginSettingsChange();
+  pageBlocks = [{ blockId: "a", text: "新甲。" }];
+  for (const fn of saveListeners) fn();
+  await vi.waitFor(() => expect(status.mock.lastCall?.[0]?.status).toBe("loading"));
+  slowPlay.reject(new DOMException("aborted", "AbortError"));
+  await startPromise;
+  expect(status.mock.lastCall?.[0]?.status).toBe("loading");
+  savePlayer.applyRevision("v2");
+  await vi.waitFor(() => expect(status.mock.lastCall?.[0]?.part?.text).toBe("新甲。"));
+  savePlayer.stop();
+});

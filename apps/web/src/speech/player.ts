@@ -35,6 +35,7 @@ export class SpeechPlayer {
   private advanceOnResume = false;
   private audio?: HTMLAudioElement;
   private paused = false;
+  private errored = false;
   private started = false;
   private clip?: SpeechPart;
   private highlighted = false;
@@ -117,7 +118,7 @@ export class SpeechPlayer {
   }
 
   private async revalidateCurrentTranslation() {
-    if (this.lifetime.signal.aborted) return;
+    if (this.lifetime.signal.aborted || this.errored) return;
     const clip = this.clip;
     if (!clip?.page || !clip.anchor?.blockId) return;
     const generation = this.generation;
@@ -130,6 +131,7 @@ export class SpeechPlayer {
     }
     if (
       valid ||
+      this.errored ||
       this.lifetime.signal.aborted ||
       this.generation !== generation ||
       this.liveCheck !== check ||
@@ -661,6 +663,7 @@ export class SpeechPlayer {
   }
 
   private release() {
+    this.playAttempt++;
     if (!this.audio) return;
     this.audio.onended = this.audio.onerror = null;
     this.audio.pause();
@@ -710,6 +713,7 @@ export class SpeechPlayer {
   private fail(generation: number, cause: unknown) {
     if (generation !== this.generation) return;
     this.generation++;
+    this.errored = true;
     this.cancelPending();
     this.release();
     this.clearFocus();
@@ -816,6 +820,7 @@ export class SpeechPlayer {
       }
     }
     const generation = ++this.generation;
+    this.errored = false;
     this.pendingTransition = transition;
     this.release();
     this.paused = false;
@@ -897,6 +902,7 @@ export class SpeechPlayer {
             level: "info",
             event: selection ? "speech.empty_selection" : "speech.empty_pages",
           });
+          this.errored = true;
           this.pendingTransition = undefined;
           this.notify({
             status: "error",
@@ -934,7 +940,7 @@ export class SpeechPlayer {
       };
       audio.src = URL.createObjectURL(blob);
       audio.playbackRate = this.rate;
-      await this.resume();
+      await this.startAudio(false);
     } catch (cause) {
       if (this.failedPart && this.index >= this.failedPart.index) {
         this.failedPart.surfaced = true;
@@ -993,7 +999,16 @@ export class SpeechPlayer {
     this.notify({ status: "paused", index: this.index, part: this.clip });
   }
 
-  async resume() {
+  pauseIfActive() {
+    if (this.lifetime.signal.aborted || this.errored) return;
+    this.pause();
+  }
+
+  resume() {
+    return this.startAudio(true);
+  }
+
+  private async startAudio(verifyTranslation: boolean) {
     if (this.lifetime.signal.aborted) return;
     this.paused = false;
     if (this.pendingTransition?.rollback) {
@@ -1007,7 +1022,7 @@ export class SpeechPlayer {
     const audio = this.audio;
     const clip = this.clip;
     try {
-      if (this.started) {
+      if (verifyTranslation) {
         const valid = await this.isTranslationClipValid(clip);
         if (
           generation !== this.generation ||
@@ -1026,10 +1041,13 @@ export class SpeechPlayer {
       if (
         generation !== this.generation ||
         attempt !== this.playAttempt ||
+        this.paused ||
         this.audio !== audio ||
         audio.paused
-      )
+      ) {
+        if (this.paused || this.audio !== audio) audio.pause();
         return;
+      }
       this.notify({ status: "playing", index: this.index, part: this.clip });
       if (!this.started) {
         this.started = true;
@@ -1038,13 +1056,19 @@ export class SpeechPlayer {
       if (!this.settingsChange)
         void this.prepare(this.index + 1, { verify: true }).catch(() => {});
     } catch (cause) {
-      if (attempt === this.playAttempt) this.fail(generation, cause);
+      if (
+        generation === this.generation &&
+        attempt === this.playAttempt &&
+        this.audio === audio
+      )
+        this.fail(generation, cause);
     }
   }
 
   stop() {
     this.generation++;
     this.liveCheck++;
+    this.errored = false;
     this.unsubscribeTranslation?.();
     this.unsubscribeTranslation = undefined;
     this.lifetime.abort();
