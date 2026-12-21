@@ -19,12 +19,12 @@ func TestPiWorkerFailureClassification(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := filepath.Join(root, "fixture.mjs")
-	script := `import {createInterface} from 'node:readline';
+	script := piFixture + `import {createInterface} from 'node:readline';
 const lines=createInterface({input:process.stdin});
-lines.once('line', line=>{
- const {input}=JSON.parse(line);
+onRPC(lines, (f)=>{
+ const {input}=f.params;
  const failure=JSON.parse(process.env.NEOREAD_PI_FAILURE_FIXTURE);
- process.stdout.write(JSON.stringify({version:1,runId:input.runId,type:'error',message:'failed',...failure})+'\n');
+ process.stdout.write(rpcEvent({type:'error',message:'failed',...failure})+'\n');
  lines.close(); process.stdin.destroy();
 });`
 	if err := os.WriteFile(worker, []byte(script), 0600); err != nil {
@@ -42,8 +42,8 @@ lines.once('line', line=>{
 		{"stream cut", `{"errorCode":"","diagnostics":{"phase":"provider_stream","reasonCode":"provider_error","stopReason":"error","providerEvent":"response.output_text.delta","providerStatus":"in_progress","providerErrorCode":"none","upstreamStatus":200}}`, ErrorNetwork, piNetworkMessage},
 		{"malformed stream", `{"errorCode":"","diagnostics":{"phase":"provider_stream","reasonCode":"provider_error","stopReason":"error","providerEvent":"none","providerStatus":"none","upstreamStatus":200}}`, ErrorProtocol, "pi 模型调用失败或未正常结束，请检查模型配置后重试"},
 		{"chat stream cut after text", `{"errorCode":"","diagnostics":{"phase":"provider_stream","reasonCode":"provider_error","stopReason":"error","providerEvent":"unrecognized","providerStatus":"none","partialOutput":true,"upstreamStatus":200}}`, ErrorNetwork, piNetworkMessage},
-		{"provider failed", `{"errorCode":"","diagnostics":{"phase":"provider_stream","reasonCode":"provider_error","stopReason":"error","providerEvent":"response.failed","providerStatus":"failed","upstreamStatus":200}}`, ErrorProtocol, "pi 模型调用失败或未正常结束，请检查模型配置后重试"},
-		{"provider error event", `{"errorCode":"","diagnostics":{"phase":"provider_stream","reasonCode":"provider_error","stopReason":"error","providerEvent":"error","providerStatus":"in_progress","providerErrorCode":"model_not_found","upstreamStatus":200}}`, ErrorProtocol, "pi 模型调用失败或未正常结束，请检查模型配置后重试"},
+		{"provider failed", `{"errorCode":"","diagnostics":{"phase":"provider_stream","reasonCode":"provider_error","stopReason":"error","providerEvent":"response.failed","providerStatus":"failed","upstreamStatus":200}}`, ErrorUpstream, "模型服务报告生成失败，请稍后重试"},
+		{"provider error event", `{"errorCode":"","diagnostics":{"phase":"provider_stream","reasonCode":"provider_error","stopReason":"error","providerEvent":"error","providerStatus":"in_progress","providerErrorCode":"model_not_found","upstreamStatus":200}}`, ErrorModel, "模型不存在或不可用，请检查模型设置"},
 		{"authentication", `{"errorCode":"authentication","diagnostics":{"phase":"request","reasonCode":"http_error","upstreamStatus":401}}`, ErrorAuthentication, "模型授权失效，请检查连接后重试"},
 		{"worker network code", `{"errorCode":"network","diagnostics":{"phase":"request","reasonCode":"fetch_failed"}}`, ErrorNetwork, piNetworkMessage},
 	} {

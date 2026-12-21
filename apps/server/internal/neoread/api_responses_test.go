@@ -16,9 +16,13 @@ func responsesTestWire(text string) string {
 
 func TestResponsesStreamErrorsAreClassified(t *testing.T) {
 	for wire, kind := range map[string]ErrorKind{
-		`data: {"type":"response.incomplete","response":{"status":"incomplete"}}` + "\n\n":     ErrorLimit,
-		`data: {"type":"response.output_item.added","item":{"type":"function_call"}}` + "\n\n": ErrorCapability,
-		`data: {"type":"response.refusal.delta","delta":"no"}` + "\n\n":                        ErrorContent,
+		`data: {"type":"response.failed","response":{"status":"failed","error":{"code":"content_policy_violation"}}}` + "\n\n":              ErrorContent,
+		`data: {"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}}` + "\n\n": ErrorContent,
+		`data: {"type":"error","code":"rate_limit_exceeded"}` + "\n\n":                                                                      ErrorLimit,
+		`data: {"type":"response.completed","response":{"status":"completed","output":[{"content":[{"type":"refusal"}]}]}}` + "\n\n":        ErrorRefusal,
+		`data: {"type":"response.incomplete","response":{"status":"incomplete"}}` + "\n\n":                                                  ErrorIncomplete,
+		`data: {"type":"response.output_item.added","item":{"type":"function_call"}}` + "\n\n":                                              ErrorCapability,
+		`data: {"type":"response.refusal.delta","delta":"no"}` + "\n\n":                                                                     ErrorRefusal,
 	} {
 		if _, err := readResponsesStream(t.Context(), strings.NewReader(wire), APIConnection{}, nil); errorKind(err) != kind {
 			t.Fatalf("%s: %v", wire, err)

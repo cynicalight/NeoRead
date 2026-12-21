@@ -225,3 +225,22 @@ func TestToolDecoderReportsInvalidArguments(t *testing.T) {
 		t.Fatal("oversized arguments should become a tool error", result, err)
 	}
 }
+
+func TestToolDecoderIgnoresEmptyLegacyFunctionCallPlaceholder(t *testing.T) {
+	// DeepSeek streams tool calls with "function_call":{"name":"","arguments":""}
+	// on every chunk and finish_reason "" until the terminal chunk.
+	body := `data: {"choices":[{"index":0,"delta":{"reasoning_content":"need","function_call":{"name":"","arguments":""},"tool_calls":[]},"finish_reason":""}]}` + "\n\n" +
+		`data: {"choices":[{"index":0,"delta":{"content":"","function_call":{"name":"","arguments":""},"tool_calls":[{"id":"call_1","type":"function","function":{"name":"neoread_probe","arguments":""},"index":0}]},"finish_reason":""}]}` + "\n\n" +
+		`data: {"choices":[{"index":0,"delta":{"function_call":{"name":"","arguments":""},"tool_calls":[{"function":{"name":"","arguments":"{}"},"index":0}]},"finish_reason":""}]}` + "\n\n" +
+		`data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"","function_call":{"name":"","arguments":""},"tool_calls":[]},"finish_reason":"tool_calls"}]}` + "\n\n" + "data: [DONE]\n\n"
+	result, err := readToolCompletion(context.Background(), strings.NewReader(body))
+	if err != nil || len(result.Calls) != 1 || result.Calls[0].Function.Name != "neoread_probe" || result.Calls[0].Function.Arguments != "{}" {
+		t.Fatalf("placeholder function_call broke tool parsing: %+v %v", result, err)
+	}
+	for _, call := range []string{`{"name":"lookup","arguments":"{}"}`, `{"name":"","arguments":"{}"}`} {
+		legacy := `data: {"choices":[{"index":0,"delta":{"function_call":` + call + `},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+		if _, e := readToolCompletion(context.Background(), strings.NewReader(legacy)); e == nil || errorKind(e) != ErrorCapability {
+			t.Fatalf("legacy function_call %s should still be rejected: %v", call, e)
+		}
+	}
+}

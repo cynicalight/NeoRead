@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import { trackReparsePublication } from "../reparse-document";
 import { t } from "../i18n";
+import { translationDetail } from "./failure";
 
 type Action = "start" | "pause" | "resume";
 
@@ -98,7 +99,7 @@ export function AssistanceControls({
           size="sm"
           aria-label={actionLabel}
           disabled={busy || !job || parsingPending}
-          title={job?.enabled ? job.detail : t("翻译全文和公式")}
+          title={job?.enabled ? translationDetail(job.detail) : t("翻译全文和公式")}
           onClick={async () => {
             const operation = ++serial.current;
             setBusy(true);

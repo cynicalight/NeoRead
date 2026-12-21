@@ -4672,6 +4672,12 @@
                       { "type": "array", "items": { "type": "string" } },
                     "description": "EPUB chapter hrefs. When provided, only these chapters are parsed and their translations subscribed to.",
                   },
+                  {
+                    "in": "query",
+                    "name": "preview",
+                    "schema": { "type": "integer", "enum": [1] },
+                    "description": "Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Discard previews on disconnect; active ones replay separately after the snapshot.",
+                  },
                 ],
               "responses":
                 {
@@ -6364,6 +6370,7 @@
                                       "description": "Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients.",
                                     },
                                   "prompt": { "type": "string" },
+                                  "approvalPolicy":{"type":"string","enum":["each"]},
                                   "skill":
                                     {
                                       "type": "string",
@@ -6518,6 +6525,76 @@
           }
         }
       },
+      "/api/documents/{id}/chat-sessions/{session}/runs/{run}/approvals/{approval}": {
+        "post": {
+          "summary": "Resolve one pending tool request in this run",
+          "parameters": [
+            {
+              "name": "id",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "session",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "run",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "approval",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "decision"
+                  ],
+                  "properties": {
+                    "decision": {
+                      "type": "string",
+                      "enum": [
+                        "approve",
+                        "deny",
+                        "cancel"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Accepted once"
+            },
+            "409": {
+              "description": "Expired or wrong session"
+            }
+          }
+        }
+      },
       "/api/documents/{id}/chat-sessions/{session}/runs/{run}/events":
         {
           "get":
@@ -6525,6 +6602,8 @@
               "summary": "Replay and subscribe to a run; disconnecting never cancels it",
               "parameters":
                 [
+            {"in":"query","name":"items","schema":{"type":"integer","enum":[1]}},
+            {"in":"query","name":"after","schema":{"type":"integer","minimum":0}},
                   {
                     "in": "path",
                     "name": "id",
@@ -7636,6 +7715,7 @@
                         "api"
                       ]
                     },
+                    "approvalPolicy": {"type":"string","enum":["each"]},
                     "prompt": {
                       "type": "string"
                     },
@@ -7699,10 +7779,74 @@
           }
         }
       },
+      "/api/chat-sessions/{session}/runs/{run}/approvals/{approval}": {
+        "post": {
+          "summary": "Resolve one pending tool request in this run",
+          "parameters": [
+            {
+              "name": "session",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "run",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "name": "approval",
+              "in": "path",
+              "required": true,
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "required": true,
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "decision"
+                  ],
+                  "properties": {
+                    "decision": {
+                      "type": "string",
+                      "enum": [
+                        "approve",
+                        "deny",
+                        "cancel"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "responses": {
+            "200": {
+              "description": "Accepted once"
+            },
+            "409": {
+              "description": "Expired or wrong session"
+            }
+          }
+        }
+      },
       "/api/chat-sessions/{session}/runs/{run}/events": {
         "get": {
           "summary": "Replay and subscribe to a document-free run; disconnecting never cancels it",
           "parameters": [
+            {"in":"query","name":"items","schema":{"type":"integer","enum":[1]}},
+            {"in":"query","name":"after","schema":{"type":"integer","minimum":0}},
             {
               "in": "path",
               "name": "session",
@@ -10932,6 +11076,7 @@
                   "sessionId": { "type": "string" },
                   "documentId": { "type": "string" },
                   "userMessageId": { "type": "string" },
+                  "approvalPolicy": {"type":"string","enum":["each"]},
                   "provider": { "type": "string" },
                   "status":
                     {

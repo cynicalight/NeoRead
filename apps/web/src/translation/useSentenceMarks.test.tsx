@@ -234,6 +234,18 @@ it.each([false, true])(
   },
 );
 
+it("clears the PDF hover layer when the pages zoom", async () => {
+  await act(async () => root.render(<App pdfSurface />));
+  await pointer("[data-sentence]", "pointermove", 210);
+  expect(
+    document.querySelector(".neoread-sentence-hover-layer"),
+  ).not.toBeNull();
+  host
+    .querySelector("[data-sentence]")!
+    .dispatchEvent(new Event("neoread:zoom", { bubbles: true }));
+  expect(document.querySelector(".neoread-sentence-hover-layer")).toBeNull();
+});
+
 it("highlights only matching words in translation and clears when search changes", async () => {
   const result: SearchResult = {
     id: "p1-b1:translation:0",

@@ -19,6 +19,7 @@ func TestRedactionAndFullExport(t *testing.T) {
 	logs, _ := New(filepath.Join(dir, "logs"), "session", "opaque-session-credential")
 	logs.Logger().Info("normal operation", "key", "generic-key", "apiKey", "bare-key", "url", "https://user:password@host/path?token=other", "file", "/Users/alice/private.pdf", "nested", map[string]any{"prompt": "PRIVATE QUESTION"})
 	logs.Logger().Error("failure", "detail", "Bearer secret-value token=another sk-secret-value")
+	logs.Logger().Error("pi.worker.failed", "unknownSseEvent", "response.safety.notice", "unknownJsonType", "response.alice.private")
 	if err := os.WriteFile(filepath.Join(logs.Dir, "server-old.jsonl"), []byte(`{"level":"INFO","msg":"old session","source":"server"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +56,9 @@ func TestRedactionAndFullExport(t *testing.T) {
 				t.Fatalf("manifest %s", b)
 			}
 		}
+	}
+	if !strings.Contains(all.String(), "response.safety.notice") || !strings.Contains(all.String(), `"unknownJsonType":"unrecognized"`) {
+		t.Fatal("unsafe or missing provider event metadata")
 	}
 	if !foundOld || !foundNormal || !foundFailure || !foundLegacy {
 		t.Fatal("export omitted a retained session, level or legacy file")

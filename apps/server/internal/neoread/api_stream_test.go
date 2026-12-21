@@ -40,11 +40,16 @@ func TestCompletionStreamBoundaries(t *testing.T) {
 		{"empty", stop + end, false, ErrorProtocol},
 		{"malformed", part + "data: {\n\n", false, ErrorProtocol},
 		{"upstream-error", part + `data: {"error":{"message":"SECRET_KEY"}}` + "\n\n", false, ErrorUpstream},
-		{"length", part + `data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}` + "\n\n" + end, false, ErrorLimit},
-		{"refusal", `data: {"choices":[{"index":0,"delta":{"refusal":"no"}}]}` + "\n\n", false, ErrorUpstream},
+		{"length", part + `data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}` + "\n\n" + end, false, ErrorOutput},
+		{"refusal", `data: {"choices":[{"index":0,"delta":{"refusal":"no"}}]}` + "\n\n", false, ErrorRefusal},
 		{"late", part + stop + part + end, false, ErrorProtocol},
 		{"missing-index", `data: {"choices":[{"delta":{"content":"oops"}}]}` + "\n\n", false, ErrorProtocol},
 		{"tool", `data: {"choices":[{"index":0,"delta":{"tool_calls":[{}]}}]}` + "\n\n", false, ErrorCapability},
+		{"function-call", `data: {"choices":[{"index":0,"delta":{"function_call":{"name":"lookup","arguments":"{}"}}}]}` + "\n\n", false, ErrorCapability},
+		{"function-call-arguments-only", `data: {"choices":[{"index":0,"delta":{"function_call":{"name":"","arguments":"{}"}}}]}` + "\n\n", false, ErrorCapability},
+		{"placeholder-empty-array", `data: {"choices":[{"index":0,"delta":{"content":"你 好\n","tool_calls":[]}}]}` + "\n\n" + stop + end, true, ""},
+		{"placeholder-empty-function", `data: {"choices":[{"index":0,"delta":{"content":"你 好\n","function_call":{"name":"","arguments":""}}}]}` + "\n\n" + stop + end, true, ""},
+		{"placeholder-null", `data: {"choices":[{"index":0,"delta":{"content":"你 好\n","tool_calls":null,"function_call":null}}]}` + "\n\n" + stop + end, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var text string

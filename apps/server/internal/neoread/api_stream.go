@@ -223,8 +223,8 @@ func streamCompletion(ctx context.Context, c APIConnection, req completionReques
 	media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if media != "text/event-stream" {
 		b, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
-		if hasAPIError(b) {
-			return GenerateResult{}, providerFailure(ctx, c, response.StatusCode, response.Header, b, "http")
+		if failure := jsonGenerationFailure(ctx, c, b); failure != nil {
+			return GenerateResult{}, failure
 		}
 		return GenerateResult{}, generationError(ErrorProtocol, "API 未返回 SSE 流；此连接只支持 Chat Completions 流式协议")
 	}
@@ -301,10 +301,13 @@ func readCompletionStreamWithConnection(ctx context.Context, r io.Reader, c APIC
 			if finished {
 				return false, generationError(ErrorProtocol, "API 成功终态后仍有候选事件")
 			}
-			if choice.Delta.Refusal != nil && *choice.Delta.Refusal != "" {
-				return false, generationError(ErrorUpstream, "API 拒绝回答")
+			if reason := choice.FinishReason; reason != nil && (*reason == "content_filter" || *reason == "length") {
+				return false, providerStop(*reason)
 			}
-			if len(choice.Delta.ToolCalls) > 0 && string(choice.Delta.ToolCalls) != "null" || len(choice.Delta.FunctionCall) > 0 && string(choice.Delta.FunctionCall) != "null" {
+			if choice.Delta.Refusal != nil && *choice.Delta.Refusal != "" {
+				return false, providerStop("refusal")
+			}
+			if hasToolCall(choice.Delta.ToolCalls, choice.Delta.FunctionCall) {
 				return false, generationError(ErrorCapability, "API 返回了不支持的工具调用")
 			}
 			if choice.Delta.Reasoning != "" {
@@ -323,14 +326,12 @@ func readCompletionStreamWithConnection(ctx context.Context, r io.Reader, c APIC
 					}
 				}
 			}
-			if choice.FinishReason != nil {
+			// Some relays send "finish_reason":"" on every chunk before the terminal one.
+			if choice.FinishReason != nil && *choice.FinishReason != "" {
 				switch *choice.FinishReason {
 				case "stop":
 					finished = true
-				case "length":
-					return false, generationError(ErrorLimit, "API 回答达到输出限制")
-				case "content_filter":
-					return false, generationError(ErrorUpstream, "API 拒绝回答")
+
 				default:
 					return false, generationError(ErrorProtocol, "API 未正常完成回答")
 				}
@@ -342,6 +343,24 @@ func readCompletionStreamWithConnection(ctx context.Context, r io.Reader, c APIC
 		return GenerateResult{}, err
 	}
 	return GenerateResult{Text: text.String(), FinishReason: "stop"}, nil
+}
+
+// hasToolCall reports a delta that carries a tool or legacy function call.
+// Some relays send "tool_calls":[] and "function_call":{"name":"","arguments":""}
+// on every chunk, including plain text answers; those placeholders are not calls.
+func hasToolCall(toolCalls, functionCall json.RawMessage) bool {
+	var calls []json.RawMessage
+	if len(toolCalls) > 0 && (json.Unmarshal(toolCalls, &calls) != nil || len(calls) > 0) {
+		return true
+	}
+	var call *struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	}
+	if len(functionCall) > 0 && (json.Unmarshal(functionCall, &call) != nil || call != nil && (call.Name != "" || call.Arguments != "")) {
+		return true
+	}
+	return false
 }
 
 // Text and tool rounds share SSE framing and terminal rules without clipping results.
@@ -384,6 +403,9 @@ func consumeCompletionFrames(ctx context.Context, r io.Reader, dispatch func(str
 			value = ""
 		}
 		value = strings.TrimPrefix(value, " ")
+		if field == "event" {
+			observeProviderEvent(ctx, value, "", true)
+		}
 		if field == "data" {
 			frame.WriteString(value)
 			frame.WriteByte('\n')
@@ -391,6 +413,9 @@ func consumeCompletionFrames(ctx context.Context, r io.Reader, dispatch func(str
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
+	}
+	if t, ok := ctx.Value(apiTraceKey{}).(*apiTrace); ok && t.Protocol == "responses" {
+		return generationError(ErrorIncomplete, incompleteMessage)
 	}
 	return generationError(ErrorProtocol, "API 流缺少完整成功终态")
 }

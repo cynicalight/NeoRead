@@ -18,6 +18,23 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { traceResult } from "./work-trace";
 
+
+function route(runId:string) {return {threadId:runId,turnId:runId,attemptId:runId}}
+function start(input:{runId:string;[key:string]:unknown},method='turn/start'){
+ const hello={method:'initialize',id:'init',params:{versions:[2],capabilities:['multiplex','checkpoints','history','approval','items']}};
+ return JSON.stringify(hello)+'\n'+JSON.stringify({method,id:input.runId,params:{threadId:input.runId,turnId:input.runId,input}})+'\n';
+}
+function decodeFrame(line:string){
+ const {id,method,params,result,error}=JSON.parse(line);
+ if(id==='init'){expect(result.version).toBe(2);return null}
+ const type=result?'complete':error?'error':method==='thread/checkpoint'?'checkpoint':method==='item/text/delta'?'draft':method.split('/')[1];
+ return {...(params??result??error),type,requestId:id};
+}
+function reply(event:{requestId?:string;runId:string},content?:unknown[],reject=false){
+ const r=route(event.runId);
+ return reject?{id:event.requestId,error:{...r,code:'storage'}}:{id:event.requestId,result:{...r,content}};
+}
+
 const root = fileURLToPath(new URL("../", import.meta.url));
 const testImage = {
   type: "image" as const,
@@ -91,7 +108,6 @@ test("SDK worker bridges only registered tools and resumes accepted history", as
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address() as { port: number };
   const input = {
-    version: 1,
     runId: "test",
     key: "",
     effort: "off",
@@ -129,20 +145,15 @@ test("SDK worker bridges only registered tools and resumes accepted history", as
     });
     const events: any[] = [];
     createInterface({ input: child.stdout }).on("line", (line) => {
-      const event = JSON.parse(line);
+      const event = decodeFrame(line);if(!event)return;
       events.push(event);
       if (event.type === "tool")
         child.stdin.write(
-          JSON.stringify({
-            type: "toolResult",
-            runId: "test",
-            id: event.id,
-            content: [{ type: "text", text: "[S1] 原文是42" }],
-          }) + "\n",
+          JSON.stringify(reply(event,[{ type: "text", text: "[S1] 原文是42" }])) + "\n",
         );
     });
     child.stdin.write(
-      JSON.stringify({ type: "start", input: { ...input, entries } }) + "\n",
+      start({...input,entries}),
     );
     const code = await new Promise((resolve) => child.on("exit", resolve));
     expect({
@@ -370,23 +381,15 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
   const write = (value: unknown) =>
     child.stdin.write(JSON.stringify(value) + "\n");
   createInterface({ input: child.stdout }).on("line", (line) => {
-    const event = JSON.parse(line);
+    const event = decodeFrame(line);if(!event)return;
     events.push(event);
     if (event.type === "checkpoint")
-      write({ type: "checkpointAck", runId: "work", id: event.id });
+      write(reply(event));
     if (event.type === "tool")
-      write({
-        type: "toolResult",
-        runId: "work",
-        id: event.id,
-        content: [{ type: "text", text: "reading-ok" }],
-      });
+      write(reply(event,[{ type: "text", text: "reading-ok" }]));
   });
   try {
-    write({
-      type: "start",
-      input: {
-        version: 1,
+    child.stdin.write(start({
         runId: "work",
         key: "test-key",
         prompt: "Use my workspace",
@@ -416,8 +419,7 @@ test("Work exposes native tools, project resources and MCP alongside reading", a
             },
           },
         ],
-      },
-    });
+      }));
     const [code] = await once(child, "close", {
       signal: AbortSignal.timeout(40_000),
     }).catch(() => {
@@ -606,13 +608,10 @@ test.each(["truncated", "anthropic", "refusal"])(
     let stderr = "";
     child.stderr.on("data", (chunk) => (stderr += chunk));
     createInterface({ input: child.stdout }).on("line", (line) =>
-      events.push(JSON.parse(line)),
+      {const event=decodeFrame(line);if(event)events.push(event)},
     );
     child.stdin.write(
-      JSON.stringify({
-        type: "start",
-        input: {
-          version: 1,
+      start({
           runId: "protocol",
           prompt: "hello",
           system: "read",
@@ -637,8 +636,7 @@ test.each(["truncated", "anthropic", "refusal"])(
             contextWindow: 32000,
             maxTokens: 4096,
           },
-        },
-      }) + "\n",
+        },"turn/start"),
     );
     try {
       const code = await new Promise((resolve) => child.on("exit", resolve));
@@ -654,7 +652,7 @@ test.each(["truncated", "anthropic", "refusal"])(
         expect(
           events.find((e) => e.type === "error").diagnostics,
         ).toMatchObject({
-          reasonCode: "content_policy",
+          reasonCode: "refusal",
           providerStopReason: "refusal",
           upstreamStatus: 200,
           partialOutput: true,
@@ -748,7 +746,6 @@ const responseText = {
 };
 function responsesInput(base: string) {
   return {
-    version: 1,
     runId: "responses-run",
     prompt: "搜索并读取来源",
     system: "核对来源",
@@ -790,21 +787,14 @@ async function responseWorker(
   let stderr = "";
   child.stderr.on("data", (chunk) => (stderr += chunk));
   createInterface({ input: child.stdout }).on("line", (line) => {
-    const event = JSON.parse(line);
+    const event = decodeFrame(line);if(!event)return;
     events.push(event);
     if (event.type === "checkpoint") {
       child.stdin.write(
         JSON.stringify(
           checkpointReply === "cancel"
-            ? { type: "cancel", runId: input.runId }
-            : {
-                type: "checkpointAck",
-                runId: input.runId,
-                id: event.id,
-                ...(checkpointReply === "reject"
-                  ? { error: "checkpoint_save_failed" }
-                  : {}),
-              },
+            ? {method:"turn/interrupt",params:route(input.runId)}
+            : reply(event,undefined,checkpointReply==="reject"),
         ) + "\n",
       );
     }
@@ -814,15 +804,11 @@ async function responseWorker(
       (cancelOn === "retry" && event.type === "activity" && event.attempt)
     ) {
       child.stdin.write(
-        JSON.stringify({ type: "cancel", runId: input.runId }) + "\n",
+        JSON.stringify({method:"turn/interrupt",params:route(input.runId)}) + "\n",
       );
     } else if (event.type === "tool") {
       child.stdin.write(
-        JSON.stringify({
-          type: "toolResult",
-          runId: input.runId,
-          id: event.id,
-          content: [
+        JSON.stringify(reply(event,[
             {
               type: "text",
               text:
@@ -831,12 +817,11 @@ async function responseWorker(
                   : "[W1] 原文是 42",
             },
             ...toolImages,
-          ],
-        }) + "\n",
+          ])) + "\n",
       );
     }
   });
-  child.stdin.write(JSON.stringify({ type: "start", input }) + "\n");
+  child.stdin.write(start(input));
   const timer = setTimeout(() => child.kill("SIGKILL"), 10000);
   try {
     const code = await new Promise((resolve) => child.on("exit", resolve));
@@ -963,9 +948,9 @@ test.each([false, true])(
       res.writeHead(200, { "Content-Type": "text/event-stream" });
       if (requests.length === 1) {
         heldResponse = res;
-        send({ type: "steer", runId: "previous-run", id: "stale", text: "stale" });
-        send({ type: "steer", runId, id: "correction", text: instruction });
-        send({ type: "steer", runId, id: "barrier", text: "" });
+        send({method:"turn/steer",params:{...route("previous-run"),id: "stale", text: "stale"}});
+        send({method:"turn/steer",params:{...route(runId),id: "correction", text: instruction}});
+        send({method:"turn/steer",params:{...route(runId),id: "barrier", text: ""}});
       } else {
         res.end(
           responseEvents({
@@ -987,7 +972,7 @@ test.each([false, true])(
       child.stdin.write(JSON.stringify(frame) + "\n");
     let steerCheckpointIndex = -1;
     createInterface({ input: child.stdout }).on("line", (line) => {
-      const event: WorkerEvent = JSON.parse(line);
+      const event=decodeFrame(line);if(!event)return;
       events.push(event);
       if (event.type === "steer" && event.id === "barrier") {
         // The worker has handled both controls before the held response can end.
@@ -997,7 +982,7 @@ test.each([false, true])(
         if (
           steerCheckpointIndex === -1 &&
           event.entries?.some(
-            (entry) =>
+            (entry:FileEntry) =>
               entry.type === "custom_message" &&
               entry.details &&
               typeof entry.details === "object" &&
@@ -1007,14 +992,9 @@ test.each([false, true])(
           )
         ) {
           steerCheckpointIndex = events.length - 1;
-          send({
-            type: "checkpointAck",
-            runId,
-            id: event.id,
-            ...(rejectSteerCheckpoint ? { error: "storage" } : {}),
-          });
+          send(reply(event,undefined,rejectSteerCheckpoint));
         } else {
-          send({ type: "checkpointAck", runId, id: event.id });
+          send(reply(event));
         }
       }
     });
@@ -1023,28 +1003,23 @@ test.each([false, true])(
       if (!address || typeof address === "string")
         throw new Error("steering fixture has no TCP address");
       const exited = once(child, "exit");
-      send({
-        type: "start",
-        input: {
+      child.stdin.write(start({
           ...responsesInput(`http://127.0.0.1:${address.port}/v1`),
           runId,
           durableCheckpoints: true,
-        },
-      });
+        }));
       const [code] = await bounded(exited, 10000, "steering worker did not exit");
       expect(code).toBe(rejectSteerCheckpoint ? 1 : 0);
       expect(steerCheckpointIndex).toBeGreaterThan(-1);
       const statuses = events.filter((event) => event.type === "steer");
-      expect(statuses).toEqual([
+      expect(statuses).toMatchObject([
         {
-          version: 1,
           runId,
           type: "steer",
           id: "barrier",
           status: "not-applied",
         },
         {
-          version: 1,
           runId,
           type: "steer",
           id: "correction",
@@ -2373,21 +2348,18 @@ test.each([200, 400])(
     const diagnostics: any[] = [];
     try {
       child.stdin.write(
-        JSON.stringify({
-          type: "login",
-          input: {
+        start({
             runId: "worker-login",
             connection: {
               provider: "anthropic",
               authPath: join(directory, "auth.json"),
             },
             deviceId: "fixture-device",
-          },
-        }) + "\n",
+          },"account/login"),
       );
       const complete = (async () => {
         for await (const line of lines) {
-          const event = JSON.parse(line);
+          const event = decodeFrame(line);if(!event)continue;
           if (event.type === "diagnostic") diagnostics.push(event.diagnostic);
           if (event.type === "auth_url") {
             const authorization = new URL(event.url);
@@ -2514,27 +2486,23 @@ test.each([
     child.stderr.on("data", (chunk) => (stderr += chunk));
     try {
       child.stdin.write(
-        JSON.stringify({
-          type: "quota",
-          input: {
+        start({
             runId: "fixture-quota",
             connection: { provider: "anthropic", authPath },
-          },
-        }) + "\n",
+          },"account/quota"),
       );
       const [code] = await bounded(exited, 4000, "Quota worker did not exit");
       const events = stdout
         .trim()
         .split("\n")
-        .map((line) => JSON.parse(line));
+        .map(decodeFrame).filter(Boolean);
       expect(events).toHaveLength(1);
       expect(code).toBe(mode === "success" ? 0 : 1);
       expect(stdout + stderr).not.toMatch(
         /fixture-secret|refresh-secret|upstream-secret/,
       );
       if (mode === "success")
-        expect(events[0]).toEqual({
-          version: 1,
+        expect(events[0]).toMatchObject({
           runId: "fixture-quota",
           type: "complete",
           quota: {
@@ -2715,24 +2683,16 @@ test("Google Generative AI bridges tools, preserves thought signatures, and clas
     let stderr = "";
     child.stderr.on("data", (chunk) => (stderr += chunk));
     createInterface({ input: child.stdout }).on("line", (line) => {
-      const event = JSON.parse(line);
+      const event = decodeFrame(line);if(!event)return;
       events.push(event);
       if (event.type === "tool") {
         child.stdin.write(
-          JSON.stringify({
-            type: "toolResult",
-            runId: "gemini-run",
-            id: event.id,
-            content: [{ type: "text", text: "[S1] 原文是 42" }],
-          }) + "\n",
+          JSON.stringify(reply(event,[{ type: "text", text: "[S1] 原文是 42" }])) + "\n",
         );
       }
     });
     child.stdin.write(
-      JSON.stringify({
-        type: "start",
-        input: {
-          version: 1,
+      start({
           runId: "gemini-run",
           prompt: "读原文",
           system: "只读当前论文",
@@ -2768,8 +2728,7 @@ test("Google Generative AI bridges tools, preserves thought signatures, and clas
               },
             },
           ],
-        },
-      }) + "\n",
+        },"turn/start"),
     );
     const code = await new Promise((resolve) => child.on("exit", resolve));
     return { code, events, stderr };

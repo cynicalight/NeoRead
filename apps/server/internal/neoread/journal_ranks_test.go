@@ -183,6 +183,41 @@ func TestJournalRankEndpointCachesByVenueAndStopsWhenDisabled(t *testing.T) {
 	}
 }
 
+func TestJournalRankDecodesHTMLEntitiesInStoredVenue(t *testing.T) {
+	var names []string
+	var mu sync.Mutex
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		names = append(names, r.URL.Query().Get("publicationName"))
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"code":200,"msg":"SUCCESS","data":{"officialRank":{"all":{"sci":"Q1"}}}}`))
+	}))
+	defer upstream.Close()
+	previous := journalRankURL
+	journalRankURL = upstream.URL
+	defer func() { journalRankURL = previous }()
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.DB.Close()
+	s := NewServer(store, "test-secret", "")
+	if _, err := store.DB.Exec("INSERT INTO documents(id,type,title,author,size,created_at,last_opened_at,library,metadata) VALUES(?,?,?,?,?,?,?,?,?)", "a", "pdf", "a", "", 1, now(), now(), "papers", `{"itemType":"journal","venue":"Information Processing &amp; Management"}`); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, s, "PUT", "/api/journal-ranks/config", strings.NewReader(`{"enabled":true,"selected":["sci"],"key":"test-key"}`)); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	w := request(t, s, "GET", "/api/documents/a/journal-rank", nil)
+	var result journalRankResult
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Status != "found" {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if len(names) != 1 || names[0] != "Information Processing & Management" {
+		t.Fatalf("queried %q", names)
+	}
+}
+
 func TestJournalRankLive(t *testing.T) {
 	key := os.Getenv("EASYSCHOLAR_SECRET_KEY")
 	if key == "" {

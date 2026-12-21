@@ -4497,6 +4497,8 @@ export interface paths {
                 query?: {
                     /** @description EPUB chapter hrefs. When provided, only these chapters are parsed and their translations subscribed to. */
                     href?: string[];
+                    /** @description Opt into transient preview events (blockId, sourceHash, sentences; empty sentences withdraw). Both preview and translation carry a per-connection sequence. A saved translation replaces its preview unless conversionOnly is true. Discard previews on disconnect; active ones replay separately after the snapshot. */
+                    preview?: 1;
                 };
                 header?: never;
                 path: {
@@ -6004,6 +6006,8 @@ export interface paths {
                         /** @description Stable client-generated user message ID. Reuse only for explicit regeneration of the same unanswered last question, with unchanged prompt, context, references, attachments, reading location and skill. The server uses current model settings, does not insert a duplicate question, and returns 409 if the turn has an answer or later messages. Omit for legacy clients. */
                         userMessageId?: string;
                         prompt: string;
+                        /** @enum {string} */
+                        approvalPolicy?: "each";
                         /** @description Name from GET /api/skills, without the leading slash. Applies to this question only. */
                         skill?: string;
                         context: string;
@@ -6163,6 +6167,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/documents/{id}/chat-sessions/{session}/runs/{run}/approvals/{approval}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve one pending tool request in this run */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    session: string;
+                    run: string;
+                    approval: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        decision: "approve" | "deny" | "cancel";
+                    };
+                };
+            };
+            responses: {
+                /** @description Accepted once */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Expired or wrong session */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/documents/{id}/chat-sessions/{session}/runs/{run}/events": {
         parameters: {
             query?: never;
@@ -6173,7 +6230,10 @@ export interface paths {
         /** Replay and subscribe to a run; disconnecting never cancels it */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    items?: 1;
+                    after?: number;
+                };
                 header?: never;
                 path: {
                     id: string;
@@ -7433,6 +7493,8 @@ export interface paths {
                     "application/json": {
                         /** @enum {unknown} */
                         provider: "codex" | "claude" | "kimi" | "api";
+                        /** @enum {string} */
+                        approvalPolicy?: "each";
                         prompt: string;
                         /**
                          * @description Document-free runs require empty reader context.
@@ -7479,6 +7541,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat-sessions/{session}/runs/{run}/approvals/{approval}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve one pending tool request in this run */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    session: string;
+                    run: string;
+                    approval: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        decision: "approve" | "deny" | "cancel";
+                    };
+                };
+            };
+            responses: {
+                /** @description Accepted once */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                /** @description Expired or wrong session */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat-sessions/{session}/runs/{run}/events": {
         parameters: {
             query?: never;
@@ -7489,7 +7603,10 @@ export interface paths {
         /** Replay and subscribe to a document-free run; disconnecting never cancels it */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    items?: 1;
+                    after?: number;
+                };
                 header?: never;
                 path: {
                     session: string;
@@ -8838,6 +8955,8 @@ export interface components {
             sessionId: string;
             documentId: string;
             userMessageId: string;
+            /** @enum {string} */
+            approvalPolicy?: "each";
             provider: string;
             /** @enum {unknown} */
             status: "running" | "completed" | "failed" | "cancelled" | "interrupted";

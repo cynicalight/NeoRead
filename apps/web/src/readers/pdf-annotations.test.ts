@@ -138,6 +138,34 @@ it("composites overlapping rectangles once per annotation, including on hover an
     style.remove();
   }
 });
+it("blends by each page's rendered paper in dark mode, not by the theme alone", () => {
+  // Production rules: the stage theme rule plus the per-page paper override.
+  const css = readFileSync("apps/web/src/style.css", "utf8");
+  const style = document.createElement("style");
+  style.textContent = [
+    ...css.match(/\.neoread-annotation \{[^}]*\}/g)!,
+    ...css.match(
+      /\.neoread-stage\[data-theme="dark"\][^{]*neoread-annotation[^{]*\{[^}]*\}/g,
+    )!,
+  ].join("\n");
+  document.head.append(style);
+  const page = host.querySelector<HTMLElement>(".page")!;
+  const group = () => page.querySelector<HTMLElement>(".neoread-annotation")!;
+  try {
+    expect(getComputedStyle(group()).mixBlendMode).toBe("multiply");
+    host.className = "neoread-stage";
+    host.dataset.theme = "dark";
+    // Recolored dark paper: brighten.
+    expect(getComputedStyle(group()).mixBlendMode).toBe("screen");
+    // A scan keeps white paper in dark mode: darken, as in light mode.
+    page.setAttribute("data-light-paper", "");
+    expect(getComputedStyle(group()).mixBlendMode).toBe("multiply");
+    host.dataset.theme = "light";
+    expect(getComputedStyle(group()).mixBlendMode).toBe("multiply");
+  } finally {
+    style.remove();
+  }
+});
 it("leaves dragging, text selection and native links untouched", () => {
   pointer("pointerdown");
   expect(pointer("click", { clientX: 115 }).defaultPrevented).toBe(false);

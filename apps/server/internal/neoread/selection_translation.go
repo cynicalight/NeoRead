@@ -66,7 +66,7 @@ func (s *Server) translateSelection(w http.ResponseWriter, r *http.Request) {
 	}
 	text, err := generateSelectionTranslation(r.Context(), s.taskGenerationService(s.aiConfig(), taskTranslation), input)
 	if err != nil {
-		fail(w, http.StatusBadGateway, err.Error())
+		fail(w, http.StatusBadGateway, translationFailure(err))
 		return
 	}
 	respond(w, http.StatusOK, map[string]string{"text": text})

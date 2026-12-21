@@ -3,6 +3,7 @@ package neoread
 import (
 	_ "embed"
 	"encoding/json"
+	"html"
 	"regexp"
 	"strings"
 )
@@ -21,6 +22,8 @@ type conferenceEntry struct {
 // Keep this normalization in sync with web/src/papers/conferences.ts. We remove
 // bibliographic wrappers, never arbitrary words such as Workshop or Findings.
 var (
+	// Only semicolon-terminated references, never legacy prefixes like "&notation".
+	htmlEntity               = regexp.MustCompile(`&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);`)
 	conferenceYear           = regexp.MustCompile(`\b(19|20)[0-9]{2}\b`)
 	conferenceOrdinal        = regexp.MustCompile(`\b[0-9]+(st|nd|rd|th)\b`)
 	conferenceWrapper        = regexp.MustCompile(`^(proceedings of( the)?|proceedings|the|ieee cvf|ieee rsj|ieee acm|acm ieee|ieee|acm|ifip|usenix association) `)
@@ -28,8 +31,14 @@ var (
 	conferenceAdvancesVolume = regexp.MustCompile(`^(advances in neural information processing systems) [0-9]+\b`)
 )
 
+// unescapeHTMLEntities decodes entities left by metadata sources in stored
+// venues, such as "Information Processing &amp; Management".
+func unescapeHTMLEntities(value string) string {
+	return htmlEntity.ReplaceAllStringFunc(value, html.UnescapeString)
+}
+
 func normalizeConferenceName(value string) string {
-	value = strings.ReplaceAll(value, "&", " and ")
+	value = strings.ReplaceAll(unescapeHTMLEntities(value), "&", " and ")
 	value = strings.ToLower(strings.TrimSpace(value))
 	value = conferenceYear.ReplaceAllString(value, " ")
 	value = conferenceOrdinal.ReplaceAllString(value, " ")

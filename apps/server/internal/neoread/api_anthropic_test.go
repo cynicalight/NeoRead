@@ -25,7 +25,7 @@ func TestAnthropicStreamBoundaries(t *testing.T) {
 		{"missing-stop", strings.ReplaceAll(wire, "data: {\"type\":\"message_stop\"}\n\n", ""), ErrorProtocol},
 		{"missing-reason", strings.ReplaceAll(wire, "\"end_turn\"", "null"), ErrorProtocol},
 		{"empty", anthropicTestWire(""), ErrorProtocol},
-		{"length", strings.ReplaceAll(wire, "end_turn", "max_tokens"), ErrorLimit},
+		{"length", strings.ReplaceAll(wire, "end_turn", "max_tokens"), ErrorOutput},
 		{"tool", strings.ReplaceAll(wire, "end_turn", "tool_use"), ErrorCapability},
 		{"error-after-output", strings.ReplaceAll(wire, "data: {\"type\":\"message_stop\"}", "data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"private\"}}"), ErrorUpstream},
 		{"text-without-start", strings.ReplaceAll(wire, "\"index\":0,\"delta\"", "\"index\":1,\"delta\""), ErrorProtocol},
@@ -64,13 +64,12 @@ func TestAnthropicThinkingIsNotAnswerText(t *testing.T) {
 
 func TestAnthropicDocumentRetrievalConversation(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
-	calls := 0
+	calls, probes := 0, 0
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "GET" {
 			respond(w, 200, map[string]any{"data": []any{map[string]string{"id": "test"}}})
 			return
 		}
-		calls++
 		if r.URL.Path != "/messages" {
 			t.Errorf("wrong protocol: %s", r.URL.Path)
 		}
@@ -82,6 +81,13 @@ func TestAnthropicDocumentRetrievalConversation(t *testing.T) {
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Error(err)
 		}
+		if strings.Contains(jsonText(payload.Tools), "neoread_probe") {
+			// This upstream speaks Messages but never calls tools.
+			probes++
+			respond(w, 200, map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "text", "text": "no tools"}}, "stop_reason": "end_turn"})
+			return
+		}
+		calls++
 		if len(payload.Tools) > 0 || len(payload.System) == 0 {
 			t.Error("invalid retrieval payload")
 		}
@@ -116,8 +122,11 @@ func TestAnthropicDocumentRetrievalConversation(t *testing.T) {
 			t.Fatal(r.Body)
 		}
 	}
-	if calls != 2 {
-		t.Fatalf("unexpected capability calls: %d", calls)
+	if calls != 2 || probes != 1 {
+		t.Fatalf("unexpected capability calls: %d probes: %d", calls, probes)
+	}
+	if tools := s.aiConfig().Capabilities["api:test"].Tools; tools != "unsupported" {
+		t.Fatalf("tool check not persisted: %q", tools)
 	}
 	var raw string
 	if err := s.Store.DB.QueryRow("SELECT body FROM document_conversations WHERE document_id='doc'").Scan(&raw); err != nil {

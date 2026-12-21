@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"neoread.local/server/internal/runtimeenv"
 	"net"
@@ -306,4 +307,12 @@ func overlay(a, b Metadata) Metadata {
 	return a
 }
 
-func clean(text string) string { return strings.Join(strings.Fields(text), " ") }
+// htmlEntity matches only semicolon-terminated references, so html.UnescapeString
+// cannot rewrite legacy prefixes such as "&notation" or "&copy" in plain text.
+var htmlEntity = regexp.MustCompile(`&(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);`)
+
+// clean decodes HTML entities that sources such as Crossref leave in JSON text
+// ("Information Processing &amp; Management") and collapses whitespace.
+func clean(text string) string {
+	return strings.Join(strings.Fields(htmlEntity.ReplaceAllStringFunc(text, html.UnescapeString)), " ")
+}

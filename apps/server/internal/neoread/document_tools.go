@@ -163,6 +163,9 @@ func toolArgumentMaxBytes(name string) int {
 	if name == "workspace_write" || name == "workspace_edit" {
 		return workspaceToolArguments
 	}
+	if name == "web_search" {
+		return searchArgumentBytes
+	}
 	if name == "web_fetch" {
 		return webFetchArgumentMaxBytes
 	}

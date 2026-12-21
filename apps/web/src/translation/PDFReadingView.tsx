@@ -157,12 +157,11 @@ export function PDFReadingView({
   const paneMode = reflow ? "translation" : mode;
   const [syncEnabled, setSyncEnabled] = useState(true);
   const layoutRevision = processing?.layoutRevision;
-  const { translations: streamed, error } = useTranslations(
-    doc.id,
-    undefined,
-    active,
-    layoutRevision,
-  );
+  const {
+    translations: streamed,
+    previews,
+    error,
+  } = useTranslations(doc.id, undefined, active, layoutRevision);
   const [blockLayout, setBlockLayout] = useState({ blocks, layoutRevision });
   if (blockLayout.blocks !== blocks) setBlockLayout({ blocks, layoutRevision });
   const translations =
@@ -389,7 +388,11 @@ export function PDFReadingView({
           ? [{ blockId: block.id, text: block.text }]
           : [];
       if (!isSpeechParagraph(block)) return [];
-      if (side === "translation" && showsOriginal(block)) return [];
+      if (
+        side === "translation" &&
+        (showsOriginal(block) || previews.has(block.id))
+      )
+        return [];
       const translation = byId.get(block.id);
       const text =
         side === "translation"
@@ -1758,6 +1761,9 @@ export function PDFReadingView({
                   key={block.id}
                   block={block}
                   translation={byId.get(block.id)}
+                  preview={
+                    byId.has(block.id) ? previews.get(block.id) : undefined
+                  }
                   reflow={reflow}
                   speech={speechButtons}
                   speaking={
@@ -1804,6 +1810,7 @@ export function PDFReadingView({
                 }
                 formulaNumber={equationNumbers.byFormula.get(popup.block.id)}
                 translation={activePopup}
+                preview={activePopup && previews.get(popup.block.id)}
                 documentId={doc.id}
                 renderImage={blockImages?.url}
                 imageTheme={imageKey}
@@ -1853,6 +1860,7 @@ type PDFRowEvents = {
 const PDFTranslationRow = memo(function PDFTranslationRow({
   block,
   translation,
+  preview,
   reflow,
   speech,
   speaking,
@@ -1871,6 +1879,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
 }: {
   block: PDFBlock;
   translation?: TranslationBlock;
+  preview?: TranslationBlock["sentences"];
   reflow: boolean;
   speech: boolean;
   speaking?: SpeechAnchor["side"];
@@ -1895,7 +1904,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
   );
   const speakable = speech && isSpeechParagraph(block);
   const target =
-    speakable && showTranslation && !showsOriginal(block)
+    speakable && showTranslation && !showsOriginal(block) && !preview
       ? translatedText(translation)
       : "";
   const text = (
@@ -1914,6 +1923,7 @@ const PDFTranslationRow = memo(function PDFTranslationRow({
       onCitation={events.citation}
       formulaNumber={formulaNumber}
       translation={translation}
+      preview={preview}
       documentId={documentId}
       renderImage={renderImage}
       imageTheme={imageTheme}

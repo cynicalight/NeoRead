@@ -427,7 +427,7 @@ func (a piProviderAdapter) Stream(ctx context.Context, req GenerateRequest, emit
 	if req.Input.Chat != nil {
 		return streamPiChat(ctx, c, completion, req.Input, emit)
 	}
-	return a.server.streamPiPrompt(ctx, c, completion, req.Input, emit)
+	return a.server.streamPiPrompt(ctx, c, completion, req.Input, a.task, emit)
 }
 
 type piAPIAdapter struct {
@@ -436,12 +436,21 @@ type piAPIAdapter struct {
 }
 
 func (a piAPIAdapter) Stream(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
+	turn := cliTurn(ctx)
+	if turn != nil && !turn.catalog {
+		ctx = context.WithValue(ctx, cachedModelsOnlyKey{}, true)
+	}
 	completion, err := a.resolve(ctx, len(req.Input.images()) > 0)
 	if err != nil {
 		return GenerateResult{}, err
 	}
 	if chat := req.Input.Chat; chat != nil {
-		if chat.Agent != nil || chat.SessionID != "" {
+		if turn != nil {
+			// CLI capabilities are scoped to the selected model and invocation.
+			// No background probe or write to a desktop connection.
+			completion.Tools = turn.tools
+			completion.Vision = apiCapable(turn.config, taskChat, true)
+		} else if chat.Agent != nil || chat.SessionID != "" {
 			server := chat.server
 			var activity func(string, string, string) error
 			if agent := chat.Agent; agent != nil {
@@ -456,12 +465,13 @@ func (a piAPIAdapter) Stream(ctx context.Context, req GenerateRequest, emit func
 		}
 		return streamPiChat(ctx, a.conn, completion, req.Input, emit)
 	}
-	return a.server.streamPiPrompt(ctx, a.conn, completion, req.Input, emit)
+	return a.server.streamPiPrompt(ctx, a.conn, completion, req.Input, a.task, emit)
 }
 
 type piFallbackAdapter struct {
 	server *Server
 	conn   APIConnection
+	task   modelTask
 }
 
 func (a piFallbackAdapter) Stream(ctx context.Context, req GenerateRequest, emit func(ProviderEvent) error) (GenerateResult, error) {
@@ -472,5 +482,5 @@ func (a piFallbackAdapter) Stream(ctx context.Context, req GenerateRequest, emit
 	if req.Input.Chat != nil {
 		return streamPiChat(ctx, a.conn, completion, req.Input, emit)
 	}
-	return a.server.streamPiPrompt(ctx, a.conn, completion, req.Input, emit)
+	return a.server.streamPiPrompt(ctx, a.conn, completion, req.Input, a.task, emit)
 }

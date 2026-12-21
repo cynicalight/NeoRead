@@ -34,6 +34,30 @@ afterEach(() =>
     .forEach((dir) => rmSync(dir, { recursive: true, force: true })),
 );
 
+it("exports only bounded protocol event identifiers", () => {
+  for (const value of [
+    "response.alice.private",
+    "response.sk-secret",
+    "response.safety.notice\n",
+    "https://private",
+    "response." + "new_".repeat(18) + "event",
+    { text: "secret" },
+  ]) {
+    const event = JSON.parse(
+      redactLog(
+        JSON.stringify({
+          unknownSseEvent: "response.safety.notice",
+          unknownJsonType: value,
+        }),
+      ),
+    );
+    expect(event).toEqual({
+      unknownSseEvent: "response.safety.notice",
+      unknownJsonType: "unrecognized",
+    });
+  }
+});
+
 it("redacts structured secrets, credentials, URL parameters and user paths", () => {
   const safe = JSON.stringify(
     redact(

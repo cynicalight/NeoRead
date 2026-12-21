@@ -1,0 +1,78 @@
+# Pi Agent Server：无界面验收
+
+在已安装依赖的仓库根目录运行。需要 Node、Go、pnpm，以及提供 `ps`、`bash`、`curl` 的 macOS 或 Linux 主机。命令只构建 Agent，不需要前端、Electron、用户书库或已有登录。默认模型是本机回环上的固定 SSE 夹具；运行时、工具、SQLite、连接检测和 Pi SDK 都是真实实现。失败退出非零。用 `pnpm -s` 将标准输出直接写入 JSON 文件。
+
+```sh
+pnpm -s agent:test > test.json
+pnpm -s agent:test --scenario import
+printf '{"prompt":"Read once","decision":"deny"}\n' | pnpm -s agent:test --protocol -
+pnpm -s agent:test --protocol scenario.json
+pnpm -s agent:bench --samples 2 > bench.json
+```
+
+协议层读取一个 JSON 对象，`prompt` 可选，`decision` 可选 `approve` 或 `deny`。它直接驱动打包入口，逐行输出 RPC，提供只读 `read_passage` 夹具回执。Go 层使用临时空库和真实受管会话，在第一条消息前通过设置、能力探测、工作区注册和权限确认选定模型及目录。默认没有逐条审批；只有明确指定 `approvalPolicy: "each"` 的托管请求才需要每次决定。
+
+- `history`：进程 ready 后新会话、短续聊、14 KB 输入及三次长续聊。`parallel`：四个请求全部到达上游才放行，另验同会话 409 和第五会话 429。`native`：两种完全权限各自独立进程。`recovery`：取消、杀掉空闲常驻进程、等待重新握手并核对先前历史。以上四项也是基准场景。
+- `agent:test` 还支持 `import`、`deny`、`timeout`、`cancel`、`pressure`、`evict`、`steer`、`crash`。入库场景先由 Shell 请求返回 404 的来源，再从另一条本机路径下载仓库样本，用 `library_import` 两次核对新增、去重、实际原件。完整权限不是沙箱。不要把测试替换成不可信的模型指令。
+- 可选自选模型：`pnpm -s agent:test --scenario custom --model /绝对路径/model.json`。文件形如 `{"model":"模型 ID","api":{"url":"服务的兼容 API 根地址","key":"专用密钥"}}`，使用产品 API 设置及文字、工具检测。仅此模式会向指定服务发请求，可能计费，勿提交配置。不要提供第三方登录文件。测试只请求简短文字，工作区只读。
+
+`runs[].frames` 仅记录方向、字节（含换行）、进程号和路由等元数据；`ipc` 按尝试汇总，不计进程握手。`append` 是增量尝试，若缓存过期会在执行前收到 miss 并另发全量请求，不能把尝试数视为命中数。`readyMs` 从请求启动常驻进程到可用，`firstTextMs` 从提交到收到首个非空 `draft` 或 `delta`，`elapsedMs` 到 SSE 结束。并行计时从共同批次开始，包含入场校验。模型正文固定等待 30 ms；不计编译、配置和探测。`peakKiB` 每 50 ms 用 ps 对测试 Go 宿主及后代 RSS 求和取最大值，可能漏掉瞬时峰值，也可能重复计共享页；空闲观察使用 800 ms TTL，在结束 1.2 秒后取样。百分位用最近秩，小样本不宜外推。IPC 不是模型 token。
+
+## 客户端约定
+
+Go 保留 SQLite 会话、运行记录、检查点、权限和凭据的最终决定权。进程之间只用私有 stdio JSONL，先 `initialize` 协商版本 2 和能力。`turn/start` 的请求 ID 是本次执行尝试，`threadId`、`turnId` 分别对应 ChatSession、ChatRun；继续沿用逻辑运行但使用新尝试。每个事件带序号和项目 ID。`turn/interrupt`、`turn/steer` 按三重身份路由；工具、审批和检查点是反向请求，回复必须同时匹配请求 ID 与路由。工具执行前先保存不可继续的检查点并等待确认；旧缓存、历史分叉和配置变更不能触发模型或工具重试。普通会话复用进程，原生 Work 由独立进程持有；空闲缓存默认五分钟过期。
+
+原有带本机认证的 `.../chat-sessions/{session}/runs/{run}/events` 保持原 SSE 输出。加 `?items=1` 获取扩展的 `item`、`approval` 事件及 SSE `id`，以 `&after=N` 从上次已处理序号后重放。继续时上次终态投影为 `attempt_end`。审批事件含 `id`、工具名、参数及截止时间；向同一运行的 `POST .../approvals/{id}` 发送 `{"decision":"approve"}`、`deny` 或 `cancel`。重复、过期及错会话回复返回 409。缺席默认 45 秒后不执行；停止整轮用原 `/cancel`。批准只放行当前调用，不增加目录或工具权限。仅在模型完成且本地保存成功后返回 `done`。
+
+## 无头翻译
+
+运行 `pnpm -s translation:test` 进行离线验收，或 `pnpm -s translation:bench --samples 5 --warm 8 > bench.json` 重测。可用 `--scenario selection|single|chapter|parallel|chat|mixed` 只跑一项。每个样本在独立临时书库和 Go 进程冷启动一个 Pi Server，首轮计为冷，后续为热。导入真实合成 EPUB，走单段或章节接口、队列与 SQLite，模型为本地固定 SSE 响应；不读取原有登录。出现错误、意外重试、串话或译文不一致则非零退出。
+
+`readyMs` 是启动至握手，冷轮时间不包含它。`firstTextMs` 是 Pi 首个非空正文增量，`firstUsableMs` 是 SQLite 提交后的首条完成通知（划词为 HTTP 返回），`totalMs` 到翻译处理结束；混跑另记 Chat 的 SSE 首文。模块名来自 Node 加载钩子；`translationEntries` 不计 Chat。RSS 是 Go 宿主和后代实测和，采样间隔 30 ms，末轮后 250 ms 取空闲值。IPC 含换行不含握手。短小夹具吞吐不是远端速度或 token 节约。
+
+翻译只发送当次输入；自配 API 的翻译不加载 coding-agent。使用 Pi 账号时由 SDK 按需加载连接凭据和刷新逻辑，不创建 AgentSession；首次聊天也会按需加载完整模块，因此 ready 后第一次混跑可能明显变慢。
+
+## 正式无头命令
+
+`pnpm -s agent:run` 在仓库根构建并运行独立 Go 宿主和打包的 Pi Server，不启动桌面版或 Web，也不连接已运行的桌面书库。每次新建临时 SQLite，退出即回收。要留下本次结果，在运行前指定 `--library-out ./新的目录`，目录必须尚不存在；保存的原件和对话请自行妥善保管。显式选择的工作区不会被删除。
+
+自配 API 的无密钥本地服务示例：
+
+```sh
+pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --protocol openai --model '<模型ID>' --api-tools --permission read-only --workspace ./test-workspace --prompt '列出当前工作区的文件'
+```
+
+- 仅填写支持流式文本与工具的模型，`--api-tools` 是用户声明，不是测试通过记录，不发送付费能力探测。协议可选 openai、responses、anthropic、gemini。远程服务须用 HTTPS。需要 Key 时加 `--api-key-stdin`，在终端隐藏输入或从专用私有管道传入一行并结束输入。不要将密钥写入参数、提示、工作区、环境变量或日志。Go 持有密钥，Pi 只拿到本轮本机转发权限。
+- 默认 `--permission read-only`，未选目录时使用新的空目录。`workspace-write` 是受限写入，`workspace-native` 和 `full-access` 都是完全系统权限，可运行命令和扩展，**不是沙箱**。只对可信工作区使用。非只读必须指定 `--workspace`；原生权限需要终端单独确认真实目录。自配 API 非交互运行须另传 `--confirm-workspace` 和工作区的规范绝对路径。`--library` 默认 papers，也可指定 books 或 papers,books。
+- `--approval each` 让每次工具执行等待确认，非交互、超时或拒绝不放行；默认使用所选权限的正常产品策略。按 Ctrl+C 取消。仅提交一个问题，不盲重发；工具续轮仍可能产生费用，失败或取消不会撤销已发生的外部操作。
+- stdout 为 JSONL：started、status、draft、delta、tool、approval 等，最终 done 含已保存正文、用量（未知为 null）、耗时及书库文档清单，失败输出 error 并非零退出。工具事件按 ID 更新，running 不是重复执行。使用 `pnpm -s` 防止包管理器提示混入输出。不要将 stdout 当成可公开的诊断日志。
+
+### 与工作台对照
+
+`--web-search` 开启网页搜索和读取，`--web-search=false` 关闭。省略时跟随本次连接的工作台默认值，和 `--permission` 无关。关闭只会撤下网页工具，不能阻止已获系统权限的 Shell 或扩展自行联网。
+
+| 选项       | 行为与边界                                                                                                                                                                                                                                                                        |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 自配 API   | 默认无搜索，明确开启但缺有效配置会拒绝。`--search-provider deepseek --search-key-stdin` 使用独立密钥，可用 `--search-url` 指定兼容服务；`--search-provider keenable` 使用固定服务，密钥可选。不会借模型 Key 或读取其他实例的配置。                                                |
+| 模型       | `--effort low/medium/high/max`（任选其一，默认 medium），按真实端点与协议映射。自配默认手动模型；`--api-catalog` 查询模型目录补充窗口和强度信息。`--api-vision` 声明该模型接受图片。`--api-check-tools` 可替代 `--api-tools` 执行真实工具探测，可能计费，不支持探测的协议会拒绝。 |
+| 书库       | `--seed 文件` 经正常导入建立本次书库；`--document 文件` 同时将本轮资料限制到这些文档，不再给模型导入工具。多库路径加 `papers:` 或 `books:` 前缀。工作台仍按书库控制论文在线导入；本地模型工具导入需要原生权限。                                                                   |
+| 上下文     | `--attach 文件` 最多四项，图片、UTF-8 文本或文字版 PDF（PDF.js 提取），不作为书库文档导入。`--skill 名称` 从工作区内的 `.agents/skills/名称/SKILL.md` 等受支持来源选择。上述文件均相对于 `--workspace`，不能借此跨目录读取。                                                      |
+| 工具与产出 | 受限读、受限写、原生 Shell、工作区 Pi 扩展和 MCP 沿用原有工具发现与授权，不读取真实用户主目录的配置。报告、文件、分类和删除计划由工作台生成；计划仅输出供审阅，不自动应用。保留产出请显式选择新书库。                                                                             |
+| 会话       | 每次命令仅一个新问题；可重复 `--steer '补充指令'` 在运行开始后追加，`--ask-continue` 仅在仍有可恢复检查点时由本人确认继续，可能计费。Ctrl+C 取消。无跨进程续聊或自动重发，不接管现有会话。                                                                                        |
+| 运行时     | 默认按系统代理解析，不读取桌面端手动配置。`NEOREAD_CLI_PROXY=env` 使用无凭据的 HTTP(S) 代理环境，`direct` 不传代理；`NEOREAD_NODE` 可指定可信 Node 绝对路径。需要本机文档处理器时先 `pnpm build:processor`。                                                                      |
+
+示例（输入密钥时不要录屏或开启命令回显）。模型和搜索各有一把密钥时，交互终端分别提示；专用管道按模型、搜索顺序各一行，输入结束后关闭。
+
+```sh
+pnpm -s agent:run --provider api --api-url https://example.org/v1 --model example --api-tools --api-key-stdin --search-provider deepseek --search-key-stdin --web-search --prompt '搜索并核对公开资料'
+npm run agent:run -- --provider api --api-url http://127.0.0.1:8080/v1 --model example --api-tools --web-search=false --workspace ./test-workspace --attach note.md --prompt '总结附件'
+```
+
+离线复跑（仅本地合成服务，原生 Shell 样例需 macOS/Linux 和 curl）：
+
+```sh
+(cd apps/server && go test -p 1 ./cmd/neoread-agent ./internal/neoread -run '^Test(AgentCLI|WorkbenchFlags)' -count=1)
+node scripts/agent-parity.mjs
+```
+
+差分用同一目录、权限、模型和资料范围对照工作台 HTTP 请求与 CLI 的真实 Pi 出站 JSON（含全部工具定义和上下文）。本地搜索和网页读取返回受控样例，下载从回环地址获取仓库自带 PDF。计费、真实公网可达性及用户自行安装的扩展不在离线验证范围内。

@@ -21,6 +21,7 @@ import (
 
 type apiTraceKey struct{}
 type apiTrace struct {
+	Events                                                                              piFailureDiagnostics
 	EffortField, ThinkingMode                                                           string
 	ID, Parent, Vendor, Protocol, Model, Requested, Resolved, Source, Stage, UpstreamID string
 	Visible                                                                             bool
@@ -68,8 +69,9 @@ func apiRequestID(h http.Header, key string) string {
 func (e *apiFailure) Unwrap() error { return e.GenerationError }
 func providerFailure(ctx context.Context, c APIConnection, status int, header http.Header, body []byte, stage string) error {
 	var envelope struct {
-		Type      string `json:"type"`
-		RequestID string `json:"request_id"`
+		Type      string          `json:"type"`
+		Code      json.RawMessage `json:"code"`
+		RequestID string          `json:"request_id"`
 		Error     struct {
 			Code    json.RawMessage `json:"code"`
 			Type    string          `json:"type"`
@@ -83,6 +85,9 @@ func providerFailure(ctx context.Context, c APIConnection, status int, header ht
 		} `json:"base_resp"`
 	}
 	decoded := json.Unmarshal(body, &envelope) == nil
+	if envelope.Type == "error" && len(envelope.Error.Code) == 0 {
+		envelope.Error.Code = envelope.Code
+	}
 	code := strings.Trim(string(envelope.Error.Code), "\"")
 	if code == "null" {
 		code = ""
@@ -138,7 +143,7 @@ func providerFailure(ctx context.Context, c APIConnection, status int, header ht
 			kind = ErrorConfiguration
 		case "model_not_found", "not_found_error", "resource_not_found_error", "NOT_FOUND":
 			kind = ErrorModel
-		case "content_filter", "content_policy_violation":
+		case "content_filter", "content_policy_violation", "image_content_policy_violation", "bio_policy", "misalignment_policy_violation":
 			kind = ErrorContent
 		case "overloaded_error", "server_is_overloaded", "api_error", "INTERNAL", "UNAVAILABLE":
 			kind = ErrorUpstream
@@ -252,6 +257,35 @@ func apiNetworkFailure(ctx context.Context, err error) error {
 	}
 	return generationError(kind, "API 网络请求失败；请查看诊断日志")
 }
+func observeProviderEvent(ctx context.Context, name, status string, sse bool) {
+	t, ok := ctx.Value(apiTraceKey{}).(*apiTrace)
+	if !ok {
+		return
+	}
+	d := &t.Events
+	if status != "" {
+		d.ProviderStatus = piDiagnosticEnum(status, "completed", "incomplete", "failed", "in_progress", "queued", "cancelled")
+	}
+	if name == "" {
+		return
+	}
+	field := &d.UnknownJsonType
+	known := knownProviderEvent(name)
+	if sse {
+		field = &d.UnknownSseEvent
+	} else {
+		d.ProviderEvent = known
+	}
+	if known == "unrecognized" {
+		if *field == "" {
+			*field = diagnostics.SafeProviderEvent(name)
+		}
+		if d.UnknownEventCount < 10000 {
+			d.UnknownEventCount++
+		}
+	}
+}
+
 func logAPIFinish(ctx context.Context, started time.Time, err error) {
 	kind := ErrorKind("")
 	level := slog.LevelInfo
@@ -259,7 +293,11 @@ func logAPIFinish(ctx context.Context, started time.Time, err error) {
 		kind = errorKind(err)
 		level = slog.LevelError
 	}
-	apiLog(ctx, level, "api.finish", "durationMs", time.Since(started).Milliseconds(), "errorCode", kind)
+	var d piFailureDiagnostics
+	if t, ok := ctx.Value(apiTraceKey{}).(*apiTrace); ok {
+		d = t.Events
+	}
+	apiLog(ctx, level, "api.finish", "durationMs", time.Since(started).Milliseconds(), "errorCode", kind, "providerEvent", d.ProviderEvent, "providerStatus", d.ProviderStatus, "unknownSseEvent", d.UnknownSseEvent, "unknownJsonType", d.UnknownJsonType, "unknownEventCount", d.UnknownEventCount)
 }
 
 func hasAPIError(body []byte) bool {

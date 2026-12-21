@@ -69,7 +69,8 @@ type Server struct {
 	workWorkers            piWorkWorkers
 	workbenchAutomation    workbenchAutomationRuntime
 	translationMu          sync.Mutex
-	translationSubscribers map[string]map[chan TranslationBlock]struct{}
+	translationSubscribers map[string]map[chan translationEvent]struct{}
+	translationPreviews    map[translationPreviewKey]*TranslationBlock
 	// conversionMu guards conversionRuns, the image conversions in flight.
 	conversionMu           sync.Mutex
 	conversionRuns         map[string]map[*conversionRun]struct{}
@@ -288,6 +289,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/cancel", s.cancelSessionRun)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/continue", s.continueSessionRun)
 	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/steer", s.steerSessionRun)
+	mux.HandleFunc("POST /api/documents/{id}/chat-sessions/{session}/runs/{run}/approvals/{approval}", s.resolveApproval)
 	mux.HandleFunc("GET /api/chat-sessions", s.listChatSessions)
 	mux.HandleFunc("POST /api/chat-sessions", s.createChatSession)
 	mux.HandleFunc("PATCH /api/chat-sessions/{session}", s.updateChatSession)
@@ -300,6 +302,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/chat-sessions/{session}/runs/{run}/cancel", s.cancelSessionRun)
 	mux.HandleFunc("POST /api/chat-sessions/{session}/runs/{run}/continue", s.continueSessionRun)
 	mux.HandleFunc("POST /api/chat-sessions/{session}/runs/{run}/steer", s.steerSessionRun)
+	mux.HandleFunc("POST /api/chat-sessions/{session}/runs/{run}/approvals/{approval}", s.resolveApproval)
 	mux.HandleFunc("GET /api/providers", s.providers)
 	mux.HandleFunc("POST /api/ai/auth/{provider}", s.loginPiProvider)
 	mux.HandleFunc("DELETE /api/ai/auth/{provider}", s.logoutPiProvider)

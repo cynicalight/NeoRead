@@ -2,8 +2,9 @@ package neoread
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
+	"os"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -18,6 +19,10 @@ type piWorkWorkers struct {
 }
 
 type piWorkWorker struct {
+	binding   string
+	idle      time.Time
+	timer     *time.Timer
+	rss       int64
 	document  string
 	workspace piWorkspace
 	cancel    context.CancelFunc
@@ -27,12 +32,14 @@ type piWorkWorker struct {
 }
 
 func (s *Server) runWorkGeneration(ctx context.Context, request piRequest, event func(piEvent) error, tool piToolHandler) (piEvent, error) {
+	request.thread = request.workSession
 	w, err := s.workWorkers.acquire(ctx, s.Store.Root, request)
 	if err != nil {
 		return piEvent{}, err
 	}
-	defer s.workWorkers.release(w)
-	return exchangePiOperation(ctx, s.Store.Root, "start", request.RunID, request, request.DurableCheckpoints, event, tool, w.process)
+	result, err := runResidentPi(ctx, s.Store.Root, request, event, tool, w.process)
+	s.workWorkers.release(w, result.RSS)
+	return result, err
 }
 
 func (r *piWorkWorkers) acquire(ctx context.Context, root string, request piRequest) (*piWorkWorker, error) {
@@ -50,7 +57,10 @@ func (r *piWorkWorkers) acquire(ctx context.Context, root string, request piRequ
 			r.mu.Unlock()
 			return nil, generationError(ErrorBusy, "当前会话正在运行")
 		}
-		if w.workspace.Directory == request.Workspace.Directory && w.workspace.AgentDir == request.Workspace.AgentDir && w.process.ctx.Err() == nil {
+		if w.binding == request.binding && w.workspace.Directory == request.Workspace.Directory && w.workspace.AgentDir == request.Workspace.AgentDir && w.process.ctx.Err() == nil {
+			if w.timer != nil {
+				w.timer.Stop()
+			}
 			w.busy = true
 			r.mu.Unlock()
 			return w, nil
@@ -58,7 +68,7 @@ func (r *piWorkWorkers) acquire(ctx context.Context, root string, request piRequ
 		w.cancel()
 	}
 	lifetime, stop := context.WithCancel(context.Background())
-	w := &piWorkWorker{document: request.workDocument, workspace: *request.Workspace, cancel: stop, busy: true, done: make(chan struct{})}
+	w := &piWorkWorker{binding: request.binding, document: request.workDocument, workspace: *request.Workspace, cancel: stop, busy: true, done: make(chan struct{})}
 	if r.workers == nil {
 		r.workers = make(map[string]*piWorkWorker)
 	}
@@ -89,11 +99,10 @@ func startPiWork(run, lifetime context.Context, root string, workspace *piWorksp
 	}
 	readyCtx, cancel := context.WithTimeout(lifetime, 15*time.Second)
 	stop := context.AfterFunc(run, cancel)
-	line, err := p.frames.next(readyCtx)
+	err = p.initialize(readyCtx, true)
 	stop()
 	cancel()
-	var event piEvent
-	if err == nil && json.Unmarshal(line, &event) == nil && event.Version == 1 && event.Type == "ready" && event.RunID == "" {
+	if err == nil {
 		slog.Info("pi.work.ready", "pid", p.cmd.Process.Pid, "durationMs", time.Since(started).Milliseconds())
 		return p, nil
 	}
@@ -121,6 +130,9 @@ func (r *piWorkWorkers) watch(session string, w *piWorkWorker) {
 
 func (r *piWorkWorkers) remove(session string, w *piWorkWorker) {
 	r.mu.Lock()
+	if w.timer != nil {
+		w.timer.Stop()
+	}
 	if r.workers[session] == w {
 		delete(r.workers, session)
 	}
@@ -130,10 +142,48 @@ func (r *piWorkWorkers) remove(session string, w *piWorkWorker) {
 	r.wg.Done()
 }
 
-func (r *piWorkWorkers) release(w *piWorkWorker) {
+func piLimit(key string, def int64) int64 {
+	n, err := strconv.ParseInt(os.Getenv(key), 10, 64)
+	if err == nil && n > 0 {
+		return n
+	}
+	return def
+}
+func (r *piWorkWorkers) release(w *piWorkWorker, rss int64) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	w.busy = false
-	r.mu.Unlock()
+	if w.process.ctx.Err() != nil {
+		return
+	}
+	w.idle = time.Now()
+	w.rss = rss
+	idle := w.idle
+	w.timer = time.AfterFunc(time.Duration(piLimit("NEOREAD_PI_IDLE_MS", 300000))*time.Millisecond, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if !w.busy && w.idle == idle {
+			w.cancel()
+		}
+	})
+	for {
+		var oldest *piWorkWorker
+		var total, count int64
+		for _, candidate := range r.workers {
+			if candidate.process == nil || candidate.process.ctx.Err() != nil {
+				continue
+			}
+			total += candidate.rss
+			count++
+			if !candidate.busy && (oldest == nil || candidate.idle.Before(oldest.idle)) {
+				oldest = candidate
+			}
+		}
+		if oldest == nil || (count <= piLimit("NEOREAD_PI_WORK_LIMIT", 4) && total <= piLimit("NEOREAD_PI_WORK_BYTES", 768<<20)) {
+			break
+		}
+		oldest.cancel()
+	}
 }
 
 func (r *piWorkWorkers) closeSession(session string) {

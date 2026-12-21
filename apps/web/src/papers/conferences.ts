@@ -5,10 +5,13 @@ import conferences from "../../../server/internal/neoread/conferences.json";
 // https://www.ccf.org.cn/Academic_Evaluation/By_category/
 // Keep bibliographic wrapper cleaning in sync with conferences.go. In particular,
 // do not strip Workshop, Findings, Demo, or arbitrary substrings from titles.
+// conferences.go decodes every HTML entity; here only "&amp;" is restored on
+// purpose, since it is the one entity that changes a venue's normalized words.
 const normalize = (value: string) => {
   let name = value
     .toLowerCase()
     .trim()
+    .replace(/&amp;/g, "&")
     .replace(/&/g, " and ")
     .replace(/\b(19|20)[0-9]{2}\b/g, " ")
     .replace(/\b[0-9]+(st|nd|rd|th)\b/g, " ")

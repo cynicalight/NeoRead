@@ -691,3 +691,16 @@ func TestLayoutUsesCPUWithoutDiscreteGPU(t *testing.T) {
 		t.Fatal("missing discrete GPU must not go through the crash fallback")
 	}
 }
+
+// A driver fault during Windows adapter detection must leave layout on CPU,
+// not crash processing or every later /api/gpu request.
+func TestGPUDetectionPanicFallsBackToCPU(t *testing.T) {
+	found, adapters := recoverGPUDetection(func() (bool, []string) { panic("invalid memory address or nil pointer dereference") })
+	if found || adapters != nil {
+		t.Fatalf("panicking detection = %v %v, want no discrete GPU", found, adapters)
+	}
+	found, adapters = recoverGPUDetection(func() (bool, []string) { return true, []string{"NVIDIA"} })
+	if !found || len(adapters) != 1 {
+		t.Fatalf("working detection = %v %v", found, adapters)
+	}
+}

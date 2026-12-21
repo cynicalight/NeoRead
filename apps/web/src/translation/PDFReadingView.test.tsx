@@ -37,7 +37,19 @@ const fixture = vi.hoisted(() => ({
     | ((
         event:
           | { event: "snapshot"; data: TranslationBlock[] }
-          | { event: "translation"; data: TranslationBlock },
+          | {
+              event: "translation";
+              data: TranslationBlock & { sequence?: number };
+            }
+          | {
+              event: "preview";
+              data: {
+                blockId: string;
+                sourceHash: string;
+                sentences: TranslationBlock["sentences"];
+                sequence?: number;
+              };
+            },
       ) => void)
     | undefined,
   signal: undefined as AbortSignal | undefined,
@@ -554,6 +566,58 @@ it.each(["source", "reflow"] as const)(
     expect(pane.scrollTop).toBeGreaterThan(0);
   },
 );
+
+it("hides the translation speech button and skips provisional preview blocks until finalized or withdrawn", async () => {
+  await renderView({ ...defaultTheme, showSpeechButtons: true });
+  await act(async () => fixture.setReadingMode!("parallel"));
+  const reader = fixture.ready!;
+  expect(
+    host.querySelector('[data-translation-block="p1-b1"] [aria-label="朗读这段译文"]'),
+  ).not.toBeNull();
+  expect(await reader.getSpeechPage!(1, true, "translation")).toEqual([
+    { blockId: "p1-b1", text: "第一句。第二句。" },
+  ]);
+
+  // Provisional preview replaces visible translation during re-translation.
+  await act(async () =>
+    fixture.push!({
+      event: "preview",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        sentences: [{ source: "First sentence.", target: "临时预览译文。" }],
+        sequence: 1,
+      },
+    }),
+  );
+  expect(
+    host.querySelector('[data-translation-block="p1-b1"] [data-preview="true"]'),
+  ).not.toBeNull();
+  expect(
+    host.querySelector('[data-translation-block="p1-b1"] [aria-label="朗读这段译文"]'),
+  ).toBeNull();
+  expect(await reader.getSpeechPage!(1, true, "translation")).toEqual([]);
+
+  // Final saved translation clears preview and restores both button and speech queue.
+  await act(async () =>
+    fixture.push!({
+      event: "translation",
+      data: {
+        blockId: "p1-b1",
+        sourceHash: fixture.translations[0]!.sourceHash,
+        status: "complete",
+        sentences: [{ source: "First sentence.", target: "最终新译文。" }],
+        sequence: 2,
+      },
+    }),
+  );
+  expect(
+    host.querySelector('[data-translation-block="p1-b1"] [aria-label="朗读这段译文"]'),
+  ).not.toBeNull();
+  expect(await reader.getSpeechPage!(1, true, "translation")).toEqual([
+    { blockId: "p1-b1", text: "最终新译文。" },
+  ]);
+});
 
 it.each(["ready", "retry"])("translation page playback: %s", async (mode) => {
   vi.stubGlobal("neoreadDesktop", { platform: "darwin" });

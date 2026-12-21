@@ -97,10 +97,13 @@ type blockComposer struct {
 
 func newBlockComposer(m translationInput, snapshot []TranslationBlock) *blockComposer {
 	c := &blockComposer{blocks: map[string]PDFBlock{}, texts: map[string]TranslationBlock{}, rows: map[string]map[string]TranslationBlock{}}
-	layout, ok := m.(layoutManifest)
-	if !ok {
-		return c
+	if layout, ok := m.(layoutManifest); ok {
+		c.addLayout(layout, snapshot)
 	}
+	return c
+}
+
+func (c *blockComposer) addLayout(layout layoutManifest, snapshot []TranslationBlock) {
 	for _, b := range layout.Blocks {
 		c.blocks[b.ID] = b
 	}
@@ -121,7 +124,6 @@ func newBlockComposer(m translationInput, snapshot []TranslationBlock) *blockCom
 			c.row(TranslationBlock{BlockID: b.ID, SourceHash: translationHash(source), Status: table.Status, Error: table.Error, TableMarkdown: table.Markdown, Conversion: kind})
 		}
 	}
-	return c
 }
 
 func (c *blockComposer) row(t TranslationBlock) {
