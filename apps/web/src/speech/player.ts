@@ -31,6 +31,7 @@ export class SpeechPlayer {
   private iterator: Iterator<SpeechPart> | AsyncIterator<SpeechPart>;
   private index = 0;
   private generation = 0;
+  private deactivateGeneration = 0;
   private playAttempt = 0;
   private advanceOnResume = false;
   private audio?: HTMLAudioElement;
@@ -796,6 +797,7 @@ export class SpeechPlayer {
       this.source.reader.getSpeechPage
     ) {
       const checkGen = this.generation;
+      const checkDeactivate = this.deactivateGeneration;
       const checkAudio = this.audio;
       try {
         const backCheck = await this.syncTranslationAt(initialIndex, {
@@ -803,6 +805,7 @@ export class SpeechPlayer {
         });
         if (
           this.lifetime.signal.aborted ||
+          this.deactivateGeneration !== checkDeactivate ||
           this.generation !== checkGen ||
           this.audio !== checkAudio
         )
@@ -815,6 +818,11 @@ export class SpeechPlayer {
         initialIndex = backCheck.targetIndex;
         precheckedBackward = true;
       } catch {
+        if (
+          this.lifetime.signal.aborted ||
+          this.deactivateGeneration !== checkDeactivate
+        )
+          return;
         if (!this.audio && transition.rollback) rollbackBackward();
         return;
       }
@@ -1000,6 +1008,7 @@ export class SpeechPlayer {
   }
 
   pauseIfActive() {
+    this.deactivateGeneration++;
     if (this.lifetime.signal.aborted || this.errored) return;
     this.pause();
   }
@@ -1067,6 +1076,7 @@ export class SpeechPlayer {
 
   stop() {
     this.generation++;
+    this.deactivateGeneration++;
     this.liveCheck++;
     this.errored = false;
     this.unsubscribeTranslation?.();

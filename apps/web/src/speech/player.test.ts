@@ -1580,7 +1580,7 @@ it("does not auto-retry from error state on translation changes, verifies resume
   savePlayer.beginSettingsChange();
   pageBlocks = [{ blockId: "a", text: "新甲。" }];
   for (const fn of saveListeners) fn();
-  await vi.waitFor(() => expect(status.mock.lastCall?.[0]?.status).toBe("loading"));
+  await vi.waitFor(() => expect(clips[0].onended).toBeNull());
   slowPlay.reject(new DOMException("aborted", "AbortError"));
   await startPromise;
   expect(status.mock.lastCall?.[0]?.status).toBe("loading");
@@ -1588,3 +1588,37 @@ it("does not auto-retry from error state on translation changes, verifies resume
   await vi.waitFor(() => expect(status.mock.lastCall?.[0]?.part?.text).toBe("新甲。"));
   savePlayer.stop();
 });
+
+it.each(["playing", "paused"] as const)(
+  "cancels an in-flight backward translation precheck on deactivation from %s state",
+  async (initialState) => {
+    let gate: ReturnType<typeof deferred<void>> | undefined;
+    const getSpeechPage = vi.fn(async () => {
+      if (gate) await gate.promise;
+      return [
+        { blockId: "a", text: "甲。" },
+        { blockId: "b", text: "乙。" },
+      ];
+    });
+    const player = pdfQueue(1, getSpeechPage, {
+      page: 1,
+      side: "translation",
+    });
+    await player.play();
+    await vi.waitFor(() => expect(clips).toHaveLength(1));
+    clips[0].onended!();
+    await vi.waitFor(() => expect(clips).toHaveLength(2));
+    if (initialState === "paused") player.pause();
+    const synthCount = speech().mock.calls.length;
+    gate = deferred<void>();
+    player.move(-1);
+    player.pauseIfActive();
+    gate.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(clips).toHaveLength(2);
+    expect(clips.every((clip) => clip.paused)).toBe(true);
+    expect(speech()).toHaveBeenCalledTimes(synthCount);
+    expect(status.mock.lastCall?.[0]?.status).toBe("paused");
+    player.stop();
+  },
+);
