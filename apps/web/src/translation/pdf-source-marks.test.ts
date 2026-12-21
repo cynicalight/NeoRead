@@ -71,6 +71,33 @@ it("keeps a repeated word on the same sentence across reflow spacing and the PDF
   expect(range.startContainer.parentElement?.dataset.sourceSentence).toBe("1");
 });
 
+it("clips a cross-sentence mark to each visible excerpt, excluding spacer text", () => {
+  host.innerHTML =
+    '<div data-reflow-source="b" data-excerpts>' +
+    '<div data-source-sentence="0" data-source-start="0">Alpha <b>beta.</b> </div>' +
+    '<div data-source-sentence="1" data-source-start="12">Alpha gamma. </div></div>';
+  const text = blocks[0].text;
+  const ranges = (start: number, end: number) =>
+    texts(
+      pdfSourceMarkRanges(
+        host,
+        mark({
+          type: "pdf",
+          page: 1,
+          sourceAnchors: [
+            { ...anchor, text, start, end, source: text.slice(start, end) },
+          ],
+        }),
+        blocks,
+        {} as ReaderAdapter,
+      ),
+    );
+  expect(ranges(6, 17)).toEqual(["beta.", "Alpha"]);
+  host.querySelector('[data-source-sentence="0"]')!.remove();
+  expect(ranges(6, 17)).toEqual(["Alpha"]);
+  expect(ranges(0, 5)).toEqual([]);
+});
+
 it("finds the quote instead when the rendered paragraph has changed", () => {
   reflow();
   const ranges = pdfSourceMarkRanges(

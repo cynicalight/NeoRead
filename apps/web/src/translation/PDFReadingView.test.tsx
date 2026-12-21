@@ -3800,7 +3800,22 @@ it("restores every folded annotation range over search hits until search resumes
   expect(marks.map(({ range }) => range.toString())).toEqual(
     Array.from(rows, (node) => node.textContent),
   );
-  await act(async () => fixture.ready!.focusLocation!(hits[0].location));
+  // Expanding the first paragraph moves the nearby second hit down.
+  useReaderStore.getState().setTheme({ reducedMotion: true });
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  const second = host.querySelector<HTMLElement>(
+    '[data-reflow-block="p1-b2"]',
+  )!;
+  pane.scrollTop = 0;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  second.getBoundingClientRect = () => {
+    const top = host.querySelector("[data-level-excerpt]") ? 300 : 400;
+    return new DOMRect(0, top - pane.scrollTop, 600, 40);
+  };
+  const nearby = hits.find((hit) => hit.blockId === "p1-b2")!.location;
+  expect(fixture.ready!.isNear?.(nearby)).toBe(true);
+  await act(async () => fixture.ready!.focusLocation!(nearby));
+  expect(pane.scrollTop).toBe(120);
   expect(
     host.querySelector('[data-reflow-block="p1-b1"]')?.textContent,
   ).toContain("第一句。");
@@ -3812,6 +3827,25 @@ it("restores every folded annotation range over search hits until search resumes
   ).toContain("第三句。");
 });
 
+it("closes the map before measuring a repeated search hit", async () => {
+  await renderFoldablePaper();
+  const hits = await fixture.ready!.search("First");
+  await renderFoldablePaper(hits);
+  const focus = () => fixture.ready!.focusLocation!(hits[0].location);
+  await act(focus);
+  await click("思维导图");
+  expect(host.querySelector(".paper-map")).not.toBeNull();
+  const row = host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
+  const measuredUnderMap: boolean[] = [];
+  row.getBoundingClientRect = () => {
+    measuredUnderMap.push(!!host.querySelector(".paper-map"));
+    return new DOMRect(0, 300, 600, 40);
+  };
+  await act(focus);
+  expect(measuredUnderMap).toContain(false);
+  expect(measuredUnderMap).not.toContain(true);
+});
+
 it("follows either bilingual search hit and allows manual language changes", async () => {
   fixture.translations[0].sentences[0].target = "First 译文";
   await renderFoldablePaper();
@@ -3821,10 +3855,23 @@ it("follows either bilingual search hit and allows manual language changes", asy
   const row = () =>
     host.querySelector('[data-reflow-block="p1-b1"]')!.textContent;
   expect(row()).toContain("First 译文");
+  useReaderStore.getState().setTheme({ reducedMotion: true });
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  const first = host.querySelector<HTMLElement>('[data-reflow-block="p1-b1"]')!;
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 600, 600);
+  first.getBoundingClientRect = () =>
+    new DOMRect(
+      0,
+      300 - pane.scrollTop,
+      600,
+      row()?.includes("译文") ? 40 : 160,
+    );
   await act(async () => fixture.ready!.focusLocation!(hits[0].location));
   expect(row()).toContain("First sentence.");
+  expect(pane.scrollTop).toBe(80);
   await act(async () => fixture.ready!.focusLocation!(hits[1].location));
   expect(row()).toContain("First 译文");
+  expect(pane.scrollTop).toBe(20);
   await click("切换到原文");
   expect(row()).toContain("First sentence.");
   await click("切换到译文");
