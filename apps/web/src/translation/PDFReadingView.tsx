@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslations } from "./useTranslations";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { Crosshair, Layers } from "lucide-react";
 import type {
   Annotation,
@@ -795,23 +795,32 @@ export function PDFReadingView({
   // the first try. Jump close first, let the layout settle, then focus.
   const focusRequest = useRef(0);
   const focus = async (location: DocumentLocation) => {
+    const request = ++focusRequest.current;
+    const layoutStillCurrent = async () => {
+      const operation = explicitFocus.current.operation;
+      await layoutSettled();
+      return (
+        request === focusRequest.current &&
+        operation === explicitFocus.current.operation
+      );
+    };
     if (layered) {
       const hit = searchResults.find((r) => r.location === location);
-      if (hit) setLevelJump(undefined);
-      setFocusedHit(hit);
+      if (!hit) setFocusedHit(undefined);
+      else if (levelJump || hit !== focusedHit) {
+        // Expanding rows and switching languages can move even a nearby hit.
+        flushSync(() => {
+          setLevelJump(undefined);
+          setFocusedHit(hit);
+        });
+        if (!(await layoutStillCurrent())) return;
+      }
     }
     const block = locationBlock(location);
-    const request = ++focusRequest.current;
     if (block && !facade.current?.isNear?.(location)) {
       await go(location);
       // Reader input while the layout settles supersedes this jump.
-      const operation = explicitFocus.current.operation;
-      await layoutSettled();
-      if (
-        request !== focusRequest.current ||
-        operation !== explicitFocus.current.operation
-      )
-        return;
+      if (!(await layoutStillCurrent())) return;
     }
     const completed = block
       ? focusBlock(
@@ -841,8 +850,8 @@ export function PDFReadingView({
     if (block && pane.current)
       flashReflowReference(pane.current, block.id, location.quote || text);
   };
-  const actions = useRef({ go, focus, flash, startJump });
-  actions.current = { go, focus, flash, startJump };
+  const actions = useRef({ go, focus, flash, startJump, targetNode });
+  actions.current = { go, focus, flash, startJump, targetNode };
   useEffect(() => {
     if (!root.current || !engine) return;
     return installCitationHover(
@@ -1034,7 +1043,7 @@ export function PDFReadingView({
           return (location: DocumentLocation) => {
             const block = locationBlock(location),
               host = pane.current;
-            const node = block && targetNode(block.id);
+            const node = block && actions.current.targetNode(block.id);
             if (!block || !host || !node || location.type !== "pdf")
               return false;
             const rect = node.getBoundingClientRect(),
