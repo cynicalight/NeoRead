@@ -29,11 +29,9 @@ export function missingScanText(regions: Region[], native: TextSpan[]) {
   );
 }
 
-// A page has body text when PDF.js finds at least a few lines' worth of
-// letters and digits on it. Text drawn as vector outlines or as an image has
-// none; a selectable page number, running header or download stamp around a
-// scanned body is too short to count.
-const bodyCharacters = 200;
+// Count native text even on short title and contents pages. Long selectable
+// stamps on scanned images also count, since this check uses no layout data.
+const bodyCharacters = 10;
 export function hasBodyText(native: TextSpan[]) {
   let count = 0;
   for (const span of native) {
@@ -82,7 +80,7 @@ export async function textlessPages(
 // Letters and digits only: OCR reads dot leaders, spacing and punctuation
 // differently from the PDF's own text.
 const textKey = (text: string) =>
-  text.normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "");
+  text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 // An OCR line is dropped when the native text it overlaps already contains
 // it, so a page's own text layer wins wherever it exists. A selectable page

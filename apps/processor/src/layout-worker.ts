@@ -323,7 +323,7 @@ async function processPages() {
   stage("manifest_write");
   const manifest = {
     schemaVersion: 1,
-    scanDetectionVersion: 2,
+    scanDetectionVersion: 3,
     textExtractionVersion: 2,
     inputSHA256: await digest(input),
     model,
