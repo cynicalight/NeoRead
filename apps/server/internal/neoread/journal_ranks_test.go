@@ -54,9 +54,9 @@ func TestJournalRankDeduplicatesBadgesByDisplayIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []journalRankBadge{
-			{Key: "cssci", Name: "CSSCI", Value: "CSSCI"},
-			{Key: "ft50", Name: "FT50", Value: "FT50"},
-			{Key: "utd24", Name: "UTD24", Value: "UTD24"},
+			{Key: "cssci", Name: "CSSCI", Value: "CSSCI", Aliases: []string{"custom:u-cssci"}},
+			{Key: "ft50", Name: "FT50", Value: "FT50", Aliases: []string{"custom:u-ft50"}},
+			{Key: "utd24", Name: "UTD24", Value: "UTD24", Aliases: []string{"custom:u-utd24"}},
 		}
 		if jsonText(result.Badges) != jsonText(want) {
 			t.Fatalf("badges = %+v, want %+v", result.Badges, want)
@@ -80,6 +80,9 @@ func TestJournalRankDeduplicatesBadgesByDisplayIdentity(t *testing.T) {
 		}
 		if len(result.Badges) != 1 || result.Badges[0].Key != "custom:u-1" {
 			t.Fatalf("custom duplicates: %+v", result.Badges)
+		}
+		if len(result.Badges[0].Aliases) != 1 || result.Badges[0].Aliases[0] != "custom:u-2" {
+			t.Fatalf("custom duplicate alias: %+v", result.Badges)
 		}
 	})
 }
@@ -122,15 +125,20 @@ func TestJournalRankDeduplicatesLegacyCachedBadges(t *testing.T) {
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &config) != nil {
 		t.Fatalf("config: %d %s", w.Code, w.Body.String())
 	}
-	for _, name := range []string{"CSSCI", "FT50", "UTD24"} {
-		count := 0
-		for _, field := range config.Available {
-			if field.Name == name {
-				count++
-			}
-		}
-		if count != 1 {
-			t.Fatalf("available %s count = %d: %+v", name, count, config.Available)
+	keys := map[string]string{}
+	for _, field := range config.Available {
+		keys[field.Key] = field.Name
+	}
+	for key, name := range map[string]string{
+		"cssci":          "CSSCI",
+		"custom:u-cssci": "CSSCI",
+		"ft50":           "FT50",
+		"custom:u-ft50":  "FT50",
+		"utd24":          "UTD24",
+		"custom:u-utd24": "UTD24",
+	} {
+		if keys[key] != name {
+			t.Fatalf("available %s = %q, want %q: %+v", key, keys[key], name, config.Available)
 		}
 	}
 }

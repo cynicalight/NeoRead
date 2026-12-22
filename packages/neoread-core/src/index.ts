@@ -1,4 +1,4 @@
-export { zoomCommand } from "./zoom-shortcut";
+﻿export { zoomCommand } from "./zoom-shortcut";
 export { documentTabCommand } from "./document-tab-shortcut";
 export { installPDFMathFontText } from "./pdf-math-fonts";
 export {
@@ -183,6 +183,7 @@ export interface JournalRankBadge {
   value: string;
   subject?: string;
   year?: string;
+  aliases?: string[];
 }
 export interface JournalRankResult {
   status: "found" | "notFound" | "notApplicable" | "noVenue" | "disabled";
@@ -1350,3 +1351,4 @@ export interface WorkbenchAutomation extends WorkbenchAutomationInput {
   sessionId?: string;
   lastRun?: WorkbenchAutomationRun;
 }
+
