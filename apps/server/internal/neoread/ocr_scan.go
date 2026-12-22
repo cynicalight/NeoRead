@@ -27,8 +27,8 @@ type ocrProbes struct {
 // text converted to vector outlines went undetected.
 const currentScanDetection = 2
 
-// The worker's thresholds: a page has body text from this many letters and
-// digits, and a document is a scan when this share of its pages has none.
+// Old layouts lack the original PDF text spans. Keep a broad character-count
+// prefilter and let the worker check the actual text layer before notifying.
 const (
 	scanBodyCharacters = 200
 	scanShare          = 0.8
@@ -37,8 +37,8 @@ const (
 // An empty archive is not evidence of a scan. Look for an empty, substantial
 // body region in an old layout, or a layout where most pages lack body text,
 // before asking the worker to verify the original PDF. Text drawn as outlines
-// leaves only figures, page numbers and running heads. The page and document
-// thresholds mirror the worker's. This prefilter never generates a notice.
+// leaves only figures, page numbers and running heads. Only the document
+// share mirrors the worker's rule. This prefilter never generates a notice.
 func cachedScanCandidate(m layoutManifest) int {
 	if m.ScanDetectionVersion >= currentScanDetection || len(m.Blocks) == 0 {
 		return 0

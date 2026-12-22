@@ -29,18 +29,22 @@ export function missingScanText(regions: Region[], native: TextSpan[]) {
   );
 }
 
-// A page has body text when PDF.js finds at least a few lines' worth of
-// letters and digits on it. Text drawn as vector outlines or as an image has
-// none; a selectable page number, running header or download stamp around a
-// scanned body is too short to count.
-const bodyCharacters = 200;
+// Even a short title can be the entire native text layer. Ignore the outer
+// 5% at top and bottom where scans often retain a header, stamp or page number.
+const pageMargin = 0.05;
 export function hasBodyText(native: TextSpan[]) {
-  let count = 0;
-  for (const span of native) {
-    count += span.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
-    if (count >= bodyCharacters) return true;
-  }
-  return false;
+  return native.some(({ bounds: { x, y, width, height }, text }) => {
+    const centerY = y + height / 2;
+    return (
+      width > 0 &&
+      height > 0 &&
+      x < 1 &&
+      x + width > 0 &&
+      centerY > pageMargin &&
+      centerY < 1 - pageMargin &&
+      /[\p{L}\p{N}]/u.test(text)
+    );
+  });
 }
 
 // A scan is a property of the whole document: most of its pages have no body

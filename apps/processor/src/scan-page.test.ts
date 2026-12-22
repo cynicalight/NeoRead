@@ -127,6 +127,39 @@ it("treats a page of text drawn as vector outlines as having no text layer", asy
   });
 });
 
+it("keeps a short native contents page out of OCR even in a scanned document", async () => {
+  const contents = "BT /F1 12 Tf 40 320 Td (Contents 1) Tj ET";
+  expect(await textless(pdf([contents]))).toEqual({ pages: [], scan: false });
+  expect(await textless(pdf([contents, photo, photo, photo, photo]))).toEqual({
+    pages: [2, 3, 4, 5],
+    scan: true,
+  });
+  const title = { ...line, text: "目" };
+  expect(hasBodyText([title])).toBe(true);
+  expect(missingScanText([paragraph], [title])).toBe(false);
+  expect(hasBodyText([{ ...line, text: "文".repeat(200) }])).toBe(true);
+});
+
+it("ignores empty, unusable and margin-only text layers", async () => {
+  const blank = "BT /F1 12 Tf 40 320 Td (   ) Tj ET";
+  expect(await textless(pdf([photo, blank]))).toEqual({
+    pages: [1, 2],
+    scan: true,
+  });
+  expect(hasBodyText([{ ...line, text: " ·· \uFFFD" }])).toBe(false);
+  expect(hasBodyText([number])).toBe(false);
+  for (const bounds of [
+    { y: 0.04, height: 0.02 },
+    { width: 0 },
+    { height: 0 },
+    { x: 1 },
+    { x: -0.4 },
+  ]) {
+    const span = { ...line, bounds: { ...line.bounds, ...bounds } };
+    expect(hasBodyText([span])).toBe(false);
+  }
+});
+
 it("calls a document a scan only when at least 80% of its pages lack text", async () => {
   const pages = (textless: number, total: number) =>
     Array.from({ length: total }, (_, i) =>
@@ -168,7 +201,4 @@ it("calls a document a scan only when at least 80% of its pages lack text", asyn
   });
   expect((await textless(pdf(Array(5).fill(stamped)))).scan).toBe(true);
   expect(scannedDocument(0, 0)).toBe(false);
-  expect(hasBodyText([{ ...number, text: " ·· " }])).toBe(false);
-  expect(hasBodyText([number])).toBe(false);
-  expect(hasBodyText([{ ...number, text: "文".repeat(200) }])).toBe(true);
 });
