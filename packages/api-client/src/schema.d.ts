@@ -7904,6 +7904,7 @@ export interface components {
                 value: string;
                 subject?: string;
                 year?: string;
+                aliases?: string[];
             }[];
         };
         ZoteroEntry: {
