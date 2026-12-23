@@ -27,6 +27,32 @@ func TestWorkbenchFlags(t *testing.T) {
 		t.Fatal("raw search key on argv")
 	}
 }
+
+func TestCLIWorkspaceScope(t *testing.T) {
+	dir := t.TempDir()
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"--provider", "api", "--model", "test", "--prompt", "q"}
+	for _, permission := range []string{"workspace-native", "full-access"} {
+		flags := append(base, "--permission", permission)
+		if _, _, err := parse(flags); err == nil {
+			t.Fatal("native access without a workspace")
+		}
+		for _, leaf := range []string{".", "new"} {
+			o, _, err := parse(append(flags, "--workspace", filepath.Join(dir, leaf)))
+			if err != nil || o.ConfirmWorkspace != filepath.Join(canonical, leaf) {
+				t.Fatal("native access not bound to the chosen workspace", err)
+			}
+		}
+	}
+	o, _, err := parse(append(base, "--workspace", dir))
+	if err != nil || o.ConfirmWorkspace != "" || o.Permission != "read-only" {
+		t.Fatal("a new command inherited native permissions")
+	}
+}
+
 func TestAPITerminalOptions(t *testing.T) {
 	o, viaPipe, err := parse([]string{"--provider", "api", "--model", "test", "--workspace", "./test-workspace", "--prompt", "a whole question", "--api-key-stdin"})
 	if err != nil || !viaPipe || o.Prompt != "a whole question" || !filepath.IsAbs(o.Workspace) || o.Permission != "read-only" || o.ConfirmWorkspace != "" || o.Library != "papers" {

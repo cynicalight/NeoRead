@@ -43,9 +43,9 @@ pnpm -s agent:run --provider api --api-url http://127.0.0.1:8080/v1 --protocol o
 ```
 
 - 仅填写支持流式文本与工具的模型，`--api-tools` 是用户声明，不是测试通过记录，不发送付费能力探测。协议可选 openai、responses、anthropic、gemini。远程服务须用 HTTPS。需要 Key 时加 `--api-key-stdin`，在终端隐藏输入或从专用私有管道传入一行并结束输入。不要将密钥写入参数、提示、工作区、环境变量或日志。Go 持有密钥，Pi 只拿到本轮本机转发权限。
-- 默认 `--permission read-only`，未选目录时使用新的空目录。`workspace-write` 是受限写入，`workspace-native` 和 `full-access` 都是完全系统权限，可运行命令和扩展，**不是沙箱**。只对可信工作区使用。非只读必须指定 `--workspace`；原生权限需要终端单独确认真实目录。自配 API 非交互运行须另传 `--confirm-workspace` 和工作区的规范绝对路径。`--library` 默认 papers，也可指定 books 或 papers,books。
-- `--approval each` 让每次工具执行等待确认，非交互、超时或拒绝不放行；默认使用所选权限的正常产品策略。按 Ctrl+C 取消。仅提交一个问题，不盲重发；工具续轮仍可能产生费用，失败或取消不会撤销已发生的外部操作。
-- stdout 为 JSONL：started、status、draft、delta、tool、approval 等，最终 done 含已保存正文、用量（未知为 null）、耗时及书库文档清单，失败输出 error 并非零退出。工具事件按 ID 更新，running 不是重复执行。使用 `pnpm -s` 防止包管理器提示混入输出。不要将 stdout 当成可公开的诊断日志。
+- 默认 `--permission read-only`，未选目录时使用新的空目录。`workspace-write` 是受限写入，`workspace-native` 和 `full-access` 都是完全系统权限，可运行命令和扩展，**不是沙箱**。非只读必须指定 `--workspace`。命令中的权限和工作区直接生效，仅限本轮，不再二次确认或逐项询问工具。只对可信工作区使用。`--library` 默认 papers，也可指定 books 或 papers,books。
+- 按 Ctrl+C 取消。仅提交一个问题，不盲重发；工具续轮仍可能产生费用，失败或取消不会撤销已发生的外部操作。
+- stdout 为 JSONL：started、status、draft、delta、tool 等，最终 done 含已保存正文、用量（未知为 null）、耗时及书库文档清单，失败输出 error 并非零退出。工具事件按 ID 更新，running 不是重复执行。使用 `pnpm -s` 防止包管理器提示混入输出。不要将 stdout 当成可公开的诊断日志。
 
 ### 与工作台对照
 

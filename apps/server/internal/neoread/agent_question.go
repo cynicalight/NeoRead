@@ -50,7 +50,7 @@ type agentForm struct {
 }
 
 // Use the same JSON / multipart request as the renderer. Explicit input files
-// are confined to the selected workspace, including on the socket path.
+// are confined to the selected workspace.
 func (s *Server) agentQuestion(ctx context.Context, turn *agentTurn, o AgentOptions, dir string, libraries []string) (any, error) {
 	if o.searchEnabled(turn.config) {
 		if err := validateWebSearchConfig(turn.config); err != nil {

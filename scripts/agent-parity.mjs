@@ -29,7 +29,7 @@ const server = createServer(async (req, res) => {
     if (req.url.startsWith("/v1/tools/")) {
       assert(web && req.headers.authorization === "Bearer " + searchKey);
       if (req.url === "/v1/tools/search") {
-        assert.equal(body.count, 5);
+        assert.equal(body.count, 10);
         res.end(
           JSON.stringify({
             results: [
@@ -200,8 +200,6 @@ try {
       "full-access",
       "--workspace",
       dir,
-      "--confirm-workspace",
-      dir,
       "--attach",
       "note.md",
       "--attach",
@@ -218,6 +216,7 @@ try {
         CLI_SECRET_TEST: "do-not-forward",
         NEOREAD_CLI_PROXY: "env",
         HTTP_PROXY: "http://127.0.0.1:1",
+        HTTPS_PROXY: "http://127.0.0.1:1",
         NO_PROXY: "localhost,127.0.0.1,::1",
       },
       stdio: ["pipe", "pipe", "inherit"],

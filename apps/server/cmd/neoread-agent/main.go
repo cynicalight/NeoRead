@@ -57,9 +57,8 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 	f.StringVar(&o.Model, "model", "", "exact model ID")
 	f.StringVar(&o.Prompt, "prompt", "", "one user question")
 	f.StringVar(&o.Workspace, "workspace", "", "working directory")
-	f.StringVar(&o.Permission, "permission", "read-only", "read-only | workspace-write | workspace-native | full-access")
-	f.StringVar(&o.ConfirmWorkspace, "confirm-workspace", "", "trusted canonical absolute path for native tools")
-	f.StringVar(&o.Approval, "approval", "default", "default | each")
+	f.StringVar(&o.Permission, "permission", "read-only", "read-only | workspace-write | workspace-native | full-access；后两项直接启用完整系统权限（非沙箱），仅用于可信 --workspace")
+	o.Approval = "default"
 	f.StringVar(&o.Library, "library", "papers", "papers | books | papers,books")
 	f.StringVar(&o.LibraryOut, "library-out", "", "new directory in which to retain this run's library")
 	f.StringVar(&o.APIURL, "api-url", "", "API base URL without key or query")
@@ -112,6 +111,22 @@ func parse(args []string) (neoread.AgentOptions, bool, error) {
 			}
 			*field = path
 		}
+	}
+	if o.Permission != "read-only" && o.Workspace == "" {
+		return o, false, errors.New("非只读权限需要指定 --workspace")
+	}
+	if o.Permission == "workspace-native" || o.Permission == "full-access" {
+		// Bind this invocation before any network call. RunAgent checks the
+		// resolved directory again before assigning native permissions.
+		dir, err := filepath.EvalSymlinks(o.Workspace)
+		if os.IsNotExist(err) {
+			dir, err = filepath.EvalSymlinks(filepath.Dir(o.Workspace))
+			dir = filepath.Join(dir, filepath.Base(o.Workspace))
+		}
+		if err != nil {
+			return o, false, errors.New("无法解析工作区目录")
+		}
+		o.ConfirmWorkspace = dir
 	}
 	return o, keyIn, nil
 }

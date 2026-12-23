@@ -272,11 +272,8 @@ func RunAgent(ctx context.Context, o AgentOptions, apiKey string, out io.Writer,
 	}
 	fields := map[string]string{"workPermission": o.Permission}
 	if grantsNativeTools(o.Permission) {
-		if o.ConfirmWorkspace == "" && confirm != nil && confirm(ctx, fmt.Sprintf("在 %q 启用完全系统权限（非沙箱，允许执行命令和扩展）？", dir)) {
-			o.ConfirmWorkspace = dir
-		}
 		if o.ConfirmWorkspace != dir {
-			return errors.New("需要明确确认完全系统权限：--confirm-workspace 必须等于工作区真实绝对路径")
+			return errors.New("原生工具的工作区未指定或真实路径已变化")
 		}
 		fields["trustedDirectory"] = dir
 	}
