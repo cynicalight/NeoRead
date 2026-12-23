@@ -24,23 +24,39 @@ export async function extractTextSpans(
   for (const item of content.items) {
     if (!("str" in item) || !item.str.trim()) continue;
     const transform = Util.transform(viewport.transform, item.transform);
-    const h = Math.hypot(transform[2], transform[3]);
+    const h = Math.hypot(Number(transform[2]), Number(transform[3]));
     const ascent = pdfFontAscent(content.styles[item.fontName]);
-    const x = transform[4];
-    const y = transform[5] - h * ascent;
     const w = Math.abs(item.width * scale);
+    // The text advance follows the baseline. In particular, a rotated
+    // margin notice advances up the page, not across a body paragraph.
+    const dx = Number(transform[0]),
+      dy = Number(transform[1]);
+    const rotated = dy !== 0 || dx < 0;
+    const axis = rotated ? Math.hypot(dx, dy) : 1;
+    const cos = rotated ? dx / axis : 1,
+      sin = rotated ? dy / axis : 0;
+    const x =
+      transform[4] +
+      sin * h * ascent +
+      Math.min(0, cos * w) +
+      Math.min(0, -sin * h);
+    const y =
+      transform[5] -
+      cos * h * ascent +
+      Math.min(0, sin * w) +
+      Math.min(0, cos * h);
     const bounds = {
       x: x / width,
       y: y / height,
-      width: w / width,
-      height: h / height,
+      width: (Math.abs(cos * w) + Math.abs(sin * h)) / width,
+      height: (Math.abs(sin * w) + Math.abs(cos * h)) / height,
     };
     // Only nearly coincident copies are overprint. A repeat elsewhere is text.
     // Index by PDF-point rows so comparisons stay local, regardless of scale.
     const row = Math.floor(y / scale);
     const tolerance = Math.min(scale, h * 0.1);
-    const horizontal = Math.min(tolerance, w * 0.1) / width;
-    const vertical = tolerance / height;
+    const horizontal = Math.min(tolerance / width, bounds.width * 0.1);
+    const vertical = Math.min(tolerance / height, bounds.height * 0.1);
     let overprinted = false;
     for (let nearby = row - 1; nearby <= row + 1 && !overprinted; nearby++) {
       overprinted =

@@ -60,11 +60,10 @@ export function intersection(a: Box, b: Box) {
   );
 }
 const minimumConfidence = 0.4;
-// Chart/image panels and figure captions have their own threshold (reading
-// settings, 0.2–0.5): dense plots, embeddings and structures often score
-// low, and so do long captions and their legend lines. readingRegions keeps a
-// weak caption box only as a numbered caption or a legend line under one.
+// Dense plots and image panels can score lower than their captions.
 export const defaultPanelConfidence = 0.2;
+// A weak title-only box can split the first line from a longer caption.
+const captionConfidence = 0.22;
 const isPanel = (label: string) => label === "chart" || label === "image";
 const captionLabels: Record<string, true> = {
   figure_title: true,
@@ -95,20 +94,30 @@ export function decodeRegions(
   data: ArrayLike<number>,
   width: number,
   height: number,
+  rank: (rows: number[]) => number[],
   panelConfidence = defaultPanelConfidence,
 ): Region[] {
   const boxes: Region[] = [];
-  for (let i = 0; i + 6 < data.length; i += 7) {
-    const [cls, confidence, x1, y1, x2, y2, order] = Array.from(
-      { length: 7 },
-      (_, n) => Number(data[i + n]),
-    );
-    const label = cls === undefined ? undefined : labels[cls];
-    if (
-      ![cls, confidence, x1, y1, x2, y2, order].every(Number.isFinite) ||
-      !label
-    )
-      continue;
+  const rows: number[] = [];
+  // V4 emits a class, score and four corners per detection. Region bounds
+  // enclose all four corners, including on skewed pages.
+  for (let i = 0; i + 9 < data.length; i += 10) {
+    const label = labels[Number(data[i])],
+      confidence = Number(data[i + 1]);
+    if (!label || !Number.isFinite(confidence)) continue;
+    let x1 = Infinity,
+      y1 = Infinity,
+      x2 = -Infinity,
+      y2 = -Infinity;
+    for (let j = i + 2; j < i + 10; j += 2) {
+      const x = Number(data[j]),
+        y = Number(data[j + 1]);
+      x1 = Math.min(x1, x);
+      y1 = Math.min(y1, y);
+      x2 = Math.max(x2, x);
+      y2 = Math.max(y2, y);
+    }
+    if (!Number.isFinite(x1 + y1 + x2 + y2)) continue;
     const x = Math.max(0, Math.min(1, x1 / width));
     const y = Math.max(0, Math.min(1, y1 / height));
     const bounds = {
@@ -118,15 +127,24 @@ export function decodeRegions(
       height: Math.max(0, Math.min(1, y2 / height) - y),
     };
     if (bounds.width <= 0 || bounds.height <= 0) continue;
-    const threshold =
-      isPanel(label) || captionLabels[label]
-        ? panelConfidence
+    const threshold = isPanel(label)
+      ? panelConfidence
+      : captionLabels[label]
+        ? captionConfidence
         : decorationLabels[label] && inPageMargin(bounds)
           ? marginConfidence
-          : minimumConfidence;
+          : label === "content"
+            ? 0.3
+            : minimumConfidence;
     if (confidence < threshold) continue;
-    boxes.push({ label, confidence, order, bounds });
+    rows.push(i / 10);
+    boxes.push({ label, confidence, order: 0, bounds });
   }
+  // Decode after score filtering but before suppression, as in PaddleX.
+  const ranks = rank(rows);
+  boxes.forEach((box, i) => {
+    box.order = Number(ranks[i]);
+  });
   const decorations = boxes.filter(
     (b) => decorationLabels[b.label] && inPageMargin(b.bounds),
   );
@@ -735,6 +753,8 @@ function attachFormulaNumbers<T extends ReadingRegion>(
         (a, z) => z.bounds.x + z.bounds.width - (a.bounds.x + a.bounds.width),
       )[0];
     if (left?.label !== "display_formula") continue;
+    // Text split off the same matrix row is part of the sentence.
+    if ("order" in c && "order" in left && c.order === left.order) continue;
     // A formula just above the number and wholly right of the left formula
     // puts that formula in the other column: the number wrapped instead.
     const leftEdge = left.bounds.x + left.bounds.width;
@@ -922,6 +942,139 @@ function mergeFigurePanels(regions: Region[], captions: Box[]) {
     ),
   ].sort((a, b) => a.order - b.order);
 }
+// A whole-figure box can extend a line into the caption below it. Trim
+// only a shallow overlap with a separate text block continuing past the edge.
+function trimFigureEdge(figure: Region, regions: Region[]) {
+  if (!isPanel(figure.label)) return figure;
+  const b = figure.bounds,
+    bottom = b.y + b.height;
+  let edge = bottom;
+  for (const r of regions) {
+    if (r.label !== "text" && !captionLabels[r.label]) continue;
+    const t = r.bounds,
+      overlap = bottom - t.y;
+    if (
+      overlap <= 0 ||
+      overlap > Math.min(0.02, b.height * 0.1, t.height * 0.5)
+    )
+      continue;
+    if (
+      Math.min(b.x + b.width, t.x + t.width) - Math.max(b.x, t.x) >=
+      Math.min(b.width, t.width) * 0.8
+    )
+      edge = Math.min(edge, t.y);
+  }
+  return edge === bottom
+    ? figure
+    : { ...figure, bounds: { ...b, height: edge - b.y } };
+}
+
+// V4 sometimes predicts a weak table around a questionnaire, as well as
+// the individual field labels and prose answers. Keep the answer rows with
+// their labels, including labels that have no box of their own.
+function recoverFormRows(regions: Region[]) {
+  for (const table of regions) {
+    if (table.label !== "table" || table.confidence >= 0.5) continue;
+    const b = table.bounds;
+    const inside = regions.filter(
+      (r) =>
+        r !== table &&
+        intersection(b, r.bounds) >= 0.9 * r.bounds.width * r.bounds.height,
+    );
+    if (inside.some((r) => r.label !== "text" && r.label !== "paragraph_title"))
+      continue;
+    const answers = inside.filter(
+      (r) => r.label === "text" && r.bounds.width >= 0.7 * b.width,
+    );
+    if (answers.length < 3) continue;
+    const labels = inside.filter(
+      (r) =>
+        r.bounds.width < 0.25 * b.width &&
+        answers.some(
+          (a) =>
+            a.bounds.x >= r.bounds.x + r.bounds.width &&
+            rowOverlap(a.bounds, r.bounds),
+        ),
+    );
+    if (
+      labels.length < 2 ||
+      answers.some((a, i) =>
+        answers
+          .slice(i + 1)
+          .some((other) => rowOverlap(a.bounds, other.bounds)),
+      )
+    )
+      continue;
+    regions = regions
+      .filter((r) => r !== table && !labels.includes(r))
+      .map((r) =>
+        answers.includes(r)
+          ? {
+              ...r,
+              bounds: union([
+                r.bounds,
+                { ...b, y: r.bounds.y, height: r.bounds.height },
+                ...labels
+                  .filter((l) => rowOverlap(l.bounds, r.bounds))
+                  .map((l) => l.bounds),
+              ]),
+            }
+          : r,
+      );
+  }
+  return regions;
+}
+
+// A matrix assembled from bracket pieces cannot be read as a line of text.
+// Only promote an inline detection spanning the height of its text row and
+// backed by both tall brackets. Leave prose on either side translatable.
+function splitMatrix(
+  row: Region,
+  inline: Region[],
+  spans: TextSpan[],
+): Region[] {
+  if (row.label !== "text") return [row];
+  const b = row.bounds;
+  for (const formula of inline) {
+    const f = formula.bounds;
+    if (
+      f.height < 0.7 * b.height ||
+      intersection(b, f) < 0.85 * f.width * f.height
+    )
+      continue;
+    const brackets = spans.filter(
+      (s) => /[⎡⎣⎤⎦]/u.test(s.text) && intersection(f, s.bounds) > 0,
+    );
+    if (
+      !brackets.length ||
+      !["⎡", "⎣", "⎤", "⎦"].every((mark) =>
+        brackets.some((s) => s.text.includes(mark)),
+      )
+    )
+      continue;
+    const bounds = union([f, ...brackets.map((s) => s.bounds)]);
+    const end = bounds.x + bounds.width;
+    const result: Region[] = [];
+    const prose = (x: number, width: number) => {
+      if (width <= 0) return;
+      const side = { ...b, x, width };
+      if (
+        spans.some(
+          (s) =>
+            intersection(side, s.bounds) >
+            0.5 * s.bounds.width * s.bounds.height,
+        )
+      )
+        result.push({ ...row, bounds: side });
+    };
+    prose(b.x, bounds.x - b.x);
+    result.push({ ...row, label: "display_formula", bounds });
+    prose(end, b.x + b.width - end);
+    return result;
+  }
+  return [row];
+}
+
 // Inline symbols remain in their paragraph. Blocks of one figure merge when
 // no text lies between them; a nearby numbered caption then attaches its text.
 export function readingRegions(
@@ -929,7 +1082,12 @@ export function readingRegions(
   spans: TextSpan[],
   ocr?: ReadonlySet<TextSpan>,
 ) {
-  const kept = raw.filter((r) => r.label !== "inline_formula");
+  const inline = raw.filter((r) => r.label === "inline_formula");
+  const kept = recoverFormRows(
+    raw
+      .filter((r) => r.label !== "inline_formula")
+      .flatMap((r) => splitMatrix(r, inline, spans)),
+  );
   const { texts } = assignText(kept, spans);
   // A numbered caption absorbs the legend lines right below it, whether the
   // model calls them titles, footnotes or figure labels. Captions often come
@@ -979,6 +1137,9 @@ export function readingRegions(
     }),
     [...captionBoxes.values()],
   );
+  regions.forEach((region, i) => {
+    regions[i] = trimFigureEdge(region, regions);
+  });
   const assigned = assignText(regions, spans);
   const entries: ReadingRegion[] = regions.map((r, i) => ({
     ...r,
@@ -1125,6 +1286,8 @@ export function readingRegions(
   );
   const final = partitionText(composed, spans);
   const pieces = composed.map((region, i): ReadingRegion[] => {
+    // Let side notes claim their own spans before excluding them from reflow.
+    if (region.label === "aside_text") return [];
     const group = final.groups[i];
     if (!group.length) return [{ ...region, text: "" }];
     const lines = readingLines(group);
