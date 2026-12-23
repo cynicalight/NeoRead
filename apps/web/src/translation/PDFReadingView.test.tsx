@@ -615,6 +615,23 @@ it("focuses the paragraph containing a saved annotation like clicking it", async
   expect(adapter.focusBlock).toHaveBeenLastCalledWith("p1-b1", "parallel");
 });
 
+it("applies the scroll preference on open and keeps toolbar overrides local", async () => {
+  const off = { ...defaultTheme, pdfSyncScrollByDefault: false };
+  await renderView(off);
+  await click("对照");
+  await click("关闭同步滚动");
+  await act(async () => root.render(null));
+  await renderView(off);
+  await click("对照");
+  await click("开启同步滚动");
+  await renderView({ ...off, blockFocus: false });
+  expect(host.querySelector('[aria-label="关闭同步滚动"]')).not.toBeNull();
+  await act(async () => root.render(null));
+  await renderView(off);
+  await click("对照");
+  expect(host.querySelector('[aria-label="开启同步滚动"]')).not.toBeNull();
+});
+
 it("can disable automatic original centering while reading the translation", async () => {
   await click("对照");
   vi.mocked(adapter.focusBlock!).mockClear();

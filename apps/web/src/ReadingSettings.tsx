@@ -173,6 +173,16 @@ export function ReadingSettings({ open }: { open: boolean }) {
           />
         </div>
         <div className="flex items-center justify-between gap-4 text-sm">
+          <span>{t("PDF 同步滚动")}</span>
+          <Switch
+            aria-label={t("PDF 同步滚动")}
+            checked={theme.pdfSyncScrollByDefault !== false}
+            onCheckedChange={(checked) =>
+              setTheme({ pdfSyncScrollByDefault: checked })
+            }
+          />
+        </div>
+        <div className="flex items-center justify-between gap-4 text-sm">
           <span>{t("阅读模式仅显示图标")}</span>
           <Switch
             aria-label={t("阅读模式仅显示图标")}
