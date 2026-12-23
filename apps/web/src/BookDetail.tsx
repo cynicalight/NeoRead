@@ -20,7 +20,7 @@ import {
 } from "@neoread/ui/components/dropdown-menu";
 import { addTags, patchPapers, saveSectionPreferences } from "./papers/actions";
 import { hasTag, togglePinned } from "./papers/model";
-import { Field, TagChips } from "./papers/PaperDetail";
+import { Field, MarkReadButton, TagChips } from "./papers/PaperDetail";
 import { relativeTime, wasOpened } from "./papers/format";
 import { CategoryDialog } from "./papers/CategoryDialog";
 import { displayTitleTranslation, libraryTags } from "./library";
@@ -108,6 +108,7 @@ export function BookDetail({
           }}
         />
       )}
+      <MarkReadButton key={doc.id} doc={doc} />
       <div className="paper-detail-body">
         <div className="book-detail-cover">
           <BookCoverImage doc={doc} />
@@ -255,11 +256,7 @@ export function BookDetail({
             {doc.type.toUpperCase()} · {(doc.size / 1024 / 1024).toFixed(1)} MB
           </dd>
           <dt>{t("进度")}</dt>
-          <dd className="paper-field-static">
-            {doc.percentage > 0
-              ? t("已读 {{percent}}%", { percent })
-              : t("还未开始阅读")}
-          </dd>
+          <dd className="paper-field-static">{percent}%</dd>
           <dt>{t("添加于")}</dt>
           <dd className="paper-field-static">
             {relativeTime(doc.createdAt)}

@@ -933,7 +933,6 @@ it("edits authors as capsules", async () => {
   await act(async () => row("Attention Is All You Need").click());
   const detail = host.querySelector(".paper-detail")!;
   expect(detail.textContent).not.toContain("论文详情");
-  expect(detail.querySelector('[aria-label="阅读状态"]')).toBeNull();
   const add = detail.querySelector<HTMLButtonElement>(
     'button[aria-label="添加作者"]',
   )!;
@@ -1153,12 +1152,14 @@ it("shows the reading status and file size under a paper cover", async () => {
         paper({
           id: "read",
           title: "Read paper",
-          percentage: 0.42,
+          readingStatus: "reading",
+          percentage: 1,
           size: 2 * 1024 * 1024,
         }),
         paper({
           id: "new",
           title: "New paper",
+          readingStatus: "done",
           percentage: 0,
           size: 1024 * 1024,
         }),
@@ -1168,10 +1169,10 @@ it("shows the reading status and file size under a paper cover", async () => {
     root.render(<Harness />);
   });
   expect(row("Read paper").querySelector(".book-status")?.textContent).toBe(
-    "已读 42%2.0 MB",
+    "在读 · 100%2.0 MB",
   );
   expect(row("New paper").querySelector(".book-status")?.textContent).toBe(
-    "还未开始阅读1.0 MB",
+    "已读 · 0%1.0 MB",
   );
 });
 const press = (target: Element, type: string, clientX = 0) =>

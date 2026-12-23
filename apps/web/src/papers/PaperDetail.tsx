@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import {
   BookOpen,
   Check,
+  CircleCheck,
   ExternalLink,
   FolderPlus,
   Globe,
@@ -57,6 +59,7 @@ import {
   removeFromCategory,
   removeTag,
   savePaperPreferences,
+  setReadingStatus,
   setStarred,
 } from "./actions";
 import { copyText } from "../chat/clipboard";
@@ -205,6 +208,42 @@ export function Field({
   return multiline ? <Textarea rows={1} {...props} /> : <Input {...props} />;
 }
 
+export function MarkReadButton({ doc }: { doc: Document }) {
+  const [saving, setSaving] = useState(false);
+  const done = doc.readingStatus === "done";
+  const toggle = async () => {
+    const status = !done ? "done" : doc.percentage > 0 ? "reading" : "unread";
+    setSaving(true);
+    try {
+      if (await setReadingStatus([doc], status)) {
+        toast.success(done ? t("已取消已读标记") : t("已标记为已读"), {
+          id: "document-read-status",
+        });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      className="detail-mark-read absolute top-3 left-3 z-10 rounded-full"
+      aria-label={t("标记为已读")}
+      aria-pressed={done}
+      title={done ? t("取消已读标记") : t("标记为已读")}
+      disabled={saving}
+      onClick={() => void toggle()}
+    >
+      <CircleCheck
+        className={
+          done ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"
+        }
+      />
+    </Button>
+  );
+}
+
 export function PaperDetail({
   doc,
   actions,
@@ -268,6 +307,7 @@ export function PaperDetail({
           />
         </DialogContent>
       </Dialog>
+      <MarkReadButton key={doc.id} doc={doc} />
       <div className="paper-detail-body">
         <div className="book-detail-cover">
           <BookCoverImage doc={doc} />

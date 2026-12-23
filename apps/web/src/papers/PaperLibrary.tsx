@@ -1889,9 +1889,7 @@ function PaperRow({
               <div style={{ width: `${percent}%` }} />
             </div>
             <p className="book-status">
-              {doc.percentage > 0
-                ? t("已读 {{percent}}%", { percent })
-                : t("还未开始阅读")}
+              {statusLabels[doc.readingStatus]} · {percent}%
               <span>{(doc.size / 1024 / 1024).toFixed(1)} MB</span>
             </p>
           </>

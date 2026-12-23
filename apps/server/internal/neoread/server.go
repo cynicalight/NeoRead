@@ -790,7 +790,7 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &v) {
 		return
 	}
-	var title, author, category, tags, folders, library, metadata, status any
+	var title, author, category, tags, folders, library, metadata any
 	if v.Title != nil {
 		title, err = metadataText(v.Title, 300, false)
 		if err != nil {
@@ -826,15 +826,9 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 		b, _ := json.Marshal(m)
 		metadata = string(b)
 	}
-	if v.Status != nil {
-		if !validReadingStatus(*v.Status) {
-			fail(w, 400, "阅读状态须为未读、在读或已读")
-			return
-		}
-		status = *v.Status
-	} else if v.Percentage != nil && *v.Percentage > 0 && d.ReadingStatus == "unread" {
-		// Reading starts on the first progress; finishing stays a user decision.
-		status = "reading"
+	if v.Status != nil && !validReadingStatus(*v.Status) {
+		fail(w, 400, "阅读状态须为未读、在读或已读")
+		return
 	}
 	if v.Category != nil {
 		var c string
@@ -911,8 +905,11 @@ func (s *Server) updateDocument(w http.ResponseWriter, r *http.Request) {
 	if v.Progress != nil {
 		progress = string(v.Progress)
 	}
-	query := "UPDATE documents SET title=COALESCE(?,title),author=COALESCE(?,author),favorite=COALESCE(?,favorite),progress=COALESCE(?,progress),percentage=COALESCE(?,percentage),last_opened_at=COALESCE(?,last_opened_at),category=COALESCE(?,category),tags=COALESCE(?,tags),folders=COALESCE(?,folders),library=COALESCE(?,library),metadata=COALESCE(?,metadata),reading_status=COALESCE(?,reading_status),category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?"
-	args := []any{title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, library, metadata, status, category, category, category, d.ID}
+	// Check the current status at write time so a progress save cannot undo a concurrent manual mark.
+	query := `UPDATE documents SET title=COALESCE(?,title),author=COALESCE(?,author),favorite=COALESCE(?,favorite),progress=COALESCE(?,progress),percentage=COALESCE(?,percentage),last_opened_at=COALESCE(?,last_opened_at),category=COALESCE(?,category),tags=COALESCE(?,tags),folders=COALESCE(?,folders),library=COALESCE(?,library),metadata=COALESCE(?,metadata),
+		reading_status=COALESCE(?,CASE WHEN reading_status='unread' AND ?>0 THEN 'reading' ELSE reading_status END),
+		category_source=CASE WHEN ? IS NOT NULL THEN 'manual' ELSE category_source END,classification_status=CASE WHEN ? IS NOT NULL THEN 'done' ELSE classification_status END,classification_error=CASE WHEN ? IS NOT NULL THEN '' ELSE classification_error END WHERE id=?`
+	args := []any{title, author, v.Favorite, progress, v.Percentage, openedAt, category, tags, folders, library, metadata, v.Status, v.Percentage, category, category, category, d.ID}
 	if v.ExpectedFolders != nil {
 		if v.Folders == nil {
 			fail(w, 400, "须同时指定分类")
