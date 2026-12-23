@@ -1,6 +1,6 @@
 import { usePaperColumns } from "./PaperColumns";
 import { setPaperDragImage } from "./paper-drag-image";
-import type { TableColumn } from "./columns";
+import { showColumn, tableColumnLabel, type TableColumn } from "./columns";
 import { PaperTagFilterButton } from "./PaperTagFilter";
 import { Badge } from "@neoread/ui/components/badge";
 import {
@@ -67,6 +67,7 @@ import {
 } from "@neoread/ui/components/select";
 import {
   ContextMenu,
+  ContextMenuCheckboxItem,
   ContextMenuContent,
   ContextMenuTrigger,
 } from "@neoread/ui/components/context-menu";
@@ -169,6 +170,41 @@ export interface PaperLibraryProps {
 
 const busy = (job?: Processing) =>
   !!job && !["complete", "failed"].includes(job.status);
+
+function PaperTableHeader({
+  order,
+  visible,
+  children,
+}: {
+  order: TableColumn[];
+  visible: TableColumn[];
+  children: React.ReactNode;
+}) {
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger render={<TableHeader />}>
+        {children}
+      </ContextMenuTrigger>
+      <ContextMenuContent aria-label={t("表格显示列")}>
+        {order.map((column) => (
+          <ContextMenuCheckboxItem
+            key={column}
+            className="pr-2 [&>span]:static [&>span]:w-4"
+            checked={visible.includes(column)}
+            closeOnClick={false}
+            onCheckedChange={(checked) =>
+              void savePaperPreferences((prefs) =>
+                showColumn(prefs, column, checked),
+              )
+            }
+          >
+            {tableColumnLabel(column)}
+          </ContextMenuCheckboxItem>
+        ))}
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
 
 export function PaperLibrary({
   documents,
@@ -982,7 +1018,10 @@ export function PaperLibrary({
                 <div className="paper-list paper-table" ref={listRef}>
                   <Table {...columnControls.target()} style={{ width: "100%" }}>
                     <caption className="sr-only">{t("论文库")}</caption>
-                    <TableHeader>
+                    <PaperTableHeader
+                      order={columnControls.order}
+                      visible={columnControls.visible}
+                    >
                       <TableRow>
                         {picking && <TableHead className="w-8" />}
                         {columnControls.visible.map((c, i, order) => {
@@ -1079,7 +1118,7 @@ export function PaperLibrary({
                         )}
                         <TableHead className="w-8" />
                       </TableRow>
-                    </TableHeader>
+                    </PaperTableHeader>
                     <TableBody>
                       {visible.map((doc) =>
                         renderRow(doc, columnControls.visible),
