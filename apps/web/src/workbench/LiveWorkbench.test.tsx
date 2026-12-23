@@ -618,15 +618,76 @@ it("keeps the first turn local if the created session has no workspace", async (
   expect(api.startChatRun).not.toHaveBeenCalled();
   expect(composerInput().value).toBe("检查论文");
 });
-it("preserves the prompt if the first-turn permission update fails", async () => {
-  const { mount, send, click, composerInput } = workbenchScenario("create");
-  vi.mocked(api.updateChatSession).mockRejectedValueOnce(new Error("权限未保存"));
+it.each(["permission", "directory"])("resumes the same draft after %s failure and catalog polling", async (failure) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const { mount, send, click, button, composerInput, catalog } = workbenchScenario("create");
+  const id = `unfinished-${failure}`;
+  const directory = failure === "permission" ? "/tmp/default-workspace" : "/tmp/actual";
+  vi.mocked(api.createChatSession).mockImplementationOnce(async () => {
+    const session: DocumentChatSession = {
+      id, documentId: "", title: "新会话", provider: "api", createdAt: "", updatedAt: "",
+      workDirectory: directory, workPermission: "read-only",
+    };
+    catalog.push(session);
+    return session;
+  });
+  if (failure === "permission")
+    vi.mocked(api.updateChatSession).mockRejectedValueOnce(new Error("权限未保存"));
   await mount();
+  const native = "工作区权限，当前为工作区内修改（同完全权限）";
+  if (failure === "permission") {
+    await click(native);
+    const full = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+      .find((item) => item.textContent === "完全权限")!;
+    await act(async () => full.click());
+  }
   await send("检查工作区");
   await click("信任并发送");
-  expect(toast.error).toHaveBeenCalledWith("权限未保存");
-  expect(api.startChatRun).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith(failure === "permission" ? "权限未保存" : "工作区或权限已变化，请重新确认。");
+  const polls = vi.mocked(api.chatSessions).mock.calls.length;
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(vi.mocked(api.chatSessions).mock.calls.length).toBeGreaterThan(polls);
   expect(composerInput().value).toBe("检查工作区");
+  expect(button(failure === "permission" ? "工作区权限，当前为完全权限" : native)).toBeDefined();
+  await click("发送");
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(directory);
+  await click("取消");
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  expect(api.updateChatSession).toHaveBeenCalledTimes(failure === "permission" ? 1 : 0);
+  expect(composerInput().value).toBe("检查工作区");
+  await click("发送");
+  await click("信任并发送");
+  expect(api.createChatSession).toHaveBeenCalledTimes(1);
+  expect(api.deleteChatSession).not.toHaveBeenCalled();
+  expect(api.updateChatSession).toHaveBeenLastCalledWith("", id, {
+    workPermission: failure === "permission" ? "full-access" : "workspace-native",
+    trustedDirectory: directory,
+  });
+  expect(api.startChatRun).toHaveBeenCalledExactlyOnceWith("", id, expect.objectContaining({ prompt: "检查工作区" }));
+  expect(vi.mocked(api.updateChatSession).mock.invocationCallOrder.at(-1))
+    .toBeLessThan(vi.mocked(api.startChatRun).mock.invocationCallOrder[0]!);
+});
+
+it("does not mistake a lost permission response for permission to send after a downgrade", async () => {
+  const { mount, send, click, catalog } = workbenchScenario("create");
+  vi.mocked(api.updateChatSession).mockImplementationOnce(async () => {
+    catalog[0] = { ...catalog[0]!, workPermission: "workspace-native" };
+    throw new Error("响应丢失");
+  });
+  await mount();
+  await send("降权后再发");
+  await click("信任并发送");
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  await click("工作区权限，当前为工作区内修改（同完全权限）");
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    .find((option) => option.textContent === "仅可查看")!;
+  await act(async () => item.click());
+  await click("发送");
+  expect(api.createChatSession).toHaveBeenCalledTimes(1);
+  expect(api.updateChatSession).toHaveBeenLastCalledWith("", catalog[0]!.id, expect.objectContaining({ workPermission: "read-only" }));
+  expect(catalog[0]?.workPermission).toBe("read-only");
+  expect(api.startChatRun).toHaveBeenCalledTimes(1);
 });
 
 it("registers a workspace independently and sends a global task in its group", async () => {
