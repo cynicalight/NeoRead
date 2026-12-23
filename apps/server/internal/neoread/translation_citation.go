@@ -8,7 +8,6 @@ import (
 
 type pdfCitation struct {
 	marker, anchor, number string
-	occurrence             int
 }
 
 var (
@@ -16,12 +15,6 @@ var (
 	proseBefore    = regexp.MustCompile(`[A-Za-z]{2,}\s+$`)
 	proseAfter     = regexp.MustCompile(`^\s+[A-Za-z]{2,}\b`)
 )
-
-// Use the same letters as PDF sentence alignment, so repaired words and
-// formula commands don't change the ordinal of a repeated citation anchor.
-func citationOccurrences(text, anchor string) int {
-	return strings.Count(string(comparableLetters(text)), string(comparableLetters(anchor)))
-}
 
 // Only the model-facing copy has layout information. Keep the extracted text
 // unchanged for hashing, PDF selection and sentence anchors.
@@ -40,7 +33,7 @@ func (p *translationParagraph) protectCitations() {
 			continue
 		}
 		marker := fmt.Sprintf("[[cite:%s:%d]]", p.BlockID, len(p.citations)+1)
-		p.citations = append(p.citations, pdfCitation{marker, anchor, number, citationOccurrences(p.Prompt[:m[3]], anchor)})
+		p.citations = append(p.citations, pdfCitation{marker, anchor, number})
 		out.WriteString(p.Prompt[last:m[3]])
 		out.WriteString(marker)
 		last = m[1]
@@ -57,9 +50,8 @@ func (p translationParagraph) restoreCitations(sentences []TranslationSentence) 
 	if len(p.citations) == 0 && strings.Contains(p.Source, "[[cite:") {
 		return true // literal document text
 	}
-	// Keep both the markers and generated KaTeX commands out of the word
-	// count. In particular, every restored reference introduces a "text".
 	var prose strings.Builder
+	var parts []string
 	type position struct{ sentence, source, target int }
 	positions := make([]position, 0, len(p.citations))
 	for i, s := range sentences {
@@ -73,20 +65,25 @@ func (p translationParagraph) restoreCitations(sentences []TranslationSentence) 
 				return false
 			}
 			ref := p.citations[len(positions)]
-			prose.WriteString(source[:a])
-			if !strings.HasSuffix(strings.TrimSpace(source[:a]), ref.anchor) || citationOccurrences(prose.String(), ref.anchor) != ref.occurrence ||
+			if !strings.HasSuffix(strings.TrimSpace(source[:a]), ref.anchor) ||
 				!strings.HasPrefix(source[a:], ref.marker) || !strings.HasPrefix(target[b:], ref.marker) {
 				return false
 			}
+			prose.WriteString(source[:a])
+			parts = append(parts, prose.String())
+			prose.Reset()
 			positions = append(positions, position{i, len(s.Source) - len(source) + a, len(s.Target) - len(target) + b})
 			source, target = source[a+len(ref.marker):], target[b+len(ref.marker):]
 		}
-		if len(positions) < len(p.citations) {
+		if len(p.citations) > 0 {
 			prose.WriteString(source)
 			prose.WriteByte(' ')
 		}
 	}
 	if len(positions) != len(p.citations) {
+		return false
+	}
+	if len(parts) > 0 && !p.citationsAligned(append(parts, prose.String())) {
 		return false
 	}
 	// Restore from right to left so the original byte offsets stay valid.
@@ -98,6 +95,43 @@ func (p translationParagraph) restoreCitations(sentences []TranslationSentence) 
 		}
 	}
 	return true
+}
+
+// A citation must not cut through matching prose. Compare the number of
+// letters that can be aligned within each span with the best alignment of
+// the whole paragraph. Formula repairs may change letters on either side.
+func (p translationParagraph) citationsAligned(parts []string) bool {
+	var original, model []rune
+	rest, matched := p.Prompt, 0
+	for i, part := range parts {
+		before := rest
+		if i < len(p.citations) {
+			before, rest, _ = strings.Cut(rest, p.citations[i].marker)
+		}
+		a, b := comparableLetters(before), comparableLetters(part)
+		matched += citationMatches(a, b)
+		original = append(original, a...)
+		model = append(model, b...)
+	}
+	return matched == min(len(original), len(model)) || matched == citationMatches(original, model)
+}
+
+// Most repairs affect only a small region. Exclude identical ends before
+// computing the longest common subsequence, especially for long paragraphs.
+func citationMatches(a, b []rune) int {
+	matches := 0
+	for len(a) > 0 && len(b) > 0 && a[0] == b[0] {
+		a, b = a[1:], b[1:]
+		matches++
+	}
+	for len(a) > 0 && len(b) > 0 && a[len(a)-1] == b[len(b)-1] {
+		a, b = a[:len(a)-1], b[:len(b)-1]
+		matches++
+	}
+	if len(a) == 0 || len(b) == 0 {
+		return matches
+	}
+	return matches + lcsLength(a, b)
 }
 
 func (ref pdfCitation) restore(text *string, at int) bool {

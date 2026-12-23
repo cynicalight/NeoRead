@@ -76,6 +76,33 @@ func TestPDFCitationAfterInlineMath(t *testing.T) {
 	}
 }
 
+func TestPDFCitationAfterOperatorRepair(t *testing.T) {
+	p := translationParagraph{BlockID: "p1-b1", Prompt: "We evaluate log x. This is the natural log.^{7} Another log."}
+	p.protectCitations()
+	mark := p.citations[0].marker
+	pairs := []TranslationSentence{
+		{Source: `We evaluate $\log x$.`, Target: `计算 $\log x$。`},
+		{Source: "This is the natural log." + mark, Target: "这是自然对数。" + mark},
+		{Source: "Another log.", Target: "另一个对数。"},
+	}
+	if !p.restoreCitations(pairs) || pairs[1].Target != `这是自然对数。$^{\text{7}}$` {
+		t.Fatal(pairs)
+	}
+	pairs[1] = TranslationSentence{Source: "This is the natural log.", Target: "这是自然对数。"}
+	pairs[2] = TranslationSentence{Source: "Another log." + mark, Target: "另一个对数。" + mark}
+	if p.restoreCitations(pairs) {
+		t.Fatal("accepted citation moved after an operator repair")
+	}
+	// Long paragraphs must not depend on proportional anchor estimates.
+	long := strings.Repeat("More prose follows. ", 160)
+	p.Prompt += long
+	pairs[1] = TranslationSentence{Source: "This is the natural log." + mark, Target: "这是自然对数。" + mark}
+	pairs[2] = TranslationSentence{Source: "Another log." + long, Target: "另一个对数。后续内容。"}
+	if !p.restoreCitations(pairs) {
+		t.Fatal("rejected original citation in a long paragraph")
+	}
+}
+
 func TestPDFCitationAfterWordRepair(t *testing.T) {
 	for _, tc := range []struct{ input, output string }{
 		{"sum- mary", "sum- mary"}, {"sum- mary", "summary"},
