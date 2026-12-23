@@ -987,6 +987,81 @@ it("preserves workspace navigation and report provenance through deleting all wo
   expect(host.querySelector('[data-message-id="global-answer"]')).toBeNull();
 });
 
+it.each([true, false])("recovers a pending draft after workspace deletion (deleted: %s)", async (deleted) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => { vi.useRealTimers(); });
+  const { mount, click, clickMenuItem, send, composerInput, button, catalog } = workbenchScenario("sidebar");
+  const history = catalog[0]!;
+  let next = 0;
+  vi.mocked(api.createChatSession).mockImplementation(async (_doc, provider, _title, workspaceId) => {
+    const session: DocumentChatSession = {
+      id: `draft-${deleted}-${++next}`, documentId: "", title: "新会话", provider,
+      createdAt: "", updatedAt: "", workPermission: "read-only",
+      workDirectory: workspaceId === "research" ? "/tmp/research" : "/tmp/default-workspace",
+    };
+    catalog.push(session);
+    return session;
+  });
+  vi.mocked(api.updateChatSession)
+    .mockRejectedValueOnce(new Error("权限未保存"))
+    .mockRejectedValueOnce(new Error("权限未保存"));
+  await mount();
+  await send("默认工作区的草稿");
+  await click("信任并发送");
+  const other = catalog[1]!;
+  await click("在research新建会话");
+  await click("工作区权限，当前为工作区内修改（同完全权限）");
+  const full = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    .find((item) => item.textContent === "完全权限")!;
+  await act(async () => full.click());
+  await send("研究草稿");
+  await click("信任并发送");
+  const pending = catalog[2]!;
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  await click("工作区操作：research");
+  await clickMenuItem("删除全部会话");
+  if (!deleted) vi.mocked(api.deleteChatWorkspaceSessions).mockRejectedValueOnce(new Error("删除失败"));
+  vi.mocked(api.chatSessions).mockRejectedValueOnce(new Error("列表暂不可用"));
+  await click("删除全部会话");
+  if (!deleted) {
+    expect(toast.error).toHaveBeenCalledWith("删除失败");
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await click("发送");
+  }
+  expect(toast.error).toHaveBeenCalledWith("列表暂不可用");
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  expect(api.createChatSession).toHaveBeenCalledTimes(2);
+  await click("在默认工作区新建会话");
+  expect(composerInput().value).toBe("默认工作区的草稿");
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  await click("在research新建会话");
+  expect(composerInput().value).toBe("研究草稿");
+  expect(button("工作区权限，当前为完全权限")).toBeDefined();
+  await click("发送");
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("/tmp/research");
+  await click("取消");
+  expect(api.createChatSession).toHaveBeenCalledTimes(2);
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  await click("发送");
+  await click("信任并发送");
+  const target = deleted ? `draft-${deleted}-3` : pending.id;
+  expect(api.createChatSession).toHaveBeenCalledTimes(deleted ? 3 : 2);
+  expect(api.updateChatSession).toHaveBeenLastCalledWith("", target, {
+    workPermission: "full-access", trustedDirectory: "/tmp/research",
+  });
+  expect(api.startChatRun).toHaveBeenCalledExactlyOnceWith("", target, expect.objectContaining({ prompt: "研究草稿" }));
+  expect(catalog.includes(history)).toBe(!deleted);
+  expect(catalog).toContain(other);
+  expect(api.deleteChatSession).not.toHaveBeenCalled();
+  await click("在默认工作区新建会话");
+  expect(composerInput().value).toBe("默认工作区的草稿");
+  await click("发送");
+  await click("信任并发送");
+  expect(api.startChatRun).toHaveBeenLastCalledWith("", other.id, expect.objectContaining({ prompt: "默认工作区的草稿" }));
+  expect(api.createChatSession).toHaveBeenCalledTimes(deleted ? 3 : 2);
+});
 it("copies, forks and permanently deletes sessions after confirmation", async () => {
   vi.clearAllMocks();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
