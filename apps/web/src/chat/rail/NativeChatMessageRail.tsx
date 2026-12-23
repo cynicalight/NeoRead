@@ -1,5 +1,6 @@
 // Adapted from Orca (MIT), see public/orca-rail-LICENSE.txt.
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Button } from "@neoread/ui/components/button";
 import { cn } from "@neoread/ui/lib/utils";
 import { t } from "../../i18n";
 import {
@@ -321,8 +322,10 @@ export const NativeChatMessageRail = memo(function NativeChatMessageRail({
           }
           const tabStop = item.id === tabId;
           return (
-            <button
+            <Button
               key={item.id}
+              variant={null}
+              size={null}
               type="button"
               data-native-chat-rail-tick={hidden ? undefined : item.id}
               tabIndex={tabStop ? 0 : -1}
@@ -361,7 +364,7 @@ export const NativeChatMessageRail = memo(function NativeChatMessageRail({
               className={
                 hidden
                   ? "sr-only"
-                  : "flex w-full shrink-0 cursor-pointer items-center justify-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  : "flex w-full cursor-pointer rounded-sm border-0 transition-none focus-visible:ring-2 focus-visible:ring-ring active:not-aria-[haspopup]:translate-y-0"
               }
             >
               <span
@@ -376,7 +379,7 @@ export const NativeChatMessageRail = memo(function NativeChatMessageRail({
                   open && target.travel !== null && "transition-none",
                 )}
               />
-            </button>
+            </Button>
           );
         })}
         <NativeChatRailWheel

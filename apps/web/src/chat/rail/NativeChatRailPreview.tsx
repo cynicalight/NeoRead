@@ -1,6 +1,7 @@
 // Adapted from Orca (MIT), see public/orca-rail-LICENSE.txt.
 import { useCallback, useEffect, useState, type Ref } from "react";
 import { locale, t } from "../../i18n";
+import { Button } from "@neoread/ui/components/button";
 import {
   Tooltip,
   TooltipContent,
@@ -315,7 +316,9 @@ function PreviewReel({
                   ? distance < 0 && distance >= -above
                   : distance > 0 && distance <= below;
                 return (
-                  <button
+                  <Button
+                    variant={null}
+                    size={null}
                     type="button"
                     key={row.id}
                     role={panelId ? "option" : undefined}
@@ -325,13 +328,13 @@ function PreviewReel({
                     tabIndex={-1}
                     aria-hidden={!visible}
                     onClick={() => onPick(row)}
-                    className="absolute inset-x-0 flex h-full cursor-pointer items-center rounded-md px-3 text-left text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground"
+                    className="absolute inset-x-0 flex h-full cursor-pointer justify-start rounded-md border-0 px-3 text-left text-xs font-normal text-muted-foreground transition-none hover:bg-accent hover:text-accent-foreground active:not-aria-[haspopup]:translate-y-0"
                     style={{
                       top: `${(position + distance - direction) * 100}%`,
                     }}
                   >
                     <span className="truncate">{label(row, start + i)}</span>
-                  </button>
+                  </Button>
                 );
               })}
             </div>
