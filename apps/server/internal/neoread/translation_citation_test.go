@@ -57,6 +57,27 @@ func TestPDFCitationCountsOnlyOriginalWords(t *testing.T) {
 	}
 }
 
+func TestPDFCitationAfterHyphenRepair(t *testing.T) {
+	p := translationParagraph{BlockID: "p1-b1", Prompt: "We wrote a sum- mary. The summary^{10} is revised. The summary is final."}
+	p.protectCitations()
+	mark := p.citations[0].marker
+	for _, first := range []string{"We wrote a summary.", "We wrote a sum- mary."} {
+		pairs := []TranslationSentence{
+			{Source: first, Target: "我们撰写了摘要。"},
+			{Source: "The summary" + mark + " is revised.", Target: "摘要" + mark + "已修订。"},
+			{Source: "The summary is final.", Target: "摘要已定稿。"},
+		}
+		if !p.restoreCitations(pairs) || pairs[1].Source != `The summary$^{\text{10}}$ is revised.` {
+			t.Errorf("original position rejected: %+v", pairs)
+		}
+		pairs[1] = TranslationSentence{Source: "The summary is revised.", Target: "摘要已修订。"}
+		pairs[2] = TranslationSentence{Source: "The summary" + mark + " is final.", Target: "摘要" + mark + "已定稿。"}
+		if p.restoreCitations(pairs) {
+			t.Errorf("moved citation accepted: %+v", pairs)
+		}
+	}
+}
+
 func TestPDFCitationBoundaries(t *testing.T) {
 	plain := "42 samples, 42 mm^{2} /s^{3}, x^{2}, velocity^{2} and value = distance^{10} + 1."
 	m := layoutManifest{Blocks: []PDFBlock{{ID: "p2-b4", Page: 2, Label: "text", Text: "First ends. 7 Second ends.", MathText: "First ends.^{7} Second ends."}, {ID: "p9-b1", Page: 9, Label: "text", Text: plain, MathText: plain}}}

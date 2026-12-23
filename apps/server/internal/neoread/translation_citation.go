@@ -17,6 +17,12 @@ var (
 	proseAfter     = regexp.MustCompile(`^\s+[A-Za-z]{2,}\b`)
 )
 
+// PDF lines can split a word as "sum- mary". Count it the same way after
+// model repair, without changing the source or any marker byte offsets.
+func citationOccurrences(text, anchor string) int {
+	return strings.Count(strings.ReplaceAll(text, "- ", ""), anchor)
+}
+
 // Only the model-facing copy has layout information. Keep the extracted text
 // unchanged for hashing, PDF selection and sentence anchors.
 func (p *translationParagraph) protectCitations() {
@@ -34,7 +40,7 @@ func (p *translationParagraph) protectCitations() {
 			continue
 		}
 		marker := fmt.Sprintf("[[cite:%s:%d]]", p.BlockID, len(p.citations)+1)
-		p.citations = append(p.citations, pdfCitation{marker, anchor, number, strings.Count(p.Prompt[:m[3]], anchor)})
+		p.citations = append(p.citations, pdfCitation{marker, anchor, number, citationOccurrences(p.Prompt[:m[3]], anchor)})
 		out.WriteString(p.Prompt[last:m[3]])
 		out.WriteString(marker)
 		last = m[1]
@@ -68,7 +74,7 @@ func (p translationParagraph) restoreCitations(sentences []TranslationSentence) 
 			}
 			ref := p.citations[len(positions)]
 			prose.WriteString(source[:a])
-			if !strings.HasSuffix(strings.TrimSpace(source[:a]), ref.anchor) || strings.Count(prose.String(), ref.anchor) != ref.occurrence ||
+			if !strings.HasSuffix(strings.TrimSpace(source[:a]), ref.anchor) || citationOccurrences(prose.String(), ref.anchor) != ref.occurrence ||
 				!strings.HasPrefix(source[a:], ref.marker) || !strings.HasPrefix(target[b:], ref.marker) {
 				return false
 			}
