@@ -75,7 +75,10 @@ vi.mock("../chat/MessageMarkdown", () => ({
   MessageMarkdown: ({ content }: { content: string }) => <div>{content}</div>,
 }));
 
-function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" | "activity") {
+function workbenchScenario(
+  scenario: "create" | "report" | "resave" | "sidebar" | "activity",
+  composerStore = createWorkbenchComposerStore(),
+) {
   vi.clearAllMocks();
   const previousReader = useReaderStore.getState();
   const sessionId = `global-ui-${scenario}`;
@@ -395,7 +398,7 @@ function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" 
         <TooltipProvider>
           <LiveWorkbench
             active
-            composerStore={createWorkbenchComposerStore()}
+            composerStore={composerStore}
             onSettings={openSettings}
             onAbout={openAbout}
             onQuickFind={() => {}}
@@ -406,6 +409,28 @@ function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" 
   };
   return { root, transcript, host, button, click, clickMenuItem, openArtifacts, typeInput, activeDraftRow, composerInput, typeMessage, enter, send, review, approval, openSettings, openAbout, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount };
 }
+
+it("keeps independent unsent drafts when opening a search from another view", async () => {
+  const store = createWorkbenchComposerStore();
+  const { mount, click, clickMenuItem, composerInput, typeMessage } =
+    workbenchScenario("create", store);
+  await mount();
+  await typeMessage("整理批注");
+  await click("产出");
+  await act(async () => store.getState().requestDraft("搜索论文 A"));
+  expect(composerInput().value).toBe("搜索论文 A");
+  await typeMessage("搜索论文 A 的修订版");
+  await act(async () => store.getState().requestDraft("搜索论文 B"));
+  expect(composerInput().value).toBe("搜索论文 B");
+  await click("其他草稿");
+  await clickMenuItem("整理批注");
+  expect(composerInput().value).toBe("整理批注");
+  await click("其他草稿");
+  await clickMenuItem("搜索论文 A 的修订版");
+  expect(composerInput().value).toBe("搜索论文 A 的修订版");
+  expect(api.createChatSession).not.toHaveBeenCalled();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+});
 
 it("acknowledges only visible saved turns after sidebar scroll and a historical task jump", async () => {
   const { root, host, sessionId, transcript, catalog, click, send } =
@@ -627,7 +652,8 @@ it("registers a workspace independently and sends a global task in its group", a
 });
 
 it("steers an active report revision and only saves the latest approved draft", async () => {
-  const { host, button, click, openArtifacts, typeMessage, composerInput, enter, send, review, approval, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount } = workbenchScenario("report");
+  const store = createWorkbenchComposerStore();
+  const { host, button, click, openArtifacts, typeMessage, composerInput, enter, send, review, approval, catalog, initialDraft, revisedDraft, finishSave, finishRevision, confirmInstruction, sessionId, mount } = workbenchScenario("report", store);
   await mount();
   await click("查看工作区");
   await send("起草检查报告");
@@ -653,8 +679,14 @@ it("steers an active report revision and only saves the latest approved draft", 
   );
   expect(button("停止生成")).toBeDefined();
   expect(button("发送")).toBeUndefined();
-  const watches = vi.mocked(watchChatRun).mock.calls.length;
   await typeMessage("  请核对第二项  ");
+  await act(async () => store.getState().requestDraft("查找另一篇论文"));
+  expect(composerInput().value).toBe("查找另一篇论文");
+  expect(button("停止生成")).toBeUndefined();
+  await click("查看工作区");
+  expect(button("停止生成")).toBeDefined();
+  expect(composerInput().value).toBe("  请核对第二项  ");
+  const watches = vi.mocked(watchChatRun).mock.calls.length;
   await enter({ isComposing: true });
   await enter({ shiftKey: true });
   expect(api.steerChatRun).not.toHaveBeenCalled();

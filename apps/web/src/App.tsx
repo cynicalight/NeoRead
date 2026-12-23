@@ -1104,6 +1104,10 @@ export function App() {
           open={importingPaper}
           onOpenChange={setImportingPaper}
           onChooseFiles={(folder) => chooseFiles(folder)}
+          onSearch={(prompt) => {
+            composerStore.getState().requestDraft(prompt);
+            openWorkbench();
+          }}
         />
         <GuideHost
           ready={
