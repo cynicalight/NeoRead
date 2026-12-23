@@ -96,7 +96,7 @@ func (s *Store) openAttachmentBlob(hash string) (*os.File, error) {
 	}
 	defer root.Close()
 	// Pin both the directory and the file while opening. Neither may be a link.
-	file, _, err := openWorkspaceArtifactPath(root, "attachments/"+hash)
+	file, err := openAttachmentReader(root, "attachments/"+hash)
 	if err != nil {
 		return nil, os.ErrNotExist
 	}
