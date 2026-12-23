@@ -1699,6 +1699,22 @@ body[data-resizing] .library-sidebar {
 .ai-panel .chat-messages {
   padding-top: 48px;
 }
+.chat-thread:has(> .chat-rail) .chat-messages {
+  padding-right: 40px;
+}
+.chat-thread > .chat-rail {
+  top: var(--sidebar-header-height, 48px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-rail * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+:root[data-reduced-motion="true"] .chat-rail * {
+  transition: none !important;
+  animation: none !important;
+}
 .ai-panel > [role="alert"] {
   margin-top: 48px;
 }

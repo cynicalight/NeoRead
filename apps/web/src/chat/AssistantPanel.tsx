@@ -44,6 +44,7 @@ const MessageMarkdown = lazy(() =>
   })),
 );
 import { useChatScroll } from "./useChatScroll";
+import { ChatRail } from "./rail/ChatRail";
 export type ChatRow = {
   key: string;
   message?: Message;
@@ -215,7 +216,8 @@ export function AssistantPanel({
 }) {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const showUsage = useReaderStore((s) => s.theme.showAgentTokenUsage === true);
-  const scroll = useChatScroll(state.pending?.key);
+  const scroll = useChatScroll(state.pending?.key, session);
+  const rows = chatRows(state);
   const pending = state.pending;
   const retryAction = chatRetryAction(state);
   const regenerable = retryAction === "regenerate";
@@ -254,7 +256,7 @@ export function AssistantPanel({
             </p>
           )}
           {!state.messages.length && !pending && state.loaded && empty}
-          {chatRows(state).map((row) => {
+          {rows.map((row) => {
             const { key, message, pending: answer, run, stoppedOutput } = row;
             const assistant =
               !message || answer || message.role === "assistant";
@@ -372,6 +374,7 @@ export function AssistantPanel({
             const messageRow = (
               <div
                 data-message-id={message?.id}
+                data-prompt-key={message?.role === "user" ? key : undefined}
                 className={`chat-message ${assistant ? "assistant" : "user"}`}
               >
                 <ToolActivities
@@ -544,6 +547,11 @@ export function AssistantPanel({
           )}
         </div>
       </ScrollArea>
+      <ChatRail
+        key={session.sessionId ?? session.documentId}
+        rows={rows}
+        scroll={scroll}
+      />
       {!scroll.following && (
         <Button
           className="chat-follow"
