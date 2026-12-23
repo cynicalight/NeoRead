@@ -310,10 +310,10 @@ func recoverySentenceSource(p TranslationSentence) string {
 func recoveryNormalize(s string) string { return strings.Join(strings.Fields(s), "") }
 
 // Source text, not old sentence ordinals, determines the new sentence window.
-func recoverySentenceIndexes(t TranslationBlock, source string) []int {
+func recoverySentenceIndexes(t TranslationBlock, source string, part translationMarkRange, snapshots []TranslationBlock) ([]int, bool) {
 	source = recoveryNormalize(source)
 	if source == "" {
-		return nil
+		return nil, false
 	}
 	full := ""
 	ends := []int{}
@@ -323,7 +323,33 @@ func recoverySentenceIndexes(t TranslationBlock, source string) []int {
 	}
 	start := strings.Index(full, source)
 	if start < 0 {
-		return nil
+		return nil, false
+	}
+	if start != strings.LastIndex(full, source) {
+		// Recover the original occurrence, not its ordinal: a replacement
+		// can join or split any sentences before the mark.
+		found := false
+		for _, snapshot := range append(snapshots, t) {
+			if snapshot.SourceHash != part.SourceHash || snapshot.BlockID != part.BlockID || len(part.SentenceIndexes) == 0 {
+				continue
+			}
+			var text, target strings.Builder
+			offset := -1
+			for i, s := range snapshot.Sentences {
+				if i == part.SentenceIndexes[0] {
+					offset = text.Len()
+				}
+				text.WriteString(recoveryNormalize(recoverySentenceSource(s)))
+				target.WriteString(s.Target)
+			}
+			if offset >= 0 && text.String() == full && target.String() == part.TargetText && strings.HasPrefix(full[offset:], source) {
+				start, found = offset, true
+				break
+			}
+		}
+		if !found {
+			return nil, true
+		}
 	}
 	out := []int{}
 	previous := 0
@@ -333,7 +359,7 @@ func recoverySentenceIndexes(t TranslationBlock, source string) []int {
 		}
 		previous = end
 	}
-	return out
+	return out, false
 }
 
 func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m translationInput) (translationParagraph, bool) {
@@ -389,7 +415,7 @@ func recoveryBlock(part translationMarkRange, loc map[string]json.RawMessage, m 
 	return found, count == 1
 }
 
-func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translationInput, translations []TranslationBlock) (Annotation, bool, bool) {
+func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translationInput, translations []TranslationBlock, previous ...TranslationBlock) (Annotation, bool, bool) {
 	var loc map[string]json.RawMessage
 	if json.Unmarshal(a.Location, &loc) != nil {
 		return a, true, true
@@ -439,13 +465,19 @@ func recoverTranslationAnnotation(ctx context.Context, a Annotation, m translati
 		if current == nil || current.Status != "complete" || len(current.Sentences) == 0 {
 			return a, true, false
 		}
-		indexes := recoverySentenceIndexes(*current, part.SourceText)
+		indexes, ambiguous := recoverySentenceIndexes(*current, part.SourceText, part, previous)
+		if ambiguous {
+			return a, true, false
+		}
 		// Source-side navigation quotes in historical translated marks can recover
 		// the sentence even though their old sentence ordinals cannot be trusted.
 		if len(indexes) == 0 {
 			var q string
 			_ = json.Unmarshal(loc["quote"], &q)
-			indexes = recoverySentenceIndexes(*current, q)
+			indexes, ambiguous = recoverySentenceIndexes(*current, q, part, previous)
+			if ambiguous {
+				return a, true, false
+			}
 		}
 		if len(indexes) == 0 {
 			indexes = []int{bestRecoverySentence(ctx, part.Quote, current.Sentences)}

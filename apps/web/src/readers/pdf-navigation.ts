@@ -510,10 +510,10 @@ export class PDFReadingNavigation {
     for (const range of this.linkedRanges) highlight.add(range);
     CSS.highlights.set("neoread-linked-sentences", highlight);
   }
-  async matchSentences(
+  matchSentences(
     location: PDFLocation,
     translations: TranslationBlock[],
-  ): Promise<PDFSentenceLink[]> {
+  ): PDFSentenceLink[] {
     const selection = location.rects ?? [],
       result: PDFSentenceLink[] = [];
     for (const block of this.blocks()) {
@@ -545,11 +545,23 @@ export class PDFReadingNavigation {
           reliable = false;
           break;
         }
-        if (boxes.some((b) => selection.some((r) => overlap(b, r) > 0)))
+        // Font boxes can bleed onto the next line or touch at a glyph edge.
+        if (
+          boxes.some((b) =>
+            selection.some(
+              (r) =>
+                Math.min(b.y + b.height, r.y + r.height) - Math.max(b.y, r.y) >=
+                  Math.min(b.height, r.height) / 2 &&
+                Math.min(b.x + b.width, r.x + r.width) - Math.max(b.x, r.x) >
+                  Math.min(b.width, r.width) * 0.01,
+            ),
+          )
+        )
           indexes.push(i);
       }
-      if (reliable && indexes.length) {
-        result.push({ blockId: block.id, sentenceIndexes: indexes });
+      if (reliable) {
+        if (indexes.length)
+          result.push({ blockId: block.id, sentenceIndexes: indexes });
       } else {
         const normalize = (text: string) =>
           text.toLowerCase().replace(/[\s\u00ad]/g, "");

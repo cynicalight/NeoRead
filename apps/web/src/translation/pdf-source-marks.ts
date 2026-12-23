@@ -37,9 +37,17 @@ export function pdfSourceMarkRanges(
     const block =
       candidates.find((block) => block.id === anchor.blockId) ??
       (candidates.length === 1 ? candidates[0] : undefined);
-    return block
-      ? [{ blockId: block.id, sources: [anchor.source], anchor }]
-      : [];
+    if (!block) return [];
+    const sourceOffset =
+      anchor.text &&
+      anchor.start !== undefined &&
+      compact(anchor.text) === compact(block.text)
+        ? compact(anchor.text.slice(0, anchor.start)).replace(/\u00ad/g, "")
+            .length
+        : undefined;
+    return [
+      { blockId: block.id, sources: [anchor.source], anchor, sourceOffset },
+    ];
   });
   if (!passages.length) {
     // A text-layer mark: find its quote in the reflowed paragraphs under the
