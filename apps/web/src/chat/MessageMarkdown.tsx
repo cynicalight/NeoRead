@@ -37,7 +37,7 @@ import {
 import "./markdown.css";
 import { remarkLatex } from "./remark-latex";
 import { remarkNoteHtml } from "../note-editor/remark-note-html";
-import { remarkMermaidFence } from "./mermaid-fence";
+import { remarkDiagramFence } from "./mermaid-fence";
 import { useConversationCitations, remarkChatCitations } from "./citations";
 import { isNoteImagePath } from "@neoread/api";
 import { NoteImage } from "../NoteImage";
@@ -46,13 +46,13 @@ import { t } from "../i18n";
 
 const Code = lazy(() => import("./CodeBlock"));
 const MathFormula = lazy(() => import("./MathFormula"));
-const MermaidBlock = lazy(() => import("./MermaidBlock"));
+const DiagramBlock = lazy(() => import("./MermaidBlock"));
 const plugins = [
   remarkCjkFriendly,
   remarkGfm,
   remarkMath,
   remarkLatex,
-  remarkMermaidFence,
+  remarkDiagramFence,
 ];
 // Notes render their whitelisted color tags and `==highlight==`; any other
 // HTML stays visible as text, never raw HTML, and stored Markdown is unchanged.
@@ -289,10 +289,11 @@ const components: Components = {
       (node?.position && node.position.start.line !== node.position.end.line),
     );
     const language = className?.replace("language-", "") || "text";
+    const diagram = language.toLowerCase();
     if (
       block &&
-      language.toLowerCase() === "mermaid" &&
-      node?.properties.dataMermaidClosed
+      (diagram === "mermaid" || diagram === "svg") &&
+      node?.properties.dataDiagramClosed
     )
       return (
         <Suspense
@@ -302,7 +303,7 @@ const components: Components = {
             </pre>
           }
         >
-          <MermaidBlock content={value} />
+          <DiagramBlock content={value} language={diagram} />
         </Suspense>
       );
     return block ? (

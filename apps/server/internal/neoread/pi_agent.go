@@ -549,9 +549,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 	useLibrary := req.Tools && in.Chat.SessionID != ""
 	endpoint := resolveAPIEndpoint(c)
 	request, _, window := newPiRequest(c, req)
-	request.Prompt, request.System = in.Prompt, chatInstructions
+	request.Prompt, request.System = in.Prompt, chatInstructions+diagramInstructions
 	if workbench {
-		request.System = workbenchInstructions
+		request.System = workbenchInstructions + diagramInstructions
 	}
 	if native {
 		agentDir := filepath.Join(in.Chat.server.Store.Root, "pi-work")
