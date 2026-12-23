@@ -360,12 +360,20 @@ func TestOCRProbeOnLegacyOpen(t *testing.T) {
 	if page := cachedScanCandidate(m); page != 1 {
 		t.Fatalf("figure-only layout was not probed, got page %d", page)
 	}
-	// Page numbers and running heads are not body text.
+	// Short page numbers alone are below the body text threshold.
 	for n := 1; n <= 12; n++ {
-		m.Blocks = append(m.Blocks, PDFBlock{ID: fmt.Sprintf("p%d-b9", n), Label: "page_number", Page: n, Text: fmt.Sprintf("Journal of Examples %d", n)})
+		m.Blocks = append(m.Blocks, PDFBlock{ID: fmt.Sprintf("p%d-b9", n), Label: "page_number", Page: n, Text: fmt.Sprintf("Page %d", n)})
 	}
 	if page := cachedScanCandidate(m); page != 1 {
 		t.Fatalf("layout with only page furniture was not probed, got page %d", page)
+	}
+	short := layoutManifest{ScanDetectionVersion: 2, Pages: 1, Blocks: []PDFBlock{{Page: 1, Text: "Chapter .. 12"}}}
+	if page := cachedScanCandidate(short); page != 1 {
+		t.Fatalf("nine characters should trigger a probe, got page %d", page)
+	}
+	short.Blocks[0].Text += "3"
+	if page := cachedScanCandidate(short); page != 0 {
+		t.Fatalf("ten characters require no probe, got page %d", page)
 	}
 	// Body text on more than a fifth of the pages rules out a scan.
 	for n := 1; n <= 3; n++ {
