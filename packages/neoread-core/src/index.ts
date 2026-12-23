@@ -494,6 +494,8 @@ export interface ReaderTheme {
   textReflow?: boolean;
   /** Show only reflowed source text in PDF original mode. */
   sourceReflow?: boolean;
+  /** Initial scroll synchronization in parallel reading, on unless false. */
+  syncScrollByDefault?: boolean;
   /** The reading mode switch shows icons without labels; on unless false. */
   readingModeIconsOnly?: boolean;
   /** Translation panes show formula images instead of their conversion. */
@@ -595,6 +597,7 @@ export const defaultTheme: ReaderTheme = {
   linkTranslationAnnotations: true,
   textReflow: false,
   sourceReflow: false,
+  syncScrollByDefault: true,
   readingModeIconsOnly: true,
   formulaOriginal: false,
   tableOriginal: true,

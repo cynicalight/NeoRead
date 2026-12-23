@@ -437,6 +437,42 @@ it("keeps selection navigation without highlighting the source counterpart", asy
     }),
   );
 });
+it("records progress on both sides without following when opened with sync off", async () => {
+  await act(async () => root.render(null));
+  await renderView({ ...defaultTheme, syncScrollByDefault: false });
+  await renderView(defaultTheme);
+  useReaderStore.getState().setTheme({ reducedMotion: true });
+  await click("对照");
+  await act(async () => {
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
+  const pane = host.querySelector<HTMLElement>(".translation-document")!;
+  Object.defineProperty(pane, "clientHeight", { value: 400 });
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 400);
+  const nodes = pane.querySelectorAll<HTMLElement>("[data-translation-block]");
+  nodes.item(0).getBoundingClientRect = () => new DOMRect(0, 200, 400, 100);
+  nodes.item(1).getBoundingClientRect = () => new DOMRect(0, 500, 400, 100);
+  events.location.mockClear();
+  await act(async () => fixture.events!.epubReadingAnchor?.("e-b"));
+  expect(pane.scrollTop).toBe(0);
+  expect(events.location).toHaveBeenLastCalledWith(
+    expect.objectContaining({ blockId: "e-b" }),
+    expect.any(Number),
+  );
+  vi.mocked(adapter.followBlock!).mockClear();
+  await act(async () => {
+    pane.dispatchEvent(new Event("wheel", { bubbles: true }));
+    pane.dispatchEvent(new Event("scroll"));
+    await new Promise(requestAnimationFrame);
+  });
+  expect(adapter.followBlock).not.toHaveBeenCalled();
+  expect(events.location).toHaveBeenLastCalledWith(
+    expect.objectContaining({ blockId: "p1-b1" }),
+    expect.any(Number),
+  );
+});
+
 it("follows source block anchors and scrolls the source to the translated block in both directions", async () => {
   useReaderStore.getState().setTheme({ reducedMotion: true });
   await click("对照");
