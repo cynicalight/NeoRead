@@ -76,13 +76,16 @@ func TestPDFCitationAfterInlineMath(t *testing.T) {
 	}
 }
 
-func TestPDFCitationAfterHyphenRepair(t *testing.T) {
-	p := translationParagraph{BlockID: "p1-b1", Prompt: "We wrote a sum- mary. The summary^{10} is revised. The summary is final."}
-	p.protectCitations()
-	mark := p.citations[0].marker
-	for _, first := range []string{"We wrote a summary.", "We wrote a sum- mary."} {
+func TestPDFCitationAfterWordRepair(t *testing.T) {
+	for _, tc := range []struct{ input, output string }{
+		{"sum- mary", "sum- mary"}, {"sum- mary", "summary"},
+		{"sum mary", "summary"}, {"sum\u00admary", "summary"},
+	} {
+		p := translationParagraph{BlockID: "p1-b1", Prompt: "We wrote a " + tc.input + ". The summary^{10} is revised. The summary is final."}
+		p.protectCitations()
+		mark := p.citations[0].marker
 		pairs := []TranslationSentence{
-			{Source: first, Target: "我们撰写了摘要。"},
+			{Source: "We wrote a " + tc.output + ".", Target: "我们撰写了摘要。"},
 			{Source: "The summary" + mark + " is revised.", Target: "摘要" + mark + "已修订。"},
 			{Source: "The summary is final.", Target: "摘要已定稿。"},
 		}

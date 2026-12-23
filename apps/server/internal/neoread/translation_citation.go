@@ -12,20 +12,15 @@ type pdfCitation struct {
 }
 
 var (
-	citationScript     = regexp.MustCompile(`\b([A-Za-z]+[.,;:!?]?)\^\{([1-9][0-9]{0,3}(?:[,–-][1-9][0-9]{0,3})*)\}`)
-	proseBefore        = regexp.MustCompile(`[A-Za-z]{2,}\s+$`)
-	proseAfter         = regexp.MustCompile(`^\s+[A-Za-z]{2,}\b`)
-	citationFormatting = regexp.MustCompile(`-\s+|\\[A-Za-z]+`)
+	citationScript = regexp.MustCompile(`\b([A-Za-z]+[.,;:!?]?)\^\{([1-9][0-9]{0,3}(?:[,–-][1-9][0-9]{0,3})*)\}`)
+	proseBefore    = regexp.MustCompile(`[A-Za-z]{2,}\s+$`)
+	proseAfter     = regexp.MustCompile(`^\s+[A-Za-z]{2,}\b`)
 )
 
-// Count words consistently across PDF line breaks and restored formulas.
-// Ignore command names like \text but keep their arguments and byte offsets
-// in the original sentence untouched.
+// Use the same letters as PDF sentence alignment, so repaired words and
+// formula commands don't change the ordinal of a repeated citation anchor.
 func citationOccurrences(text, anchor string) int {
-	if strings.ContainsAny(text, `-\`) {
-		text = citationFormatting.ReplaceAllString(text, "")
-	}
-	return strings.Count(text, anchor)
+	return strings.Count(string(comparableLetters(text)), string(comparableLetters(anchor)))
 }
 
 // Only the model-facing copy has layout information. Keep the extracted text
