@@ -68,6 +68,7 @@ const engine = {
 } as unknown as ReaderAdapter;
 function App({
   linked = true,
+  syncAnnotations,
   mode = "parallel",
   epub = false,
   reflow = false,
@@ -78,6 +79,7 @@ function App({
   searchResults = [],
 }: {
   linked?: boolean;
+  syncAnnotations?: boolean;
   mode?: string;
   epub?: boolean;
   /** Reflowed PDF text: source and translation share one paragraph. */
@@ -95,7 +97,7 @@ function App({
     epub ? epubBlocks : blocks,
     translations,
     annotations,
-    linked,
+    { linked, syncAnnotations },
     mode,
     events,
     searchQuery,
@@ -790,6 +792,15 @@ it("hit-tests the EPUB adapter's source marks without drawing them again", async
     expect(events.annotation).toHaveBeenCalledWith(
       expect.objectContaining({ ids: [a.id] }),
     );
+    await act(async () =>
+      root.render(<App epub syncAnnotations={false} annotations={[a]} />),
+    );
+    await pointer("[data-sentence]", "pointermove", 205);
+    expect(texts(hover())).toEqual(["Original sentence.", "翻译句子。"]);
+    expect(events.annotationHover).toHaveBeenLastCalledWith(null);
+    await pointer("[data-sentence]", "pointerdown", 205, 1);
+    await pointer("[data-sentence]", "click", 205);
+    expect(events.annotation).toHaveBeenCalledTimes(1);
     await pointer("[data-epub-run]", "pointermove", 5);
     expect(events.annotationHover).toHaveBeenLastCalledWith(
       expect.objectContaining({ ids: ["epub-source"] }),
@@ -824,7 +835,11 @@ it.each(["epub", "pdf", "reflow"])(
         },
       },
     };
-    const draw = async (item: TranslationBlock, mode = "parallel") => {
+    const draw = async (
+      item: TranslationBlock,
+      mode = "parallel",
+      syncAnnotations?: boolean,
+    ) => {
       await act(async () =>
         root.render(
           <App
@@ -832,6 +847,7 @@ it.each(["epub", "pdf", "reflow"])(
             epub={format === "epub"}
             reflow={format === "reflow"}
             linked={false}
+            syncAnnotations={syncAnnotations}
             annotations={[a]}
             translations={[item]}
           />,
@@ -862,6 +878,14 @@ it.each(["epub", "pdf", "reflow"])(
       );
     }
     expect(events.annotation).toHaveBeenCalledTimes(2);
+    expect(await draw(t, "parallel", false)).toEqual(["译句"]);
+    await pointer(selector, "pointerdown", 10, 1);
+    await pointer(selector, "click", 10);
+    expect(events.annotation).toHaveBeenCalledTimes(2);
+    expect(await draw(t, "parallel", true)).toEqual([
+      "译句",
+      "Original sentence.",
+    ]);
     expect(await draw({ ...t, status: "failed" })).toEqual(["译句"]);
     expect(await draw({ ...t, status: "running" })).toEqual([]);
     expect(

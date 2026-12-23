@@ -60,7 +60,10 @@ export function useSentenceMarks(
   blocks: (PDFBlock | EPUBReadingBlock)[],
   translations: TranslationBlock[],
   annotations: Annotation[],
-  linked: boolean,
+  {
+    linked,
+    syncAnnotations = true,
+  }: { linked: boolean; syncAnnotations?: boolean },
   mode: string,
   events: ReaderEvents,
   searchQuery = "",
@@ -221,7 +224,12 @@ export function useSentenceMarks(
         ))
           marks.push({ annotation, range });
       const originals = marks.length;
-      if (mode === "parallel" && annotations.length && translations.length)
+      if (
+        syncAnnotations &&
+        mode === "parallel" &&
+        annotations.length &&
+        translations.length
+      )
         marks.push(
           ...pairedMarks(
             annotations,
@@ -877,7 +885,7 @@ export function useSentenceMarks(
       style.remove();
       delete host.dataset.sentenceMarks;
     };
-  }, [root, engine, linked, mode, prefix]);
+  }, [root, engine, linked, syncAnnotations, mode, prefix]);
   useEffect(() => {
     repaint.current?.();
   }, [blocks, translations, annotations, searchQuery, searchResults]);

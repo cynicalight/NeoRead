@@ -206,6 +206,21 @@ export function ReadingSettings({ open }: { open: boolean }) {
             }
           />
         </div>
+        <div className="flex items-center justify-between gap-4 text-sm">
+          <span>
+            {t("同步显示原文与译文批注")}
+            <span className="block text-xs text-muted-foreground">
+              {t("对照阅读时，在另一侧高亮对应的完整句子")}
+            </span>
+          </span>
+          <Switch
+            aria-label={t("同步显示原文与译文批注")}
+            checked={theme.syncTranslationAnnotations !== false}
+            onCheckedChange={(checked) =>
+              setTheme({ syncTranslationAnnotations: checked })
+            }
+          />
+        </div>
         <OriginalImageSettings theme={theme} setTheme={setTheme} />
       </section>
       <section

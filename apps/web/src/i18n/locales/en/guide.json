@@ -135,6 +135,8 @@
   "原文重排显示": "Show reflowed original",
   "自动复制选中文字": "Copy selected text automatically",
   "悬停时对照原文和译文": "Compare original and translation on hover",
+  "同步显示原文与译文批注": "Show annotations in both the original and translation",
+  "对照阅读时，在另一侧高亮对应的完整句子": "In side-by-side mode, highlight the full matching sentence on the other side.",
   "点击段落聚焦": "Click a paragraph to focus",
   "不喜欢可在「设置 → 阅读」关闭": "Turn it off in Settings → Reading",
   "列表": "List",

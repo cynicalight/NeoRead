@@ -723,6 +723,7 @@ it("saves the last navigated ready agent when the previous save is still running
 it.each([
   ["自动复制选中文字", "autoCopySelection"],
   ["悬停时对照原文和译文", "linkTranslationAnnotations"],
+  ["同步显示原文与译文批注", "syncTranslationAnnotations"],
   ["点击段落聚焦", "blockFocus"],
 ] as const)("changes %s only when its switch is clicked", async (name, key) => {
   const theme = useReaderStore.getState().theme;
