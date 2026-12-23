@@ -67,17 +67,33 @@ func validAttachmentBlobHash(hash string) bool {
 	return true
 }
 
-func (s *Store) openAttachmentBlob(hash string) (*os.File, error) {
+func (s *Store) attachmentDirectory() (string, error) {
+	return realDirectory(filepath.Join(s.Root, "attachments"))
+}
+
+func attachmentBlobPath(dir, hash string) (string, error) {
 	if !validAttachmentBlobHash(hash) {
-		return nil, os.ErrNotExist
+		return "", os.ErrNotExist
 	}
-	path := filepath.Join(s.Root, "attachments", hash)
+	path := filepath.Join(dir, hash)
 	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", os.ErrNotExist
+	}
+	return path, nil
+}
+
+func (s *Store) openAttachmentBlob(hash string) (*os.File, error) {
+	dir, err := s.attachmentDirectory()
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, os.ErrNotExist
+	path, err := attachmentBlobPath(dir, hash)
+	if err != nil {
+		return nil, err
 	}
 	return os.Open(path)
 }

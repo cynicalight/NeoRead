@@ -497,6 +497,12 @@ func piRequestHasTool(request piRequest, name string) bool {
 	return false
 }
 
+// Session admission validates trust for this directory. Keep attachment
+// paths behind the same permission as Pi's native file tools.
+func (c *chatInput) nativeWorkspace() bool {
+	return c.WorkDirectory != "" && grantsNativeTools(c.WorkPermission)
+}
+
 func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, in AIInput, emit func(ProviderEvent) error) (result GenerateResult, err error) {
 	binding := piResumeBinding(c, req)
 	if cp := in.Chat.piResume; cp != nil && (cp.Binding != binding || cp.RunID != in.Chat.piRunID) {
@@ -525,7 +531,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		return GenerateResult{}, generationError(ErrorPermission, "自动化仅可在工作台的只读权限下运行")
 	}
 	var scopedWorkspace *os.Root
-	native := workDirectory != "" && grantsNativeTools(workPermission)
+	native := in.Chat.nativeWorkspace()
 	if workDirectory != "" && !native {
 		if !validWorkPermission(workPermission) {
 			in.Chat.server.diagnosticEvent(slog.LevelError, "chat.workspace.setup_failed", "sessionId", in.Chat.SessionID, "errorCode", "invalid_permission")
@@ -736,6 +742,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		localImport := !automation && scopedWorkspace == nil && in.Chat.allowsLibraryImport("library_import")
 		paperImport := !automation && (workbench || scopedWorkspace == nil) && in.Chat.allowsLibraryImport("library_import_paper")
 		for _, d := range libraryToolDefinitions {
+			if d.Name == "library_attachments" && native && !automation {
+				d.Description += nativeAttachmentHelp
+			}
 			if d.Name == "library_import" && !localImport || d.Name == "library_import_paper" && !paperImport {
 				continue
 			}

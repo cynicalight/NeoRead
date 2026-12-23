@@ -23,7 +23,7 @@ type WorkToolTrace struct {
 const workTracePreviewBytes = 8192
 
 var (
-	workTracePrivateField = regexp.MustCompile(`(?i)^(env|environment|headers|authorization|cookies?|set.cookie|key|.*(?:token|password|secret|credential|api.?key).*)$`)
+	workTracePrivateField = regexp.MustCompile(`(?i)^(env|environment|headers|authorization|cookies?|set.cookie|key|localPath|.*(?:token|password|secret|credential|api.?key).*)$`)
 	workTraceCredential   = regexp.MustCompile(`(?i)\b(?:Bearer|Basic)\s+[^\s"',;]+|\b(?:sk-[a-z0-9_-]+|gh[pousr]_[a-z0-9_]+|github_pat_[a-z0-9_]+|eyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+)\b`)
 	workTraceAssignment   = regexp.MustCompile(`(?i)((?:[a-z0-9_-]*(?:token|secret|password|api[_-]?key|credential|authorization|cookie)[a-z0-9_-]*)["']?\s*[:=]\s*|--(?:token|password|api[-_]?key|secret)\s+)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}&]+)`)
 	workTraceURL          = regexp.MustCompile(`(?i)https?://[^\s"'<>]+`)
