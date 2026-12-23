@@ -43,6 +43,20 @@ func TestPDFCitationTranslation(t *testing.T) {
 	}
 }
 
+func TestPDFCitationCountsOnlyOriginalWords(t *testing.T) {
+	for _, join := range []string{" and compare ", " today. We compare "} {
+		p := translationParagraph{BlockID: "p1-b1", Prompt: "We read text^{10}" + join + "text^{11} today."}
+		p.protectCitations()
+		var pairs []TranslationSentence
+		for _, source := range strings.SplitAfter(p.Prompt, "today. ") {
+			pairs = append(pairs, TranslationSentence{Source: source, Target: strings.ReplaceAll(source, "text", "文本")})
+		}
+		if !p.restoreCitations(pairs) || !strings.Contains(pairs[0].Source, `text$^{\text{10}}$`) || !strings.Contains(pairs[len(pairs)-1].Target, `文本$^{\text{11}}$`) {
+			t.Error(pairs)
+		}
+	}
+}
+
 func TestPDFCitationBoundaries(t *testing.T) {
 	plain := "42 samples, 42 mm^{2} /s^{3}, x^{2}, velocity^{2} and value = distance^{10} + 1."
 	m := layoutManifest{Blocks: []PDFBlock{{ID: "p2-b4", Page: 2, Label: "text", Text: "First ends. 7 Second ends.", MathText: "First ends.^{7} Second ends."}, {ID: "p9-b1", Page: 9, Label: "text", Text: plain, MathText: plain}}}

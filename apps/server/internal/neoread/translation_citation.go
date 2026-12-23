@@ -51,40 +51,52 @@ func (p translationParagraph) restoreCitations(sentences []TranslationSentence) 
 	if len(p.citations) == 0 && strings.Contains(p.Source, "[[cite:") {
 		return true // literal document text
 	}
-	refs := p.citations
-	var prior strings.Builder
-	for i := range sentences {
-		s := &sentences[i]
+	// Keep both the markers and generated KaTeX commands out of the word
+	// count. In particular, every restored reference introduces a "text".
+	var prose strings.Builder
+	type position struct{ sentence, source, target int }
+	positions := make([]position, 0, len(p.citations))
+	for i, s := range sentences {
+		source, target := s.Source, s.Target
 		for {
-			a, b := strings.Index(s.Source, "[[cite:"), strings.Index(s.Target, "[[cite:")
+			a, b := strings.Index(source, "[[cite:"), strings.Index(target, "[[cite:")
 			if a < 0 && b < 0 {
 				break
 			}
-			if a < 0 || b < 0 || len(refs) == 0 {
+			if a < 0 || b < 0 || len(positions) == len(p.citations) {
 				return false
 			}
-			ref := refs[0]
-			prefix := strings.TrimSpace(s.Source[:a])
-			if !strings.HasSuffix(prefix, ref.anchor) || strings.Count(prior.String(), ref.anchor)+strings.Count(prefix, ref.anchor) != ref.occurrence {
+			ref := p.citations[len(positions)]
+			prose.WriteString(source[:a])
+			if !strings.HasSuffix(strings.TrimSpace(source[:a]), ref.anchor) || strings.Count(prose.String(), ref.anchor) != ref.occurrence ||
+				!strings.HasPrefix(source[a:], ref.marker) || !strings.HasPrefix(target[b:], ref.marker) {
 				return false
 			}
-			if !ref.restore(&s.Source, a) || !ref.restore(&s.Target, b) {
-				return false
-			}
-			refs = refs[1:]
+			positions = append(positions, position{i, len(s.Source) - len(source) + a, len(s.Target) - len(target) + b})
+			source, target = source[a+len(ref.marker):], target[b+len(ref.marker):]
 		}
-		if len(refs) > 0 {
-			prior.WriteString(s.Source)
-			prior.WriteByte(' ')
+		if len(positions) < len(p.citations) {
+			prose.WriteString(source)
+			prose.WriteByte(' ')
 		}
 	}
-	return len(refs) == 0
+	if len(positions) != len(p.citations) {
+		return false
+	}
+	// Restore from right to left so the original byte offsets stay valid.
+	for i := len(positions) - 1; i >= 0; i-- {
+		pos, ref := positions[i], p.citations[i]
+		s := &sentences[pos.sentence]
+		if !ref.restore(&s.Source, pos.source) || !ref.restore(&s.Target, pos.target) {
+			return false
+		}
+	}
+	return true
 }
 
 func (ref pdfCitation) restore(text *string, at int) bool {
-	before := (*text)[:at]
-	after, ok := strings.CutPrefix((*text)[at:], ref.marker)
-	if !ok || strings.TrimSpace(before) == "" || strings.Count(before, "$")%2 != strings.Count(before, `\$`)%2 {
+	before, after := (*text)[:at], (*text)[at+len(ref.marker):]
+	if strings.TrimSpace(before) == "" || strings.Count(before, "$")%2 != strings.Count(before, `\$`)%2 {
 		return false
 	}
 	// Adjacent inline math must not form a display-math delimiter.
