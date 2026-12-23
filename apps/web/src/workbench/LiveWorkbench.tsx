@@ -58,6 +58,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@neoread/ui/components/dropdown-menu";
 import { toast } from "sonner";
@@ -132,7 +133,7 @@ const MessageMarkdown = lazy(() =>
 );
 
 type View =
-  | { kind: "new"; workspaceKey: string; draftActive: boolean }
+  | { kind: "new"; workspaceKey: string; draftActive: boolean; draftId?: string }
   | { kind: "schedules"; id?: string; runId?: string; creating?: true }
   | { kind: "artifacts"; id?: string }
   | { kind: "thread"; id: string; target?: WorkbenchThreadTarget };
@@ -153,11 +154,11 @@ type Confirmation = {
 };
 const defaultWorkspaceKey = "";
 const unregisteredAutomationWorkspace = "__unregistered_workspace__";
-const newTask: View = {
+const newTask = {
   kind: "new",
   workspaceKey: defaultWorkspaceKey,
   draftActive: false,
-};
+} satisfies View;
 
 function workspaceKey(directory?: string, defaultDirectory?: string) {
   return directory && directory !== defaultDirectory
@@ -280,7 +281,7 @@ export function LiveWorkbench({
   const current =
     view.kind === "thread"
       ? sessions.find((s) => s.id === view.id)
-      : view.kind === "new"
+      : view.kind === "new" && !view.draftId
         ? sessions.find(
             (s) =>
               s.title === "新会话" &&
@@ -410,8 +411,27 @@ export function LiveWorkbench({
     view.kind === "new"
       ? view.workspaceKey
       : workspaceKey(current?.workDirectory, defaultWorkspace?.directory);
+  const draftId = view.kind === "new" ? view.draftId : undefined;
   const draftKey =
-    view.kind === "thread" ? view.id : `new:${selectedWorkspace}`;
+    view.kind === "thread" ? view.id : draftId ?? `new:${selectedWorkspace}`;
+  const requestedDraft = useStore(composerStore, (state) => state.requestedDraft);
+  const homeRef = useRef<HTMLDivElement>(null);
+  const followDraft = useEffectEvent((id: string) => {
+    composerStore.setState({ requestedDraft: undefined });
+    setView({ ...newTask, draftActive: true, draftId: id });
+  });
+  useEffect(() => {
+    if (active && !compact && requestedDraft) followDraft(requestedDraft);
+  }, [active, compact, requestedDraft]);
+  useEffect(() => {
+    if (!active || !draftId || loadError) return;
+    const frame = requestAnimationFrame(() => {
+      const input = homeRef.current?.querySelector("textarea");
+      input?.focus();
+      input?.setSelectionRange(input.value.length, input.value.length);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [active, draftId, loadError]);
   const draft =
     useStore(composerStore, (state) => state.drafts[draftKey]) ??
     (view.kind === "thread" ? sessionDraft(chat) : defaultDraft);
@@ -1022,7 +1042,7 @@ export function LiveWorkbench({
           </section>
         ) : view.kind === "new" ? (
           <section className="workbench-island" aria-label={t("新任务")} {...fileInput.drop}>
-            <div className="workbench-new">
+            <div className="workbench-new" ref={homeRef}>
               <header className="workbench-greeting">
                 <WorkbenchLogo className="workbench-greeting-logo" />
                 <h1>{t("今天我们来做点什么？")}</h1>
@@ -1036,6 +1056,15 @@ export function LiveWorkbench({
                   onChange={startNew}
                   onAdd={() => void addWorkspace()}
                 />
+                {!compact && selectedWorkspace === defaultWorkspaceKey && (
+                  <OtherDrafts
+                    store={composerStore}
+                    current={draftKey}
+                    onSelect={(id) =>
+                      setView({ ...newTask, draftActive: true, draftId: id })
+                    }
+                  />
+                )}
                 <div className="ml-auto min-w-0">
                   <ModelSelector disabled={busy} onSettings={onSettings} />
                 </div>
@@ -1364,6 +1393,36 @@ export function LiveWorkbench({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+function OtherDrafts({ store, current, onSelect }: {
+  store: WorkbenchComposerStore;
+  current: string;
+  onSelect: (id?: string) => void;
+}) {
+  const drafts = useStore(store, (state) => state.drafts);
+  const others = Object.entries(drafts).filter(([key, draft]) =>
+    key !== current && (key === "new:" || key.startsWith("draft:")) &&
+    (draft?.prompt || draft?.files?.length || draft?.documentIds.length),
+  );
+  if (!others.length) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="sm" />}>
+        {t("其他草稿")}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="workbench-action-menu">
+        {others.map(([key, draft]) => (
+          <DropdownMenuItem
+            key={key}
+            onClick={() => onSelect(key === "new:" ? undefined : key)}
+          >
+            <span className="truncate">{draft?.prompt.trim() || t("新会话")}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
