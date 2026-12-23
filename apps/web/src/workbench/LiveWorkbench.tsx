@@ -35,6 +35,7 @@ import type {
   WorkbenchAutomationInput,
   WorkbenchAutomationRun,
   WorkbenchFolderPlan,
+  WorkPermission,
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
@@ -81,6 +82,7 @@ import {
 import type { ChatSnapshot } from "../chat/chat-session";
 import { getChatSession } from "../chat/session-registry";
 import { webSearchEnabled } from "../chat/web-search";
+import { WorkspaceTrustDialog } from "../chat/WorkspacePermissionPicker";
 import { SidebarAppActions } from "../SidebarAppActions";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
 import {
@@ -622,7 +624,20 @@ export function LiveWorkbench({
       composerStore.setState({ preparing: false });
     }
   };
-  const prepareSession = async () => {
+  // An existing session keeps its stored choice. A new draft is not a grant:
+  // only an explicit send can request trust for its actual workspace.
+  const draftPermission = view.kind === "new" && !current
+    ? draft.workPermission ?? "workspace-native"
+    : undefined;
+  const [trust, setTrust] = useState<{
+    view: View;
+    draft: WorkbenchDraft;
+    provider: string;
+    library: LibraryMode;
+    permission: WorkPermission;
+    directory: string;
+  }>();
+  const prepareSession = async (trustedDirectory?: string) => {
     if (current) return current;
     const chosen = workspaces.find(
       (workspace) => workspace.directory === selectedWorkspace,
@@ -637,11 +652,26 @@ export function LiveWorkbench({
         (error: unknown) => toast.error(errorMessage(error)),
       );
     }
-    remember(created);
-    return created;
+    if (!created.workDirectory)
+      throw new Error(t("工作区已不可用，请选择其他工作区。"));
+    if (!draftPermission || draftPermission === "read-only") {
+      remember(created);
+      return created;
+    }
+    if (draftPermission !== "workspace-write" && created.workDirectory !== trustedDirectory)
+      throw new Error(t("工作区或权限已变化，请重新确认。"));
+    const updated = await api.updateChatSession("", created.id, {
+      workPermission: draftPermission,
+      trustedDirectory,
+    });
+    if (updated.id !== created.id || updated.workPermission !== draftPermission ||
+        updated.workDirectory !== created.workDirectory)
+      throw new Error(t("工作区或权限已变化，请重新确认。"));
+    remember(updated);
+    return updated;
   };
   const fileInput = chatFileInput(draft.files ?? [], files => changeDraft({ ...draft, files }), busy);
-  const send = () => {
+  const send = (trustedDirectory?: string) => {
     if (!canSend) return;
     if (
       draft.documentIds.some(
@@ -656,8 +686,15 @@ export function LiveWorkbench({
       return;
     }
     void withPreparation(async () => {
+      if (!trustedDirectory && (draftPermission === "workspace-native" || draftPermission === "full-access")) {
+        const directory = selectedWorkspace || defaultWorkspace?.directory ||
+          (await api.defaultChatWorkDirectory()).directory;
+        if (!directory) throw new Error(t("工作区已不可用，请选择其他工作区。"));
+        setTrust({ view, draft, provider, library, permission: draftPermission, directory });
+        return;
+      }
       const uploads = await prepareChatFiles(draft.files ?? []);
-      const record = await prepareSession();
+      const record = await prepareSession(trustedDirectory);
       const controller = getChatSession("", record.id);
       controller.activate();
       if (!controller.getSnapshot().loaded) await controller.load();
@@ -863,7 +900,8 @@ export function LiveWorkbench({
       placeholder={placeholder}
       canSend={canSend}
       busy={busy}
-      onSend={send}
+      draftPermission={draftPermission}
+      onSend={() => send()}
       onSendInstruction={
         !scheduledRun &&
         !instructionPending &&
@@ -950,6 +988,20 @@ export function LiveWorkbench({
     <div
       className={`workbench live-workbench global-workbench${compact ? " workbench-compact" : ""}`}
     >
+      {active && trust && trust.view === view && trust.draft === draft && trust.library === library &&
+        trust.provider === provider && trust.permission === draftPermission && (
+          <WorkspaceTrustDialog
+            sending
+            permission={trust.permission}
+            directory={trust.directory}
+            disabled={!canSend}
+            onCancel={() => setTrust(undefined)}
+            onConfirm={() => {
+              setTrust(undefined);
+              send(trust.directory);
+            }}
+          />
+        )}
       {!compact && <WorkbenchSidebar
         active={active}
         groups={groups}

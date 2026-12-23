@@ -23,6 +23,8 @@ import { WorkspacePermissionPicker } from "../chat/WorkspacePermissionPicker";
 import { pickedStyle } from "../picked";
 
 export interface WorkbenchDraft {
+  /** A selection only. Never persist trust in a draft. */
+  workPermission?: WorkPermission;
   files?: ChatFile[];
   prompt: string;
   documentIds: string[];
@@ -81,6 +83,7 @@ export function WorkbenchComposer({
   onSendInstruction,
   onCancel,
   workSession,
+  draftPermission,
   onPermissionChange,
   onSettings,
   placeholder,
@@ -97,6 +100,7 @@ export function WorkbenchComposer({
   onSend: () => void;
   onSendInstruction?: () => void;
   onCancel?: () => void;
+  draftPermission?: WorkPermission;
   workSession?: DocumentChatSession;
   onPermissionChange?: (value: WorkPermission, trustedDirectory?: string) => void;
   onSettings: () => void;
@@ -358,6 +362,15 @@ export function WorkbenchComposer({
               )}
             </PopoverContent>
           </Popover>
+          {draftPermission && (
+            <WorkspacePermissionPicker
+              draft
+              value={draftPermission}
+              directory=""
+              disabled={busy}
+              onChange={(workPermission) => onChange({ ...draft, workPermission })}
+            />
+          )}
           {workSession?.workDirectory && onPermissionChange && (
             <WorkspacePermissionPicker
               key={`${workSession.id}:${workSession.workDirectory}`}

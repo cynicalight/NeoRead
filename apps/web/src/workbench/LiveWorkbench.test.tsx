@@ -41,6 +41,7 @@ vi.mock("@neoread/api", async (importOriginal) => {
       steerChatRun: vi.fn(),
       sessionMessages: vi.fn(),
       chatWorkspaces: vi.fn(async () => []),
+      defaultChatWorkDirectory: vi.fn(),
       chooseChatWorkDirectory: vi.fn(),
       registerChatWorkspace: vi.fn(),
       renameChatWorkspace: vi.fn(),
@@ -242,6 +243,7 @@ function workbenchScenario(scenario: "create" | "report" | "resave" | "sidebar" 
   vi.mocked(api.updateChatSession).mockImplementation(
     async (_id, sessionId, patch) => updateCatalogSession(sessionId, (current) => ({
       ...current,
+      workPermission: patch.workPermission ?? current.workPermission,
       pinned: patch.pinned ?? current.pinned,
       archived: patch.archived ?? current.archived,
     })),
@@ -556,6 +558,77 @@ it("acknowledges only visible saved turns after sidebar scroll and a historical 
   expect(host.querySelector('button[title="third"]')).not.toBeNull();
 });
 
+it("resolves the default directory only on send, keeps a denied draft, and sends read-only without a grant", async () => {
+  const { mount, click, send, composerInput, button } = workbenchScenario("create");
+  vi.mocked(api.chatWorkspaces).mockResolvedValue([]);
+  vi.mocked(api.defaultChatWorkDirectory).mockResolvedValue({ directory: "/tmp/default-workspace" });
+  await mount();
+  const native = "工作区权限，当前为工作区内修改（同完全权限）";
+  expect(button(native)?.textContent).toContain("工作区内修改");
+  expect(api.defaultChatWorkDirectory).not.toHaveBeenCalled();
+  await send("保留这条草稿");
+  const dialog = document.querySelector('[role="alertdialog"]');
+  expect(dialog?.textContent).toContain("/tmp/default-workspace");
+  expect(dialog?.textContent).toContain("工作区外的文件");
+  await click("取消");
+  expect(api.createChatSession).not.toHaveBeenCalled();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  expect(composerInput().value).toBe("保留这条草稿");
+  await click(native);
+  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+    .find((option) => option.textContent === "仅可查看")!;
+  await act(async () => item.click());
+  expect(button("工作区权限，当前为仅可查看")).toBeDefined();
+  expect(api.updateChatSession).not.toHaveBeenCalled();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  await click("发送");
+  expect(api.startChatRun).toHaveBeenCalledWith("", expect.any(String), expect.objectContaining({ prompt: "保留这条草稿" }));
+  expect(api.updateChatSession).not.toHaveBeenCalled();
+});
+
+it("does not send or grant access when a workspace is missing or changes after confirmation", async () => {
+  const { mount, click, send, composerInput } = workbenchScenario("create");
+  vi.mocked(api.chatWorkspaces).mockResolvedValue([]);
+  vi.mocked(api.defaultChatWorkDirectory)
+    .mockRejectedValueOnce(new Error("默认工作区不可用"))
+    .mockResolvedValueOnce({ directory: "/tmp/old" });
+  await mount();
+  await send("检查文件");
+  expect(toast.error).toHaveBeenCalledWith("默认工作区不可用");
+  expect(api.createChatSession).not.toHaveBeenCalled();
+  await click("发送");
+  await click("信任并发送");
+  expect(toast.error).toHaveBeenCalledWith("工作区或权限已变化，请重新确认。");
+  expect(api.updateChatSession).not.toHaveBeenCalled();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  expect(composerInput().value).toBe("检查文件");
+});
+
+it("keeps the first turn local if the created session has no workspace", async () => {
+  const { mount, click, send, composerInput } = workbenchScenario("create");
+  vi.mocked(api.createChatSession).mockResolvedValueOnce({
+    id: "unassigned", documentId: "", title: "新会话", provider: "api",
+    createdAt: "", updatedAt: "", workPermission: "read-only",
+  });
+  await mount();
+  await send("检查论文");
+  await click("信任并发送");
+  expect(toast.error).toHaveBeenCalledWith("工作区已不可用，请选择其他工作区。");
+  expect(api.updateChatSession).not.toHaveBeenCalled();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  expect(composerInput().value).toBe("检查论文");
+});
+it("preserves the prompt if the first-turn permission update fails", async () => {
+  const { mount, send, click, composerInput } = workbenchScenario("create");
+  vi.mocked(api.updateChatSession).mockRejectedValueOnce(new Error("权限未保存"));
+  await mount();
+  await send("检查工作区");
+  await click("信任并发送");
+  expect(toast.error).toHaveBeenCalledWith("权限未保存");
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  expect(composerInput().value).toBe("检查工作区");
+});
+
 it("registers a workspace independently and sends a global task in its group", async () => {
   const { host, button, click, clickMenuItem, activeDraftRow, send, openSettings, openAbout, sessionId, mount } = workbenchScenario("create");
   await mount();
@@ -602,6 +675,15 @@ it("registers a workspace independently and sends a global task in its group", a
   expect(button("research")?.getAttribute("aria-current")).toBe("location");
   expect(activeDraftRow()).toBeDefined();
   await send("查看工作区");
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("/tmp/research");
+  expect(api.updateChatSession).not.toHaveBeenCalled();
+  expect(api.startChatRun).not.toHaveBeenCalled();
+  await click("信任并发送");
+  expect(api.updateChatSession).toHaveBeenCalledExactlyOnceWith("", sessionId, {
+    workPermission: "workspace-native",
+    trustedDirectory: "/tmp/research",
+  });
+  expect(api.updateChatSession).toHaveBeenCalledBefore(vi.mocked(api.startChatRun));
   expect(api.createChatSession).toHaveBeenCalledExactlyOnceWith(
     "",
     "api",

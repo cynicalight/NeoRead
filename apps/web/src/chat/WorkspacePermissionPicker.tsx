@@ -30,12 +30,14 @@ type PermissionOption = {
 export function WorkspacePermissionPicker({
   value,
   directory,
+  draft = false,
   disabled,
   ariaPrefix,
   onChange,
 }: {
   value?: WorkPermission;
   directory: string;
+  draft?: boolean;
   disabled: boolean;
   ariaPrefix?: string;
   onChange: (value: WorkPermission, trustedDirectory?: string) => void;
@@ -66,8 +68,12 @@ export function WorkspacePermissionPicker({
             <Button
               type="button"
               variant="ghost"
-              size="icon-xs"
-              className="size-7 shrink-0 text-muted-foreground hover:text-foreground"
+              size={draft ? "sm" : "icon-xs"}
+              className={
+                draft
+                  ? "h-7 max-w-[calc(100cqw-7rem)] px-1.5 text-muted-foreground hover:text-foreground"
+                  : "size-7 shrink-0 text-muted-foreground hover:text-foreground"
+              }
               aria-label={t("{{prefix}}，当前为{{permission}}", {
                 prefix: ariaPrefix ?? t("工作区权限"),
                 permission: permission.label,
@@ -78,6 +84,7 @@ export function WorkspacePermissionPicker({
           }
         >
           <PermissionIcon className="size-4" />
+          {draft && <span className="truncate">{permission.label}</span>}
         </DropdownMenuTrigger>
         <DropdownMenuContent side="top" align="end" className="min-w-40">
           <DropdownMenuRadioGroup
@@ -85,14 +92,12 @@ export function WorkspacePermissionPicker({
             onValueChange={(next) => {
               const selected = options.find((option) => option.value === next);
               if (!selected || disabled || next === permission.value) return;
-              switch (selected.value) {
-                case "workspace-native":
-                case "full-access":
-                  setApproval(selected);
-                  break;
-                default:
-                  onChange(selected.value);
-              }
+              if (
+                !draft &&
+                (next === "workspace-native" || next === "full-access")
+              )
+                setApproval(selected);
+              else onChange(selected.value);
             }}
           >
             {options.map(({ value, label, icon: Icon }) => (
@@ -104,47 +109,68 @@ export function WorkspacePermissionPicker({
           </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      <AlertDialog
-        open={approval !== null}
-        onOpenChange={(open) => {
-          if (!open) setApproval(null);
+      <WorkspaceTrustDialog
+        permission={approval?.value}
+        directory={directory}
+        disabled={disabled}
+        onCancel={() => setApproval(null)}
+        onConfirm={() => {
+          if (approval && !disabled) onChange(approval.value, directory);
+          setApproval(null);
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("信任此工作区并授予完全权限？")}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              <span className="mb-2 block max-h-28 overflow-auto break-all">
-                {directory}
-              </span>
-              {approval?.value === "workspace-native" && (
-                <span className="mb-2 block">
-                  {t(
-                    "「工作区内修改」和「完全权限」拥有相同能力。工作区只是默认操作目录，不提供隔离。",
-                  )}
-                </span>
-              )}
-              {t(
-                "Agent、扩展和 MCP 可使用当前系统用户的权限运行本机命令、联网、读写工作区外的文件。此会话不会逐次请求确认。",
-              )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("取消")}</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={disabled}
-              onClick={() => {
-                if (approval && !disabled) onChange(approval.value, directory);
-                setApproval(null);
-              }}
-            >
-              {t("信任此工作区")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      />
     </>
+  );
+}
+
+export function WorkspaceTrustDialog({
+  permission,
+  directory,
+  disabled,
+  sending,
+  onCancel,
+  onConfirm,
+}: {
+  permission?: WorkPermission;
+  directory: string;
+  disabled: boolean;
+  sending?: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <AlertDialog
+      open={!!permission}
+      onOpenChange={(open) => !open && onCancel()}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {t("信任此工作区并授予完全权限？")}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            <span className="mb-2 block max-h-28 overflow-auto break-all">
+              {directory}
+            </span>
+            {permission === "workspace-native" && (
+              <span className="mb-2 block">
+                {t(
+                  "「工作区内修改」和「完全权限」拥有相同能力。工作区只是默认操作目录，不提供隔离。",
+                )}
+              </span>
+            )}
+            {t(
+              "Agent、扩展和 MCP 可使用当前系统用户的权限运行本机命令、联网、读写工作区外的文件。此会话不会逐次请求确认。",
+            )}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t("取消")}</AlertDialogCancel>
+          <AlertDialogAction disabled={disabled} onClick={onConfirm}>
+            {sending ? t("信任并发送") : t("信任此工作区")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }
