@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"os"
 	"path/filepath"
@@ -149,7 +150,7 @@ func (s *Server) agentQuestion(ctx context.Context, turn *agentTurn, o AgentOpti
 			if !bytes.HasPrefix(data, []byte("%PDF-")) {
 				return nil, errors.New("附件不是 PDF")
 			}
-			data, err = extractAttachmentPDF(ctx, bytes.NewReader(data))
+			data, err = s.extractAttachmentPDF(ctx, "", bytes.NewReader(data))
 			if err != nil {
 				return nil, err
 			}
@@ -169,25 +170,60 @@ func (s *Server) agentQuestion(ctx context.Context, turn *agentTurn, o AgentOpti
 }
 
 // CLI and desktop pass only bytes from an already authorized file descriptor.
-func extractAttachmentPDF(ctx context.Context, input io.Reader) ([]byte, error) {
+func (s *Server) extractAttachmentPDF(ctx context.Context, runID string, input io.Reader) ([]byte, error) {
+	started := time.Now()
+	fields := []any{"requestId", requestID(ctx), "runId", runID, "taskId", id()}
+	s.diagnosticEvent(slog.LevelInfo, "chat.attachment_pdf.start", fields...)
+	reason := ""
+	defer func() {
+		status, level := "success", slog.LevelInfo
+		switch reason {
+		case "":
+		case "cancelled":
+			status = "cancelled"
+		default:
+			status, level = "failed", slog.LevelError
+		}
+		s.diagnosticEvent(level, "chat.attachment_pdf.finish", append(fields,
+			"status", status, "reasonCode", reason, "durationMs", time.Since(started).Milliseconds())...)
+	}()
 	node, extractor := os.Getenv("NEOREAD_NODE"), os.Getenv("NEOREAD_AGENT_PDF")
 	if worker := os.Getenv("NEOREAD_PROCESSOR"); extractor == "" && worker != "" {
 		extractor = filepath.Join(filepath.Dir(worker), "agent-pdf.mjs")
 	}
 	if !filepath.IsAbs(node) || !filepath.IsAbs(extractor) || filepath.Base(extractor) != "agent-pdf.mjs" {
+		reason = "extractor_unavailable"
 		return nil, errors.New("PDF 附件提取器不可用")
+	}
+	if info, err := os.Stat(extractor); err != nil || !info.Mode().IsRegular() {
+		reason = "start_failed"
+		return nil, errors.New("无法启动 PDF 附件提取器")
 	}
 	child, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	cmd := runtimeenv.CommandContext(child, node, extractor)
 	cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1")
 	cmd.Stdin = input
+	cmd.Stderr = io.Discard
 	cmd.WaitDelay = 3 * time.Second
 	data, err := cmd.Output()
-	if err != nil || len(data) > chatContextBytes {
+	// Context termination can surface as an exit error or a failed start.
+	// Never record the command, raw error, stderr or document data.
+	switch {
+	case child.Err() == context.DeadlineExceeded:
+		reason = "timeout"
+		return nil, errors.New("提取 PDF 附件正文超时")
+	case child.Err() == context.Canceled:
+		reason = "cancelled"
+		return nil, context.Canceled
+	case err != nil && cmd.Process == nil:
+		reason = "start_failed"
+		return nil, errors.New("无法启动 PDF 附件提取器")
+	case err != nil || len(data) > chatContextBytes:
+		reason = "parse_failed"
 		return nil, errors.New("无法提取 PDF 附件正文，请检查文件、加密或文字大小限制（256000 字节）")
-	}
-	if len(bytes.TrimSpace(data)) == 0 {
+	case len(bytes.TrimSpace(data)) == 0:
+		reason = "no_text"
 		return nil, errors.New("PDF 附件没有可读取的文字层，请先 OCR")
 	}
 	return data, nil

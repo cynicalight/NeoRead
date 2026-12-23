@@ -63,7 +63,7 @@ func (c *chatInput) readWorkspaceAttachment(ctx context.Context, in workspaceFil
 		if a.Size > maxInput {
 			return nil, errors.New("PDF 附件超过 16 MiB")
 		}
-		data, err := extractAttachmentPDF(ctx, io.LimitReader(f, maxInput))
+		data, err := c.server.extractAttachmentPDF(ctx, c.piRunID, io.LimitReader(f, maxInput))
 		if err != nil {
 			return nil, err
 		}
