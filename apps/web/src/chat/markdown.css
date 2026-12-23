@@ -84,6 +84,7 @@
   overflow-x: auto;
   padding: 0.75em;
 }
+.mermaid-diagram img,
 .mermaid-diagram svg {
   display: block;
   max-width: none;

@@ -9,6 +9,17 @@ import (
 	"testing"
 )
 
+func TestDiagramInstructions(t *testing.T) {
+	for _, system := range []string{readerSystemPrompt, apiDocumentInstructions(false, false), apiDocumentInstructions(true, false), apiDocumentInstructions(true, true)} {
+		if strings.Count(system, "Mermaid can't draw it (layout, mockup, geometry)? You SHOULD draw it in a svg block; it renders inline as an image.") != 1 {
+			t.Error("missing or duplicated SVG guidance")
+		}
+	}
+	if strings.Contains(translationSystemPrompt, "svg block") {
+		t.Error("diagram instructions leaked into translation")
+	}
+}
+
 // Inspect instructions at the provider boundary, for text and image requests.
 func TestAPISystemPrompt(t *testing.T) {
 	for _, vision := range []bool{false, true} {

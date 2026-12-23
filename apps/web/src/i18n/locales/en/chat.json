@@ -196,6 +196,8 @@
   "查看图表": "Show diagram",
   "查看代码": "Show code",
   "Mermaid 图表": "Mermaid diagram",
+  "SVG 图表": "SVG diagram",
+  "下载 SVG": "Download SVG",
   "图表过大，已显示源码": "Diagram is too large, showing source",
   "图表无法渲染，已显示源码": "Couldn't render diagram, showing source",
   "缩小": "Zoom out",
