@@ -305,7 +305,10 @@ export function EPUBReadingView({
     blocks,
     translations,
     annotations,
-    theme.linkTranslationAnnotations !== false,
+    {
+      linked: theme.linkTranslationAnnotations !== false,
+      syncAnnotations: theme.syncTranslationAnnotations,
+    },
     mode,
     events,
   );

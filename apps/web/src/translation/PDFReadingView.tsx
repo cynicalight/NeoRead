@@ -356,7 +356,10 @@ export function PDFReadingView({
     blocks,
     translations,
     annotations,
-    !sourceOnly && theme.linkTranslationAnnotations !== false,
+    {
+      linked: !sourceOnly && theme.linkTranslationAnnotations !== false,
+      syncAnnotations: theme.syncTranslationAnnotations,
+    },
     mode,
     events,
     searchQuery,

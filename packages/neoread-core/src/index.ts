@@ -489,7 +489,10 @@ export interface ReaderTheme {
   showAgentTokenUsage?: boolean;
   /** "sans-serif", "serif" or an installed font family name. */
   translationFontFamily?: string;
+  /** Show the matching sentence on hover. */
   linkTranslationAnnotations?: boolean;
+  /** Project annotations onto the matching sentence in parallel mode. */
+  syncTranslationAnnotations?: boolean;
   /** The active reading mode uses a reflowed text column. */
   textReflow?: boolean;
   /** Show only reflowed source text in PDF original mode. */
@@ -593,6 +596,7 @@ export const defaultTheme: ReaderTheme = {
   translationFontFamily: "serif",
   translationFontWeight: "bold",
   linkTranslationAnnotations: true,
+  syncTranslationAnnotations: true,
   textReflow: false,
   sourceReflow: false,
   readingModeIconsOnly: true,
