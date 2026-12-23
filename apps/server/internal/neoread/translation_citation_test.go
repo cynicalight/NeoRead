@@ -57,6 +57,25 @@ func TestPDFCitationCountsOnlyOriginalWords(t *testing.T) {
 	}
 }
 
+func TestPDFCitationAfterInlineMath(t *testing.T) {
+	p := translationParagraph{BlockID: "p1-b1", Prompt: "The text covers mm^{2}. We read text^{10} today. We read text tomorrow."}
+	p.protectCitations()
+	mark := p.citations[0].marker
+	pairs := []TranslationSentence{
+		{Source: `The text covers $\text{mm}^{2}$.`, Target: `正文包含 $\text{mm}^{2}$。`},
+		{Source: "We read text" + mark + " today.", Target: "今天阅读文本" + mark + "。"},
+		{Source: "We read text tomorrow.", Target: "明天阅读文本。"},
+	}
+	if !p.restoreCitations(pairs) || pairs[0].Source != `The text covers $\text{mm}^{2}$.` || pairs[1].Target != `今天阅读文本$^{\text{10}}$。` {
+		t.Fatal(pairs)
+	}
+	pairs[1] = TranslationSentence{Source: "We read text today.", Target: "今天阅读文本。"}
+	pairs[2] = TranslationSentence{Source: "We read text" + mark + " tomorrow.", Target: "明天阅读文本" + mark + "。"}
+	if p.restoreCitations(pairs) {
+		t.Fatal("accepted citation moved past a repeated word")
+	}
+}
+
 func TestPDFCitationAfterHyphenRepair(t *testing.T) {
 	p := translationParagraph{BlockID: "p1-b1", Prompt: "We wrote a sum- mary. The summary^{10} is revised. The summary is final."}
 	p.protectCitations()

@@ -12,15 +12,20 @@ type pdfCitation struct {
 }
 
 var (
-	citationScript = regexp.MustCompile(`\b([A-Za-z]+[.,;:!?]?)\^\{([1-9][0-9]{0,3}(?:[,–-][1-9][0-9]{0,3})*)\}`)
-	proseBefore    = regexp.MustCompile(`[A-Za-z]{2,}\s+$`)
-	proseAfter     = regexp.MustCompile(`^\s+[A-Za-z]{2,}\b`)
+	citationScript     = regexp.MustCompile(`\b([A-Za-z]+[.,;:!?]?)\^\{([1-9][0-9]{0,3}(?:[,–-][1-9][0-9]{0,3})*)\}`)
+	proseBefore        = regexp.MustCompile(`[A-Za-z]{2,}\s+$`)
+	proseAfter         = regexp.MustCompile(`^\s+[A-Za-z]{2,}\b`)
+	citationFormatting = regexp.MustCompile(`-\s+|\\[A-Za-z]+`)
 )
 
-// PDF lines can split a word as "sum- mary". Count it the same way after
-// model repair, without changing the source or any marker byte offsets.
+// Count words consistently across PDF line breaks and restored formulas.
+// Ignore command names like \text but keep their arguments and byte offsets
+// in the original sentence untouched.
 func citationOccurrences(text, anchor string) int {
-	return strings.Count(strings.ReplaceAll(text, "- ", ""), anchor)
+	if strings.ContainsAny(text, `-\`) {
+		text = citationFormatting.ReplaceAllString(text, "")
+	}
+	return strings.Count(text, anchor)
 }
 
 // Only the model-facing copy has layout information. Keep the extracted text
