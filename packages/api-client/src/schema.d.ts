@@ -8419,6 +8419,8 @@ export interface components {
             model: string;
             key?: string;
             hasKey: boolean;
+            /** @description The user confirmed the non-loopback http:// endpoint is trusted. */
+            allowInsecureHTTP?: boolean;
         };
         APIProfile: {
             id: string;
@@ -8428,6 +8430,8 @@ export interface components {
             url: string;
             key?: string;
             hasKey: boolean;
+            /** @description The user confirmed the non-loopback http:// endpoint is trusted. */
+            allowInsecureHTTP?: boolean;
         };
         AgentModel: {
             /** @description Provider-reported context capacity; omitted when unavailable */

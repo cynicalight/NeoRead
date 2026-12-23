@@ -1046,6 +1046,8 @@ export interface APIConnection {
   model: string;
   key?: string;
   hasKey: boolean;
+  /** Explicit confirmation that a non-loopback http:// endpoint is trusted. */
+  allowInsecureHTTP?: boolean;
 }
 export interface APIProfile extends Omit<APIConnection, "model"> {
   id: string;

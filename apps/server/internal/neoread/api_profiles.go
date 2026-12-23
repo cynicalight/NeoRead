@@ -14,14 +14,16 @@ type APIProfile struct {
 	URL      string `json:"url"`
 	Key      string `json:"key,omitempty"`
 	HasKey   bool   `json:"hasKey"`
+	// AllowInsecureHTTP mirrors APIConnection.AllowInsecureHTTP.
+	AllowInsecureHTTP bool `json:"allowInsecureHTTP,omitempty"`
 }
 
 func (p APIProfile) connection() APIConnection {
-	return APIConnection{Protocol: p.Protocol, URL: p.URL, Key: p.Key, HasKey: p.HasKey}
+	return APIConnection{Protocol: p.Protocol, URL: p.URL, Key: p.Key, HasKey: p.HasKey, AllowInsecureHTTP: p.AllowInsecureHTTP}
 }
 
 func apiProfileFromConnection(id, name string, c APIConnection) APIProfile {
-	return APIProfile{ID: id, Name: name, URL: c.URL, Protocol: c.Protocol, Key: c.Key}
+	return APIProfile{ID: id, Name: name, URL: c.URL, Protocol: c.Protocol, Key: c.Key, AllowInsecureHTTP: c.AllowInsecureHTTP}
 }
 
 // Upgrade on read without writing secrets or changing existing check fingerprints.
@@ -41,6 +43,10 @@ func (c *AIConfig) migrateAPIProfile() {
 func mergeAPIConnection(c, old APIConnection) (APIConnection, error) {
 	c.URL = strings.TrimSpace(c.URL)
 	c.Key = strings.TrimSpace(c.Key)
+	// Consent applies only to the plain-HTTP address it was given for.
+	if !isInsecureHTTP(c.URL) {
+		c.AllowInsecureHTTP = false
+	}
 	// A legacy protocol is shown resolved in GET; retain the stored value
 	// when the user did not change it so that existing checks stay valid.
 	if (old.Protocol == "" || old.Protocol == "auto") && c.URL == old.URL && c.Protocol == resolveAPIEndpoint(old).Protocol {

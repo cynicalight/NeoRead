@@ -10186,6 +10186,11 @@
                   "model": { "type": "string" },
                   "key": { "type": "string", "writeOnly": true },
                   "hasKey": { "type": "boolean" },
+                  "allowInsecureHTTP":
+                    {
+                      "type": "boolean",
+                      "description": "The user confirmed the non-loopback http:// endpoint is trusted.",
+                    },
                 },
               "required": ["url", "model", "hasKey"],
             },
@@ -10204,6 +10209,11 @@
                   "url": { "type": "string" },
                   "key": { "type": "string", "writeOnly": true },
                   "hasKey": { "type": "boolean" },
+                  "allowInsecureHTTP":
+                    {
+                      "type": "boolean",
+                      "description": "The user confirmed the non-loopback http:// endpoint is trusted.",
+                    },
                 },
               "required": ["id", "name", "url", "hasKey"],
             },
