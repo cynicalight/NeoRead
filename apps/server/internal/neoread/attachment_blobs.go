@@ -87,15 +87,20 @@ func attachmentBlobPath(dir, hash string) (string, error) {
 }
 
 func (s *Store) openAttachmentBlob(hash string) (*os.File, error) {
-	dir, err := s.attachmentDirectory()
+	if !validAttachmentBlobHash(hash) {
+		return nil, os.ErrNotExist
+	}
+	root, err := os.OpenRoot(s.Root)
 	if err != nil {
 		return nil, err
 	}
-	path, err := attachmentBlobPath(dir, hash)
+	defer root.Close()
+	// Pin both the directory and the file while opening. Neither may be a link.
+	file, _, err := openWorkspaceArtifactPath(root, "attachments/"+hash)
 	if err != nil {
-		return nil, err
+		return nil, os.ErrNotExist
 	}
-	return os.Open(path)
+	return file, nil
 }
 
 func (s *Server) closeAttachmentBlob(f *os.File) {

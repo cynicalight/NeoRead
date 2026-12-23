@@ -60,24 +60,32 @@ func openScopedWorkspace(directory string) (*os.Root, error) {
 }
 
 type workspaceFileArgs struct {
-	Path    string  `json:"path"`
-	Query   string  `json:"query"`
-	Offset  int64   `json:"offset"`
-	Content *string `json:"content"`
-	OldText string  `json:"oldText"`
-	NewText *string `json:"newText"`
+	DocumentID   string  `json:"documentId"`
+	AttachmentID string  `json:"attachmentId"`
+	Path         string  `json:"path"`
+	Query        string  `json:"query"`
+	Offset       int64   `json:"offset"`
+	Content      *string `json:"content"`
+	OldText      string  `json:"oldText"`
+	NewText      *string `json:"newText"`
 }
 
-func runScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name string, args json.RawMessage) (any, error) {
+func (c *chatInput) runScopedWorkspaceTool(ctx context.Context, root *os.Root, vision bool, name string, args json.RawMessage) (any, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
-	}
-	if root == nil || (permission != workReadOnly && permission != workWorkspaceWrite) {
-		return nil, errors.New("当前会话没有受限工作区")
 	}
 	var in workspaceFileArgs
 	if strictToolArgumentsWithin(args, &in, workspaceToolArguments) != nil || in.Offset < 0 {
 		return nil, errors.New("工作区工具参数无效")
+	}
+	if in.DocumentID != "" || in.AttachmentID != "" {
+		if name != "workspace_read" || in.DocumentID == "" || in.AttachmentID == "" || in.Path != "" || in.Query != "" || in.Content != nil || in.OldText != "" || in.NewText != nil {
+			return nil, errors.New("请仅提供 documentId、attachmentId 和可选的 offset，不要传入路径")
+		}
+		return c.readWorkspaceAttachment(ctx, in, vision)
+	}
+	if root == nil || (c.WorkPermission != workReadOnly && c.WorkPermission != workWorkspaceWrite) {
+		return nil, errors.New("当前会话没有受限工作区")
 	}
 	if in.Path == "" && (name == "workspace_list" || name == "workspace_find") {
 		in.Path = "."
@@ -141,7 +149,7 @@ func runScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name
 		}
 		return result, nil
 	case "workspace_write", "workspace_edit":
-		if permission != workWorkspaceWrite {
+		if c.WorkPermission != workWorkspaceWrite {
 			return nil, errors.New("当前权限仅可查看")
 		}
 		content := in.Content
@@ -238,7 +246,7 @@ func replaceWorkspaceText(root *os.Root, path, content string) error {
 	return nil
 }
 
-func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, permission, name string, args json.RawMessage, callID string) ([]any, error) {
+func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, vision bool, name string, args json.RawMessage, callID string) ([]any, error) {
 	activity := ToolActivity{ID: callID, Kind: "tool", Tool: name, Title: name, Status: "running", Work: c.hostToolTrace(args)}
 	if err := c.recordTool(activity); err != nil {
 		return nil, err
@@ -247,7 +255,7 @@ func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, 
 	if writing {
 		c.server.workspaceWriteMu.Lock()
 	}
-	result, err := runScopedWorkspaceTool(ctx, root, permission, name, args)
+	result, err := c.runScopedWorkspaceTool(ctx, root, vision, name, args)
 	if writing {
 		c.server.workspaceWriteMu.Unlock()
 	}
@@ -278,5 +286,9 @@ func (c *chatInput) callScopedWorkspaceTool(ctx context.Context, root *os.Root, 
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return []any{map[string]string{"type": "text", "text": string(raw)}}, nil
+	content := []any{map[string]string{"type": "text", "text": string(raw)}}
+	if attachment, ok := result.(*workspaceAttachment); ok && len(attachment.png) > 0 {
+		content = append(content, piImage(attachment.png))
+	}
+	return content, nil
 }

@@ -35,14 +35,16 @@ func TestWorkToolTraceGoRequestsAndReload(t *testing.T) {
 		}),
 	}
 	editArgs := json.RawMessage(`{"path":"notes.txt","oldText":"draft","newText":"reviewed"}`)
-	if _, err = chat.callScopedWorkspaceTool(t.Context(), root, workWorkspaceWrite, "workspace_edit", editArgs, "run:edit"); err != nil {
+	chat.WorkPermission = workWorkspaceWrite
+	if _, err = chat.callScopedWorkspaceTool(t.Context(), root, false, "workspace_edit", editArgs, "run:edit"); err != nil {
 		t.Fatal(err)
 	}
 	content, err := os.ReadFile(filepath.Join(dir, "notes.txt"))
 	if err != nil || string(content) != "reviewed" {
 		t.Fatal(string(content), err)
 	}
-	if _, err = chat.callScopedWorkspaceTool(t.Context(), root, workReadOnly, "workspace_edit", editArgs, "run:blocked"); err != nil {
+	chat.WorkPermission = workReadOnly
+	if _, err = chat.callScopedWorkspaceTool(t.Context(), root, false, "workspace_edit", editArgs, "run:blocked"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = chat.callLibraryTool(t.Context(), "library_status", json.RawMessage(`{}`), "run:library"); err != nil {
@@ -53,7 +55,7 @@ func TestWorkToolTraceGoRequestsAndReload(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(t.Context())
 	stop()
-	if _, err = chat.callScopedWorkspaceTool(ctx, root, workReadOnly, "workspace_read", json.RawMessage(`{"path":"notes.txt"}`), "run:cancelled"); err != context.Canceled {
+	if _, err = chat.callScopedWorkspaceTool(ctx, root, false, "workspace_read", json.RawMessage(`{"path":"notes.txt"}`), "run:cancelled"); err != context.Canceled {
 		t.Fatal(err)
 	}
 	if len(events) != 10 || events[0].ID != "run:edit" || events[0].Work.Result != "" || events[1].Work.Diff != "-draft\n+reviewed" {

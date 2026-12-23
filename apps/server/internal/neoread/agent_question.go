@@ -149,17 +149,9 @@ func (s *Server) agentQuestion(ctx context.Context, turn *agentTurn, o AgentOpti
 			if !bytes.HasPrefix(data, []byte("%PDF-")) {
 				return nil, errors.New("附件不是 PDF")
 			}
-			node, extractor := os.Getenv("NEOREAD_NODE"), os.Getenv("NEOREAD_AGENT_PDF")
-			if !filepath.IsAbs(node) || !filepath.IsAbs(extractor) || filepath.Base(extractor) != "agent-pdf.mjs" {
-				return nil, errors.New("请从 agent:run 启动 PDF 附件提取器")
-			}
-			child, cancel := context.WithTimeout(ctx, 30*time.Second)
-			cmd := runtimeenv.CommandContext(child, node, extractor)
-			cmd.Stdin = bytes.NewReader(data)
-			data, err = cmd.Output()
-			cancel()
-			if err != nil || len(data) == 0 {
-				return nil, errors.New("无法提取 PDF 附件正文，请检查文件与大小限制")
+			data, err = extractAttachmentPDF(ctx, bytes.NewReader(data))
+			if err != nil {
+				return nil, err
 			}
 		}
 		part, err := w.CreateFormFile("files", filepath.Base(name))
@@ -176,6 +168,30 @@ func (s *Server) agentQuestion(ctx context.Context, turn *agentTurn, o AgentOpti
 	return form, nil
 }
 
+// CLI and desktop pass only bytes from an already authorized file descriptor.
+func extractAttachmentPDF(ctx context.Context, input io.Reader) ([]byte, error) {
+	node, extractor := os.Getenv("NEOREAD_NODE"), os.Getenv("NEOREAD_AGENT_PDF")
+	if worker := os.Getenv("NEOREAD_PROCESSOR"); extractor == "" && worker != "" {
+		extractor = filepath.Join(filepath.Dir(worker), "agent-pdf.mjs")
+	}
+	if !filepath.IsAbs(node) || !filepath.IsAbs(extractor) || filepath.Base(extractor) != "agent-pdf.mjs" {
+		return nil, errors.New("PDF 附件提取器不可用")
+	}
+	child, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	cmd := runtimeenv.CommandContext(child, node, extractor)
+	cmd.Env = append(os.Environ(), "ELECTRON_RUN_AS_NODE=1")
+	cmd.Stdin = input
+	cmd.WaitDelay = 3 * time.Second
+	data, err := cmd.Output()
+	if err != nil || len(data) > chatContextBytes {
+		return nil, errors.New("无法提取 PDF 附件正文，请检查文件、加密或文字大小限制（256000 字节）")
+	}
+	if len(bytes.TrimSpace(data)) == 0 {
+		return nil, errors.New("PDF 附件没有可读取的文字层，请先 OCR")
+	}
+	return data, nil
+}
 func agentOpenFile(root *os.Root, name string, limit int64) (*os.File, error) {
 	bad := errors.New("输入文件须为工作区内可读、非空且未超限的普通文件")
 	if !filepath.IsLocal(name) || strings.ContainsAny(name, "\r\n") {

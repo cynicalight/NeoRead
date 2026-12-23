@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"unicode/utf8"
 )
 
@@ -72,51 +73,82 @@ func (c *chatInput) libraryAttachments(ctx context.Context, raw json.RawMessage,
 		return map[string]any{"documentId": d.ID, "title": d.Title, "items": c.attachmentListItems(d.ID, items)}, nil
 	}
 
-	c.server.importMu.Lock()
-	a, err := scanAttachment(c.server.Store.DB.QueryRowContext(ctx, "SELECT "+attachmentColumns+" FROM paper_attachments WHERE document_id=? AND id=?", d.ID, in.Attachment))
+	a, f, err := c.openChatAttachment(ctx, d.ID, in.Attachment)
 	if err != nil {
-		c.server.importMu.Unlock()
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, libraryFailure("resolve_attachment", "attachment_not_found", "找不到该附件，请先列出附件。")
-		}
-		return nil, libraryFailure("resolve_attachment", "attachments_read_failed", "无法读取附件。")
-	}
-	report.add("attachmentKind", a.Kind, "attachmentBytes", a.Size)
-	if a.Kind != "file" {
-		c.server.importMu.Unlock()
-		return nil, libraryFailure("read_attachment", "attachment_is_link", "这是链接附件，没有本地内容；链接见附件列表中的 url。")
-	}
-	f, err := c.server.Store.openAttachmentBlob(a.Hash)
-	c.server.importMu.Unlock()
-	if err != nil {
-		return nil, libraryFailure("read_attachment", "attachment_file_missing", "附件文件缺失。")
+		return nil, err
 	}
 	defer c.server.closeAttachmentBlob(f)
-	if in.Offset > a.Size {
-		return nil, invalidLibraryArgs("invalid_attachment_offset", "请使用上次返回的 nextOffset 继续读取附件。")
+	report.add("attachmentKind", a.Kind, "attachmentBytes", a.Size)
+	text, next, err := attachmentTextPage(f, a.Size, in.Offset)
+	if err != nil {
+		return nil, err
 	}
-	// Read one window plus enough bytes to finish a split character.
-	window := make([]byte, libraryAttachmentReadBytes+utf8.UTFMax)
-	n, err := f.ReadAt(window, in.Offset)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, libraryFailure("read_attachment", "attachment_read_failed", "无法读取附件文件。")
-	}
-	window = window[:n]
-	if in.Offset > 0 && len(window) > 0 && !utf8.RuneStart(window[0]) {
-		return nil, invalidLibraryArgs("invalid_attachment_offset", "请使用上次返回的 nextOffset 继续读取附件。")
-	}
-	end := libraryTextEnd(string(window), libraryAttachmentReadBytes)
-	text := window[:end]
-	if bytes.IndexByte(text, 0) >= 0 || !utf8.Valid(text) {
-		return nil, libraryFailure("read_attachment", "attachment_not_text", "这个附件不是 UTF-8 文本，无法直接读取。")
-	}
-	result := map[string]any{"documentId": d.ID, "attachmentId": a.ID, "title": a.Title, "filename": a.Filename, "text": string(text)}
-	next := in.Offset + int64(end)
-	report.add("returnedBytes", end, "hasMore", next < a.Size)
+	result := map[string]any{"documentId": d.ID, "attachmentId": a.ID, "title": a.Title, "filename": a.Filename, "text": text}
+	report.add("returnedBytes", len(text), "hasMore", next != 0)
 	report.detail = "已读取附件。"
-	if next < a.Size {
+	if next != 0 {
 		result["nextOffset"] = next
 		report.detail = "已读取部分附件，可继续读取。"
 	}
 	return result, nil
+}
+
+// IDs are selectors, not grants. Recheck the active parent and the exact
+// parent/child pair at each read, even when another paper shares the blob.
+func (c *chatInput) openChatAttachment(ctx context.Context, documentID, attachmentID string) (PaperAttachment, *os.File, error) {
+	c.server.importMu.Lock()
+	defer c.server.importMu.Unlock()
+	var d Document
+	d.ID = documentID
+	err := c.server.Store.DB.QueryRowContext(ctx, "SELECT library FROM documents WHERE id=? AND type='pdf' AND deleted_at=''", documentID).Scan(&d.Library)
+	if err != nil || c.DocumentID != "" && c.DocumentID != d.ID || !c.libraryDocumentInScope(d) {
+		return PaperAttachment{}, nil, libraryDocumentNotFound()
+	}
+	a, err := scanAttachment(c.server.Store.DB.QueryRowContext(ctx, "SELECT "+attachmentColumns+" FROM paper_attachments WHERE document_id=? AND id=?", d.ID, attachmentID))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return a, nil, libraryFailure("resolve_attachment", "attachment_not_found", "找不到该附件，请先列出附件。")
+		}
+		return a, nil, libraryFailure("resolve_attachment", "attachments_read_failed", "无法读取附件。")
+	}
+	if a.Kind != "file" {
+		return a, nil, libraryFailure("read_attachment", "attachment_is_link", "这是链接附件，没有本地内容；链接见附件列表中的 url。")
+	}
+	f, err := c.server.Store.openAttachmentBlob(a.Hash)
+	if err != nil {
+		return a, nil, libraryFailure("read_attachment", "attachment_file_missing", "附件文件缺失或尚未下载。")
+	}
+	info, err := f.Stat()
+	if err != nil || info.Size() != a.Size {
+		_ = f.Close()
+		return a, nil, libraryFailure("read_attachment", "attachment_size_mismatch", "附件文件不完整。")
+	}
+	return a, f, nil
+}
+
+func attachmentTextPage(f io.ReaderAt, size, offset int64) (string, int64, error) {
+	if offset < 0 || offset > size {
+		return "", 0, invalidLibraryArgs("invalid_attachment_offset", "请使用上次返回的 nextOffset 继续读取附件。")
+	}
+	window := make([]byte, min(size-offset, libraryAttachmentReadBytes+1))
+	n, err := f.ReadAt(window, offset)
+	if err != nil || n != len(window) {
+		return "", 0, libraryFailure("read_attachment", "attachment_read_failed", "无法读取附件文件。")
+	}
+	if offset > 0 && n > 0 && !utf8.RuneStart(window[0]) {
+		return "", 0, invalidLibraryArgs("invalid_attachment_offset", "请使用上次返回的 nextOffset 继续读取附件。")
+	}
+	end := min(n, libraryAttachmentReadBytes)
+	for end < n && end > libraryAttachmentReadBytes-utf8.UTFMax && !utf8.RuneStart(window[end]) {
+		end--
+	}
+	text := window[:end]
+	if bytes.IndexByte(text, 0) >= 0 || !utf8.Valid(text) || offset == 0 && bytes.HasPrefix(text, []byte("%PDF-")) {
+		return "", 0, libraryFailure("read_attachment", "attachment_not_text", "这个附件不是 UTF-8 文本，无法直接读取。")
+	}
+	var next int64
+	if offset+int64(end) < size {
+		next = offset + int64(end)
+	}
+	return string(text), next, nil
 }

@@ -553,6 +553,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		return GenerateResult{}, generationError(ErrorCapability, "当前模型不支持工具调用，请选择支持工具调用的模型")
 	}
 	useLibrary := req.Tools && in.Chat.SessionID != ""
+	readAttachments := useLibrary && in.Chat.canReadWorkspaceAttachments()
 	endpoint := resolveAPIEndpoint(c)
 	request, _, window := newPiRequest(c, req)
 	request.Prompt, request.System = in.Prompt, chatInstructions
@@ -741,7 +742,14 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 		// existing import tools still require the original Work permission.
 		localImport := !automation && scopedWorkspace == nil && in.Chat.allowsLibraryImport("library_import")
 		paperImport := !automation && (workbench || scopedWorkspace == nil) && in.Chat.allowsLibraryImport("library_import_paper")
+		if readAttachments && scopedWorkspace == nil {
+			d := workspaceAttachmentReadTool(false, req.Vision)
+			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
+		}
 		for _, d := range libraryToolDefinitions {
+			if d.Name == "library_attachments" && readAttachments {
+				d.Description += " To read a file, pass its documentId and id as documentId and attachmentId to workspace_read. In reader chats only the current paper is eligible."
+			}
 			if d.Name == "library_attachments" && native && !automation {
 				d.Description += nativeAttachmentHelp
 			}
@@ -794,6 +802,9 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			request.System += "\n当前工作区权限仅可查看。"
 		}
 		for _, d := range tools {
+			if d.Name == "workspace_read" && readAttachments {
+				d = workspaceAttachmentReadTool(true, req.Vision)
+			}
 			request.Tools = append(request.Tools, map[string]any{"name": d.Name, "description": d.Description, "schema": d.Schema})
 		}
 	}
@@ -946,7 +957,7 @@ func streamPiChat(ctx context.Context, c APIConnection, req completionRequest, i
 			return in.Chat.callWorkbenchArtifactTool(ctx, args, callID, &artifactDrafts)
 		}
 		if strings.HasPrefix(name, "workspace_") {
-			return in.Chat.callScopedWorkspaceTool(ctx, scopedWorkspace, workPermission, name, args, callID)
+			return in.Chat.callScopedWorkspaceTool(ctx, scopedWorkspace, req.Vision, name, args, callID)
 		}
 		if isWebTool(name) {
 			raw, err := in.Chat.callWebToolID(ctx, in.Chat.WebAPI, name, args, callID)
