@@ -1973,6 +1973,49 @@ it("cancels column dragging without saving and supports keyboard moves without s
   expect(usePaperUI.getState().picking).toBe(false);
 });
 
+it.each([
+  "th[aria-sort] button span",
+  "th[aria-sort] svg",
+  "thead th:last-child",
+])(
+  "toggles columns from %s without sorting or dismissing the menu",
+  async (selector) => {
+    await act(async () =>
+      savePaperPreferences((p) => ({
+        ...p,
+        layout: "table",
+        columns: ["year"],
+      })),
+    );
+    await act(async () => {
+      usePaperUI.getState().select("a");
+      host
+        .querySelector(selector)!
+        .dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+          }),
+        );
+    });
+    const option = (name: string) =>
+      [
+        ...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]'),
+      ].find((item) => item.textContent === name)!;
+    expect(option("标题").getAttribute("aria-checked")).toBe("true");
+    expect(option("作者").getAttribute("aria-checked")).toBe("false");
+    await act(async () => option("标题").click());
+    expect(headerColumns()).toEqual(["year"]);
+    expect(option("标题").getAttribute("aria-checked")).toBe("false");
+    await act(async () => option("作者").click());
+    expect(headerColumns()).toEqual(["year", "authors"]);
+    expect(prefs()).toMatchObject({ showTitle: false, sort: "title" });
+    expect(prefs().sortReverse).toBeFalsy();
+    expect(usePaperUI.getState().selectedId).toBe("a");
+  },
+);
+
 it("preserves column positions when hiding before the first reorder", async () => {
   await act(async () =>
     useReaderStore.setState({
