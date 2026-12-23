@@ -94,6 +94,22 @@ const greek = pairs(
 );
 // Fonts without renumbered codes: extracted character to Unicode.
 const lettered: Record<string, Map<string, string>> = {
+  // Some embedded Symbol fonts map glyphs to U+F000 plus the Symbol code.
+  Symbol: new Map([
+    ["\uf028", "("],
+    ["\uf029", ")"],
+    ["\uf02b", "+"],
+    ["\uf02d", "−"],
+    ["\uf03d", "="],
+    ["\uf03e", ">"],
+    ["\uf04c", "Λ"],
+    ["\uf064", "δ"],
+    ["\uf068", "η"],
+    ["\uf0a3", "≤"],
+    ["\uf0b4", "×"],
+    ["\uf0b9", "≠"],
+    ["\uf0ce", "∈"],
+  ]),
   AdvPSMP10: greek,
   AdvPSMP11: greek,
   AdvPSMP12: greek,
