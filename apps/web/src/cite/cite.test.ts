@@ -10,7 +10,7 @@ import {
   type DocumentPrefs,
 } from "./codes";
 import { createEngine } from "./engine";
-import { CUSTOM_STYLE } from "./footnote-template";
+import { CUSTOM_STYLE, defaultTemplate } from "./footnote-template";
 import { citationItemFor, librarySource } from "./items";
 import type {
   DocumentField,
@@ -242,6 +242,33 @@ describe("journal footnotes", () => {
     }
   });
 
+  it.each([
+    [defaultTemplate.pattern, "page", "", "第1期。"],
+    [defaultTemplate.pattern, "chapter", "3", "第1期。"],
+    [defaultTemplate.pattern, "page", "23", "第1期第 23 页。"],
+    [defaultTemplate.pattern, "page", "31–32", "第1期第 31–32 页。"],
+    [
+      "{作者}：《{标题}》，《{期刊}》{年}年第{期}期，第 {引文所在页码} 页。",
+      "page",
+      "",
+      "第1期，。",
+    ],
+    ["《{期刊}》{年}年；第 {引文所在页码} 页！", "page", "", "；！"],
+  ])(
+    "formats %s with %s %s without rewriting punctuation",
+    async (pattern, label, locator, ending) => {
+      const engine = await createEngine(CUSTOM_STYLE, "", {
+        name: "学报",
+        pattern,
+      });
+      const cite = citation(chinese);
+      cite.citationID = "one";
+      Object.assign(cite.citationItems[0]!, { label, locator });
+      expect(plainText(engine.format([cite]).citations.get("one")!)).toContain(
+        `《计算机学报》2024年${ending}`,
+      );
+    },
+  );
   it("omits the whole page phrase for empty and non-page locators, preserving their values", async () => {
     const engine = await createEngine(CUSTOM_STYLE, "", {
       name: "学报",

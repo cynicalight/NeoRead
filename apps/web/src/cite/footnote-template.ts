@@ -5,8 +5,7 @@ import type { LoadedStyle } from "./styles";
 export const CUSTOM_STYLE = "journal-footnote";
 export const defaultTemplate: FootnoteTemplate = {
   name: "",
-  pattern:
-    "{作者}：《{标题}》，《{期刊}》{年}年第{期}期，第 {引文所在页码} 页。",
+  pattern: "{作者}：《{标题}》，《{期刊}》{年}年第{期}期第 {引文所在页码} 页。",
 };
 
 // Field names are part of the saved document, independent of the UI language.
