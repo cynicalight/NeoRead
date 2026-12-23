@@ -7,6 +7,8 @@ interface WorkbenchComposerState {
   requestDraft: (prompt: string) => void;
   preparing: boolean;
   instructionRequests: ReadonlySet<string>;
+  /** Draft key → newly created session. This binding is not a permission grant. */
+  pendingSessions: Partial<Record<string, string>>;
 }
 
 export type WorkbenchComposerStore = StoreApi<WorkbenchComposerState>;
@@ -26,5 +28,6 @@ export function createWorkbenchComposerStore(): WorkbenchComposerStore {
     },
     preparing: false,
     instructionRequests: new Set(),
+    pendingSessions: {},
   }));
 }

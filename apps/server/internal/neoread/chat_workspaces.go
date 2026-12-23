@@ -391,6 +391,17 @@ func systemDocumentsDirectory(ctx context.Context) (string, error) {
 
 // The desktop bridge uses Electron's own dialog. This route gives the local
 // browser client a native dialog from the same host that runs the Agent.
+// Resolve the actual directory for the trust prompt without creating a session
+// or persisting a permission. Session creation revalidates the directory.
+func (s *Server) defaultChatWorkspaceDirectory(w http.ResponseWriter, r *http.Request) {
+	directory, status, err := s.selectChatWorkspace(r.Context(), nil, nil)
+	if err != nil {
+		fail(w, status, err.Error())
+		return
+	}
+	respond(w, 200, map[string]string{"directory": directory})
+}
+
 func (s *Server) chooseChatWorkspaceDirectory(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
 	defer cancel()

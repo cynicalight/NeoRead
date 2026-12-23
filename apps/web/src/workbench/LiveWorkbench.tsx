@@ -35,6 +35,7 @@ import type {
   WorkbenchAutomationInput,
   WorkbenchAutomationRun,
   WorkbenchFolderPlan,
+  WorkPermission,
 } from "@neoread/core";
 import { Button } from "@neoread/ui/components/button";
 import { Badge } from "@neoread/ui/components/badge";
@@ -82,6 +83,7 @@ import {
 import type { ChatSnapshot } from "../chat/chat-session";
 import { getChatSession } from "../chat/session-registry";
 import { webSearchEnabled } from "../chat/web-search";
+import { WorkspaceTrustDialog } from "../chat/WorkspacePermissionPicker";
 import { SidebarAppActions } from "../SidebarAppActions";
 import { LibrarySidebarResizer } from "../LibrarySidebarResizer";
 import {
@@ -278,6 +280,8 @@ export function LiveWorkbench({
   const automations = useWorkbenchAutomationCatalog(active && view.kind === "schedules");
   const sessionRuns = useWorkbenchSessionRuns(active && view.kind === "thread" ? view.id : undefined);
   const defaultWorkspace = workspaces.find((workspace) => workspace.isDefault);
+  const pendingSessions = useStore(composerStore, (state) => state.pendingSessions);
+  const pendingIds = useMemo(() => Object.values(pendingSessions), [pendingSessions]);
   const current =
     view.kind === "thread"
       ? sessions.find((s) => s.id === view.id)
@@ -286,6 +290,8 @@ export function LiveWorkbench({
             (s) =>
               s.title === "新会话" &&
               !s.latestRun &&
+              !pendingSessions[`new:${view.workspaceKey}`] &&
+              !pendingIds.includes(s.id) &&
               workspaceKey(s.workDirectory, defaultWorkspace?.directory) ===
                 view.workspaceKey,
           )
@@ -309,14 +315,26 @@ export function LiveWorkbench({
   }, []);
   const refresh = useCallback(async () => {
     const serial = ++catalogSerial.current;
+    const reserved = composerStore.getState().pendingSessions;
     const items = await api.chatSessions("", AbortSignal.timeout(15_000));
     if (serial === catalogSerial.current) {
       setSessions(items);
       setLoading(false);
       setLoadError("");
+      // The complete catalog includes unfinished sessions. A workspace deletion
+      // returns only a count; never infer the affected drafts from their keys.
+      if (reserved === composerStore.getState().pendingSessions) {
+        let remaining = reserved;
+        for (const key in reserved) {
+          if (items.some((item) => item.id === reserved[key])) continue;
+          const { [key]: _deleted, ...kept } = remaining;
+          remaining = kept;
+        }
+        if (remaining !== reserved) composerStore.setState({ pendingSessions: remaining });
+      }
     }
     return items;
-  }, []);
+  }, [composerStore]);
   const refreshWorkspaces = useCallback(async (signal: AbortSignal) => {
     const serial = ++workspaceSerial.current;
     const entries = await api.chatWorkspaces(signal);
@@ -642,8 +660,21 @@ export function LiveWorkbench({
       composerStore.setState({ preparing: false });
     }
   };
-  const prepareSession = async () => {
-    if (current) return current;
+  // An existing session keeps its stored choice. A new draft is not a grant:
+  // only an explicit send can request trust for its actual workspace.
+  const draftPermission = view.kind === "new" && !current
+    ? draft.workPermission ?? "workspace-native"
+    : undefined;
+  const [trust, setTrust] = useState<{
+    view: View;
+    pendingId?: string;
+    draft: WorkbenchDraft;
+    provider: string;
+    library: LibraryMode;
+    permission: WorkPermission;
+    directory: string;
+  }>();
+  const createSession = async () => {
     const chosen = workspaces.find(
       (workspace) => workspace.directory === selectedWorkspace,
     );
@@ -652,16 +683,48 @@ export function LiveWorkbench({
     const created = chosen
       ? await api.createChatSession("", provider, undefined, chosen.id)
       : await api.createChatSession("", provider);
+    // Reserve the ID before validation or PATCH can fail. Polling, quick chat
+    // and other drafts must not adopt an unfinished session by its title.
+    composerStore.setState(({ pendingSessions }) => ({
+      pendingSessions: { ...pendingSessions, [draftKey]: created.id },
+    }));
     if (!chosen && !defaultWorkspace && created.workDirectory) {
       void refreshWorkspaces(AbortSignal.timeout(15_000)).catch(
         (error: unknown) => toast.error(errorMessage(error)),
       );
     }
-    remember(created);
     return created;
   };
+  const prepareSession = async (
+    pending: DocumentChatSession | undefined,
+    trustedDirectory?: string,
+  ) => {
+    if (current) return current;
+    if (!draftPermission) throw new Error(t("来源会话已不存在。"));
+    const record = pending ?? await createSession();
+    const directory = record.workDirectory || (pending &&
+      (selectedWorkspace || (await api.defaultChatWorkDirectory()).directory));
+    if (!directory) throw new Error(t("工作区已不可用，请选择其他工作区。"));
+    if ((draftPermission === "workspace-native" || draftPermission === "full-access") &&
+        directory !== trustedDirectory)
+      throw new Error(t("工作区或权限已变化，请重新确认。"));
+    if (record.workDirectory && draftPermission === "read-only" && record.workPermission === "read-only") {
+      remember(record);
+      return record;
+    }
+    const updated = await api.updateChatSession("", record.id, {
+      ...(!record.workDirectory && { workDirectory: directory }),
+      workPermission: draftPermission,
+      trustedDirectory,
+    });
+    if (updated.id !== record.id || updated.workPermission !== draftPermission ||
+        updated.workDirectory !== directory)
+      throw new Error(t("工作区或权限已变化，请重新确认。"));
+    remember(updated);
+    return updated;
+  };
   const fileInput = chatFileInput(draft.files ?? [], files => changeDraft({ ...draft, files }), busy);
-  const send = () => {
+  const send = (trustedDirectory?: string) => {
     if (!canSend) return;
     if (
       draft.documentIds.some(
@@ -676,8 +739,24 @@ export function LiveWorkbench({
       return;
     }
     void withPreparation(async () => {
+      const pendingId = pendingSessions[draftKey];
+      const pending = pendingId
+        ? (await refresh()).find((item) => item.id === pendingId)
+        : undefined;
+      // If this read discovered the deletion, only a fresh send may proceed:
+      // a confirmation for a previous session cannot authorize its replacement.
+      if ((pendingId && !pending && (trustedDirectory || composerStore.getState().pendingSessions[draftKey])) ||
+          (pending && (pending.latestRun || pending.automation || pending.title !== "新会话")))
+        throw new Error(t("工作区或权限已变化，请重新确认。"));
+      if (!trustedDirectory && (draftPermission === "workspace-native" || draftPermission === "full-access")) {
+        const directory = pending?.workDirectory || selectedWorkspace || defaultWorkspace?.directory ||
+          (await api.defaultChatWorkDirectory()).directory;
+        if (!directory) throw new Error(t("工作区已不可用，请选择其他工作区。"));
+        setTrust({ view, draft, provider, library, permission: draftPermission, directory, pendingId: pending?.id });
+        return;
+      }
       const uploads = await prepareChatFiles(draft.files ?? []);
-      const record = await prepareSession();
+      const record = await prepareSession(pending, trustedDirectory);
       const controller = getChatSession("", record.id);
       controller.activate();
       if (!controller.getSnapshot().loaded) await controller.load();
@@ -702,7 +781,8 @@ export function LiveWorkbench({
         const { [draftKey]: sent, ...drafts } = state.drafts;
         if (sent && sent !== draft) drafts[draftKey] = clearSent(sent);
         drafts[record.id] ??= clearSent(draft);
-        return { drafts };
+        const { [draftKey]: _prepared, ...pendingSessions } = state.pendingSessions;
+        return { drafts, pendingSessions };
       });
       void controller
         .send({
@@ -883,7 +963,8 @@ export function LiveWorkbench({
       placeholder={placeholder}
       canSend={canSend}
       busy={busy}
-      onSend={send}
+      draftPermission={draftPermission}
+      onSend={() => send()}
       onSendInstruction={
         !scheduledRun &&
         !instructionPending &&
@@ -970,6 +1051,21 @@ export function LiveWorkbench({
     <div
       className={`workbench live-workbench global-workbench${compact ? " workbench-compact" : ""}`}
     >
+      {active && trust && trust.view === view && trust.draft === draft && trust.library === library &&
+        trust.pendingId === pendingSessions[draftKey] &&
+        trust.provider === provider && trust.permission === draftPermission && (
+          <WorkspaceTrustDialog
+            sending
+            permission={trust.permission}
+            directory={trust.directory}
+            disabled={!canSend}
+            onCancel={() => setTrust(undefined)}
+            onConfirm={() => {
+              setTrust(undefined);
+              send(trust.directory);
+            }}
+          />
+        )}
       {!compact && <WorkbenchSidebar
         active={active}
         groups={groups}

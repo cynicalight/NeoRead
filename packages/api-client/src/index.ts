@@ -975,6 +975,10 @@ export const api = {
     }),
   messages: (id: string, signal?: AbortSignal) =>
     request<Message[]>(`/api/documents/${id}/messages`, { signal }),
+  defaultChatWorkDirectory: () =>
+    request<{ directory: string }>("/api/chat-workspaces/default-directory", {
+      method: "POST",
+    }),
   chooseChatWorkDirectory: (signal?: AbortSignal) =>
     request<{ directory: string }>("/api/chat-workspaces/choose-directory", {
       method: "POST",

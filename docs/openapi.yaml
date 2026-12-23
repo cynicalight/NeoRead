@@ -5948,6 +5948,21 @@
                 },
             },
         },
+      "/api/chat-workspaces/default-directory": {
+        "post": {
+          "summary": "Prepare the default directory for confirmation without creating a session or granting access",
+          "responses": {
+            "200": {
+              "description": "Resolved default workspace directory",
+              "content": { "application/json": { "schema": {
+                "type": "object", "required": ["directory"],
+                "properties": { "directory": { "type": "string" } }
+              } } }
+            },
+            "409": { "description": "Default workspace unavailable" }
+          }
+        }
+      },
       "/api/chat-workspaces/choose-directory":
         {
           "post":

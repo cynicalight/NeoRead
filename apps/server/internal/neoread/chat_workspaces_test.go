@@ -84,6 +84,32 @@ func TestRegisterChatWorkspaceAndCreateSession(t *testing.T) {
 	}
 }
 
+func TestDefaultDirectoryBeforeWorkbenchConsent(t *testing.T) {
+	s, _ := prepareConversationFixture(t)
+	root := t.TempDir()
+	t.Setenv("NEOREAD_DOCUMENTS_DIRECTORY", root)
+	const path = "/api/chat-workspaces/default-directory"
+	var preview struct{ Directory string }
+	res := request(t, s, "POST", path, nil)
+	want, err := filepath.EvalSymlinks(filepath.Join(root, "NeoRead", "default-workspace"))
+	if err != nil || res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &preview) != nil || preview.Directory != want {
+		t.Fatal(res.Code, res.Body.String(), err)
+	}
+	var count int
+	if err := s.Store.DB.QueryRow("SELECT COUNT(*) FROM chat_sessions WHERE document_id IS NULL").Scan(&count); err != nil || count != 0 {
+		t.Fatal("directory preview created a session", count, err)
+	}
+	if err := os.Remove(want); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(want, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := request(t, s, "POST", path, nil); got.Code != 409 {
+		t.Fatal(got.Code, got.Body.String())
+	}
+}
+
 func TestChatWorkspaceDefaultAndReusableSelection(t *testing.T) {
 	s, _ := prepareConversationFixture(t)
 	root := filepath.Join(t.TempDir(), "Documents")

@@ -147,6 +147,8 @@
   "Agent、扩展和 MCP 可使用当前系统用户的权限运行本机命令、联网、读写工作区外的文件。此会话不会逐次请求确认。": "The agent, extensions and MCP can run local commands, access the network and read and write files outside the workspace as your OS user. This session won't ask for each action.",
   "信任此工作区": "Trust workspace",
   "工作区权限，当前为{{permission}}": "Workspace permission: {{permission}}",
+  "信任并发送": "Trust and send",
+  "工作区或权限已变化，请重新确认。": "The workspace or permission changed. Please confirm again.",
   "默认工作区": "Default workspace",
   "无法更新工作区。": "Couldn't update the workspace.",
   "切换工作区，当前为{{workspace}}": "Switch workspace. Current: {{workspace}}",
