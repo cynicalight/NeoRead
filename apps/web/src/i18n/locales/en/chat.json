@@ -1,4 +1,13 @@
 {
+  "我的提问": "Your messages",
+  "筛选我的提问": "Filter your messages",
+  "没有匹配的提问": "No messages match",
+  "上一个匹配项": "Previous match",
+  "下一个匹配项": "Next match",
+  "共 {{total}} 条，匹配 {{count}} 条": "{{count}} of {{total}}",
+  "第 {{index}} 条提问，共 {{count}} 条：{{text}}": "Message {{index}} of {{count}}: {{text}}",
+  "图片附件": "Image attachment",
+  "消息": "Message",
   "显示 Agent 回答消耗的 Token": "Show token usage for Agent responses",
   "输入 {{value}}": "Input {{value}}",
   "输出 {{value}}": "Output {{value}}",
