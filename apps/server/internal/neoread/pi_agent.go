@@ -48,21 +48,24 @@ type piRequest struct {
 }
 type piCatalogModel struct {
 	AgentModel
-	Efforts []string `json:"supportedEfforts"`
+	Efforts    []string `json:"supportedEfforts"`
+	Reasoning  bool     `json:"reasoning"`
+	ImageInput *bool    `json:"imageInput,omitempty"`
 }
 
 type piEvent struct {
 	piLoginFailure
-	Diagnostics    *piFailureDiagnostics `json:"diagnostics,omitempty"`
-	Diagnostic     *piLoginDiagnostic    `json:"diagnostic,omitempty"`
-	Quota          *agentQuota           `json:"quota,omitempty"`
-	Phase          string                `json:"phase"`
-	UpstreamStatus int                   `json:"upstreamStatus"`
-	ErrorCode      ErrorKind             `json:"errorCode"`
-	Code           string                `json:"code"`
-	URL            string                `json:"url"`
-	Models         []piCatalogModel      `json:"models"`
-	CanContinue    bool                  `json:"canContinue"`
+	Diagnostics     *piFailureDiagnostics `json:"diagnostics,omitempty"`
+	Diagnostic      *piLoginDiagnostic    `json:"diagnostic,omitempty"`
+	Quota           *agentQuota           `json:"quota,omitempty"`
+	Phase           string                `json:"phase"`
+	UpstreamStatus  int                   `json:"upstreamStatus"`
+	ErrorCode       ErrorKind             `json:"errorCode"`
+	Code            string                `json:"code"`
+	URL             string                `json:"url"`
+	Models          []piCatalogModel      `json:"models"`
+	CatalogFallback bool                  `json:"catalogFallback,omitempty"`
+	CanContinue     bool                  `json:"canContinue"`
 	piRoute
 	rpcID      string
 	Seq        int             `json:"seq"`
@@ -1091,6 +1094,10 @@ func newPiRequest(c APIConnection, req completionRequest) (piRequest, string, in
 		window = defaultDocumentContextTokens
 	}
 	rule := reasoningRule(endpoint, req.Model, req.SupportedEfforts)
+	kimi := c.pi != nil && c.pi.Provider == "kimi-coding"
+	if kimi && len(req.SupportedEfforts) == 0 {
+		rule = apiReasoningRule{Mode: "fixed"}
+	}
 	payload := map[string]any{}
 	rule.apply(payload, endpoint.Protocol, req.Effort, rule.resolve(req.Effort))
 	applyOutputLimit(payload, endpoint.Protocol, req.MaxOutput)
@@ -1105,6 +1112,12 @@ func newPiRequest(c APIConnection, req completionRequest) (piRequest, string, in
 	request.Model = map[string]any{"id": modelID, "name": req.Model, "api": api, "provider": "neoread-api", "baseUrl": endpoint.Base, "reasoning": false, "input": []string{"text", "image"}, "contextWindow": window, "maxTokens": min(8192, window/4), "cost": map[string]int{"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}, "compat": map[string]any{"supportsStore": false, "supportsDeveloperRole": false, "supportsReasoningEffort": false, "maxTokensField": "max_tokens"}}
 	if c.pi != nil {
 		request.Model["provider"] = c.pi.Provider
+		if kimi {
+			request.Model["reasoning"] = req.Reasoning
+			if !req.Vision {
+				request.Model["input"] = []string{"text"}
+			}
+		}
 	}
 	if api == "anthropic-messages" || api == "google-generative-ai" {
 		delete(request.Model, "compat")

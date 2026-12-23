@@ -8,6 +8,7 @@ import {
   LoaderCircle,
   TriangleAlert,
 } from "lucide-react";
+import { loadModelCatalog, resetKimiCatalog } from "./model-catalog";
 import { copyText } from "./chat/clipboard";
 import { CopyButton } from "./CopyButton";
 import { ProviderIcon, providerLabel } from "./ProviderIdentity";
@@ -57,6 +58,8 @@ export function PiConnectionPanel({
 }) {
   const label = providerLabel(provider);
   const [phase, setPhase] = useState<Phase>("idle");
+  const [refreshing, setRefreshing] = useState(false);
+  const [modelCount, setModelCount] = useState<number>();
   const [error, setError] = useState("");
   const [upstreamError, setUpstreamError] = useState<{
     status?: number;
@@ -69,6 +72,33 @@ export function PiConnectionPanel({
   const latest = useRef({ onBack, onChange });
   latest.current = { onBack, onChange };
 
+  const refreshModels = async () => {
+    const controller = new AbortController();
+    active.current = controller;
+    setRefreshing(true);
+    setError("");
+    setUpstreamError(null);
+    setModelCount(undefined);
+    try {
+      const models = await loadModelCatalog(
+        "kimi",
+        controller.signal,
+        false,
+        false,
+        true,
+      );
+      if (!controller.signal.aborted) setModelCount(models.length);
+    } catch (error) {
+      if (!controller.signal.aborted)
+        setError(error instanceof Error ? error.message : t("连接失败"));
+    } finally {
+      if (!controller.signal.aborted) {
+        active.current = null;
+        setRefreshing(false);
+      }
+    }
+  };
+
   const connect = async () => {
     active.current?.abort();
     const operation = new AbortController();
@@ -77,6 +107,7 @@ export function PiConnectionPanel({
     const current = () =>
       active.current === operation && !operation.signal.aborted;
     let opened = "";
+    setModelCount(undefined);
     setPhase("starting");
     setError("");
     setUpstreamError(null);
@@ -99,6 +130,7 @@ export function PiConnectionPanel({
       });
       if (!current()) return;
       active.current = null;
+      if (provider === "kimi") resetKimiCatalog();
       // The deck re-checks the provider before it can be selected.
       latest.current.onChange();
       latest.current.onBack();
@@ -144,6 +176,8 @@ export function PiConnectionPanel({
     try {
       await api.disconnectPiProvider(provider);
       setPhase("disconnected");
+      if (provider === "kimi") resetKimiCatalog();
+      setModelCount(undefined);
       latest.current.onChange();
     } catch (e) {
       setError(e instanceof Error ? e.message : t("断开失败"));
@@ -276,6 +310,13 @@ export function PiConnectionPanel({
             )}
           </div>
         )}
+        {modelCount !== undefined && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {modelCount
+              ? t("模型列表：{{count}} 个模型", { count: modelCount })
+              : t("暂无可用模型")}
+          </p>
+        )}
         <div className="flex flex-wrap gap-2">
           {pending ? (
             <>
@@ -293,16 +334,25 @@ export function PiConnectionPanel({
             </>
           ) : linked ? (
             <>
+              {provider === "kimi" && (
+                <Button
+                  variant="outline"
+                  disabled={refreshing || phase === "disconnecting"}
+                  onClick={() => void refreshModels()}
+                >
+                  {refreshing ? t("加载模型…") : t("重新拉取模型列表")}
+                </Button>
+              )}
               <Button
                 variant="outline"
-                disabled={phase === "disconnecting"}
+                disabled={refreshing || phase === "disconnecting"}
                 onClick={() => void connect()}
               >
                 {t("重新登录")}
               </Button>
               <Button
                 variant="destructive-ghost"
-                disabled={phase === "disconnecting"}
+                disabled={refreshing || phase === "disconnecting"}
                 onClick={() => void disconnect()}
               >
                 {phase === "disconnecting" ? t("正在断开") : t("断开连接")}

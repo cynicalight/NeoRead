@@ -181,6 +181,14 @@ function observeProvider(current: StreamObservation, api: Api, event: unknown) {
     throw new Error("Responses 未返回有效完成状态");
 }
 
+// Keep the host-selected ID and account limits. Only exact SDK matches
+// contribute provider-specific wire compatibility.
+function applyKimiCompatibility(model: AgentRequest["model"], runtime: ModelRuntime) {
+  if (model.provider !== "kimi-coding") return;
+  const known = runtime.getModel(model.provider, model.id);
+  if (known?.api === model.api && known.compat) model.compat = known.compat;
+}
+
 // A translation owns just one normalized prompt and stream. OAuth resolution
 // stays in Pi's per-connection storage, including its refresh lock and headers.
 export async function runTranslation(
@@ -200,6 +208,7 @@ export async function runTranslation(
       )
     )
       throw new Error("请先连接模型服务");
+    applyKimiCompatibility(model, runtime);
     const resolution = await runtime.getAuth(model, { signal });
     if (!resolution) throw new Error("请重新连接模型服务");
     auth = resolution;
@@ -789,6 +798,7 @@ async function createState(
   const connected = input.connection
     ? await connectionRuntime(input.connection, signal)
     : undefined;
+  if (connected) applyKimiCompatibility(model, connected.runtime);
   const modelRuntime =
     connected?.runtime ??
     (await ModelRuntime.create({

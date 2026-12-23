@@ -58,7 +58,8 @@ onRPC(lines, (f)=>{
       process.stdin.destroy();
       return;
     }
-    writeFileSync(input.connection.authPath, JSON.stringify({type: "oauth"}), {mode: 0o600});
+    const credential = {type: "oauth", access: "fixture-access", refresh: "fixture-refresh", expires: Date.now() + 3600000};
+    writeFileSync(input.connection.authPath, JSON.stringify({[input.connection.provider]: credential}), {mode: 0o600});
     send({type: "complete"});
   } else if (type === "catalog") {
     send({type: "complete", models: [{id: "fixture", name: "Fixture"}]});

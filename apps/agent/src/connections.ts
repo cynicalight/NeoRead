@@ -6,6 +6,7 @@ import {
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { kimiCodingProvider } from "@earendil-works/pi-ai/providers/kimi-coding";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { kimiCatalog } from "./kimi-catalog";
 
 export interface PiConnection {
   provider: "openai" | "anthropic" | "kimi-coding";
@@ -81,6 +82,15 @@ export async function connectionModels(
 ) {
   const { runtime, provider } = await connectionRuntime(connection, signal);
   const models = runtime.getModels(provider.id);
+  if (connection.provider === "kimi-coding") {
+    const result = await runtime.getAuth(provider.id, { signal });
+    const authorization =
+      result?.auth.headers?.Authorization ??
+      result?.auth.headers?.authorization;
+    if (result?.source !== "OAuth" || !authorization?.startsWith("Bearer "))
+      throw new Error("请重新连接 Kimi Code");
+    return kimiCatalog(authorization, models, signal);
+  }
   let names: Map<string, string> | undefined;
   if (connection.provider === "openai") {
     const auth = await runtime.getAuth(provider.id, { signal });
@@ -101,7 +111,7 @@ export async function connectionModels(
     );
   }
   const known = new Map(models.map((model) => [model.id, model]));
-  return [...(names?.keys() ?? known.keys())].map((id) => {
+  const entries = [...(names?.keys() ?? known.keys())].map((id) => {
     const model = known.get(id);
     return {
       id,
@@ -111,4 +121,5 @@ export async function connectionModels(
       supportedEfforts: model?.reasoning ? ["low", "medium", "high"] : [],
     };
   });
+  return { models: entries };
 }

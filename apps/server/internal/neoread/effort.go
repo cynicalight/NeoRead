@@ -10,6 +10,9 @@ const modelCatalogTTL = 24 * time.Hour
 
 type refreshModelCatalogKey struct{}
 type cachedModelsOnlyKey struct{}
+type forceKimiCatalogKey struct{}
+type kimiCatalogKey struct{}
+type kimiCatalogPolicy struct{ fallback bool }
 
 type modelCatalogLoad struct {
 	done   chan struct{}
@@ -37,11 +40,13 @@ func (s *Server) modelCatalog(ctx context.Context, provider string) ([]AgentMode
 func (s *Server) cachedCatalog(ctx context.Context, key string, discover func(context.Context) ([]AgentModel, error)) ([]AgentModel, error) {
 	refresh, _ := ctx.Value(refreshModelCatalogKey{}).(bool)
 	cacheOnly, _ := ctx.Value(cachedModelsOnlyKey{}).(bool)
+	force, _ := ctx.Value(forceKimiCatalogKey{}).(bool)
+	kimi, _ := ctx.Value(kimiCatalogKey{}).(*kimiCatalogPolicy)
 	s.modelMu.Lock()
 	entry, ok := s.modelCache[key]
-	// Expiry is checked only by the Settings model picker. Other callers reuse
-	// the last snapshot; read-only pickers never initialize a missing catalog.
-	if ok && (cacheOnly || !refresh || time.Now().Before(entry.expires)) {
+	// Explicit Kimi refetch skips the TTL. Opening a picker checks expiry;
+	// read-only pickers never initialize a missing catalog.
+	if ok && (cacheOnly || !force && (!refresh || time.Now().Before(entry.expires))) {
 		s.modelMu.Unlock()
 		return entry.models, nil
 	}
@@ -64,14 +69,25 @@ func (s *Server) cachedCatalog(ctx context.Context, key string, discover func(co
 			started := time.Now()
 			models, err := discover(loadCtx)
 			s.modelMu.Lock()
+			if s.modelLoads[key] != pending {
+				models, err = nil, generationError(ErrorAuthentication, "连接已改变")
+			} else {
+				delete(s.modelLoads, key)
+				if kimi != nil && err != nil {
+					delete(s.modelCache, key)
+				}
+			}
 			if err == nil {
 				if s.modelCache == nil {
 					s.modelCache = map[string]modelCatalogEntry{}
 				}
-				s.modelCache[key] = modelCatalogEntry{models: models, expires: time.Now().Add(modelCatalogTTL)}
+				ttl := modelCatalogTTL
+				if kimi != nil && kimi.fallback {
+					ttl = time.Minute
+				}
+				s.modelCache[key] = modelCatalogEntry{models: models, expires: time.Now().Add(ttl)}
 			}
 			pending.models, pending.err = models, err
-			delete(s.modelLoads, key)
 			close(pending.done)
 			s.modelMu.Unlock()
 			level := slog.LevelInfo

@@ -723,9 +723,10 @@ export const api = {
     signal?: AbortSignal,
     refresh = false,
     cacheOnly = false,
+    force = false,
   ) =>
     request<AgentModel[]>(
-      `/api/ai/models?provider=${encodeURIComponent(provider)}${refresh ? "&refresh=true" : ""}${cacheOnly ? "&cached=true" : ""}`,
+      `/api/ai/models?provider=${encodeURIComponent(provider)}${refresh ? "&refresh=true" : ""}${cacheOnly ? "&cached=true" : ""}${force ? "&force=true" : ""}`,
       { signal },
     ),
   saveAIConfig: (config: AIConfig) =>
