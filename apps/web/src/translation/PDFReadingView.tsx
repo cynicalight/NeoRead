@@ -153,7 +153,7 @@ export function PDFReadingView({
   const mode = readingMode === "reflow" ? "parallel" : readingMode;
   const paneMode = reflow ? "translation" : mode;
   const [syncEnabled, setSyncEnabled] = useState(
-    theme.syncScrollByDefault !== false,
+    theme.pdfSyncScrollByDefault !== false,
   );
   const layoutRevision = processing?.layoutRevision;
   const {

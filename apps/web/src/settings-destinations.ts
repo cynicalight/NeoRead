@@ -168,7 +168,7 @@ export const settingsDestinations: SettingsDestination[] = [
       return t("阅读界面");
     },
     keywords:
-      "阅读交互 阅读模式 图标 icon 重排 reflow 点击聚焦 focus 默认同步滚动 sync scrolling",
+      "阅读交互 阅读模式 图标 icon 重排 reflow 点击聚焦 focus PDF 同步滚动 synced scrolling",
   },
   {
     id: "settings-translation-display",

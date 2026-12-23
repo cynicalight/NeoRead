@@ -616,7 +616,7 @@ it("focuses the paragraph containing a saved annotation like clicking it", async
 });
 
 it("applies the scroll preference on open and keeps toolbar overrides local", async () => {
-  const off = { ...defaultTheme, syncScrollByDefault: false };
+  const off = { ...defaultTheme, pdfSyncScrollByDefault: false };
   await renderView(off);
   await click("对照");
   await click("关闭同步滚动");

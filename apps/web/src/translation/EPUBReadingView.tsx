@@ -203,11 +203,8 @@ export function EPUBReadingView({
   const syncTarget = useRef<EPUBLocation | undefined>(undefined);
   const pendingFollow = useRef<ReadingAnchor | undefined>(undefined);
   const sync = useRef(new ReadingSync());
-  const [syncEnabled] = useState(theme.syncScrollByDefault !== false);
   const settled = useSettledSourceFollow(
-    active && mode === "parallel" && !reflow && syncEnabled
-      ? doc.id
-      : undefined,
+    active && mode === "parallel" && !reflow ? doc.id : undefined,
   );
   const translationMotion = useRef(0);
   const scrollFrame = useRef(0);
@@ -757,7 +754,7 @@ export function EPUBReadingView({
             .catch((e) => toast.error(e.message));
         updateLocation({ ...block.location, blockId: block.id });
         driftAnchor(blockAnchor(block));
-        if (syncEnabled && live.current.mode === "parallel" && node) {
+        if (live.current.mode === "parallel" && node) {
           const rect = node.getBoundingClientRect();
           const anchor = {
             blockId: block.id,
@@ -1034,11 +1031,7 @@ export function EPUBReadingView({
           if (!block) return;
           updateLocation({ ...block.location, blockId: block.id });
           driftAnchor(blockAnchor(block));
-          if (
-            syncEnabled &&
-            live.current.mode === "parallel" &&
-            !live.current.reflow
-          )
+          if (live.current.mode === "parallel" && !live.current.reflow)
             settled.follow(() => follow(id, fraction));
         },
         selection: (value) => {
