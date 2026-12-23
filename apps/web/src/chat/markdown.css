@@ -141,6 +141,7 @@
   display: none;
 }
 /* Auto margins center a small diagram yet keep an overflowing one reachable. */
+.mermaid-viewer-canvas img,
 .mermaid-viewer-canvas svg {
   flex: none;
   margin: auto;
