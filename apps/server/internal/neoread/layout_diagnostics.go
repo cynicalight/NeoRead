@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,23 +14,26 @@ import (
 
 // Child stdout/stderr is untrusted: never persist raw messages, paths or text.
 type layoutDiagnostic struct {
-	OnnxVersion      string `json:"onnxVersion"`
-	Event            string `json:"event"`
-	Stage            string `json:"stage"`
-	Status           string `json:"status"`
-	Page             int    `json:"page"`
-	NodeVersion      string `json:"nodeVersion"`
-	ElectronVersion  string `json:"electronVersion"`
-	RSSBytes         int64  `json:"rssBytes"`
-	HeapUsedBytes    int64  `json:"heapUsedBytes"`
-	ExternalBytes    int64  `json:"externalBytes"`
-	FreeMemoryBytes  int64  `json:"freeMemoryBytes"`
-	TotalMemoryBytes int64  `json:"totalMemoryBytes"`
-	Total            int    `json:"total"`
-	DurationMs       int64  `json:"durationMs"`
-	ErrorType        string `json:"errorType"`
-	ErrorCode        string `json:"errorCode"`
-	ErrorFingerprint string `json:"errorFingerprint"`
+	OnnxVersion        string `json:"onnxVersion"`
+	Event              string `json:"event"`
+	Stage              string `json:"stage"`
+	Status             string `json:"status"`
+	Page               int    `json:"page"`
+	NodeVersion        string `json:"nodeVersion"`
+	ElectronVersion    string `json:"electronVersion"`
+	RSSBytes           int64  `json:"rssBytes"`
+	HeapUsedBytes      int64  `json:"heapUsedBytes"`
+	ExternalBytes      int64  `json:"externalBytes"`
+	FreeMemoryBytes    int64  `json:"freeMemoryBytes"`
+	TotalMemoryBytes   int64  `json:"totalMemoryBytes"`
+	Total              int    `json:"total"`
+	DurationMs         int64  `json:"durationMs"`
+	ErrorType          string `json:"errorType"`
+	ErrorCode          string `json:"errorCode"`
+	ErrorFingerprint   string `json:"errorFingerprint"`
+	Component          string `json:"component"`
+	WindowsError       uint16 `json:"windowsError"`
+	WindowsErrorSource string `json:"windowsErrorSource"`
 }
 
 func (e layoutDiagnostic) valid() bool {
@@ -39,7 +43,47 @@ func (e layoutDiagnostic) valid() bool {
 		slices.Contains([]string{"start", "failed"}, e.Status) && e.Page >= 0 && e.DurationMs >= 0 &&
 		slices.Contains([]string{"", "unknown", "Error", "TypeError", "RangeError", "SyntaxError", "PasswordException", "InvalidPDFException", "MissingPDFException", "UnknownErrorException"}, e.ErrorType) &&
 		slices.Contains([]string{"", "unknown", "ENOENT", "EACCES", "EPERM", "ENOSPC", "ENOMEM", "ERR_DLOPEN_FAILED", "MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND"}, e.ErrorCode) &&
+		slices.Contains([]string{"", "canvas", "koffi.node", "onnxruntime_binding.node", "pdfium"}, e.Component) &&
+		slices.Contains([]string{"", "native", "message", "unknown"}, e.WindowsErrorSource) &&
 		(e.ErrorFingerprint == "" || layoutFingerprint.MatchString(e.ErrorFingerprint))
+}
+
+type layoutInstall struct {
+	location string
+	drive    string
+	length   int
+}
+
+func layoutInstallLocation(exe, userPrograms, programs string) string {
+	product := strings.TrimSuffix(filepath.Base(exe), filepath.Ext(exe))
+	if !strings.EqualFold(product, "NeoRead") {
+		return "unknown"
+	}
+	for _, root := range []string{userPrograms, programs} {
+		if root != "" && strings.EqualFold(filepath.Dir(exe), filepath.Join(root, product)) {
+			return "default"
+		}
+	}
+	if userPrograms == "" || programs == "" || !filepath.IsAbs(exe) {
+		return "unknown"
+	}
+	return "custom"
+}
+
+func (e layoutDiagnostic) loaderFailure(install layoutInstall, fields []any) (string, []any) {
+	fields = append(fields, "component", e.Component)
+	if install.location == "" {
+		return "", fields
+	}
+	fields = append(fields, "installLocation", install.location, "driveType", install.drive,
+		"installPathLength", install.length, "windowsErrorSource", e.WindowsErrorSource)
+	if e.WindowsError != 0 {
+		fields = append(fields, "windowsError", e.WindowsError)
+	}
+	if e.ErrorCode == "ERR_DLOPEN_FAILED" && install.location == "custom" {
+		return "PDF 解析组件加载失败。请尝试将 NeoRead 重新安装到默认位置后重试。", fields
+	}
+	return "", fields
 }
 
 var layoutVersion = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$`)

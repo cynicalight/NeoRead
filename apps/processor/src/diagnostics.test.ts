@@ -1,10 +1,31 @@
 import { describe, expect, it, vi } from "vitest";
 import { writeSync } from "node:fs";
-import { safeError, stage } from "./diagnostics";
+import { safeError, stage, windowsLoaderError } from "./diagnostics";
 
 vi.mock("node:fs", () => ({ writeSync: vi.fn() }));
 
 describe("layout diagnostics privacy", () => {
+  it("distinguishes native Windows codes from inferred messages without paths", () => {
+    expect(windowsLoaderError({ cause: { winerror: 577 } })).toEqual({
+      windowsError: 577,
+      windowsErrorSource: "native",
+    });
+    expect(
+      windowsLoaderError(new Error("找不到指定的模块。\r\nC:\\Users\\PRIVATE")),
+    ).toEqual({
+      windowsError: 126,
+      windowsErrorSource: "message",
+    });
+    expect(windowsLoaderError(new Error("Access is denied.\nPRIVATE"))).toEqual(
+      {
+        windowsError: 5,
+        windowsErrorSource: "message",
+      },
+    );
+    expect(windowsLoaderError({ errno: -1, message: "PRIVATE" })).toEqual({
+      windowsErrorSource: "unknown",
+    });
+  });
   it("flushes stage and numeric runtime evidence before native initialization", () => {
     stage("session_create", 0, "1.30.0");
     const [fd, data] = vi.mocked(writeSync).mock.calls.at(-1)!;

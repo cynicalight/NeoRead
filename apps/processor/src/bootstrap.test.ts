@@ -48,6 +48,7 @@ it("built entry captures native loader failure before worker evaluation", async 
       .map((line) => JSON.parse(line));
     expect(events.at(-1)).toMatchObject({
       stage: "onnx_load",
+      component: "onnxruntime_binding.node",
       status: "failed",
       errorCode: "ERR_DLOPEN_FAILED",
     });

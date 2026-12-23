@@ -176,6 +176,8 @@ API 厂商规则、实际强度映射、上游错误分类和请求关联字段�
 
 ## PDF 本地解析诊断
 
+Windows 自定义安装目录中出现 `ERR_DLOPEN_FAILED` 时，NeoRead 提示尝试重新安装到默认位置。此错误表示组件加载失败，不能单凭它判定目录权限不足。`pdf.parse.stage` 的失败记录包含加载组件 `component`、安装位置 `installLocation`（`default`、`custom` 或 `unknown`）、磁盘类型 `driveType` 和安装目录长度 `installPathLength`（UTF-16 代码单元数）。`windowsErrorSource` 区分系统给出的 `native`、从已知系统提示推断的 `message` 和无法识别的 `unknown`。只有前两者记录 `windowsError` 数值。日志不写入目录、用户名或原始错误消息。
+
 `pdf.parse.start / spawned / stage / finish` 使用 `runId` 和 `documentId` 关联一次解析，并记录 `ortProvider`（`auto` 优先启用内置 ONNX WebGPU 后端，或降级为 `cpu`）。记录原生 Canvas、ONNX Runtime、PDFium（`pdfium_load`）加载、PDF.js 加载、输出目录准备、模型校验、推理会话创建（`session_create`）、PDF 读取与打开（PDF.js 为 `pdf_open`，PDFium 为 `pdfium_open`）、逐页渲染/推理/文本提取、附件与清单写入等阶段。页面由 PDFium 渲染；`pdfium_open` 失败表示 PDF.js 能打开而 PDFium 打不开此文件。`stage` 是正在执行的阶段；后续阶段出现表示前一阶段已返回。失败时记录白名单异常类型和系统错误码、异常指纹，最终事件记录退出码、耗时、取消状态，以及标准错误的字节数、有限尾部指纹和截断标记。
 
 不保存原始异常消息、调用栈或子进程标准错误正文，它们可能含 PDF 正文、文件名和用户路径。即使原生进程直接崩溃，Go 仍记录最后收到的阶段和退出码；尚未进入 JavaScript 时，最后阶段为 `bootstrap`。`exitCode=-1` 表示没有正常退出码（例如未启动或被信号终止）；被信号终止时 `signal` 记录信号名称（如 `segmentation fault`、`trace/breakpoint trap`、`killed`），否则为空。Windows 上崩溃体现在 `exitCodeHex`。`timeout` 表示解析子进程达到时间上限。本地解析失败时，`processing.finish` 的 `errorCode` 为 `local_parse`，不归入 `upstream`。

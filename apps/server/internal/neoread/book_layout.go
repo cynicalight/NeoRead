@@ -185,6 +185,7 @@ func (s *Server) runLayoutOnce(ctx context.Context, runID string, d Document, wo
 	scan := bufio.NewScanner(out)
 	scan.Buffer(make([]byte, 4096), 1<<20)
 	var saveErr error
+	var loaderMessage string
 	for scan.Scan() {
 		var event layoutDiagnostic
 		if json.Unmarshal(scan.Bytes(), &event) != nil {
@@ -201,17 +202,21 @@ func (s *Server) runLayoutOnce(ctx context.Context, runID string, d Document, wo
 			}
 			lastStage, lastPage = event.Stage, event.Page
 			level := slog.LevelInfo
-			if event.Status == "failed" {
-				level = slog.LevelError
-			}
-			s.diagnosticEvent(level, "pdf.parse.stage", "runId", runID, "documentId", d.ID,
+			fields := []any{"runId", runID, "documentId", d.ID,
 				"stage", event.Stage, "status", event.Status, "page", event.Page,
 				"durationMs", event.DurationMs, "errorType", event.ErrorType,
 				"errorCode", event.ErrorCode, "errorFingerprint", event.ErrorFingerprint,
 				"onnxVersion", event.OnnxVersion, "nodeVersion", event.NodeVersion, "electronVersion", event.ElectronVersion,
 				"rssBytes", event.RSSBytes, "heapUsedBytes", event.HeapUsedBytes,
 				"externalBytes", event.ExternalBytes, "freeMemoryBytes", event.FreeMemoryBytes,
-				"totalMemoryBytes", event.TotalMemoryBytes)
+				"totalMemoryBytes", event.TotalMemoryBytes}
+			if event.Status == "failed" {
+				level = slog.LevelError
+				if event.Component != "" || event.ErrorCode == "ERR_DLOPEN_FAILED" {
+					loaderMessage, fields = event.loaderFailure(layoutInstallInfo(node), fields)
+				}
+			}
+			s.diagnosticEvent(level, "pdf.parse.stage", fields...)
 			continue
 		case "gpu_fallback":
 			if ortProvider != "cpu" && !*recovered {
@@ -276,6 +281,9 @@ func (s *Server) runLayoutOnce(ctx context.Context, runID string, d Document, wo
 		return 0, false, generationError(ErrorSave, "无法保存解析进度")
 	}
 	if err != nil || scan.Err() != nil {
+		if loaderMessage != "" {
+			return 0, false, generationError(ErrorLocalParse, loaderMessage)
+		}
 		if scan.Err() == nil && lastStage == "page_render" && layoutCrashed(signal, exitCode) {
 			crashed = lastPage
 		} else if ortProvider != "cpu" && layoutONNXStage(lastStage, engine) {

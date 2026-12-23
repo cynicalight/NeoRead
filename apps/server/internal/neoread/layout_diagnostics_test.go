@@ -3,6 +3,7 @@ package neoread
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,7 +25,9 @@ func init() {
 	}
 	if os.Getenv("NEOREAD_LAYOUT_TEST_CHILD") == "1" {
 		fmt.Println(`{"event":"diagnostic","stage":"onnx_load","status":"start"}`)
-		fmt.Println(`{"event":"diagnostic","stage":"onnx_load","status":"failed","errorCode":"ERR_DLOPEN_FAILED","errorType":"Error","errorFingerprint":"0123456789abcdef"}`)
+		fmt.Println(`{"event":"diagnostic","stage":"onnx_load","status":"failed","errorCode":"ERR_DLOPEN_FAILED","errorType":"Error","errorFingerprint":"0123456789abcdef","component":"onnxruntime_binding.node","windowsError":126,"windowsErrorSource":"message"}`)
+		fmt.Println(`{"event":"diagnostic","stage":"onnx_load","status":"failed","component":"PRIVATE.dll"}`)
+		fmt.Println(`{"event":"diagnostic","stage":"onnx_load","status":"failed","component":"canvas","windowsErrorSource":"PRIVATE"}`)
 		fmt.Println(`{"event":"diagnostic","stage":"PRIVATE_PDF_TEXT","status":"failed"}`)
 		fmt.Fprintln(os.Stderr, "[crashpad_client_win.cc:868] not connected")
 		fmt.Fprintln(os.Stderr, "C:\\Users\\PRIVATE\\secret.pdf PRIVATE_PDF_TEXT")
@@ -121,6 +124,31 @@ func TestLayoutFailureDiagnostics(t *testing.T) {
 	}
 	t.Setenv("NEOREAD_NODE", executable)
 	t.Setenv("NEOREAD_PROCESSOR", "unused-worker")
+	if runtime.GOOS == "windows" {
+		dir := filepath.Join(t.TempDir(), "PRIVATE-install")
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		custom := filepath.Join(dir, "NeoRead.exe")
+		// Windows locks all hard links to the running test binary until exit.
+		src, err := os.Open(executable)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer src.Close()
+		dst, err := os.Create(custom)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.Copy(dst, src)
+		if closeErr := dst.Close(); closeErr != nil {
+			t.Fatal(closeErr)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("NEOREAD_NODE", custom)
+	}
 	t.Setenv("NEOREAD_LAYOUT_TEST_CHILD", "1")
 	err = s.runLayout(context.Background(), Document{ID: "test-document"}, filepath.Join(s.Store.Root, "work"), 0, 0, &Processing{})
 	if err == nil {
@@ -136,7 +164,17 @@ func TestLayoutFailureDiagnostics(t *testing.T) {
 		all.Write(b)
 	}
 	output := all.String()
-	for _, want := range []string{"pdf.parse.start", "pdf.parse.spawned", "pdf.parse.stage", "pdf.parse.finish", "onnx_load", "ERR_DLOPEN_FAILED", `"exitCode":23`, "stderrFingerprint", "nativeDiagnostics", "crashpad_not_connected", `"exitCodeHex":"0x00000017"`, "runId", "test-document"} {
+	if strings.Contains(err.Error(), "重新安装到默认位置") != (runtime.GOOS == "windows") {
+		t.Fatalf("unexpected repair advice: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		for _, want := range []string{`"installLocation":"custom"`, `"driveType":`, `"installPathLength":`, `"windowsError":126`, `"windowsErrorSource":"message"`} {
+			if !strings.Contains(output, want) {
+				t.Errorf("missing %s in %s", want, output)
+			}
+		}
+	}
+	for _, want := range []string{"pdf.parse.start", "pdf.parse.spawned", "pdf.parse.stage", "pdf.parse.finish", "onnx_load", "ERR_DLOPEN_FAILED", `"component":"onnxruntime_binding.node"`, `"exitCode":23`, "stderrFingerprint", "nativeDiagnostics", "crashpad_not_connected", `"exitCodeHex":"0x00000017"`, "runId", "test-document"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("missing %s in %s", want, output)
 		}
@@ -278,6 +316,38 @@ func TestLayoutStderrSkipsONNXTraceAfterSessionReady(t *testing.T) {
 	}
 	if !slices.Contains(codes, "native_bad_alloc") || trace[len(trace)-1] != "bfc_arena.cc:359" {
 		t.Fatalf("failure after init lost: %v %v", codes, trace)
+	}
+}
+
+func TestLayoutInstallAdvice(t *testing.T) {
+	root := t.TempDir()
+	user, machine := filepath.Join(root, "PRIVATE", "Programs"), filepath.Join(root, "Program Files")
+	for _, tc := range []struct{ exe, location string }{
+		{filepath.Join(user, "neoread", "NeoRead.exe"), "default"},
+		{filepath.Join(machine, "NeoRead", "NeoRead.exe"), "default"},
+		{filepath.Join(root, "PRIVATE", "自定义", "NeoRead.exe"), "custom"},
+		{filepath.Join(root, "electron.exe"), "unknown"},
+	} {
+		location := layoutInstallLocation(tc.exe, user, machine)
+		if location != tc.location {
+			t.Fatalf("got %s, want %s", location, tc.location)
+		}
+		install := layoutInstall{location: location, drive: "fixed", length: 42}
+		e := layoutDiagnostic{Status: "failed", Component: "koffi.node", ErrorCode: "ERR_DLOPEN_FAILED", WindowsError: 5, WindowsErrorSource: "native"}
+		message, fields := e.loaderFailure(install, nil)
+		if strings.Contains(message, "重新安装到默认位置") != (location == "custom") {
+			t.Errorf("%s: %q", location, message)
+		}
+		log := fmt.Sprint(fields)
+		for _, want := range []string{"component koffi.node", "windowsError 5", "windowsErrorSource native", "installLocation " + location, "driveType fixed", "installPathLength 42"} {
+			if !strings.Contains(log, want) {
+				t.Errorf("missing %s in %s", want, log)
+			}
+		}
+		e.ErrorCode = "ENOENT"
+		if msg, _ := e.loaderFailure(install, nil); msg != "" {
+			t.Errorf("unrelated error: %s", msg)
+		}
 	}
 }
 
