@@ -3739,6 +3739,12 @@
                   },
                   {
                     "in": "query",
+                    "name": "force",
+                    "description": "Refetch the signed-in Kimi Code catalog even when fresh. Ignored for other providers and cached reads.",
+                    "schema": { "type": "boolean", "default": false },
+                  },
+                  {
+                    "in": "query",
                     "name": "cached",
                     "description": "Read the existing snapshot, including expired data, without starting discovery.",
                     "schema": { "type": "boolean", "default": false },

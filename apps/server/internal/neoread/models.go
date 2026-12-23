@@ -23,6 +23,8 @@ type AgentModel struct {
 	Capability       *Capability `json:"capability,omitempty"`
 	SupportedEfforts []string    `json:"-"`
 	DefaultEffort    string      `json:"-"`
+	reasoning        bool
+	imageInput       *bool
 }
 
 func (s *Server) agentModels(w http.ResponseWriter, r *http.Request) {
@@ -35,6 +37,9 @@ func (s *Server) agentModels(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	if r.URL.Query().Get("refresh") == "true" {
 		ctx = context.WithValue(ctx, refreshModelCatalogKey{}, true)
+	}
+	if provider == "kimi" && r.URL.Query().Get("force") == "true" {
+		ctx = context.WithValue(ctx, forceKimiCatalogKey{}, true)
 	}
 	if r.URL.Query().Get("cached") == "true" {
 		ctx = context.WithValue(ctx, cachedModelsOnlyKey{}, true)
@@ -50,6 +55,10 @@ func (s *Server) agentModels(w http.ResponseWriter, r *http.Request) {
 	}
 	models, err := s.modelCatalog(ctx, provider)
 	if err != nil {
+		if provider == "kimi" {
+			respond(w, 502, map[string]string{"error": err.Error(), "code": string(errorKind(err))})
+			return
+		}
 		fail(w, 502, "无法获取模型列表，请确认 Agent 已登录后重试")
 		return
 	}

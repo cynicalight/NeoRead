@@ -81,6 +81,16 @@ function runAccountOperation(
       const request = diagnostics
         ? diagnostics.fetch.bind(diagnostics, fetch)
         : fetch;
+      if (input.connection.provider === "kimi-coding") {
+        const target = new URL(url instanceof Request ? url.url : String(url));
+        if (target.origin === authOrigin(input.connection))
+          options = { ...options, redirect: "error" };
+        else if (
+          operationType !== "catalog" ||
+          target.href !== "https://api.kimi.com/coding/v1/models"
+        )
+          throw new Error("授权地址无效");
+      }
       const response = await request(
         url,
         operationType === "quota" ? { ...options, redirect: "error" } : options,
@@ -97,9 +107,7 @@ function runAccountOperation(
     operationType === "quota"
       ? connectionQuota(input.connection, signal).then((quota) => ({ quota }))
       : operationType === "catalog"
-        ? connectionModels(input.connection, signal).then((models) => ({
-            models,
-          }))
+        ? connectionModels(input.connection, signal)
         : loginConnection(
             input.connection,
             input.deviceId,

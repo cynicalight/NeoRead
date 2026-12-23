@@ -180,9 +180,12 @@ export function ModelSelector({
   const current = configuredModel
     ? selectedAgentModel(models, configuredModel)
     : selectedAgentModel(usable, "");
-  const effortInfo = current?.effortInfo;
+  const effortInfo = (current ?? (provider === "kimi" ? usable[0] : undefined))
+    ?.effortInfo;
   const fixedEffort =
-    effortInfo?.mode === "fixed" || effortInfo?.mode === "unknown";
+    (provider === "kimi" && !effortInfo) ||
+    effortInfo?.mode === "fixed" ||
+    effortInfo?.mode === "unknown";
   const currentEffort =
     config?.efforts?.[provider]?.[configuredModel] ?? "medium";
   const effort = draftEffort ?? currentEffort;
@@ -193,6 +196,7 @@ export function ModelSelector({
   const options =
     current &&
     provider !== "api" &&
+    provider !== "kimi" &&
     !models.some((model) => model.id === current.id)
       ? [current, ...usable]
       : usable;

@@ -3628,6 +3628,8 @@ export interface paths {
                     provider: "codex" | "claude" | "kimi" | "api";
                     /** @description Reload an expired catalog from the Settings picker. Fresh snapshots are reused. */
                     refresh?: boolean;
+                    /** @description Refetch the signed-in Kimi Code catalog even when fresh. Ignored for other providers and cached reads. */
+                    force?: boolean;
                     /** @description Read the existing snapshot, including expired data, without starting discovery. */
                     cached?: boolean;
                 };

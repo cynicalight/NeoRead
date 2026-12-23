@@ -57,6 +57,7 @@ type completionMessage struct {
 // History holds earlier completed turns of the same conversation; the new user
 // turn is appended after it. Effort is resolved by the calling adapter.
 type completionRequest struct {
+	Reasoning        bool
 	Vision           bool
 	PageImageData    func(documentPageImage) ([]byte, error)
 	ContextWindow    int
