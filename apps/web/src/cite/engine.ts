@@ -1,5 +1,6 @@
 import CSL from "citeproc";
-import type { Citation } from "./codes";
+import type { Citation, DocumentPrefs } from "./codes";
+import { CUSTOM_STYLE, footnoteStyle } from "./footnote-template";
 import type { BibliographyFormat, Run } from "./protocol";
 import { htmlToRuns } from "./runs";
 import { loadLocales, loadStyle } from "./styles";
@@ -33,9 +34,13 @@ const toEngineCitation = (citation: Citation) => ({
  * state from the citations in document order, so numbering, disambiguation
  * and "ibid." always reflect the whole document.
  */
-export async function createEngine(styleId: string, locale: string) {
+export async function createEngine(
+  styleId: string,
+  locale: string,
+  template?: DocumentPrefs["template"],
+) {
   const [style, locales] = await Promise.all([
-    loadStyle(styleId),
+    styleId === CUSTOM_STYLE ? footnoteStyle(template) : loadStyle(styleId),
     loadLocales(),
   ]);
   const items = new Map<string, Item>();

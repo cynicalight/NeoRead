@@ -69,6 +69,7 @@ import type {
 } from "@neoread/core";
 let sessionToken = "";
 export type CustomPrompt = { id: string; description: string; prompt: string };
+export type FootnoteTemplate = { name: string; pattern: string };
 export type WorkbenchActivity = components["schemas"]["WorkbenchActivity"];
 export type SkillSummary = components["schemas"]["SkillSummary"];
 export type SkillDraft = components["schemas"]["SkillDraft"];
@@ -1316,6 +1317,18 @@ export const api = {
     ),
   fontPreferences: () =>
     request<{ families?: string[] }>("/api/preferences/fonts"),
+  footnoteTemplates: () =>
+    request<{ templates?: FootnoteTemplate[] }>(
+      "/api/preferences/footnote-templates",
+    ),
+  saveFootnoteTemplates: (templates: FootnoteTemplate[]) =>
+    request<{ templates: FootnoteTemplate[] }>(
+      "/api/preferences/footnote-templates",
+      {
+        method: "PUT",
+        body: JSON.stringify({ templates }),
+      },
+    ),
   customPromptPreferences: () =>
     request<{ prompts?: CustomPrompt[] }>("/api/preferences/chat-prompts"),
   saveCustomPromptPreferences: (prompts: CustomPrompt[]) =>

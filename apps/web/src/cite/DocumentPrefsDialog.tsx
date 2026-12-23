@@ -19,6 +19,12 @@ import {
 } from "@neoread/ui/components/select";
 import type { DocumentPrefs } from "./codes";
 import {
+  CUSTOM_STYLE,
+  defaultTemplate,
+  footnoteStyle,
+} from "./footnote-template";
+import { FootnoteTemplateEditor } from "./FootnoteTemplateEditor";
+import {
   bundledLocales,
   bundledStyles,
   DEFAULT_STYLE,
@@ -44,20 +50,25 @@ export function DocumentPrefsDialog({
         automaticUpdates: true,
       },
   );
-  const [noteStyle, setNoteStyle] = useState(false);
+  const [bundledNote, setBundledNote] = useState(false);
+  const [error, setError] = useState("");
+  const custom = prefs.styleId === CUSTOM_STYLE;
+  const noteStyle = custom || bundledNote;
   useEffect(() => {
     let alive = true;
+    if (prefs.styleId === CUSTOM_STYLE) return;
     void loadStyle(prefs.styleId).then(
-      (style) => alive && setNoteStyle(style.noteStyle),
-      () => alive && setNoteStyle(false),
+      (style) => alive && setBundledNote(style.noteStyle),
+      () => alive && setBundledNote(false),
     );
     return () => {
       alive = false;
     };
   }, [prefs.styleId]);
-  const known = bundledStyles.some((s) => s.id === prefs.styleId);
-  const styleTitle =
-    bundledStyles.find((s) => s.id === prefs.styleId)?.title || prefs.styleId;
+  const known = custom || bundledStyles.some((s) => s.id === prefs.styleId);
+  const styleTitle = custom
+    ? t("自定义期刊脚注")
+    : bundledStyles.find((s) => s.id === prefs.styleId)?.title || prefs.styleId;
   const localeTitle =
     bundledLocales.find((l) => l.id === prefs.locale)?.title || t("跟随样式");
   return (
@@ -74,14 +85,27 @@ export function DocumentPrefsDialog({
             <span className="font-medium">{t("引用样式")}</span>
             <Select
               value={prefs.styleId}
-              onValueChange={(value) =>
-                value && setPrefs((p) => ({ ...p, styleId: value as string }))
-              }
+              onValueChange={(value) => {
+                if (value) {
+                  setError("");
+                  setPrefs((p) => ({
+                    ...p,
+                    styleId: value as string,
+                    template:
+                      value === CUSTOM_STYLE
+                        ? (current?.template ?? defaultTemplate)
+                        : undefined,
+                  }));
+                }
+              }}
             >
               <SelectTrigger aria-label={t("引用样式")} className="w-full">
                 <SelectValue>{styleTitle}</SelectValue>
               </SelectTrigger>
               <SelectContent>
+                <SelectItem value={CUSTOM_STYLE}>
+                  {t("自定义期刊脚注")}
+                </SelectItem>
                 {!known && (
                   <SelectItem value={prefs.styleId}>{prefs.styleId}</SelectItem>
                 )}
@@ -94,6 +118,15 @@ export function DocumentPrefsDialog({
             </Select>
           </div>
           <div className="flex flex-col gap-1.5">
+            {custom && (
+              <FootnoteTemplateEditor
+                template={prefs.template ?? defaultTemplate}
+                onChange={(template) => {
+                  setError("");
+                  setPrefs((p) => ({ ...p, template }));
+                }}
+              />
+            )}
             <span className="font-medium">{t("语言")}</span>
             <Select
               value={prefs.locale || STYLE_DEFAULT}
@@ -158,14 +191,27 @@ export function DocumentPrefsDialog({
             </span>
           </label>
         </div>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
         <DialogFooter variant="action">
           <Button
-            onClick={() =>
+            onClick={() => {
+              if (custom) {
+                try {
+                  footnoteStyle(prefs.template);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                  return;
+                }
+              }
               onDone({
                 ...prefs,
                 noteType: noteStyle ? prefs.noteType || 1 : 0,
-              })
-            }
+              });
+            }}
           >
             {t("确定")}
           </Button>

@@ -4924,7 +4924,7 @@
                     "in": "path",
                     "name": "key",
                     "required": true,
-                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts"] },
+                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts", "footnote-templates"] },
                   },
                 ],
               "responses":
@@ -4966,7 +4966,7 @@
                     "in": "path",
                     "name": "key",
                     "required": true,
-                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts"] },
+                    "schema": { "enum": ["library", "guide", "shortcuts", "fonts", "chat-prompts", "footnote-templates"] },
                   },
                 ],
               "requestBody":

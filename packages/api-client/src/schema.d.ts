@@ -4628,7 +4628,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts";
+                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts" | "footnote-templates";
                 };
                 cookie?: never;
             };
@@ -4661,7 +4661,7 @@ export interface paths {
                 query?: never;
                 header?: never;
                 path: {
-                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts";
+                    key: "library" | "guide" | "shortcuts" | "fonts" | "chat-prompts" | "footnote-templates";
                 };
                 cookie?: never;
             };
