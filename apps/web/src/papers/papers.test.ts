@@ -28,6 +28,7 @@ import {
   filterPapers,
   flattenCategories,
   matchesView,
+  tagKey,
   moveCategory,
   paperCategories,
   recentPapers,
@@ -617,4 +618,20 @@ it("restores the tag column to its default position after hiding and showing it"
     "remark",
   ]);
   expect(showColumn(hidden, "tags", true).columns).toEqual(defaultColumns);
+});
+
+it("folds tag case like the server", () => {
+  // Go's strings.ToLower has no final sigma and maps İ to i.
+  expect(tagKey("ΟΣ")).toBe(tagKey("οσ"));
+  expect(tagKey("ΟΣ")).not.toBe(tagKey("ος"));
+  expect(tagKey("İ")).toBe("i");
+  const tagged = paper({ id: "selected", tags: ["ΟΣ", "İ"] });
+  const other = paper({ id: "other", tags: ["ος", "i\u0307"] });
+  for (const match of ["all", "any"] as const) {
+    expect(
+      filterPapers([tagged, other], "all", "", "title", new Map(), {
+        tagFilter: { tags: ["οσ", "i"], match },
+      }),
+    ).toEqual([tagged]);
+  }
 });

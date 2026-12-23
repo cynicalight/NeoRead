@@ -10,12 +10,7 @@ import {
   SelectContent,
   SelectItem,
 } from "@neoread/ui/components/select";
-import {
-  libraryTags,
-  initialFilters,
-  tagKey,
-  type LibraryFilters,
-} from "./library";
+import { libraryTags, initialFilters, type LibraryFilters } from "./library";
 
 function Choice({
   label,
@@ -88,7 +83,7 @@ export function LibraryFilterBar({
         <SelectContent>
           {tags.length ? (
             tags.map((tag) => (
-              <SelectItem key={tagKey(tag)} value={tagKey(tag)}>
+              <SelectItem key={tag.toLowerCase()} value={tag.toLowerCase()}>
                 {tag}
               </SelectItem>
             ))
@@ -160,7 +155,7 @@ export function LibraryTagFilters({
       <span className="text-xs text-muted-foreground">{t("同时包含")}</span>
       {filters.tags.map((tag) => (
         <Badge key={tag} variant="secondary">
-          {tags.find((t) => tagKey(t) === tag) ?? tag}
+          {tags.find((t) => t.toLowerCase() === tag) ?? tag}
           <Button
             size="icon-xs"
             variant="ghost"

@@ -427,7 +427,7 @@ func (s *Server) resolveDocument(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "未知书库")
 		return
 	}
-	if _, err := s.importCategoryTags(v.Library, v.Folder, v.SmartCategory); err != nil {
+	if _, err := importCategoryTags(s.Store.DB, v.Library, v.Folder, v.SmartCategory); err != nil {
 		fail(w, 400, err.Error())
 		return
 	}
