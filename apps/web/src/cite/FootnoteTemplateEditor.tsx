@@ -15,14 +15,17 @@ import { footnoteStyle, templateFields } from "./footnote-template";
 
 export function FootnoteTemplateEditor({
   template,
+  saving,
+  onSavingChange,
   onChange,
 }: {
   template: FootnoteTemplate;
+  saving: boolean;
+  onSavingChange: (saving: boolean) => void;
   onChange: (template: FootnoteTemplate) => void;
 }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [templates, setTemplates] = useState<FootnoteTemplate[]>();
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     let alive = true;
@@ -42,7 +45,7 @@ export function FootnoteTemplateEditor({
   async function save() {
     if (!templates) return;
     const next = { ...template, name: template.name.trim() };
-    setSaving(true);
+    onSavingChange(true);
     try {
       footnoteStyle(next);
       const result = await api.saveFootnoteTemplates([
@@ -54,7 +57,7 @@ export function FootnoteTemplateEditor({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setSaving(false);
+      onSavingChange(false);
     }
   }
   return (
@@ -63,12 +66,14 @@ export function FootnoteTemplateEditor({
         <Input
           aria-label={t("模板名称")}
           placeholder={t("模板名称")}
+          disabled={saving}
           maxLength={80}
           value={template.name}
           onChange={(e) => onChange({ ...template, name: e.target.value })}
         />
         {!!templates?.length && (
           <Select<string>
+            disabled={saving}
             value={null}
             onValueChange={(name) => {
               const selected = templates.find((item) => item.name === name);
@@ -94,6 +99,7 @@ export function FootnoteTemplateEditor({
           ref={input}
           className="max-h-32 font-normal"
           rows={2}
+          disabled={saving}
           maxLength={1000}
           value={template.pattern}
           onChange={(e) => onChange({ ...template, pattern: e.target.value })}
@@ -101,6 +107,7 @@ export function FootnoteTemplateEditor({
       </label>
       <div className="flex justify-between gap-2">
         <Select<string>
+          disabled={saving}
           value={null}
           onValueChange={(field) => {
             const area = input.current;

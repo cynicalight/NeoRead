@@ -52,6 +52,7 @@ export function DocumentPrefsDialog({
   );
   const [bundledNote, setBundledNote] = useState(false);
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const custom = prefs.styleId === CUSTOM_STYLE;
   const noteStyle = custom || bundledNote;
   useEffect(() => {
@@ -72,8 +73,8 @@ export function DocumentPrefsDialog({
   const localeTitle =
     bundledLocales.find((l) => l.id === prefs.locale)?.title || t("跟随样式");
   return (
-    <Dialog open onOpenChange={(open) => !open && onDone(null)}>
-      <DialogContent className="sm:max-w-md">
+    <Dialog open onOpenChange={(open) => !open && !saving && onDone(null)}>
+      <DialogContent className="sm:max-w-md" showCloseButton={!saving}>
         <DialogHeader>
           <DialogTitle>{t("文档首选项")}</DialogTitle>
           <DialogDescription>
@@ -84,6 +85,7 @@ export function DocumentPrefsDialog({
           <div className="flex flex-col gap-1.5">
             <span className="font-medium">{t("引用样式")}</span>
             <Select
+              disabled={saving}
               value={prefs.styleId}
               onValueChange={(value) => {
                 if (value) {
@@ -91,10 +93,6 @@ export function DocumentPrefsDialog({
                   setPrefs((p) => ({
                     ...p,
                     styleId: value as string,
-                    template:
-                      value === CUSTOM_STYLE
-                        ? (current?.template ?? defaultTemplate)
-                        : undefined,
                   }));
                 }
               }}
@@ -121,6 +119,8 @@ export function DocumentPrefsDialog({
             {custom && (
               <FootnoteTemplateEditor
                 template={prefs.template ?? defaultTemplate}
+                saving={saving}
+                onSavingChange={setSaving}
                 onChange={(template) => {
                   setError("");
                   setPrefs((p) => ({ ...p, template }));
@@ -198,6 +198,7 @@ export function DocumentPrefsDialog({
         )}
         <DialogFooter variant="action">
           <Button
+            disabled={saving}
             onClick={() => {
               if (custom) {
                 try {
@@ -209,6 +210,7 @@ export function DocumentPrefsDialog({
               }
               onDone({
                 ...prefs,
+                template: custom ? prefs.template : undefined,
                 noteType: noteStyle ? prefs.noteType || 1 : 0,
               });
             }}
