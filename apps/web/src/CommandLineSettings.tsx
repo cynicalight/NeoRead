@@ -30,7 +30,7 @@ export function CommandLineSettings({ open }: { open: boolean }) {
       const next = await desktop.setCommandLine!(installed);
       setStatus(next);
       if (installed && desktop.platform === "win32")
-        setNotice(t("已加入 PATH，新打开的终端可以运行 reader。"));
+        setNotice(t("已加入 PATH，新打开的终端可以运行 neoread。"));
     } catch (error) {
       setNotice((error as Error).message);
     } finally {
@@ -42,7 +42,7 @@ export function CommandLineSettings({ open }: { open: boolean }) {
       <h3 className="mb-3 text-sm font-medium">{t("命令行工具")}</h3>
       <p className="mb-4 text-xs leading-5 text-muted-foreground">
         <Trans
-          i18nKey="在终端运行 <code>reader</code>，让 Claude Code、Codex 等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。"
+          i18nKey="在终端运行 <code>neoread</code>，让 Claude Code、Codex 等工具检索、阅读和导入书库中的文档。使用时 NeoRead 需要保持打开。"
           components={{ code: <code /> }}
         />
       </p>
