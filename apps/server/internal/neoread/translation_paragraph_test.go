@@ -133,8 +133,13 @@ func TestPDFContinuationBatchCoverage(t *testing.T) {
 
 func TestPDFContinuationStrictEvidence(t *testing.T) {
 	variants := TranslationSentence{Source: `$\epsilon + \varepsilon$`, Target: `$\epsilon + \varepsilon$`}
-	if !pdfSentenceValid(variants, "ϵ + ε") || pdfSentenceValid(variants, "ε + ε") {
+	if !pdfSentenceValid(variants, "ϵ + ε") || pdfSentenceValid(variants, "ε + ε") || !pdfSentenceValid(variants, "𝜖 + 𝜀") || pdfSentenceValid(variants, "𝜀 + 𝜀") {
 		t.Fatal("distinct Greek variable forms must not collapse")
+	}
+	for _, alphabet := range []string{"𝛜𝛝𝛞𝛟𝛠𝛡", "𝜖𝜗𝜘𝜙𝜚𝜛", "𝝐𝝑𝝒𝝓𝝔𝝕", "𝞊𝞋𝞌𝞍𝞎𝞏", "𝟄𝟅𝟆𝟇𝟈𝟉"} {
+		if strings.Map(pdfLetter, alphabet) != "ϵϑϰϕϱϖ" {
+			t.Fatal(alphabet)
+		}
 	}
 	greek := TranslationSentence{Source: `Let $\alpha$ be fixed.`, Target: `令 $\alpha$ 固定。`}
 	if !pdfSentenceValid(greek, "Let α be fixed.") || pdfSentenceValid(greek, "Let β be fixed.") {

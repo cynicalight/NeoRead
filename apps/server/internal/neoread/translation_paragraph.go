@@ -95,6 +95,16 @@ func (d *translationJSONL) pdfLine(raw, blockID string) error {
 
 // Fold only mathematical alphabet styles, never exponents or unit symbols.
 func pdfLetter(r rune) rune {
+	// Each of the five Unicode mathematical Greek alphabets has 58 entries.
+	// Strip only the font style: recursive NFKC also erases symbol variants.
+	if r >= 0x1d6a8 && r <= 0x1d7c9 {
+		switch (r - 0x1d6a8) % 58 {
+		case 17:
+			return 'ϴ'
+		case 52, 53, 54, 55, 56, 57:
+			return [...]rune{'ϵ', 'ϑ', 'ϰ', 'ϕ', 'ϱ', 'ϖ'}[(r-0x1d6a8)%58-52]
+		}
+	}
 	if r >= 0x1d400 && r <= 0x1d7ff && unicode.IsLetter(r) {
 		folded, _ := utf8.DecodeRuneInString(norm.NFKC.String(string(r)))
 		return folded
